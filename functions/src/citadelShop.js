@@ -80,6 +80,7 @@ const MESSAGES = {
     not_collected: 'Collect that part before building it.',
     already_built: 'That part is already built.',
     banned: 'This account cannot use the Citadel shop.',
+    bad_window_config: 'The Citadel shop is not available right now. Please try again later.',
 };
 
 function fail(code) { return { success: false, code: code, message: MESSAGES[code] || 'Something went wrong.' }; }
@@ -88,10 +89,18 @@ function fail(code) { return { success: false, code: code, message: MESSAGES[cod
 // Doc ids are uid + '_' + requestId, so a row owned by another uid (an id
 // collision) is refused instead of leaking that player's result.
 // kind ('stage' or 'build') keeps a buy requestId from replaying as a build.
-function replayOf(row, uid, kind) {
+// For builds, subtype ('lesson' or 'part') keeps a lesson-build requestId from
+// replaying as a paid build and the other way round.
+function buildSubtypeOf(row) {
+    const d = row || {};
+    if (d.subtype === 'lesson' || d.subtype === 'part') return d.subtype;
+    return typeof d.lessonPartId === 'string' && d.lessonPartId ? 'lesson' : 'part';
+}
+function replayOf(row, uid, kind, subtype) {
     const d = row || {};
     if (d.uid !== uid || !d.result) return fail('bad_request');
     if (kind && d.kind !== kind) return fail('bad_request');
+    if (subtype && buildSubtypeOf(d) !== subtype) return fail('bad_request');
     return Object.assign({ repeat: true }, d.result);
 }
 
@@ -144,6 +153,18 @@ function weekInfo(nowMs, firstWindowEndMs) {
     const key = mon.toISOString().slice(0, 10);
     const endMs = etMidnightMs(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate());
     return { key: key, endMs: endMs };
+}
+
+// config/citadelShop.firstWindowEndMs must be unset, or a number that is a
+// Monday 12:00 AM in America/New_York (FIRST_WINDOW_END_MS is the planned
+// value). Anything else is treated as a broken config and the shop fails closed.
+const FIRST_WINDOW_END_MS = Date.UTC(2027, 0, 11, 5, 0, 0);
+function windowEndOk(v) {
+    if (v === undefined || v === null) return true;
+    if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return false;
+    if (v === FIRST_WINDOW_END_MS) return true;
+    const p = etParts(v);
+    return p.wd === 0 && p.h === 0 && v === etMidnightMs(p.y, p.m, p.d);
 }
 
 function tooYoung(createdMs, nowMs) {
@@ -242,10 +263,14 @@ function createCitadelShopService(deps) {
         const snap = await db.collection('config').doc('citadelShop').get();
         const d = snap.exists ? (snap.data() || {}) : {};
         const firstEnd = Number(d.firstWindowEndMs);
+        const windowOk = windowEndOk(d.firstWindowEndMs);
         return {
+            // Fail closed: a set but invalid firstWindowEndMs stops status, buy
+            // and build with bad_window_config.
+            badWindow: !windowOk,
             referralWeekPremiumBuy: d.referralWeekPremiumBuy === true,
             openEarly: d.openEarly === true && !!(deps.isStaging && deps.isStaging()),
-            firstWindowEndMs: Number.isFinite(firstEnd) && firstEnd > 0 ? firstEnd : undefined,
+            firstWindowEndMs: windowOk && Number.isFinite(firstEnd) && firstEnd > 0 ? firstEnd : undefined,
             // Fail closed: only a literal true opens building. Not tied to
             // openEarly or the Jan 3 open time.
             buildOpen: d.buildOpen === true,
@@ -253,7 +278,8 @@ function createCitadelShopService(deps) {
     }
 
     function isOpen(flags, nowMs) { return nowMs >= OPENS_AT_MS || flags.openEarly === true; }
-    function isBuildOpen(flags) { return !!flags && flags.buildOpen === true; }
+    // Building needs its own switch and an open shop.
+    function isBuildOpen(flags, nowMs) { return !!flags && flags.buildOpen === true && isOpen(flags, nowMs); }
 
     // Shared gates before any write. Returns a fail() or null.
     async function gate(context) {
@@ -276,6 +302,7 @@ function createCitadelShopService(deps) {
         const uid = context.auth.uid;
         const nowMs = now();
         const flags = await readFlags();
+        if (flags.badWindow) return fail('bad_window_config');
         const wk = weekInfo(nowMs, flags.firstWindowEndMs);
         const r = refs(uid, null, wk.key);
         const snaps = await Promise.all([r.user.get(), r.ent.get(), r.week.get()]);
@@ -289,7 +316,7 @@ function createCitadelShopService(deps) {
             premiumActive: summary(ent, nowMs).active,
             flags: { referralWeekPremiumBuy: flags.referralWeekPremiumBuy },
             open: isOpen(flags, nowMs),
-            buildOpen: isBuildOpen(flags),
+            buildOpen: isBuildOpen(flags, nowMs),
             stages: st.stages,
             ownedStages: st.ownedStages,
             parts: partsSummary(st),
@@ -315,6 +342,7 @@ function createCitadelShopService(deps) {
         const part = PARTS[partId];
         const nowMs = now();
         const flags = await readFlags();
+        if (flags.badWindow) return fail('bad_window_config');
         if (!isOpen(flags, nowMs)) return fail('not_open');
         const createdMs = await deps.accountCreatedMs(uid);
         const wk = weekInfo(nowMs, flags.firstWindowEndMs);
@@ -384,16 +412,21 @@ function createCitadelShopService(deps) {
         if (!requestId || (lessonId && d.partId !== undefined) || (!lessonId && (!partId || !stage))) return fail('bad_request');
         const nowMs = now();
         const flags = await readFlags();
-        if (!isBuildOpen(flags)) return fail('not_build_open');
+        if (flags.badWindow) return fail('bad_window_config');
+        if (!isOpen(flags, nowMs)) return fail('not_open');
+        if (!isBuildOpen(flags, nowMs)) return fail('not_build_open');
+        const createdMs = await deps.accountCreatedMs(uid);
+        const subtype = lessonId ? 'lesson' : 'part';
         const r = refs(uid, requestId, weekInfo(nowMs, flags.firstWindowEndMs).key);
 
         const out = await db.runTransaction(async function (tx) {
             const s = await Promise.all([tx.get(r.op), tx.get(r.user), tx.get(r.ent), tx.get(r.ledger)]);
-            if (s[0].exists) return replayOf(s[0].data(), uid, 'build');
+            if (s[0].exists) return replayOf(s[0].data(), uid, 'build', subtype);
             if (!s[1].exists) return fail('no_profile');
             if (rewardBlocked(s[1].data() || {}, s[3].exists ? (s[3].data() || {}) : {})) return fail('banned');
             const pg = premiumGate(s[2].exists ? s[2].data() : null, flags, nowMs, false);
             if (pg) return fail(pg);
+            if (tooYoung(createdMs, nowMs)) return fail('account_age');
             const st = stateFrom(s[1].data() || {});
             if (lessonId) {
                 if (!st.lessonParts[lessonId]) return fail('not_owned');
@@ -405,7 +438,7 @@ function createCitadelShopService(deps) {
                 patch[lessonId] = true;
                 tx.set(r.user, { citadel: { lessonBuilt: patch } }, { merge: true });
                 tx.create(r.op, Object.assign({
-                    uid: uid, kind: 'build', lessonPartId: lessonId, result: result,
+                    uid: uid, kind: 'build', subtype: 'lesson', lessonPartId: lessonId, result: result,
                 }, purchaseMeta(nowMs)));
                 return result;
             }
@@ -423,7 +456,7 @@ function createCitadelShopService(deps) {
             patch[partId] = stage;
             tx.set(r.user, { citadel: { stages: patch } }, { merge: true });
             tx.create(r.op, Object.assign({
-                uid: uid, kind: 'build', partId: partId, stage: stage, result: result,
+                uid: uid, kind: 'build', subtype: 'part', partId: partId, stage: stage, result: result,
             }, purchaseMeta(nowMs)));
             return result;
         });
@@ -470,6 +503,8 @@ module.exports = {
     createCitadelShopService,
     premiumSummaryLocal,
     weekInfo,
+    windowEndOk,
+    FIRST_WINDOW_END_MS,
     pendingLessons,
     stateFrom,
     partsSummary,
