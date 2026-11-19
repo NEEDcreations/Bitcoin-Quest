@@ -182,8 +182,9 @@ function createLessonQuizService(deps) {
             const set = data(await tx.get(setRef));
             // Unknown id and another player's id get the same answer, so the
             // call cannot be used to probe for other players' sets.
-            if (!set || set.uid !== uid || !QUIZ_PARTS[set.lessonPartId] || !Array.isArray(set.key)) return fail('quiz_invalid');
+            if (!set || set.uid !== uid || !QUIZ_PARTS[set.lessonPartId]) return fail('quiz_invalid');
             if (set.used === true) return fail('quiz_used');
+            if (!Array.isArray(set.key) || set.key.length !== QUESTIONS_PER_QUIZ) return fail('quiz_invalid');
             const lessonPartId = set.lessonPartId;
             const r = refs(uid, lessonPartId, quizId);
             const s = await Promise.all([tx.get(r.user), tx.get(r.ledger), tx.get(r.state)]);

@@ -115,7 +115,8 @@ test('click handler re-checks Premium before any buy or build call', () => {
 
 test('callable stubs use httpsCallable names', () => {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(CS.CALLABLES)),
-        { status: 'getCitadelShopStatus', buy: 'buyCitadelStage', build: 'buildCitadelPart', grant: 'claimLessonParts' });
+        { status: 'getCitadelShopStatus', buy: 'buyCitadelStage', build: 'buildCitadelPart', grant: 'claimLessonParts',
+            quizIssue: 'issueLessonQuiz', quizSubmit: 'submitLessonQuiz' });
     assert.ok(src.includes('firebase.functions().httpsCallable(name)'));
 });
 
@@ -164,14 +165,14 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2623 and quests.js loads citadel-shop.js at v2623', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2623'"));
+test('SW is v2625 and quests.js loads citadel-shop.js at v2625', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2625'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2623';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2625';"));
     assert.ok(!q.includes('USE XP TO CONSTRUCT YOUR OWN CITADEL'));
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').includes('ranking.js?v=20261119_v2617'));
-    assert.ok(read('index.html').includes('quests.js?v=20261119_v2623'));
+    assert.ok(read('index.html').includes('ranking.js?v=20261119_v2625'));
+    assert.ok(read('index.html').includes('quests.js?v=20261119_v2625'));
     assert.ok(read('index.html').includes('miniapp-share.js?v=20261119_v2623'));
     assert.ok(q.includes("z-index:400000") && q.includes('questHubShareSlot'));
     assert.ok(read('miniapp-share.js').includes("mount(doc.getElementById('questHubShareSlot'), 'quests')"));

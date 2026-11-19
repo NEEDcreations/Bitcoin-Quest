@@ -30,12 +30,15 @@
         // Decided by team for now (Phil, Nov 19); change freely.
         // Lesson part -> Learning Quest that grants it (learning-quests.js LQ_TOPICS).
         LESSON_PART_MAP: [
-            { id: 'lesson_walls',  part: 'walls',  name: 'Genesis Stone',    lesson: 'lq_what_is_bitcoin', slug: 'what-is-bitcoin', title: 'What is Bitcoin?' },
-            { id: 'lesson_keep',   part: 'keep',   name: 'Proof-of-Work Keystone', lesson: 'lq_mining', slug: 'mining', title: 'Mining & Proof of Work' },
-            { id: 'lesson_tower',  part: 'tower',  name: 'Node Beacon',      lesson: 'lq_nodes',  slug: 'nodes', title: 'Nodes & Decentralization' },
-            { id: 'lesson_vault',  part: 'vault',  name: 'Vault Key',        lesson: 'lq_self_custody', slug: 'self-custody', title: 'Self-Custody & Your Keys' },
-            { id: 'lesson_turret', part: 'turret', name: 'Lightning Coil',   lesson: 'lq_lightning', slug: 'lightning', title: 'The Lightning Network' }
+            { id: 'lesson_walls',  part: 'walls',  name: 'Wall Banner',      lesson: 'lq_what_is_bitcoin', slug: 'what-is-bitcoin', title: 'What is Bitcoin?', check: 'Bitcoin\u2019s Fixed Supply and Why Bitcoin, Not Crypto' },
+            { id: 'lesson_keep',   part: 'keep',   name: 'Keep Cornerstone', lesson: 'lq_mining', slug: 'mining', title: 'Mining & Proof of Work', check: 'What is Bitcoin? and the whitepaper' },
+            { id: 'lesson_tower',  part: 'tower',  name: 'Tower Lens',       lesson: 'lq_nodes',  slug: 'nodes', title: 'Nodes & Decentralization', check: 'Nodes & Decentralization and Mining & Proof of Work' },
+            { id: 'lesson_vault',  part: 'vault',  name: 'Vault Seal',       lesson: 'lq_self_custody', slug: 'self-custody', title: 'Self-Custody & Your Keys', check: 'Self-Custody & Your Keys and Privacy & Sovereignty' },
+            { id: 'lesson_turret', part: 'turret', name: 'Turret Coil',      lesson: 'lq_lightning', slug: 'lightning', title: 'The Lightning Network', check: 'The Lightning Network and running a Lightning node' }
         ]
+        // Names and `check` (lesson check topics) follow
+        // /workspace/learn/citadel-lesson-parts.md (Nov 19). `lesson`/`slug`/`title`
+        // are the older lqPassed grant used by claimLessonParts, left unchanged.
     };
 
     // Feature flags. Defaults are the live values. The server sends the real
@@ -67,7 +70,9 @@
         status: 'getCitadelShopStatus',
         buy: 'buyCitadelStage',
         build: 'buildCitadelPart',
-        grant: 'claimLessonParts'
+        grant: 'claimLessonParts',
+        quizIssue: 'issueLessonQuiz',
+        quizSubmit: 'submitLessonQuiz'
     };
 
     var ICONS = {
@@ -143,7 +148,9 @@
             var has = lessonOwned[lp.id] === true;
             var isBuilt = lessonBuilt[lp.id] === true;
             var action = !has ? 'not_earned' : (isBuilt ? 'built' : (!premium ? 'locked' : (open ? 'build' : 'soon')));
-            return { id: lp.id, name: lp.name, part: lp.part, lesson: lp.lesson, title: lp.title, owned: has, built: isBuilt, action: action };
+            // The lesson check is free for everyone signed in once the shop is open.
+            var quiz = !has && open && signedIn;
+            return { id: lp.id, name: lp.name, part: lp.part, lesson: lp.lesson, title: lp.title, check: lp.check, owned: has, built: isBuilt, action: action, quiz: quiz };
         });
         return {
             premium: premium, lapsed: lapsed, signedIn: signedIn, open: open,
@@ -180,7 +187,8 @@
 
     function lessonRow(l) {
         var right;
-        if (!l.owned) right = '<span class="cs-dim">Pass \u201c' + l.title + '\u201d to earn it</span>';
+        if (!l.owned) right = '<span class="cs-dim">Pass \u201c' + l.title + '\u201d to earn it</span>' +
+            (l.quiz ? '<button class="cs-btn cs-owned cs-small" type="button" data-cs-quiz="' + l.id + '">Take the check</button>' : '');
         else if (l.action === 'built') right = '<div class="cs-btn cs-owned cs-small">' + icon('check', 16) + ' Built</div>';
         else if (l.action === 'soon') right = '<button class="cs-btn cs-locked cs-small" type="button" disabled aria-disabled="true" data-reason="not_open">Opens Jan 3</button>';
         else if (l.action === 'build') right = '<button class="cs-btn cs-buy cs-small" type="button" data-cs-build="' + l.id + '">Build</button>';
@@ -284,7 +292,20 @@
         '.bq-cshop .cs-count{font-size:0.875rem;font-weight:800;color:var(--text);}',
         '.bq-cshop .cs-empty{text-align:center;padding:20px 12px;color:var(--cs-dim);font-size:0.875rem;line-height:1.5;}',
         '.bq-cshop .cs-empty strong{display:block;color:var(--heading);font-size:1rem;margin-bottom:6px;}',
-        '.bq-cshop .cs-link{background:none;border:none;padding:0 2px;min-height:44px;color:var(--text);font:inherit;font-weight:800;text-decoration:underline;cursor:pointer;}'
+        '.bq-cshop .cs-link{background:none;border:none;padding:0 2px;min-height:44px;color:var(--text);font:inherit;font-weight:800;text-decoration:underline;cursor:pointer;}',
+        '.cs-q-overlay{position:fixed;inset:0;z-index:10060;background:rgba(0,0,0,0.6);display:flex;align-items:flex-end;justify-content:center;}',
+        '.cs-q-box{width:100%;max-width:520px;max-height:92vh;overflow-y:auto;box-sizing:border-box;background:var(--bg-side,#111827);color:var(--text,#e5e7eb);border:1px solid var(--border,#374151);border-radius:16px 16px 0 0;padding:12px 14px 18px;}',
+        '@media (min-width:600px){.cs-q-overlay{align-items:center;}.cs-q-box{border-radius:16px;}}',
+        '.cs-q-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}',
+        '.cs-q-title{font-size:1.05rem;font-weight:800;color:var(--heading,#f9fafb);margin:0;min-width:0;overflow-wrap:anywhere;}',
+        '.cs-q-close{min-width:44px;min-height:44px;border:1px solid var(--border,#374151);border-radius:12px;background:transparent;color:var(--text,#e5e7eb);font-size:1.4rem;line-height:1;cursor:pointer;flex-shrink:0;}',
+        '.cs-q-body .cs-btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:44px;margin-top:12px;border-radius:12px;border:none;font:inherit;font-weight:800;background:#f7931a;color:#111827;cursor:pointer;}',
+        '.cs-q-body .cs-btn:disabled{opacity:0.6;cursor:not-allowed;}',
+        '.cs-q-msg{font-size:0.875rem;line-height:1.45;margin:10px 0 0;overflow-wrap:anywhere;}',
+        '.cs-q-set{border:1px solid var(--border,#374151);border-radius:12px;margin:10px 0 0;padding:8px 10px;min-width:0;}',
+        '.cs-q-legend{font-size:0.875rem;font-weight:800;padding:0 4px;overflow-wrap:anywhere;}',
+        '.cs-q-opt{display:flex;align-items:center;gap:10px;min-height:44px;font-size:0.875rem;overflow-wrap:anywhere;cursor:pointer;}',
+        '.cs-q-opt input{width:20px;height:20px;flex-shrink:0;margin:0;}'
     ].join('\n');
 
     function ensureStyle() {
@@ -352,9 +373,128 @@
         });
     }
 
+    // ---- Lesson check modal (server-graded; answers never sent to the client) ----
+    // Safe DOM only: every server string goes in with textContent. Registers
+    // with the shared sheet stack (popup-stack.js) so Esc and Back close it.
+    var _quiz = null;
+    function el(tag, cls, text) {
+        var x = document.createElement(tag);
+        if (cls) x.className = cls;
+        if (text != null) x.textContent = String(text);
+        return x;
+    }
+    function closeQuiz() {
+        var q = _quiz;
+        _quiz = null;
+        if (q && q.overlay && q.overlay.parentNode) q.overlay.parentNode.removeChild(q.overlay);
+        if (window.btcSheet && window.btcSheet.sync) window.btcSheet.sync();
+    }
+    function quizBody(text) {
+        if (!_quiz) return null;
+        var b = _quiz.body;
+        while (b.firstChild) b.removeChild(b.firstChild);
+        if (text) b.appendChild(el('p', 'cs-q-msg', text));
+        return b;
+    }
+    function quizResult(d, name) {
+        var b = quizBody(null);
+        if (!b) return;
+        if (!d || !d.success) {
+            b.appendChild(el('p', 'cs-q-msg', (d && d.message) || 'Something went wrong'));
+        } else {
+            var msg = d.passed
+                ? 'You got ' + d.score + ' of ' + d.total + '. ' + (d.granted ? name + ' is yours.' : 'You already have ' + name + '.')
+                : 'You got ' + d.score + ' of ' + d.total + '. You need ' + d.passMark + '. You can try again in 10 minutes.';
+            b.appendChild(el('p', 'cs-q-msg', msg));
+            if (d.lessonParts) { applyStatus({ lessonParts: d.lessonParts }); draw(); }
+        }
+        var done = el('button', 'cs-btn cs-primary', 'Done');
+        done.type = 'button';
+        done.addEventListener('click', closeQuiz);
+        b.appendChild(done);
+    }
+    function quizForm(d) {
+        var b = quizBody(null);
+        if (!b) return;
+        var picks = [];
+        var form = el('form', 'cs-q-form');
+        (d.questions || []).forEach(function (item, qi) {
+            var fs = el('fieldset', 'cs-q-set');
+            fs.appendChild(el('legend', 'cs-q-legend', (qi + 1) + '. ' + item.q));
+            (item.options || []).forEach(function (opt, oi) {
+                var lab = el('label', 'cs-q-opt');
+                var r = document.createElement('input');
+                r.type = 'radio';
+                r.name = 'csq' + qi;
+                r.value = String(oi);
+                r.addEventListener('change', function () { picks[qi] = oi; send.disabled = picks.filter(function (x) { return typeof x === 'number'; }).length !== d.questions.length; });
+                lab.appendChild(r);
+                lab.appendChild(el('span', null, opt));
+                fs.appendChild(lab);
+            });
+            form.appendChild(fs);
+        });
+        var send = el('button', 'cs-btn cs-primary', 'Check my answers');
+        send.type = 'submit';
+        send.disabled = true;
+        form.appendChild(send);
+        form.addEventListener('submit', function (e) {
+            if (e && e.preventDefault) e.preventDefault();
+            var fn = callable(CALLABLES.quizSubmit);
+            if (!fn || !_quiz) return;
+            send.disabled = true;
+            var name = d.partName || '';
+            fn({ quizId: d.quizId, answers: picks.slice() }).then(function (r) { quizResult(r && r.data, name); })
+                .catch(function (err) { quizResult({ success: false, message: err && err.message }, name); });
+        });
+        b.appendChild(el('p', 'cs-q-msg', 'Answer ' + d.total + ' questions. ' + d.passMark + ' right earns ' + (d.partName || 'the part') + '.'));
+        b.appendChild(form);
+    }
+    function openQuiz(id) {
+        var fn = callable(CALLABLES.quizIssue);
+        if (!fn) { toast('Shop unavailable, no connection'); return; }
+        if (_quiz) closeQuiz();
+        ensureStyle();
+        var overlay = el('div', 'cs-q-overlay');
+        overlay.id = 'csQuizOverlay';
+        overlay.setAttribute('data-btc-sheet', '1');
+        var box = el('div', 'cs-q-box');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        box.setAttribute('aria-labelledby', 'csQuizTitle');
+        var head = el('div', 'cs-q-head');
+        var h = el('h2', 'cs-q-title', 'Lesson check');
+        h.id = 'csQuizTitle';
+        var x = el('button', 'cs-q-close', '\u00d7');
+        x.type = 'button';
+        x.setAttribute('aria-label', 'Close');
+        x.addEventListener('click', closeQuiz);
+        head.appendChild(h);
+        head.appendChild(x);
+        var body = el('div', 'cs-q-body');
+        box.appendChild(head);
+        box.appendChild(body);
+        overlay.appendChild(box);
+        overlay.addEventListener('click', function (e) { if (e.target === overlay) closeQuiz(); });
+        document.body.appendChild(overlay);
+        _quiz = { overlay: overlay, body: body };
+        if (window.btcSheet) {
+            if (window.btcSheet.setCloser) window.btcSheet.setCloser(overlay, closeQuiz);
+            if (window.btcSheet.sync) window.btcSheet.sync();
+        }
+        quizBody('Loading\u2026');
+        fn({ lessonPartId: id }).then(function (r) {
+            var d = r && r.data;
+            if (!_quiz || _quiz.overlay !== overlay) return;
+            if (d && d.success) { h.textContent = d.partName ? 'Lesson check: ' + d.partName : 'Lesson check'; quizForm(d); }
+            else quizResult(d, '');
+        }).catch(function (err) { quizResult({ success: false, message: err && err.message }, ''); });
+    }
+
     function onClick(e) {
-        var t = e.target && e.target.closest ? e.target.closest('[data-cs-premium],[data-cs-buy],[data-cs-build]') : null;
+        var t = e.target && e.target.closest ? e.target.closest('[data-cs-premium],[data-cs-buy],[data-cs-build],[data-cs-quiz]') : null;
         if (!t || !live()) return;
+        if (t.hasAttribute('data-cs-quiz')) { openQuiz(t.getAttribute('data-cs-quiz')); return; }
         if (t.hasAttribute('data-cs-premium')) { openPremium(); return; }
         var u = user();
         if (!u || !(u.premium && u.premium.active === true)) { openPremium(); return; }
@@ -402,6 +542,8 @@
         PARTS: PARTS,
         LESSON_PARTS: LESSON_PARTS,
         CALLABLES: CALLABLES,
-        openPremium: openPremium
+        openPremium: openPremium,
+        openQuiz: openQuiz,
+        closeQuiz: closeQuiz
     };
 })();

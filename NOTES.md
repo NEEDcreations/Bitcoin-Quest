@@ -111,14 +111,19 @@ now"); change freely. Source of truth on the client is
 
 | Lesson part id | Part | Part name | Lesson id (`lqPassed`) | lqProgress slug | Lesson title |
 |---|---|---|---|---|---|
-| `lesson_walls` | Walls | Genesis Stone | `lq_what_is_bitcoin` | `what-is-bitcoin` | What is Bitcoin? |
-| `lesson_keep` | Keep | Proof-of-Work Keystone | `lq_mining` | `mining` | Mining & Proof of Work |
-| `lesson_tower` | Node Tower | Node Beacon | `lq_nodes` | `nodes` | Nodes & Decentralization |
-| `lesson_vault` | Vault | Vault Key | `lq_self_custody` | `self-custody` | Self-Custody & Your Keys |
-| `lesson_turret` | Lightning Turret | Lightning Coil | `lq_lightning` | `lightning` | The Lightning Network |
+| `lesson_walls` | Walls | Wall Banner | `lq_what_is_bitcoin` | `what-is-bitcoin` | What is Bitcoin? |
+| `lesson_keep` | Keep | Keep Cornerstone | `lq_mining` | `mining` | Mining & Proof of Work |
+| `lesson_tower` | Node Tower | Tower Lens | `lq_nodes` | `nodes` | Nodes & Decentralization |
+| `lesson_vault` | Vault | Vault Seal | `lq_self_custody` | `self-custody` | Self-Custody & Your Keys |
+| `lesson_turret` | Lightning Turret | Turret Coil | `lq_lightning` | `lightning` | The Lightning Network |
 
 These are the first five of the eight Learning Quests in `LQ_TOPICS` order (the
 order players see them). Scarcity, Why Bitcoin and Privacy grant nothing here.
+
+Part names now follow `/workspace/learn/citadel-lesson-parts.md` (Learn/Quests,
+Nov 19). That file pairs each part with two lessons, and the pairs differ from
+the `lqPassed` column above. The lesson check below follows the file; the
+`lqPassed` grant above is unchanged. See "Lesson check" for the open question.
 
 ## Firestore fields the UI reads
 
@@ -267,3 +272,75 @@ that sets `citadel.lessonParts.<id>` for each mapped lesson in server-only
 - #322's `premium.js` is not on this base. The wiring uses it when present and
   otherwise a local copy of its `summarize` rules on `premium_entitlements`.
 - Rules emulator suites were not run (a Java process holds the emulator ports).
+
+## Lesson check (F3 prep, branch feat/citadel-lesson-quiz-1119)
+
+**NEVER DEPLOYED:** `issueLessonQuiz` and `submitLessonQuiz` are exported from
+`functions/index.js` and have never been deployed anywhere. Deploy by name
+only, after review, Red Team GO and Security sign-off. The rules entries for
+`citadel_quiz_sets` and `citadel_quiz_state` must ship with or before them.
+
+Files: `functions/src/citadelLessonQuiz.js` (logic),
+`functions/src/citadelLessonQuizFns.js` (wiring), `functions/src/citadelQuizBank.js`
+(private bank loader and shape check), the quiz modal in `citadel-shop.js`,
+`tests/test-citadel-lesson-quiz.js`. SW `btc-archive-v2625`; `citadel-shop.js`
+pin `20261119_v2625` in `quests.js`; `quests.js` and `ranking.js` pins
+`20261119_v2625` in `index.html` and `404.html` (`ranking.js` adds the two
+callables to `APP_CHECK_CALLABLES` so the client waits for an App Check token). `citadel-shop.js` is now 36,654 B raw, 10,705 B gzip (budget 30 KB).
+
+### How it works
+
+| Callable | Input | Output |
+|---|---|---|
+| `issueLessonQuiz` | `{ lessonPartId }` | `{ success, quizId, lessonPartId, partName, passMark, total, expiresAtMs, questions: [{ q, options[4] }] }` |
+| `submitLessonQuiz` | `{ quizId, answers: [5 option indexes] }` | `{ success, lessonPartId, passed, score, total, passMark, granted, lessonParts, retryAtMs? }` |
+
+- 5 questions drawn at random from the part's 16, options shuffled. The answer
+  key stays in `citadel_quiz_sets/{quizId}` and is dropped once the set is used.
+- 4 of 5 passes and sets `users/{uid}.citadel.lessonParts[lessonPartId]` once.
+  No XP or OrangeTix. Submit returns only the score, not which answers were right.
+- A miss locks that part's check for 10 minutes. Only the newest set per part is
+  valid, so opening several sets at once does not allow parallel guessing.
+- A set is tied to the uid that got it, used once, and valid 30 minutes. An
+  unknown id and another player's id both return `quiz_invalid`.
+- Error codes: the shop's codes plus `already_owned`, `retry_wait`,
+  `quiz_invalid`, `quiz_used`, `quiz_expired`, `quiz_unavailable`.
+
+### Checks reused from claimLessonParts
+
+`citadelShop.js` now has `lessonGrantPrecheck(context)` (signed in, not a guest
+via `guestGate.isGuestCaller`, kill switch via `killSwitch.isOffline`, shop open
+date, account age 7 days with unknown age failing closed) and
+`lessonGrantBlocked(user, ledger)` (`rewardBlocked` from `cipherClaim.js`:
+`ban_reason`, `banned`, `satsDisabled`, `faucet_ledger` ban). `claimLessonParts`
+calls the same two, so its behavior is unchanged. Both quiz callables run the
+precheck on issue and on submit, and the ban check inside each transaction.
+App Check: same `runWith({ enforceAppCheck: true })` as `claimLessonParts`.
+Like `claimLessonParts`, no second-factor step-up.
+
+### Private bank
+
+`functions/private-bank/citadel-lesson-quiz.json` (gitignored, never committed,
+never in hosting: `firebase.json` ignores `functions/**`). It must be copied in
+before a functions deploy; without it both callables return `quiz_unavailable`.
+A backup copy is in `/workspace/private/citadel-lesson-quiz-bank-20261119.json`.
+80 new questions (16 per part) written from the lesson slides and the
+whitepaper and Lightning node quest topics. They are not copies of the
+`learning-quests.js` or `quests.js` banks: those answers ship to every browser
+and the repo is public. A test checks that no question text appears in client files.
+
+### Retention
+
+`citadel_quiz_sets` `expireAt` = set expiry + 14 days; `citadel_quiz_state`
+`expireAt` = last activity (or retry time) + 14 days. No TTL policy created.
+No email, IP or wallet fields. Logs use masked uids.
+
+### Open for Phil
+
+- Pass mark 4 of 5, retry wait 10 minutes, set valid 30 minutes (TODO(phil) in
+  `citadelLessonQuiz.js`).
+- Quiz vs `lqPassed`: the check is an extra way to earn a part; the `lqPassed`
+  grant in `claimLessonParts` is unchanged. The Learn note says `lqPassed`
+  comes from the browser, so Phil may want the check to replace it.
+- Mapping: the check uses the Learn file's lesson pairs; the `lqPassed` grant
+  still uses the older one-lesson map. They should be made to match.

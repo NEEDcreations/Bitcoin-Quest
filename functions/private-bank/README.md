@@ -25,3 +25,11 @@ That file is gitignored. It is JSON with a `questions` array. Each row has `q`, 
 `node functions/scripts/upload-trivia-key.js functions/private-bank/trivia-key.json`
 
 Dry-run is the default and writes nothing. Add `--apply` to store the key at `private_banks/trivia`. The command prints a count only.
+
+## Citadel lesson check bank
+
+Place the bank at:
+
+`functions/private-bank/citadel-lesson-quiz.json`
+
+That file is gitignored. It is JSON with a `parts` object keyed by lesson part id (`lesson_keep`, `lesson_walls`, `lesson_tower`, `lesson_turret`, `lesson_vault`), 16 questions each. Each question has `id`, `q`, `a` (the correct text) and `w` (three wrong options). `issueLessonQuiz` and `submitLessonQuiz` return `quiz_unavailable` until it is present. `tests/test-citadel-lesson-quiz.js` checks the shape when the file exists.
