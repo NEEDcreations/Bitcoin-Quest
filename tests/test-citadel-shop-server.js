@@ -756,6 +756,29 @@ test('a set but invalid firstWindowEndMs fails closed for status, buy and build'
     assert.strictEqual((await buy(missing, PREM, 'walls', 1)).success, true, 'missing value keeps Monday weeks');
 });
 
+test('a set but invalid firstWindowEndMs fails closed for claimLessons with no writes', async function () {
+    const bad = [Date.UTC(2027, 0, 10, 5), Date.UTC(2027, 0, 11, 6), 'nope', 0, true];
+    for (const v of bad) {
+        const t = setup({ config: { firstWindowEndMs: v } });
+        const before = JSON.stringify([...t.db.store]);
+        const out = await t.svc.claimLessons(ctx(FREE));
+        assert.strictEqual(out.success, false, String(v));
+        assert.strictEqual(out.code, 'bad_window_config', String(v));
+        assert.ok(out.message && out.message.length > 0);
+        assert.strictEqual(JSON.stringify([...t.db.store]), before, 'no writes: ' + String(v));
+    }
+    const valid = setup({ config: { firstWindowEndMs: Date.UTC(2027, 0, 11, 5) } });
+    const a = await valid.svc.claimLessons(ctx(FREE));
+    assert.strictEqual(a.success, true, 'valid first window');
+    assert.ok(a.granted.length > 0);
+    const missing = setup();
+    const b = await missing.svc.claimLessons(ctx(FREE));
+    assert.strictEqual(b.success, true, 'missing value keeps Monday weeks');
+    assert.deepStrictEqual(b.granted.slice().sort(), a.granted.slice().sort());
+    const early = setup({ now: Date.UTC(2026, 11, 20, 17), config: { firstWindowEndMs: 'nope' } });
+    assert.strictEqual((await early.svc.claimLessons(ctx(FREE))).code, 'bad_window_config', 'checked before the open gate');
+});
+
 test('build replay matches the build type: lesson and paid requestIds do not cross', async function () {
     const t = setup({ config: { buildOpen: true } });
     t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 2 }, lessonParts: { lesson_keep: true } } });

@@ -141,7 +141,10 @@ function etDateKey(ms) {
 
 // Optional firstWindowEndMs (config/citadelShop.firstWindowEndMs) stretches the
 // first shop window so a Sunday open (Jan 3, 2027) can run through a later
-// reset. Unset, 0, or a non-number leaves the Monday-week behavior unchanged.
+// reset. Callers pass it only after windowEndOk accepts it (readFlags); a set
+// but invalid value never reaches here, because status, buy, build and
+// claimLessons fail closed with bad_window_config first. Unset leaves the
+// Monday-week behavior unchanged.
 function weekInfo(nowMs, firstWindowEndMs) {
     const firstEnd = Number(firstWindowEndMs);
     if (Number.isFinite(firstEnd) && firstEnd > OPENS_AT_MS && nowMs < firstEnd) {
@@ -265,8 +268,8 @@ function createCitadelShopService(deps) {
         const firstEnd = Number(d.firstWindowEndMs);
         const windowOk = windowEndOk(d.firstWindowEndMs);
         return {
-            // Fail closed: a set but invalid firstWindowEndMs stops status, buy
-            // and build with bad_window_config.
+            // Fail closed: a set but invalid firstWindowEndMs stops status, buy,
+            // build and claimLessons with bad_window_config.
             badWindow: !windowOk,
             referralWeekPremiumBuy: d.referralWeekPremiumBuy === true,
             openEarly: d.openEarly === true && !!(deps.isStaging && deps.isStaging()),
@@ -469,9 +472,11 @@ function createCitadelShopService(deps) {
     async function claimLessons(context) {
         const g = await gate(context);
         if (g) return g;
+        const flags = await readFlags();
+        if (flags.badWindow) return fail('bad_window_config');
         // Nothing opens on live before Jan 3, 2027. lqPassed is kept, so a
         // player who passed lessons earlier is granted on the first call after.
-        if (!isOpen(await readFlags(), now())) return fail('not_open');
+        if (!isOpen(flags, now())) return fail('not_open');
         const uid = context.auth.uid;
         const nowMs = now();
         const createdMs = await deps.accountCreatedMs(uid);
