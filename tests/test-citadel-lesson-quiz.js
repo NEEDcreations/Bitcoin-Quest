@@ -494,6 +494,51 @@ test('the retry lock and the rate limit are separate', async function () {
     assert.strictEqual(t.get('citadel_quiz_state/' + A + '_issues').issues.length, 1, 'a locked call is not counted');
 });
 
+test('rate limit: retryAtMs under the hourly limit is when the oldest set in the hour leaves', async function () {
+    const t = setup();
+    for (let i = 0; i < 3; i++) { await issue(t, A, 'lesson_keep'); t.advance(5 * 60 * 1000); }
+    const r = await issue(t, A, 'lesson_keep');
+    assert.strictEqual(r.code, 'quiz_rate_limited');
+    assert.strictEqual(r.retryAtMs, NOW + HOUR);
+    assert.strictEqual(r.availableAtMs, r.retryAtMs);
+    t.advance(r.retryAtMs - (NOW + 15 * 60 * 1000) - 1);
+    assert.strictEqual((await issue(t, A, 'lesson_keep')).code, 'quiz_rate_limited', 'one ms before retryAtMs');
+    t.advance(1);
+    assert.strictEqual((await issue(t, A, 'lesson_keep')).success, true, 'free at retryAtMs');
+});
+
+test('rate limit: retryAtMs under the daily limit is when the oldest set in the day leaves', async function () {
+    const t = setup();
+    let n = 0;
+    while (n < 10) {
+        for (const part of PARTS) { if (n >= 10) break; await issue(t, A, part); n++; }
+        t.advance(HOUR);
+    }
+    const r = await issue(t, A, 'lesson_vault');
+    assert.strictEqual(r.code, 'quiz_rate_limited');
+    assert.strictEqual(r.retryAtMs, NOW + 24 * HOUR);
+    assert.strictEqual(r.availableAtMs, r.retryAtMs);
+});
+
+test('rate limit: when both limits are hit, retryAtMs is the later one', function () {
+    const base = NOW;
+    const issues = [];
+    // 7 sets on other parts early in the day, then 3 on lesson_walls in the last hour.
+    for (let i = 0; i < 7; i++) issues.push({ p: 'lesson_vault', t: base + i * 60000 });
+    const late = base + 23 * HOUR + 30 * 60000;
+    for (let i = 0; i < 3; i++) issues.push({ p: 'lesson_walls', t: late + i * 60000 });
+    const now = late + 10 * 60000;
+    const r = quiz.issueAllowed(issues, 'lesson_walls', now);
+    assert.strictEqual(r.ok, false);
+    const dayFree = base + 24 * HOUR;
+    const hourFree = late + HOUR;
+    assert.ok(hourFree > dayFree);
+    assert.strictEqual(r.retryAtMs, hourFree, 'the hour limit frees up later than the day limit');
+    const r2 = quiz.issueAllowed(issues, 'lesson_keep', now);
+    assert.strictEqual(r2.retryAtMs, dayFree, 'another part only waits on the day limit');
+    assert.strictEqual(quiz.issueAllowed([], 'lesson_walls', now).ok, true);
+});
+
 test('rate doc is server-only data: expireAt, uid, part ids and times only', async function () {
     const t = setup();
     await issue(t, A, 'lesson_walls');
@@ -744,6 +789,63 @@ test('lesson rows offer the check only to signed-in players while open and not o
     assert.ok(!closed.includes('data-cs-quiz'));
     const out = CS.renderHtml(CS.computeView({}, { now: NOW, signedIn: false, open: true, flags: CS.DEFAULT_FLAGS }));
     assert.ok(!out.includes('data-cs-quiz'));
+});
+
+function rateLimitedModal(retryAtMs, code) {
+    const doc = fakeDom();
+    const sandbox = {
+        console: console, document: doc, Promise: Promise,
+        window: { btcSheet: { setCloser: function () {}, sync: function () {} } },
+        firebase: { functions: function () { return { httpsCallable: function () { return function () {
+            return Promise.resolve({ data: { success: false, code: code || 'quiz_rate_limited', message: 'You have started a lot of checks. Please try again later.', retryAtMs: retryAtMs } });
+        }; } }; } },
+    };
+    sandbox.window.document = doc;
+    vm.createContext(sandbox);
+    vm.runInContext(shopSrc, sandbox, { filename: 'citadel-shop.js' });
+    return { doc: doc, CS: sandbox.window.CitadelShop };
+}
+
+test('client retryText: local time today, time and date on another day, empty when past or missing', function () {
+    const sandbox = { window: {}, console: console };
+    vm.createContext(sandbox);
+    vm.runInContext(shopSrc, sandbox, { filename: 'citadel-shop.js' });
+    const rt = sandbox.window.CitadelShop.retryText;
+    const now = new Date(2027, 0, 13, 9, 0, 0).getTime(); // local 9:00 AM
+    const soon = new Date(2027, 0, 13, 15, 45, 0).getTime();
+    const tomorrow = new Date(2027, 0, 14, 8, 5, 0).getTime();
+    const opts = { hour: 'numeric', minute: '2-digit' };
+    assert.strictEqual(rt(soon, now), 'Try again at ' + new Date(soon).toLocaleTimeString([], opts) + '.');
+    assert.ok(!rt(soon, now).includes(' on '), 'no date when it is today');
+    const t2 = rt(tomorrow, now);
+    assert.ok(t2.startsWith('Try again at ' + new Date(tomorrow).toLocaleTimeString([], opts) + ' on '), t2);
+    assert.ok(t2.includes(new Date(tomorrow).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })));
+    assert.strictEqual(rt(now - 1, now), '');
+    assert.strictEqual(rt(undefined, now), '');
+    assert.strictEqual(rt('<b>x</b>', now), '');
+});
+
+test('client modal: quiz_rate_limited shows Try again at <time> as text', async function () {
+    const at = Date.now() + 3 * 86400000;
+    const m = rateLimitedModal(at);
+    m.CS.openQuiz('lesson_walls');
+    await new Promise(function (r) { setImmediate(r); });
+    const overlay = m.doc.body.childNodes[0];
+    const text = overlay.textContent;
+    assert.ok(text.includes('You have started a lot of checks.'));
+    assert.ok(text.includes(m.CS.retryText(at)), text);
+    assert.ok(text.includes('Try again at '));
+    const retry = all(overlay, function (n) { return n.className === 'cs-q-msg cs-q-retry'; });
+    assert.strictEqual(retry.length, 1);
+    assert.strictEqual(retry[0].getAttribute('data-cs-retry-at'), String(at));
+    const past = rateLimitedModal(Date.now() - 1000);
+    past.CS.openQuiz('lesson_walls');
+    await new Promise(function (r) { setImmediate(r); });
+    assert.ok(!past.doc.body.childNodes[0].textContent.includes('Try again at'), 'no time for a past retryAtMs');
+    const other = rateLimitedModal(Date.now() + 60000, 'retry_wait');
+    other.CS.openQuiz('lesson_walls');
+    await new Promise(function (r) { setImmediate(r); });
+    assert.ok(!other.doc.body.childNodes[0].textContent.includes('Try again at'), 'only for quiz_rate_limited');
 });
 
 test('no em-dashes in new code', function () {

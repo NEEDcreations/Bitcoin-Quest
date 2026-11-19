@@ -432,11 +432,30 @@
         if (text) b.appendChild(el('p', 'cs-q-msg', text));
         return b;
     }
+    // 'Try again at 3:45 PM' in the player's local time, with the date when it
+    // is not today. Returns '' for a missing or past time.
+    function retryText(retryAtMs, nowMs) {
+        var ms = Number(retryAtMs);
+        var now = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (!isFinite(ms) || ms <= now) return '';
+        var at = new Date(ms);
+        var today = new Date(now);
+        var time = at.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        var sameDay = at.getFullYear() === today.getFullYear() && at.getMonth() === today.getMonth() && at.getDate() === today.getDate();
+        if (sameDay) return 'Try again at ' + time + '.';
+        return 'Try again at ' + time + ' on ' + at.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + '.';
+    }
     function quizResult(d, name) {
         var b = quizBody(null);
         if (!b) return;
         if (!d || !d.success) {
             b.appendChild(el('p', 'cs-q-msg', (d && d.message) || 'Something went wrong'));
+            var retry = d && d.code === 'quiz_rate_limited' ? retryText(d.retryAtMs) : '';
+            if (retry) {
+                var rp = el('p', 'cs-q-msg cs-q-retry', retry);
+                rp.setAttribute('data-cs-retry-at', String(Number(d.retryAtMs)));
+                b.appendChild(rp);
+            }
         } else {
             var msg = d.passed
                 ? 'You got ' + d.score + ' of ' + d.total + '. ' + (d.granted ? name + ' is yours.' : 'You already have ' + name + '.')
@@ -582,6 +601,7 @@
         CALLABLES: CALLABLES,
         openPremium: openPremium,
         openQuiz: openQuiz,
-        closeQuiz: closeQuiz
+        closeQuiz: closeQuiz,
+        retryText: retryText
     };
 })();

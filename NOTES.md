@@ -292,11 +292,11 @@ Files: `functions/src/citadelLessonQuiz.js` (logic),
 `functions/src/citadelLessonQuizFns.js` (wiring), `functions/src/citadelQuizBank.js`
 (private bank loader and shape check), the quiz modal in `citadel-shop.js`,
 `tests/test-citadel-lesson-quiz.js`. After merging feat/citadel-collect-build-1119
-the higher pins win: SW `btc-archive-v2631`, `citadel-shop.js` pin
-`20261119_v2631b` in `quests.js`, `quests.js` pin `20261119_v2631` in
-`index.html` and `404.html`; `ranking.js` pin `20261119_v2625` (`ranking.js`
+the higher pins win. The retry-time follow-up moved them to SW
+`btc-archive-v2636`, `citadel-shop.js` pin `20261119_v2636` in `quests.js`,
+`quests.js` pin `20261119_v2636` in `index.html` and `404.html`; `ranking.js` pin `20261119_v2625` (`ranking.js`
 adds the two callables to `APP_CHECK_CALLABLES` so the client waits for an App
-Check token). `citadel-shop.js` is now 39,900 B raw, 11,396 B gzip (budget 30 KB).
+Check token). `citadel-shop.js` is now 41,067 B raw, 11,787 B gzip (budget 30 KB).
 
 ### How it works
 
@@ -315,7 +315,9 @@ Check token). `citadel-shop.js` is now 39,900 B raw, 11,396 B gzip (budget 30 KB
   unknown id and another player's id both return `quiz_invalid`.
 - Error codes: the shop's codes plus `already_owned`, `retry_wait`,
   `quiz_invalid`, `quiz_used`, `quiz_expired`, `quiz_unavailable`,
-  `quiz_rate_limited` (with `availableAtMs`).
+  `quiz_rate_limited` (with `retryAtMs`, the later of the hour and day
+  limits, and `availableAtMs` as the same value). The modal shows
+  'Try again at <time>' in local time, with the date when it is not today.
 - Issue rate limit, per uid, rolling windows: at most 3 new sets per part per
   hour and 10 per day across all parts (TODO(phil): `ISSUE_LIMIT_PER_PART_HOUR`,
   `ISSUE_LIMIT_PER_DAY` in `citadelLessonQuiz.js`). Tracked in the server-only

@@ -236,14 +236,16 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2631 and quests.js loads citadel-shop.js at v2631b', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2631'"));
+test('SW is v2636 and quests.js loads citadel-shop.js at v2636', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2636'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2631b';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2636';"));
+    assert.ok(!q.includes('citadel-shop.js?v=20261119_v2631b'));
     assert.ok(!q.includes('USE XP TO CONSTRUCT YOUR OWN CITADEL'));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261119_v2625'));
-    assert.ok(read('index.html').includes('quests.js?v=20261119_v2631'));
+    assert.ok(read('index.html').includes('quests.js?v=20261119_v2636'));
+    assert.ok(!read('index.html').includes('quests.js?v=20261119_v2631'));
     assert.ok(read('index.html').includes('miniapp-share.js?v=20261119_v2631'));
     assert.ok(q.includes("z-index:400000") && q.includes('questHubShareSlot'));
     assert.ok(read('miniapp-share.js').includes("mount(doc.getElementById('questHubShareSlot'), 'quests')"));

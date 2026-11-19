@@ -111,7 +111,9 @@ function buildSet(rows, randInt) {
 }
 
 // Rolling-window issue limit. issues: [{ p: lessonPartId, t: ms }] from the
-// uid's rate doc. Returns { ok, kept } or { ok: false, availableAtMs }.
+// uid's rate doc. Returns { ok, kept } or { ok: false, retryAtMs }. When both
+// the hour and the day limit are hit, retryAtMs is the later of the two, so a
+// call at that time is not refused again.
 function issueAllowed(issues, lessonPartId, nowMs) {
     const dayAgo = nowMs - 24 * HOUR_MS;
     const hourAgo = nowMs - HOUR_MS;
@@ -119,12 +121,14 @@ function issueAllowed(issues, lessonPartId, nowMs) {
         return e && typeof e.p === 'string' && Number.isFinite(Number(e.t)) && Number(e.t) > dayAgo && Number(e.t) <= nowMs;
     }).map(function (e) { return { p: e.p, t: Number(e.t) }; }).sort(function (a, b) { return a.t - b.t; });
     const inHour = kept.filter(function (e) { return e.p === lessonPartId && e.t > hourAgo; });
+    let retryAtMs = 0;
     if (kept.length >= ISSUE_LIMIT_PER_DAY) {
-        return { ok: false, availableAtMs: kept[kept.length - ISSUE_LIMIT_PER_DAY].t + 24 * HOUR_MS };
+        retryAtMs = Math.max(retryAtMs, kept[kept.length - ISSUE_LIMIT_PER_DAY].t + 24 * HOUR_MS);
     }
     if (inHour.length >= ISSUE_LIMIT_PER_PART_HOUR) {
-        return { ok: false, availableAtMs: inHour[inHour.length - ISSUE_LIMIT_PER_PART_HOUR].t + HOUR_MS };
+        retryAtMs = Math.max(retryAtMs, inHour[inHour.length - ISSUE_LIMIT_PER_PART_HOUR].t + HOUR_MS);
     }
+    if (retryAtMs) return { ok: false, retryAtMs: retryAtMs };
     return { ok: true, kept: kept };
 }
 
@@ -181,7 +185,7 @@ function createLessonQuizService(deps) {
             // Rate limit: checked before any write, so a refused call leaves the
             // current newest set valid.
             const rate = issueAllowed((data(s[3]) || {}).issues, lessonPartId, nowMs);
-            if (!rate.ok) return fail('quiz_rate_limited', { availableAtMs: rate.availableAtMs });
+            if (!rate.ok) return fail('quiz_rate_limited', { retryAtMs: rate.retryAtMs, availableAtMs: rate.retryAtMs });
             const built = buildSet(rows, randInt);
             const expiresAtMs = nowMs + QUIZ_TTL_MS;
             tx.create(r.set, {
