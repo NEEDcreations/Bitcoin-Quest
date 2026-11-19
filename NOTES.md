@@ -293,10 +293,10 @@ Files: `functions/src/citadelLessonQuiz.js` (logic),
 (private bank loader and shape check), the quiz modal in `citadel-shop.js`,
 `tests/test-citadel-lesson-quiz.js`. After merging feat/citadel-collect-build-1119
 the higher pins win: SW `btc-archive-v2631`, `citadel-shop.js` pin
-`20261119_v2631` in `quests.js`, `quests.js` pin `20261119_v2631` in
+`20261119_v2631b` in `quests.js`, `quests.js` pin `20261119_v2631` in
 `index.html` and `404.html`; `ranking.js` pin `20261119_v2625` (`ranking.js`
 adds the two callables to `APP_CHECK_CALLABLES` so the client waits for an App
-Check token). `citadel-shop.js` is now 39,904 B raw, 11,398 B gzip (budget 30 KB).
+Check token). `citadel-shop.js` is now 39,900 B raw, 11,396 B gzip (budget 30 KB).
 
 ### How it works
 
