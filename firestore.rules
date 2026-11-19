@@ -3003,6 +3003,14 @@ service cloud.firestore {
     match /citadel_purchases/{docId} {
       allow read, write: if false;
     }
+    // Citadel lesson check (functions/src/citadelLessonQuiz.js). Issued sets hold
+    // the answer key until used, so clients never read or write either one.
+    match /citadel_quiz_sets/{docId} {
+      allow read, write: if false;
+    }
+    match /citadel_quiz_state/{docId} {
+      allow read, write: if false;
+    }
 
     match /{document=**} {
       allow read, write: if false;

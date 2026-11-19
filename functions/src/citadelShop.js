@@ -132,6 +132,12 @@ function weekInfo(nowMs, firstWindowEndMs) {
     return { key: key, endMs: endMs };
 }
 
+// Ban check for lesson-part grants: the same rewardBlocked rule as Cipher and
+// faucet claims (ban_reason, banned, satsDisabled, faucet_ledger ban).
+function lessonGrantBlocked(user, ledger) {
+    return rewardBlocked(user || {}, ledger || {});
+}
+
 function tooYoung(createdMs, nowMs) {
     return MIN_ACCOUNT_AGE_DAYS > 0 && !(Number.isFinite(createdMs) && nowMs - createdMs >= MIN_ACCOUNT_AGE_DAYS * DAY_MS);
 }
@@ -364,16 +370,28 @@ function createCitadelShopService(deps) {
 
     // Lesson parts: free and Premium alike, from server-only lqPassed. Each part
     // is granted at most once per uid; a repeat call grants nothing.
-    async function claimLessons(context) {
+    // Checks shared by every lesson-part grant path (claimLessons here and the
+    // lesson quiz in citadelLessonQuiz.js): signed in, not a guest, kill switch
+    // off, shop open, account age. Returns { fail } or { uid, nowMs }. The ban
+    // and rewardBlocked check runs inside each grant transaction
+    // (lessonGrantBlocked). App Check is enforced by the callable wiring.
+    async function lessonGrantPrecheck(context) {
         const g = await gate(context);
-        if (g) return g;
+        if (g) return { fail: g };
         // Nothing opens on live before Jan 3, 2027. lqPassed is kept, so a
         // player who passed lessons earlier is granted on the first call after.
-        if (!isOpen(await readFlags(), now())) return fail('not_open');
+        if (!isOpen(await readFlags(), now())) return { fail: fail('not_open') };
         const uid = context.auth.uid;
         const nowMs = now();
         const createdMs = await deps.accountCreatedMs(uid);
-        if (tooYoung(createdMs, nowMs)) return fail('account_age');
+        if (tooYoung(createdMs, nowMs)) return { fail: fail('account_age') };
+        return { uid: uid, nowMs: nowMs };
+    }
+
+    async function claimLessons(context) {
+        const pre = await lessonGrantPrecheck(context);
+        if (pre.fail) return pre.fail;
+        const uid = pre.uid;
         const userRef = db.collection('users').doc(uid);
         const ledgerRef = db.collection('faucet_ledger').doc(uid);
         const out = await db.runTransaction(async function (tx) {
@@ -381,7 +399,7 @@ function createCitadelShopService(deps) {
             const ledgerSnap = await tx.get(ledgerRef);
             if (!snap.exists) return fail('no_profile');
             const user = snap.data() || {};
-            if (rewardBlocked(user, ledgerSnap.exists ? (ledgerSnap.data() || {}) : {})) return fail('banned');
+            if (lessonGrantBlocked(user, ledgerSnap.exists ? (ledgerSnap.data() || {}) : {})) return fail('banned');
             const grant = pendingLessons(user);
             const lessonParts = Object.assign({}, stateFrom(user).lessonParts);
             if (!grant.length) return { success: true, granted: [], lessonParts: lessonParts };
@@ -394,7 +412,7 @@ function createCitadelShopService(deps) {
         return out;
     }
 
-    return { status: status, buy: buy, build: build, claimLessons: claimLessons };
+    return { status: status, buy: buy, build: build, claimLessons: claimLessons, lessonGrantPrecheck: lessonGrantPrecheck };
 }
 
 module.exports = {
@@ -402,6 +420,7 @@ module.exports = {
     premiumSummaryLocal,
     weekInfo,
     pendingLessons,
+    lessonGrantBlocked,
     stateFrom,
     maskUid,
     PARTS,
