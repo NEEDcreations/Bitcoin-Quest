@@ -291,10 +291,12 @@ only, after review, Red Team GO and Security sign-off. The rules entries for
 Files: `functions/src/citadelLessonQuiz.js` (logic),
 `functions/src/citadelLessonQuizFns.js` (wiring), `functions/src/citadelQuizBank.js`
 (private bank loader and shape check), the quiz modal in `citadel-shop.js`,
-`tests/test-citadel-lesson-quiz.js`. SW `btc-archive-v2625`; `citadel-shop.js`
-pin `20261119_v2625` in `quests.js`; `quests.js` and `ranking.js` pins
-`20261119_v2625` in `index.html` and `404.html` (`ranking.js` adds the two
-callables to `APP_CHECK_CALLABLES` so the client waits for an App Check token). `citadel-shop.js` is now 36,654 B raw, 10,705 B gzip (budget 30 KB).
+`tests/test-citadel-lesson-quiz.js`. After merging feat/citadel-collect-build-1119
+the higher pins win: SW `btc-archive-v2631`, `citadel-shop.js` pin
+`20261119_v2631` in `quests.js`, `quests.js` pin `20261119_v2631` in
+`index.html` and `404.html`; `ranking.js` pin `20261119_v2625` (`ranking.js`
+adds the two callables to `APP_CHECK_CALLABLES` so the client waits for an App
+Check token). `citadel-shop.js` is now 39,904 B raw, 11,398 B gzip (budget 30 KB).
 
 ### How it works
 
@@ -312,7 +314,18 @@ callables to `APP_CHECK_CALLABLES` so the client waits for an App Check token). 
 - A set is tied to the uid that got it, used once, and valid 30 minutes. An
   unknown id and another player's id both return `quiz_invalid`.
 - Error codes: the shop's codes plus `already_owned`, `retry_wait`,
-  `quiz_invalid`, `quiz_used`, `quiz_expired`, `quiz_unavailable`.
+  `quiz_invalid`, `quiz_used`, `quiz_expired`, `quiz_unavailable`,
+  `quiz_rate_limited` (with `availableAtMs`).
+- Issue rate limit, per uid, rolling windows: at most 3 new sets per part per
+  hour and 10 per day across all parts (TODO(phil): `ISSUE_LIMIT_PER_PART_HOUR`,
+  `ISSUE_LIMIT_PER_DAY` in `citadelLessonQuiz.js`). Tracked in the server-only
+  `citadel_quiz_state/{uid}_issues` doc inside the issue transaction. Checked
+  after the retry lock and before any write, so a refused call is not counted
+  and leaves the newest set valid. Separate from the 10 minute retry lock.
+- Collect now, build later: a pass only sets `citadel.lessonParts` (collected).
+  It never writes `lessonBuilt`, `stages` or `ownedStages` and never reads
+  `buildOpen`; building a lesson part still goes through `buildCitadelPart`
+  while `config/citadelShop.buildOpen` is on.
 
 ### Checks reused from claimLessonParts
 
@@ -340,13 +353,15 @@ and the repo is public. A test checks that no question text appears in client fi
 ### Retention
 
 `citadel_quiz_sets` `expireAt` = set expiry + 14 days; `citadel_quiz_state`
-`expireAt` = last activity (or retry time) + 14 days. No TTL policy created.
+`expireAt` = last activity (or retry time) + 14 days; the `{uid}_issues` rate doc
+holds only part ids and times from the last 24 hours, `expireAt` = last issue +
+24 hours + 14 days. No TTL policy created.
 No email, IP or wallet fields. Logs use masked uids.
 
 ### Open for Phil
 
-- Pass mark 4 of 5, retry wait 10 minutes, set valid 30 minutes (TODO(phil) in
-  `citadelLessonQuiz.js`).
+- Pass mark 4 of 5, retry wait 10 minutes, set valid 30 minutes, issue limits
+  3 per part per hour and 10 per day (TODO(phil) in `citadelLessonQuiz.js`).
 - Quiz vs `lqPassed`: the check is an extra way to earn a part; the `lqPassed`
   grant in `claimLessonParts` is unchanged. The Learn note says `lqPassed`
   comes from the browser, so Phil may want the check to replace it.

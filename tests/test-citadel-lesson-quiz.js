@@ -147,7 +147,9 @@ test('defaults: 5 questions, pass at 4, retry after 10 minutes, set valid 30 min
     assert.strictEqual(quiz.RETRY_WAIT_MS, 10 * 60 * 1000);
     assert.strictEqual(quiz.QUIZ_TTL_MS, 30 * 60 * 1000);
     const src = read('functions/src/citadelLessonQuiz.js');
-    assert.strictEqual((src.match(/\/\/ TODO\(phil\):/g) || []).length, 3, 'pass mark, retry wait, set expiry');
+    assert.strictEqual((src.match(/\/\/ TODO\(phil\):/g) || []).length, 5, 'pass mark, retry wait, set expiry, two rate limits');
+    assert.strictEqual(quiz.ISSUE_LIMIT_PER_PART_HOUR, 3);
+    assert.strictEqual(quiz.ISSUE_LIMIT_PER_DAY, 10);
 });
 
 test('quiz parts follow /workspace/learn/citadel-lesson-parts.md and the shop lesson part ids', function () {
@@ -196,7 +198,7 @@ test('option order is shuffled, so the right answer is not always in one slot', 
     const t = setup();
     const slots = new Set();
     for (let i = 0; i < 8; i++) {
-        const r = await issue(t, A, 'lesson_tower');
+        const r = await issue(t, A, PARTS[i % PARTS.length]);
         keyOf(t, r.quizId).forEach(function (k) { slots.add(k); });
     }
     assert.ok(slots.size >= 3, 'slots used: ' + Array.from(slots).join(','));
@@ -417,6 +419,116 @@ test('the shop service shares one precheck with claimLessonParts', function () {
     assert.strictEqual((q.match(/deps\.shopService\.lessonGrantPrecheck\(context\)/g) || []).length, 2);
     assert.strictEqual((q.match(/shop\.lessonGrantBlocked\(/g) || []).length, 2);
     assert.ok(read('functions/src/citadelShop.js').includes("const { rewardBlocked } = require('./cipherClaim');"));
+});
+
+// ---------- issue rate limit ----------
+const HOUR = 60 * 60 * 1000;
+
+test('rate limit: a 4th new set for one part within an hour is refused', async function () {
+    const t = setup();
+    for (let i = 0; i < 3; i++) {
+        assert.strictEqual((await issue(t, A, 'lesson_walls')).success, true, 'set ' + (i + 1));
+        t.advance(10 * 60 * 1000);
+    }
+    const fourth = await issue(t, A, 'lesson_walls');
+    assert.strictEqual(fourth.success, false);
+    assert.strictEqual(fourth.code, 'quiz_rate_limited');
+    assert.strictEqual(fourth.availableAtMs, NOW + HOUR, 'the oldest of the 3 leaves the window');
+    assert.strictEqual((await issue(t, A, 'lesson_vault')).success, true, 'the hour cap is per part');
+    assert.strictEqual((await issue(t, B, 'lesson_walls')).success, true, 'and per uid');
+});
+
+test('rate limit: the hour window rolls over', async function () {
+    const t = setup();
+    for (let i = 0; i < 3; i++) await issue(t, A, 'lesson_tower');
+    t.advance(HOUR - 1);
+    assert.strictEqual((await issue(t, A, 'lesson_tower')).code, 'quiz_rate_limited');
+    t.advance(1);
+    assert.strictEqual((await issue(t, A, 'lesson_tower')).success, true, 'exactly one hour later a slot is free');
+});
+
+test('rate limit: 10 new sets per day across all parts, then the day window rolls over', async function () {
+    const t = setup();
+    let n = 0;
+    for (let round = 0; round < 3 && n < 10; round++) {
+        for (const part of PARTS) {
+            if (n >= 10) break;
+            assert.strictEqual((await issue(t, A, part)).success, true, 'set ' + (n + 1));
+            n++;
+        }
+        t.advance(HOUR);
+    }
+    const eleventh = await issue(t, A, 'lesson_vault');
+    assert.strictEqual(eleventh.code, 'quiz_rate_limited');
+    assert.strictEqual(eleventh.availableAtMs, NOW + 24 * HOUR);
+    t.advance(22 * HOUR - 1); // the loop left the clock at NOW + 2h
+    assert.strictEqual((await issue(t, A, 'lesson_vault')).code, 'quiz_rate_limited', 'still inside the day');
+    t.advance(1);
+    assert.strictEqual((await issue(t, A, 'lesson_vault')).success, true, 'the first set left the 24h window');
+    const rate = t.get('citadel_quiz_state/' + A + '_issues');
+    assert.ok(rate.issues.length <= 10, 'old entries are pruned');
+});
+
+test('a rate-limited call does not invalidate the current newest set', async function () {
+    const t = setup();
+    await issue(t, A, 'lesson_keep');
+    await issue(t, A, 'lesson_keep');
+    const newest = await issue(t, A, 'lesson_keep');
+    const before = t.get('citadel_quiz_state/' + A + '_lesson_keep');
+    const refused = await issue(t, A, 'lesson_keep');
+    assert.strictEqual(refused.code, 'quiz_rate_limited');
+    assert.deepStrictEqual(t.get('citadel_quiz_state/' + A + '_lesson_keep'), before, 'state untouched');
+    assert.strictEqual(t.get('citadel_quiz_state/' + A + '_issues').issues.length, 3, 'a refused call is not counted');
+    const g = await submit(t, A, newest.quizId, keyOf(t, newest.quizId));
+    assert.strictEqual(g.passed, true, 'the newest set still grades and grants');
+    assert.strictEqual(g.granted, true);
+});
+
+test('the retry lock and the rate limit are separate', async function () {
+    const t = setup();
+    const r = await issue(t, A, 'lesson_turret');
+    await submit(t, A, r.quizId, answersWith(keyOf(t, r.quizId), 0));
+    const locked = await issue(t, A, 'lesson_turret');
+    assert.strictEqual(locked.code, 'retry_wait', 'a miss gives retry_wait, not quiz_rate_limited');
+    assert.ok(!('availableAtMs' in locked));
+    assert.strictEqual(t.get('citadel_quiz_state/' + A + '_issues').issues.length, 1, 'a locked call is not counted');
+});
+
+test('rate doc is server-only data: expireAt, uid, part ids and times only', async function () {
+    const t = setup();
+    await issue(t, A, 'lesson_walls');
+    const rate = t.get('citadel_quiz_state/' + A + '_issues');
+    assert.deepStrictEqual(Object.keys(rate).sort(), ['expireAt', 'issues', 'uid']);
+    assert.deepStrictEqual(Object.keys(rate.issues[0]).sort(), ['p', 't']);
+    assert.strictEqual(Date.parse(rate.expireAt), NOW + 24 * HOUR + 14 * 86400000);
+});
+
+// ---------- collect now, build later (feat/citadel-collect-build-1119) ----------
+test('a quiz pass only collects the lesson part; building still needs buildOpen', async function () {
+    const PREM_ENT = { subscriptionUntilMs: NOW + 20 * 86400000, subscriptionPlan: 'monthly' };
+    for (const buildOpen of [false, true]) {
+        const t = setup({ config: { buildOpen: buildOpen } });
+        t.db.store.set('premium_entitlements/' + A, clone(PREM_ENT));
+        const r = await issue(t, A, 'lesson_walls');
+        const g = await submit(t, A, r.quizId, keyOf(t, r.quizId));
+        assert.strictEqual(g.granted, true);
+        const c = t.get('users/' + A).citadel;
+        assert.deepStrictEqual(Object.keys(c), ['lessonParts'], 'quiz writes nothing but lessonParts');
+        assert.ok(!c.lessonBuilt && !c.stages && !c.ownedStages);
+        const b = await t.shop.build(ctx(A), { lessonPartId: 'lesson_walls', requestId: 'reqQuizBuild1' });
+        if (buildOpen) {
+            assert.strictEqual(b.success, true, JSON.stringify(b));
+            assert.strictEqual(t.get('users/' + A).citadel.lessonBuilt.lesson_walls, true);
+        } else {
+            assert.strictEqual(b.code, 'not_build_open');
+            assert.ok(!t.get('users/' + A).citadel.lessonBuilt);
+        }
+    }
+});
+
+test('quiz code never touches build state or buildOpen', function () {
+    const q = read('functions/src/citadelLessonQuiz.js');
+    assert.ok(!/lessonBuilt|ownedStages|stages\s*:|buildOpen|\.build\(/.test(q.replace(/\/\/.*$/gm, '')));
 });
 
 // ---------- retention, rules, logs ----------

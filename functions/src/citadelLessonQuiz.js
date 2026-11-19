@@ -22,6 +22,7 @@
 // Collections (Admin SDK only; rules deny all client access):
 //   citadel_quiz_sets/{quizId}               one issued set, tied to uid, single use
 //   citadel_quiz_state/{uid}_{lessonPartId}  active set id and retry time
+//   citadel_quiz_state/{uid}_issues          issue times for the rate limit (last 24h)
 // Neither holds email, IP or wallet fields. expireAt is for a future TTL policy
 // (none is created here).
 
@@ -35,6 +36,13 @@ const PASS_MARK = 4;
 const RETRY_WAIT_MS = 10 * 60 * 1000;
 // TODO(phil): how long an issued set stays valid (30 minutes is a guess).
 const QUIZ_TTL_MS = 30 * 60 * 1000;
+// TODO(phil): issue rate limit per uid. At most 3 new sets per part in any
+// rolling hour and 10 per rolling day across all parts, so repeated calls
+// cannot page through a part's 16 questions. Separate from the retry lock.
+const ISSUE_LIMIT_PER_PART_HOUR = 3;
+// TODO(phil): see above.
+const ISSUE_LIMIT_PER_DAY = 10;
+const HOUR_MS = 60 * 60 * 1000;
 const KEEP_DAYS = 14;
 const DAY_MS = 86400000;
 
@@ -53,6 +61,7 @@ const QUIZ_PARTS = Object.freeze({
 const MESSAGES = Object.assign({}, shop.MESSAGES, {
     already_owned: 'You already have that lesson part.',
     quiz_unavailable: 'Lesson checks are not available right now.',
+    quiz_rate_limited: 'You have started a lot of checks. Please try again later.',
     retry_wait: 'You can try this check again in 10 minutes.',
     quiz_invalid: 'That check is not valid. Start a new one.',
     quiz_used: 'That check was already used. Start a new one.',
@@ -101,6 +110,24 @@ function buildSet(rows, randInt) {
     return { questions: questions, key: key, ids: ids };
 }
 
+// Rolling-window issue limit. issues: [{ p: lessonPartId, t: ms }] from the
+// uid's rate doc. Returns { ok, kept } or { ok: false, availableAtMs }.
+function issueAllowed(issues, lessonPartId, nowMs) {
+    const dayAgo = nowMs - 24 * HOUR_MS;
+    const hourAgo = nowMs - HOUR_MS;
+    const kept = (Array.isArray(issues) ? issues : []).filter(function (e) {
+        return e && typeof e.p === 'string' && Number.isFinite(Number(e.t)) && Number(e.t) > dayAgo && Number(e.t) <= nowMs;
+    }).map(function (e) { return { p: e.p, t: Number(e.t) }; }).sort(function (a, b) { return a.t - b.t; });
+    const inHour = kept.filter(function (e) { return e.p === lessonPartId && e.t > hourAgo; });
+    if (kept.length >= ISSUE_LIMIT_PER_DAY) {
+        return { ok: false, availableAtMs: kept[kept.length - ISSUE_LIMIT_PER_DAY].t + 24 * HOUR_MS };
+    }
+    if (inHour.length >= ISSUE_LIMIT_PER_PART_HOUR) {
+        return { ok: false, availableAtMs: inHour[inHour.length - ISSUE_LIMIT_PER_PART_HOUR].t + HOUR_MS };
+    }
+    return { ok: true, kept: kept };
+}
+
 function grade(key, answers) {
     let score = 0;
     for (let i = 0; i < key.length; i++) if (answers[i] === key[i]) score++;
@@ -122,6 +149,7 @@ function createLessonQuizService(deps) {
             user: db.collection('users').doc(uid),
             ledger: db.collection('faucet_ledger').doc(uid),
             state: db.collection('citadel_quiz_state').doc(uid + '_' + lessonPartId),
+            rate: db.collection('citadel_quiz_state').doc(uid + '_issues'),
             set: quizId ? db.collection('citadel_quiz_sets').doc(quizId) : null,
         };
     }
@@ -142,7 +170,7 @@ function createLessonQuizService(deps) {
         const r = refs(uid, lessonPartId, quizId);
         const out = await db.runTransaction(async function (tx) {
             const nowMs = now();
-            const s = await Promise.all([tx.get(r.user), tx.get(r.ledger), tx.get(r.state)]);
+            const s = await Promise.all([tx.get(r.user), tx.get(r.ledger), tx.get(r.state), tx.get(r.rate)]);
             const user = data(s[0]);
             if (!user) return fail('no_profile');
             if (shop.lessonGrantBlocked(user, data(s[1]) || {})) return fail('banned');
@@ -150,11 +178,19 @@ function createLessonQuizService(deps) {
             const st = data(s[2]) || {};
             const retryAtMs = Number(st.retryAtMs) || 0;
             if (retryAtMs > nowMs) return fail('retry_wait', { retryAtMs: retryAtMs });
+            // Rate limit: checked before any write, so a refused call leaves the
+            // current newest set valid.
+            const rate = issueAllowed((data(s[3]) || {}).issues, lessonPartId, nowMs);
+            if (!rate.ok) return fail('quiz_rate_limited', { availableAtMs: rate.availableAtMs });
             const built = buildSet(rows, randInt);
             const expiresAtMs = nowMs + QUIZ_TTL_MS;
             tx.create(r.set, {
                 uid: uid, lessonPartId: lessonPartId, questionIds: built.ids, key: built.key,
                 issuedAtMs: nowMs, expiresAtMs: expiresAtMs, used: false, expireAt: expireAt(expiresAtMs),
+            });
+            tx.set(r.rate, {
+                uid: uid, issues: rate.kept.concat([{ p: lessonPartId, t: nowMs }]),
+                expireAt: expireAt(nowMs + 24 * HOUR_MS),
             });
             tx.set(r.state, {
                 uid: uid, lessonPartId: lessonPartId, activeQuizId: quizId, issuedAtMs: nowMs,
@@ -239,6 +275,9 @@ module.exports = {
     createLessonQuizService,
     buildSet,
     grade,
+    issueAllowed,
+    ISSUE_LIMIT_PER_PART_HOUR,
+    ISSUE_LIMIT_PER_DAY,
     QUIZ_PARTS,
     QUESTIONS_PER_QUIZ,
     PASS_MARK,
