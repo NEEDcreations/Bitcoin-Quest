@@ -249,6 +249,8 @@ const TESTS = [
     { name: 'Name tag picker (shownTag)', file: 'test-shown-tag.js' },
     { name: 'Flex single award', file: 'test-flex-single-award.js' },
     { name: 'Android assetlinks', file: 'test-assetlinks.js' },
+    { name: 'Staging build output guards', file: 'test-staging-build-guards.js' },
+    { name: 'Firestore backup copy guards', file: 'test-backup-copy-guards.js' },
     { name: 'New-user fixes (Week 1)', file: 'test-onboarding-w1-1125.js' },
     { name: 'Guided tour for new players', file: 'test-guided-tour.js' },
     { name: 'Username repick', file: 'test-username-repick.js' },
