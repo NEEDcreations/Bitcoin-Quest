@@ -232,7 +232,7 @@ test('boot injects a compact in-flow tree above the Favor banner with countdown 
     if (count && count.parentNode) assert.strictEqual(count.parentNode.id, 'seasonalThemeControls');
     if (mute && mute.parentNode) assert.strictEqual(mute.parentNode.id, 'seasonalThemeControls');
     if (count && count.textContent) {
-        assert.ok(/\d+d/.test(count.textContent) || /Merry Christmas/.test(count.textContent));
+        assert.ok(/Christmas in \d+d/.test(count.textContent) || /Merry Christmas/.test(count.textContent));
         assert.ok(count.textContent.indexOf('🎄') >= 0 || /Merry Christmas/.test(count.textContent));
     }
     if (mute) {
@@ -262,7 +262,7 @@ test('countdown is to Dec 25, 2026 00:00 ET, merry on the 25th, hidden Dec 26–
     assert.strictEqual(eve.hours, 0);
     assert.strictEqual(eve.minutes, 0);
     assert.strictEqual(eve.seconds, 0);
-    assert.strictEqual(themes.formatCountdown(eve), '🎄 1d 00h 00m 00s ₿');
+    assert.strictEqual(themes.formatCountdown(eve), '🎄 Christmas in 1d 0h 00m 00s');
     const almost = themes.countdownState(etDate('2026-12-24T23:59:59-05:00'));
     assert.strictEqual(almost.mode, 'countdown');
     assert.strictEqual(almost.days, 0);
@@ -302,15 +302,105 @@ test('countdown chip uses high-contrast Bitcoin orange, and snow/melody stay non
     assert.ok(!/audio\/|\.mp3|\.ogg|\.wav/.test(src));
 });
 
+test('countdown label says Christmas in, stays compact, and keeps merry/hidden states', () => {
+    const src = read('seasonal-themes.js');
+    assert.ok(src.includes('Christmas in'));
+    assert.ok(src.includes('max-width:360px') && src.includes('0.66rem'));
+    assert.strictEqual(themes.formatCountdown(themes.countdownState(etDate('2026-12-06T20:00:00-05:00'))), '🎄 Christmas in 18d 4h 00m 00s');
+    assert.strictEqual(themes.formatCountdown({ mode: 'merry' }), 'Merry Christmas 🎄₿');
+    assert.strictEqual(themes.formatCountdown({ mode: 'hidden' }), '');
+});
+
+test('mute then unmute never layers a second melody loop', () => {
+    function MockGain() {
+        this.gain = {
+            value: 0.0001,
+            setValueAtTime: function (v) { this.value = v; },
+            linearRampToValueAtTime: function () {},
+            exponentialRampToValueAtTime: function () {},
+            cancelScheduledValues: function () {}
+        };
+        this.disconnected = false;
+    }
+    MockGain.prototype.connect = function () {};
+    MockGain.prototype.disconnect = function () { this.disconnected = true; };
+
+    function MockOsc() {
+        this.started = false;
+        this.stopCalls = 0;
+        this.disconnected = false;
+        this._bqStopped = false;
+        this.type = 'sine';
+        this.frequency = { value: 0 };
+    }
+    MockOsc.prototype.connect = function () {};
+    MockOsc.prototype.start = function () { this.started = true; };
+    MockOsc.prototype.stop = function () { this.stopCalls += 1; };
+    MockOsc.prototype.disconnect = function () { this.disconnected = true; };
+
+    function MockAC() {
+        this.currentTime = 0;
+        this.state = 'running';
+        this.destination = {};
+    }
+    MockAC.prototype.createOscillator = function () { return new MockOsc(); };
+    MockAC.prototype.createGain = function () { return new MockGain(); };
+    MockAC.prototype.resume = function () { this.state = 'running'; };
+
+    const home = { id: 'home', classList: { contains: function () { return false; } } };
+    const doc = {
+        getElementById: function (id) { return id === 'home' ? home : null; },
+        querySelectorAll: function () { return []; }
+    };
+
+    const melody = themes._testMelody;
+    melody.install({ AC: MockAC, doc: doc, unlocked: true });
+    melody.start();
+    const first = melody.state();
+    assert.ok(first.playing, 'melody should start');
+    assert.strictEqual(first.schedulers, 1, 'exactly one scheduler after start');
+    assert.ok(first.liveNodes > 0, 'notes should be scheduled');
+    const firstLive = first.liveNodes;
+
+    for (let i = 0; i < 5; i++) {
+        melody.setMuted(true);
+        const off = melody.state();
+        assert.strictEqual(off.playing, false, 'muted pass ' + i);
+        assert.strictEqual(off.schedulers, 0, 'no scheduler while muted, pass ' + i);
+        assert.strictEqual(off.liveNodes, 0, 'all live nodes stopped, pass ' + i);
+        assert.ok(off.stoppedNodes >= firstLive, 'old nodes marked stopped, pass ' + i);
+        melody.setMuted(false);
+        const on = melody.state();
+        assert.ok(on.playing, 'unmuted pass ' + i);
+        assert.strictEqual(on.schedulers, 1, 'exactly one scheduler after unmute, pass ' + i);
+        assert.ok(on.liveNodes > 0, 'a fresh loop scheduled, pass ' + i);
+    }
+
+    const after = melody.state();
+    assert.strictEqual(after.schedulers, 1);
+    assert.ok(after.stoppedNodes >= firstLive * 5, 'each mute stops the previous loop');
+    // Leave/return and hide/show go through stopMelody + startMelody; same singleton.
+    melody.stop();
+    assert.strictEqual(melody.state().schedulers, 0);
+    assert.strictEqual(melody.state().liveNodes, 0);
+    melody.setUnlocked(true);
+    melody.start();
+    assert.strictEqual(melody.state().schedulers, 1);
+    melody.start();
+    melody.start();
+    assert.strictEqual(melody.state().schedulers, 1, 'calling start three times still leaves one scheduler');
+    melody.reset();
+});
+
 test('index.html and 404.html load the hook with the current buster and stay in sync', () => {
     const html = read('index.html');
     const html404 = read('404.html');
-    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2803'));
-    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2803'));
+    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2804'));
+    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2804'));
     assert.ok(html.includes('class="home-page"') && html.includes('class="home-inner"'));
     assert.strictEqual(
-        html.includes('seasonal-themes.js?v=20261209_v2803'),
-        html404.includes('seasonal-themes.js?v=20261209_v2803')
+        html.includes('seasonal-themes.js?v=20261209_v2804'),
+        html404.includes('seasonal-themes.js?v=20261209_v2804')
     );
 });
 
