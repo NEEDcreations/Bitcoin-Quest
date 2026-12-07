@@ -16,6 +16,11 @@
  * the ad-free group 20%") is assigned stably per signed-in user id.
  * Only eligible (18+) users are counted in holdout logging. Change
  * BQ_ADS_HOLDOUT_PCT only.
+ * Admins (window._isAdminClaim, set from the Firebase admin custom
+ * claim) skip the holdout and the Premium no-ads perk so they see the
+ * same ads as the ads group. Kids, Classroom, age, geo, privacy, TCTV,
+ * and other gates are unchanged. Never key this off a uid, email, or
+ * user-doc field.
  *
  * Holdout vs ads is recorded as aggregate daily-active and next-day-return
  * counts only (ads_holdout_stats/{YYYY-MM-DD}). No per-user export.
@@ -575,6 +580,16 @@
         return !!(user && user.premium && user.premium.active === true);
     }
 
+    // Same flag the rest of the app uses (settleAdminClaim in ranking.js
+    // after getIdTokenResult). A user-doc admin/role field is ignored.
+    function isAdminAccount() {
+        try {
+            return !!(root && root._isAdminClaim === true);
+        } catch (e) {
+            return false;
+        }
+    }
+
     function accountLabel(user) {
         if (!user) return '';
         return String(
@@ -861,7 +876,8 @@
         var guest = isGuestUser(user);
         var adult = hasKnownAdultAge(user);
         var id = unknown ? null : assignmentId(user);
-        var holdout = !unknown && !guest && adult && inHoldout(id, pct);
+        var admin = isAdminAccount();
+        var holdout = !unknown && !guest && adult && !admin && inHoldout(id, pct);
         var geoBlocked = isGeoBlocked(input);
         var optedOut = isPrivacyShareOptedOut(input);
         var reason = null;
@@ -876,7 +892,7 @@
             reason = 'kids';
         } else if (isClassroomAccount(user)) {
             reason = 'classroom';
-        } else if (isPremiumAccount(user)) {
+        } else if (isPremiumAccount(user) && !admin) {
             reason = 'premium';
         } else if (guest) {
             reason = 'guest';
@@ -903,7 +919,9 @@
         // ads even when the current surface has no slot, so daily-active
         // return can be compared later. Guests and no-age users are left
         // out, so holdout logging counts only eligible (18+) users.
-        if (!unknown && !tctv && !guest && adult && !isKidsAccount(user) && !isClassroomAccount(user) && !isPremiumAccount(user) && !geoBlocked) {
+        // Admins skip holdout and the Premium no-ads perk, so a signed-in
+        // adult admin is counted in the ads group when otherwise eligible.
+        if (!unknown && !tctv && !guest && adult && !isKidsAccount(user) && !isClassroomAccount(user) && !(isPremiumAccount(user) && !admin) && !geoBlocked) {
             experimentGroup = holdout ? 'holdout' : 'ads';
             if (holdout) reason = 'holdout';
             else if (!show) reason = reason || (kidsSurface ? 'kids-surface' : (sensitive ? 'sensitive' : 'surface'));
@@ -1492,6 +1510,7 @@
         deviceId: deviceId,
         assignmentId: assignmentId,
         isPremiumAccount: isPremiumAccount,
+        isAdminAccount: isAdminAccount,
         isKidsAccount: isKidsAccount,
         hasKnownAdultAge: hasKnownAdultAge,
         fetchFreshUserDoc: fetchFreshUserDoc,
