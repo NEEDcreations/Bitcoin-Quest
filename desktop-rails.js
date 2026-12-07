@@ -1,7 +1,10 @@
 // © 2024-2026 603BTC LLC. All rights reserved.
 // Desktop side rails for the signed-in Home page.
 // Shows only when the viewport is 1280px or wider AND #main is wide enough to
-// hold the 650px home column plus two rails. Phones and narrow layouts never
+// hold the 650px home column (never shrunk) plus two rails. Rails scale from
+// a slim compact width (sidebar open at 1280) up to 280px. At the narrow end
+// typography tightens, names truncate, TOP 10 hides XP, and the chat preview
+// hides (the Open chat button stays). Phones and narrow layouts never
 // build or show any of this. It adds no Firestore listeners and no new reads
 // beyond the leaderboard snapshot doc the leaderboard already caches:
 //   quests   -> mirrors the Today tiles (#em-quick-actions) already on the page
@@ -14,11 +17,15 @@
 (function () {
     'use strict';
     var MIN_VIEWPORT = 1280;
-    var CENTER = 650;      // .home-inner max-width
-    var GAP = 24;
+    var CENTER = 650;      // .home-inner is locked at 650px when rails are on
     var RAIL_MAX = 280;
-    var RAIL_MIN = 200;
-    var HOME_PAD = 60;     // .home-page left+right padding
+    var RAIL_MIN = 112;    // icon + truncated label; fits 1280 with sidebar open
+    var PAD_MIN = 8;
+    var PAD_MAX = 24;
+    var GAP_MIN = 8;
+    var GAP_MAX = 24;
+    var COMPACT_BELOW = 180; // hide chat preview, XP, long labels below this
+    var layout = null;
     var LB_DOC = 'lb_xp_alltime';
     var LB_INTERVAL = 15 * 60 * 1000;
     var built = false;
@@ -30,12 +37,12 @@
     var chatTries = 0;
 
     var QUEST_TILES = [
-        ['todayTrifectaBtn', '🎯', 'Daily Trifecta', ''],
-        ['nqSpinBtn', '🎡', 'Daily Spin', ''],
-        ['tctvWatchBtn', '📺', 'Watch Timechain TV', 'tctvWatchSub'],
-        ['todayPredictBtn', '📈', 'Predict Price', ''],
-        ['sayHiBtn', '👋', 'Say hi!', ''],
-        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub']
+        ['todayTrifectaBtn', '🎯', 'Daily Trifecta', '', 'Trifecta'],
+        ['nqSpinBtn', '🎡', 'Daily Spin', '', 'Spin'],
+        ['tctvWatchBtn', '📺', 'Watch Timechain TV', 'tctvWatchSub', 'Watch TV'],
+        ['todayPredictBtn', '📈', 'Predict Price', '', 'Predict'],
+        ['sayHiBtn', '👋', 'Say hi!', '', 'Say hi'],
+        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub', 'Flex']
     ];
 
     function esc(v) {
@@ -56,40 +63,61 @@
         st.id = 'bqRailsCss';
         st.textContent =
             '.bq-rail{display:none}' +
-            '#home.bq-rails-on{gap:' + GAP + 'px;align-items:flex-start;justify-content:center}' +
-            '#home.bq-rails-on .home-inner{flex:0 1 ' + CENTER + 'px;min-width:0}' +
-            '#home.bq-rails-on .bq-rail{display:flex;flex-direction:column;gap:14px;flex:0 0 var(--bq-rail-w,260px);width:var(--bq-rail-w,260px);' +
-                'position:sticky;top:16px;align-self:flex-start;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;text-align:left;' +
+            '#home.bq-rails-on{flex-direction:row;align-items:flex-start;justify-content:center;' +
+                'gap:var(--bq-rail-gap,8px);padding-left:var(--bq-rail-pad,8px);padding-right:var(--bq-rail-pad,8px)}' +
+            '#home.bq-rails-on .home-inner{flex:0 0 ' + CENTER + 'px;min-width:' + CENTER + 'px;max-width:' + CENTER + 'px;width:' + CENTER + 'px}' +
+            '#home.bq-rails-on .bq-rail{display:flex;flex-direction:column;gap:14px;flex:0 0 var(--bq-rail-w,260px);width:var(--bq-rail-w,260px);min-width:0;' +
+                'position:sticky;top:16px;align-self:flex-start;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-x:hidden;overflow-y:auto;text-align:left;' +
                 'scrollbar-width:thin;font-size:.85rem;color:var(--text)}' +
-            '.bq-rail-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:12px}' +
+            '.bq-rail-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:12px;min-width:0;overflow:hidden}' +
             '.bq-rail-card h3{margin:0 0 8px;font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
             '.bq-rail-card h3 small{font-size:.65rem;font-weight:700;letter-spacing:0;text-transform:none;color:var(--text-faint)}' +
-            '.bq-rail button.bq-rail-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:9px;cursor:pointer;color:var(--text);font-size:.85rem;font-weight:600}' +
+            '.bq-rail button.bq-rail-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:9px;cursor:pointer;color:var(--text);font-size:.85rem;font-weight:600;min-width:0;overflow:hidden}' +
             '.bq-rail button.bq-rail-row:hover,.bq-rail button.bq-rail-row:focus-visible{background:var(--accent-bg,rgba(247,147,26,.1))}' +
             '.bq-rail button.bq-rail-row:focus-visible{outline:2px solid var(--accent)}' +
+            '.bq-rr-full,.bq-rr-short{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+            '.bq-rr-short{display:none}' +
             '.bq-rail-row .bq-rr-sub{margin-left:auto;font-size:.7rem;color:var(--text-faint);font-weight:600;white-space:nowrap}' +
             '.bq-rail-row.is-done{opacity:.6}' +
             '.bq-rail-row.is-done .bq-rr-check{color:#22c55e}' +
-            '.bq-rr-check{width:1.1em;text-align:center;color:var(--text-faint)}' +
+            '.bq-rr-check{width:1.1em;flex:0 0 auto;text-align:center;color:var(--text-faint)}' +
             '.bq-rail-streak{display:flex;align-items:baseline;gap:8px}' +
             '.bq-rail-streak b{font-size:1.6rem;color:var(--accent);line-height:1}' +
             '.bq-rail-streak span{color:var(--text-muted);font-size:.8rem}' +
             '.bq-rail-lb{display:flex;align-items:center;gap:8px;padding:5px 6px}' +
-            '.bq-rail-lb .r{width:2.2em;color:var(--text-muted);font-weight:800;font-size:.75rem}' +
+            '.bq-rail-lb .r{width:2.2em;flex:0 0 auto;color:var(--text-muted);font-weight:800;font-size:.75rem}' +
             '.bq-rail-lb .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-            '.bq-rail-lb .x{color:var(--text-faint);font-size:.72rem;white-space:nowrap}' +
+            '.bq-rail-lb .x{color:var(--text-faint);font-size:.72rem;white-space:nowrap;flex:0 0 auto}' +
             '.bq-rail-msg{padding:5px 0;border-top:1px solid var(--border);line-height:1.3;word-break:break-word}' +
             '.bq-rail-msg:first-of-type{border-top:0}' +
             '.bq-rail-msg b{color:#6366f1;font-size:.75rem}' +
             '.bq-rail-empty{color:var(--text-faint);font-size:.78rem}' +
             '.bq-rail-btc{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
-            '.bq-rail-btc div{background:var(--bg-side,transparent);border:1px solid var(--border);border-radius:10px;padding:8px}' +
+            '.bq-rail-btc div{background:var(--bg-side,transparent);border:1px solid var(--border);border-radius:10px;padding:8px;min-width:0}' +
             '.bq-rail-btc small{display:block;color:var(--text-faint);font-size:.65rem;font-weight:700;text-transform:uppercase}' +
-            '.bq-rail-btc strong{font-size:.95rem;color:var(--heading,var(--text))}' +
+            '.bq-rail-btc strong{font-size:.95rem;color:var(--heading,var(--text));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}' +
+            /* Slim / sidebar-open at 1280: denser cards, truncated names, no chat preview or XP. */
+            '#home.bq-rails-compact .bq-rail{gap:10px;font-size:.78rem}' +
+            '#home.bq-rails-compact .bq-rail-card{padding:8px;border-radius:12px}' +
+            '#home.bq-rails-compact .bq-rail-card h3{margin-bottom:6px}' +
+            '#home.bq-rails-compact .bq-rail-card h3 small{display:none}' +
+            '#home.bq-rails-compact .bq-rail button.bq-rail-row{padding:5px 4px;gap:5px;font-size:.78rem}' +
+            '#home.bq-rails-compact .bq-rail-row:has(.bq-rr-short) .bq-rr-full{display:none}' +
+            '#home.bq-rails-compact .bq-rr-short{display:inline}' +
+            '#home.bq-rails-compact .bq-rr-sub{display:none}' +
+            '#home.bq-rails-compact .bq-rail-lb{padding:3px 2px;gap:4px}' +
+            '#home.bq-rails-compact .bq-rail-lb .r{width:1.6em;font-size:.7rem}' +
+            '#home.bq-rails-compact .bq-rail-lb .x{display:none}' +
+            '#home.bq-rails-compact #bqRailChat{display:none}' +
+            '#home.bq-rails-compact .bq-rail-streak b{font-size:1.25rem}' +
+            '#home.bq-rails-compact .bq-rail-btc{grid-template-columns:1fr;gap:4px}' +
+            '#home.bq-rails-compact .bq-rail-btc div{padding:5px 6px;display:flex;align-items:baseline;justify-content:space-between;gap:8px}' +
+            '#home.bq-rails-compact .bq-rail-btc small{display:inline}' +
+            '#home.bq-rails-compact .bq-rail-btc strong{font-size:.85rem;overflow:visible;text-overflow:unset}' +
             /* the ad host takes no space unless the ad slot inside it is showing */
-            '#bqRailAd{display:none}' +
+            'body.bq-rails-on #chatOverlayBtn{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px)!important}' +            'body.bq-rails-on #fabExpandBtn,body.bq-rails-on #fabMinimizeBtn,body.bq-rails-on.fab-tools-open #aiToolsBtn,body.bq-rails-on.fab-tools-open #dashboardFloatBtn,body.bq-rails-on.fab-tools-open #lbFloatBtn{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px + 48px + 10px)!important}' +            '#bqRailAd{display:none}' +
             '#bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])){display:block}' +
-            '#bqRailAd .bq-ad-slot{margin:0 auto}';
+            '#bqRailAd .bq-ad-slot{margin:0 auto;max-width:100%}';
         document.head.appendChild(st);
     }
 
@@ -106,7 +134,7 @@
         left.setAttribute('aria-label', 'Quick navigation and today');
         left.innerHTML =
             '<section class="bq-rail-card"><h3>Go to</h3>' +
-                nav('learn', '🎓', 'Learn') + nav('quests', '⚔️', 'Quests') + nav('tctv', '📺', 'Timechain TV') +
+                nav('learn', '🎓', 'Learn') + nav('quests', '⚔️', 'Quests') + nav('tctv', '📺', 'Timechain TV', 'TCTV') +
                 nav('chat', '💬', 'Chat') + nav('citadel', '🏰', 'Citadel') +
             '</section>' +
             '<section class="bq-rail-card"><h3>Today <small id="bqRailDone"></small></h3><div id="bqRailQuests"></div></section>' +
@@ -118,7 +146,7 @@
         right.innerHTML =
             '<section class="bq-rail-card"><h3>Top 10 <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"></div>' +
-                '<button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px">💬 Open chat</button></section>' +
+                '<button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>' +
             '<section class="bq-rail-card"><h3>Bitcoin</h3><div class="bq-rail-btc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
                 '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
             '<div id="bqRailAd" aria-label="Advertisement"></div>';
@@ -128,8 +156,10 @@
         [left, right].forEach(function (r) { r.addEventListener('click', onClick); });
         built = true;
     }
-    function nav(key, emoji, label) {
-        return '<button type="button" class="bq-rail-row" data-rail="' + key + '"><span aria-hidden="true">' + emoji + '</span>' + esc(label) + '</button>';
+    function nav(key, emoji, label, short) {
+        var lab = '<span class="bq-rr-full">' + esc(label) + '</span>';
+        if (short && short !== label) lab += '<span class="bq-rr-short">' + esc(short) + '</span>';
+        return '<button type="button" class="bq-rail-row" data-rail="' + key + '"><span aria-hidden="true">' + emoji + '</span>' + lab + '</button>';
     }
 
     // ---- actions: reuse the app's own handlers ----
@@ -162,8 +192,10 @@
             var isDone = el.classList.contains('is-done');
             var sub = q[3] && $(q[3]) ? $(q[3]).textContent : '';
             shown++; if (isDone) done++;
+            var name = '<span class="bq-rr-full">' + esc(q[2]) + '</span>';
+            if (q[4] && q[4] !== q[2]) name += '<span class="bq-rr-short">' + esc(q[4]) + '</span>';
             html += '<button type="button" class="bq-rail-row' + (isDone ? ' is-done' : '') + '" data-rail-tile="' + q[0] + '">' +
-                '<span class="bq-rr-check" aria-hidden="true">' + (isDone ? '✓' : q[1]) + '</span>' + esc(q[2]) +
+                '<span class="bq-rr-check" aria-hidden="true">' + (isDone ? '✓' : q[1]) + '</span>' + name +
                 (sub ? '<span class="bq-rr-sub">' + esc(sub) + '</span>' : '') + '</button>';
         });
         box.innerHTML = html || '<div class="bq-rail-empty">No quests yet.</div>';
@@ -175,7 +207,9 @@
         if (!el) return;
         var s = 0;
         try { if (typeof currentUser !== 'undefined' && currentUser) s = currentUser.streak || 0; } catch (e) {}
-        el.innerHTML = s > 0 ? '<b>🔥 ' + s + '</b><span>day' + (s === 1 ? '' : 's') + ' in a row</span>' : '<span>Finish a quest today to start a streak.</span>';
+        var compact = layout && layout.compact;
+        if (s > 0) el.innerHTML = '<b>🔥 ' + s + '</b>' + (compact ? '' : '<span>day' + (s === 1 ? '' : 's') + ' in a row</span>');
+        else el.innerHTML = compact ? '<span>No streak yet</span>' : '<span>Finish a quest today to start a streak.</span>';
     }
 
     // ---- paint: TOP 10 from the shared leaderboard snapshot ----
@@ -249,6 +283,7 @@
         if (!built) return;
         active = true;
         $('home').classList.add('bq-rails-on');
+        if (document.body) document.body.classList.add('bq-rails-on');
         adHost.setAttribute('data-active', '1');
         // Move the one existing home ad slot into the rail.
         var slot = $('bqAadsHome');
@@ -272,7 +307,8 @@
         if (!active) return;
         active = false;
         var home = $('home');
-        if (home) home.classList.remove('bq-rails-on');
+        if (home) { home.classList.remove('bq-rails-on'); home.classList.remove('bq-rails-compact'); }
+        if (document.body) document.body.classList.remove('bq-rails-on');
         if (adHost) adHost.setAttribute('data-active', '0');
         // Give the ad slot back to the center column, right after the hero.
         var slot = $('bqAadsHome'), hero = $('homeHero');
@@ -287,12 +323,39 @@
         if (window.innerWidth < MIN_VIEWPORT || !isSignedIn()) return false;
         var main = $('main');
         var w = (main && main.clientWidth) || window.innerWidth;
-        var railW = Math.min(RAIL_MAX, Math.floor((w - HOME_PAD - CENTER - 2 * GAP) / 2));
-        if (railW < RAIL_MIN) return false;
-        document.documentElement.style.setProperty('--bq-rail-w', railW + 'px');
+        // Border-box: horizontal padding and gaps come out of #main's width.
+        // Give leftover to the rails first, then grow gap and padding, never the 650px column.
+        var railW = Math.floor((w - CENTER - 2 * PAD_MIN - 2 * GAP_MIN) / 2);
+        if (railW < RAIL_MIN) { layout = null; return false; }
+        var pad = PAD_MIN, gap = GAP_MIN;
+        if (railW > RAIL_MAX) {
+            var extra = w - CENTER - 2 * RAIL_MAX - 2 * PAD_MIN - 2 * GAP_MIN;
+            var gapAdd = Math.min(GAP_MAX - GAP_MIN, Math.floor(extra / 2));
+            gap = GAP_MIN + gapAdd;
+            extra -= gapAdd * 2;
+            var padAdd = Math.min(PAD_MAX - PAD_MIN, Math.floor(extra / 2));
+            pad = PAD_MIN + padAdd;
+            railW = RAIL_MAX;
+        }
+        layout = { railW: railW, pad: pad, gap: gap, compact: railW < COMPACT_BELOW, mainW: w };
         return true;
     }
-    function evaluate() { if (fits()) activate(); else deactivate(); }
+    function applyLayout() {
+        if (!layout) return;
+        var root = document.documentElement;
+        if (root && root.style && root.style.setProperty) {
+            root.style.setProperty('--bq-rail-w', layout.railW + 'px');
+            root.style.setProperty('--bq-rail-pad', layout.pad + 'px');
+            root.style.setProperty('--bq-rail-gap', layout.gap + 'px');
+        }
+        var home = $('home');
+        if (home && home.classList) home.classList.toggle('bq-rails-compact', !!layout.compact);
+        if (active) { paintStreak(); paintBtc(); }
+    }
+    function evaluate() {
+        if (fits()) { activate(); applyLayout(); }
+        else deactivate();
+    }
 
     var tick = 0;
     function schedule() { clearTimeout(tick); tick = setTimeout(evaluate, 120); }
@@ -310,5 +373,5 @@
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
-    window._bqRails = { evaluate: evaluate, isActive: function () { return active; } };
+    window._bqRails = { evaluate: evaluate, isActive: function () { return active; }, layout: function () { return layout; } };
 })();

@@ -56,7 +56,7 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
     const els = {};
     const mk = (id) => {
         const el = { id, children: [], style: { setProperty() {} }, attrs: {}, listeners: {},
-            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); } },
+            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); }, toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return !!on; } },
             setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
             addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
             insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
@@ -81,8 +81,24 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
     win.innerWidth = 1100; win._bqRails.evaluate();
     assert.ok(!win._bqRails.isActive(), 'inactive below 1280');
     assert.ok(!els.home.classList.contains('bq-rails-on'));
-    win.innerWidth = 1400; els.main.clientWidth = 1080; win._bqRails.evaluate();
-    assert.ok(!win._bqRails.isActive(), 'inactive when #main is too narrow for two rails');
+    win.innerWidth = 1280; els.main.clientWidth = 960; win._bqRails.evaluate();
+    assert.ok(win._bqRails.isActive(), 'active at 1280 viewport with sidebar open (main 960)');
+    var slim = win._bqRails.layout();
+    assert.ok(slim && slim.railW >= 112 && slim.railW <= 180, 'slim rail width at 1280+sidebar, got ' + (slim && slim.railW));
+    assert.strictEqual(slim.railW, 139, '960 - 650 - 16 pad - 16 gap = 278, /2 = 139');
+    assert.ok(slim.compact, 'compact mode at the 1280+sidebar width');
+    assert.ok(els.home.classList.contains('bq-rails-compact'));
+    win.innerWidth = 1400; els.main.clientWidth = 800; win._bqRails.evaluate();
+    assert.ok(!win._bqRails.isActive(), 'inactive when #main is too narrow for 650px + two rails');
+    assert.ok(!els.home.classList.contains('bq-rails-on'));
+});
+test('rails stay slim and compact only at the narrow end, and never shrink the center column', () => {
+    assert.ok(rails.includes("RAIL_MIN = 112"));
+    assert.ok(rails.includes("COMPACT_BELOW = 180"));
+    assert.ok(rails.includes("min-width:' + CENTER + 'px"));
+    assert.ok(rails.includes("flex:0 0 ' + CENTER + 'px"));
+    assert.ok(rails.includes("#home.bq-rails-compact #bqRailChat{display:none}"));
+    assert.ok(rails.includes("#home.bq-rails-compact .bq-rail-lb .x{display:none}"));
 });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
