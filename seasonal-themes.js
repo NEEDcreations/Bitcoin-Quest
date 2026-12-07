@@ -3,14 +3,19 @@
 // today (Dec 1–31). Jan 3 (Genesis block / whitepaper) is reserved in the
 // map for a later pass — do not apply it yet.
 //
-// Christmas theme (behind homepage content):
-//  - Inline SVG tree: #F7931A ₿ star, ₿ coins, orange blocks, Lightning bolts,
-//    and a tiny Nacho-style deer ornament. No network requests.
-//  - Light CSS snow (capped flake count). Off under prefers-reduced-motion.
-//    Paused when the tab is hidden. pointer-events: none.
-//  - Quiet public-domain Jingle Bells via Web Audio (no audio file). Starts
-//    on the first homepage tap, very low gain, loops with a pause, and
-//    fades out when leaving home, hiding the tab, or when other media plays.
+// Christmas theme:
+//  - Compact inline SVG tree (fully visible, ~140–180px on mobile) in the
+//    homepage flow directly above the Satoshi's Favor banner, after the
+//    "New here?" links. #F7931A ₿ star, ₿ coins, orange blocks, Lightning
+//    bolts, and a tiny Nacho-style deer ornament. No network requests.
+//  - Countdown chip and a small 🔔 mute button sit with the tree.
+//  - Light CSS snow (capped flake count) stays page-wide. Off under
+//    prefers-reduced-motion. Paused when the tab is hidden.
+//    pointer-events: none except the mute button.
+//  - Quiet public-domain Jingle Bells via Web Audio (no audio file) at
+//    110 BPM. Starts on the first homepage tap, very low gain, loops with
+//    a pause, and fades out when leaving home, hiding the tab, or when
+//    other media plays.
 //  - Countdown to Dec 25, 2026 00:00 ET; Merry Christmas on the 25th;
 //    hidden Dec 26–31 (the tree stays).
 (function (root) {
@@ -18,14 +23,21 @@
 
     var TZ = 'America/New_York';
     var STYLE_ID = 'seasonalThemeStyles';
+    var SLOT_ID = 'seasonalThemeSlot';
     var ROOT_ID = 'seasonalThemeRoot';
+    var CONTROLS_ID = 'seasonalThemeControls';
     var SNOW_ID = 'seasonalSnow';
     var COUNT_ID = 'seasonalCountdown';
     var TOGGLE_ID = 'seasonalMelodyToggle';
     var MUTE_KEY = 'bq_seasonal_melody_muted';
     var FLAKE_COUNT = 24;
     var MELODY_GAIN = 0.04;
-    var LOOP_GAP_SEC = 5;
+    // 110 BPM is a normal Jingle Bells pace (quarter note ≈ 0.545s).
+    // The previous ship used BEAT = 0.28s (~214 BPM); the loop rest
+    // scales with the new quarter-note length so the pause feels the same.
+    var MELODY_BPM = 110;
+    var BEAT = 60 / MELODY_BPM;
+    var LOOP_GAP_SEC = 5 * (BEAT / 0.28);
     // Dec 25, 2026 00:00 America/New_York is EST (UTC-5).
     var CHRISTMAS_AT = Date.parse('2026-12-25T00:00:00-05:00');
     var MERRY_END = Date.parse('2026-12-26T00:00:00-05:00');
@@ -124,18 +136,20 @@
     }
 
     var CSS_TEXT = [
-        '.home-page{position:relative;}',
-        '.home-page .home-inner{position:relative;z-index:1;}',
-        '#' + ROOT_ID + '{',
-        'position:absolute;top:0;left:0;right:0;z-index:0;pointer-events:none;',
-        'height:100dvh;max-height:100%;',
-        'display:none;align-items:center;justify-content:center;',
-        'overflow:hidden;contain:paint;user-select:none;',
+        '#' + SLOT_ID + '{',
+        'position:relative;display:none;flex-direction:column;align-items:center;justify-content:center;',
+        'width:100%;margin:4px auto 16px;padding:4px 8px 8px;box-sizing:border-box;',
+        'z-index:1;overflow:visible;user-select:none;pointer-events:none;',
         '}',
-        '.home-page.has-seasonal-theme #' + ROOT_ID + '{display:flex;}',
-        '#' + ROOT_ID + ' svg{width:min(92vw,560px);height:auto;max-height:92%;display:block;}',
-        '#' + ROOT_ID + '{opacity:0.40;}',
-        '[data-theme="light"] #' + ROOT_ID + '{opacity:0.26;}',
+        '.home-page.has-seasonal-theme #' + SLOT_ID + '{display:flex;}',
+        '#' + ROOT_ID + '{',
+        'position:relative;display:flex;align-items:flex-end;justify-content:center;',
+        'width:100%;height:auto;overflow:visible;pointer-events:none;opacity:1;',
+        '}',
+        '#' + ROOT_ID + ' svg{display:block;width:auto;height:clamp(140px,42vw,180px);max-width:100%;max-height:180px;overflow:visible;}',
+        '@media (min-width:901px){',
+        '#' + ROOT_ID + ' svg{height:clamp(160px,16vw,220px);max-height:220px;}',
+        '}',
         '@keyframes bq-st-twinkle{0%,100%{opacity:.18}50%{opacity:.95}}',
         '#' + ROOT_ID + ' .bq-st-spark{animation:bq-st-twinkle 2.8s ease-in-out infinite;}',
         '#' + ROOT_ID + ' .bq-st-spark-2{animation-delay:.7s;animation-duration:3.4s;}',
@@ -149,31 +163,31 @@
         '@keyframes bq-st-snow{0%{transform:translate3d(0,-10px,0) rotate(0deg);opacity:0}',
         '8%{opacity:.8}92%{opacity:.8}100%{transform:translate3d(var(--bq-st-drift,20px),110vh,0) rotate(360deg);opacity:0}}',
         '#' + SNOW_ID + '.is-paused .bq-st-flake{animation-play-state:paused;}',
+        '#' + CONTROLS_ID + '{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;',
+        'flex-wrap:wrap;pointer-events:none;}',
         '#' + COUNT_ID + '{',
-        'display:inline-block;margin:0 auto 10px;padding:5px 12px;border-radius:999px;',
+        'display:inline-block;margin:0;padding:5px 12px;border-radius:999px;',
         'background:#F7931A;color:#3a1f00;font-weight:800;font-size:0.82rem;letter-spacing:.02em;',
         'line-height:1.3;font-family:Segoe UI,system-ui,sans-serif;pointer-events:none;',
         'box-shadow:0 2px 10px rgba(247,147,26,.28);}',
         '#' + COUNT_ID + '[hidden]{display:none!important;}',
         '#' + TOGGLE_ID + '{',
-        'position:fixed;right:12px;z-index:200;pointer-events:auto;',
-        'bottom:calc(var(--bq-mobile-bar-h, 72px) + env(safe-area-inset-bottom, 0px) + 10px);',
-        'width:36px;height:36px;border-radius:50%;border:1px solid rgba(247,147,26,.55);',
-        'background:rgba(15,23,42,.82);color:#F7931A;font-size:16px;line-height:1;',
-        'display:flex;align-items:center;justify-content:center;cursor:pointer;',
-        'box-shadow:0 2px 8px rgba(0,0,0,.28);}',
-        '[data-theme="light"] #' + TOGGLE_ID + '{background:rgba(255,255,255,.92);color:#9a4500;border-color:rgba(154,69,0,.4);}',
-        '@media (min-width:901px){#' + TOGGLE_ID + '{bottom:16px;right:88px;}}',
+        'position:relative;z-index:2;pointer-events:auto;flex:0 0 auto;',
+        'width:32px;height:32px;min-width:32px;min-height:32px;box-sizing:border-box;',
+        'padding:0;border-radius:50%;border:2px solid #F7931A;',
+        'background:#F7931A;color:#3a1f00;font-size:15px;line-height:1;',
+        'display:inline-flex;align-items:center;justify-content:center;cursor:pointer;',
+        'box-shadow:0 1px 4px rgba(0,0,0,.28);}',
+        '[data-theme="light"] #' + TOGGLE_ID + '{background:#F7931A;color:#3a1f00;border-color:#c86a00;}',
         '@media (prefers-reduced-motion:reduce){',
         '#' + ROOT_ID + ' .bq-st-spark{animation:none!important;opacity:.45;}',
         '#' + SNOW_ID + '{display:none!important;}',
         '}',
         '@media (max-width:420px){',
-        '#' + ROOT_ID + '{opacity:0.34;}',
-        '[data-theme="light"] #' + ROOT_ID + '{opacity:0.22;}',
-        '#' + COUNT_ID + '{font-size:0.74rem;padding:4px 10px;margin-bottom:8px;}',
+        '#' + COUNT_ID + '{font-size:0.74rem;padding:4px 10px;}',
         '}'
     ].join('');
+
 
     function ensureStyles(doc) {
         doc = doc || document;
@@ -341,22 +355,14 @@
         el.textContent = formatCountdown(state);
     }
 
-    function placeCountdown(home, doc) {
+    function placeCountdown(parent, doc) {
         var existing = doc.getElementById(COUNT_ID);
         if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
         var el = doc.createElement('p');
         el.id = COUNT_ID;
         el.setAttribute('role', 'timer');
         el.setAttribute('aria-live', 'off');
-        var title = home.querySelector ? home.querySelector('.home-title') : null;
-        if (title && title.parentNode) {
-            if (title.nextSibling) title.parentNode.insertBefore(el, title.nextSibling);
-            else title.parentNode.appendChild(el);
-        } else {
-            var inner = home.querySelector ? home.querySelector('.home-inner') : null;
-            if (inner) inner.insertBefore(el, inner.firstChild);
-            else home.appendChild(el);
-        }
+        if (parent && parent.appendChild) parent.appendChild(el);
         renderCountdown(doc);
         return el;
     }
@@ -424,8 +430,6 @@
         C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00,
         C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99
     };
-    var BEAT = 0.28;
-
     function appAudioOff() {
         try {
             if (typeof window !== 'undefined' && window.audioEnabled === false) return true;
@@ -467,32 +471,39 @@
         return false;
     }
 
-    function paintToggle(doc) {
+    function paintToggle(doc, btn) {
         if (!doc) return;
-        var btn = doc.getElementById(TOGGLE_ID);
+        btn = btn || (doc.getElementById && doc.getElementById(TOGGLE_ID));
         if (!btn) return;
         var muted = melodyMuted();
         btn.textContent = muted ? '🔕' : '🔔';
         btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-        btn.setAttribute('aria-label', muted ? 'Unmute Christmas melody' : 'Mute Christmas melody');
-        btn.title = muted ? 'Unmute Christmas melody' : 'Mute Christmas melody';
+        btn.setAttribute('aria-label', muted ? 'Unmute Christmas music' : 'Mute Christmas music');
+        btn.title = muted ? 'Unmute Christmas music' : 'Mute Christmas music';
     }
 
-    function placeToggle(home, doc) {
+    function placeToggle(parent, doc) {
         var existing = doc.getElementById(TOGGLE_ID);
         if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
         var btn = doc.createElement('button');
         btn.id = TOGGLE_ID;
         btn.type = 'button';
         if (btn.addEventListener) {
+            // Stop the document-level first-tap listener so a first press
+            // on the bell starts or mutes once, instead of starting then muting.
+            btn.addEventListener('pointerdown', function (ev) {
+                ev.stopPropagation();
+            });
             btn.addEventListener('click', function (ev) {
                 ev.preventDefault();
                 ev.stopPropagation();
                 audio.unlocked = true;
-                setMelodyMuted(!melodyMuted());
+                if (melodyMuted()) setMelodyMuted(false);
+                else if (!audio.playing) startMelody();
+                else setMelodyMuted(true);
             });
         }
-        home.appendChild(btn);
+        if (parent && parent.appendChild) parent.appendChild(btn);
         paintToggle(doc);
         return btn;
     }
@@ -640,25 +651,55 @@
         homeObserver.observe(home, { attributes: true, attributeFilter: ['class'] });
     }
 
+    function themeInsertAnchor(home, doc) {
+        var today = doc.getElementById ? doc.getElementById('todayCard') : null;
+        if (today && today.parentNode) return { parent: today.parentNode, before: today };
+        var favor = doc.getElementById ? doc.getElementById('todayFavorStrip') : null;
+        if (favor && favor.parentNode) return { parent: favor.parentNode, before: favor };
+        var links = home && home.querySelector ? home.querySelector('.bq-start-links') : null;
+        if (links && links.parentNode) {
+            return { parent: links.parentNode, before: links.nextSibling || null };
+        }
+        var inner = home && home.querySelector ? home.querySelector('.home-inner') : null;
+        if (inner) return { parent: inner, before: null };
+        return { parent: home, before: null };
+    }
+
     function applyChristmasTree(home, doc) {
         doc = doc || document;
         ensureStyles(doc);
-        var existing = doc.getElementById(ROOT_ID);
-        if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
-        var snowOld = doc.getElementById(SNOW_ID);
-        if (snowOld && snowOld.parentNode) snowOld.parentNode.removeChild(snowOld);
+        var staleIds = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
+        var s, stale;
+        for (s = 0; s < staleIds.length; s++) {
+            stale = doc.getElementById ? doc.getElementById(staleIds[s]) : null;
+            if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+        }
+        var slot = doc.createElement('div');
+        slot.id = SLOT_ID;
         var root = doc.createElement('div');
         root.id = ROOT_ID;
         root.setAttribute('aria-hidden', 'true');
         root.setAttribute('data-seasonal-theme', 'bitcoin-christmas');
         root.innerHTML = christmasSvg();
-        home.insertBefore(root, home.firstChild);
+        var controls = doc.createElement('div');
+        controls.id = CONTROLS_ID;
+        slot.appendChild(root);
+        slot.appendChild(controls);
+        placeCountdown(controls, doc);
+        placeToggle(controls, doc);
+        var anchor = themeInsertAnchor(home, doc);
+        if (anchor.parent && anchor.before && anchor.parent.insertBefore) {
+            anchor.parent.insertBefore(slot, anchor.before);
+        } else if (anchor.parent && anchor.parent.appendChild) {
+            anchor.parent.appendChild(slot);
+        } else if (home && home.appendChild) {
+            home.appendChild(slot);
+        }
         var wrap = doc.createElement('div');
         wrap.innerHTML = snowHtml();
         var snow = wrap.firstChild;
-        if (snow) home.appendChild(snow);
-        placeCountdown(home, doc);
-        placeToggle(home, doc);
+        if (snow && home && home.appendChild) home.appendChild(snow);
+        paintToggle(doc);
         bindMelodyListeners(doc);
         bindHomeObserver(home, doc);
         startTick(doc);
@@ -675,7 +716,7 @@
             homeObserver.disconnect();
             homeObserver = null;
         }
-        var ids = [ROOT_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
+        var ids = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
         var i, el;
         for (i = 0; i < ids.length; i++) {
             el = doc.getElementById(ids[i]);
@@ -703,6 +744,9 @@
         CHRISTMAS_AT: CHRISTMAS_AT,
         FLAKE_COUNT: FLAKE_COUNT,
         MELODY_GAIN: MELODY_GAIN,
+        MELODY_BPM: MELODY_BPM,
+        BEAT: BEAT,
+        LOOP_GAP_SEC: LOOP_GAP_SEC,
         MUTE_KEY: MUTE_KEY,
         dateParts: dateParts,
         inInclusiveRange: inInclusiveRange,
