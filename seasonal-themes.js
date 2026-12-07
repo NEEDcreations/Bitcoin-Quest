@@ -132,7 +132,7 @@
     function formatCountdown(state) {
         if (!state || state.mode === 'hidden') return '';
         if (state.mode === 'merry') return 'Merry Christmas 🎄₿';
-        return '🎄 ' + state.days + 'd ' + pad2(state.hours) + 'h ' + pad2(state.minutes) + 'm ' + pad2(state.seconds) + 's ₿';
+        return '🎄 Christmas in ' + state.days + 'd ' + state.hours + 'h ' + pad2(state.minutes) + 'm ' + pad2(state.seconds) + 's';
     }
 
     var CSS_TEXT = [
@@ -169,6 +169,7 @@
         'display:inline-block;margin:0;padding:5px 12px;border-radius:999px;',
         'background:#F7931A;color:#3a1f00;font-weight:800;font-size:0.82rem;letter-spacing:.02em;',
         'line-height:1.3;font-family:Segoe UI,system-ui,sans-serif;pointer-events:none;',
+        'white-space:nowrap;max-width:100%;box-sizing:border-box;',
         'box-shadow:0 2px 10px rgba(247,147,26,.28);}',
         '#' + COUNT_ID + '[hidden]{display:none!important;}',
         '#' + TOGGLE_ID + '{',
@@ -185,6 +186,9 @@
         '}',
         '@media (max-width:420px){',
         '#' + COUNT_ID + '{font-size:0.74rem;padding:4px 10px;}',
+        '}',
+        '@media (max-width:360px){',
+        '#' + COUNT_ID + '{font-size:0.66rem;padding:4px 8px;letter-spacing:0;}',
         '}'
     ].join('');
 
@@ -379,7 +383,7 @@
         tickTimer = setInterval(function () {
             if (typeof document !== 'undefined' && document.hidden) return;
             renderCountdown(doc);
-            if (otherMediaPlaying(doc)) fadeMelody(false);
+            if (otherMediaPlaying(doc)) stopMelody();
         }, 1000);
     }
 
@@ -393,11 +397,12 @@
             else snow.classList.remove('is-paused');
         }
         if (hidden) {
-            fadeMelody(false);
+            stopMelody();
             stopTick();
         } else {
             renderCountdown(doc);
             startTick(doc);
+            if (audio.unlocked && !melodyMuted()) startMelody();
         }
     }
 
@@ -408,8 +413,17 @@
         timer: null,
         unlocked: false,
         playing: false,
-        listenersBound: false
+        listenersBound: false,
+        nodes: [],
+        allNodes: [],
+        gen: 0,
+        AC: null,
+        testDoc: null
     };
+
+    function melodyDoc(doc) {
+        return doc || audio.testDoc || (typeof document !== 'undefined' ? document : null);
+    }
 
     // Public-domain Jingle Bells, first strain + chorus, mid octave.
     var JINGLE_BELLS = [
@@ -452,7 +466,7 @@
             if (typeof localStorage !== 'undefined') localStorage.setItem(MUTE_KEY, on ? '1' : '0');
         } catch (e) { /* private mode */ }
         paintToggle(typeof document !== 'undefined' ? document : null);
-        if (on) fadeMelody(false);
+        if (on) stopMelody();
         else if (audio.unlocked) startMelody();
     }
 
@@ -510,13 +524,78 @@
 
     function ensureAudio() {
         if (audio.ctx) return audio.ctx;
-        var AC = (typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext);
+        var AC = audio.AC || ((typeof window !== 'undefined') && (window.AudioContext || window.webkitAudioContext));
         if (!AC) return null;
         audio.ctx = new AC();
         audio.gain = audio.ctx.createGain();
         audio.gain.gain.value = 0.0001;
         audio.gain.connect(audio.ctx.destination);
         return audio.ctx;
+    }
+
+    function trackNode(node) {
+        if (!node) return node;
+        audio.nodes.push(node);
+        audio.allNodes.push(node);
+        return node;
+    }
+
+    function stopTrackedNodes() {
+        var nodes = audio.nodes || [];
+        var i, n, ctxNow;
+        ctxNow = audio.ctx ? audio.ctx.currentTime : 0;
+        audio.nodes = [];
+        for (i = 0; i < nodes.length; i++) {
+            n = nodes[i];
+            try {
+                if (n && n.stop) n.stop(ctxNow);
+            } catch (e) {
+                try { if (n && n.stop) n.stop(); } catch (e2) { /* already stopped */ }
+            }
+            try { if (n && n.disconnect) n.disconnect(); } catch (e) { /* ignore */ }
+            if (n) n._bqStopped = true;
+        }
+    }
+
+    function clearMelodyScheduler() {
+        audio.gen += 1;
+        if (audio.timer) {
+            clearTimeout(audio.timer);
+            audio.timer = null;
+        }
+        stopTrackedNodes();
+    }
+
+    function stopMelody() {
+        clearMelodyScheduler();
+        if (audio.ctx && audio.gain) {
+            var now = audio.ctx.currentTime;
+            audio.gain.gain.cancelScheduledValues(now);
+            try {
+                audio.gain.gain.setValueAtTime(0.0001, now);
+            } catch (e) {
+                audio.gain.gain.value = 0.0001;
+            }
+        }
+        audio.playing = false;
+    }
+
+    function liveNodeCount() {
+        var n = 0, i, node;
+        for (i = 0; i < (audio.nodes || []).length; i++) {
+            node = audio.nodes[i];
+            if (node && !node._bqStopped) n += 1;
+        }
+        return n;
+    }
+
+    function stoppedNodeCount() {
+        var n = 0, i, node;
+        for (i = 0; i < (audio.allNodes || []).length; i++) {
+            node = audio.allNodes[i];
+            if (node && node._bqStopped) n += 1;
+        }
+        return n;
     }
 
     function scheduleLoop(at) {
@@ -546,6 +625,9 @@
                 osc2.start(t);
                 osc.stop(t + dur + 0.08);
                 osc2.stop(t + dur + 0.08);
+                trackNode(osc);
+                trackNode(osc2);
+                trackNode(g);
             }
             t += dur;
         }
@@ -553,6 +635,10 @@
     }
 
     function fadeMelody(on) {
+        if (!on) {
+            stopMelody();
+            return;
+        }
         if (!audio.ctx || !audio.gain) {
             audio.playing = false;
             return;
@@ -560,41 +646,43 @@
         var ctx = audio.ctx;
         var now = ctx.currentTime;
         audio.gain.gain.cancelScheduledValues(now);
-        if (on) {
-            audio.gain.gain.setValueAtTime(Math.max(audio.gain.gain.value, 0.0001), now);
-            audio.gain.gain.linearRampToValueAtTime(MELODY_GAIN, now + 1.2);
-            audio.playing = true;
-        } else {
-            audio.gain.gain.setValueAtTime(Math.max(audio.gain.gain.value, 0.0001), now);
-            audio.gain.gain.linearRampToValueAtTime(0.0001, now + 0.6);
-            audio.playing = false;
-            if (audio.timer) {
-                clearTimeout(audio.timer);
-                audio.timer = null;
-            }
-        }
+        audio.gain.gain.setValueAtTime(Math.max(audio.gain.gain.value, 0.0001), now);
+        audio.gain.gain.linearRampToValueAtTime(MELODY_GAIN, now + 1.2);
+        audio.playing = true;
     }
 
     function queueLoop() {
         if (!audio.ctx || !audio.playing || melodyMuted()) return;
         if (typeof document !== 'undefined' && document.hidden) return;
-        if (!homeIsVisible(typeof document !== 'undefined' ? document : null)) return;
-        if (otherMediaPlaying()) {
-            fadeMelody(false);
+        if (!homeIsVisible(melodyDoc())) return;
+        if (otherMediaPlaying(melodyDoc())) {
+            stopMelody();
             return;
+        }
+        var gen = audio.gen;
+        if (audio.timer) {
+            clearTimeout(audio.timer);
+            audio.timer = null;
         }
         var end = scheduleLoop(audio.ctx.currentTime + 0.05);
         var waitMs = Math.max(200, (end - audio.ctx.currentTime + LOOP_GAP_SEC) * 1000);
-        audio.timer = setTimeout(queueLoop, waitMs);
+        audio.timer = setTimeout(function () {
+            if (gen !== audio.gen) return;
+            audio.timer = null;
+            queueLoop();
+        }, waitMs);
     }
 
     function startMelody() {
-        if (melodyMuted() || otherMediaPlaying()) return;
+        if (melodyMuted() || otherMediaPlaying(melodyDoc())) return;
         if (typeof document !== 'undefined' && document.hidden) return;
-        if (!homeIsVisible(typeof document !== 'undefined' ? document : null)) return;
+        if (!homeIsVisible(melodyDoc())) return;
         if (!ensureAudio()) return;
         if (audio.ctx.state === 'suspended' && audio.ctx.resume) audio.ctx.resume();
-        if (audio.playing) return;
+        // Already running a single loop — do not start another copy.
+        if (audio.playing && audio.timer) return;
+        stopMelody();
+        if (melodyMuted() || otherMediaPlaying(melodyDoc())) return;
         fadeMelody(true);
         queueLoop();
     }
@@ -635,7 +723,7 @@
     function onMediaPlay(ev) {
         var t = ev && ev.target;
         if (t && (t.tagName === 'AUDIO' || t.tagName === 'VIDEO') && t.id !== TOGGLE_ID) {
-            fadeMelody(false);
+            stopMelody();
         }
     }
 
@@ -710,7 +798,7 @@
     function clearTheme(home, doc) {
         doc = doc || document;
         stopTick();
-        fadeMelody(false);
+        stopMelody();
         unbindMelodyListeners(doc);
         if (homeObserver) {
             homeObserver.disconnect();
@@ -757,7 +845,51 @@
         melodyMuted: melodyMuted,
         applyChristmasTree: applyChristmasTree,
         boot: boot,
-        clearTheme: clearTheme
+        clearTheme: clearTheme,
+        _testMelody: {
+            install: function (opts) {
+                opts = opts || {};
+                stopMelody();
+                audio.ctx = null;
+                audio.gain = null;
+                audio.timer = null;
+                audio.playing = false;
+                audio.nodes = [];
+                audio.allNodes = [];
+                audio.gen = 0;
+                audio.AC = opts.AC || null;
+                audio.testDoc = opts.doc || null;
+                audio.unlocked = opts.unlocked !== false;
+                try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
+            },
+            reset: function () {
+                stopMelody();
+                audio.ctx = null;
+                audio.gain = null;
+                audio.nodes = [];
+                audio.allNodes = [];
+                audio.timer = null;
+                audio.playing = false;
+                audio.unlocked = false;
+                audio.AC = null;
+                audio.testDoc = null;
+                try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
+            },
+            start: startMelody,
+            stop: stopMelody,
+            setMuted: setMelodyMuted,
+            setUnlocked: function (v) { audio.unlocked = !!v; },
+            state: function () {
+                return {
+                    playing: !!audio.playing,
+                    schedulers: audio.timer ? 1 : 0,
+                    liveNodes: liveNodeCount(),
+                    stoppedNodes: stoppedNodeCount(),
+                    totalNodes: (audio.allNodes || []).length,
+                    gen: audio.gen
+                };
+            }
+        }
     };
 
     if (typeof module !== 'undefined' && module.exports) {
