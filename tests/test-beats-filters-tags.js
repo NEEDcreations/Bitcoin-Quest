@@ -84,7 +84,7 @@ queue.push(test('index.html and 404.html stay identical at v2744 pins', function
     assert.ok(html.includes('beats.js?v=20261128_v2744'));
     assert.ok(html.includes('global-chat.js?v=20261209_v2804'));
     assert.ok(!html.includes('beats.js?v=20261119_v2666'));
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2805'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2806'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
 }));
 
