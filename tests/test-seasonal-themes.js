@@ -80,6 +80,13 @@ test('tree markup is inline SVG with Bitcoin touches and no network URLs', () =>
     assert.ok(src.includes('pointer-events:none') || src.includes('pointer-events: none'));
     assert.ok(src.includes('prefers-reduced-motion'));
     assert.ok(src.includes('bq-st-twinkle'));
+    assert.ok(src.includes('bq-st-snow') && src.includes('seasonalSnow'));
+    assert.ok(src.includes("M3.5,-10 L-3,0.5") || src.includes('Lightning'), 'Lightning bolt ornaments');
+    assert.ok(src.includes('Nacho') || src.includes('c48a4a'), 'tiny Nacho-style deer ornament');
+    assert.ok(src.includes('Jingle') || src.includes('JINGLE_BELLS'));
+    assert.ok(src.includes('AudioContext'));
+    assert.ok(themes.FLAKE_COUNT <= 24);
+    assert.ok(themes.MELODY_GAIN >= 0.03 && themes.MELODY_GAIN <= 0.05);
     const urls = src.match(/https?:\/\/[^'"\s]+/g) || [];
     assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }),
         'theme file must not make network requests (SVG xmlns only): ' + urls);
@@ -174,11 +181,62 @@ test('boot injects an out-of-flow, non-blocking layer behind .home-inner', () =>
         assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }),
             'injected SVG must not load remote assets: ' + urls);
     }
-    // Off-season clears the layer
+    const count = doc.getElementById('seasonalCountdown');
+    if (count && count.textContent) {
+        assert.ok(/\d+d/.test(count.textContent) || /Merry Christmas/.test(count.textContent));
+        assert.ok(count.textContent.indexOf('🎄') >= 0 || /Merry Christmas/.test(count.textContent));
+    }
+    // Off-season clears the layer, countdown, snow and stops timers
     const off = themes.boot(etDate('2026-07-04T16:00:00Z'), doc);
     assert.strictEqual(off, null);
     assert.ok(home.className.indexOf('has-seasonal-theme') < 0);
     assert.ok(!doc.getElementById('seasonalThemeRoot'));
+    assert.ok(!doc.getElementById('seasonalCountdown'));
+    assert.ok(!doc.getElementById('seasonalSnow'));
+    assert.ok(!doc.getElementById('seasonalMelodyToggle'));
+});
+
+test('countdown is to Dec 25, 2026 00:00 ET, merry on the 25th, hidden Dec 26–31', () => {
+    assert.strictEqual(themes.CHRISTMAS_AT, Date.parse('2026-12-25T00:00:00-05:00'));
+    const eve = themes.countdownState(etDate('2026-12-24T00:00:00-05:00'));
+    assert.strictEqual(eve.mode, 'countdown');
+    assert.strictEqual(eve.days, 1);
+    assert.strictEqual(eve.hours, 0);
+    assert.strictEqual(eve.minutes, 0);
+    assert.strictEqual(eve.seconds, 0);
+    assert.strictEqual(themes.formatCountdown(eve), '🎄 1d 00h 00m 00s ₿');
+    const almost = themes.countdownState(etDate('2026-12-24T23:59:59-05:00'));
+    assert.strictEqual(almost.mode, 'countdown');
+    assert.strictEqual(almost.days, 0);
+    assert.strictEqual(almost.hours, 0);
+    assert.strictEqual(almost.minutes, 0);
+    assert.strictEqual(almost.seconds, 1);
+    const day = themes.countdownState(etDate('2026-12-25T00:00:00-05:00'));
+    assert.strictEqual(day.mode, 'merry');
+    assert.strictEqual(themes.formatCountdown(day), 'Merry Christmas 🎄₿');
+    const late = themes.countdownState(etDate('2026-12-25T18:30:00-05:00'));
+    assert.strictEqual(late.mode, 'merry');
+    assert.strictEqual(themes.countdownState(etDate('2026-12-26T00:00:00-05:00')).mode, 'hidden');
+    assert.strictEqual(themes.countdownState(etDate('2026-12-31T12:00:00-05:00')).mode, 'hidden');
+    assert.strictEqual(themes.formatCountdown({ mode: 'hidden' }), '');
+    const mid = themes.countdownState(etDate('2026-12-06T20:00:00-05:00'));
+    assert.strictEqual(mid.mode, 'countdown');
+    assert.strictEqual(mid.days, 18);
+    assert.strictEqual(mid.hours, 4);
+});
+
+test('countdown chip uses high-contrast Bitcoin orange, and snow/melody stay non-blocking', () => {
+    const src = read('seasonal-themes.js');
+    assert.ok(src.includes('background:#F7931A') && src.includes('color:#3a1f00'));
+    assert.ok(src.includes('is-paused'));
+    assert.ok(src.includes('document.hidden'));
+    assert.ok(src.includes("SNOW_ID + '{display:none!important;}'") || src.includes('seasonalSnow{display:none'));
+    assert.ok(src.includes('btc_audio'));
+    assert.ok(src.includes('bq_seasonal_melody_muted'));
+    assert.strictEqual(themes.MUTE_KEY, 'bq_seasonal_melody_muted');
+    const urls = src.match(/https?:\/\/[^'"\s]+/g) || [];
+    assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }));
+    assert.ok(!/audio\/|\.mp3|\.ogg|\.wav/.test(src));
 });
 
 test('index.html and 404.html load the hook with the current buster and stay in sync', () => {
