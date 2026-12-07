@@ -53,6 +53,12 @@
                     tip: 'Take the app offline for everyone, then bring it back.',
                     how: 'Checks that a recent backup exists (a stale backup warns, never blocks), asks you to type OFFLINE and a reason, then flips first and starts a database snapshot. You can still use Admin tools while it is off.',
                     open: openKillSwitch
+                },
+                {
+                    id: 'accountLocks', icon: '\uD83D\uDD12', name: 'Locked accounts',
+                    tip: 'Accounts locked after a possible seed phrase in chat or DMs. Review and unlock.',
+                    how: 'A DM locks both people; global chat locks the sender. Locked accounts cannot chat, DM, claim, withdraw or earn rewards. Unlock asks for a fresh authenticator code.',
+                    open: openAccountLocks
                 }
             ]
         },
@@ -969,6 +975,91 @@
         loadReview();
     }
 
+    // ---- Locked accounts (seed phrase guard). Admin-only callable adminAccountLocks.
+    function openAccountLocks() {
+        closeAll();
+        var old = document.getElementById('bqAccountLocksUi');
+        if (old) old.remove();
+        var root = el('div');
+        root.id = 'bqAccountLocksUi';
+        root.setAttribute('role', 'dialog');
+        root.setAttribute('aria-modal', 'true');
+        root.setAttribute('aria-label', 'Locked accounts');
+        root.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;padding:14px;';
+        var sheet = el('div');
+        sheet.style.cssText = 'width:100%;max-width:460px;max-height:85vh;overflow:auto;background:var(--bg-card,#1a1a1a);color:var(--text,#fff);border-radius:14px;padding:16px;border:1px solid var(--border,#333);';
+        var head = el('div', null, '\uD83D\uDD12 Locked accounts');
+        head.style.cssText = 'font-weight:800;font-size:1.05rem;margin-bottom:6px;';
+        var note = el('div', null, 'Locked after a possible seed phrase in chat or DMs. Unlock only after you have talked to the player.');
+        note.style.cssText = 'font-size:0.8rem;color:var(--text-muted,#aaa);margin-bottom:10px;';
+        var list = el('div', null, 'Loading\u2026');
+        var status = el('div');
+        status.style.cssText = 'font-size:0.8rem;margin-top:8px;min-height:1em;';
+        var close = el('button', null, 'Close');
+        close.type = 'button';
+        close.style.cssText = 'margin-top:12px;width:100%;padding:9px;border-radius:10px;border:1px solid var(--border,#444);background:transparent;color:inherit;font-weight:700;cursor:pointer;';
+        close.addEventListener('click', function () { root.remove(); });
+        root.addEventListener('click', function (ev) { if (ev.target === root) root.remove(); });
+        sheet.appendChild(head); sheet.appendChild(note); sheet.appendChild(list); sheet.appendChild(status); sheet.appendChild(close);
+        root.appendChild(sheet);
+        document.body.appendChild(root);
+
+        function call(payload) {
+            return firebase.functions().httpsCallable('adminAccountLocks')(payload).then(function (r) { return r.data || {}; });
+        }
+        function when(ms) {
+            if (!ms) return '';
+            try { return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; }
+        }
+        function load() {
+            list.textContent = 'Loading\u2026';
+            call({ action: 'list' }).then(function (data) {
+                var rows = (data && data.locks) || [];
+                list.textContent = '';
+                if (!rows.length) { list.textContent = 'No locked accounts.'; return; }
+                rows.forEach(function (r) {
+                    var row = el('div');
+                    row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border,#333);';
+                    var info = el('div', null, (r.usernameMask || 'unknown') + ' \u00B7 ' + sfMaskUid(r.uid) + ' \u00B7 ' + when(r.lockedAtMs) + (r.incidents > 1 ? ' \u00B7 ' + r.incidents + ' incidents' : ''));
+                    info.style.cssText = 'flex:1;font-size:0.82rem;';
+                    var btn = el('button', null, 'Unlock');
+                    btn.type = 'button';
+                    btn.style.cssText = 'padding:6px 12px;border-radius:8px;border:none;background:#22c55e;color:#000;font-weight:700;cursor:pointer;';
+                    btn.addEventListener('click', function () {
+                        if (!window.confirm('Unlock ' + (r.usernameMask || 'this account') + '? They can chat, DM, claim and withdraw again.')) return;
+                        btn.disabled = true;
+                        status.textContent = 'Checking your sign-in\u2026';
+                        var step = (typeof window._showFreshStepUp === 'function')
+                            ? window._showFreshStepUp('adminAccountLocks')
+                            : Promise.resolve(null);
+                        step.then(function (proof) {
+                            if (proof === null && typeof window._showFreshStepUp === 'function') {
+                                btn.disabled = false;
+                                status.textContent = 'Enter a fresh authenticator code to continue.';
+                                return;
+                            }
+                            var payload = { action: 'unlock', uid: r.uid };
+                            if (proof) payload.freshProofId = proof;
+                            return call(payload).then(function (out) {
+                                status.textContent = out && out.changed ? 'Unlocked.' : 'It was already unlocked.';
+                                load();
+                            });
+                        }).catch(function (e) {
+                            btn.disabled = false;
+                            status.textContent = (e && e.message) ? e.message : 'Unlock failed.';
+                        });
+                    });
+                    row.appendChild(info); row.appendChild(btn);
+                    list.appendChild(row);
+                });
+            }).catch(function (e) {
+                list.textContent = (e && e.message) ? e.message : 'Could not load locked accounts.';
+            });
+        }
+        load();
+    }
+
+    window.bqOpenAccountLocks = openAccountLocks;
     window.bqOpenFavorClaims = openFavorClaims;
     window.bqFavorAdmin = {
         parseEpochList: sfParseEpochList,

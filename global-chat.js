@@ -757,7 +757,7 @@ function renderChatMessages(msgs) {
             var _replyId = m.replyTo || '';
             html += '<div data-reply-to="' + esc(_replyId) + '" onclick="window._scrollToChatMsg(this.dataset.replyTo)" style="padding:5px 10px;margin-bottom:6px;border-left:3px solid #6366f1;font-size:0.72rem;color:var(--text);border-radius:4px;background:rgba(99,102,241,0.12);cursor:pointer;transition:background 0.15s;" onmouseover="this.style.background=\'rgba(99,102,241,0.22)\'" onmouseout="this.style.background=\'rgba(99,102,241,0.12)\'">';
             html += '<span style="font-weight:700;color:#818cf8;font-size:0.7rem;display:block;margin-bottom:1px;">' + (typeof usernameTagHtml === 'function' ? usernameTagHtml(m.replyToName, (typeof resolveUsernameUid === 'function' ? resolveUsernameUid(m.replyToName, '') : ''), { at: false }) : esc(m.replyToName)) + '</span>';
-            html += '<span style="color:var(--text-muted);">' + esc((m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
+            html += '<span style="color:var(--text-muted);">' + esc(_gcSeedMask(m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
             html += '</div>';
         }
         if (m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
@@ -773,7 +773,7 @@ function renderChatMessages(msgs) {
                 html += '<img src="' + esc(mediaSrc) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\'">';
             };
         } else {
-            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(m.text || ''), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
+            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
         }
         var reactions = m.reactions || {};
         var hasReactions = Object.keys(reactions).length > 0;
@@ -1556,6 +1556,12 @@ function _gcActiveEl(id) {
 }
 
 // ---- Send Message ----
+// Seed phrase guard: a message that slipped through renders as the blocked line
+// until the server hides it.
+function _gcSeedMask(t) {
+    return typeof window.bqSeedMask === 'function' ? window.bqSeedMask(t) : t;
+}
+
 window.sendGlobalChat = function() {
     // Clear typing indicator immediately on send
     _gcClearTyping();
@@ -1564,6 +1570,9 @@ window.sendGlobalChat = function() {
     var _gp = document.getElementById('gifPicker'); if (_gp) _gp.remove();
     // Check for pending image/GIF — send it (with optional caption text)
     if (window._chatPendingImage) {
+        // Seed phrase guard: a caption that looks like a seed phrase is never sent.
+        var _seedCap = _gcActiveInput();
+        if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([_seedCap ? _seedCap.value : ''])) return;
         var imgData = window._chatPendingImage;
         var imgBlob = window._chatPendingImageBlob;
         var imgType = window._chatPendingImageType;
@@ -1586,6 +1595,9 @@ window.sendGlobalChat = function() {
     if (!input) return;
     var text = input.value.trim();
     if (!text) return;
+
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
 
     // Validation
     if (text.length > MAX_MSG_LENGTH) {
@@ -1670,7 +1682,7 @@ window.sendGlobalChat = function() {
     // Clear reply banner
     var replyData = {};
     if (_replyTo) {
-        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: _replyTo.text};
+        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: (typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text)};
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -1885,6 +1897,7 @@ window.editChatMsg = function(msgId, currentText) {
     if (!newText) { if (typeof showToast === 'function') showToast('Message cannot be empty'); return; }
     if (newText === currentText) return;
     if (newText.length > 300) { if (typeof showToast === 'function') showToast('Too long — max 300 chars'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([newText])) return;
     db.collection(CHAT_COLLECTION).doc(msgId).update({
         text: newText,
         editCount: firebase.firestore.FieldValue.increment(1),
@@ -2831,6 +2844,7 @@ window.enlargeChatImage = function(src) {
 };
 
 window.sendGifMessage = function(url, caption) {
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     if (!url) return;
     if (!isAllowedChatMediaUrl(url)) {
         if (typeof showToast === 'function') showToast('GIF source not allowed');
@@ -2869,7 +2883,7 @@ window.sendGifMessage = function(url, caption) {
     if (_replyTo) {
         msgData.replyTo = _replyTo._id;
         msgData.replyToName = _replyTo.name;
-        msgData.replyToText = _replyTo.text;
+        msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text;
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -3286,6 +3300,7 @@ window.cancelImagePreview = function() {
 
 function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
     if (!auth || !auth.currentUser) return;
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     // C2: Validate data URL is actually an image (kept for safety; we now primarily use the Blob)
     if (dataUrl && dataUrl.startsWith('data:') && !dataUrl.startsWith('data:image/')) {
         if (typeof showToast === 'function') showToast('Invalid image format');
@@ -3344,7 +3359,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
             if (replyCopy) {
                 msgData.replyTo = replyCopy.id;
                 msgData.replyToName = replyCopy.name;
-                msgData.replyToText = replyCopy.text;
+                msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(replyCopy.text) : replyCopy.text;
             }
 
             return sendWithFreshUsername(function(name) {

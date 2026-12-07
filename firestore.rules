@@ -27,6 +27,12 @@ service cloud.firestore {
     function clientWritesOk() {
       return isAdmin() || !appIsOffline();
     }
+    // Seed phrase guard: an account locked by the server (account_locks/{uid},
+    // server-only writes) cannot post in chat or DMs until an admin unlocks it.
+    function seedLockFree() {
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/account_locks/$(request.auth.uid));
+    }
 
     // Client-created notification ids. Server Admin SDK writes are not checked here.
     function notifIdOk(v) {
@@ -1370,6 +1376,7 @@ service cloud.firestore {
                     && dmConvoShapeOk(convoId, request.resource.data)
                     && request.auth.uid in request.resource.data.participants
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
+                    && seedLockFree()
                     // participantNames values must be strings ≤ 60 chars; no injecting arbitrary values
                     && (!('participantNames' in request.resource.data)
                         || (request.resource.data.participantNames is map
@@ -1382,7 +1389,8 @@ service cloud.firestore {
       allow update: if clientWritesOk() && (request.auth != null
                     && request.auth.uid in resource.data.participants
                     && dmConvoShapeOk(convoId, resource.data)
-                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['participants', 'participantNames', 'createdAt']));
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['participants', 'participantNames', 'createdAt'])
+                    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessage']) || seedLockFree()));
 
       // Caller is a member of this conversation AND the conversation has the
       // valid shape (2 different uids, id == sorted pair). One get(), cached.
@@ -1414,6 +1422,7 @@ service cloud.firestore {
         allow create: if clientWritesOk() && (request.auth != null
                       && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                       && dmMemberOfValidConvo()
+                      && seedLockFree()
                       && request.resource.data.senderUid == request.auth.uid
                       && request.resource.data.text is string
                       && request.resource.data.text.size() <= 1000
@@ -2094,6 +2103,12 @@ service cloud.firestore {
     // =============================================
     // GLOBAL CHAT
     // =============================================
+    // Seed phrase guard locks. Server (Admin SDK) writes only; the owner may
+    // read their own lock so the app can explain it. Admins use adminAccountLocks.
+    match /account_locks/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
+
     match /global_chat/{msgId} {
       // Flair on a message must be the flair the server equipped on the sender's
       // profile, or the plain Nook flame for a chat_flair owner.
@@ -2162,6 +2177,7 @@ service cloud.firestore {
                     && (request.resource.data.uid == request.auth.uid
                         || ((request.resource.data.uid == 'nacho-bot' || request.resource.data.uid == 'system')
                             && isAdmin()))
+                    && seedLockFree()
                     && chatFlairOk(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
                     ) || (
                     // Telegram bridge messages — admin/service account only
@@ -2187,6 +2203,8 @@ service cloud.firestore {
                       ||
                       // Message edit: own message, text only, max 2 edits
                       (resource.data.uid == request.auth.uid
+                       && seedLockFree()
+                       && resource.data.get('seedBlocked', false) != true
                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editCount','edited'])
                        && request.resource.data.text is string
                        && request.resource.data.text.size() >= 1

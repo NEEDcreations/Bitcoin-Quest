@@ -1,0 +1,294 @@
+/* seed-guard.js: shared seed phrase detector (browser + Cloud Functions).
+ * The browser copy (root seed-guard.js, bundled by build.sh) and the server
+ * copy (functions/src/seedGuard.js) must stay byte-identical; the test
+ * tests/test-seed-guard.js checks that and the BIP39 list hash.
+ * Word list: official BIP39 English list (2048 words), vendored, never fetched.
+ * Rule: block when 12 or more wordlist words appear in a row (numbering,
+ * commas, newlines, case and spacing ignored). Up to two near-miss typos per 12 words
+ * are tolerated. The checksum is NOT required: a partial or mistyped seed is
+ * still dangerous. Never log the text this module is given.
+ */
+(function (root, factory) {
+    var api = factory();
+    if (typeof module === "object" && module && module.exports) module.exports = api;
+    if (root) root.bqSeedGuard = api;
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+    var WORDS = (
+        'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse ' +
+        'achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust ' +
+        'admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport ' +
+        'aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always ' +
+        'amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce ' +
+        'annual another answer antenna antique anxiety any apart apology appear apple approve april arch ' +
+        'arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist ' +
+        'artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract ' +
+        'auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful ' +
+        'awkward axis baby bachelor bacon badge bag balance balcony ball bamboo banana banner bar barely ' +
+        'bargain barrel base basic basket battle beach bean beauty because become beef before begin behave ' +
+        'behind believe below belt bench benefit best betray better between beyond bicycle bid bike bind ' +
+        'biology bird birth bitter black blade blame blanket blast bleak bless blind blood blossom blouse ' +
+        'blue blur blush board boat body boil bomb bone bonus book boost border boring borrow boss bottom ' +
+        'bounce box boy bracket brain brand brass brave bread breeze brick bridge brief bright bring brisk ' +
+        'broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb bulk bullet ' +
+        'bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable cactus ' +
+        'cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable capital ' +
+        'captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog catch ' +
+        'category cattle caught cause caution cave ceiling celery cement census century cereal certain chair ' +
+        'chalk champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken ' +
+        'chief child chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city ' +
+        'civil claim clap clarify claw clay clean clerk clever click client cliff climb clinic clip clock ' +
+        'clog close cloth cloud clown club clump cluster clutch coach coast coconut code coffee coil coin ' +
+        'collect color column combine come comfort comic common company concert conduct confirm congress ' +
+        'connect consider control convince cook cool copper copy coral core corn correct cost cotton couch ' +
+        'country couple course cousin cover coyote crack cradle craft cram crane crash crater crawl crazy ' +
+        'cream credit creek crew cricket crime crisp critic crop cross crouch crowd crucial cruel cruise ' +
+        'crumble crunch crush cry crystal cube culture cup cupboard curious current curtain curve cushion ' +
+        'custom cute cycle dad damage damp dance danger daring dash daughter dawn day deal debate debris ' +
+        'decade december decide decline decorate decrease deer defense define defy degree delay deliver ' +
+        'demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design ' +
+        'desk despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet ' +
+        'differ digital dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss ' +
+        'disorder display distance divert divide divorce dizzy doctor document dog doll dolphin domain donate ' +
+        'donkey donor door dose double dove draft dragon drama drastic draw dream dress drift drill drink ' +
+        'drip drive drop drum dry duck dumb dune during dust dutch duty dwarf dynamic eager eagle early earn ' +
+        'earth easily east easy echo ecology economy edge edit educate effort egg eight either elbow elder ' +
+        'electric elegant element elephant elevator elite else embark embody embrace emerge emotion employ ' +
+        'empower empty enable enact end endless endorse enemy energy enforce engage engine enhance enjoy ' +
+        'enlist enough enrich enroll ensure enter entire entry envelope episode equal equip era erase erode ' +
+        'erosion error erupt escape essay essence estate eternal ethics evidence evil evoke evolve exact ' +
+        'example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit ' +
+        'exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade ' +
+        'faint faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue ' +
+        'fault favorite feature february federal fee feed feel female fence festival fetch fever few fiber ' +
+        'fiction field figure file film filter final find fine finger finish fire firm first fiscal fish fit ' +
+        'fitness fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly ' +
+        'foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil ' +
+        'foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel ' +
+        'fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic ' +
+        'garment gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift ' +
+        'giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow ' +
+        'glue goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape ' +
+        'grass gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar ' +
+        'gun gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard ' +
+        'head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip hire ' +
+        'history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital host ' +
+        'hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband hybrid ' +
+        'ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose ' +
+        'improve impulse inch include income increase index indicate indoor industry infant inflict inform ' +
+        'inhale inherit initial inject injury inmate inner innocent input inquiry insane insect inside ' +
+        'inspire install intact interest into invest invite involve iron island isolate issue item ivory ' +
+        'jacket jaguar jar jazz jealous jeans jelly jewel job join joke journey joy judge juice jump jungle ' +
+        'junior junk just kangaroo keen keep ketchup key kick kid kidney kind kingdom kiss kit kitchen kite ' +
+        'kitten kiwi knee knife knock know lab label labor ladder lady lake lamp language laptop large later ' +
+        'latin laugh laundry lava law lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal ' +
+        'legend leisure lemon lend length lens leopard lesson letter level liar liberty library license life ' +
+        'lift light like limb limit link lion liquid list little live lizard load loan lobster local lock ' +
+        'logic lonely long loop lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics ' +
+        'machine mad magic magnet maid mail main major make mammal man manage mandate mango mansion manual ' +
+        'maple marble march margin marine market marriage mask mass master match material math matrix matter ' +
+        'maximum maze meadow mean measure meat mechanic medal media melody melt member memory mention menu ' +
+        'mercy merge merit merry mesh message metal method middle midnight milk million mimic mind minimum ' +
+        'minor minute miracle mirror misery miss mistake mix mixed mixture mobile model modify mom moment ' +
+        'monitor monkey monster month moon moral more morning mosquito mother motion motor mountain mouse ' +
+        'move movie much muffin mule multiply muscle museum mushroom music must mutual myself mystery myth ' +
+        'naive name napkin narrow nasty nation nature near neck need negative neglect neither nephew nerve ' +
+        'nest net network neutral never news next nice night noble noise nominee noodle normal north nose ' +
+        'notable note nothing notice novel now nuclear number nurse nut oak obey object oblige obscure ' +
+        'observe obtain obvious occur ocean october odor off offer office often oil okay old olive olympic ' +
+        'omit once one onion online only open opera opinion oppose option orange orbit orchard order ordinary ' +
+        'organ orient original orphan ostrich other outdoor outer output outside oval oven over own owner ' +
+        'oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper parade parent ' +
+        'park parrot party pass patch path patient patrol pattern pause pave payment peace peanut pear ' +
+        'peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase ' +
+        'physical piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place ' +
+        'planet plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond ' +
+        'pony pool popular portion position possible post potato pottery poverty powder power practice praise ' +
+        'predict prefer prepare present pretty prevent price pride primary print priority prison private ' +
+        'prize problem process produce profit program project promote proof property prosper protect proud ' +
+        'provide public pudding pull pulp pulse pumpkin punch pupil puppy purchase purity purpose purse push ' +
+        'put puzzle pyramid quality quantum quarter question quick quit quiz quote rabbit raccoon race rack ' +
+        'radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw razor ' +
+        'ready real reason rebel rebuild recall receive recipe record recycle reduce reflect reform refuse ' +
+        'region regret regular reject relax release relief rely remain remember remind remove render renew ' +
+        'rent reopen repair repeat replace report require rescue resemble resist resource response result ' +
+        'retire retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle ' +
+        'right rigid ring riot ripple risk ritual rival river road roast robot robust rocket romance roof ' +
+        'rookie room rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle ' +
+        'sadness safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save ' +
+        'say scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script ' +
+        'scrub sea search season seat second secret section security seed seek segment select sell seminar ' +
+        'senior sense sentence series service session settle setup seven shadow shaft shallow share shed ' +
+        'shell sheriff shield shift shine ship shiver shock shoe shoot shop short shoulder shove shrimp shrug ' +
+        'shuffle shy sibling sick side siege sight sign silent silk silly silver similar simple since sing ' +
+        'siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slender slice ' +
+        'slide slight slim slogan slot slow slush small smart smile smoke smooth snack snake snap sniff snow ' +
+        'soap soccer social sock soda soft solar soldier solid solution solve someone song soon sorry sort ' +
+        'soul sound soup source south space spare spatial spawn speak special speed spell spend sphere spice ' +
+        'spider spike spin spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze ' +
+        'squirrel stable stadium staff stage stairs stamp stand start state stay steak steel stem step stereo ' +
+        'stick still sting stock stomach stone stool story stove strategy street strike strong struggle ' +
+        'student stuff stumble style subject submit subway success such sudden suffer sugar suggest suit ' +
+        'summer sun sunny sunset super supply supreme sure surface surge surprise surround survey suspect ' +
+        'sustain swallow swamp swap swarm swear sweet swift swim swing switch sword symbol symptom syrup ' +
+        'system table tackle tag tail talent talk tank tape target task taste tattoo taxi teach team tell ten ' +
+        'tenant tennis tent term test text thank that theme then theory there they thing this thought three ' +
+        'thrive throw thumb thunder ticket tide tiger tilt timber time tiny tip tired tissue title toast ' +
+        'tobacco today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top ' +
+        'topic topple torch tornado tortoise toss total tourist toward tower town toy track trade traffic ' +
+        'tragic train transfer trap trash travel tray treat tree trend trial tribe trick trigger trim trip ' +
+        'trophy trouble truck true truly trumpet trust truth try tube tuition tumble tuna tunnel turkey turn ' +
+        'turtle twelve twenty twice twin twist two type typical ugly umbrella unable unaware uncle uncover ' +
+        'under undo unfair unfold unhappy uniform unique unit universe unknown unlock until unusual unveil ' +
+        'update upgrade uphold upon upper upset urban urge usage use used useful useless usual utility vacant ' +
+        'vacuum vague valid valley valve van vanish vapor various vast vault vehicle velvet vendor venture ' +
+        'venue verb verify version very vessel veteran viable vibrant vicious victory video view village ' +
+        'vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote ' +
+        'voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave way ' +
+        'wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat wheel ' +
+        'when where whip whisper wide width wife wild will win window wine wing wink winner winter wire ' +
+        'wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle ' +
+        'wrist write wrong yard year yellow you young youth zebra zero zone zoo'
+    ).split(" ");
+    var MIN_RUN = 12;
+    var BLOCKED_TEXT = "[blocked: possible seed phrase]";
+    var WARNING = "Never share your seed phrase with anyone. Bitcoin Quest staff will never ask for it. This message was not sent.";
+    var LOCKED_TEXT = "Your account is locked for your safety. Contact support at info.603btc@gmail.com.";
+    var SET = Object.create(null);
+    var PREFIX_COUNT = Object.create(null);
+    var PREFIX_WORD = Object.create(null);
+    var i;
+    for (i = 0; i < WORDS.length; i++) {
+        SET[WORDS[i]] = true;
+        if (WORDS[i].length >= 4) {
+            var p = WORDS[i].slice(0, 4);
+            PREFIX_COUNT[p] = (PREFIX_COUNT[p] || 0) + 1;
+            PREFIX_WORD[p] = WORDS[i];
+        }
+    }
+    // Common English words that must never count as a typo of a seed word.
+    var STOP = Object.create(null);
+    ("the and that this with have from your what when they them then than there their were been being " +
+     "will would could should about just like into over some more most very much also only even well " +
+     "here where which while because these those does done dont cant wont isnt want know think make " +
+     "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
+    var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    var HOMO = {
+        "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+        "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m", "\u0442": "t",
+        "\u043d": "h", "\u0432": "b", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+        "\u03c5": "u", "\u03bd": "v", "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y"
+    };
+
+    function normalize(text) {
+        var v = String(text == null ? "" : text);
+        try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
+        v = v.replace(ZW_RE, "").toLowerCase();
+        var out = "";
+        for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
+        return out;
+    }
+
+    function within1(a, b) {
+        var la = a.length, lb = b.length;
+        if (la - lb > 1 || lb - la > 1) return false;
+        if (la === lb) { // one swapped pair of neighbours ("mountian")
+            var d = -1, diffs = 0;
+            for (var q = 0; q < la; q++) if (a.charCodeAt(q) !== b.charCodeAt(q)) { if (d < 0) d = q; diffs++; }
+            if (diffs === 2 && d + 1 < la && a.charAt(d) === b.charAt(d + 1) && a.charAt(d + 1) === b.charAt(d)) return true;
+        }
+        var x = 0, y = 0, edits = 0;
+        while (x < la && y < lb) {
+            if (a.charCodeAt(x) === b.charCodeAt(y)) { x++; y++; continue; }
+            if (++edits > 1) return false;
+            if (la > lb) x++; else if (lb > la) y++; else { x++; y++; }
+        }
+        return edits + (la - x) + (lb - y) <= 1;
+    }
+
+    // 2 = wordlist word (or a unique 4-letter abbreviation), 1 = one-letter typo or swapped pair, 0 = break
+    function classify(token) {
+        if (SET[token]) return 2;
+        if (token.length === 4 && PREFIX_COUNT[token] === 1 && !STOP[token]) return 2;
+        if (token.length < 4 || token.length > 9 || STOP[token]) return 0;
+        for (var k = 0; k < WORDS.length; k++) {
+            if (within1(token, WORDS[k])) return 1;
+        }
+        return 0;
+    }
+
+    // flags: [{ c: 2|1, w: token }] for one unbroken run of seed-like tokens.
+    function checkSegment(flags) {
+        if (flags.length < MIN_RUN) return false;
+        for (var s = 0; s + MIN_RUN <= flags.length; s++) {
+            var typos = 0;
+            var seen = Object.create(null);
+            var distinct = 0;
+            for (var t = s; t < s + MIN_RUN; t++) {
+                if (flags[t].c === 1) typos++;
+                if (!seen[flags[t].w]) { seen[flags[t].w] = true; distinct++; }
+            }
+            // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
+            if (typos <= 2 && distinct >= 9) return true;
+        }
+        return false;
+    }
+
+    // Returns { hit, wordCount }. wordCount is the longest flagged run length.
+    // Never returns or stores the words themselves.
+    function scan(text) {
+        var norm = normalize(text);
+        if (norm.length < 36) return { hit: false, wordCount: 0 };
+        var tokens = norm.split(/[^a-z0-9]+/);
+        // Cheap precheck: a hit needs at least 10 wordlist words, so most chat
+        // lines stop here without the typo search.
+        var exact = 0;
+        for (var e = 0; e < tokens.length; e++) {
+            var et = tokens[e].replace(/^[0-9]{1,2}(?=[a-z])/, "");
+            if (SET[et] || (et.length === 4 && PREFIX_COUNT[et] === 1 && !STOP[et])) exact++;
+        }
+        if (exact < MIN_RUN - 2) return { hit: false, wordCount: 0 };
+        var best = 0;
+        var flags = [];
+        function close() {
+            if (checkSegment(flags) && flags.length > best) best = flags.length;
+            flags = [];
+        }
+        for (var k = 0; k < tokens.length; k++) {
+            var tok = tokens[k];
+            if (!tok) continue;
+            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
+            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
+            if (m) tok = m[1];
+            var c = /^[a-z]+$/.test(tok) ? classify(tok) : 0;
+            if (c === 0) { close(); continue; }
+            flags.push({ c: c, w: tok });
+        }
+        close();
+        return { hit: best >= MIN_RUN, wordCount: best };
+    }
+
+    function hasSeedPhrase(text) { return scan(text).hit; }
+
+    // Any of the given string fields looks like a seed phrase.
+    function anyField(obj, fields) {
+        if (!obj) return false;
+        for (var k = 0; k < fields.length; k++) {
+            var v = obj[fields[k]];
+            if (typeof v === "string" && hasSeedPhrase(v)) return true;
+        }
+        return false;
+    }
+
+    return {
+        WORD_COUNT: WORDS.length,
+        MIN_RUN: MIN_RUN,
+        BLOCKED_TEXT: BLOCKED_TEXT,
+        WARNING: WARNING,
+        LOCKED_TEXT: LOCKED_TEXT,
+        words: function () { return WORDS.slice(); },
+        scan: scan,
+        hasSeedPhrase: hasSeedPhrase,
+        anyField: anyField,
+    };
+});

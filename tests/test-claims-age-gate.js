@@ -665,10 +665,10 @@ async function test(name, fn) {
         }
     });
 
-    await test('rules sha256 is pinned at 104f8444 (998d7570 plus #427 streak restore rules, rankTag/shownTag, pvpBestStreak lock)', async function () {
+    await test('rules sha256 is pinned at 4b84ade1 (104f8444 plus the seed phrase guard: account_locks read-own, locked accounts cannot chat or DM)', async function () {
         const crypto = require('crypto');
         const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'firestore.rules'))).digest('hex');
-        assert.strictEqual(sha, '104f84442c5349f022f859b49be8bd6dbf966e3f130772042040db24a85a55ff');
+        assert.strictEqual(sha, '4b84ade138eb183f1f8f66903b80b901227f873977a4e09990954ebc36d955ec');
     });
 
     await test('refusal text: linked accounts are told the 7 days count from the link; others keep the old text', async function () {

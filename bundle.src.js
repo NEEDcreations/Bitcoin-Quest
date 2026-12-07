@@ -1,3 +1,402 @@
+/* seed-guard.js: shared seed phrase detector (browser + Cloud Functions).
+ * The browser copy (root seed-guard.js, bundled by build.sh) and the server
+ * copy (functions/src/seedGuard.js) must stay byte-identical; the test
+ * tests/test-seed-guard.js checks that and the BIP39 list hash.
+ * Word list: official BIP39 English list (2048 words), vendored, never fetched.
+ * Rule: block when 12 or more wordlist words appear in a row (numbering,
+ * commas, newlines, case and spacing ignored). Up to two near-miss typos per 12 words
+ * are tolerated. The checksum is NOT required: a partial or mistyped seed is
+ * still dangerous. Never log the text this module is given.
+ */
+(function (root, factory) {
+    var api = factory();
+    if (typeof module === "object" && module && module.exports) module.exports = api;
+    if (root) root.bqSeedGuard = api;
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+    var WORDS = (
+        'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse ' +
+        'achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust ' +
+        'admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport ' +
+        'aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always ' +
+        'amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce ' +
+        'annual another answer antenna antique anxiety any apart apology appear apple approve april arch ' +
+        'arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist ' +
+        'artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract ' +
+        'auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful ' +
+        'awkward axis baby bachelor bacon badge bag balance balcony ball bamboo banana banner bar barely ' +
+        'bargain barrel base basic basket battle beach bean beauty because become beef before begin behave ' +
+        'behind believe below belt bench benefit best betray better between beyond bicycle bid bike bind ' +
+        'biology bird birth bitter black blade blame blanket blast bleak bless blind blood blossom blouse ' +
+        'blue blur blush board boat body boil bomb bone bonus book boost border boring borrow boss bottom ' +
+        'bounce box boy bracket brain brand brass brave bread breeze brick bridge brief bright bring brisk ' +
+        'broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb bulk bullet ' +
+        'bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable cactus ' +
+        'cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable capital ' +
+        'captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog catch ' +
+        'category cattle caught cause caution cave ceiling celery cement census century cereal certain chair ' +
+        'chalk champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken ' +
+        'chief child chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city ' +
+        'civil claim clap clarify claw clay clean clerk clever click client cliff climb clinic clip clock ' +
+        'clog close cloth cloud clown club clump cluster clutch coach coast coconut code coffee coil coin ' +
+        'collect color column combine come comfort comic common company concert conduct confirm congress ' +
+        'connect consider control convince cook cool copper copy coral core corn correct cost cotton couch ' +
+        'country couple course cousin cover coyote crack cradle craft cram crane crash crater crawl crazy ' +
+        'cream credit creek crew cricket crime crisp critic crop cross crouch crowd crucial cruel cruise ' +
+        'crumble crunch crush cry crystal cube culture cup cupboard curious current curtain curve cushion ' +
+        'custom cute cycle dad damage damp dance danger daring dash daughter dawn day deal debate debris ' +
+        'decade december decide decline decorate decrease deer defense define defy degree delay deliver ' +
+        'demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design ' +
+        'desk despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet ' +
+        'differ digital dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss ' +
+        'disorder display distance divert divide divorce dizzy doctor document dog doll dolphin domain donate ' +
+        'donkey donor door dose double dove draft dragon drama drastic draw dream dress drift drill drink ' +
+        'drip drive drop drum dry duck dumb dune during dust dutch duty dwarf dynamic eager eagle early earn ' +
+        'earth easily east easy echo ecology economy edge edit educate effort egg eight either elbow elder ' +
+        'electric elegant element elephant elevator elite else embark embody embrace emerge emotion employ ' +
+        'empower empty enable enact end endless endorse enemy energy enforce engage engine enhance enjoy ' +
+        'enlist enough enrich enroll ensure enter entire entry envelope episode equal equip era erase erode ' +
+        'erosion error erupt escape essay essence estate eternal ethics evidence evil evoke evolve exact ' +
+        'example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit ' +
+        'exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade ' +
+        'faint faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue ' +
+        'fault favorite feature february federal fee feed feel female fence festival fetch fever few fiber ' +
+        'fiction field figure file film filter final find fine finger finish fire firm first fiscal fish fit ' +
+        'fitness fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly ' +
+        'foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil ' +
+        'foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel ' +
+        'fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic ' +
+        'garment gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift ' +
+        'giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow ' +
+        'glue goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape ' +
+        'grass gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar ' +
+        'gun gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard ' +
+        'head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip hire ' +
+        'history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital host ' +
+        'hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband hybrid ' +
+        'ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose ' +
+        'improve impulse inch include income increase index indicate indoor industry infant inflict inform ' +
+        'inhale inherit initial inject injury inmate inner innocent input inquiry insane insect inside ' +
+        'inspire install intact interest into invest invite involve iron island isolate issue item ivory ' +
+        'jacket jaguar jar jazz jealous jeans jelly jewel job join joke journey joy judge juice jump jungle ' +
+        'junior junk just kangaroo keen keep ketchup key kick kid kidney kind kingdom kiss kit kitchen kite ' +
+        'kitten kiwi knee knife knock know lab label labor ladder lady lake lamp language laptop large later ' +
+        'latin laugh laundry lava law lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal ' +
+        'legend leisure lemon lend length lens leopard lesson letter level liar liberty library license life ' +
+        'lift light like limb limit link lion liquid list little live lizard load loan lobster local lock ' +
+        'logic lonely long loop lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics ' +
+        'machine mad magic magnet maid mail main major make mammal man manage mandate mango mansion manual ' +
+        'maple marble march margin marine market marriage mask mass master match material math matrix matter ' +
+        'maximum maze meadow mean measure meat mechanic medal media melody melt member memory mention menu ' +
+        'mercy merge merit merry mesh message metal method middle midnight milk million mimic mind minimum ' +
+        'minor minute miracle mirror misery miss mistake mix mixed mixture mobile model modify mom moment ' +
+        'monitor monkey monster month moon moral more morning mosquito mother motion motor mountain mouse ' +
+        'move movie much muffin mule multiply muscle museum mushroom music must mutual myself mystery myth ' +
+        'naive name napkin narrow nasty nation nature near neck need negative neglect neither nephew nerve ' +
+        'nest net network neutral never news next nice night noble noise nominee noodle normal north nose ' +
+        'notable note nothing notice novel now nuclear number nurse nut oak obey object oblige obscure ' +
+        'observe obtain obvious occur ocean october odor off offer office often oil okay old olive olympic ' +
+        'omit once one onion online only open opera opinion oppose option orange orbit orchard order ordinary ' +
+        'organ orient original orphan ostrich other outdoor outer output outside oval oven over own owner ' +
+        'oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper parade parent ' +
+        'park parrot party pass patch path patient patrol pattern pause pave payment peace peanut pear ' +
+        'peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase ' +
+        'physical piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place ' +
+        'planet plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond ' +
+        'pony pool popular portion position possible post potato pottery poverty powder power practice praise ' +
+        'predict prefer prepare present pretty prevent price pride primary print priority prison private ' +
+        'prize problem process produce profit program project promote proof property prosper protect proud ' +
+        'provide public pudding pull pulp pulse pumpkin punch pupil puppy purchase purity purpose purse push ' +
+        'put puzzle pyramid quality quantum quarter question quick quit quiz quote rabbit raccoon race rack ' +
+        'radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw razor ' +
+        'ready real reason rebel rebuild recall receive recipe record recycle reduce reflect reform refuse ' +
+        'region regret regular reject relax release relief rely remain remember remind remove render renew ' +
+        'rent reopen repair repeat replace report require rescue resemble resist resource response result ' +
+        'retire retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle ' +
+        'right rigid ring riot ripple risk ritual rival river road roast robot robust rocket romance roof ' +
+        'rookie room rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle ' +
+        'sadness safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save ' +
+        'say scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script ' +
+        'scrub sea search season seat second secret section security seed seek segment select sell seminar ' +
+        'senior sense sentence series service session settle setup seven shadow shaft shallow share shed ' +
+        'shell sheriff shield shift shine ship shiver shock shoe shoot shop short shoulder shove shrimp shrug ' +
+        'shuffle shy sibling sick side siege sight sign silent silk silly silver similar simple since sing ' +
+        'siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slender slice ' +
+        'slide slight slim slogan slot slow slush small smart smile smoke smooth snack snake snap sniff snow ' +
+        'soap soccer social sock soda soft solar soldier solid solution solve someone song soon sorry sort ' +
+        'soul sound soup source south space spare spatial spawn speak special speed spell spend sphere spice ' +
+        'spider spike spin spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze ' +
+        'squirrel stable stadium staff stage stairs stamp stand start state stay steak steel stem step stereo ' +
+        'stick still sting stock stomach stone stool story stove strategy street strike strong struggle ' +
+        'student stuff stumble style subject submit subway success such sudden suffer sugar suggest suit ' +
+        'summer sun sunny sunset super supply supreme sure surface surge surprise surround survey suspect ' +
+        'sustain swallow swamp swap swarm swear sweet swift swim swing switch sword symbol symptom syrup ' +
+        'system table tackle tag tail talent talk tank tape target task taste tattoo taxi teach team tell ten ' +
+        'tenant tennis tent term test text thank that theme then theory there they thing this thought three ' +
+        'thrive throw thumb thunder ticket tide tiger tilt timber time tiny tip tired tissue title toast ' +
+        'tobacco today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top ' +
+        'topic topple torch tornado tortoise toss total tourist toward tower town toy track trade traffic ' +
+        'tragic train transfer trap trash travel tray treat tree trend trial tribe trick trigger trim trip ' +
+        'trophy trouble truck true truly trumpet trust truth try tube tuition tumble tuna tunnel turkey turn ' +
+        'turtle twelve twenty twice twin twist two type typical ugly umbrella unable unaware uncle uncover ' +
+        'under undo unfair unfold unhappy uniform unique unit universe unknown unlock until unusual unveil ' +
+        'update upgrade uphold upon upper upset urban urge usage use used useful useless usual utility vacant ' +
+        'vacuum vague valid valley valve van vanish vapor various vast vault vehicle velvet vendor venture ' +
+        'venue verb verify version very vessel veteran viable vibrant vicious victory video view village ' +
+        'vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote ' +
+        'voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave way ' +
+        'wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat wheel ' +
+        'when where whip whisper wide width wife wild will win window wine wing wink winner winter wire ' +
+        'wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle ' +
+        'wrist write wrong yard year yellow you young youth zebra zero zone zoo'
+    ).split(" ");
+    var MIN_RUN = 12;
+    var BLOCKED_TEXT = "[blocked: possible seed phrase]";
+    var WARNING = "Never share your seed phrase with anyone. Bitcoin Quest staff will never ask for it. This message was not sent.";
+    var LOCKED_TEXT = "Your account is locked for your safety. Contact support at info.603btc@gmail.com.";
+    var SET = Object.create(null);
+    var PREFIX_COUNT = Object.create(null);
+    var PREFIX_WORD = Object.create(null);
+    var i;
+    for (i = 0; i < WORDS.length; i++) {
+        SET[WORDS[i]] = true;
+        if (WORDS[i].length >= 4) {
+            var p = WORDS[i].slice(0, 4);
+            PREFIX_COUNT[p] = (PREFIX_COUNT[p] || 0) + 1;
+            PREFIX_WORD[p] = WORDS[i];
+        }
+    }
+    // Common English words that must never count as a typo of a seed word.
+    var STOP = Object.create(null);
+    ("the and that this with have from your what when they them then than there their were been being " +
+     "will would could should about just like into over some more most very much also only even well " +
+     "here where which while because these those does done dont cant wont isnt want know think make " +
+     "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
+    var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    var HOMO = {
+        "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+        "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m", "\u0442": "t",
+        "\u043d": "h", "\u0432": "b", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
+        "\u03c5": "u", "\u03bd": "v", "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y"
+    };
+
+    function normalize(text) {
+        var v = String(text == null ? "" : text);
+        try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
+        v = v.replace(ZW_RE, "").toLowerCase();
+        var out = "";
+        for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
+        return out;
+    }
+
+    function within1(a, b) {
+        var la = a.length, lb = b.length;
+        if (la - lb > 1 || lb - la > 1) return false;
+        if (la === lb) { // one swapped pair of neighbours ("mountian")
+            var d = -1, diffs = 0;
+            for (var q = 0; q < la; q++) if (a.charCodeAt(q) !== b.charCodeAt(q)) { if (d < 0) d = q; diffs++; }
+            if (diffs === 2 && d + 1 < la && a.charAt(d) === b.charAt(d + 1) && a.charAt(d + 1) === b.charAt(d)) return true;
+        }
+        var x = 0, y = 0, edits = 0;
+        while (x < la && y < lb) {
+            if (a.charCodeAt(x) === b.charCodeAt(y)) { x++; y++; continue; }
+            if (++edits > 1) return false;
+            if (la > lb) x++; else if (lb > la) y++; else { x++; y++; }
+        }
+        return edits + (la - x) + (lb - y) <= 1;
+    }
+
+    // 2 = wordlist word (or a unique 4-letter abbreviation), 1 = one-letter typo or swapped pair, 0 = break
+    function classify(token) {
+        if (SET[token]) return 2;
+        if (token.length === 4 && PREFIX_COUNT[token] === 1 && !STOP[token]) return 2;
+        if (token.length < 4 || token.length > 9 || STOP[token]) return 0;
+        for (var k = 0; k < WORDS.length; k++) {
+            if (within1(token, WORDS[k])) return 1;
+        }
+        return 0;
+    }
+
+    // flags: [{ c: 2|1, w: token }] for one unbroken run of seed-like tokens.
+    function checkSegment(flags) {
+        if (flags.length < MIN_RUN) return false;
+        for (var s = 0; s + MIN_RUN <= flags.length; s++) {
+            var typos = 0;
+            var seen = Object.create(null);
+            var distinct = 0;
+            for (var t = s; t < s + MIN_RUN; t++) {
+                if (flags[t].c === 1) typos++;
+                if (!seen[flags[t].w]) { seen[flags[t].w] = true; distinct++; }
+            }
+            // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
+            if (typos <= 2 && distinct >= 9) return true;
+        }
+        return false;
+    }
+
+    // Returns { hit, wordCount }. wordCount is the longest flagged run length.
+    // Never returns or stores the words themselves.
+    function scan(text) {
+        var norm = normalize(text);
+        if (norm.length < 36) return { hit: false, wordCount: 0 };
+        var tokens = norm.split(/[^a-z0-9]+/);
+        // Cheap precheck: a hit needs at least 10 wordlist words, so most chat
+        // lines stop here without the typo search.
+        var exact = 0;
+        for (var e = 0; e < tokens.length; e++) {
+            var et = tokens[e].replace(/^[0-9]{1,2}(?=[a-z])/, "");
+            if (SET[et] || (et.length === 4 && PREFIX_COUNT[et] === 1 && !STOP[et])) exact++;
+        }
+        if (exact < MIN_RUN - 2) return { hit: false, wordCount: 0 };
+        var best = 0;
+        var flags = [];
+        function close() {
+            if (checkSegment(flags) && flags.length > best) best = flags.length;
+            flags = [];
+        }
+        for (var k = 0; k < tokens.length; k++) {
+            var tok = tokens[k];
+            if (!tok) continue;
+            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
+            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
+            if (m) tok = m[1];
+            var c = /^[a-z]+$/.test(tok) ? classify(tok) : 0;
+            if (c === 0) { close(); continue; }
+            flags.push({ c: c, w: tok });
+        }
+        close();
+        return { hit: best >= MIN_RUN, wordCount: best };
+    }
+
+    function hasSeedPhrase(text) { return scan(text).hit; }
+
+    // Any of the given string fields looks like a seed phrase.
+    function anyField(obj, fields) {
+        if (!obj) return false;
+        for (var k = 0; k < fields.length; k++) {
+            var v = obj[fields[k]];
+            if (typeof v === "string" && hasSeedPhrase(v)) return true;
+        }
+        return false;
+    }
+
+    return {
+        WORD_COUNT: WORDS.length,
+        MIN_RUN: MIN_RUN,
+        BLOCKED_TEXT: BLOCKED_TEXT,
+        WARNING: WARNING,
+        LOCKED_TEXT: LOCKED_TEXT,
+        words: function () { return WORDS.slice(); },
+        scan: scan,
+        hasSeedPhrase: hasSeedPhrase,
+        anyField: anyField,
+    };
+});
+// © 2024-2026 603BTC LLC. All rights reserved.
+// Browser side of the seed phrase guard (seed-guard.js holds the detector).
+// - bqSeedCheckOutgoing(texts): true when a send must be stopped (seed phrase
+//   or locked account); it shows the warning itself.
+// - bqSeedMask(text): what to render for a message body.
+// - Reads account_locks/{uid} once per sign-in so a locked account sees why.
+(function () {
+    'use strict';
+    if (typeof window === 'undefined') return;
+    var G = window.bqSeedGuard || null;
+    window._bqAccountLocked = window._bqAccountLocked === true;
+
+    function closeNotice() {
+        var old = document.getElementById('bqSeedNotice');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+    }
+
+    function notice(title, body) {
+        closeNotice();
+        var root = document.createElement('div');
+        root.id = 'bqSeedNotice';
+        root.setAttribute('role', 'alertdialog');
+        root.setAttribute('aria-modal', 'true');
+        root.setAttribute('aria-labelledby', 'bqSeedNoticeTitle');
+        root.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;';
+        var card = document.createElement('div');
+        card.style.cssText = 'max-width:380px;width:100%;background:var(--bg-card,#1a1a1a);color:var(--text,#fff);border:2px solid #ef4444;border-radius:14px;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,0.5);font-family:inherit;';
+        var h = document.createElement('div');
+        h.id = 'bqSeedNoticeTitle';
+        h.style.cssText = 'font-weight:800;font-size:1.05rem;margin-bottom:8px;color:#ef4444;';
+        h.textContent = '\uD83D\uDD12 ' + title;
+        var p = document.createElement('div');
+        p.style.cssText = 'font-size:0.9rem;line-height:1.5;';
+        p.textContent = body;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = 'OK';
+        b.style.cssText = 'margin-top:14px;width:100%;padding:10px;border:none;border-radius:10px;background:#ef4444;color:#fff;font-weight:700;font-size:0.95rem;cursor:pointer;';
+        b.addEventListener('click', closeNotice);
+        root.addEventListener('click', function (ev) { if (ev.target === root) closeNotice(); });
+        card.appendChild(h); card.appendChild(p); card.appendChild(b);
+        root.appendChild(card);
+        (document.body || document.documentElement).appendChild(root);
+        try { b.focus(); } catch (e) { /* focus is optional */ }
+    }
+
+    window.bqSeedCheckOutgoing = function (texts) {
+        G = G || window.bqSeedGuard || null;
+        if (window._bqAccountLocked === true) {
+            notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            return true;
+        }
+        if (!G) return false;
+        var list = Array.isArray(texts) ? texts : [texts];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] === 'string' && G.hasSeedPhrase(list[i])) {
+                notice('Message not sent', G.WARNING);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    window.bqSeedMask = function (text) {
+        G = G || window.bqSeedGuard || null;
+        if (!G || typeof text !== 'string' || text === G.BLOCKED_TEXT) return text;
+        return G.hasSeedPhrase(text) ? G.BLOCKED_TEXT : text;
+    };
+
+    // A callable refused with code account_locked also flips the flag.
+    window.bqNoteAccountLockedError = function (err) {
+        var d = err && err.details;
+        if (d && d.code === 'account_locked') {
+            window._bqAccountLocked = true;
+            return true;
+        }
+        return false;
+    };
+
+    var checkedUid = '';
+    function checkLock(user) {
+        if (!user || user.isAnonymous) { window._bqAccountLocked = false; checkedUid = ''; return; }
+        if (user.uid === checkedUid) return;
+        checkedUid = user.uid;
+        try {
+            firebase.firestore().collection('account_locks').doc(user.uid).get().then(function (snap) {
+                var locked = !!(snap && snap.exists && (snap.data() || {}).locked === true);
+                window._bqAccountLocked = locked;
+                if (locked) notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            }).catch(function () { /* no read access yet: stay quiet */ });
+        } catch (e) { /* firestore not ready */ }
+    }
+
+    var tries = 0;
+    function arm() {
+        try {
+            if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length && firebase.auth) {
+                firebase.auth().onAuthStateChanged(checkLock);
+                return;
+            }
+        } catch (e) { /* retry below */ }
+        if (++tries < 40) setTimeout(arm, 1500);
+    }
+    arm();
+})();
 var CHANNELS = {"decentralized":{"cat":"Properties Layer 1","title":"👪decentralized-censorship-resistant-ungovernable-incorruptible-trustless-unconfiscatable-updatable","desc":"Why no single person, company, or government controls Bitcoin — and why that's the most important feature.","file":"data/D_decentralized.json"},"dominant":{"cat":"Properties Layer 1","title":"🏆dominant-recognizable-brand-legitimate-limitless-infinite-exponential-transformative-revolutionary","desc":"Bitcoin's brand recognition, network effects, and why it has maintained the #1 position since 2009.","file":"data/D_dominant.json"},"money":{"cat":"Properties Layer 1","title":"💰money-deflationary-salable-durable-anti-fragile-divisible-portable-transmittable-verifiable-fair","desc":"What money actually is, how it works, and why Bitcoin satisfies every property of sound money better than anything before it.","file":"data/D_money.json"},"organic":{"cat":"Properties Layer 1","title":"🌳organic-empowering-elegant-freedom-centric-irrefutable-unseizable-irreversible-unbreakable","desc":"How Bitcoin grew from an idea worth nothing to a trillion-dollar network — without marketing, without a company, without a leader.","file":"data/D_organic.json"},"peaceful":{"cat":"Properties Layer 1","title":"☮peaceful-neutral-voluntary-open-universal-permissionless-borderless-global-inevitable-unstoppable","desc":"Bitcoin is voluntary, permissionless, borderless, and unstoppable. No one forces you to use it — and no one can stop you.","file":"data/D_peaceful.json"},"programmable":{"cat":"Properties Layer 1","title":"🤖programable-interoperable-deflationary-pseudonymous-opt-in-resilient-adiabatic-egalitarian","desc":"Bitcoin as programmable money — interoperable, pseudonymous, resilient, and thermodynamically sound.","file":"data/D_programmable.json"},"scarce":{"cat":"Properties Layer 1","title":"🍀scarce-unforgeable-hedge-scalable-p2p-instant-open-source-auditable-inaliable","desc":"Only 21 million will ever exist. Explore what makes Bitcoin the scarcest asset humanity has ever created.","file":"data/D_scarce.json"},"secure":{"cat":"Properties Layer 1","title":"™secure-fungible-immutable-incorruptible-immalleable-infallible-reliable-predictable-irreplicable","desc":"How Bitcoin's network security makes it virtually impossible to hack — protected by more computing power than anything on Earth.","file":"data/D_secure.json"},"supranational":{"cat":"Properties Layer 1","title":"🕊supranational-lindy-inviolate-dilution-proof-frictionless-freely-accessible-settlement-finality","desc":"Bitcoin transcends nations and governments. Explore the Lindy Effect, settlement finality, and dilution-proof money.","file":"data/D_supranational.json"},"use-cases":{"cat":"Properties Layer 1","title":"✔use-cases","desc":"Real-world uses for Bitcoin: savings, payments, remittances, store of value, and more.","file":"data/D_use-cases.json"},"whitepaper":{"cat":"Properties Layer 1","title":"📄whitepaper","desc":"The 9-page document that started it all. Published October 31, 2008 by Satoshi Nakamoto — the foundation of Bitcoin.","file":"data/D_whitepaper.json"},"bitvm":{"cat":"Experienced Topics","title":"🖥bitvm","desc":"BitVM: computation on Bitcoin without changing the protocol. A new frontier for Bitcoin programmability.","file":"data/E_bitvm.json"},"blockchain-timechain":{"cat":"Experienced Topics","title":"⛓blockchain-timechain-transactions-addresses","desc":"How the Bitcoin blockchain (timechain) works — blocks, transactions, timestamps, and the immutable ledger.","file":"data/E_blockchain-timechain.json"},"chaumian-mints":{"cat":"Experienced Topics","title":"💸layer-2-chaumian-mints-ecash","desc":"Chaumian ecash, Cashu, and blinded signatures — the cutting edge of Bitcoin privacy technology.","file":"data/E_chaumian-mints.json"},"consensus":{"cat":"Additional Info","title":"🤝Consensus","desc":"How Bitcoin achieves consensus without a central authority — Nakamoto Consensus and beyond.","file":"data/H_consensus.json"},"core-source-code":{"cat":"Experienced Topics","title":"💾core-source-code-forks-testnet-future-potential-upgrades","desc":"Bitcoin Core's source code, forks, testnet, and the open-source development process.","file":"data/E_core-source-code.json"},"cryptography":{"cat":"Experienced Topics","title":"🔒cryptography-cypherpunks","desc":"The cryptographic foundations of Bitcoin — SHA-256, elliptic curves, digital signatures, and the cypherpunk legacy.","file":"data/E_cryptography.json"},"ctv-covenants":{"cat":"Experienced Topics","title":"📜ctv-bip119-covenants","desc":"BIP-119, CTV, and Bitcoin covenants — proposed upgrades and the debates around them.","file":"data/E_ctv-covenants.json"},"developers":{"cat":"Experienced Topics","title":"🖥developers","desc":"Building on Bitcoin — resources, guides, and paths for developers who want to contribute.","file":"data/E_developers.json"},"difficulty-adjustment":{"cat":"Experienced Topics","title":"😤difficulty-adjustment","desc":"The most elegant part of Bitcoin's design — how the network self-adjusts every 2,016 blocks.","file":"data/E_difficulty-adjustment.json"},"energy":{"cat":"Experienced Topics","title":"💡energy","desc":"The truth about Bitcoin's energy use: 0.1% of global energy, renewable mining, methane capture, and grid stabilization.","file":"data/E_energy.json"},"evidence-against-alts":{"cat":"Experienced Topics","title":"⚠evidence-against-ethereum-other-alt-coins-crypto-defi-nfts-web3-monero-bsv-bch-cbdcs-other-projects","desc":"Why every altcoin fails against Bitcoin — premines, centralization, broken promises, and the evidence.","file":"data/E_evidence-against-alts.json"},"extension-blocks":{"cat":"Experienced Topics","title":"🚧extension-blocks-and-other-proposed-scaling-solutions","desc":"Extension blocks and other proposed scaling solutions for Bitcoin.","file":"data/E_extension-blocks.json"},"fedi-ark":{"cat":"Experienced Topics","title":"🛡layer-2-fedi-ark","desc":"Fedimints, Ark, and Bitcoin's privacy/scaling layers — community custody with enhanced privacy.","file":"data/E_fedi-ark.json"},"investment-strategy":{"cat":"Experienced Topics","title":"🤑investment-strategy-taxes-retirement-inheritance-loans-donate-gift-consulting-remittance","desc":"DCA, HODL, lump sum strategies, taxes, retirement planning, and thinking long-term with Bitcoin.","file":"data/E_investment-strategy.json"},"layer-2-lightning":{"cat":"Experienced Topics","title":"⚡layer-2-lightning","desc":"The Lightning Network: instant, nearly-free Bitcoin payments. How Bitcoin scales without sacrificing decentralization.","file":"data/E_layer-2-lightning.json"},"layer-3-sidechains":{"cat":"Experienced Topics","title":"📱layer-3-sidechain-applications","desc":"Sidechains, Liquid Network, and layer-3 applications built on top of Bitcoin.","file":"data/E_layer-3-sidechains.json"},"maximalism":{"cat":"Experienced Topics","title":"💯maximalism","desc":"Why people who study Bitcoin the most become maximalists. The case for Bitcoin-only.","file":"data/E_maximalism.json"},"mining":{"cat":"Experienced Topics","title":"🌋mining","desc":"How Bitcoin mining actually works — nonces, SHA-256 hashing, difficulty adjustment, and the brute-force lottery.","file":"data/E_mining.json"},"nodes":{"cat":"Experienced Topics","title":"💻nodes","desc":"Run your own Bitcoin node. Don't trust, verify. Full nodes keep the network decentralized.","file":"data/E_nodes.json"},"op-codes":{"cat":"Experienced Topics","title":"👨‍💻op-codes-simplicity","desc":"OP_CAT, Simplicity, and Bitcoin's scripting language — the building blocks of smart functionality.","file":"data/E_op-codes.json"},"pow-vs-pos":{"cat":"Experienced Topics","title":"💪proof-of-work-vs-proof-of-stake","desc":"Why Proof of Work is fundamentally superior to Proof of Stake — energy, security, fairness, and decentralization.","file":"data/E_pow-vs-pos.json"},"privacy-nonkyc":{"cat":"Experienced Topics","title":"🤫privacy-nonkyc-stacking-self-sovereignty","desc":"Financial privacy as a human right. KYC, non-KYC stacking, and protecting your sovereignty.","file":"data/E_privacy-nonkyc.json"},"problems-of-money":{"cat":"Experienced Topics","title":"📉the-problems-of-todays-money-and-freedom","desc":"The broken fiat system: inflation, money printing, the Cantillon Effect, and why today's money is failing everyone.","file":"data/E_problems-of-money.json"},"regulation":{"cat":"Experienced Topics","title":"🏛regulation-policy-legal","desc":"Bitcoin and government: bans, adoption, legal tender, ETFs, and why regulation can't stop decentralization.","file":"data/E_regulation.json"},"self-custody":{"cat":"Experienced Topics","title":"🔑personal-storage-self-custody-security","desc":"Not your keys, not your coins. Learn how to truly own your Bitcoin with wallets, seed phrases, and security.","file":"data/E_self-custody.json"},"smart-contracts":{"cat":"Experienced Topics","title":"📱smart-contracts","desc":"Smart contracts on Bitcoin — what's possible, what's coming, and why Bitcoin's approach is different.","file":"data/E_smart-contracts.json"},"stablecoins":{"cat":"Additional Info","title":"🪙Stablecoins","desc":"The role of stablecoins in the Bitcoin economy — and why they're not a threat to Bitcoin.","file":"data/H_stablecoins.json"},"0_mining__hashing":{"cat":"Additional Info","title":"0⃣Mining (Hashing)","desc":"Deep dive into Bitcoin mining and hashing — how SHA-256 works at the bit level.","file":"data/H_0_mining__hashing.json"},"100_sats":{"cat":"Additional Info","title":"💯100 sats","desc":"What can you do with just 100 satoshis? More than you think.","file":"data/H_100_sats.json"},"1_first_principles":{"cat":"Additional Info","title":"1⃣First Principles","desc":"First principles thinking applied to Bitcoin — reasoning from fundamentals, not analogies.","file":"data/H_1_first_principles.json"},"2__solved_technical_problems":{"cat":"Additional Info","title":"2⃣ Solved Technical Problems","desc":"The technical problems Bitcoin solved — digital scarcity, double-spending, and Byzantine fault tolerance.","file":"data/H_2__solved_technical_problems.json"},"analogies":{"cat":"Additional Info","title":"🔋Analogies","desc":"The best analogies for explaining Bitcoin to anyone — from trees to brains to hearts.","file":"data/H_analogies.json"},"austrian_school_of_economics":{"cat":"Additional Info","title":"🇦🇹Austrian School of Economics","desc":"Austrian Economics and Bitcoin: Mises, Hayek, sound money theory, and the intellectual foundation.","file":"data/H_austrian_school_of_economics.json"},"bip119":{"cat":"Additional Info","title":"🚧BIP119","desc":"BIP-119 (CheckTemplateVerify) — what it is, why it's controversial, and the community debate.","file":"data/H_bip119.json"},"bitcoin_exam":{"cat":"Additional Info","title":"🎓Bitcoin Exam","desc":"Test questions for a Bitcoin exam — study material and self-assessment.","file":"data/H_bitcoin_exam.json"},"bitcoin_vs_real_estate":{"cat":"Additional Info","title":"Bitcoin vs Real Estate","desc":"Bitcoin vs. real estate as an investment — comparing the two hardest assets.","file":"data/H_bitcoin_vs_real_estate.json"},"block_time-block-size":{"cat":"Additional Info","title":"⏰Block Time-Block-Size","desc":"Why Bitcoin uses 10-minute blocks and how block size affects the network.","file":"data/H_block_time-block-size.json"},"burn_bitcoin":{"cat":"Additional Info","title":"Burn bitcoin","desc":"How Bitcoin can be burned (made permanently unspendable) and why people do it.","file":"data/H_burn_bitcoin.json"},"byzantine_generals__problem":{"cat":"Additional Info","title":"⚔Byzantine Generals’ Problem","desc":"The Byzantine Generals' Problem — the computer science challenge Satoshi solved.","file":"data/H_byzantine_generals__problem.json"},"chaumian_e-cash_and_blind_signatures":{"cat":"Additional Info","title":"💲Chaumian E-cash and Blind Signatures","desc":"David Chaum's ecash, blind signatures, and the cryptographic foundations of digital privacy.","file":"data/H_chaumian_e-cash_and_blind_signatures.json"},"coin_mixing_coinjoin_coin_control_utxo":{"cat":"Additional Info","title":"🌀Coin Mixing/Coinjoin/Coin Control/UTXO Management","desc":"CoinJoin, coin mixing, UTXO management — advanced Bitcoin privacy techniques.","file":"data/H_coin_mixing_coinjoin_coin_control_utxo.json"},"cyles":{"cat":"Additional Info","title":"🚲Cyles","desc":"Bitcoin's 4-year cycles, Gartner Hype Cycles, and whether the pattern continues.","file":"data/H_cyles.json"},"derivation_path":{"cat":"Additional Info","title":"↕Derivation Path","desc":"HD wallet derivation paths — how your seed phrase generates all your addresses.","file":"data/H_derivation_path.json"},"discrete_log_contracts__dlcs":{"cat":"Additional Info","title":"📝Discrete Log Contracts (DLCs)?","desc":"DLCs (Discrete Log Contracts) — smart contracts on Bitcoin using oracle signatures.","file":"data/H_discrete_log_contracts__dlcs.json"},"dollar-bitcoin_milkshake_theory":{"cat":"Additional Info","title":"🥤Dollar-Bitcoin Milkshake Theory","desc":"The Dollar-Bitcoin Milkshake Theory — how global dollar demand and Bitcoin intersect.","file":"data/H_dollar-bitcoin_milkshake_theory.json"},"dust":{"cat":"Additional Info","title":"⏳Dust","desc":"Dust UTXOs: what they are, why they're a problem, and how to manage them.","file":"data/H_dust.json"},"elevator_pitches":{"cat":"Additional Info","title":"↕Elevator Pitches","desc":"Quick 20-30 second explanations of why Bitcoin matters — for every audience.","file":"data/H_elevator_pitches.json"},"environment___energy":{"cat":"Additional Info","title":"🌳Environment & Energy","desc":"Bitcoin and the environment: energy usage facts, renewable mining, and debunking the FUD.","file":"data/H_environment___energy.json"},"faith___religion":{"cat":"Additional Info","title":"🙏Faith & Religion","desc":"Bitcoin and faith — how sound money relates to religious and spiritual values.","file":"data/H_faith___religion.json"},"fedimints":{"cat":"Additional Info","title":"💚Fedimints","desc":"Fedimints: community custody with enhanced privacy using federated Chaumian mints.","file":"data/H_fedimints.json"},"feedback_loops":{"cat":"Additional Info","title":"➰Feedback Loops","desc":"Bitcoin's feedback loops — the self-reinforcing cycles that drive adoption and security.","file":"data/H_feedback_loops.json"},"free_and_open_source_software__foss":{"cat":"Additional Info","title":"💿Free and Open Source Software (FOSS)","desc":"Free and open source software (FOSS) projects connected to Bitcoin.","file":"data/H_free_and_open_source_software__foss.json"},"game_theory":{"cat":"Additional Info","title":"🏈Game Theory","desc":"Game theory and Bitcoin: Nash equilibrium, prisoner's dilemma, and strategic incentives.","file":"data/H_game_theory.json"},"geopolitics___macroeconomics":{"cat":"Additional Info","title":"💰Geopolitics & Macroeconomics","desc":"Bitcoin's role in geopolitics: nation-state adoption, reserve currencies, and macro trends.","file":"data/H_geopolitics___macroeconomics.json"},"governance":{"cat":"Additional Info","title":"🏛Governance","desc":"How Bitcoin is governed — consensus mechanisms, BIPs, and decentralized decision-making.","file":"data/H_governance.json"},"ham_radio":{"cat":"Additional Info","title":"Ham Radio","desc":"Using Bitcoin without internet — ham radio, mesh networks, and offline transactions.","file":"data/H_ham_radio.json"},"human_rights__social_justice_and_freedo":{"cat":"Additional Info","title":"🗽Human Rights, Social Justice and Freedom","desc":"Bitcoin as a tool for human rights, social justice, and financial freedom worldwide.","file":"data/H_human_rights__social_justice_and_freedo.json"},"improved_incentive_structure":{"cat":"Additional Info","title":"✅Improved Incentive Structure","desc":"How Bitcoin's incentive structure improves civilization — aligning individual and collective interests.","file":"data/H_improved_incentive_structure.json"},"laws_of_thermodynamics":{"cat":"Additional Info","title":"🔥Laws of Thermodynamics","desc":"How Bitcoin follows the laws of thermodynamics — energy, entropy, and proof of work.","file":"data/H_laws_of_thermodynamics.json"},"lightning_node":{"cat":"Additional Info","title":"⚡ Lightning Node","desc":"Running a Lightning Network node — setup guides, routing, and earning sats.","file":"data/H_lightning_node.json"},"lindy_effect":{"cat":"Additional Info","title":"👴Lindy Effect","desc":"The Lindy Effect: the longer Bitcoin survives, the longer it will survive.","file":"data/H_lindy_effect.json"},"market_cap":{"cat":"Additional Info","title":"🧢Market Cap","desc":"Bitcoin's market cap potential — can it reach millions per coin? The math says yes.","file":"data/H_market_cap.json"},"math":{"cat":"Additional Info","title":"➕Math","desc":"The mathematics of Bitcoin — from SHA-256 to elliptic curves to probability.","file":"data/H_math.json"},"mathematics":{"cat":"Additional Info","title":"➕Mathematics","desc":"Advanced mathematical concepts underlying Bitcoin's protocol and security.","file":"data/H_mathematics.json"},"mev":{"cat":"Additional Info","title":"⛏MEV","desc":"MEV (Miner Extractable Value) in Bitcoin — what it is and its implications.","file":"data/H_mev.json"},"network_effects":{"cat":"Additional Info","title":"🌐Network Effects","desc":"Bitcoin's network effects — why the most adopted network wins and keeps winning.","file":"data/H_network_effects.json"},"open_source":{"cat":"Additional Info","title":"⭕Open Source","desc":"What free and open source really means — and why it matters for Bitcoin.","file":"data/H_open_source.json"},"oracle":{"cat":"Additional Info","title":"🔮Oracle","desc":"Oracles in Bitcoin — how external data connects to the blockchain.","file":"data/H_oracle.json"},"orange-pilling":{"cat":"Additional Info","title":"🟠Orange-Pilling","desc":"The art of orange-pilling — strategies for explaining Bitcoin to different audiences.","file":"data/H_orange-pilling.json"},"ordinals":{"cat":"Additional Info","title":"Ordinals","desc":"Bitcoin Ordinals and inscriptions — NFTs on the world's most secure blockchain.","file":"data/H_ordinals.json"},"ordinals__nfts_on_bitcoin__and_block_spa":{"cat":"Additional Info","title":"Ordinals, NFTs on Bitcoin, and Block Space","desc":"The Ordinals debate: NFTs on Bitcoin, block space economics, and community perspectives.","file":"data/H_ordinals__nfts_on_bitcoin__and_block_spa.json"},"peace_and_anti-war":{"cat":"Additional Info","title":"☮Peace and Anti-War","desc":"Can a Bitcoin Standard end wars? The case for Bitcoin as a force for peace.","file":"data/H_peace_and_anti-war.json"},"philosophy":{"cat":"Additional Info","title":"🍎Philosophy","desc":"The philosophy of Bitcoin — from first principles to existential implications.","file":"data/H_philosophy.json"},"politics":{"cat":"Additional Info","title":"🏛Politics","desc":"Bitcoin and politics — how Bitcoin intersects with government policy and elections.","file":"data/H_politics.json"},"predictions":{"cat":"Additional Info","title":"🔮Predictions","desc":"Bitcoin predictions timestamped by the community — bold calls and their outcomes.","file":"data/H_predictions.json"},"public_key_vs_private_key":{"cat":"Additional Info","title":"🗝Public Key vs Private Key","desc":"Public keys vs. private keys — the cryptographic foundation of Bitcoin ownership.","file":"data/H_public_key_vs_private_key.json"},"rbf":{"cat":"Additional Info","title":"↔RBF","desc":"Replace-By-Fee (RBF) — how to speed up stuck Bitcoin transactions.","file":"data/H_rbf.json"},"referral-links":{"cat":"Referral Links","title":"🔗free-btc-referral-links","desc":"Curated Bitcoin referral links — earn free sats with trusted platforms like River, Fold, and Strike.","file":"data/H_referral-links.json"},"risks__threats__attack_vectors__weaknes":{"cat":"Additional Info","title":"⚔Risks, Threats, Attack Vectors, Weaknesses, Issues","desc":"Bitcoin's risks, threats, and attack vectors — what could go wrong and why it probably won't.","file":"data/H_risks__threats__attack_vectors__weaknes.json"},"rollups":{"cat":"Additional Info","title":"🥐Rollups","desc":"Rollups on Bitcoin — scaling and privacy solutions using off-chain computation.","file":"data/H_rollups.json"},"sats__or__bits":{"cat":"Additional Info","title":"\"Sats\" or \"Bits\"?","desc":"The sats vs. bits debate — which denomination should Bitcoin use?","file":"data/H_sats__or__bits.json"},"scalability":{"cat":"Additional Info","title":"🌐Scalability","desc":"Can Bitcoin scale to serve the world? Layers, Lightning, and the path forward.","file":"data/H_scalability.json"},"sidechains":{"cat":"Additional Info","title":"♻Sidechains","desc":"Bitcoin sidechains like Liquid — benefits, tradeoffs, and use cases.","file":"data/H_sidechains.json"},"simplified_payment_verification__spv":{"cat":"Additional Info","title":"✔Simplified Payment Verification (SPV)","desc":"SPV (Simplified Payment Verification) — lightweight Bitcoin verification without a full node.","file":"data/H_simplified_payment_verification__spv.json"},"soft_vs_hard_forks":{"cat":"Additional Info","title":"🍴Soft vs Hard Forks","desc":"Soft forks vs. hard forks — how Bitcoin upgrades while maintaining consensus.","file":"data/H_soft_vs_hard_forks.json"},"softwar":{"cat":"Additional Info","title":"Softwar","desc":"Jason Lowery's Softwar thesis — Bitcoin as a non-lethal alternative to physical warfare.","file":"data/H_softwar.json"},"stratum_v2":{"cat":"Additional Info","title":"🟩Stratum V2","desc":"Stratum V2 — the next-generation mining protocol for better decentralization and efficiency.","file":"data/H_stratum_v2.json"},"submarine_swap":{"cat":"Additional Info","title":"⛵Submarine Swap","desc":"Submarine swaps — trustlessly moving Bitcoin between on-chain and Lightning.","file":"data/H_submarine_swap.json"},"swaps":{"cat":"Additional Info","title":"↔Swaps","desc":"How to swap between on-chain Bitcoin and Lightning — tools, techniques, and protocols.","file":"data/H_swaps.json"},"ta_tips":{"cat":"Additional Info","title":"📈TA Tips","desc":"Technical analysis tips for Bitcoin — chart patterns, indicators, and trading education.","file":"data/H_ta_tips.json"},"tail_emission":{"cat":"Additional Info","title":"🐈Tail Emission","desc":"The tail emission debate — should Bitcoin ever have perpetual block rewards?","file":"data/H_tail_emission.json"},"taproot":{"cat":"Additional Info","title":"🧰Taproot","desc":"Taproot: Bitcoin's latest major upgrade — Schnorr signatures, script improvements, and privacy.","file":"data/H_taproot.json"},"taro":{"cat":"Additional Info","title":"🥕Taproot Assets","desc":"Taproot Assets (formerly Taro) — issuing assets on Bitcoin that can move over Lightning.","file":"data/H_taro.json"},"the_future":{"cat":"Additional Info","title":"🔮The Future","desc":"How Bitcoin could change the future — hyperbitcoinization, global adoption, and beyond.","file":"data/H_the_future.json"},"time":{"cat":"Additional Info","title":"⏰Time","desc":"How Bitcoin keeps time — block time, timestamps, and the decentralized clock.","file":"data/H_time.json"},"time_preference":{"cat":"Additional Info","title":"🕑Time Preference","desc":"Time preference: how sound money encourages long-term thinking and civilization building.","file":"data/H_time_preference.json"},"toxicity":{"cat":"Additional Info","title":"☣ Toxicity","desc":"Is Bitcoin community toxicity real? Or is it integrity? The debate and its meaning.","file":"data/H_toxicity.json"},"transaction_fees":{"cat":"Additional Info","title":"💲Transaction Fees","desc":"Bitcoin transaction fees — how they work, fee markets, and long-term sustainability.","file":"data/H_transaction_fees.json"},"unpopular_opinions":{"cat":"Additional Info","title":"💀Unpopular Opinions","desc":"Unpopular opinions in the Bitcoin space — controversial takes and honest debates.","file":"data/H_unpopular_opinions.json"},"utxos":{"cat":"Additional Info","title":"🕳UTXOs","desc":"UTXOs (Unspent Transaction Outputs) — the fundamental building block of Bitcoin transactions.","file":"data/H_utxos.json"},"vbyte":{"cat":"Additional Info","title":"🏋vByte","desc":"Virtual bytes (vBytes) — how Bitcoin measures transaction weight for fee calculation.","file":"data/H_vbyte.json"},"apps-tools":{"cat":"Resources","title":"🍎apps-tools-services-models","desc":"Bitcoin apps, tools, services, and platforms — everything you need to use Bitcoin daily.","file":"data/R_apps-tools.json"},"art-inspiration":{"cat":"Resources","title":"🤩art-inspiration-motivation","desc":"Bitcoin art, inspiration, and motivational content from the community.","file":"data/R_art-inspiration.json"},"articles-threads":{"cat":"Resources","title":"📃articles-threads","desc":"The best Bitcoin articles and Twitter threads — curated deep dives into every aspect of Bitcoin.","file":"data/R_articles-threads.json"},"books":{"cat":"Resources","title":"📚books","desc":"The essential Bitcoin reading list: The Bitcoin Standard, 21 Lessons, Mastering Bitcoin, and more.","file":"data/R_books.json"},"charts":{"cat":"Resources","title":"📊charts","desc":"Bitcoin price charts, on-chain analytics, stock-to-flow, and data visualizations.","file":"data/R_charts.json"},"curriculum":{"cat":"Resources","title":"🎓curriculum-presentations","desc":"Bitcoin education curriculum and presentations for teachers and students.","file":"data/R_curriculum.json"},"faq-glossary":{"cat":"Resources","title":"❓faq-glossary-search-ai-calendar","desc":"Bitcoin FAQ, glossary of terms, and quick answers to common questions.","file":"data/R_faq-glossary.json"},"fun-facts":{"cat":"Resources","title":"🎉fun-facts","desc":"Mind-blowing Bitcoin trivia: Pizza Day, Satoshi's birthday code, lost coins, and 200+ amazing facts.","file":"data/R_fun-facts.json"},"games":{"cat":"Resources","title":"🎮games","desc":"Bitcoin-themed games and gamified learning experiences.","file":"data/R_games.json"},"giga-chad":{"cat":"Resources","title":"👑giga-chad","desc":"Michael Saylor, MicroStrategy, and the corporate Bitcoin movement.","file":"data/R_giga-chad.json"},"graphics":{"cat":"Resources","title":"🎨graphics","desc":"Bitcoin infographics, charts, diagrams, and visual explanations.","file":"data/R_graphics.json"},"hardware":{"cat":"Resources","title":"💻hardware","desc":"Bitcoin hardware: mining rigs, hardware wallets, nodes, and open-source projects like Bitaxe.","file":"data/R_hardware.json"},"health":{"cat":"Resources","title":"🥩health","desc":"Bitcoin and health: low time preference living, breaking free from the system.","file":"data/R_health.json"},"history":{"cat":"Resources","title":"📆history","desc":"The complete history of Bitcoin — from the cypherpunks to today.","file":"data/R_history.json"},"informational-sites":{"cat":"Resources","title":"📃informational-sites-courses-workshops-newsletters-projects-communities-meetups-conferences","desc":"Bitcoin dashboards, tools, courses, newsletters, communities, and educational websites.","file":"data/R_informational-sites.json"},"international":{"cat":"Resources","title":"🌍international","desc":"Bitcoin resources in multiple languages and global adoption stories.","file":"data/R_international.json"},"jobs-earn":{"cat":"Resources","title":"👷job-postings-employer-info-entrepreneurship-earn-bitcoin-stack-sats","desc":"Bitcoin job boards, entrepreneurship resources, and ways to earn sats.","file":"data/R_jobs-earn.json"},"memes-funny":{"cat":"Resources","title":"😂memes-funny","desc":"The best Bitcoin memes, jokes, and humor from the community. Laugh while you learn.","file":"data/R_memes-funny.json"},"misconceptions-fud":{"cat":"Resources","title":"🤡common-misconceptions-fud-debunked","desc":"Every Bitcoin myth debunked: too volatile, wastes energy, used by criminals, no intrinsic value — all wrong.","file":"data/R_misconceptions-fud.json"},"movies-tv":{"cat":"Resources","title":"🎬movies-tv-documentaries","desc":"Bitcoin documentaries, films, and TV appearances. From The Big Short to Bitcoin-specific docs.","file":"data/R_movies-tv.json"},"music":{"cat":"Resources","title":"🎵music","desc":"Bitcoin-inspired music, songs, and audio content from the community.","file":"data/R_music.json"},"news-adoption":{"cat":"Resources","title":"📰news-adoption","desc":"Latest Bitcoin news, adoption milestones, and real-world usage stories.","file":"data/R_news-adoption.json"},"nostr":{"cat":"Resources","title":"💜nostr","desc":"Nostr: the decentralized social protocol Bitcoiners are building on. Social media you can't be censored from.","file":"data/R_nostr.json"},"one-stop-shop":{"cat":"Resources","title":"🛑one-stop-shop","desc":"The best resources to understand Bitcoin's value as fast as possible. Start here if you're new.","file":"data/R_one-stop-shop.json"},"podcasts":{"cat":"Resources","title":"🔊podcasts","desc":"Top Bitcoin podcasts: Bitcoin Audible, What Bitcoin Did, Stephan Livera, and more.","file":"data/R_podcasts.json"},"poems-stories":{"cat":"Resources","title":"📒poems-stories-jokes","desc":"Bitcoin poetry, short stories, jokes, and creative writing from the community.","file":"data/R_poems-stories.json"},"projects-diy":{"cat":"Resources","title":"🔧projects-diy","desc":"DIY Bitcoin projects: build your own node, Lightning ATM, and more.","file":"data/R_projects-diy.json"},"research-theses":{"cat":"Resources","title":"✍research-theses","desc":"Academic research papers and theses on Bitcoin, monetary policy, and cryptographic systems.","file":"data/R_research-theses.json"},"satoshi-nakamoto":{"cat":"Resources","title":"🦸satoshi-nakamoto","desc":"The mystery of Bitcoin's creator: who was Satoshi Nakamoto? The evidence, theories, and legacy.","file":"data/R_satoshi-nakamoto.json"},"social-media":{"cat":"Resources","title":"👍social-media-proponents","desc":"Bitcoin Twitter/X accounts, influencers, and social media communities to follow.","file":"data/R_social-media.json"},"swag-merch":{"cat":"Resources","title":"👕swag-merch-businesses-spend","desc":"Bitcoin merchandise, clothing, and businesses where you can spend your sats.","file":"data/R_swag-merch.json"},"videos":{"cat":"Resources","title":"📺videos","desc":"Must-watch Bitcoin lectures, talks, and presentations from Andreas Antonopoulos, Michael Saylor, and others.","file":"data/R_videos.json"},"web5":{"cat":"Resources","title":"5⃣web5","desc":"Web5 and decentralized web technologies built on Bitcoin.","file":"data/R_web5.json"}};// ============================================================
 // Bitcoin Education Archive — Shared Utilities
 // [AUDIT FIX] Extracted from duplicate definitions across files.
@@ -15372,7 +15771,7 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
                 var bubbleBorder = isNacho ? '1px solid rgba(34,197,94,0.25)' : 'none';
                 var bubbleColor = isNacho ? 'var(--text)' : isMe ? '#fff' : 'var(--text)';
                 var nachoLabel = isNacho ? '<div style="font-size:0.65rem;color:#22c55e;font-weight:700;margin-bottom:3px;">🦌 Nacho</div>' : '';
-                var msgText = linkifyText(escapeHtml(m.text)).replace(/\n/g, '<br>');
+                var msgText = linkifyText(escapeHtml(typeof window.bqSeedMask === 'function' ? window.bqSeedMask(m.text) : m.text)).replace(/\n/g, '<br>');
                 // Image support
                 var imgHtml = '';
                 if (m.imageUrl) {
@@ -15717,6 +16116,8 @@ window.sendDM = function(convoId, recipientUid, recipientName) {
     if (!inp) return;
     var text = sanitizeMessage(inp.value);
     if (!text) return;
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
     if (text.length > MSG_CONFIG.maxMsgLength) {
         if (typeof showToast === 'function') showToast('Message too long (max ' + MSG_CONFIG.maxMsgLength + ' chars)');
         return;

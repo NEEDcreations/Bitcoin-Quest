@@ -1,0 +1,114 @@
+#!/usr/bin/env node
+// Seed phrase guard: a locked account (account_locks/{uid}) cannot post in
+// global chat, edit a chat message, or send DMs; nobody can write or clear a
+// lock from the client; the owner can read their own lock and no one else's.
+// Starts the Firestore emulator when FIRESTORE_EMULATOR_HOST is not set.
+'use strict';
+const { spawnSync } = require('child_process');
+const path = require('path');
+const root = path.join(__dirname, '..', '..');
+
+if (!process.env.FIRESTORE_EMULATOR_HOST) {
+    const child = spawnSync('npx', [
+        '--yes', 'firebase-tools',
+        'emulators:exec',
+        '--only', 'firestore',
+        '--project', 'demo-seed-lock',
+        'node tests/rules/seed-lock-rules.js',
+    ], {
+        cwd: root,
+        stdio: 'inherit',
+        env: Object.assign({}, process.env, { CI: 'true' }),
+    });
+    process.exit(child.status == null ? 1 : child.status);
+}
+
+const fs = require('fs');
+const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
+const { doc, setDoc, getDoc, updateDoc, deleteDoc, serverTimestamp } = require('firebase/firestore');
+
+const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+const emu = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+const parts = emu.split(':');
+
+(async function main() {
+    let failed = 0;
+    const env = await initializeTestEnvironment({
+        projectId: 'demo-seed-lock',
+        firestore: { rules: rules, host: parts[0], port: Number(parts[1] || 8085) },
+    });
+    async function expect(name, run, shouldAllow) {
+        try {
+            if (shouldAllow) await assertSucceeds(run());
+            else await assertFails(run());
+            console.log((shouldAllow ? 'ALLOW' : 'DENY ') + '  ' + name + '  ✓');
+        } catch (e) {
+            failed++;
+            console.log((shouldAllow ? 'ALLOW' : 'DENY ') + '  ' + name + '  ✗ ' + (e.message || e));
+        }
+    }
+    const pw = { firebase: { sign_in_provider: 'password' } };
+    const convoId = 'aliceuid_bobuid1'; // sorted pair: aliceuid < bobuid1
+    try {
+        await env.clearFirestore();
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            const db = ctx.firestore();
+            await setDoc(doc(db, 'users', 'aliceuid'), { username: 'alice' });
+            await setDoc(doc(db, 'users', 'bobuid1'), { username: 'bobby' });
+            await setDoc(doc(db, 'users', 'carouid'), { username: 'carol' });
+            await setDoc(doc(db, 'dm_conversations', convoId), { participants: ['aliceuid', 'bobuid1'] });
+            await setDoc(doc(db, 'global_chat', 'bobmsg01'), { uid: 'bobuid1', name: 'bobby', text: 'hi', ts: 1 });
+            await setDoc(doc(db, 'global_chat', 'alicemsg1'), { uid: 'aliceuid', name: 'alice', text: 'hello', ts: 1 });
+            await setDoc(doc(db, 'global_chat', 'alicemsg2'), { uid: 'aliceuid', name: 'alice', text: '[blocked: possible seed phrase]', ts: 1, seedBlocked: true });
+            await setDoc(doc(db, 'account_locks', 'bobuid1'), { locked: true, reason: 'seed_phrase', lockedBy: 'system' });
+        });
+        const alice = env.authenticatedContext('aliceuid', pw).firestore();
+        const bob = env.authenticatedContext('bobuid1', pw).firestore();
+        const carol = env.authenticatedContext('carouid', pw).firestore();
+        function chat(db, id, uid, name) {
+            return setDoc(doc(db, 'global_chat', id), { uid: uid, name: name, text: 'gm', ts: serverTimestamp(), isNachoAuto: false });
+        }
+        await expect('unlocked user posts in global chat', function () { return chat(alice, 'a1', 'aliceuid', 'alice'); }, true);
+        await expect('locked user posts in global chat', function () { return chat(bob, 'b1', 'bobuid1', 'bobby'); }, false);
+        await expect('locked user edits own chat message', function () {
+            return updateDoc(doc(bob, 'global_chat', 'bobmsg01'), { text: 'edited', editCount: 1, edited: true });
+        }, false);
+        await expect('unlocked user edits own chat message', function () {
+            return updateDoc(doc(alice, 'global_chat', 'alicemsg1'), { text: 'edited', editCount: 1, edited: true });
+        }, true);
+        await expect('owner cannot edit a message the server hid', function () {
+            return updateDoc(doc(alice, 'global_chat', 'alicemsg2'), { text: 'put it back', editCount: 1, edited: true });
+        }, false);
+        await expect('unlocked user sends a DM', function () {
+            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm1'), { senderUid: 'aliceuid', text: 'hey', timestamp: serverTimestamp() });
+        }, true);
+        await expect('locked user sends a DM', function () {
+            return setDoc(doc(bob, 'dm_conversations', convoId, 'messages', 'm2'), { senderUid: 'bobuid1', text: 'hey', timestamp: serverTimestamp() });
+        }, false);
+        await expect('locked user rewrites the DM preview', function () {
+            return updateDoc(doc(bob, 'dm_conversations', convoId), { lastMessage: 'x' });
+        }, false);
+        await expect('unlocked user updates the DM preview', function () {
+            return updateDoc(doc(alice, 'dm_conversations', convoId), { lastMessage: 'x' });
+        }, true);
+        await expect('locked user starts a new DM', function () {
+            return setDoc(doc(bob, 'dm_conversations', 'bobuid1_carouid'), { participants: ['bobuid1', 'carouid'] });
+        }, false);
+        await expect('locked user reads own lock', function () { return getDoc(doc(bob, 'account_locks', 'bobuid1')); }, true);
+        await expect('user reads someone else\'s lock', function () { return getDoc(doc(carol, 'account_locks', 'bobuid1')); }, false);
+        await expect('locked user deletes own lock', function () { return deleteDoc(doc(bob, 'account_locks', 'bobuid1')); }, false);
+        await expect('locked user clears own lock flag', function () {
+            return setDoc(doc(bob, 'account_locks', 'bobuid1'), { locked: false });
+        }, false);
+        await expect('user writes a lock on someone else', function () {
+            return setDoc(doc(carol, 'account_locks', 'aliceuid'), { locked: true });
+        }, false);
+        await expect('locked user clears the server sats flags', function () {
+            return updateDoc(doc(bob, 'users', 'bobuid1'), { satsDisabled: false, withdrawals_disabled: false });
+        }, false);
+    } finally {
+        await env.cleanup();
+    }
+    console.log(failed ? ('\n' + failed + ' rule check(s) failed') : '\nall seed lock rule checks passed');
+    process.exit(failed ? 1 : 0);
+})().catch(function (e) { console.error(e); process.exit(1); });

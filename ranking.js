@@ -424,6 +424,7 @@ function mfaClearDevice(uid) {
 var APP_CHECK_CALLABLES = {
     ackBadgeBackfillToast: 1,
     ackCipherShare: 1,
+    adminAccountLocks: 1,
     adminFreezeFavorEpoch: 1,
     adminGetSitewideCaps: 1,
     adminResetSecondFactor: 1,
@@ -3781,7 +3782,7 @@ function settleAdminClaim() {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261209_v2804';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261209_v2824';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;

@@ -5760,7 +5760,7 @@ exports.onChatMessageCreated = onDocumentCreated({
         await Promise.all([chatDay, chatStats]);
         const mentioned = data.mentionUid;
         const raidMedia = !!(data.imageUrl || data.gifUrl || data.imageBase64 || data.stickerUrl || data.attachmentUrl);
-        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) ? null : (data.text || '');
+        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) || require('./src/seedGuard').hasSeedPhrase(String(data.text || '')) ? null : (data.text || '');
         if (raidText != null) {
             try {
                 await require('./src/raidBossEngine').noteTrusted(db, admin, {
@@ -5828,7 +5828,9 @@ exports.onDmMessageCreated = onDocumentCreated('dm_conversations/{cid}/messages/
         const recipientSnap = await db.collection('users').doc(recipient).get();
         const recipientData = recipientSnap.exists ? (recipientSnap.data() || {}) : {};
         if (_pushSenderBlocked(recipientData, sender)) return null;
-        const preview = msg.imageUrl ? 'Sent you an image' : (msg.text || 'New message');
+        // A possible seed phrase never goes into a push preview.
+        const seedHit = require('./src/seedGuard').hasSeedPhrase(String(msg.text || '')) || require('./src/seedGuard').hasSeedPhrase(String(msg.caption || ''));
+        const preview = msg.imageUrl ? 'Sent you an image' : (seedHit ? 'New message' : (msg.text || 'New message'));
         await sendUserPush(recipient, 'dms', {
             title: 'Message from ' + _pushDisplayName(senderSnap.data(), 'a Bitcoiner'),
             body: preview,
@@ -9051,6 +9053,8 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
 exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
+    // A possible seed phrase is never mirrored (onGlobalChatSeedGuard hides it).
+    if (require('./src/accountLock').scanFields(snap.data() || {}, ['text', 'caption', 'replyToText']).hits.length) return null;
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -10196,6 +10200,74 @@ exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
     functionsV1: functionsV1,
     admin: admin,
     getDb: function () { return db; },
+});
+
+// ================================================================
+// SEED PHRASE GUARD: a chat or DM message that looks like a 12-24 word seed
+// phrase is hidden at once, the account(s) are locked (DM: both people;
+// global chat: the sender), and admins are alerted with masked names only.
+// Locked accounts are refused by every claim, withdrawal and reward callable.
+// Only an admin can unlock (adminAccountLocks). See src/accountLock.js.
+// ================================================================
+const accountLock = require('./src/accountLock');
+const seedGuardServer = accountLock.makeSeedGuardServer({
+    db: db,
+    admin: admin,
+    listAdminUids: _listAdminClaimUids,
+    sendUserPush: sendUserPush,
+});
+exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true }, async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.global_chat).hits.length) return null;
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.msgId],
+    });
+    return null;
+});
+// An edit can turn a harmless message into a seed phrase.
+exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.global_chat).hits.length) return null;
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: after.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.msgId, 'edit', String(event.id || '')],
+    });
+    return null;
+});
+exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length) return null;
+    const convoRef = db.collection('dm_conversations').doc(event.params.cid);
+    const convo = await convoRef.get();
+    const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
+    const sender = String(data.senderUid || '');
+    const recipient = participants.find(function (id) { return id && id !== sender; }) || '';
+    await seedGuardServer.handleMessage({
+        channel: 'dm', ref: event.data.ref, data: data, convoRef: convoRef,
+        senderUid: participants.indexOf(sender) !== -1 ? sender : '',
+        recipientUid: recipient,
+        ids: [event.params.cid, event.params.mid],
+    });
+    return null;
+});
+exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
+    runWith: { enforceAppCheck: true },
+    functionsV1: functionsV1,
+    admin: admin,
+    getDb: function () { return db; },
+    requireAdminStepUp: function (data, context, action) {
+        return secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), action);
+    },
+});
+accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
+    getDb: function () { return db; },
+    HttpsError: functionsV1.https.HttpsError,
+    verifyIdToken: function (token) { return admin.auth().verifyIdToken(token); },
 });
 
 // ================================================================
