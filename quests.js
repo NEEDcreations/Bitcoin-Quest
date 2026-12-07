@@ -6370,6 +6370,7 @@ var RAID_BOSS_IMAGES = {
     'XP-Hoarder': 'https://assets.bitcoineducation.quest/images/raid-bosses/xp-hoarder.png',
     'Poll-Patroller': 'https://assets.bitcoineducation.quest/images/raid-bosses/poll-patroller.png',
     'Chat-Charger': 'https://assets.bitcoineducation.quest/images/raid-bosses/chat-charger.png',
+    'Cipher-Cracker': 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png',
     'Badge-Builder': 'https://assets.bitcoineducation.quest/images/raid-bosses/badge-builder.png',
     'Streak-Sage': 'https://assets.bitcoineducation.quest/images/raid-bosses/streak-sage.png',
     'Topic-Explorer': 'https://assets.bitcoineducation.quest/images/raid-bosses/topic-explorer.png',

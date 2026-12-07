@@ -405,7 +405,7 @@ test('cache name is current (v2692 or later) and the TV script cache-buster move
     assert.ok(!html.includes('notifications.js?v=20261022_v2254'));
     assert.ok(!html.includes('gifting.js?v=20261022_lightfix'));
     assert.ok(!html.includes('notifications.js?v=20261022_gifts'));
-    assert.ok(html.includes("'quests.js?v=20261209_v2804'") || html.includes('quests.js?v=20261209_v2804'));
+    assert.ok(html.includes("'quests.js?v=20261209_v2805'") || html.includes('quests.js?v=20261209_v2805'));
     assert.ok(!html.includes("'quests.js?v=20261104_v2477'"));
     assert.ok(!html.includes("'quests.js?v=20261030_v2435'"));
     assert.ok(!html.includes("'quests.js?v=20261026_v2381'"));

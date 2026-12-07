@@ -266,7 +266,7 @@ async function main() {
         assert.strictEqual(forum.description.indexOf('40 words'), -1);
         assert.strictEqual(engine.bossForMonth('2026-12').image, 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png');
         const quests = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
-        assert.strictEqual(quests.indexOf('cipher-cracker.png'), -1);
+        assert.ok(quests.indexOf('cipher-cracker.png') !== -1);
         assert.strictEqual(quests.indexOf('300 characters'), -1);
         const schedule = fs.readFileSync(path.join(root, 'functions/src/scheduleRaidBoss.js'), 'utf8');
         assert.strictEqual(schedule.indexOf('invoker'), -1);
