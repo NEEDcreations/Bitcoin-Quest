@@ -134,6 +134,54 @@ test('scan result never carries the words', function () {
     assert.deepStrictEqual(Object.keys(r).sort(), ['hit', 'wordCount']);
 });
 
+// ---- Red Team #452 follow-up: breaks, lookalikes, letter spacing, base64, window
+const w12 = words(V12);
+const evasionPositives = {
+    'one break word inside the run': w12.slice(0, 6).concat(['hello'], w12.slice(6)).join(' '),
+    'two breaks (number + word) inside the run': w12.slice(0, 4).concat(['1234'], w12.slice(4, 8), ['and'], w12.slice(8)).join(' '),
+    'Armenian look-alike o': V12.replace('spot', 'sp\u0585t'),
+    'combining accent': V12.replace('photo', 'pho\u0301to'),
+    'letter-spaced words': w12.map(function (x) { return x.split('').join(' '); }).join('   '),
+    'base64 of the phrase': Buffer.from(V12).toString('base64'),
+    'base64url of the phrase': Buffer.from(V12).toString('base64url'),
+};
+Object.keys(evasionPositives).forEach(function (name) {
+    test('blocks: ' + name, function () { assert.strictEqual(guard.scan(evasionPositives[name]).hit, true); });
+});
+test('allows: three break words inside the run', function () {
+    assert.strictEqual(guard.scan(w12.slice(0, 3).concat(['lol'], w12.slice(3, 6), ['guys'], w12.slice(6, 9), ['folks'], w12.slice(9)).join(' ')).hit, false);
+});
+test('non-English BIP39 gap is documented in code', function () {
+    assert.ok(/only the English BIP39 list is checked/.test(read('seed-guard.js')));
+});
+test('cross-message window: 6 + 6 within 2 minutes is a hit, after 2 minutes is not', function () {
+    const a = guard.seedTokens(guard.tokenStream(w12.slice(0, 6).join(' ')));
+    const b = guard.seedTokens(guard.tokenStream(w12.slice(6).join(' ')));
+    assert.strictEqual(guard.windowHit([{ at: 0, stream: a }, { at: 60000, stream: b }]).hit, true);
+    assert.strictEqual(guard.windowHit([{ at: 0, stream: a }, { at: 3 * 60000, stream: b }]).hit, false);
+    assert.strictEqual(guard.windowHit([{ at: 0, stream: a }]).hit, false);
+    assert.ok(JSON.stringify(a).indexOf('scheme') === -1, 'fingerprints only');
+});
+test('client: split 6 + 6 is stopped on the second message with the warning', function () {
+    const p = fakePage();
+    assert.strictEqual(p.win.bqSeedCheckOutgoing([w12.slice(0, 6).join(' ')]), false);
+    assert.strictEqual(p.win.bqSeedCheckOutgoing([w12.slice(6).join(' ')]), true);
+    const text = JSON.stringify(p.nodes.bqSeedNotice, function (k, v) { return k === 'parentNode' ? undefined : v; });
+    assert.ok(text.indexOf('Never share your seed phrase with anyone') !== -1);
+});
+test('client: a plain list of 12 animal words is blocked before send with the warning', function () {
+    const animals = 'cat dog horse lion tiger zebra whale wolf fox turtle bird fish';
+    assert.strictEqual(guard.scan(animals).hit, true, 'all 12 are BIP39 words');
+    const p = fakePage();
+    assert.strictEqual(p.win.bqSeedCheckOutgoing([animals]), true);
+    const text = JSON.stringify(p.nodes.bqSeedNotice, function (k, v) { return k === 'parentNode' ? undefined : v; });
+    assert.ok(text.indexOf('Never share your seed phrase with anyone') !== -1);
+});
+test('client masks GIF/image captions and the DM inbox preview', function () {
+    assert.ok(/formatChatText\(esc\(_gcSeedMask\(m\.caption\)\)/.test(read('global-chat.js')));
+    assert.ok(/window\.bqSeedMask\(lastMsg\)/.test(read('messaging.js')));
+});
+
 test('user-facing messages', function () {
     assert.strictEqual(guard.BLOCKED_TEXT, '[blocked: possible seed phrase]');
     assert.ok(/Never share your seed phrase with anyone/.test(guard.WARNING));

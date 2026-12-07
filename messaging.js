@@ -1772,6 +1772,7 @@ window._inboxRowHtml = function(c, myUid) {
     var otherName = c.participantNames ? (c.participantNames[otherUid] || 'User') : 'User';
     var unread = c['unread_' + myUid] || 0;
     var lastMsg = c.lastMessage || '';
+    if (typeof window.bqSeedMask === 'function') lastMsg = window.bqSeedMask(lastMsg);
     if (lastMsg.length > 50) lastMsg = lastMsg.substring(0, 50) + '...';
     var lastTime = c.lastMessageTime ? (typeof timeAgo === 'function' ? timeAgo(c.lastMessageTime) : '') : '';
     var isFromMe = c.lastSenderUid === myUid;

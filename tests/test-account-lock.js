@@ -86,6 +86,7 @@ function makeDb(seed) {
     }
     return {
         store: store,
+        doc: ref,
         collection: coll,
         batch: function () {
             const ops = [];
@@ -205,14 +206,32 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w.db.store);
     });
 
-    await test('a reply that only quotes a seed is hidden but locks nobody', async function () {
-        const w = world({ seed: { 'global_chat/g2': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyToText: V12 } } });
+    await test('a reply quoting a genuinely hidden message is hidden but locks nobody', async function () {
+        const w = world({ seed: {
+            'global_chat/orig0001': { uid: 'bobUid0002', text: BLOCKED, seedBlocked: true },
+            'global_chat/g2': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyTo: 'orig0001', replyToText: V12 },
+        } });
         const ref = w.db.collection('global_chat').doc('g2');
         await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g2'], senderUid: 'aliceUid01', ids: ['g2'] });
         assert.strictEqual(w.db.store['global_chat/g2'].replyToText, BLOCKED);
         assert.strictEqual(w.db.store['global_chat/g2'].text, 'what is this?');
         assert.ok(!w.db.store['account_locks/aliceUid01']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2'].quotedOnly, true);
+    });
+
+    await test('a reply quote that does not match a real message is the sender\'s own text: sender locked', async function () {
+        const w = world({ seed: {
+            'global_chat/orig0002': { uid: 'bobUid0002', text: 'hello there' },
+            'global_chat/g2b': { uid: 'aliceUid01', name: 'alice_wonder', text: 'see quote', replyTo: 'orig0002', replyToText: V12 },
+            'global_chat/g2c': { uid: 'aliceUid01', name: 'alice_wonder', text: 'no reply id', replyToText: V12 },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('g2b'), data: w.db.store['global_chat/g2b'], senderUid: 'aliceUid01', ids: ['g2b'] });
+        assert.strictEqual(w.db.store['global_chat/g2b'].replyToText, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2b'].quotedOnly, false);
+        const w2 = world({ seed: { 'global_chat/g2c': { uid: 'aliceUid01', text: 'no reply id', replyToText: V12 } } });
+        await w2.server.handleMessage({ channel: 'global_chat', ref: w2.db.collection('global_chat').doc('g2c'), data: w2.db.store['global_chat/g2c'], senderUid: 'aliceUid01', ids: ['g2c'] });
+        assert.ok(w2.db.store['account_locks/aliceUid01']);
     });
 
     await test('admin accounts are alerted about but not auto-locked', async function () {
@@ -228,12 +247,16 @@ function noSeedAnywhere(store) {
         assert.ok(/Not locked \(admin account\)/.test(note), note);
     });
 
-    await test('normal message: nothing happens', async function () {
+    await test('normal message: nothing happens (only the sender window doc is updated)', async function () {
         const w = world({ seed: { 'global_chat/g3': { uid: 'aliceUid01', text: 'gm stackers, who is raiding tonight?' } } });
         const before = JSON.stringify(w.db.store);
         const out = await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('g3'), data: w.db.store['global_chat/g3'], senderUid: 'aliceUid01', ids: ['g3'] });
         assert.strictEqual(out.hit, false);
-        assert.strictEqual(JSON.stringify(w.db.store), before);
+        const strip = function (json) { const o = JSON.parse(json); Object.keys(o).forEach(function (k) { if (/^seed_guard_windows\//.test(k)) delete o[k]; }); return o; };
+        assert.deepStrictEqual(strip(JSON.stringify(w.db.store)), strip(before));
+        const win = w.db.store['seed_guard_windows/global_chat_aliceUid01'];
+        assert.ok(win && win.entries.length === 1);
+        assert.ok(JSON.stringify(win).indexOf('stackers') === -1, 'window keeps fingerprints only');
     });
 
     await test('retry after redaction finishes the lock and alert once', async function () {
@@ -264,6 +287,56 @@ function noSeedAnywhere(store) {
         assert.strictEqual(lock.incidentId, 'seed_global_chat_g5');
         assert.deepStrictEqual(lock.incidentIds, ['seed_global_chat_g5', 'seed_global_chat_g6']);
         assert.deepStrictEqual(lock.prior, { satsDisabled: false, withdrawals_disabled: true });
+    });
+
+    await test('split phrase across 3 messages: all hidden, sender locked, window keeps fingerprints only', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 21, 50);
+        const mk = function (i, text) { return { uid: 'bobUid0002', text: text, ts: t0 + i * 30000 }; };
+        const w = world({ seed: {
+            'global_chat/s1': mk(0, w12.slice(0, 4).join(' ')),
+            'global_chat/s2': mk(1, w12.slice(4, 8).join(' ')),
+            'global_chat/s3': mk(2, w12.slice(8).join(' ')),
+        } });
+        for (const id of ['s1', 's2', 's3']) {
+            await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc(id), data: w.db.store['global_chat/' + id], senderUid: 'bobUid0002', ids: [id] });
+        }
+        ['s1', 's2', 's3'].forEach(function (id) { assert.strictEqual(w.db.store['global_chat/' + id].text, BLOCKED, id); });
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        noSeedAnywhere(w.db.store);
+        const win = w.db.store['seed_guard_windows/global_chat_bobUid0002'];
+        w12.forEach(function (word) { assert.ok(JSON.stringify(win).indexOf(word) === -1, 'word stored: ' + word); });
+    });
+
+    await test('split phrase outside 2 minutes: nothing hidden', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 21, 50);
+        const w = world({ seed: {
+            'global_chat/s1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'global_chat/s2': { uid: 'bobUid0002', text: w12.slice(6).join(' '), ts: t0 + 5 * 60000 },
+        } });
+        for (const id of ['s1', 's2']) {
+            await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc(id), data: w.db.store['global_chat/' + id], senderUid: 'bobUid0002', ids: [id] });
+        }
+        assert.strictEqual(w.db.store['global_chat/s1'].text, w12.slice(0, 6).join(' '));
+        assert.ok(!w.db.store['account_locks/bobUid0002']);
+    });
+
+    await test('DM preview: lastMessage hidden on the conversation doc', async function () {
+        const w = world({ seed: { 'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002');
+        await w.server.handleMessage({ channel: 'dm_preview', ref: ref, data: w.db.store[ref.path], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['aliceUid01_bobUid0002', 'preview', 'e1'] });
+        assert.strictEqual(w.db.store[ref.path].lastMessage, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(accountLock.LOCK_DM_RECIPIENT, true, 'recipient lock unchanged until Phil decides');
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('Telegram-bridged sender (tg_...) is never locked', async function () {
+        const w = world({ seed: { 'global_chat/tg1': { uid: 'tg_12345', text: V12 } } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('tg1'), data: w.db.store['global_chat/tg1'], senderUid: 'tg_12345', ids: ['tg1'] });
+        assert.strictEqual(w.db.store['global_chat/tg1'].text, BLOCKED);
+        assert.ok(!w.db.store['account_locks/tg_12345']);
     });
 
     // ---- callable gate
@@ -389,6 +462,39 @@ function noSeedAnywhere(store) {
         const sf = fs.readFileSync(path.join(root, 'functions', 'src', 'secondFactor.js'), 'utf8');
         const block = sf.slice(sf.indexOf('const FRESH_ACTIONS'), sf.indexOf('};', sf.indexOf('const FRESH_ACTIONS')));
         assert.ok(/adminAccountLocks:\s*true/.test(block));
+    });
+
+    await test('admin cannot unlock their own account; unlock rate limited', async function () {
+        const w = world({ seed: { 'account_locks/philAdmin1': { locked: true, reason: 'seed_phrase', prior: {} } } });
+        const fn = accountLock.makeAdminAccountLocks({ functionsV1: fakeFunctionsV1(), admin: w.admin, getDb: function () { return w.db; }, requireAdminStepUp: async function () {} });
+        await assert.rejects(fn({ action: 'unlock', uid: 'philAdmin1' }, { auth: { uid: 'philAdmin1', token: { admin: true } } }), function (e) { return e.code === 'permission-denied'; });
+        assert.ok(w.db.store['account_locks/philAdmin1']);
+    });
+
+    await test('unlock keeps a faucet_ledger-only ban', async function () {
+        const w = world({ seed: {
+            'global_chat/g9': { uid: 'aliceUid01', text: V12 },
+            'faucet_ledger/aliceUid01': { banned: true },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('g9'), data: w.db.store['global_chat/g9'], senderUid: 'aliceUid01', ids: ['g9'] });
+        const fn = accountLock.makeAdminAccountLocks({ functionsV1: fakeFunctionsV1(), admin: w.admin, getDb: function () { return w.db; }, requireAdminStepUp: async function () {} });
+        await fn({ action: 'unlock', uid: 'aliceUid01' }, { auth: { uid: 'philAdmin1', token: { admin: true } } });
+        assert.strictEqual(w.db.store['users/aliceUid01'].satsDisabled, true);
+        assert.strictEqual(w.db.store['users/aliceUid01'].withdrawals_disabled, true);
+    });
+
+    await test('lock read mode constant is open (unchanged until Phil decides)', async function () {
+        assert.strictEqual(accountLock.LOCK_READ_FAIL_MODE, 'open');
+    });
+
+    await test('new triggers and extra gated callables are wired', async function () {
+        const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        assert.ok(/exports\.onDmConvoSeedGuard = onDocumentWritten\(\{ document: 'dm_conversations\/\{cid\}'/.test(src));
+        assert.ok(/exports\.onDmSeedGuardEdit = onDocumentUpdated/.test(src));
+        const names = accountLock.lockGatedNames([]);
+        ['activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice'].forEach(function (n) { assert.ok(names.indexOf(n) !== -1, n); });
+        const tg = fs.readFileSync(path.join(root, 'functions', 'src', 'chatTelegramMirror.js'), 'utf8');
+        assert.strictEqual((tg.match(/src\.seedBlocked === true/g) || []).length, 2);
     });
 
     // ---- index.js wiring

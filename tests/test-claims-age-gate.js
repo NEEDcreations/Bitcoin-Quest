@@ -665,10 +665,10 @@ async function test(name, fn) {
         }
     });
 
-    await test('rules sha256 is pinned at 4b84ade1 (104f8444 plus the seed phrase guard: account_locks read-own, locked accounts cannot chat or DM)', async function () {
+    await test('rules sha256 is pinned at 9a79bc3e (4b84ade1 plus the seed phrase guard follow-up: DM field allowlist, locked accounts cannot set a Lightning address)', async function () {
         const crypto = require('crypto');
         const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'firestore.rules'))).digest('hex');
-        assert.strictEqual(sha, '4b84ade138eb183f1f8f66903b80b901227f873977a4e09990954ebc36d955ec');
+        assert.strictEqual(sha, '9a79bc3e6d36b2178e399c881bd4834f56c517c44625d1726c6b0986470d9463');
     });
 
     await test('refusal text: linked accounts are told the 7 days count from the link; others keep the old text', async function () {

@@ -172,20 +172,45 @@
      "will would could should about just like into over some more most very much also only even well " +
      "here where which while because these those does done dont cant wont isnt want know think make " +
      "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
+    // Local, fixed key for window fingerprints. It only tells the 2048 list
+    // words apart inside a 10-minute server-only doc.
+    var FP_KEY = "bq-seed-guard-window-v1";
+    function fingerprint(word) {
+        if (typeof require === "function") {
+            try { return require("crypto").createHmac("sha256", FP_KEY).update(String(word)).digest("hex").slice(0, 12); } catch (e) { /* browser */ }
+        }
+        var h = 0x811c9dc5;
+        var str = FP_KEY + ":" + word;
+        for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+        return ("0000000" + h.toString(16)).slice(-8);
+    }
+
     var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
+    // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
     var HOMO = {
         "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
         "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m", "\u0442": "t",
-        "\u043d": "h", "\u0432": "b", "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t",
-        "\u03c5": "u", "\u03bd": "v", "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y"
+        "\u043d": "h", "\u0432": "b", "\u0454": "e", "\u0473": "f", "\u0501": "d", "\u0433": "r", "\u043f": "n",
+        "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03bd": "v",
+        "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y", "\u03b2": "b", "\u03c9": "w",
+        "\u0585": "o", "\u0578": "n", "\u057d": "u", "\u0563": "q", "\u0570": "h", "\u056c": "l", "\u0581": "g",
+        "\u0575": "j", "\u057c": "n", "\u057a": "w",
+        "\u0131": "i", "\u0261": "g", "\u1d00": "a", "\u1d07": "e", "\u026a": "i", "\u1d0f": "o", "\u1d1c": "u"
     };
+    // Known gap: only the English BIP39 list is checked. A seed written from
+    // another BIP39 word list (Spanish, French, Italian, Czech, Portuguese,
+    // Japanese, Korean, Chinese) is not detected. Encoded forms (e.g. base64)
+    // are not decoded either.
 
     function normalize(text) {
         var v = String(text == null ? "" : text);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
+        try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
         v = v.replace(ZW_RE, "").toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
+        try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
         return out;
     }
 
@@ -217,55 +242,198 @@
         return 0;
     }
 
-    // flags: [{ c: 2|1, w: token }] for one unbroken run of seed-like tokens.
-    function checkSegment(flags) {
-        if (flags.length < MIN_RUN) return false;
-        for (var s = 0; s + MIN_RUN <= flags.length; s++) {
-            var typos = 0;
+    var BREAK_SKIP = 2; // up to 2 non-list words or numbers inside a run
+    var MAX_RUN = 64;
+
+    // Split a letter string into BIP39 words (longest match first, bounded
+    // backtracking). Returns null unless the whole string splits into >= 2
+    // list words.
+    function segmentLetters(str) {
+        var memo = Object.create(null);
+        function go(pos, depth) {
+            if (pos === str.length) return [];
+            if (depth > 40) return null;
+            var key = pos;
+            if (memo[key] === false) return null;
+            for (var len = Math.min(8, str.length - pos); len >= 3; len--) {
+                var piece = str.substr(pos, len);
+                if (!SET[piece]) continue;
+                var rest = go(pos + len, depth + 1);
+                if (rest) return [piece].concat(rest);
+            }
+            memo[key] = false;
+            return null;
+        }
+        var res = go(0, 0);
+        return res && res.length >= 2 ? res : null;
+    }
+
+    // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
+    // Letter-spaced words ("a b a n d o n") are joined back together.
+    function tokenStream(text) {
+        var norm = normalize(text);
+        var raw = norm.split(/[^a-z0-9]+/);
+        var toks = [];
+        for (var k = 0; k < raw.length; k++) {
+            var tok = raw[k];
+            if (!tok) continue;
+            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
+            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
+            if (m) tok = m[1];
+            if (/^[0-9]+$/.test(tok)) { toks.push({ c: 0, w: "#" }); continue; } // longer numbers: a break
+            toks.push(/^[a-z]+$/.test(tok) ? { c: -1, w: tok } : { c: 0, w: "?" });
+        }
+        // Join runs of 3+ single letters when the joined letters are a list word.
+        var out = [];
+        var k2 = 0;
+        while (k2 < toks.length) {
+            if (toks[k2].c === -1 && toks[k2].w.length === 1) {
+                var j = k2;
+                var joined = "";
+                while (j < toks.length && toks[j].c === -1 && toks[j].w.length === 1) { joined += toks[j].w; j++; }
+                if (j - k2 >= 3 && SET[joined]) {
+                    out.push({ c: 2, w: joined });
+                    k2 = j;
+                    continue;
+                }
+                // Several list words spelled letter by letter with single spaces
+                // ("s c h e m e s p o t ..."): split the letters into list words.
+                if (j - k2 >= 8) {
+                    var seg = segmentLetters(joined);
+                    if (seg) {
+                        for (var z = 0; z < seg.length; z++) out.push({ c: 2, w: seg[z] });
+                        k2 = j;
+                        continue;
+                    }
+                }
+            }
+            out.push(toks[k2]);
+            k2++;
+        }
+        for (var q = 0; q < out.length; q++) {
+            if (out[q].c === -1) out[q].c = classify(out[q].w);
+        }
+        return out;
+    }
+
+    // A window from i to j is a seed run when it holds >= 12 list-like tokens
+    // with <= 2 typos, <= BREAK_SKIP other tokens, and >= 9 distinct tokens.
+    function bestRun(stream) {
+        var best = 0;
+        for (var i = 0; i < stream.length; i++) {
+            if (stream[i].c === 0) continue; // a run starts on a list-like token
+            var seeds = 0, typos = 0, breaks = 0, exact = 0;
             var seen = Object.create(null);
             var distinct = 0;
-            for (var t = s; t < s + MIN_RUN; t++) {
-                if (flags[t].c === 1) typos++;
-                if (!seen[flags[t].w]) { seen[flags[t].w] = true; distinct++; }
+            for (var j = i; j < stream.length && j - i < MAX_RUN; j++) {
+                var t = stream[j];
+                if (t.c === 0) {
+                    // Leading/trailing breaks never count; only breaks between list words.
+                    var later = false;
+                    for (var n = j + 1; n < stream.length; n++) { if (stream[n].c !== 0) { later = true; break; } }
+                    if (!later) break;
+                    breaks++;
+                    if (breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                seeds++;
+                if (t.c === 1) typos++; else exact++;
+                if (!seen[t.w]) { seen[t.w] = true; distinct++; }
+                // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
+                // A run that needed skipped breaks must be all exact list words,
+                // so ordinary prose with many near-miss words is not flagged.
+                var exactOk = breaks === 0 || (typos === 0 && exact >= MIN_RUN);
+                if (seeds >= MIN_RUN && typos <= 2 && distinct >= 9 && exactOk && seeds > best) best = seeds;
             }
-            // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
-            if (typos <= 2 && distinct >= 9) return true;
         }
-        return false;
+        return best;
+    }
+
+    // Encoded copies: base64 / base64url runs that decode to a seed phrase.
+    var B64_RE = /[A-Za-z0-9+\/_-]{48,}={0,2}/g;
+    function b64Decode(s) {
+        try {
+            var t = s.replace(/-/g, "+").replace(/_/g, "/");
+            while (t.length % 4) t += "=";
+            if (typeof Buffer !== "undefined") return Buffer.from(t, "base64").toString("utf8");
+            if (typeof atob === "function") {
+                var bin = atob(t);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(bytes) : bin;
+            }
+        } catch (e) { /* not base64 */ }
+        return "";
     }
 
     // Returns { hit, wordCount }. wordCount is the longest flagged run length.
     // Never returns or stores the words themselves.
     function scan(text) {
-        var norm = normalize(text);
-        if (norm.length < 36) return { hit: false, wordCount: 0 };
-        var tokens = norm.split(/[^a-z0-9]+/);
-        // Cheap precheck: a hit needs at least 10 wordlist words, so most chat
-        // lines stop here without the typo search.
-        var exact = 0;
-        for (var e = 0; e < tokens.length; e++) {
-            var et = tokens[e].replace(/^[0-9]{1,2}(?=[a-z])/, "");
-            if (SET[et] || (et.length === 4 && PREFIX_COUNT[et] === 1 && !STOP[et])) exact++;
-        }
-        if (exact < MIN_RUN - 2) return { hit: false, wordCount: 0 };
+        var stream = tokenStream(text);
+        var seeds = 0;
+        for (var e = 0; e < stream.length; e++) if (stream[e].c !== 0) seeds++;
         var best = 0;
-        var flags = [];
-        function close() {
-            if (checkSegment(flags) && flags.length > best) best = flags.length;
-            flags = [];
+        // Cheap precheck: most chat lines stop here without the window search.
+        if (seeds >= MIN_RUN - 2) best = bestRun(stream);
+        if (best < MIN_RUN) {
+            var found = String(text == null ? "" : text).match(B64_RE) || [];
+            for (var b = 0; b < found.length && b < 8; b++) {
+                var decoded = b64Decode(found[b]);
+                if (!decoded || decoded.length < 36 || !/[a-z]{3,}\s+[a-z]{3,}/i.test(decoded)) continue;
+                var r = bestRun(tokenStream(decoded));
+                if (r > best) best = r;
+            }
         }
-        for (var k = 0; k < tokens.length; k++) {
-            var tok = tokens[k];
-            if (!tok) continue;
-            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
-            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
-            if (m) tok = m[1];
-            var c = /^[a-z]+$/.test(tok) ? classify(tok) : 0;
-            if (c === 0) { close(); continue; }
-            flags.push({ c: c, w: tok });
-        }
-        close();
         return { hit: best >= MIN_RUN, wordCount: best };
+    }
+
+    // ---- Cross-message window. A phrase split over a sender's last few
+    // messages is caught by joining their recent token streams (seed-like
+    // tokens only, so plain text between them is just a break).
+    var WINDOW_MSGS = 3;
+    var WINDOW_MS = 2 * 60 * 1000;
+    var SEED_TOKENS = 12;
+
+    function seedTokens(stream) {
+        var out = [];
+        for (var i = 0; i < stream.length; i++) {
+            if (stream[i].c !== 0) out.push({ c: stream[i].c, f: fingerprint(stream[i].w) });
+        }
+        return out.slice(-MAX_RUN);
+    }
+
+    function distinctSeedCount(stream) {
+        var seen = Object.create(null);
+        var n = 0;
+        for (var i = 0; i < stream.length; i++) {
+            if (stream[i].c === 0) continue;
+            var key = stream[i].f || stream[i].w;
+            if (!seen[key]) { seen[key] = true; n++; }
+        }
+        return n;
+    }
+
+    // Recent messages: [{ at, stream: [{c, w}] }] oldest first, newest last.
+    // A hit needs 12 list-like tokens across 2 or 3 messages, >= 9 distinct,
+    // all inside the 2-minute window, with the newest message adding some.
+    function windowHit(recent) {
+        var list = (recent || []).slice(-WINDOW_MSGS);
+        if (list.length < 2) return { hit: false, wordCount: 0 };
+        var newest = list[list.length - 1];
+        if (seedTokens(newest.stream || []).length === 0) return { hit: false, wordCount: 0 };
+        var best = 0;
+        for (var start = 0; start <= list.length - 2; start++) {
+            if (newest.at - list[start].at > WINDOW_MS) continue;
+            // Seed-like tokens only: plain words or numbers between the halves
+            // are breaks and are not counted, but each message must contribute.
+            var joined = [];
+            for (var k = start; k < list.length; k++) joined = joined.concat(list[k].stream || []);
+            var seeds = joined.length;
+            var typos = 0;
+            for (var q = 0; q < joined.length; q++) if (joined[q].c === 1) typos++;
+            if (seeds >= SEED_TOKENS && typos <= 2 && distinctSeedCount(joined) >= 9 && seeds > best) best = seeds;
+        }
+        return { hit: best >= SEED_TOKENS, wordCount: best };
     }
 
     function hasSeedPhrase(text) { return scan(text).hit; }
@@ -287,6 +455,11 @@
         WARNING: WARNING,
         LOCKED_TEXT: LOCKED_TEXT,
         words: function () { return WORDS.slice(); },
+        tokenStream: tokenStream,
+        seedTokens: seedTokens,
+        windowHit: windowHit,
+        WINDOW_MSGS: WINDOW_MSGS,
+        WINDOW_MS: WINDOW_MS,
         scan: scan,
         hasSeedPhrase: hasSeedPhrase,
         anyField: anyField,

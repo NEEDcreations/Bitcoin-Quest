@@ -31,7 +31,8 @@ service cloud.firestore {
     // server-only writes) cannot post in chat or DMs until an admin unlocks it.
     function seedLockFree() {
       return request.auth != null
-        && !exists(/databases/$(database)/documents/account_locks/$(request.auth.uid));
+        && !(exists(/databases/$(database)/documents/account_locks/$(request.auth.uid))
+             && get(/databases/$(database)/documents/account_locks/$(request.auth.uid)).data.get('locked', false) == true);
     }
 
     // Client-created notification ids. Server Admin SDK writes are not checked here.
@@ -286,6 +287,10 @@ service cloud.firestore {
       // Server-managed economy fields (points, streak, sats, tickets, etc.) default to 0 / empty
       // and must never be supplied by the client.
       allow create: if request.auth != null
+                        && ((!('lightning' in request.resource.data) || request.resource.data.lightning == '')
+                            && (!('lightningAddress' in request.resource.data) || request.resource.data.lightningAddress == '')
+                            && (!('lnAddress' in request.resource.data) || request.resource.data.lnAddress == '')
+                            || seedLockFree() || isAdmin())
                     && request.auth.uid == userId
                     && clientWritesOk()
                     && request.resource.data.keys().hasOnly([
@@ -540,7 +545,7 @@ service cloud.firestore {
             || !('beatsShowUncensored' in request.resource.data)
             || request.resource.data.beatsShowUncensored == true
             || request.resource.data.beatsShowUncensored == false)
-          && (!changed.hasAny(['lightning', 'lightningAddress', 'lnAddress']) || (true && lightningLockOk()))
+          && (!changed.hasAny(['lightning', 'lightningAddress', 'lnAddress']) || (true && lightningLockOk() && (seedLockFree() || isAdmin())))
           && (!changed.hasAny(['shareCardsShown']) || shareCardsShownOk())
           && (!changed.hasAny(['notificationPrefs']) || notificationPrefsOk())
           && (!changed.hasAny(['notifPrompt']) || notifPromptOk())
@@ -1428,6 +1433,7 @@ service cloud.firestore {
                       && request.resource.data.text.size() <= 1000
                       && !('isNachoAuto' in request.resource.data)
                       && (request.resource.data.text.size() >= 1 || 'imageUrl' in request.resource.data)
+                      && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'text', 'imageUrl', 'isGif', 'createdAt'])
                       && dmImageUrlOk(request.resource.data));
       }
     }
@@ -2103,6 +2109,9 @@ service cloud.firestore {
     // =============================================
     // GLOBAL CHAT
     // =============================================
+    // account_lock_history (server-only) falls under the default deny below:
+    // no client can read, change or delete it. The Admin SDK can, so it is
+    // append-only by convention; see the PR notes.
     // Seed phrase guard locks. Server (Admin SDK) writes only; the owner may
     // read their own lock so the app can explain it. Admins use adminAccountLocks.
     match /account_locks/{uid} {

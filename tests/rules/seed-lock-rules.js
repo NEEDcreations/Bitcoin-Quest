@@ -80,10 +80,10 @@ const parts = emu.split(':');
             return updateDoc(doc(alice, 'global_chat', 'alicemsg2'), { text: 'put it back', editCount: 1, edited: true });
         }, false);
         await expect('unlocked user sends a DM', function () {
-            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm1'), { senderUid: 'aliceuid', text: 'hey', timestamp: serverTimestamp() });
+            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm1'), { senderUid: 'aliceuid', text: 'hey', createdAt: serverTimestamp() });
         }, true);
         await expect('locked user sends a DM', function () {
-            return setDoc(doc(bob, 'dm_conversations', convoId, 'messages', 'm2'), { senderUid: 'bobuid1', text: 'hey', timestamp: serverTimestamp() });
+            return setDoc(doc(bob, 'dm_conversations', convoId, 'messages', 'm2'), { senderUid: 'bobuid1', text: 'hey', createdAt: serverTimestamp() });
         }, false);
         await expect('locked user rewrites the DM preview', function () {
             return updateDoc(doc(bob, 'dm_conversations', convoId), { lastMessage: 'x' });
@@ -103,6 +103,27 @@ const parts = emu.split(':');
         await expect('user writes a lock on someone else', function () {
             return setDoc(doc(carol, 'account_locks', 'aliceuid'), { locked: true });
         }, false);
+        await expect('locked user sets a first Lightning address (update)', function () {
+            return updateDoc(doc(bob, 'users', 'bobuid1'), { lightningAddress: 'bob@example.com' });
+        }, false);
+        await expect('unlocked user sets a first Lightning address (update)', function () {
+            return updateDoc(doc(alice, 'users', 'aliceuid'), { lightningAddress: 'alice@example.com' });
+        }, true);
+        await expect('locked user creates own user doc with a Lightning address', function () {
+            return setDoc(doc(bob, 'users', 'bobuid1'), { username: 'bobby', lightningAddress: 'bob@example.com' });
+        }, false);
+        await expect('DM message with an extra text field', function () {
+            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm3'), { senderUid: 'aliceuid', text: 'hey', createdAt: serverTimestamp(), note: 'extra' });
+        }, false);
+        await expect('DM image message with the known fields', function () {
+            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm4'), { senderUid: 'aliceuid', senderName: 'alice', text: '', imageUrl: 'https://firebasestorage.googleapis.com/v0/b/bitcoin-education-archive.firebasestorage.app/o/dm-images%2Faliceuid%2Fx.png?alt=media&token=abc', createdAt: serverTimestamp() });
+        }, true);
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            await setDoc(doc(ctx.firestore(), 'account_locks', 'carouid'), { locked: false });
+        });
+        await expect('a lock doc with locked:false does not block chat (same test as the callable gate)', function () {
+            return chat(carol, 'c1', 'carouid', 'carol');
+        }, true);
         await expect('locked user clears the server sats flags', function () {
             return updateDoc(doc(bob, 'users', 'bobuid1'), { satsDisabled: false, withdrawals_disabled: false });
         }, false);

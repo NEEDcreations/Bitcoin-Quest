@@ -10219,40 +10219,81 @@ const seedGuardServer = accountLock.makeSeedGuardServer({
 exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true }, async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.global_chat).hits.length) return null;
+    // Always runs: a phrase split over several messages is caught by the
+    // per-sender window inside handleMessage.
     await seedGuardServer.handleMessage({
         channel: 'global_chat', ref: event.data.ref, data: data,
         senderUid: String(data.uid || ''), ids: [event.params.msgId],
     });
     return null;
 });
-// An edit can turn a harmless message into a seed phrase.
+// Every update is checked: an edit can turn a harmless message into a seed
+// phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, async (event) => {
-    const after = event.data && event.data.after;
+    const change = event.data || {};
+    const after = change.after;
     if (!after || !after.exists) return null;
     const data = after.data() || {};
-    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.global_chat).hits.length) return null;
+    const before = change.before && change.before.exists ? (change.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.global_chat;
+    const scanTextChanged = fields.some(function (f) { return before[f] !== data[f]; });
+    const hit = accountLock.scanFields(data, fields).hits.length > 0;
+    // Our own redaction write (seedBlocked false -> true) is not re-processed.
+    if (before.seedBlocked !== true && data.seedBlocked === true && !hit) return null;
+    if (!hit && data.seedBlocked !== true && !scanTextChanged) return null;
     await seedGuardServer.handleMessage({
         channel: 'global_chat', ref: after.ref, data: data,
-        senderUid: String(data.uid || ''), ids: [event.params.msgId, 'edit', String(event.id || '')],
+        senderUid: String(data.uid || ''),
+        ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
 });
-exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, async (event) => {
-    if (!event.data) return null;
-    const data = event.data.data() || {};
-    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length) return null;
-    const convoRef = db.collection('dm_conversations').doc(event.params.cid);
+// DM edits (if a DM message is ever updated) get the same check.
+exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
+    return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')]);
+});
+// The DM preview (lastMessage) is written by participants on the conversation
+// doc itself, without a message doc, so it gets its own guard.
+exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{cid}', retry: true }, async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    if (before.lastMessage === data.lastMessage && data.seedBlocked !== true) return null;
+    if (typeof data.lastMessage !== 'string' || (!require('./src/seedGuard').hasSeedPhrase(data.lastMessage) && data.seedBlocked !== true)) return null;
+    const participants = Array.isArray(data.participants) ? data.participants : [];
+    const sender = String(data.lastSenderUid || '');
+    const known = participants.indexOf(sender) !== -1;
+    const recipient = known ? (participants.find(function (id) { return id && id !== sender; }) || '') : '';
+    await seedGuardServer.handleMessage({
+        channel: 'dm_preview', ref: after.ref, data: data,
+        senderUid: known ? sender : '',
+        recipientUid: recipient,
+        ids: [event.params.cid, 'preview', String(event.id || '')],
+    });
+    return null;
+});
+async function dmSeedGuardRun(cid, mid, ref, data, extraIds) {
+    const convoRef = db.collection('dm_conversations').doc(cid);
     const convo = await convoRef.get();
     const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
     const sender = String(data.senderUid || '');
     const recipient = participants.find(function (id) { return id && id !== sender; }) || '';
     await seedGuardServer.handleMessage({
-        channel: 'dm', ref: event.data.ref, data: data, convoRef: convoRef,
+        channel: 'dm', ref: ref, data: data, convoRef: convoRef,
         senderUid: participants.indexOf(sender) !== -1 ? sender : '',
         recipientUid: recipient,
-        ids: [event.params.cid, event.params.mid],
+        ids: [cid, mid].concat(extraIds || []),
     });
+}
+exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, []);
     return null;
 });
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({

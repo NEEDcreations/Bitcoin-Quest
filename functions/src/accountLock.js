@@ -19,15 +19,29 @@ const INCIDENTS = 'security_incidents';
 const REASON = 'seed_phrase';
 const LOCKED_TEXT = seedGuard.LOCKED_TEXT;
 const BLOCKED_TEXT = seedGuard.BLOCKED_TEXT;
+// ---- Decisions waiting on Phil (one-line change after he answers) ----
+// DM lock scope: true = lock both people in a DM, false = lock the sender only.
+const LOCK_DM_RECIPIENT = true;
+// Lock read error in the callable gate: 'open' lets the call through (current),
+// 'closed' refuses it with 503 "try again".
+const LOCK_READ_FAIL_MODE = 'open';
+// ----------------------------------------------------------------------
+
+const WINDOWS = 'seed_guard_windows';
+const WINDOW_KEEP_MS = 10 * 60 * 1000;
+const UNLOCK_RATE_MAX = 20;
+const UNLOCK_RATE_WINDOW_MS = 60 * 60 * 1000;
 const NON_USER_UIDS = Object.freeze({ 'nacho-bot': true, 'nacho': true, 'system': true });
 const SCAN_FIELDS = Object.freeze({
     global_chat: ['text', 'caption', 'replyToText'],
     dm: ['text', 'caption'],
+    dm_preview: ['lastMessage'],
 });
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
 
-function uidOk(uid) { return typeof uid === 'string' && UID_RE.test(uid) && !NON_USER_UIDS[uid]; }
+// tg_<id> senders come from the Telegram bridge; an app lock does nothing there.
+function uidOk(uid) { return typeof uid === 'string' && UID_RE.test(uid) && !NON_USER_UIDS[uid] && !/^tg_/.test(uid); }
 
 // "crewman_stencil" -> "cr…l (15)". Enough to recognise, not to copy.
 function maskName(name) {
@@ -175,33 +189,101 @@ function makeSeedGuardServer(deps) {
         return out;
     }
 
-    // ctx: { channel: 'global_chat'|'dm', ref, data, senderUid, recipientUid,
-    //        convoRef (dm), ids: [..] }
+    // A reply quote counts as someone else's only if replyTo is a real global
+    // chat message that was itself hidden by the guard, or whose stored text
+    // still matches the quote. Otherwise the quote is the sender's own text.
+    async function quoteIsGenuine(data) {
+        const replyTo = data && typeof data.replyTo === 'string' ? data.replyTo : '';
+        if (!/^[A-Za-z0-9_-]{8,128}$/.test(replyTo)) return false;
+        try {
+            const snap = await db.collection('global_chat').doc(replyTo).get();
+            if (!snap.exists) return false;
+            const orig = snap.data() || {};
+            if (orig.seedBlocked === true) return true;
+            return typeof orig.text === 'string' && orig.text === data.replyToText;
+        } catch (e) { return false; }
+    }
+
+    function atMs(v) {
+        if (!v) return 0;
+        if (typeof v === 'number') return v;
+        if (typeof v.toMillis === 'function') { try { return v.toMillis(); } catch (e) { return 0; } }
+        if (v instanceof Date) return v.getTime();
+        return 0;
+    }
+
+    // Per-sender window: join the list-like tokens of this sender's last
+    // WINDOW_MSGS messages (within WINDOW_MS) in this channel. Only seed-like
+    // tokens are kept, and only for 10 minutes. Returns { hit, wordCount, refs }.
+    async function senderWindow(channel, senderUid, ref, data, fields) {
+        const t = atMs(data.createdAt) || atMs(data.ts) || now();
+        const mine = [];
+        fields.forEach(function (f) {
+            if (typeof data[f] === 'string' && data[f] !== BLOCKED_TEXT) mine.push.apply(mine, seedGuard.tokenStream(data[f]));
+        });
+        const entry = { path: ref.path, at: t, stream: seedGuard.seedTokens(mine) };
+        const winRef = db.collection(WINDOWS).doc((channel + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
+        return db.runTransaction(async function (tx) {
+            const snap = await tx.get(winRef);
+            const prev = snap.exists && Array.isArray((snap.data() || {}).entries) ? snap.data().entries : [];
+            const kept = prev.filter(function (e) { return e && e.path !== ref.path && t - (e.at || 0) <= WINDOW_KEEP_MS; });
+            const all = kept.concat([entry]).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+            const recent = all.slice(-seedGuard.WINDOW_MSGS);
+            const res = seedGuard.windowHit(recent);
+            tx.set(winRef, { entries: all.slice(-seedGuard.WINDOW_MSGS), updatedAtMs: now(), expireAt: new Date(now() + WINDOW_KEEP_MS) });
+            return { hit: res.hit, wordCount: res.wordCount, refs: recent.map(function (e) { return e.path; }) };
+        });
+    }
+
+    // ctx: { channel: 'global_chat'|'dm'|'dm_preview', ref, data, senderUid,
+    //        recipientUid, convoRef (dm), ids: [..] }
     async function handleMessage(ctx) {
         const channel = ctx.channel;
         const data = ctx.data || {};
-        const scan = scanFields(data, SCAN_FIELDS[channel] || ['text']);
+        const fields = SCAN_FIELDS[channel] || ['text'];
+        const scan = scanFields(data, fields);
         const id = incidentId(channel, ctx.ids || []);
         const incRef = db.collection(INCIDENTS).doc(id);
-        if (!scan.hits.length && data.seedBlocked !== true) return { hit: false };
+        let windowInfo = null;
+        if (!scan.hits.length && data.seedBlocked !== true) {
+            // Not a hit on its own: check the sender's recent messages together.
+            if (!uidOk(ctx.senderUid) || channel === 'dm_preview') return { hit: false };
+            try { windowInfo = await senderWindow(channel, ctx.senderUid, ctx.ref, data, fields); }
+            catch (e) { console.warn('[seedGuard] window check failed'); return { hit: false }; }
+            if (!windowInfo.hit) return { hit: false };
+        }
+
+        const quotedOnly = scan.hits.length > 0 && scan.hits.every(function (f) { return f === 'replyToText'; })
+            && await quoteIsGenuine(data);
 
         // 1. Hide it first. Redaction + incident row in one atomic batch.
-        if (scan.hits.length) {
-            const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
-            scan.hits.forEach(function (f) { patch[f] = BLOCKED_TEXT; });
+        if (scan.hits.length || windowInfo) {
             const batch = db.batch();
-            batch.update(ctx.ref, patch);
+            if (scan.hits.length) {
+                const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
+                scan.hits.forEach(function (f) { patch[f] = BLOCKED_TEXT; });
+                batch.update(ctx.ref, patch);
+            } else {
+                // Split across messages: hide every message in the window.
+                for (let i = 0; i < windowInfo.refs.length; i++) {
+                    // A DM conversation preview has no text field.
+                    const path = windowInfo.refs[i];
+                    const field = path.split('/').length === 2 && path.indexOf('dm_conversations/') === 0 ? 'lastMessage' : 'text';
+                    const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
+                    patch[field] = BLOCKED_TEXT;
+                    batch.update(db.doc(path), patch);
+                }
+            }
             batch.set(incRef, {
                 type: REASON,
                 channel: channel,
                 messagePath: ctx.ref.path,
                 senderUid: uidOk(ctx.senderUid) ? ctx.senderUid : null,
                 recipientUid: uidOk(ctx.recipientUid) ? ctx.recipientUid : null,
-                wordCount: scan.wordCount,
-                fields: scan.hits,
-                // A reply that only quotes someone else's message is hidden,
-                // but the person replying is not locked for it.
-                quotedOnly: scan.hits.every(function (f) { return f === 'replyToText'; }),
+                wordCount: scan.wordCount || (windowInfo && windowInfo.wordCount) || 0,
+                fields: scan.hits.length ? scan.hits : ['window'],
+                splitAcrossMessages: !!windowInfo,
+                quotedOnly: quotedOnly,
                 createdAt: FieldValue.serverTimestamp(),
                 createdAtMs: now(),
             }, { merge: true });
@@ -225,16 +307,18 @@ function makeSeedGuardServer(deps) {
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
         const senderName = await usernameOf(senderUid);
-        const recipientName = channel === 'dm' ? await usernameOf(recipientUid) : '';
-        // Public channel: the sender. DM: both people. A quote-only hit locks nobody.
+        const recipientName = (channel === 'dm' || channel === 'dm_preview') ? await usernameOf(recipientUid) : '';
+        // Public channel: the sender. DM: both people (LOCK_DM_RECIPIENT).
+        // A reply that only quotes a genuinely hidden original locks nobody.
         const targets = inc.quotedOnly === true ? [] : [senderUid];
-        if (channel === 'dm' && inc.quotedOnly !== true) targets.push(recipientUid);
+        if ((channel === 'dm' || channel === 'dm_preview') && LOCK_DM_RECIPIENT && inc.quotedOnly !== true) targets.push(recipientUid);
         const lockedMasks = [];
         const skippedMasks = [];
         const lockedUids = [];
         for (let i = 0; i < targets.length; i++) {
             const uid = targets[i];
             if (!uidOk(uid)) continue;
+            if (lockedUids.indexOf(uid) !== -1) continue;
             const name = uid === senderUid ? senderName : recipientName;
             if (await isAdminAccount(uid)) { skippedMasks.push(maskName(name)); continue; }
             if (!inc.locksDone) await lockAccount(uid, id, name);
@@ -247,17 +331,17 @@ function makeSeedGuardServer(deps) {
         if (!inc.alerted) {
             alert = await alertAdmins({
                 id: id,
-                channel: channel,
+                channel: (channel === 'dm_preview') ? 'dm' : channel,
                 wordCount: inc.wordCount || scan.wordCount,
                 whenEt: etStamp(inc.createdAtMs || now()),
                 senderMask: maskName(senderName),
-                recipientMask: channel === 'dm' ? maskName(recipientName) : null,
+                recipientMask: (channel === 'dm' || channel === 'dm_preview') ? maskName(recipientName) : null,
                 lockedMasks: lockedMasks,
                 skippedMasks: skippedMasks,
             });
             await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
         }
-        return { hit: true, redacted: scan.hits.length > 0, lockedUids: lockedUids, alert: alert };
+        return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, lockedUids: lockedUids, alert: alert };
     }
 
     return { handleMessage: handleMessage, lockAccount: lockAccount, alertAdmins: alertAdmins };
@@ -298,12 +382,25 @@ function gateCallable(fn, opts) {
             try { uid = (await verify(token)).uid || ''; } catch (e) { uid = ''; }
         }
         let locked = false;
+        let readFailed = false;
         if (uid) {
             try { locked = await isLocked(getDb(), uid); }
             catch (e) {
                 console.warn('[accountLock] lock read failed for ' + name);
-                locked = false; // the handler's own ban checks still run
+                readFailed = true;
             }
+        }
+        if (readFailed && LOCK_READ_FAIL_MODE === 'closed') {
+            const origin0 = req && req.headers ? req.headers.origin : null;
+            if (origin0 && res && typeof res.set === 'function') {
+                res.set('Access-Control-Allow-Origin', origin0);
+                res.set('Vary', 'Origin');
+            }
+            if (res && typeof res.status === 'function') {
+                res.status(503).json({ error: { status: 'UNAVAILABLE', message: 'Could not check your account. Please try again.' } });
+                return;
+            }
+            throw new o.HttpsError('unavailable', 'Could not check your account. Please try again.');
         }
         if (!locked) return fn(req, res);
         console.warn('[accountLock] refused ' + name + ' (locked account)');
@@ -326,7 +423,14 @@ function gateCallable(fn, opts) {
     if (typeof fn.run === 'function') {
         wrapped.run = async function (data, context) {
             const uid = context && context.auth ? context.auth.uid : '';
-            if (uid && await isLocked(getDb(), uid)) throw lockedError(o.HttpsError);
+            if (uid) {
+                let locked = false;
+                try { locked = await isLocked(getDb(), uid); }
+                catch (e) {
+                    if (LOCK_READ_FAIL_MODE === 'closed') throw new o.HttpsError('unavailable', 'Could not check your account. Please try again.');
+                }
+                if (locked) throw lockedError(o.HttpsError);
+            }
             return fn.run.apply(fn, arguments);
         };
     }
@@ -339,7 +443,8 @@ function gateCallable(fn, opts) {
 // schedules are left alone (admins resolve reviews for other people).
 function lockGatedNames(killSwitchGated) {
     const extra = ['claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'confirmTipSent',
-        'resetLightningAddressOnce', 'resetLightningAddress', 'backfillLightningAddress', 'openGift', 'dailySpin', 'claimNachoChatTicket'];
+        'resetLightningAddressOnce', 'resetLightningAddress', 'openGift', 'dailySpin', 'claimNachoChatTicket',
+        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice'];
     const all = (killSwitchGated || []).concat(extra);
     const seen = {};
     return all.filter(function (n) {
@@ -362,6 +467,23 @@ function gateLockedCallables(target, names, opts) {
 
 // ---------------------------------------------------------------- admin callable
 
+// Per-admin unlock rate limit (UNLOCK_RATE_MAX per hour).
+async function checkUnlockRate(db, adminUid, HttpsError) {
+    const ref = db.collection('rate_limits').doc('account_unlock_' + adminUid);
+    const nowMs = Date.now();
+    const ok = await db.runTransaction(async function (tx) {
+        const snap = await tx.get(ref);
+        const v = snap.exists ? (snap.data() || {}) : {};
+        const start = typeof v.windowStartMs === 'number' ? v.windowStartMs : 0;
+        const count = nowMs - start < UNLOCK_RATE_WINDOW_MS ? (Number(v.count) || 0) : 0;
+        if (count >= UNLOCK_RATE_MAX) return false;
+        tx.set(ref, { windowStartMs: count === 0 ? nowMs : start, count: count + 1 });
+        return true;
+    });
+    if (!ok) {
+        throw new HttpsError('resource-exhausted', 'Too many unlocks. Try again later.');
+    }
+}
 function makeAdminAccountLocks(deps) {
     const functionsV1 = deps.functionsV1;
     const admin = deps.admin;
@@ -393,20 +515,25 @@ function makeAdminAccountLocks(deps) {
         }
         const uid = data && typeof data.uid === 'string' ? data.uid : '';
         if (!UID_RE.test(uid)) throw new HttpsError('invalid-argument', 'Bad uid');
+        if (uid === context.auth.uid) throw new HttpsError('permission-denied', 'You cannot unlock your own account. Ask another admin.');
         if (typeof stepUp === 'function') await stepUp(data, context, 'adminAccountLocks');
+        await checkUnlockRate(db, context.auth.uid, HttpsError);
         const lockRef = db.collection(LOCKS).doc(uid);
         const userRef = db.collection('users').doc(uid);
+        const ledgerRef = db.collection('faucet_ledger').doc(uid);
         const changed = await db.runTransaction(async function (tx) {
             const lockSnap = await tx.get(lockRef);
             if (!lockSnap.exists) return false;
             const lock = lockSnap.data() || {};
             const userSnap = await tx.get(userRef);
+            const ledgerSnap = await tx.get(ledgerRef);
             const prior = lock.prior || {};
             if (userSnap.exists) {
                 // Put back only what the lock changed. An admin ban (set before
                 // or during the lock) stays.
                 const u = userSnap.data() || {};
-                const banned = u.flagged === true || !!u.ban_reason || u.banned === true;
+                const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : {};
+                const banned = u.flagged === true || !!u.ban_reason || u.banned === true || ledger.banned === true;
                 tx.update(userRef, {
                     satsDisabled: banned || prior.satsDisabled === true,
                     withdrawals_disabled: banned || prior.withdrawals_disabled === true,
@@ -428,6 +555,8 @@ function makeAdminAccountLocks(deps) {
 }
 
 module.exports = {
+    LOCK_DM_RECIPIENT: LOCK_DM_RECIPIENT,
+    LOCK_READ_FAIL_MODE: LOCK_READ_FAIL_MODE,
     LOCKS: LOCKS,
     INCIDENTS: INCIDENTS,
     LOCKED_TEXT: LOCKED_TEXT,

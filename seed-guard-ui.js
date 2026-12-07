@@ -44,6 +44,28 @@
         try { b.focus(); } catch (e) { /* focus is optional */ }
     }
 
+    // The sender's own recent messages, in memory only, as fingerprints of the
+    // list-like words (never the words). Catches a phrase split over messages.
+    var recentSent = [];
+    function windowHitFor(list, nowMs) {
+        if (!G || typeof G.windowHit !== 'function') return false;
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        var recent = recentSent.filter(function (e) { return nowMs - e.at <= G.WINDOW_MS; });
+        recent = recent.concat([{ at: nowMs, stream: stream }]);
+        return G.windowHit(recent.slice(-G.WINDOW_MSGS)).hit;
+    }
+    function rememberSent(list, nowMs) {
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        recentSent.push({ at: nowMs, stream: stream });
+        recentSent = recentSent.slice(-G.WINDOW_MSGS);
+    }
+
     window.bqSeedCheckOutgoing = function (texts) {
         G = G || window.bqSeedGuard || null;
         if (window._bqAccountLocked === true) {
@@ -58,6 +80,12 @@
                 return true;
             }
         }
+        var nowMs = Date.now();
+        if (windowHitFor(list, nowMs)) {
+            notice('Message not sent', G.WARNING);
+            return true;
+        }
+        rememberSent(list, nowMs);
         return false;
     };
 
