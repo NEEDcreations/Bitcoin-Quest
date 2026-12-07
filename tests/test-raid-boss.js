@@ -264,13 +264,13 @@ async function main() {
         assert.ok(forum.description.indexOf('substantial, original') !== -1);
         assert.strictEqual(forum.description.indexOf('300'), -1);
         assert.strictEqual(forum.description.indexOf('40 words'), -1);
-        assert.strictEqual(engine.bossForMonth('2026-12').image, '');
+        assert.strictEqual(engine.bossForMonth('2026-12').image, 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png');
         const quests = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
         assert.strictEqual(quests.indexOf('cipher-cracker.png'), -1);
         assert.strictEqual(quests.indexOf('300 characters'), -1);
         const schedule = fs.readFileSync(path.join(root, 'functions/src/scheduleRaidBoss.js'), 'utf8');
         assert.strictEqual(schedule.indexOf('invoker'), -1);
-        assert.strictEqual(fs.readFileSync(path.join(root, 'functions/src/raidBossEngine.js'), 'utf8').indexOf('cipher-cracker.png'), -1);
+        assert.ok(fs.readFileSync(path.join(root, 'functions/src/raidBossEngine.js'), 'utf8').indexOf("art('cipher-cracker')") !== -1);
     });
 
     await test('final and weekly text are plain and include the required lines', function () {
