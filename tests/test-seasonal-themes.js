@@ -87,13 +87,17 @@ test('tree markup is inline SVG with Bitcoin touches and no network URLs', () =>
     assert.ok(src.includes('AudioContext'));
     assert.ok(themes.FLAKE_COUNT <= 24);
     assert.ok(themes.MELODY_GAIN >= 0.03 && themes.MELODY_GAIN <= 0.05);
+    assert.strictEqual(themes.MELODY_BPM, 110);
+    assert.ok(Math.abs(themes.BEAT - (60 / 110)) < 1e-9);
+    assert.ok(themes.BEAT > 0.54 && themes.BEAT < 0.55);
+    assert.ok(Math.abs(themes.LOOP_GAP_SEC - 5 * (themes.BEAT / 0.28)) < 1e-9);
     const urls = src.match(/https?:\/\/[^'"\s]+/g) || [];
     assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }),
         'theme file must not make network requests (SVG xmlns only): ' + urls);
     assert.ok(!/\bsrc=['"]/.test(src), 'no external images');
 });
 
-test('boot injects an out-of-flow, non-blocking layer behind .home-inner', () => {
+test('boot injects a compact in-flow tree above the Favor banner with countdown and mute', () => {
     const { JSDOM } = (function () {
         try { return require('jsdom'); }
         catch (e) { return {}; }
@@ -101,7 +105,7 @@ test('boot injects an out-of-flow, non-blocking layer behind .home-inner', () =>
 
     function fakeDoc() {
         if (JSDOM) {
-            return new JSDOM('<div id="home" class="home-page"><div class="home-inner"><h1>BITCOIN QUEST</h1></div></div>').window.document;
+            return new JSDOM('<div id="home" class="home-page"><div class="home-inner"><h1 class="home-title">BITCOIN QUEST</h1><p class="bq-start-links">New here?</p><section id="todayCard"><div id="todayFavorStrip">Satoshi\'s Favor</div></section></div></div>').window.document;
         }
         // Minimal DOM stub when jsdom is not installed.
         const El = function (tag) {
@@ -139,25 +143,57 @@ test('boot injects an out-of-flow, non-blocking layer behind .home-inner', () =>
                 return c;
             };
         };
+        function walk(el, fn) {
+            if (!el) return null;
+            if (fn(el)) return el;
+            var kids = el.children || [];
+            for (var i = 0; i < kids.length; i++) {
+                var hit = walk(kids[i], fn);
+                if (hit) return hit;
+            }
+            return null;
+        }
+        El.prototype.querySelector = function (sel) {
+            if (sel === '.home-inner') return walk(this, function (e) { return e.className === 'home-inner' || (e.className && e.className.indexOf('home-inner') >= 0); });
+            if (sel === '.bq-start-links') return walk(this, function (e) { return e.className === 'bq-start-links' || (e.className && e.className.indexOf('bq-start-links') >= 0); });
+            if (sel === '.home-title') return walk(this, function (e) { return e.className === 'home-title' || (e.className && e.className.indexOf('home-title') >= 0); });
+            if (sel && sel[0] === '#') {
+                var id = sel.slice(1);
+                return walk(this, function (e) { return e.id === id; });
+            }
+            return null;
+        };
         const home = new El('div');
         home.id = 'home';
         home.className = 'home-page';
         const inner = new El('div');
         inner.className = 'home-inner';
         home.appendChild(inner);
+        const title = new El('h1');
+        title.className = 'home-title';
+        title.textContent = 'BITCOIN QUEST';
+        inner.appendChild(title);
+        const links = new El('p');
+        links.className = 'bq-start-links';
+        links.textContent = 'New here?';
+        inner.appendChild(links);
+        const today = new El('section');
+        today.id = 'todayCard';
+        const favor = new El('div');
+        favor.id = 'todayFavorStrip';
+        favor.textContent = "Satoshi's Favor";
+        today.appendChild(favor);
+        inner.appendChild(today);
         const head = new El('head');
         const doc = {
             head: head,
             documentElement: head,
             getElementById: function (id) {
-                if (id === 'home') return home;
-                if (id === 'seasonalThemeStyles') return head.children.find(function (c) { return c.id === id; }) || null;
-                if (id === 'seasonalThemeRoot') {
-                    return home.children.find(function (c) { return c.id === id; }) || null;
-                }
-                return null;
+                if (id === 'seasonalThemeStyles') return walk(head, function (c) { return c.id === id; });
+                return walk(home, function (c) { return c.id === id; });
             },
             createElement: function (tag) { return new El(tag); },
+            querySelector: function (sel) { return home.querySelector(sel); },
             _home: home
         };
         return doc;
@@ -181,11 +217,33 @@ test('boot injects an out-of-flow, non-blocking layer behind .home-inner', () =>
         assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }),
             'injected SVG must not load remote assets: ' + urls);
     }
+    const slot = doc.getElementById('seasonalThemeSlot');
+    assert.ok(slot, 'tree should live in an in-flow slot');
+    const today = doc.getElementById('todayCard');
+    if (today && today.parentNode && today.parentNode.children) {
+        const kids = today.parentNode.children;
+        assert.ok(kids.indexOf(slot) >= 0 && kids.indexOf(slot) < kids.indexOf(today),
+            'slot should sit directly above the Satoshi\'s Favor / today card');
+    }
     const count = doc.getElementById('seasonalCountdown');
+    const mute = doc.getElementById('seasonalMelodyToggle');
+    assert.ok(count, 'countdown should sit with the tree');
+    assert.ok(mute, 'mute button should sit with the tree');
+    if (count && count.parentNode) assert.strictEqual(count.parentNode.id, 'seasonalThemeControls');
+    if (mute && mute.parentNode) assert.strictEqual(mute.parentNode.id, 'seasonalThemeControls');
     if (count && count.textContent) {
         assert.ok(/\d+d/.test(count.textContent) || /Merry Christmas/.test(count.textContent));
         assert.ok(count.textContent.indexOf('🎄') >= 0 || /Merry Christmas/.test(count.textContent));
     }
+    if (mute) {
+        assert.ok(mute.getAttribute('aria-label') === 'Mute Christmas music' || mute.getAttribute('aria-label') === 'Unmute Christmas music');
+    }
+    const srcCss = read('seasonal-themes.js');
+    assert.ok(srcCss.includes('clamp(140px,42vw,180px)'));
+    assert.ok(!srcCss.includes('100dvh'));
+    assert.ok(srcCss.includes('Mute Christmas music'));
+    assert.ok(!/position:fixed;right:12px/.test(srcCss));
+
     // Off-season clears the layer, countdown, snow and stops timers
     const off = themes.boot(etDate('2026-07-04T16:00:00Z'), doc);
     assert.strictEqual(off, null);
@@ -234,6 +292,11 @@ test('countdown chip uses high-contrast Bitcoin orange, and snow/melody stay non
     assert.ok(src.includes('btc_audio'));
     assert.ok(src.includes('bq_seasonal_melody_muted'));
     assert.strictEqual(themes.MUTE_KEY, 'bq_seasonal_melody_muted');
+    assert.ok(src.includes('Mute Christmas music') && src.includes('Unmute Christmas music'));
+    assert.ok(src.includes('todayCard') && src.includes('bq-start-links'));
+    assert.ok(src.includes('clamp(140px,42vw,180px)'));
+    assert.ok(src.includes('min-width:32px') && src.includes('min-height:32px'));
+    assert.ok(!src.includes('100dvh'));
     const urls = src.match(/https?:\/\/[^'"\s]+/g) || [];
     assert.ok(urls.every(function (u) { return u === 'http://www.w3.org/2000/svg'; }));
     assert.ok(!/audio\/|\.mp3|\.ogg|\.wav/.test(src));
@@ -242,12 +305,12 @@ test('countdown chip uses high-contrast Bitcoin orange, and snow/melody stay non
 test('index.html and 404.html load the hook with the current buster and stay in sync', () => {
     const html = read('index.html');
     const html404 = read('404.html');
-    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2802'));
-    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2802'));
+    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2803'));
+    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2803'));
     assert.ok(html.includes('class="home-page"') && html.includes('class="home-inner"'));
     assert.strictEqual(
-        html.includes('seasonal-themes.js?v=20261209_v2802'),
-        html404.includes('seasonal-themes.js?v=20261209_v2802')
+        html.includes('seasonal-themes.js?v=20261209_v2803'),
+        html404.includes('seasonal-themes.js?v=20261209_v2803')
     );
 });
 
