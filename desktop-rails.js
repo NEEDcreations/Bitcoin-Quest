@@ -1,0 +1,314 @@
+// © 2024-2026 603BTC LLC. All rights reserved.
+// Desktop side rails for the signed-in Home page.
+// Shows only when the viewport is 1280px or wider AND #main is wide enough to
+// hold the 650px home column plus two rails. Phones and narrow layouts never
+// build or show any of this. It adds no Firestore listeners and no new reads
+// beyond the leaderboard snapshot doc the leaderboard already caches:
+//   quests   -> mirrors the Today tiles (#em-quick-actions) already on the page
+//   streak   -> currentUser.streak
+//   TOP 10   -> localStorage cache btc_lb_snap_lb_xp_alltime (ranking.js), one
+//               stats/lb_xp_alltime get() only when that cache is stale
+//   chat     -> the existing 10-message unread tracker in global-chat.js
+//   BTC      -> window._btcData (nacho-live.js already polls it every minute)
+//   ad       -> the existing #bqAadsHome slot, moved here by ads.js
+(function () {
+    'use strict';
+    var MIN_VIEWPORT = 1280;
+    var CENTER = 650;      // .home-inner max-width
+    var GAP = 24;
+    var RAIL_MAX = 280;
+    var RAIL_MIN = 200;
+    var HOME_PAD = 60;     // .home-page left+right padding
+    var LB_DOC = 'lb_xp_alltime';
+    var LB_INTERVAL = 15 * 60 * 1000;
+    var built = false;
+    var active = false;
+    var left, right, adHost;
+    var timers = [];
+    var obs = [];
+    var lastLbTry = 0;
+    var chatTries = 0;
+
+    var QUEST_TILES = [
+        ['todayTrifectaBtn', '🎯', 'Daily Trifecta', ''],
+        ['nqSpinBtn', '🎡', 'Daily Spin', ''],
+        ['tctvWatchBtn', '📺', 'Watch Timechain TV', 'tctvWatchSub'],
+        ['todayPredictBtn', '📈', 'Predict Price', ''],
+        ['sayHiBtn', '👋', 'Say hi!', ''],
+        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub']
+    ];
+
+    function esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function $(id) { return document.getElementById(id); }
+    function isSignedIn() {
+        var h = document.documentElement, b = document.body;
+        return !!((h && h.classList.contains('home-signed-in')) || (b && b.classList.contains('home-signed-in')));
+    }
+
+    // ---- CSS (everything is behind the active class, so narrow = untouched) ----
+    function injectCss() {
+        if ($('bqRailsCss')) return;
+        var st = document.createElement('style');
+        st.id = 'bqRailsCss';
+        st.textContent =
+            '.bq-rail{display:none}' +
+            '#home.bq-rails-on{gap:' + GAP + 'px;align-items:flex-start;justify-content:center}' +
+            '#home.bq-rails-on .home-inner{flex:0 1 ' + CENTER + 'px;min-width:0}' +
+            '#home.bq-rails-on .bq-rail{display:flex;flex-direction:column;gap:14px;flex:0 0 var(--bq-rail-w,260px);width:var(--bq-rail-w,260px);' +
+                'position:sticky;top:16px;align-self:flex-start;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;text-align:left;' +
+                'scrollbar-width:thin;font-size:.85rem;color:var(--text)}' +
+            '.bq-rail-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:12px}' +
+            '.bq-rail-card h3{margin:0 0 8px;font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
+            '.bq-rail-card h3 small{font-size:.65rem;font-weight:700;letter-spacing:0;text-transform:none;color:var(--text-faint)}' +
+            '.bq-rail button.bq-rail-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border-radius:9px;cursor:pointer;color:var(--text);font-size:.85rem;font-weight:600}' +
+            '.bq-rail button.bq-rail-row:hover,.bq-rail button.bq-rail-row:focus-visible{background:var(--accent-bg,rgba(247,147,26,.1))}' +
+            '.bq-rail button.bq-rail-row:focus-visible{outline:2px solid var(--accent)}' +
+            '.bq-rail-row .bq-rr-sub{margin-left:auto;font-size:.7rem;color:var(--text-faint);font-weight:600;white-space:nowrap}' +
+            '.bq-rail-row.is-done{opacity:.6}' +
+            '.bq-rail-row.is-done .bq-rr-check{color:#22c55e}' +
+            '.bq-rr-check{width:1.1em;text-align:center;color:var(--text-faint)}' +
+            '.bq-rail-streak{display:flex;align-items:baseline;gap:8px}' +
+            '.bq-rail-streak b{font-size:1.6rem;color:var(--accent);line-height:1}' +
+            '.bq-rail-streak span{color:var(--text-muted);font-size:.8rem}' +
+            '.bq-rail-lb{display:flex;align-items:center;gap:8px;padding:5px 6px}' +
+            '.bq-rail-lb .r{width:2.2em;color:var(--text-muted);font-weight:800;font-size:.75rem}' +
+            '.bq-rail-lb .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
+            '.bq-rail-lb .x{color:var(--text-faint);font-size:.72rem;white-space:nowrap}' +
+            '.bq-rail-msg{padding:5px 0;border-top:1px solid var(--border);line-height:1.3;word-break:break-word}' +
+            '.bq-rail-msg:first-of-type{border-top:0}' +
+            '.bq-rail-msg b{color:#6366f1;font-size:.75rem}' +
+            '.bq-rail-empty{color:var(--text-faint);font-size:.78rem}' +
+            '.bq-rail-btc{display:grid;grid-template-columns:1fr 1fr;gap:8px}' +
+            '.bq-rail-btc div{background:var(--bg-side,transparent);border:1px solid var(--border);border-radius:10px;padding:8px}' +
+            '.bq-rail-btc small{display:block;color:var(--text-faint);font-size:.65rem;font-weight:700;text-transform:uppercase}' +
+            '.bq-rail-btc strong{font-size:.95rem;color:var(--heading,var(--text))}' +
+            /* the ad host takes no space unless the ad slot inside it is showing */
+            '#bqRailAd{display:none}' +
+            '#bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])){display:block}' +
+            '#bqRailAd .bq-ad-slot{margin:0 auto}';
+        document.head.appendChild(st);
+    }
+
+    // ---- build DOM once ----
+    function build() {
+        if (built) return;
+        var home = $('home');
+        var inner = home && home.querySelector('.home-inner');
+        if (!inner) return;
+        injectCss();
+        left = document.createElement('aside');
+        left.id = 'bqRailLeft';
+        left.className = 'bq-rail';
+        left.setAttribute('aria-label', 'Quick navigation and today');
+        left.innerHTML =
+            '<section class="bq-rail-card"><h3>Go to</h3>' +
+                nav('learn', '🎓', 'Learn') + nav('quests', '⚔️', 'Quests') + nav('tctv', '📺', 'Timechain TV') +
+                nav('chat', '💬', 'Chat') + nav('citadel', '🏰', 'Citadel') +
+            '</section>' +
+            '<section class="bq-rail-card"><h3>Today <small id="bqRailDone"></small></h3><div id="bqRailQuests"></div></section>' +
+            '<section class="bq-rail-card"><h3>Streak</h3><div class="bq-rail-streak" id="bqRailStreak"></div></section>';
+        right = document.createElement('aside');
+        right.id = 'bqRailRight';
+        right.className = 'bq-rail';
+        right.setAttribute('aria-label', 'Leaderboard, chat and Bitcoin');
+        right.innerHTML =
+            '<section class="bq-rail-card"><h3>Top 10 <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
+            '<section class="bq-rail-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"></div>' +
+                '<button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px">💬 Open chat</button></section>' +
+            '<section class="bq-rail-card"><h3>Bitcoin</h3><div class="bq-rail-btc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
+                '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
+            '<div id="bqRailAd" aria-label="Advertisement"></div>';
+        adHost = right.querySelector('#bqRailAd');
+        home.insertBefore(left, inner);
+        home.insertBefore(right, inner.nextSibling);
+        [left, right].forEach(function (r) { r.addEventListener('click', onClick); });
+        built = true;
+    }
+    function nav(key, emoji, label) {
+        return '<button type="button" class="bq-rail-row" data-rail="' + key + '"><span aria-hidden="true">' + emoji + '</span>' + esc(label) + '</button>';
+    }
+
+    // ---- actions: reuse the app's own handlers ----
+    function onClick(e) {
+        var t = e.target.closest && e.target.closest('[data-rail],[data-rail-tile],[data-rail-uid]');
+        if (!t) return;
+        var k = t.getAttribute('data-rail');
+        try {
+            if (k === 'learn' && window.openHomeLearn) window.openHomeLearn();
+            else if (k === 'quests' && window.showQuestHub) window.showQuestHub();
+            else if (k === 'tctv' && typeof window.go === 'function') window.go('timechain-tv');
+            else if (k === 'chat') {
+                if (typeof window.toggleChatOverlay === 'function') window.toggleChatOverlay();
+                else { window._pendingChatOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
+            } else if (k === 'citadel' && window.openTodayQuest) window.openTodayQuest('citadel');
+            else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
+            else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));
+        } catch (err) {}
+    }
+
+    // ---- paint: quests + streak (local reads only) ----
+    function paintQuests() {
+        var box = $('bqRailQuests');
+        if (!box) return;
+        var done = 0, shown = 0, html = '';
+        QUEST_TILES.forEach(function (q) {
+            var el = $(q[0]);
+            if (!el) return;
+            if (el.getAttribute('data-em-hidden') || el.getAttribute('data-simplified-hidden')) return;
+            var isDone = el.classList.contains('is-done');
+            var sub = q[3] && $(q[3]) ? $(q[3]).textContent : '';
+            shown++; if (isDone) done++;
+            html += '<button type="button" class="bq-rail-row' + (isDone ? ' is-done' : '') + '" data-rail-tile="' + q[0] + '">' +
+                '<span class="bq-rr-check" aria-hidden="true">' + (isDone ? '✓' : q[1]) + '</span>' + esc(q[2]) +
+                (sub ? '<span class="bq-rr-sub">' + esc(sub) + '</span>' : '') + '</button>';
+        });
+        box.innerHTML = html || '<div class="bq-rail-empty">No quests yet.</div>';
+        var d = $('bqRailDone');
+        if (d) d.textContent = shown ? done + '/' + shown + ' done' : '';
+    }
+    function paintStreak() {
+        var el = $('bqRailStreak');
+        if (!el) return;
+        var s = 0;
+        try { if (typeof currentUser !== 'undefined' && currentUser) s = currentUser.streak || 0; } catch (e) {}
+        el.innerHTML = s > 0 ? '<b>🔥 ' + s + '</b><span>day' + (s === 1 ? '' : 's') + ' in a row</span>' : '<span>Finish a quest today to start a streak.</span>';
+    }
+
+    // ---- paint: TOP 10 from the shared leaderboard snapshot ----
+    function paintTop() {
+        var box = $('bqRailTop');
+        if (!box) return;
+        var doc = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(LB_DOC) : null;
+        var rows = (doc && doc.rows) || [];
+        if (!rows.length) { box.innerHTML = '<div class="bq-rail-empty">Leaderboard loading…</div>'; return; }
+        box.innerHTML = rows.slice(0, 10).map(function (r, i) {
+            var rank = r.rank || i + 1;
+            var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
+            var uid = String(r.uid || '').replace(/[^A-Za-z0-9_-]/g, '');
+            var xp = Number(r.points) || Number(r.value) || 0;
+            return '<button type="button" class="bq-rail-row bq-rail-lb" data-rail-uid="' + uid + '" title="View profile">' +
+                '<span class="r">' + medal + '</span><span class="n">' + esc(r.username || 'Anon') + '</span><span class="x">' + xp.toLocaleString() + ' XP</span></button>';
+        }).join('');
+    }
+    function refreshTop() {
+        paintTop();
+        if (typeof window._lbSnapRead !== 'function' || typeof window._lbSnapFetch !== 'function') return;
+        var doc = window._lbSnapRead(LB_DOC);
+        var fresh = doc && window._lbSnapFresh && window._lbSnapFresh(doc, LB_INTERVAL);
+        var now = Date.now();
+        if (fresh || now - lastLbTry < LB_INTERVAL / 3) return;
+        lastLbTry = now;
+        window._lbSnapFetch('xpAll').then(paintTop, function () {});
+    }
+
+    // ---- paint: chat preview from the existing unread-tracker listener ----
+    function paintChat() {
+        var box = $('bqRailChat');
+        if (!box) return;
+        var msgs = window._bqChatPreview;
+        if (!msgs || !msgs.length) {
+            var used = false;
+            try { used = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
+            box.innerHTML = '<div class="bq-rail-empty">' + (used ? 'Waiting for messages…' : 'Say hi to the community.') + '</div>';
+            return;
+        }
+        box.innerHTML = msgs.slice(-4).map(function (m) {
+            return '<div class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</div>';
+        }).join('');
+    }
+    function startChatFeed() {
+        // Same rule global-chat.js uses: the tracker only runs for people who have used chat.
+        var used = false;
+        try { used = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
+        if (!used) return;
+        if (typeof window.startUnreadTracker === 'function') { try { window.startUnreadTracker(); } catch (e) {} return; }
+        if (chatTries++ < 8) setTimeout(function () { if (active) startChatFeed(); }, 3000);
+    }
+
+    // ---- paint: BTC from nacho-live's existing poll ----
+    function paintBtc() {
+        var d = window._btcData || {};
+        var p = $('bqRailPrice'), b = $('bqRailBlock');
+        if (p) p.textContent = d.price ? '$' + Math.round(d.price).toLocaleString() : '—';
+        if (b) b.textContent = d.height ? Number(d.height).toLocaleString() : '—';
+    }
+
+    // ---- on/off ----
+    var raf = 0;
+    function paintLocal() {
+        if (!active || raf) return;
+        raf = requestAnimationFrame(function () { raf = 0; paintQuests(); paintStreak(); });
+    }
+    function activate() {
+        if (active) return;
+        build();
+        if (!built) return;
+        active = true;
+        $('home').classList.add('bq-rails-on');
+        adHost.setAttribute('data-active', '1');
+        // Move the one existing home ad slot into the rail.
+        var slot = $('bqAadsHome');
+        if (slot && slot.parentNode !== adHost) adHost.appendChild(slot);
+        paintQuests(); paintStreak(); paintTop(); paintChat(); paintBtc();
+        refreshTop(); startChatFeed();
+        var tiles = $('em-quick-actions');
+        if (tiles && window.MutationObserver) {
+            var mo = new MutationObserver(paintLocal);
+            mo.observe(tiles, { subtree: true, attributes: true, characterData: true, childList: true });
+            obs.push(mo);
+        }
+        document.addEventListener('bq:chat-preview', paintChat);
+        timers.push(setInterval(function () {
+            var h = $('home');
+            if (document.hidden || !h || h.classList.contains('hidden')) return;
+            paintStreak(); paintBtc(); refreshTop();
+        }, 30000));
+    }
+    function deactivate() {
+        if (!active) return;
+        active = false;
+        var home = $('home');
+        if (home) home.classList.remove('bq-rails-on');
+        if (adHost) adHost.setAttribute('data-active', '0');
+        // Give the ad slot back to the center column, right after the hero.
+        var slot = $('bqAadsHome'), hero = $('homeHero');
+        if (slot && hero && hero.parentNode && slot.parentNode === adHost) {
+            hero.parentNode.insertBefore(slot, hero.nextSibling);
+        }
+        obs.forEach(function (o) { o.disconnect(); }); obs = [];
+        timers.forEach(clearInterval); timers = [];
+        document.removeEventListener('bq:chat-preview', paintChat);
+    }
+    function fits() {
+        if (window.innerWidth < MIN_VIEWPORT || !isSignedIn()) return false;
+        var main = $('main');
+        var w = (main && main.clientWidth) || window.innerWidth;
+        var railW = Math.min(RAIL_MAX, Math.floor((w - HOME_PAD - CENTER - 2 * GAP) / 2));
+        if (railW < RAIL_MIN) return false;
+        document.documentElement.style.setProperty('--bq-rail-w', railW + 'px');
+        return true;
+    }
+    function evaluate() { if (fits()) activate(); else deactivate(); }
+
+    var tick = 0;
+    function schedule() { clearTimeout(tick); tick = setTimeout(evaluate, 120); }
+    function init() {
+        if (!window.matchMedia) return;
+        window.addEventListener('resize', schedule);
+        var sb = $('sidebar');
+        if (sb) sb.addEventListener('transitionend', schedule);
+        if (window.MutationObserver) {
+            var cls = new MutationObserver(schedule);
+            cls.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+            if (document.body) cls.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        }
+        evaluate();
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+    else init();
+    window._bqRails = { evaluate: evaluate, isActive: function () { return active; } };
+})();

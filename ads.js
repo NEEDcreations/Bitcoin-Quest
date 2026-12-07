@@ -960,8 +960,22 @@
         return decision.surface === 'home';
     }
 
+    // Desktop side rails (desktop-rails.js): at 1280px+ with the rails on, the
+    // one home ad slot lives in the right rail instead of the center column.
+    // The rails script sets data-active="1" on #bqRailAd only while they show.
+    function railAdHost() {
+        if (typeof document === 'undefined') return null;
+        var host = document.getElementById('bqRailAd');
+        return host && host.getAttribute('data-active') === '1' ? host : null;
+    }
+
     function placeHomeSlot(slot) {
         if (typeof document === 'undefined' || !slot) return slot;
+        var railHost = railAdHost();
+        if (railHost) {
+            if (slot.parentNode !== railHost) railHost.appendChild(slot);
+            return slot;
+        }
         var hero = document.getElementById('homeHero');
         var parent = hero && hero.parentNode;
         if (!parent) return slot;
@@ -1003,6 +1017,8 @@
         } else if (after.appendChild) {
             after.appendChild(slot);
         }
+        var railHostNew = railAdHost();
+        if (railHostNew) railHostNew.appendChild(slot);
         return slot;
     }
 

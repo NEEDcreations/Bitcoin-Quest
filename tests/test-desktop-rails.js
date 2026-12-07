@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Desktop side rails: only the signed-in Home page at 1280px+ (and only when
+// #main has room), no new Firestore listeners, phones unchanged.
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (n) => fs.readFileSync(path.join(root, n), 'utf8');
+let passed = 0, failed = 0;
+function test(name, fn) {
+    try { fn(); console.log('✅ ' + name); passed++; }
+    catch (e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
+}
+const rails = read('desktop-rails.js');
+const html = read('index.html');
+const ads = read('ads.js');
+const chat = read('global-chat.js');
+
+test('script is loaded by index.html and 404.html with the SW v2805 buster', () => {
+    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261209_v2805" defer></script>'));
+    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261209_v2805" defer></script>'));
+    assert.strictEqual(read('index.html'), read('404.html'));
+});
+test('rails are gated to 1280px and signed-in Home', () => {
+    assert.ok(rails.includes('MIN_VIEWPORT = 1280'));
+    assert.ok(rails.includes("classList.contains('home-signed-in')"));
+    assert.ok(/window\.innerWidth < MIN_VIEWPORT \|\| !isSignedIn\(\)/.test(rails));
+    // every layout rule is behind .bq-rails-on, and the rails are hidden by default
+    assert.ok(rails.includes("'.bq-rail{display:none}'"));
+    assert.ok(!/'\.home-inner\{/.test(rails));
+});
+test('rails open no Firestore listeners and never touch db directly', () => {
+    assert.ok(!/onSnapshot|\.collection\(|\bdb\./.test(rails));
+});
+test('rails reuse the shared data sources', () => {
+    assert.ok(rails.includes('_lbSnapRead') && rails.includes("_lbSnapFetch('xpAll')"));
+    assert.ok(rails.includes('window._btcData'));
+    assert.ok(rails.includes('startUnreadTracker'));
+    assert.ok(rails.includes('bq:chat-preview'));
+});
+test('chat preview shares the existing unread tracker listener', () => {
+    const tracker = chat.slice(chat.indexOf('function startUnreadTracker'), chat.indexOf('window.markChatAsRead'));
+    assert.strictEqual((tracker.match(/onSnapshot/g) || []).length, 1);
+    assert.ok(tracker.includes('window._bqChatPreview'));
+    assert.ok(tracker.includes("new CustomEvent('bq:chat-preview')"));
+    assert.ok(tracker.includes('bqSkipAnnouncement(pd)'));
+});
+test('ad slot moves into the rail only while the rails are active', () => {
+    assert.ok(ads.includes("getAttribute('data-active') === '1'"));
+    assert.ok(ads.includes("getElementById('bqRailAd')"));
+    assert.ok(rails.includes("adHost.setAttribute('data-active', '0')"));
+    assert.ok(rails.includes("'#bqRailAd{display:none}'"));
+});
+test('rails script runs headless: builds once, then hides on a narrow viewport', () => {
+    const els = {};
+    const mk = (id) => {
+        const el = { id, children: [], style: { setProperty() {} }, attrs: {}, listeners: {},
+            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); } },
+            setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
+            addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+            insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
+            querySelector(sel) { return sel === '.home-inner' ? els.inner : sel === '#bqRailAd' ? els.bqRailAd : null; },
+            set innerHTML(v) { this._h = v; if (/bqRailAd/.test(v)) els.bqRailAd = mk('bqRailAd'); }, get innerHTML() { return this._h || ''; },
+            set textContent(v) { this._t = v; }, get textContent() { return this._t || ''; } };
+        els[id] = el; return el;
+    };
+    mk('home'); mk('inner'); mk('main').clientWidth = 1600;
+    const docEl = mk('html'); docEl.classList.add('home-signed-in');
+    const win = { innerWidth: 1800, matchMedia() {}, addEventListener() {}, _btcData: { price: 97000, height: 900000 } };
+    global.window = win; global.document = {
+        readyState: 'complete', documentElement: docEl, body: mk('body'), head: mk('head'), hidden: false,
+        getElementById: (id) => els[id] || null, createElement: (t) => mk('new-' + t + '-' + Math.random()),
+        addEventListener() {}, removeEventListener() {} };
+    global.localStorage = { getItem: () => null }; global.requestAnimationFrame = (f) => f();
+    global.setInterval = () => 1; global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
+    const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    new Function('window', 'document', rails)(win, global.document);
+    assert.ok(win._bqRails && win._bqRails.isActive(), 'active at 1800px wide signed-in');
+    assert.ok(els.home.classList.contains('bq-rails-on'));
+    win.innerWidth = 1100; win._bqRails.evaluate();
+    assert.ok(!win._bqRails.isActive(), 'inactive below 1280');
+    assert.ok(!els.home.classList.contains('bq-rails-on'));
+    win.innerWidth = 1400; els.main.clientWidth = 1080; win._bqRails.evaluate();
+    assert.ok(!win._bqRails.isActive(), 'inactive when #main is too narrow for two rails');
+});
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);
