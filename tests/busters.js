@@ -1,3 +1,4 @@
+// Cache-buster pin. TCTV watch-timer hotfix: SW btc-archive-v2829 (v2808 was live before it). tctv-watch.js is 20261209_v2829. Other files keep their pins.
 // Cache-buster pin. authenticator session prompt: SW btc-archive-v2808 (v2807 is reserved by the desktop-rails draft; live gh-pages was v2806). ranking.js and bundle.min.js are 20261209_v2808. Other files keep their pins. ads.js stays 20261209_v2806.
 // Cache-buster pin. feat/admin-ads-holdout-bypass-1207: SW btc-archive-v2806 (above live v2805). ads.js is 20261209_v2806; every other file keeps its prior pin.
 // Cache-buster pin. fix/cipher-cracker-art: SW btc-archive-v2805 (above live v2804). quests.js is 20261209_v2805; every other file keeps its prior pin.
@@ -56,9 +57,9 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
     assert.ok(!html.includes('features.registry.js?v=20261109_v2538'));
 });
 
-test('service worker cache is v2808', () => {
+test('service worker cache is v2829', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2808'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2829'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2806'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2805'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2804'"))
@@ -677,7 +678,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes("fetch('/sw.js'"));
     assert.ok(!html.includes("const CACHE_NAME = 'btc-archive-v2279'"));
     var swVersion = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
-    assert.ok(html.includes('tctv-watch.js?v=20261209_v2804'));
+    assert.ok(html.includes('tctv-watch.js?v=20261209_v2829'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
     assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
@@ -773,7 +774,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2808');
+    assert.ok(swVersion && swVersion[1] === 'v2829');
     assert.notStrictEqual(swVersion[1], 'v2806');
     assert.notStrictEqual(swVersion[1], 'v2748');
     assert.notStrictEqual(swVersion[1], 'v2746');
@@ -1068,7 +1069,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2808'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2829'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
