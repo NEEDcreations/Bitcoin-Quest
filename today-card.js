@@ -748,13 +748,19 @@
         setSub('sayHiBtnSub', saidHi ? 'Done' : 'to the community');
         if (sayHiBtn) sayHiBtn.setAttribute('aria-label', saidHi ? 'Say hi, completed' : 'Say hi!');
         var flex = paintFlex();
+        // Explore the channel of the day: explore-topic.js reads the server proof doc.
+        var explored = typeof window._exploreTopicDone === 'function' && window._exploreTopicDone() === true;
+        var exploreBtn = document.getElementById('todayExploreBtn');
+        mark(exploreBtn, explored);
+        if (explored) setSub('todayExploreSub', 'Done');
         var tiles = [
             { id: 'trifecta', el: document.getElementById('todayTrifectaBtn'), done: tri === 3 },
             { id: 'spin', el: document.getElementById('nqSpinBtn'), done: !!spun },
             { id: 'tctvWatch', el: document.getElementById('tctvWatchBtn'), done: !!watched },
             { id: 'pricePrediction', el: predictBtn, done: !!predicted },
             { id: 'sayHi', el: document.getElementById('sayHiBtn'), done: !!saidHi },
-            { id: 'flex', el: document.getElementById('todayFlexBtn'), done: !!flex }
+            { id: 'flex', el: document.getElementById('todayFlexBtn'), done: !!flex },
+            { id: 'exploreTopic', el: exploreBtn, done: !!explored }
         ];
         var visibleTiles = tiles.filter(function (tile) {
             if (!tile.el) return false;

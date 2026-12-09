@@ -1,3 +1,4 @@
+// Cache-buster pin. Merged feat/daily-explore-topic-1209 (#460, the seventh daily task) into the Daily Completionist draft. This branch stays SW btc-archive-v2831; explore-topic.js, today-card.js, ranking.js and bundle.min.js are 20261209_v2831 here (v2834 on #460 alone).
 // Cache-buster pin. Daily Completionist badge: SW btc-archive-v2831 (above live v2829 and PR #456's v2830). badges.js (in bundle.min.js), ranking.js, bundle.min.js and today-card.js are 20261209_v2831. Other files keep their pins.
 // Cache-buster pin. TCTV watch-timer hotfix: SW btc-archive-v2831 (v2808 was live before it). tctv-watch.js is 20261209_v2829. Other files keep their pins.
 // Cache-buster pin. authenticator session prompt: SW btc-archive-v2808 (v2807 is reserved by the desktop-rails draft; live gh-pages was v2806). ranking.js and bundle.min.js are 20261209_v2808. Other files keep their pins. ads.js stays 20261209_v2806.

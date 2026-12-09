@@ -10031,6 +10031,9 @@ exports.sparkCitizenTeaser = sparkCitizenTeaser;
 // Daily Completionist: credits a day once every daily task has a server proof.
 const { dailyCompletionistSync } = require('./daily-completionist-callable');
 exports.dailyCompletionistSync = dailyCompletionistSync;
+// Daily task: Explore the channel of the day (1 minute, server clock).
+const { exploreTopicTimer } = require('./explore-topic-callable');
+exports.exploreTopicTimer = exploreTopicTimer;
 
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
