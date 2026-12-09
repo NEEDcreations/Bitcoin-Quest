@@ -58,7 +58,8 @@ function loadAds(opts) {
         currentPage: opts.page || 'home',
         location: { pathname: opts.path || '/' },
         document: undefined,
-        window: undefined
+        window: undefined,
+        _isAdminClaim: opts.isAdmin === true
     };
     sandbox.firebase.firestore.FieldValue = {
         increment: function (n) { return { _inc: n }; }
@@ -157,6 +158,89 @@ test('Kids, Classroom, and Premium accounts never see ads', function () {
     assert.strictEqual(ads.shouldShowAds(Object.assign({ user: { uid: 'c', classroom: true } }, home)), false);
     assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'c', planType: 'classroom' } }, home)).reason, 'classroom');
     assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'p', premium: { active: true } } }, home)).experimentGroup, null);
+});
+
+function findHoldoutUid(ads, prefix) {
+    for (let i = 0; i < 800; i++) {
+        if (ads.inHoldout(prefix + i)) return prefix + i;
+    }
+    throw new Error('no holdout uid for prefix ' + prefix);
+}
+
+function findAdsUid(ads, prefix) {
+    for (let i = 0; i < 800; i++) {
+        if (!ads.inHoldout(prefix + i)) return prefix + i;
+    }
+    throw new Error('no ads-group uid for prefix ' + prefix);
+}
+
+test('admins skip the holdout and still see ads', function () {
+    const ads = loadAds({ isAdmin: true });
+    const uid = findHoldoutUid(ads, 'admhold');
+    const user = { uid: uid, over18: true };
+    const d = ads.decide({ user: user, surface: 'home', path: '/' });
+    assert.strictEqual(d.show, true);
+    assert.notStrictEqual(d.reason, 'holdout');
+    assert.strictEqual(d.experimentGroup, 'ads');
+    const plain = loadAds();
+    const h = plain.decide({ user: user, surface: 'home', path: '/' });
+    assert.strictEqual(h.show, false);
+    assert.strictEqual(h.reason, 'holdout');
+    assert.strictEqual(h.experimentGroup, 'holdout');
+});
+
+test('admins skip the Premium no-ads perk and still see ads', function () {
+    const ads = loadAds({ isAdmin: true });
+    const uid = findAdsUid(ads, 'admprem');
+    const user = { uid: uid, over18: true, premium: { active: true } };
+    const d = ads.decide({ user: user, surface: 'home', path: '/' });
+    assert.strictEqual(d.show, true);
+    assert.notStrictEqual(d.reason, 'premium');
+    assert.strictEqual(d.experimentGroup, 'ads');
+    const plain = loadAds();
+    const p = plain.decide({ user: user, surface: 'home', path: '/' });
+    assert.strictEqual(p.show, false);
+    assert.strictEqual(p.reason, 'premium');
+    assert.strictEqual(p.experimentGroup, null);
+});
+
+test('admins in the holdout bucket who also have Premium still see ads', function () {
+    const ads = loadAds({ isAdmin: true });
+    const uid = findHoldoutUid(ads, 'admboth');
+    const user = { uid: uid, over18: true, premium: { active: true } };
+    const d = ads.decide({ user: user, surface: 'home', path: '/' });
+    assert.strictEqual(d.show, true);
+    assert.notStrictEqual(d.reason, 'holdout');
+    assert.notStrictEqual(d.reason, 'premium');
+    assert.strictEqual(d.experimentGroup, 'ads');
+});
+
+test('a user-doc admin field does not grant the ads bypass', function () {
+    const ads = loadAds();
+    const uid = findHoldoutUid(ads, 'fakeadm');
+    const d = ads.decide({
+        user: { uid: uid, over18: true, admin: true, isAdmin: true, role: 'admin' },
+        surface: 'home',
+        path: '/'
+    });
+    assert.strictEqual(d.show, false);
+    assert.strictEqual(d.reason, 'holdout');
+});
+
+test('admins still respect kids, classroom, age, TCTV, geo, and sensitive gates', function () {
+    const ads = loadAds({ isAdmin: true });
+    const uid = findAdsUid(ads, 'admgate');
+    const adult = { uid: uid, over18: true };
+    const home = { surface: 'home', path: '/' };
+    assert.strictEqual(ads.shouldShowAds(Object.assign({ user: Object.assign({}, adult, { kids: true }) }, home)), false);
+    assert.strictEqual(ads.decide(Object.assign({ user: Object.assign({}, adult, { kids: true }) }, home)).reason, 'kids');
+    assert.strictEqual(ads.decide(Object.assign({ user: Object.assign({}, adult, { classroom: true }) }, home)).reason, 'classroom');
+    assert.strictEqual(ads.decide(Object.assign({ user: { uid: uid } }, home)).reason, 'age');
+    assert.strictEqual(ads.decide({ user: adult, surface: 'timechain-tv', path: '/timechain-tv' }).reason, 'tctv');
+    assert.strictEqual(ads.shouldShowAds({ user: adult, surface: 'timechain-tv' }), false);
+    assert.strictEqual(ads.decide({ user: adult, surface: 'wallet' }).reason, 'sensitive');
+    assert.strictEqual(ads.decide({ user: adult, surface: 'home', path: '/', country: 'DE' }).reason, 'geo');
+    assert.strictEqual(ads.shouldShowAds({ user: adult, surface: 'home', path: '/', country: 'DE' }), false);
 });
 
 test('HARD RULE: Timechain TV never gets ads, even for eligible users', function () {
@@ -297,7 +381,7 @@ test('index.html and 404.html include ads.js, the homepage slot, and the AdSense
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     const html404 = fs.readFileSync(path.join(root, '404.html'), 'utf8');
     assert.strictEqual(html, html404, '404.html must match index.html');
-    assert.ok(html.includes('src="/ads.js?v=20261128_v2748"'));
+    assert.ok(html.includes('src="/ads.js?v=20261209_v2806"'));
     assert.ok(html.includes('defer') && html.includes('ads.js'));
     assert.ok(html.includes('id="bqAadsHome"'));
     const heroStart = html.indexOf('id="homeHero"');
