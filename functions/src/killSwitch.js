@@ -114,6 +114,7 @@ const GATED = Object.freeze({
         'resetLightningAddressOnce',
         'tctvWatchHeartbeat',
         'sparkCitizenTeaser',
+        'dailyCompletionistSync',
         'syncStravaWalks',
         'activateHashBooster',
         'useHintToken',

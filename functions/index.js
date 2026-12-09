@@ -10028,6 +10028,10 @@ exports.tctvWatchHeartbeat = tctvWatchHeartbeat;
 const { sparkCitizenTeaser } = require('./spark-citizen-callable');
 exports.sparkCitizenTeaser = sparkCitizenTeaser;
 
+// Daily Completionist: credits a day once every daily task has a server proof.
+const { dailyCompletionistSync } = require('./daily-completionist-callable');
+exports.dailyCompletionistSync = dailyCompletionistSync;
+
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
 exports.ackBadgeBackfillToast = ackBadgeBackfillToast;

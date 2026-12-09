@@ -693,6 +693,8 @@
         el.textContent = text;
     }
 
+    var lastCompletionistSig = '';
+
     function paintTiles() {
         var q = quizDone();
         var t = triviaDone();
@@ -768,6 +770,13 @@
         visibleTiles.forEach(function (tile) { if (tile.done) done++; });
         var counter = document.getElementById('todayDoneCount');
         if (counter) counter.textContent = done + '/' + visibleTiles.length + ' done today';
+        // Daily Completionist: when a task state changes, ask the server to check
+        // the day. It only credits a day whose server proofs exist.
+        var doneSig = tiles.map(function (tile) { return tile.done ? '1' : '0'; }).join('');
+        if (signedIn() && doneSig !== lastCompletionistSig) {
+            lastCompletionistSig = doneSig;
+            if (typeof window._dailyCompletionistNudge === 'function') window._dailyCompletionistNudge(doneSig.indexOf('0') === -1);
+        }
     }
 
     window._paintTodayCard = function (opts) {
