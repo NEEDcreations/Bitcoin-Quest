@@ -44,14 +44,17 @@
         try { b.focus(); } catch (e) { /* focus is optional */ }
     }
 
-    // The sender's own recent messages, in memory only, as fingerprints of the
-    // list-like words (never the words). Catches a phrase split over messages.
+    // The sender's own recent messages, in memory only, as shape codes (which
+    // positions were list words, never the words). Catches a phrase split over
+    // messages.
     var recentSent = [];
     function windowHitFor(list, nowMs) {
         if (!G || typeof G.windowHit !== 'function') return false;
         var stream = [];
         for (var i = 0; i < list.length; i++) {
-            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
         }
         var recent = recentSent.filter(function (e) { return nowMs - e.at <= G.WINDOW_MS; });
         recent = recent.concat([{ at: nowMs, stream: stream }]);
@@ -60,7 +63,9 @@
     function rememberSent(list, nowMs) {
         var stream = [];
         for (var i = 0; i < list.length; i++) {
-            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
         }
         recentSent.push({ at: nowMs, stream: stream });
         recentSent = recentSent.slice(-G.WINDOW_MSGS);

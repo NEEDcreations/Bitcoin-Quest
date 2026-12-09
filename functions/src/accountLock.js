@@ -23,7 +23,8 @@ const BLOCKED_TEXT = seedGuard.BLOCKED_TEXT;
 // DM lock scope: true = lock both people in a DM, false = lock the sender only.
 const LOCK_DM_RECIPIENT = true;
 // Lock read error in the callable gate: 'open' lets the call through (current),
-// 'closed' refuses it with 503 "try again".
+// 'closed' refuses it with 503 "try again". Only the exact string 'open' fails
+// open; any other value (a typo, '', undefined) fails closed.
 const LOCK_READ_FAIL_MODE = 'open';
 // ----------------------------------------------------------------------
 
@@ -37,10 +38,18 @@ const SCAN_FIELDS = Object.freeze({
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
 });
+// The cross-message window reads the sender's own words only (a reply quote is
+// someone else's text and is checked on its own by scanFields).
+const WINDOW_FIELDS = Object.freeze({
+    global_chat: ['text', 'caption'],
+    dm: ['text', 'caption'],
+});
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
 
 // tg_<id> senders come from the Telegram bridge; an app lock does nothing there.
+function failsOpen(mode) { return mode === 'open'; }
+
 function uidOk(uid) { return typeof uid === 'string' && UID_RE.test(uid) && !NON_USER_UIDS[uid] && !/^tg_/.test(uid); }
 
 // "crewman_stencil" -> "cr…l (15)". Enough to recognise, not to copy.
@@ -78,6 +87,12 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.previewOnly) {
+        return '\uD83D\uDEA8 Possible seed phrase in a DM preview with no matching message at ' + inc.whenEt +
+            '. Participants ' + (inc.senderMask || 'unknown') + ', ' + (inc.recipientMask || 'unknown') + '. ' +
+            inc.wordCount + ' words. The preview was hidden. No account was locked (a preview alone does not prove who wrote it).' +
+            ' Review in the Admin panel > Locked accounts.';
+    }
     const where = inc.channel === 'dm' ? 'a DM' : 'global chat';
     const who = inc.channel === 'dm'
         ? 'Sender ' + inc.senderMask + ', recipient ' + (inc.recipientMask || 'unknown') + '.'
@@ -102,6 +117,8 @@ function makeSeedGuardServer(deps) {
     const sendUserPush = deps.sendUserPush || null;
     const sendPhilDm = deps.sendPhilDm || null;
     const auth = function () { return deps.auth ? deps.auth : admin.auth(); };
+    // Tests pass the switch values explicitly; production uses the constants.
+    const lockDmRecipient = typeof deps.lockDmRecipient === 'boolean' ? deps.lockDmRecipient : LOCK_DM_RECIPIENT;
 
     async function usernameOf(uid) {
         if (!uidOk(uid)) return '';
@@ -190,8 +207,10 @@ function makeSeedGuardServer(deps) {
     }
 
     // A reply quote counts as someone else's only if replyTo is a real global
-    // chat message that was itself hidden by the guard, or whose stored text
-    // still matches the quote. Otherwise the quote is the sender's own text.
+    // chat message whose stored text still matches the quote exactly. A hidden
+    // original no longer has its words, and the client quotes a hidden message
+    // as the blocked placeholder, so seed words quoted "from" a hidden message
+    // are the sender's own text.
     async function quoteIsGenuine(data) {
         const replyTo = data && typeof data.replyTo === 'string' ? data.replyTo : '';
         if (!/^[A-Za-z0-9_-]{8,128}$/.test(replyTo)) return false;
@@ -199,7 +218,7 @@ function makeSeedGuardServer(deps) {
             const snap = await db.collection('global_chat').doc(replyTo).get();
             if (!snap.exists) return false;
             const orig = snap.data() || {};
-            if (orig.seedBlocked === true) return true;
+            if (orig.seedBlocked === true) return false;
             return typeof orig.text === 'string' && orig.text === data.replyToText;
         } catch (e) { return false; }
     }
@@ -212,27 +231,93 @@ function makeSeedGuardServer(deps) {
         return 0;
     }
 
-    // Per-sender window: join the list-like tokens of this sender's last
-    // WINDOW_MSGS messages (within WINDOW_MS) in this channel. Only seed-like
-    // tokens are kept, and only for 10 minutes. Returns { hit, wordCount, refs }.
-    async function senderWindow(channel, senderUid, ref, data, fields) {
-        const t = atMs(data.createdAt) || atMs(data.ts) || now();
+    // Per-sender window over this sender's last WINDOW_MSGS messages (within
+    // WINDOW_MS) in this channel. The record keeps message paths, server times
+    // and shape codes only (seedGuard.encodeShape: which positions were list
+    // words), never words or word hashes. On a hit the incident row is written
+    // in the same transaction (so a retry can finish the job) and the record is
+    // cleared. Returns { hit, wordCount, refs }.
+    async function senderWindow(channel, senderUid, recipientUid, ref, data, atMsIn, incRef) {
+        const t = atMsIn || (channel === 'global_chat' ? atMs(data.ts) : 0) || now();
         const mine = [];
-        fields.forEach(function (f) {
-            if (typeof data[f] === 'string' && data[f] !== BLOCKED_TEXT) mine.push.apply(mine, seedGuard.tokenStream(data[f]));
+        (WINDOW_FIELDS[channel] || ['text']).forEach(function (f) {
+            if (typeof data[f] !== 'string' || data[f] === BLOCKED_TEXT) return;
+            if (mine.length) mine.push({ c: 0, w: '|' }); // fields never join into one run
+            mine.push.apply(mine, seedGuard.tokenStream(data[f]));
         });
-        const entry = { path: ref.path, at: t, stream: seedGuard.seedTokens(mine) };
+        const shape = seedGuard.seedTokens(mine);
+        const entry = { path: ref.path, at: t, s: seedGuard.encodeShape(shape.slice(-64)) };
         const winRef = db.collection(WINDOWS).doc((channel + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
         return db.runTransaction(async function (tx) {
             const snap = await tx.get(winRef);
             const prev = snap.exists && Array.isArray((snap.data() || {}).entries) ? snap.data().entries : [];
-            const kept = prev.filter(function (e) { return e && e.path !== ref.path && t - (e.at || 0) <= WINDOW_KEEP_MS; });
+            const kept = prev.filter(function (e) {
+                return e && typeof e.path === 'string' && e.path !== ref.path && typeof e.s === 'string' && Math.abs(t - (e.at || 0)) <= WINDOW_KEEP_MS;
+            });
             const all = kept.concat([entry]).sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
             const recent = all.slice(-seedGuard.WINDOW_MSGS);
-            const res = seedGuard.windowHit(recent);
-            tx.set(winRef, { entries: all.slice(-seedGuard.WINDOW_MSGS), updatedAtMs: now(), expireAt: new Date(now() + WINDOW_KEEP_MS) });
-            return { hit: res.hit, wordCount: res.wordCount, refs: recent.map(function (e) { return e.path; }) };
+            const res = seedGuard.windowHit(recent.map(function (e) {
+                return { at: e.at, stream: e === entry ? shape : seedGuard.decodeShape(e.s) };
+            }));
+            const refs = res.hit ? res.msgs.map(function (i) { return recent[i].path; }) : [];
+            if (res.hit) {
+                tx.set(incRef, {
+                    type: REASON,
+                    channel: channel,
+                    messagePath: ref.path,
+                    windowPaths: refs,
+                    senderUid: uidOk(senderUid) ? senderUid : null,
+                    recipientUid: uidOk(recipientUid) ? recipientUid : null,
+                    wordCount: res.wordCount,
+                    fields: ['window'],
+                    splitAcrossMessages: true,
+                    quotedOnly: false,
+                    createdAt: FieldValue.serverTimestamp(),
+                    createdAtMs: now(),
+                }, { merge: true });
+                tx.set(winRef, { entries: [], updatedAtMs: now(), expireAt: new Date(now() + WINDOW_KEEP_MS) });
+            } else {
+                tx.set(winRef, { entries: all.slice(-seedGuard.WINDOW_MSGS), updatedAtMs: now(), expireAt: new Date(now() + WINDOW_KEEP_MS) });
+            }
+            return { hit: res.hit, wordCount: res.wordCount, refs: refs };
         });
+    }
+
+    // Hide every message the split phrase covers: each scanned field that holds
+    // list-like words gets the blocked text. A message deleted in the meantime
+    // is skipped; the triggering message is always done first.
+    async function redactWindow(channel, ctx, paths) {
+        const fields = SCAN_FIELDS[channel] || ['text'];
+        const order = [ctx.ref.path].concat((paths || []).filter(function (p) { return p !== ctx.ref.path; }));
+        let firstError = null;
+        for (let i = 0; i < order.length; i++) {
+            const p = order[i];
+            try {
+                let d = null;
+                if (p === ctx.ref.path) d = ctx.data || {};
+                else {
+                    const snap = await db.doc(p).get();
+                    if (!snap.exists) continue;
+                    d = snap.data() || {};
+                }
+                const patch = {};
+                fields.forEach(function (f) {
+                    const v = d[f];
+                    if (typeof v !== 'string' || !v || v === BLOCKED_TEXT) return;
+                    const listy = seedGuard.tokenStream(v).some(function (tk) { return tk.c !== 0; });
+                    if (listy) patch[f] = BLOCKED_TEXT;
+                });
+                if (!Object.keys(patch).length && d.seedBlocked === true) continue;
+                patch.seedBlocked = true;
+                patch.seedBlockedAt = FieldValue.serverTimestamp();
+                await db.doc(p).update(patch);
+            } catch (e) {
+                const msg = String((e && (e.code || e.message)) || '');
+                if (/NOT_FOUND|not-found|^5$/.test(msg) || (e && e.code === 5)) continue; // deleted meanwhile
+                if (!firstError) firstError = e;
+            }
+        }
+        return firstError;
     }
 
     // ctx: { channel: 'global_chat'|'dm'|'dm_preview', ref, data, senderUid,
@@ -244,36 +329,42 @@ function makeSeedGuardServer(deps) {
         const scan = scanFields(data, fields);
         const id = incidentId(channel, ctx.ids || []);
         const incRef = db.collection(INCIDENTS).doc(id);
+        if (channel === 'dm_preview') return handlePreview(ctx);
         let windowInfo = null;
         if (!scan.hits.length && data.seedBlocked !== true) {
             // Not a hit on its own: check the sender's recent messages together.
-            if (!uidOk(ctx.senderUid) || channel === 'dm_preview') return { hit: false };
-            try { windowInfo = await senderWindow(channel, ctx.senderUid, ctx.ref, data, fields); }
-            catch (e) { console.warn('[seedGuard] window check failed'); return { hit: false }; }
-            if (!windowInfo.hit) return { hit: false };
+            if (!uidOk(ctx.senderUid)) return { hit: false };
+            // A retry after a window hit finds the incident written with it.
+            const prevInc = await incRef.get();
+            const pv = prevInc.exists ? (prevInc.data() || {}) : null;
+            if (pv && pv.splitAcrossMessages === true && Array.isArray(pv.windowPaths)) {
+                windowInfo = { hit: true, wordCount: pv.wordCount || 0, refs: pv.windowPaths };
+            } else {
+                try { windowInfo = await senderWindow(channel, ctx.senderUid, ctx.recipientUid, ctx.ref, data, ctx.atMs || 0, incRef); }
+                catch (e) {
+                    // Rethrow so the trigger (retry: true) runs again; a silent
+                    // miss would let a split phrase through.
+                    console.warn('[seedGuard] window check failed');
+                    throw e;
+                }
+                if (!windowInfo.hit) return { hit: false };
+            }
         }
 
         const quotedOnly = scan.hits.length > 0 && scan.hits.every(function (f) { return f === 'replyToText'; })
             && await quoteIsGenuine(data);
 
-        // 1. Hide it first. Redaction + incident row in one atomic batch.
-        if (scan.hits.length || windowInfo) {
+        // 1. Hide it first. Single message: redaction + incident row in one
+        // atomic batch. Split phrase: the incident row was written with the
+        // window hit; each covered message is then hidden on its own.
+        let redactError = null;
+        if (windowInfo) {
+            redactError = await redactWindow(channel, ctx, windowInfo.refs);
+        } else if (scan.hits.length) {
             const batch = db.batch();
-            if (scan.hits.length) {
-                const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
-                scan.hits.forEach(function (f) { patch[f] = BLOCKED_TEXT; });
-                batch.update(ctx.ref, patch);
-            } else {
-                // Split across messages: hide every message in the window.
-                for (let i = 0; i < windowInfo.refs.length; i++) {
-                    // A DM conversation preview has no text field.
-                    const path = windowInfo.refs[i];
-                    const field = path.split('/').length === 2 && path.indexOf('dm_conversations/') === 0 ? 'lastMessage' : 'text';
-                    const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
-                    patch[field] = BLOCKED_TEXT;
-                    batch.update(db.doc(path), patch);
-                }
-            }
+            const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
+            scan.hits.forEach(function (f) { patch[f] = BLOCKED_TEXT; });
+            batch.update(ctx.ref, patch);
             batch.set(incRef, {
                 type: REASON,
                 channel: channel,
@@ -282,21 +373,23 @@ function makeSeedGuardServer(deps) {
                 recipientUid: uidOk(ctx.recipientUid) ? ctx.recipientUid : null,
                 wordCount: scan.wordCount || (windowInfo && windowInfo.wordCount) || 0,
                 fields: scan.hits.length ? scan.hits : ['window'],
-                splitAcrossMessages: !!windowInfo,
+                splitAcrossMessages: false,
                 quotedOnly: quotedOnly,
                 createdAt: FieldValue.serverTimestamp(),
                 createdAtMs: now(),
             }, { merge: true });
             await batch.commit();
-            if (ctx.convoRef) {
-                try {
-                    const convo = await ctx.convoRef.get();
-                    const last = convo.exists ? (convo.data() || {}).lastMessage : null;
-                    if (typeof last === 'string' && seedGuard.hasSeedPhrase(last)) {
-                        await ctx.convoRef.update({ lastMessage: BLOCKED_TEXT });
-                    }
-                } catch (e) { console.warn('[seedGuard] convo preview redact failed'); }
-            }
+        }
+        if ((scan.hits.length || windowInfo) && ctx.convoRef) {
+            try {
+                const convo = await ctx.convoRef.get();
+                const last = convo.exists ? (convo.data() || {}).lastMessage : null;
+                const own = typeof data.text === 'string' && data.text
+                    && (last === data.text || last === data.text.substring(0, 100));
+                if (typeof last === 'string' && last !== BLOCKED_TEXT && (seedGuard.hasSeedPhrase(last) || (windowInfo && own))) {
+                    await ctx.convoRef.update({ lastMessage: BLOCKED_TEXT });
+                }
+            } catch (e) { console.warn('[seedGuard] convo preview redact failed'); }
         }
 
         const incSnap = await incRef.get();
@@ -307,11 +400,11 @@ function makeSeedGuardServer(deps) {
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
         const senderName = await usernameOf(senderUid);
-        const recipientName = (channel === 'dm' || channel === 'dm_preview') ? await usernameOf(recipientUid) : '';
+        const recipientName = channel === 'dm' ? await usernameOf(recipientUid) : '';
         // Public channel: the sender. DM: both people (LOCK_DM_RECIPIENT).
-        // A reply that only quotes a genuinely hidden original locks nobody.
+        // A reply that only quotes a genuine original locks nobody.
         const targets = inc.quotedOnly === true ? [] : [senderUid];
-        if ((channel === 'dm' || channel === 'dm_preview') && LOCK_DM_RECIPIENT && inc.quotedOnly !== true) targets.push(recipientUid);
+        if (channel === 'dm' && lockDmRecipient && inc.quotedOnly !== true) targets.push(recipientUid);
         const lockedMasks = [];
         const skippedMasks = [];
         const lockedUids = [];
@@ -331,20 +424,72 @@ function makeSeedGuardServer(deps) {
         if (!inc.alerted) {
             alert = await alertAdmins({
                 id: id,
-                channel: (channel === 'dm_preview') ? 'dm' : channel,
+                channel: channel,
                 wordCount: inc.wordCount || scan.wordCount,
                 whenEt: etStamp(inc.createdAtMs || now()),
                 senderMask: maskName(senderName),
-                recipientMask: (channel === 'dm' || channel === 'dm_preview') ? maskName(recipientName) : null,
+                recipientMask: channel === 'dm' ? maskName(recipientName) : null,
                 lockedMasks: lockedMasks,
                 skippedMasks: skippedMasks,
             });
             await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
         }
+        if (redactError) throw redactError; // locks and alert are done; retry the redaction
         return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, lockedUids: lockedUids, alert: alert };
     }
 
-    return { handleMessage: handleMessage, lockAccount: lockAccount, alertAdmins: alertAdmins };
+    // DM conversation preview (lastMessage on dm_conversations/{cid}). The doc
+    // is written by either participant, so the preview alone never says who
+    // wrote it. It is hidden at once; nobody is locked from it. When the newest
+    // real message (senderUid is rule-checked) carries the phrase, the message
+    // trigger locks and alerts. Otherwise admins get a preview-only alert.
+    // ctx: { ref, data, participants, latestMessage, ids }
+    async function handlePreview(ctx) {
+        const data = ctx.data || {};
+        const scan = scanFields(data, SCAN_FIELDS.dm_preview);
+        if (!scan.hits.length) return { hit: false };
+        const hitText = data.lastMessage;
+        await db.runTransaction(async function (tx) {
+            const cur = await tx.get(ctx.ref);
+            if (!cur.exists) return;
+            if ((cur.data() || {}).lastMessage !== hitText) return; // already replaced
+            tx.update(ctx.ref, { lastMessage: BLOCKED_TEXT, previewSeedBlockedAt: FieldValue.serverTimestamp() });
+        });
+        const participants = Array.isArray(ctx.participants) ? ctx.participants : [];
+        const latest = ctx.latestMessage || null;
+        const backed = !!(latest && participants.indexOf(latest.senderUid) !== -1
+            && latest.senderUid === data.lastSenderUid
+            && (latest.seedBlocked === true || scanFields(latest, SCAN_FIELDS.dm).hits.length > 0));
+        if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
+        const id = incidentId('dm_preview', ctx.ids || []);
+        const incRef = db.collection(INCIDENTS).doc(id);
+        const incSnap = await incRef.get();
+        const prev = incSnap.exists ? (incSnap.data() || {}) : {};
+        if (!incSnap.exists) {
+            await incRef.set({
+                type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
+                senderUid: null, recipientUid: null, wordCount: scan.wordCount,
+                fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
+                locksDone: true, lockedUids: [],
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            }, { merge: true });
+        }
+        let alert = null;
+        if (!prev.alerted) {
+            const names = [];
+            for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));
+            alert = await alertAdmins({
+                id: id, channel: 'dm', previewOnly: true, wordCount: scan.wordCount,
+                whenEt: etStamp(prev.createdAtMs || now()),
+                senderMask: names[0] || 'unknown', recipientMask: names[1] || 'unknown',
+                lockedMasks: [], skippedMasks: [],
+            });
+            await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
+        }
+        return { hit: true, redacted: true, lockedUids: [], previewOnly: true, alert: alert };
+    }
+
+    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins };
 }
 
 // ---------------------------------------------------------------- callable gate
@@ -373,6 +518,7 @@ function gateCallable(fn, opts) {
     if (typeof fn !== 'function' || !ep.callableTrigger) return fn;
     const name = o.name || fn.name || 'fn';
     const getDb = o.getDb;
+    const failOpen = failsOpen(typeof o.failMode === 'string' ? o.failMode : LOCK_READ_FAIL_MODE);
     const verify = o.verifyIdToken || function (t) { return require('./firebaseAdmin.js').auth().verifyIdToken(t); };
     const wrapped = async function (req, res) {
         if (req && req.method === 'OPTIONS') return fn(req, res);
@@ -390,7 +536,7 @@ function gateCallable(fn, opts) {
                 readFailed = true;
             }
         }
-        if (readFailed && LOCK_READ_FAIL_MODE === 'closed') {
+        if (readFailed && !failOpen) {
             const origin0 = req && req.headers ? req.headers.origin : null;
             if (origin0 && res && typeof res.set === 'function') {
                 res.set('Access-Control-Allow-Origin', origin0);
@@ -427,7 +573,7 @@ function gateCallable(fn, opts) {
                 let locked = false;
                 try { locked = await isLocked(getDb(), uid); }
                 catch (e) {
-                    if (LOCK_READ_FAIL_MODE === 'closed') throw new o.HttpsError('unavailable', 'Could not check your account. Please try again.');
+                    if (!failOpen) throw new o.HttpsError('unavailable', 'Could not check your account. Please try again.');
                 }
                 if (locked) throw lockedError(o.HttpsError);
             }
@@ -548,6 +694,9 @@ function makeAdminAccountLocks(deps) {
                 unlockedBy: context.auth.uid,
             });
             tx.delete(lockRef);
+            // The sender's cross-message window records (shape codes only).
+            tx.delete(db.collection(WINDOWS).doc('global_chat_' + uid.replace(/[^A-Za-z0-9:_-]/g, '_')));
+            tx.delete(db.collection(WINDOWS).doc('dm_' + uid.replace(/[^A-Za-z0-9:_-]/g, '_')));
             return true;
         });
         return { ok: true, changed: changed };
@@ -557,6 +706,9 @@ function makeAdminAccountLocks(deps) {
 module.exports = {
     LOCK_DM_RECIPIENT: LOCK_DM_RECIPIENT,
     LOCK_READ_FAIL_MODE: LOCK_READ_FAIL_MODE,
+    failsOpen: failsOpen,
+    WINDOWS: WINDOWS,
+    WINDOW_FIELDS: WINDOW_FIELDS,
     LOCKS: LOCKS,
     INCIDENTS: INCIDENTS,
     LOCKED_TEXT: LOCKED_TEXT,

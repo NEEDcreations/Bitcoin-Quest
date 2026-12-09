@@ -162,6 +162,49 @@ test('cross-message window: 6 + 6 within 2 minutes is a hit, after 2 minutes is 
     assert.strictEqual(guard.windowHit([{ at: 0, stream: a }]).hit, false);
     assert.ok(JSON.stringify(a).indexOf('scheme') === -1, 'fingerprints only');
 });
+// ---- Dec 9 fix round (N1, N2, 4x3 split, push previews)
+function win(msgs, gap) {
+    return guard.windowHit(msgs.map(function (m, k) { return { at: k * (gap || 15000), stream: guard.seedTokens(guard.tokenStream(m)) }; }));
+}
+test('N2: ordinary chat across 3 messages is not a window hit (Red Team example)', function () {
+    assert.strictEqual(win(['gm everyone, hope you all have a good day', 'thanks, you too! did you see the new quiz about wallets?', 'yes I did, the one about backup and recovery was really good']).hit, false);
+});
+test('N2: plain words between the halves end the run; a run must cross the message boundary', function () {
+    assert.strictEqual(win([w12.slice(0, 6).join(' ') + ' hmm lol brb', w12.slice(6).join(' ')]).hit, false, '3+ plain words after the first half');
+    assert.strictEqual(win([w12.slice(0, 6).join(' '), 'hmm lol ok, ' + w12.slice(6).join(' ')]).hit, false, '3+ plain words before the second half');
+    assert.strictEqual(win([w12.slice(0, 6).join(' '), w12.slice(6).join(' ')]).hit, true);
+    assert.strictEqual(win([w12.slice(0, 6).join(' ') + ' ok', w12.slice(6).join(' ')]).hit, true, 'one plain word is a tolerated break');
+});
+test('N2: near-miss typos do not count in the window (exact list words only)', function () {
+    const typo = w12.slice(6).map(function (x, i) { return i < 3 ? x + 'x' : x; }).join(' ');
+    assert.strictEqual(win([w12.slice(0, 6).join(' '), typo]).hit, false);
+});
+test('4 x 3 split is a hit (window is 4 messages); 6 x 2 is a documented gap', function () {
+    assert.strictEqual(guard.WINDOW_MSGS, 4);
+    assert.strictEqual(win([0, 3, 6, 9].map(function (i) { return w12.slice(i, i + 3).join(' '); })).hit, true);
+    const r = win([0, 3, 6, 9].map(function (i) { return w12.slice(i, i + 3).join(' '); }));
+    assert.deepStrictEqual(r.msgs, [0, 1, 2, 3]);
+});
+test('window hit reports only the messages the run covers', function () {
+    const r = win(['gm, hmm lol', w12.slice(0, 6).join(' '), w12.slice(6).join(' ')]);
+    assert.strictEqual(r.hit, true);
+    assert.deepStrictEqual(r.msgs, [1, 2]);
+});
+test('N1: window shape codes hold no words and no word hashes, and round-trip', function () {
+    const sh = guard.seedTokens(guard.tokenStream(V12 + ' scheme'));
+    const enc = guard.encodeShape(sh);
+    assert.ok(/^[023]+$/.test(enc), enc);
+    assert.strictEqual(enc, '2222222222223');
+    assert.deepStrictEqual(guard.decodeShape(enc).map(function (t) { return t.c; }), sh.map(function (t) { return t.c; }));
+    assert.ok(!/fingerprint|FP_KEY|createHmac/.test(read('seed-guard.js')), 'no keyed word hashes left');
+});
+test('repeated words across a window do not make a phrase (distinct check)', function () {
+    assert.strictEqual(win(['bacon bacon bacon bacon bacon bacon', 'bacon bacon bacon bacon bacon bacon']).hit, false);
+});
+test('listRun: longest run of list words in one message (push preview guard)', function () {
+    assert.strictEqual(guard.listRun(w12.slice(0, 6).join(' ')), 6);
+    assert.ok(guard.listRun('gm stackers, who is raiding tonight?') < 6);
+});
 test('client: split 6 + 6 is stopped on the second message with the warning', function () {
     const p = fakePage();
     assert.strictEqual(p.win.bqSeedCheckOutgoing([w12.slice(0, 6).join(' ')]), false);

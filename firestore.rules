@@ -1382,6 +1382,8 @@ service cloud.firestore {
                     && request.auth.uid in request.resource.data.participants
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                     && seedLockFree()
+                    // #452 N3: the DM preview names its writer, never someone else.
+                    && (!('lastMessage' in request.resource.data) || request.resource.data.get('lastSenderUid', '') == request.auth.uid)
                     // participantNames values must be strings ≤ 60 chars; no injecting arbitrary values
                     && (!('participantNames' in request.resource.data)
                         || (request.resource.data.participantNames is map
@@ -1395,7 +1397,10 @@ service cloud.firestore {
                     && request.auth.uid in resource.data.participants
                     && dmConvoShapeOk(convoId, resource.data)
                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['participants', 'participantNames', 'createdAt'])
-                    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessage']) || seedLockFree()));
+                    // #452 N3: whoever changes the preview (lastMessage or
+                    // lastSenderUid) must name themselves as lastSenderUid.
+                    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessage', 'lastSenderUid'])
+                        || (seedLockFree() && request.resource.data.get('lastSenderUid', '') == request.auth.uid)));
 
       // Caller is a member of this conversation AND the conversation has the
       // valid shape (2 different uids, id == sorted pair). One get(), cached.
@@ -1434,6 +1439,9 @@ service cloud.firestore {
                       && !('isNachoAuto' in request.resource.data)
                       && (request.resource.data.text.size() >= 1 || 'imageUrl' in request.resource.data)
                       && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'text', 'imageUrl', 'isGif', 'createdAt'])
+                      // #452 N6: server time only, so a sender cannot backdate a
+                      // message out of the cross-message seed phrase window.
+                      && request.resource.data.createdAt == request.time
                       && dmImageUrlOk(request.resource.data));
       }
     }
@@ -2220,9 +2228,12 @@ service cloud.firestore {
                        && request.resource.data.text.size() <= 300
                        && resource.data.get('editCount', 0) < 2)
                     ));
-      // Own messages or admin can delete
+      // Own messages or admin can delete. #452: a locked account cannot delete,
+      // and nobody but an admin deletes a message the seed guard hid.
       allow delete: if clientWritesOk() && (request.auth != null
-                    && (resource.data.uid == request.auth.uid
+                    && ((resource.data.uid == request.auth.uid
+                         && seedLockFree()
+                         && resource.data.get('seedBlocked', false) != true)
                         || isAdmin()));
     }
 

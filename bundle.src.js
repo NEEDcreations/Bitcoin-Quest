@@ -172,18 +172,6 @@
      "will would could should about just like into over some more most very much also only even well " +
      "here where which while because these those does done dont cant wont isnt want know think make " +
      "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
-    // Local, fixed key for window fingerprints. It only tells the 2048 list
-    // words apart inside a 10-minute server-only doc.
-    var FP_KEY = "bq-seed-guard-window-v1";
-    function fingerprint(word) {
-        if (typeof require === "function") {
-            try { return require("crypto").createHmac("sha256", FP_KEY).update(String(word)).digest("hex").slice(0, 12); } catch (e) { /* browser */ }
-        }
-        var h = 0x811c9dc5;
-        var str = FP_KEY + ":" + word;
-        for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-        return ("0000000" + h.toString(16)).slice(-8);
-    }
 
     var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
     var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
@@ -200,8 +188,8 @@
     };
     // Known gap: only the English BIP39 list is checked. A seed written from
     // another BIP39 word list (Spanish, French, Italian, Czech, Portuguese,
-    // Japanese, Korean, Chinese) is not detected. Encoded forms (e.g. base64)
-    // are not decoded either.
+    // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
+    // hex and other encodings are not.
 
     function normalize(text) {
         var v = String(text == null ? "" : text);
@@ -388,52 +376,115 @@
     }
 
     // ---- Cross-message window. A phrase split over a sender's last few
-    // messages is caught by joining their recent token streams (seed-like
-    // tokens only, so plain text between them is just a break).
-    var WINDOW_MSGS = 3;
+    // messages is caught when one run of exact list words carries on across
+    // the message boundaries: the end of one message, then the start of the
+    // next (whole middle messages in between), with at most BREAK_SKIP other
+    // words in the whole run. Plain words between the halves end the run, so
+    // ordinary chat does not add up.
+    // A window stream holds shape codes only, never words or word hashes:
+    // 2 = exact list word, 3 = exact list word already used earlier in the
+    // same message, 0 = anything else (other word, number, near-miss typo).
+    // The codes cannot be turned back into words.
+    var WINDOW_MSGS = 4;
     var WINDOW_MS = 2 * 60 * 1000;
     var SEED_TOKENS = 12;
 
     function seedTokens(stream) {
         var out = [];
-        for (var i = 0; i < stream.length; i++) {
-            if (stream[i].c !== 0) out.push({ c: stream[i].c, f: fingerprint(stream[i].w) });
-        }
-        return out.slice(-MAX_RUN);
-    }
-
-    function distinctSeedCount(stream) {
         var seen = Object.create(null);
-        var n = 0;
-        for (var i = 0; i < stream.length; i++) {
-            if (stream[i].c === 0) continue;
-            var key = stream[i].f || stream[i].w;
-            if (!seen[key]) { seen[key] = true; n++; }
+        for (var i = 0; i < (stream || []).length; i++) {
+            var t = stream[i];
+            if (t && t.c === 2) {
+                out.push({ c: seen[t.w] ? 3 : 2 });
+                seen[t.w] = true;
+            } else {
+                out.push({ c: 0 });
+            }
         }
-        return n;
+        return out;
     }
 
-    // Recent messages: [{ at, stream: [{c, w}] }] oldest first, newest last.
-    // A hit needs 12 list-like tokens across 2 or 3 messages, >= 9 distinct,
-    // all inside the 2-minute window, with the newest message adding some.
-    function windowHit(recent) {
-        var list = (recent || []).slice(-WINDOW_MSGS);
-        if (list.length < 2) return { hit: false, wordCount: 0 };
-        var newest = list[list.length - 1];
-        if (seedTokens(newest.stream || []).length === 0) return { hit: false, wordCount: 0 };
-        var best = 0;
-        for (var start = 0; start <= list.length - 2; start++) {
-            if (newest.at - list[start].at > WINDOW_MS) continue;
-            // Seed-like tokens only: plain words or numbers between the halves
-            // are breaks and are not counted, but each message must contribute.
-            var joined = [];
-            for (var k = start; k < list.length; k++) joined = joined.concat(list[k].stream || []);
-            var seeds = joined.length;
-            var typos = 0;
-            for (var q = 0; q < joined.length; q++) if (joined[q].c === 1) typos++;
-            if (seeds >= SEED_TOKENS && typos <= 2 && distinctSeedCount(joined) >= 9 && seeds > best) best = seeds;
+    // Compact string form for a server-only window record: "2203...".
+    function encodeShape(tokens) {
+        var s = "";
+        for (var i = 0; i < (tokens || []).length; i++) {
+            var c = tokens[i] && tokens[i].c;
+            s += (c === 2 || c === 3) ? String(c) : "0";
         }
-        return { hit: best >= SEED_TOKENS, wordCount: best };
+        return s;
+    }
+    function decodeShape(str) {
+        var out = [];
+        var v = typeof str === "string" ? str : "";
+        for (var i = 0; i < v.length; i++) {
+            var ch = v.charAt(i);
+            out.push({ c: ch === "2" ? 2 : (ch === "3" ? 3 : 0) });
+        }
+        return out;
+    }
+
+    // Recent messages: [{ at, stream: seedTokens(...) }] oldest first, newest
+    // last. A hit is a run of >= 12 exact list words (>= 9 not repeated within
+    // their message) that starts in an earlier message and ends in the newest
+    // one, all inside the 2-minute window, with <= BREAK_SKIP other tokens in
+    // the run. Returns { hit, wordCount, msgs } where msgs are the indexes (into
+    // the given list) of the messages the run covers.
+    function windowHit(recent) {
+        var all = recent || [];
+        var offset = Math.max(0, all.length - WINDOW_MSGS);
+        var list = all.slice(offset);
+        var none = { hit: false, wordCount: 0, msgs: [] };
+        if (list.length < 2) return none;
+        var last = list.length - 1;
+        var newestAt = list[last].at || 0;
+        var first = 0;
+        while (first < last && newestAt - (list[first].at || 0) > WINDOW_MS) first++;
+        if (first >= last) return none;
+        var joined = [];
+        for (var k = first; k < list.length; k++) {
+            var st = list[k].stream || [];
+            for (var q = 0; q < st.length; q++) {
+                var c = st[q] && st[q].c;
+                joined.push({ c: (c === 2 || c === 3) ? c : 0, m: k });
+            }
+        }
+        var best = 0, from = -1;
+        for (var i = 0; i < joined.length; i++) {
+            if (joined[i].c === 0 || joined[i].m === last) continue;
+            if (i > 0 && joined[i - 1].c !== 0) continue; // only from the start of a run
+            var seeds = 0, distinct = 0, breaks = 0;
+            for (var j = i; j < joined.length && j - i < MAX_RUN; j++) {
+                var t = joined[j];
+                if (t.c === 0) {
+                    if (++breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                seeds++;
+                if (t.c === 2) distinct++;
+                if (t.m === last && seeds >= SEED_TOKENS && distinct >= 9 && seeds > best) { best = seeds; from = joined[i].m; }
+            }
+        }
+        if (best < SEED_TOKENS) return none;
+        var msgs = [];
+        for (var n = from; n <= last; n++) msgs.push(n + offset);
+        return { hit: true, wordCount: best, msgs: msgs };
+    }
+
+    // Longest run of exact list words (<= BREAK_SKIP other words inside) in
+    // one message. Used to keep likely halves of a phrase out of push previews.
+    function listRun(text) {
+        var st = seedTokens(tokenStream(text));
+        var best = 0;
+        for (var i = 0; i < st.length; i++) {
+            if (st[i].c === 0 || (i > 0 && st[i - 1].c !== 0)) continue;
+            var seeds = 0, breaks = 0;
+            for (var j = i; j < st.length && j - i < MAX_RUN; j++) {
+                if (st[j].c === 0) { if (++breaks > BREAK_SKIP) break; continue; }
+                seeds++;
+                if (seeds > best) best = seeds;
+            }
+        }
+        return best;
     }
 
     function hasSeedPhrase(text) { return scan(text).hit; }
@@ -457,7 +508,10 @@
         words: function () { return WORDS.slice(); },
         tokenStream: tokenStream,
         seedTokens: seedTokens,
+        encodeShape: encodeShape,
+        decodeShape: decodeShape,
         windowHit: windowHit,
+        listRun: listRun,
         WINDOW_MSGS: WINDOW_MSGS,
         WINDOW_MS: WINDOW_MS,
         scan: scan,
@@ -511,14 +565,17 @@
         try { b.focus(); } catch (e) { /* focus is optional */ }
     }
 
-    // The sender's own recent messages, in memory only, as fingerprints of the
-    // list-like words (never the words). Catches a phrase split over messages.
+    // The sender's own recent messages, in memory only, as shape codes (which
+    // positions were list words, never the words). Catches a phrase split over
+    // messages.
     var recentSent = [];
     function windowHitFor(list, nowMs) {
         if (!G || typeof G.windowHit !== 'function') return false;
         var stream = [];
         for (var i = 0; i < list.length; i++) {
-            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
         }
         var recent = recentSent.filter(function (e) { return nowMs - e.at <= G.WINDOW_MS; });
         recent = recent.concat([{ at: nowMs, stream: stream }]);
@@ -527,7 +584,9 @@
     function rememberSent(list, nowMs) {
         var stream = [];
         for (var i = 0; i < list.length; i++) {
-            if (typeof list[i] === 'string') stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
         }
         recentSent.push({ at: nowMs, stream: stream });
         recentSent = recentSent.slice(-G.WINDOW_MSGS);

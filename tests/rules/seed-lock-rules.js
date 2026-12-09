@@ -57,6 +57,7 @@ const parts = emu.split(':');
             await setDoc(doc(db, 'users', 'bobuid1'), { username: 'bobby' });
             await setDoc(doc(db, 'users', 'carouid'), { username: 'carol' });
             await setDoc(doc(db, 'dm_conversations', convoId), { participants: ['aliceuid', 'bobuid1'] });
+            await setDoc(doc(db, 'dm_conversations', 'aliceuid_daveuid1'), { participants: ['aliceuid', 'daveuid1'], lastMessage: 'yo', lastSenderUid: 'daveuid1' });
             await setDoc(doc(db, 'global_chat', 'bobmsg01'), { uid: 'bobuid1', name: 'bobby', text: 'hi', ts: 1 });
             await setDoc(doc(db, 'global_chat', 'alicemsg1'), { uid: 'aliceuid', name: 'alice', text: 'hello', ts: 1 });
             await setDoc(doc(db, 'global_chat', 'alicemsg2'), { uid: 'aliceuid', name: 'alice', text: '[blocked: possible seed phrase]', ts: 1, seedBlocked: true });
@@ -88,8 +89,41 @@ const parts = emu.split(':');
         await expect('locked user rewrites the DM preview', function () {
             return updateDoc(doc(bob, 'dm_conversations', convoId), { lastMessage: 'x' });
         }, false);
-        await expect('unlocked user updates the DM preview', function () {
-            return updateDoc(doc(alice, 'dm_conversations', convoId), { lastMessage: 'x' });
+        await expect('unlocked user updates the DM preview naming themselves', function () {
+            return updateDoc(doc(alice, 'dm_conversations', convoId), { lastMessage: 'x', lastSenderUid: 'aliceuid' });
+        }, true);
+        // #452 N3: the preview can never name the other person as its writer.
+        await expect('participant writes the DM preview naming the other person', function () {
+            return updateDoc(doc(alice, 'dm_conversations', convoId), { lastMessage: 'y', lastSenderUid: 'bobuid1' });
+        }, false);
+        await expect('participant changes the preview while it still names the other person', function () {
+            return updateDoc(doc(alice, 'dm_conversations', 'aliceuid_daveuid1'), { lastMessage: 'z' });
+        }, false);
+        await expect('participant re-points lastSenderUid only', function () {
+            return updateDoc(doc(alice, 'dm_conversations', convoId), { lastSenderUid: 'bobuid1' });
+        }, false);
+        await expect('participant updates an unread counter only (no preview change)', function () {
+            return updateDoc(doc(alice, 'dm_conversations', convoId), { unread_bobuid1: 1 });
+        }, true);
+        await expect('new DM whose preview names the other person', function () {
+            return setDoc(doc(alice, 'dm_conversations', 'aliceuid_carouid'), { participants: ['aliceuid', 'carouid'], lastMessage: 'hi', lastSenderUid: 'carouid' });
+        }, false);
+        await expect('new DM whose preview names the creator', function () {
+            return setDoc(doc(alice, 'dm_conversations', 'aliceuid_carouid'), { participants: ['aliceuid', 'carouid'], lastMessage: 'hi', lastSenderUid: 'aliceuid' });
+        }, true);
+        // #452 N6: DM message time is the server's.
+        await expect('DM message with a backdated createdAt', function () {
+            return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm5'), { senderUid: 'aliceuid', text: 'hey', createdAt: new Date(Date.now() - 3600 * 1000) });
+        }, false);
+        // #452 e4: a locked account cannot delete its messages; a hidden message stays for admins.
+        await expect('locked user deletes own chat message', function () {
+            return deleteDoc(doc(bob, 'global_chat', 'bobmsg01'));
+        }, false);
+        await expect('owner deletes a message the server hid', function () {
+            return deleteDoc(doc(alice, 'global_chat', 'alicemsg2'));
+        }, false);
+        await expect('unlocked user deletes own chat message', function () {
+            return deleteDoc(doc(alice, 'global_chat', 'alicemsg1'));
         }, true);
         await expect('locked user starts a new DM', function () {
             return setDoc(doc(bob, 'dm_conversations', 'bobuid1_carouid'), { participants: ['bobuid1', 'carouid'] });

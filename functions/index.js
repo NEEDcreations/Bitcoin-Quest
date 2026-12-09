@@ -5828,8 +5828,12 @@ exports.onDmMessageCreated = onDocumentCreated('dm_conversations/{cid}/messages/
         const recipientSnap = await db.collection('users').doc(recipient).get();
         const recipientData = recipientSnap.exists ? (recipientSnap.data() || {}) : {};
         if (_pushSenderBlocked(recipientData, sender)) return null;
-        // A possible seed phrase never goes into a push preview.
-        const seedHit = require('./src/seedGuard').hasSeedPhrase(String(msg.text || '')) || require('./src/seedGuard').hasSeedPhrase(String(msg.caption || ''));
+        // A possible seed phrase never goes into a push preview, nor does a
+        // likely half of one (6+ list words in a row), since a push cannot be
+        // taken back once the split phrase is caught.
+        const _sg = require('./src/seedGuard');
+        const seedHit = _sg.hasSeedPhrase(String(msg.text || '')) || _sg.hasSeedPhrase(String(msg.caption || ''))
+            || _sg.listRun(String(msg.text || '')) >= 6 || _sg.listRun(String(msg.caption || '')) >= 6;
         const preview = msg.imageUrl ? 'Sent you an image' : (seedHit ? 'New message' : (msg.text || 'New message'));
         await sendUserPush(recipient, 'dms', {
             title: 'Message from ' + _pushDisplayName(senderSnap.data(), 'a Bitcoiner'),
@@ -10224,6 +10228,7 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     await seedGuardServer.handleMessage({
         channel: 'global_chat', ref: event.data.ref, data: data,
         senderUid: String(data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
     });
     return null;
 });
@@ -10243,7 +10248,7 @@ exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{
     if (!hit && data.seedBlocked !== true && !scanTextChanged) return null;
     await seedGuardServer.handleMessage({
         channel: 'global_chat', ref: after.ref, data: data,
-        senderUid: String(data.uid || ''),
+        senderUid: String(data.uid || ''), atMs: _seedGuardCreateMs(after),
         ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
@@ -10254,30 +10259,43 @@ exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid
     if (!after || !after.exists) return null;
     const data = after.data() || {};
     if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
-    return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')]);
+    return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
 });
 // The DM preview (lastMessage) is written by participants on the conversation
-// doc itself, without a message doc, so it gets its own guard.
+// doc itself, so it gets its own guard. The preview is hidden, but it never
+// locks anyone by itself: lastSenderUid is written by a participant and does
+// not prove who wrote the text. The newest real message (senderUid is
+// rule-checked) decides whether the message trigger already handles it.
 exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{cid}', retry: true }, async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
     const data = after.data() || {};
     const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
-    if (before.lastMessage === data.lastMessage && data.seedBlocked !== true) return null;
-    if (typeof data.lastMessage !== 'string' || (!require('./src/seedGuard').hasSeedPhrase(data.lastMessage) && data.seedBlocked !== true)) return null;
+    if (before.lastMessage === data.lastMessage) return null;
+    if (typeof data.lastMessage !== 'string' || !require('./src/seedGuard').hasSeedPhrase(data.lastMessage)) return null;
     const participants = Array.isArray(data.participants) ? data.participants : [];
-    const sender = String(data.lastSenderUid || '');
-    const known = participants.indexOf(sender) !== -1;
-    const recipient = known ? (participants.find(function (id) { return id && id !== sender; }) || '') : '';
+    let latestMessage = null;
+    try {
+        const q = await after.ref.collection('messages').orderBy('createdAt', 'desc').limit(1).get();
+        q.forEach(function (d) { latestMessage = d.data() || null; });
+    } catch (e) { latestMessage = null; }
     await seedGuardServer.handleMessage({
         channel: 'dm_preview', ref: after.ref, data: data,
-        senderUid: known ? sender : '',
-        recipientUid: recipient,
+        participants: participants, latestMessage: latestMessage,
         ids: [event.params.cid, 'preview', String(event.id || '')],
     });
     return null;
 });
-async function dmSeedGuardRun(cid, mid, ref, data, extraIds) {
+// Server-side create time of a trigger snapshot (ms), so a client-written
+// createdAt cannot move a message out of the cross-message window.
+function _seedGuardCreateMs(snap) {
+    try {
+        const t = snap && snap.createTime;
+        if (t && typeof t.toMillis === 'function') return t.toMillis();
+    } catch (e) { /* fall back to the doc time */ }
+    return 0;
+}
+async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs) {
     const convoRef = db.collection('dm_conversations').doc(cid);
     const convo = await convoRef.get();
     const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
@@ -10288,12 +10306,13 @@ async function dmSeedGuardRun(cid, mid, ref, data, extraIds) {
         senderUid: participants.indexOf(sender) !== -1 ? sender : '',
         recipientUid: recipient,
         ids: [cid, mid].concat(extraIds || []),
+        atMs: atMs || 0,
     });
 }
 exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, []);
+    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data));
     return null;
 });
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
