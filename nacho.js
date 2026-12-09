@@ -685,9 +685,7 @@ function createNacho() {
         }
         #nacho-bubble[data-trivia="1"] #nacho-text,
         #nacho-bubble[data-trivia="1"] button { pointer-events: auto; }
-        #nacho-bubble[data-trivia="1"].trivia-expanded {
-            max-height: min(85vh, 640px);
-        }
+        #nacho-bubble[data-trivia="1"] { max-height: min(85vh, 640px); }
         #nachoTriviaOptions button {
             display: block;
             width: 100%;
@@ -702,9 +700,6 @@ function createNacho() {
             pointer-events: auto;
             touch-action: manipulation;
         }
-        #nachoTriviaOptions:not(.is-expanded) button[data-trivia-opt].is-overflow { display: none; }
-        #nachoTriviaExpand { display: none; }
-        #nachoTriviaExpand.is-needed { display: block; }
 
         .nacho-header {
             display: flex;
@@ -1004,7 +999,7 @@ function createNacho() {
             }
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
-            #nacho-bubble[data-trivia="1"].trivia-expanded {
+            #nacho-bubble[data-trivia="1"] {
                 max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }

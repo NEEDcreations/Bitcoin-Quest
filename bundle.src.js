@@ -6293,9 +6293,7 @@ function createNacho() {
         }
         #nacho-bubble[data-trivia="1"] #nacho-text,
         #nacho-bubble[data-trivia="1"] button { pointer-events: auto; }
-        #nacho-bubble[data-trivia="1"].trivia-expanded {
-            max-height: min(85vh, 640px);
-        }
+        #nacho-bubble[data-trivia="1"] { max-height: min(85vh, 640px); }
         #nachoTriviaOptions button {
             display: block;
             width: 100%;
@@ -6310,9 +6308,6 @@ function createNacho() {
             pointer-events: auto;
             touch-action: manipulation;
         }
-        #nachoTriviaOptions:not(.is-expanded) button[data-trivia-opt].is-overflow { display: none; }
-        #nachoTriviaExpand { display: none; }
-        #nachoTriviaExpand.is-needed { display: block; }
 
         .nacho-header {
             display: flex;
@@ -6612,7 +6607,7 @@ function createNacho() {
             }
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
-            #nacho-bubble[data-trivia="1"].trivia-expanded {
+            #nacho-bubble[data-trivia="1"] {
                 max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
@@ -9483,18 +9478,13 @@ function renderNachoTrivia(t) {
 
     html += '<div id="nachoTriviaOptions">';
     for (var i = 0; i < t.options.length; i++) {
-        var optClass = i >= 2 ? ' is-overflow' : '';
-        html += '<button type="button" data-trivia-opt="' + i + '" class="' + optClass.replace(/^ /, '') + '" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);">' + String.fromCharCode(65 + i) + '. ' + esc(t.options[i]) + '</button>';
+        html += '<button type="button" data-trivia-opt="' + i + '" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);">' + String.fromCharCode(65 + i) + '. ' + esc(t.options[i]) + '</button>';
     }
     html += '</div>';
-    if (t.options.length > 2) {
-        html += '<button type="button" id="nachoTriviaExpand" class="is-needed" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();if(window.expandNachoTrivia)window.expandNachoTrivia()" style="display:block;width:100%;min-height:44px;margin:4px 0 0;padding:8px 12px;background:transparent;border:1px solid var(--border,#333);border-radius:8px;color:var(--accent,#f7931a);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">Show all answers</button>';
-    }
     html += '<button type="button" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();if(window.btcDismissNachoTrivia)window.btcDismissNachoTrivia(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 12px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
 
     textEl.innerHTML = html;
     bubble.classList.add('show');
-    bubble.classList.remove('trivia-expanded');
     if(typeof clearNachoBubbleTimeout==="function")clearNachoBubbleTimeout();
     if (!window._btcTriviaHistory && typeof history !== 'undefined' && history && typeof history.pushState === 'function') {
         try {
@@ -9504,18 +9494,6 @@ function renderNachoTrivia(t) {
     }
     return true;
 }
-
-window.expandNachoTrivia = function() {
-    var bubble = document.getElementById('nacho-bubble');
-    if (bubble) bubble.classList.add('trivia-expanded');
-    var opts = document.getElementById('nachoTriviaOptions');
-    if (opts) opts.classList.add('is-expanded');
-    var btn = document.getElementById('nachoTriviaExpand');
-    if (btn) {
-        btn.classList.remove('is-needed');
-        btn.hidden = true;
-    }
-};
 
 window.showNachoTrivia = function() {
     // ---- ANTI-INTERRUPTION SHIELD ----
