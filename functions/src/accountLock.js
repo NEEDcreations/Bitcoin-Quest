@@ -30,6 +30,13 @@ const LOCK_READ_FAIL_MODE = 'open';
 
 const WINDOWS = 'seed_guard_windows';
 const WINDOW_KEEP_MS = 10 * 60 * 1000;
+// A hidden newest message only "backs" a DM preview when it was created within
+// this long of the preview write (#452 N9). Older ones are history.
+const PREVIEW_BACKED_MS = 2 * 60 * 1000;
+// Preview-only alerts: one incident (and one alert) per writer per hour (#452 N8).
+const PREVIEW_ALERT_BUCKET_MS = 60 * 60 * 1000;
+// Guard triggers retry on error; give up on an event older than this (#452 N7).
+const RETRY_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const UNLOCK_RATE_MAX = 20;
 const UNLOCK_RATE_WINDOW_MS = 60 * 60 * 1000;
 const NON_USER_UIDS = Object.freeze({ 'nacho-bot': true, 'nacho': true, 'system': true });
@@ -88,10 +95,18 @@ function incidentId(channel, parts) {
 
 function alertText(inc) {
     if (inc.previewOnly) {
+        // The rules make lastSenderUid the writer of a preview, so only that
+        // account is ever locked; the other person in the DM never is.
+        const lockedNote = inc.lockedMasks && inc.lockedMasks.length
+            ? ' The account that wrote the preview was locked: ' + inc.lockedMasks.join(', ') + '.'
+            : ' No account was locked.';
+        const skippedNote = inc.skippedMasks && inc.skippedMasks.length
+            ? ' Not locked (admin account): ' + inc.skippedMasks.join(', ') + '.'
+            : '';
         return '\uD83D\uDEA8 Possible seed phrase in a DM preview with no matching message at ' + inc.whenEt +
             '. Participants ' + (inc.senderMask || 'unknown') + ', ' + (inc.recipientMask || 'unknown') + '. ' +
-            inc.wordCount + ' words. The preview was hidden. No account was locked (a preview alone does not prove who wrote it).' +
-            ' Review in the Admin panel > Locked accounts.';
+            inc.wordCount + ' words. The preview was hidden.' + lockedNote + skippedNote +
+            ' Repeats from the same account are not alerted again for an hour. Review in the Admin panel > Locked accounts.';
     }
     const where = inc.channel === 'dm' ? 'a DM' : 'global chat';
     const who = inc.channel === 'dm'
@@ -283,6 +298,40 @@ function makeSeedGuardServer(deps) {
         });
     }
 
+    // Hide a DM conversation's lastMessage when it is (a prefix of) the message
+    // that was just hidden, or still shows a likely phrase. Transactional so a
+    // newer preview is never overwritten. originals = the hidden message's own
+    // text and caption (empty when only the phrase test applies); hiddenAlready
+    // adds a 6+ list-word test for a retry, when the message no longer holds its
+    // words. Returns an error to retry on, or null.
+    async function hideConvoPreview(convoRef, originals, hiddenAlready) {
+        try {
+            await db.runTransaction(async function (tx) {
+                const snap = await tx.get(convoRef);
+                if (!snap.exists) return;
+                const last = (snap.data() || {}).lastMessage;
+                if (typeof last !== 'string' || !last || last === BLOCKED_TEXT) return;
+                const own = (originals || []).some(function (o) {
+                    return typeof o === 'string' && o && o !== BLOCKED_TEXT && (last === o || last === o.substring(0, 100));
+                });
+                const phrase = seedGuard.hasSeedPhrase(last) || (hiddenAlready === true && seedGuard.listRun(last) >= 6);
+                if (!own && !phrase) return;
+                tx.update(convoRef, { lastMessage: BLOCKED_TEXT });
+            });
+            return null;
+        } catch (e) {
+            const msg = String((e && (e.code || e.message)) || '');
+            if (/NOT_FOUND|not-found|^5$/.test(msg) || (e && e.code === 5)) return null;
+            console.warn('[seedGuard] convo preview redact failed');
+            return e;
+        }
+    }
+
+    function convoPathOf(p) {
+        const m = /^(dm_conversations\/[A-Za-z0-9_-]+)\/messages\/[^/]+$/.exec(String(p || ''));
+        return m ? m[1] : null;
+    }
+
     // Hide every message the split phrase covers: each scanned field that holds
     // list-like words gets the blocked text. A message deleted in the meantime
     // is skipped; the triggering message is always done first.
@@ -299,6 +348,17 @@ function makeSeedGuardServer(deps) {
                     const snap = await db.doc(p).get();
                     if (!snap.exists) continue;
                     d = snap.data() || {};
+                }
+                // #452 N10: a DM window can reach into other conversations. The
+                // newest message's conversation is cleaned by handleMessage;
+                // clean the others here, before the text is replaced (the
+                // original is needed to recognise the preview as its own).
+                if (channel === 'dm' && p !== ctx.ref.path) {
+                    const cp = convoPathOf(p);
+                    if (cp && !(ctx.convoRef && ctx.convoRef.path === cp)) {
+                        const perr = await hideConvoPreview(db.doc(cp), [d.text, d.caption], d.seedBlocked === true);
+                        if (perr && !firstError) firstError = perr;
+                    }
                 }
                 const patch = {};
                 fields.forEach(function (f) {
@@ -381,15 +441,9 @@ function makeSeedGuardServer(deps) {
             await batch.commit();
         }
         if ((scan.hits.length || windowInfo) && ctx.convoRef) {
-            try {
-                const convo = await ctx.convoRef.get();
-                const last = convo.exists ? (convo.data() || {}).lastMessage : null;
-                const own = typeof data.text === 'string' && data.text
-                    && (last === data.text || last === data.text.substring(0, 100));
-                if (typeof last === 'string' && last !== BLOCKED_TEXT && (seedGuard.hasSeedPhrase(last) || (windowInfo && own))) {
-                    await ctx.convoRef.update({ lastMessage: BLOCKED_TEXT });
-                }
-            } catch (e) { console.warn('[seedGuard] convo preview redact failed'); }
+            // Single hit: hide the preview if it shows a phrase. Window hit: also
+            // hide it when it is this message's own text (the first half).
+            await hideConvoPreview(ctx.convoRef, windowInfo ? [data.text] : [], false);
         }
 
         const incSnap = await incRef.get();
@@ -438,12 +492,18 @@ function makeSeedGuardServer(deps) {
         return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, lockedUids: lockedUids, alert: alert };
     }
 
-    // DM conversation preview (lastMessage on dm_conversations/{cid}). The doc
-    // is written by either participant, so the preview alone never says who
-    // wrote it. It is hidden at once; nobody is locked from it. When the newest
-    // real message (senderUid is rule-checked) carries the phrase, the message
-    // trigger locks and alerts. Otherwise admins get a preview-only alert.
-    // ctx: { ref, data, participants, latestMessage, ids }
+    // DM conversation preview (lastMessage on dm_conversations/{cid}). The
+    // preview is hidden at once. The rules make lastSenderUid the account that
+    // wrote it (whoever changes lastMessage must name themselves), and no
+    // server code writes lastMessage, so lastSenderUid is trusted here as the
+    // writer. When the newest real message (senderUid is rule-checked) carries
+    // the phrase, or a hidden one was just created by the same account, the
+    // message trigger owns the lock and alert. Otherwise (#452 N8):
+    //  - only the writer is locked, never the other person in the DM (an admin
+    //    writer is skipped, as everywhere), and
+    //  - the incident id is per writer per hour, so a flood of preview writes
+    //    gives one incident and one alert an hour, not one per write.
+    // ctx: { ref, data, participants, latestMessage, latestMessageAtMs, atMs, ids }
     async function handlePreview(ctx) {
         const data = ctx.data || {};
         const scan = scanFields(data, SCAN_FIELDS.dm_preview);
@@ -457,39 +517,81 @@ function makeSeedGuardServer(deps) {
         });
         const participants = Array.isArray(ctx.participants) ? ctx.participants : [];
         const latest = ctx.latestMessage || null;
-        const backed = !!(latest && participants.indexOf(latest.senderUid) !== -1
-            && latest.senderUid === data.lastSenderUid
-            && (latest.seedBlocked === true || scanFields(latest, SCAN_FIELDS.dm).hits.length > 0));
+        const writer = typeof data.lastSenderUid === 'string' ? data.lastSenderUid : '';
+        const writerOk = uidOk(writer) && participants.indexOf(writer) !== -1;
+        // #452 N9: a newest message that is already hidden only backs this
+        // preview when it was created right around the preview write. An old
+        // hidden message (its incident long finished) must not swallow a new
+        // phrase preview. A newest message that still carries the phrase is
+        // being handled by its own trigger.
+        const sameWriter = !!(latest && participants.indexOf(latest.senderUid) !== -1 && latest.senderUid === writer);
+        const previewMs = ctx.atMs || now();
+        const latestMs = Number(ctx.latestMessageAtMs) || 0;
+        const backed = sameWriter && (
+            scanFields(latest, SCAN_FIELDS.dm).hits.length > 0
+            || (latest.seedBlocked === true && latestMs > 0 && Math.abs(previewMs - latestMs) <= PREVIEW_BACKED_MS));
         if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
-        const id = incidentId('dm_preview', ctx.ids || []);
+        const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+        const id = incidentId('dm_preview', [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)]);
         const incRef = db.collection(INCIDENTS).doc(id);
         const incSnap = await incRef.get();
         const prev = incSnap.exists ? (incSnap.data() || {}) : {};
+        if (prev.locksDone && prev.alerted) return { hit: true, redacted: true, lockedUids: prev.lockedUids || [], previewOnly: true, repeat: true };
         if (!incSnap.exists) {
             await incRef.set({
                 type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
-                senderUid: null, recipientUid: null, wordCount: scan.wordCount,
+                senderUid: writerOk ? writer : null, recipientUid: null, wordCount: scan.wordCount,
                 fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
-                locksDone: true, lockedUids: [],
+                locksDone: false, lockedUids: [],
                 createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
             }, { merge: true });
         }
+        const names = [];
+        for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));
+        const lockedMasks = prev.lockedMasks || [];
+        const skippedMasks = prev.skippedMasks || [];
+        let lockedUids = prev.lockedUids || [];
+        if (!prev.locksDone) {
+            lockedUids = [];
+            lockedMasks.length = 0;
+            if (writerOk) {
+                const wName = await usernameOf(writer);
+                if (await isAdminAccount(writer)) skippedMasks.push(maskName(wName));
+                else { await lockAccount(writer, id, wName); lockedUids.push(writer); lockedMasks.push(maskName(wName)); }
+            }
+            await incRef.set({ locksDone: true, lockedUids: lockedUids, lockedMasks: lockedMasks, skippedMasks: skippedMasks }, { merge: true });
+        }
         let alert = null;
         if (!prev.alerted) {
-            const names = [];
-            for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));
             alert = await alertAdmins({
                 id: id, channel: 'dm', previewOnly: true, wordCount: scan.wordCount,
                 whenEt: etStamp(prev.createdAtMs || now()),
                 senderMask: names[0] || 'unknown', recipientMask: names[1] || 'unknown',
-                lockedMasks: [], skippedMasks: [],
+                lockedMasks: lockedMasks, skippedMasks: skippedMasks,
             });
             await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
         }
-        return { hit: true, redacted: true, lockedUids: [], previewOnly: true, alert: alert };
+        return { hit: true, redacted: true, lockedUids: lockedUids, previewOnly: true, alert: alert };
     }
 
     return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins };
+}
+
+// #452 N7: a guard trigger has retry: true so a failed window check or
+// redaction runs again. A persistent error would retry for days, so an event
+// older than RETRY_MAX_AGE_MS is logged and dropped instead. eventTime is the
+// CloudEvent time (ISO string); a missing or bad time keeps the retry.
+async function withRetryCutoff(eventTime, fn, nowMs) {
+    try { return await fn(); }
+    catch (e) {
+        const t = Date.parse(String(eventTime || ''));
+        const n = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (t && n - t > RETRY_MAX_AGE_MS) {
+            console.error('[seedGuard] giving up on an event older than ' + (RETRY_MAX_AGE_MS / 3600000) + 'h');
+            return null;
+        }
+        throw e;
+    }
 }
 
 // ---------------------------------------------------------------- callable gate
@@ -707,6 +809,9 @@ module.exports = {
     LOCK_DM_RECIPIENT: LOCK_DM_RECIPIENT,
     LOCK_READ_FAIL_MODE: LOCK_READ_FAIL_MODE,
     failsOpen: failsOpen,
+    withRetryCutoff: withRetryCutoff,
+    RETRY_MAX_AGE_MS: RETRY_MAX_AGE_MS,
+    PREVIEW_BACKED_MS: PREVIEW_BACKED_MS,
     WINDOWS: WINDOWS,
     WINDOW_FIELDS: WINDOW_FIELDS,
     LOCKS: LOCKS,

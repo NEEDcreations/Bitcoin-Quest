@@ -124,7 +124,7 @@ function world(opts) {
     const pushes = [];
     const dms = [];
     const server = accountLock.makeSeedGuardServer({
-        db: db, admin: admin, now: function () { return Date.UTC(2026, 11, 7, 21, 53); },
+        db: db, admin: admin, now: o.now || function () { return Date.UTC(2026, 11, 7, 21, 53); },
         listAdminUids: async function () { return ['philAdmin1']; },
         sendUserPush: async function (uid, cat, payload, popts) { pushes.push({ uid: uid, cat: cat, payload: payload, opts: popts }); return { sent: 1 }; },
         sendPhilDm: o.dm ? async function (text) { dms.push(text); return true; } : null,
@@ -323,24 +323,28 @@ function noSeedAnywhere(store) {
         assert.ok(!w.db.store['account_locks/bobUid0002']);
     });
 
-    await test('DM preview: lastMessage hidden, nobody locked, preview-only alert', async function () {
+    const HOUR = 60 * 60 * 1000;
+    const BUCKET0 = Math.floor(Date.UTC(2026, 11, 7, 21, 53) / HOUR);
+    await test('DM preview with no matching message: hidden, only the writer (lastSenderUid) locked, one preview-only alert', async function () {
         const w = world({ seed: { 'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
         const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002');
         const out = await w.server.handleMessage({ channel: 'dm_preview', ref: ref, data: w.db.store[ref.path], participants: ['aliceUid01', 'bobUid0002'], latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'e1'] });
         assert.strictEqual(out.hit, true);
         assert.strictEqual(w.db.store[ref.path].lastMessage, BLOCKED);
-        assert.ok(!w.db.store['account_locks/aliceUid01'] && !w.db.store['account_locks/bobUid0002']);
-        const inc = w.db.store['security_incidents/seed_dm_preview_aliceUid01_bobUid0002_preview_e1'];
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'the writer is locked');
+        assert.ok(!w.db.store['account_locks/bobUid0002'], 'the other person is never locked');
+        const inc = w.db.store['security_incidents/seed_dm_preview_aliceUid01_preview_' + BUCKET0];
         assert.strictEqual(inc.previewOnly, true);
-        assert.deepStrictEqual(inc.lockedUids, []);
+        assert.strictEqual(inc.senderUid, 'aliceUid01');
+        assert.deepStrictEqual(inc.lockedUids, ['aliceUid01']);
         const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; });
         assert.strictEqual(note.length, 1);
-        assert.ok(/DM preview/.test(note[0]) && /No account was locked/.test(note[0]), note[0]);
+        assert.ok(/DM preview/.test(note[0]) && /account that wrote the preview was locked/.test(note[0]), note[0]);
         assert.strictEqual(accountLock.LOCK_DM_RECIPIENT, true, 'recipient lock unchanged until Phil decides');
         noSeedAnywhere(w.db.store);
     });
 
-    await test('N3: a participant naming the other person as lastSenderUid locks nobody, in every switch state', async function () {
+    await test('N3/N8: a preview locks only the account it names as writer, never the other person, in every switch state', async function () {
         for (const recip of [true, false]) {
             const w = world({ lockDmRecipient: recip, seed: {
                 'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'bobUid0002' },
@@ -350,8 +354,18 @@ function noSeedAnywhere(store) {
             await w.server.handleMessage({ channel: 'dm_preview', ref: ref, data: w.db.store[ref.path], participants: ['aliceUid01', 'bobUid0002'],
                 latestMessage: w.db.store['dm_conversations/aliceUid01_bobUid0002/messages/m0'], ids: ['aliceUid01_bobUid0002', 'preview', 'e2'] });
             assert.strictEqual(w.db.store[ref.path].lastMessage, BLOCKED);
-            assert.ok(!w.db.store['account_locks/bobUid0002'], 'victim not locked (recipient switch ' + recip + ')');
-            assert.ok(!w.db.store['account_locks/aliceUid01'], 'writer not locked from a preview (recipient switch ' + recip + ')');
+            assert.ok(!w.db.store['account_locks/aliceUid01'], 'the other participant is never locked (recipient switch ' + recip + ')');
+            assert.ok(w.db.store['account_locks/bobUid0002'], 'the writer is locked (recipient switch ' + recip + ')');
+        }
+        // A lastSenderUid that is not a participant (or is empty) locks nobody.
+        for (const who of ['carolUid03', '']) {
+            const w = world({ seed: { 'users/carolUid03': { username: 'carol' },
+                'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: who } } });
+            const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002');
+            await w.server.handleMessage({ channel: 'dm_preview', ref: ref, data: w.db.store[ref.path], participants: ['aliceUid01', 'bobUid0002'], latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'e2b'] });
+            assert.ok(!Object.keys(w.db.store).some(function (p) { return /^account_locks\//.test(p); }), 'no lock for writer "' + who + '"');
+            assert.strictEqual(w.db.store[ref.path].lastMessage, BLOCKED);
+            assert.strictEqual(Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).length, 1);
         }
     });
 
@@ -730,6 +744,200 @@ function noSeedAnywhere(store) {
         assert.strictEqual((tg.match(/src\.seedBlocked === true/g) || []).length, 2);
     });
 
+    // ---- #452 N8 / N9 / N10 round
+    const PREV = 'dm_conversations/aliceUid01_bobUid0002';
+    const previewCtx = function (w, extra) {
+        const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002');
+        return Object.assign({ channel: 'dm_preview', ref: ref, data: clone(w.db.store[ref.path]), participants: ['aliceUid01', 'bobUid0002'] }, extra || {});
+    };
+    const count = function (w, re) { return Object.keys(w.db.store).filter(function (p) { return re.test(p); }).length; };
+
+    await test('N8: a flood of preview writes by one account gives one incident and one alert; writer locked, recipient not', async function () {
+        for (const recip of [true, false]) {
+            const w = world({ lockDmRecipient: recip, dm: true, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+            for (let i = 0; i < 6; i++) {
+                w.db.store[PREV].lastMessage = V12; // the next write puts the phrase back
+                await w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'ev' + i] }));
+            }
+            assert.strictEqual(count(w, /^security_incidents\//), 1, 'one incident');
+            assert.strictEqual(count(w, /^admin_notifications\//), 1, 'one admin alert');
+            assert.strictEqual(count(w, /^notifications\//), 1, 'one per-admin in-app notification');
+            assert.strictEqual(w.pushes.length, 1, 'one push');
+            assert.strictEqual(w.dms.length, 1, 'one Phil DM');
+            assert.ok(w.db.store['account_locks/aliceUid01']);
+            assert.ok(!w.db.store['account_locks/bobUid0002'], 'recipient never locked (switch ' + recip + ')');
+            assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED);
+            noSeedAnywhere(w.db.store);
+        }
+    });
+
+    await test('N8: an admin writer is not locked, and a flood still gives one alert per hour', async function () {
+        let t = Date.UTC(2026, 11, 7, 21, 53);
+        const w = world({ now: function () { return t; }, seed: {
+            'users/philAdmin1': { username: 'NEEDcreations' },
+            'dm_conversations/aliceUid01_philAdmin1': { participants: ['aliceUid01', 'philAdmin1'], lastMessage: V12, lastSenderUid: 'philAdmin1' } } });
+        const ref = w.db.collection('dm_conversations').doc('aliceUid01_philAdmin1');
+        const run = async function (id) {
+            w.db.store[ref.path].lastMessage = V12;
+            return w.server.handleMessage({ channel: 'dm_preview', ref: ref, data: clone(w.db.store[ref.path]), participants: ['aliceUid01', 'philAdmin1'], latestMessage: null, ids: ['aliceUid01_philAdmin1', 'preview', id] });
+        };
+        for (let i = 0; i < 5; i++) await run('a' + i);
+        assert.ok(!w.db.store['account_locks/philAdmin1'], 'admin skipped');
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        assert.ok(/Not locked \(admin account\)/.test(w.db.store[Object.keys(w.db.store).find(function (p) { return /^admin_notifications\//.test(p); })].text));
+        t += 61 * 60 * 1000;
+        await run('b0');
+        await run('b1');
+        assert.strictEqual(count(w, /^admin_notifications\//), 2, 'the next hour alerts once more');
+        assert.strictEqual(count(w, /^security_incidents\//), 2);
+    });
+
+    await test('N8: a retry of a preview event finishes the lock and the alert once', async function () {
+        const w = world({ seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const ctx = previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'r1'] });
+        const realGet = w.admin.authApi.getUser;
+        w.admin.authApi.getUser = async function () { throw new Error('x'); }; // isAdminAccount swallows this
+        const realTx = w.db.runTransaction;
+        let n = 0;
+        w.db.runTransaction = async function (fn) { if (++n === 2) throw new Error('lock failed'); return realTx(fn); }; // 1 = hide preview, 2 = lock
+        await assert.rejects(w.server.handleMessage(ctx));
+        w.db.runTransaction = realTx;
+        w.admin.authApi.getUser = realGet;
+        await w.server.handleMessage(ctx);
+        await w.server.handleMessage(ctx);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        assert.strictEqual(count(w, /^security_incidents\//), 1);
+    });
+
+    await test('N9: an old hidden message by the same writer does not swallow a new phrase preview', async function () {
+        const T = Date.UTC(2026, 11, 7, 21, 53);
+        const w = world({ seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const old = { senderUid: 'aliceUid01', text: BLOCKED, seedBlocked: true };
+        const out = await w.server.handleMessage(previewCtx(w, { latestMessage: old, latestMessageAtMs: T - 3 * HOUR, atMs: T, ids: ['aliceUid01_bobUid0002', 'preview', 'n9a'] }));
+        assert.ok(!out.backedByMessage, 'old hidden message does not back it');
+        assert.strictEqual(count(w, /^admin_notifications\//), 1, 'alerted');
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        // No creation time known: treated as old, never as backing.
+        const w2 = world({ seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const out2 = await w2.server.handleMessage(previewCtx(w2, { latestMessage: old, ids: ['aliceUid01_bobUid0002', 'preview', 'n9b'] }));
+        assert.ok(!out2.backedByMessage);
+        assert.strictEqual(count(w2, /^admin_notifications\//), 1);
+    });
+
+    await test('N9: a hidden message created right around the preview write still backs it (its trigger owns lock and alert)', async function () {
+        const T = Date.UTC(2026, 11, 7, 21, 53);
+        const w = world({ seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const fresh = { senderUid: 'aliceUid01', text: BLOCKED, seedBlocked: true };
+        const out = await w.server.handleMessage(previewCtx(w, { latestMessage: fresh, latestMessageAtMs: T - 4000, atMs: T, ids: ['aliceUid01_bobUid0002', 'preview', 'n9c'] }));
+        assert.strictEqual(out.backedByMessage, true);
+        assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED);
+        assert.strictEqual(count(w, /^(admin_notifications|security_incidents|account_locks)\//), 0);
+        // A recent hidden message by the OTHER person never backs the writer's preview.
+        const w2 = world({ seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const other = { senderUid: 'bobUid0002', text: BLOCKED, seedBlocked: true };
+        const out2 = await w2.server.handleMessage(previewCtx(w2, { latestMessage: other, latestMessageAtMs: T - 1000, atMs: T, ids: ['aliceUid01_bobUid0002', 'preview', 'n9d'] }));
+        assert.ok(!out2.backedByMessage);
+        assert.ok(w2.db.store['account_locks/aliceUid01']);
+        assert.ok(!w2.db.store['account_locks/bobUid0002']);
+    });
+
+    // N10: first half to conversation X, second half to conversation B.
+    const X = 'dm_conversations/aliceUid01_bobUid0002';
+    const B = 'dm_conversations/aliceUid01_carolUid03';
+    const half1 = W12.slice(0, 6).join(' ');
+    const half2 = W12.slice(6).join(' ');
+    function n10world(extraSeed, opts) {
+        return world(Object.assign({ seed: Object.assign({
+            'users/carolUid03': { username: 'carol_c' },
+            [X]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: half1, lastSenderUid: 'aliceUid01' },
+            [X + '/messages/x1']: { senderUid: 'aliceUid01', text: half1 },
+            [B]: { participants: ['aliceUid01', 'carolUid03'], lastMessage: half2, lastSenderUid: 'aliceUid01' },
+            [B + '/messages/b1']: { senderUid: 'aliceUid01', text: half2 },
+        }, extraSeed || {}) }, opts || {}));
+    }
+    async function dmSend(w, convo, cid, mid, at, other, dataOverride) {
+        const convoRef = w.db.collection('dm_conversations').doc(cid);
+        const ref = convoRef.collection('messages').doc(mid);
+        return w.server.handleMessage({ channel: 'dm', ref: ref, data: dataOverride || clone(w.db.store[ref.path]), convoRef: convoRef, senderUid: 'aliceUid01', recipientUid: other, ids: [cid, mid], atMs: at });
+    }
+
+    await test('N10: a cross-conversation DM window hit hides the first half in the other conversation preview too', async function () {
+        const w = n10world();
+        await dmSend(w, X, 'aliceUid01_bobUid0002', 'x1', T0, 'bobUid0002');
+        assert.strictEqual(w.db.store[X].lastMessage, half1, 'one half alone is not a hit');
+        await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03');
+        assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED);
+        assert.strictEqual(w.db.store[B + '/messages/b1'].text, BLOCKED);
+        assert.strictEqual(w.db.store[B].lastMessage, BLOCKED, 'newest conversation preview');
+        assert.strictEqual(w.db.store[X].lastMessage, BLOCKED, 'the other conversation preview');
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.ok(JSON.stringify(w.db.store).indexOf(half1) === -1 && JSON.stringify(w.db.store).indexOf(half2) === -1, 'no half left anywhere');
+    });
+
+    await test('N10: another conversation preview that is NOT the hidden message (a newer reply) is left alone', async function () {
+        const w = n10world({ [X]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: 'see you at 5', lastSenderUid: 'bobUid0002' } });
+        await dmSend(w, X, 'aliceUid01_bobUid0002', 'x1', T0, 'bobUid0002');
+        await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03');
+        assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED);
+        assert.strictEqual(w.db.store[X].lastMessage, 'see you at 5');
+    });
+
+    await test('N10: a preview cleanup failure is retried; the retry (message already hidden) still clears the first half', async function () {
+        const w = n10world();
+        await dmSend(w, X, 'aliceUid01_bobUid0002', 'x1', T0, 'bobUid0002');
+        const realTx = w.db.runTransaction;
+        let failNext = false;
+        // Make the cleanup of X fail once (its transaction read throws).
+        w.db.runTransaction = async function (fn) {
+            return realTx(async function (tx) {
+                const wrapped = Object.assign({}, tx, { get: async function (r) {
+                    if (failNext && r.path === X) { failNext = false; throw new Error('UNAVAILABLE'); }
+                    return tx.get(r);
+                } });
+                return fn(wrapped);
+            });
+        };
+        failNext = true;
+        const eventData = clone(w.db.store[B + '/messages/b1']); // a retry gets the original event data
+        await assert.rejects(dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03', eventData));
+        assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED, 'message hidden despite the preview error');
+        w.db.runTransaction = realTx;
+        assert.strictEqual(w.db.store[X].lastMessage, half1, 'preview still to clean');
+        await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03', eventData);
+        assert.strictEqual(w.db.store[X].lastMessage, BLOCKED);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+    });
+
+    await test('N10: the same-conversation split (both halves in one DM) still clears the preview', async function () {
+        const w = world({ seed: {
+            [X]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: half2, lastSenderUid: 'aliceUid01' },
+            [X + '/messages/y1']: { senderUid: 'aliceUid01', text: half1 },
+            [X + '/messages/y2']: { senderUid: 'aliceUid01', text: half2 },
+        } });
+        await dmSend(w, X, 'aliceUid01_bobUid0002', 'y1', T0, 'bobUid0002');
+        await dmSend(w, X, 'aliceUid01_bobUid0002', 'y2', T0 + 20000, 'bobUid0002');
+        assert.strictEqual(w.db.store[X + '/messages/y1'].text, BLOCKED);
+        assert.strictEqual(w.db.store[X].lastMessage, BLOCKED);
+    });
+
+    await test('N7: withRetryCutoff rethrows a recent failure and drops an event older than the cutoff', async function () {
+        const n = Date.UTC(2026, 11, 9, 20, 0);
+        const iso = function (ms) { return new Date(ms).toISOString(); };
+        assert.strictEqual(await accountLock.withRetryCutoff(iso(n - 1000), async function () { return 'ok'; }, n), 'ok');
+        await assert.rejects(accountLock.withRetryCutoff(iso(n - 60 * 1000), async function () { throw new Error('boom'); }, n), /boom/);
+        await assert.rejects(accountLock.withRetryCutoff(iso(n - accountLock.RETRY_MAX_AGE_MS + 1000), async function () { throw new Error('boom'); }, n), /boom/);
+        const origErr = console.error; const seen = [];
+        console.error = function (m) { seen.push(String(m)); };
+        try {
+            assert.strictEqual(await accountLock.withRetryCutoff(iso(n - accountLock.RETRY_MAX_AGE_MS - 1000), async function () { throw new Error('boom'); }, n), null);
+        } finally { console.error = origErr; }
+        assert.ok(seen.length === 1 && !/boom/.test(seen[0]), 'logged once, without the error text');
+        await assert.rejects(accountLock.withRetryCutoff(undefined, async function () { throw new Error('boom'); }, n), /boom/);
+        await assert.rejects(accountLock.withRetryCutoff('not a date', async function () { throw new Error('boom'); }, n), /boom/);
+        assert.strictEqual(accountLock.RETRY_MAX_AGE_MS, 6 * 60 * 60 * 1000);
+    });
+
     // ---- index.js wiring
     await test('index.js wires the triggers, the admin callable and the gate', async function () {
         const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
@@ -742,6 +950,9 @@ function noSeedAnywhere(store) {
         assert.ok(gateAt !== -1 && killAt !== -1 && gateAt < killAt, 'lock gate runs before the kill switch wraps');
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
+        // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 5);
+        assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
 
