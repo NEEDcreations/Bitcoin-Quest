@@ -81,6 +81,10 @@ function makeDb(seed) {
             collection: function (n) { return coll(p + '/' + n); },
             get: async function () { return snap(p); },
             set: async function (d, o) { write(p, d, !!(o && o.merge)); },
+            create: async function (d) {
+                if (Object.prototype.hasOwnProperty.call(store, p)) { const e = new Error('6 ALREADY_EXISTS: ' + p); e.code = 6; throw e; }
+                write(p, d, false);
+            },
             update: async function (d) { write(p, d, true, true); },
         };
     }
@@ -129,6 +133,7 @@ function world(opts) {
         sendUserPush: async function (uid, cat, payload, popts) { pushes.push({ uid: uid, cat: cat, payload: payload, opts: popts }); return { sent: 1 }; },
         sendPhilDm: o.dm ? async function (text) { dms.push(text); return true; } : null,
         lockDmRecipient: typeof o.lockDmRecipient === 'boolean' ? o.lockDmRecipient : undefined,
+        sleep: o.sleep,
     });
     return { db: db, admin: admin, server: server, pushes: pushes, dms: dms };
 }
@@ -936,6 +941,92 @@ function noSeedAnywhere(store) {
         await assert.rejects(accountLock.withRetryCutoff(undefined, async function () { throw new Error('boom'); }, n), /boom/);
         await assert.rejects(accountLock.withRetryCutoff('not a date', async function () { throw new Error('boom'); }, n), /boom/);
         assert.strictEqual(accountLock.RETRY_MAX_AGE_MS, 6 * 60 * 60 * 1000);
+    });
+
+    // ---- #452 N11 / N12 (R1 round)
+    await test('N11: a preview with no message yet waits, re-reads the newest message, and leaves lock and alert to the message trigger', async function () {
+        const slept = [];
+        const w = world({ dm: true, sleep: async function (ms) { slept.push(ms); }, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const out = await w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'n11a'],
+            refetchLatest: async function () { return { message: { senderUid: 'aliceUid01', text: V12 }, atMs: 0 }; } }));
+        assert.deepStrictEqual(slept, [accountLock.PREVIEW_RECHECK_MS]);
+        assert.strictEqual(out.backedByMessage, true);
+        assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED, 'the preview is hidden before the wait');
+        assert.strictEqual(count(w, /^security_incidents\//), 0);
+        assert.strictEqual(count(w, /^admin_notifications\//), 0);
+        assert.ok(!w.db.store['account_locks/aliceUid01'] && !w.db.store['account_locks/bobUid0002'], 'the message trigger owns the lock');
+        noSeedAnywhere(w.db.store);
+    });
+    await test('N11: nothing found on the re-read, a re-read error, or a message by the other person: still locks the writer and alerts once', async function () {
+        const cases = {
+            none: async function () { return { message: null, atMs: 0 }; },
+            error: async function () { throw new Error('read failed'); },
+            other: async function () { return { message: { senderUid: 'bobUid0002', text: V12 }, atMs: 0 }; },
+        };
+        for (const k of Object.keys(cases)) {
+            const slept = [];
+            const w = world({ dm: true, sleep: async function (ms) { slept.push(ms); }, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+            const out = await w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'n11' + k], refetchLatest: cases[k] }));
+            assert.strictEqual(slept.length, 1, k);
+            assert.strictEqual(out.previewOnly, true, k);
+            assert.ok(w.db.store['account_locks/aliceUid01'], k + ': writer locked');
+            assert.ok(!w.db.store['account_locks/bobUid0002'], k + ': recipient not locked');
+            assert.strictEqual(count(w, /^admin_notifications\//), 1, k);
+            assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED);
+        }
+    });
+    await test('N11: a preview already backed by a message does not wait; no re-read callback keeps the old behavior', async function () {
+        let slept = 0; let reads = 0;
+        const w = world({ sleep: async function () { slept++; }, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        await w.server.handleMessage(previewCtx(w, { latestMessage: { senderUid: 'aliceUid01', text: V12 }, ids: ['x', 'preview', 'n11d'], refetchLatest: async function () { reads++; return null; } }));
+        assert.strictEqual(slept, 0); assert.strictEqual(reads, 0);
+        const w2 = world({ sleep: async function () { slept++; }, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        await w2.server.handleMessage(previewCtx(w2, { latestMessage: null, ids: ['x', 'preview', 'n11e'] }));
+        assert.strictEqual(slept, 0);
+        assert.ok(w2.db.store['account_locks/aliceUid01']);
+    });
+    await test('N12: a dropped event alerts the admins with text only, once per trigger per hour', async function () {
+        const w = world({ dm: true });
+        const first = await w.server.alertRetryDrop('DM preview');
+        assert.strictEqual(first.inApp, 1);
+        const again = await w.server.alertRetryDrop('DM preview');
+        assert.strictEqual(again.repeat, true);
+        await w.server.alertRetryDrop('global chat');
+        assert.strictEqual(count(w, /^admin_notifications\//), 2, 'one per trigger');
+        assert.strictEqual(w.dms.length, 2);
+        const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p]; })[0];
+        assert.ok(/gave up on one DM preview event after 6 hours/.test(note.text), note.text);
+        const alertDocs = Object.keys(w.db.store).filter(function (p) { return /^(admin_notifications|notifications|security_incidents)\//.test(p); }).map(function (p) { return w.db.store[p]; });
+        assert.ok(alertDocs.length >= 3);
+        assert.ok(!/aliceUid01|bobUid0002|alice_wonder|crewman|dm_conversations|global_chat\//.test(JSON.stringify(alertDocs)), 'no user, path or message data');
+        assert.ok(!/aliceUid01|alice_wonder|crewman|dm_conversations/.test(w.dms.join(' ') + w.pushes.map(function (x) { return x.payload.body; }).join(' ')), 'DM and push carry text only');
+        assert.strictEqual(w.db.store['security_incidents/seed_retry_dropped_DM_preview_' + BUCKET0].type, 'retry_dropped');
+        // a failed record of the incident still alerts
+        const w2 = world({});
+        const realDoc = w2.db.collection;
+        w2.db.collection = function (n) { const c = realDoc(n); if (n === 'security_incidents') { const d = c.doc; c.doc = function (i) { const r = d(i); r.create = async function () { throw new Error('unavailable'); }; return r; }; } return c; };
+        const out = await w2.server.alertRetryDrop('DM');
+        assert.strictEqual(out.inApp, 1);
+    });
+    await test('N12: withRetryCutoff calls onDrop once on a drop only, and a failing onDrop still drops', async function () {
+        const n = Date.UTC(2026, 11, 9, 20, 0);
+        const iso = function (ms) { return new Date(ms).toISOString(); };
+        let drops = 0;
+        const onDrop = async function () { drops++; };
+        assert.strictEqual(await accountLock.withRetryCutoff(iso(n - 1000), async function () { return 'ok'; }, n, onDrop), 'ok');
+        await assert.rejects(accountLock.withRetryCutoff(iso(n - 60000), async function () { throw new Error('boom'); }, n, onDrop), /boom/);
+        await assert.rejects(accountLock.withRetryCutoff(undefined, async function () { throw new Error('boom'); }, n, onDrop), /boom/);
+        assert.strictEqual(drops, 0);
+        const origErr = console.error; console.error = function () {};
+        try {
+            assert.strictEqual(await accountLock.withRetryCutoff(iso(n - accountLock.RETRY_MAX_AGE_MS - 1000), async function () { throw new Error('boom'); }, n, onDrop), null);
+            assert.strictEqual(drops, 1);
+            assert.strictEqual(await accountLock.withRetryCutoff(iso(n - accountLock.RETRY_MAX_AGE_MS - 1000), async function () { throw new Error('boom'); }, n, async function () { throw new Error('alert failed'); }), null);
+        } finally { console.error = origErr; }
+        const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        assert.ok(/alertRetryDrop\(label\)/.test(src));
+        ['global chat', 'global chat edit', 'DM edit', 'DM preview', 'DM'].forEach(function (l) { assert.ok(src.indexOf("}), '" + l + "');") !== -1, l); });
+        assert.ok(/refetchLatest: readLatest/.test(src));
     });
 
     // ---- index.js wiring

@@ -179,6 +179,48 @@ test('N2: near-miss typos do not count in the window (exact list words only)', f
     const typo = w12.slice(6).map(function (x, i) { return i < 3 ? x + 'x' : x; }).join(' ');
     assert.strictEqual(win([w12.slice(0, 6).join(' '), typo]).hit, false);
 });
+// words of 4 letters with a unique prefix or shorter than 4 letters have no near-miss form
+function missWord(x) {
+    for (let k = x.length - 1; k >= 0; k--) {
+        const y = x.slice(0, k) + x.slice(k + 1);
+        if (guard.tokenStream(y)[0].c === 1) return y;
+    }
+    throw new Error('no near-miss form for ' + x);
+}
+test('R1: a split phrase with one near-miss word is a hit, two near-misses is not', function () {
+    function typo(words, idx) { return words.map(function (x, i) { return idx.indexOf(i) !== -1 ? missWord(x) : x; }); }
+    // the damaged words must be near-misses (code 1), not exact words and not plain words
+    typo(w12, [2, 8]).forEach(function (x, i) {
+        assert.strictEqual(guard.tokenStream(x)[0].c, (i === 2 || i === 8) ? 1 : 2);
+    });
+    [0, 2, 5, 6, 8, 11].forEach(function (i) {
+        const w = typo(w12, [i]);
+        assert.strictEqual(win([w.slice(0, 6).join(' '), w.slice(6).join(' ')]).hit, true, 'one near-miss at ' + i);
+    });
+    assert.strictEqual(win([typo(w12, [2]).slice(0, 6).join(' '), w12.slice(6).join(' ')]).hit, true, 'typo in the first half only');
+    assert.strictEqual(win([typo(w12, [2, 8]).slice(0, 6).join(' '), typo(w12, [2, 8]).slice(6).join(' ')]).hit, false, 'two near-misses, one per half');
+    assert.strictEqual(win([typo(w12, [0, 2]).slice(0, 6).join(' '), w12.slice(6).join(' ')]).hit, false, 'two near-misses in one half');
+    assert.strictEqual(win([typo(w12, [0, 11]).slice(0, 6).join(' '), typo(w12, [0, 11]).slice(6).join(' ')]).hit, false, 'two near-misses at the ends');
+    const three = typo(w12, [2, 5, 11]);
+    assert.strictEqual(win([three.slice(0, 6).join(' '), three.slice(6).join(' ')]).hit, false, 'three near-misses');
+    // a 4 x 3 split with one typo still counts
+    const one = typo(w12, [8]);
+    assert.strictEqual(win([0, 3, 6, 9].map(function (i) { return one.slice(i, i + 3).join(' '); })).hit, true, '4 x 3 with one near-miss');
+});
+test('R1: a near-miss is a shape code only (1); no words in the window record, and it round-trips', function () {
+    const w = w12.slice(0, 5).concat([missWord(w12[5])]);
+    const sh = guard.seedTokens(guard.tokenStream(w.join(' ')));
+    const enc = guard.encodeShape(sh);
+    assert.strictEqual(enc, '222221');
+    assert.deepStrictEqual(guard.decodeShape(enc).map(function (t) { return t.c; }), [2, 2, 2, 2, 2, 1]);
+    assert.ok(JSON.stringify(sh).indexOf(missWord(w12[5])) === -1 && JSON.stringify(sh).indexOf(w12[0]) === -1, 'codes only');
+});
+test('R1: a near-miss does not change listRun (push preview guard counts exact words)', function () {
+    assert.strictEqual(guard.listRun(w12.slice(0, 5).concat([missWord(w12[5])]).join(' ')), 5);
+});
+test('R1: a near-miss in ordinary chat is still not a window hit', function () {
+    assert.strictEqual(win(['gm everyone, hope you all have a good day', missWord(w12[5]) + ' ' + w12[4] + ' and thanks for the quiz tips', 'yes the wallet backup quiz was good']).hit, false);
+});
 test('4 x 3 split is a hit (window is 4 messages); 6 x 2 is a documented gap', function () {
     assert.strictEqual(guard.WINDOW_MSGS, 4);
     assert.strictEqual(win([0, 3, 6, 9].map(function (i) { return w12.slice(i, i + 3).join(' '); })).hit, true);

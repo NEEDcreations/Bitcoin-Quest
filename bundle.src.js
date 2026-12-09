@@ -383,11 +383,14 @@
     // ordinary chat does not add up.
     // A window stream holds shape codes only, never words or word hashes:
     // 2 = exact list word, 3 = exact list word already used earlier in the
-    // same message, 0 = anything else (other word, number, near-miss typo).
-    // The codes cannot be turned back into words.
+    // same message, 1 = near-miss typo of a list word, 0 = anything else
+    // (other word, number). The codes cannot be turned back into words; code 1
+    // only says "this position was a near miss". A run may hold one near-miss
+    // (a 12-word phrase with one typo, split over messages, is still caught).
     var WINDOW_MSGS = 4;
     var WINDOW_MS = 2 * 60 * 1000;
     var SEED_TOKENS = 12;
+    var WINDOW_TYPOS = 1; // near-miss words allowed in one window run (2 raised false positives past QA's bar)
 
     function seedTokens(stream) {
         var out = [];
@@ -397,6 +400,8 @@
             if (t && t.c === 2) {
                 out.push({ c: seen[t.w] ? 3 : 2 });
                 seen[t.w] = true;
+            } else if (t && t.c === 1) {
+                out.push({ c: 1 });
             } else {
                 out.push({ c: 0 });
             }
@@ -409,7 +414,7 @@
         var s = "";
         for (var i = 0; i < (tokens || []).length; i++) {
             var c = tokens[i] && tokens[i].c;
-            s += (c === 2 || c === 3) ? String(c) : "0";
+            s += (c === 1 || c === 2 || c === 3) ? String(c) : "0";
         }
         return s;
     }
@@ -418,7 +423,7 @@
         var v = typeof str === "string" ? str : "";
         for (var i = 0; i < v.length; i++) {
             var ch = v.charAt(i);
-            out.push({ c: ch === "2" ? 2 : (ch === "3" ? 3 : 0) });
+            out.push({ c: ch === "1" ? 1 : (ch === "2" ? 2 : (ch === "3" ? 3 : 0)) });
         }
         return out;
     }
@@ -445,20 +450,21 @@
             var st = list[k].stream || [];
             for (var q = 0; q < st.length; q++) {
                 var c = st[q] && st[q].c;
-                joined.push({ c: (c === 2 || c === 3) ? c : 0, m: k });
+                joined.push({ c: (c === 1 || c === 2 || c === 3) ? c : 0, m: k });
             }
         }
         var best = 0, from = -1;
         for (var i = 0; i < joined.length; i++) {
             if (joined[i].c === 0 || joined[i].m === last) continue;
             if (i > 0 && joined[i - 1].c !== 0) continue; // only from the start of a run
-            var seeds = 0, distinct = 0, breaks = 0;
+            var seeds = 0, distinct = 0, breaks = 0, typos = 0;
             for (var j = i; j < joined.length && j - i < MAX_RUN; j++) {
                 var t = joined[j];
                 if (t.c === 0) {
                     if (++breaks > BREAK_SKIP) break;
                     continue;
                 }
+                if (t.c === 1 && ++typos > WINDOW_TYPOS) break;
                 seeds++;
                 if (t.c === 2) distinct++;
                 if (t.m === last && seeds >= SEED_TOKENS && distinct >= 9 && seeds > best) { best = seeds; from = joined[i].m; }
@@ -474,6 +480,7 @@
     // one message. Used to keep likely halves of a phrase out of push previews.
     function listRun(text) {
         var st = seedTokens(tokenStream(text));
+        for (var x = 0; x < st.length; x++) if (st[x].c === 1) st[x] = { c: 0 }; // exact words only
         var best = 0;
         for (var i = 0; i < st.length; i++) {
             if (st[i].c === 0 || (i > 0 && st[i - 1].c !== 0)) continue;

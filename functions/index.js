@@ -10221,10 +10221,12 @@ const seedGuardServer = accountLock.makeSeedGuardServer({
     sendUserPush: sendUserPush,
 });
 // #452 N7: the guard triggers retry on error; an event older than 6 hours is
-// logged and dropped so a persistent failure cannot retry for days.
-function _seedGuardRetry(fn) {
+// logged and dropped so a persistent failure cannot retry for days. #452 N12: a
+// drop also alerts the admins, with text only (the trigger name, no message data).
+function _seedGuardRetry(fn, label) {
     return function (event) {
-        return accountLock.withRetryCutoff(event && event.time, function () { return fn(event); });
+        return accountLock.withRetryCutoff(event && event.time, function () { return fn(event); }, undefined,
+            function () { return seedGuardServer.alertRetryDrop(label); });
     };
 }
 exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10238,7 +10240,7 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
         atMs: _seedGuardCreateMs(event.data),
     });
     return null;
-}));
+}), 'global chat');
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10259,7 +10261,7 @@ exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{
         ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
-}));
+}), 'global chat edit');
 // DM edits (if a DM message is ever updated) get the same check.
 exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
@@ -10267,7 +10269,7 @@ exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid
     const data = after.data() || {};
     if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
     return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
-}));
+}), 'DM edit');
 // The DM preview (lastMessage) is written by participants on the conversation
 // doc itself, so it gets its own guard. The preview is hidden. The rules make
 // lastSenderUid the writer, so a preview with no backing message locks that
@@ -10284,18 +10286,27 @@ exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{ci
     const participants = Array.isArray(data.participants) ? data.participants : [];
     let latestMessage = null;
     let latestMessageAtMs = 0;
-    try {
+    const readLatest = async function () {
+        let message = null;
+        let atMs = 0;
         const q = await after.ref.collection('messages').orderBy('createdAt', 'desc').limit(1).get();
-        q.forEach(function (d) { latestMessage = d.data() || null; latestMessageAtMs = _seedGuardCreateMs(d); });
+        q.forEach(function (d) { message = d.data() || null; atMs = _seedGuardCreateMs(d); });
+        return { message: message, atMs: atMs };
+    };
+    try {
+        const first = await readLatest();
+        latestMessage = first.message;
+        latestMessageAtMs = first.atMs;
     } catch (e) { latestMessage = null; }
     await seedGuardServer.handleMessage({
         channel: 'dm_preview', ref: after.ref, data: data,
         participants: participants, latestMessage: latestMessage, latestMessageAtMs: latestMessageAtMs,
         atMs: _seedGuardUpdateMs(after),
+        refetchLatest: readLatest, // #452 N11: read once more before alerting from the preview alone
         ids: [event.params.cid, 'preview', String(event.id || '')],
     });
     return null;
-}));
+}), 'DM preview');
 // Server-side create time of a trigger snapshot (ms), so a client-written
 // createdAt cannot move a message out of the cross-message window.
 function _seedGuardCreateMs(snap) {
@@ -10332,7 +10343,7 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     const data = event.data.data() || {};
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data));
     return null;
-}));
+}), 'DM');
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
     runWith: { enforceAppCheck: true },
     functionsV1: functionsV1,

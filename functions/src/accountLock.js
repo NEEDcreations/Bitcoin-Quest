@@ -35,6 +35,10 @@ const WINDOW_KEEP_MS = 10 * 60 * 1000;
 const PREVIEW_BACKED_MS = 2 * 60 * 1000;
 // Preview-only alerts: one incident (and one alert) per writer per hour (#452 N8).
 const PREVIEW_ALERT_BUCKET_MS = 60 * 60 * 1000;
+// How long a preview with no matching message waits before the newest message
+// is read once more (#452 N11): the client writes the preview first, then the
+// message. The preview is already hidden by then; only the lock and alert wait.
+const PREVIEW_RECHECK_MS = 4000;
 // Guard triggers retry on error; give up on an event older than this (#452 N7).
 const RETRY_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const UNLOCK_RATE_MAX = 20;
@@ -94,6 +98,12 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.retryDropped) {
+        // #452 N12: text only. No message, user or path is named.
+        return '\uD83D\uDEA8 The seed phrase guard gave up on one ' + (inc.label || 'chat') + ' event after ' +
+            (RETRY_MAX_AGE_MS / 3600000) + ' hours of failed retries, so a message may not have been checked or hidden. ' +
+            'Please look at recent chat and DMs and at the function logs. Repeats from the same trigger are not alerted again for an hour.';
+    }
     if (inc.previewOnly) {
         // The rules make lastSenderUid the writer of a preview, so only that
         // account is ever locked; the other person in the DM never is.
@@ -133,6 +143,7 @@ function makeSeedGuardServer(deps) {
     const sendPhilDm = deps.sendPhilDm || null;
     const auth = function () { return deps.auth ? deps.auth : admin.auth(); };
     // Tests pass the switch values explicitly; production uses the constants.
+    const sleep = deps.sleep || function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
     const lockDmRecipient = typeof deps.lockDmRecipient === 'boolean' ? deps.lockDmRecipient : LOCK_DM_RECIPIENT;
 
     async function usernameOf(uid) {
@@ -524,12 +535,28 @@ function makeSeedGuardServer(deps) {
         // hidden message (its incident long finished) must not swallow a new
         // phrase preview. A newest message that still carries the phrase is
         // being handled by its own trigger.
-        const sameWriter = !!(latest && participants.indexOf(latest.senderUid) !== -1 && latest.senderUid === writer);
         const previewMs = ctx.atMs || now();
         const latestMs = Number(ctx.latestMessageAtMs) || 0;
-        const backed = sameWriter && (
-            scanFields(latest, SCAN_FIELDS.dm).hits.length > 0
-            || (latest.seedBlocked === true && latestMs > 0 && Math.abs(previewMs - latestMs) <= PREVIEW_BACKED_MS));
+        const isBacked = function (msg, msgMs) {
+            const same = !!(msg && participants.indexOf(msg.senderUid) !== -1 && msg.senderUid === writer);
+            return same && (
+                scanFields(msg, SCAN_FIELDS.dm).hits.length > 0
+                || (msg.seedBlocked === true && msgMs > 0 && Math.abs(previewMs - msgMs) <= PREVIEW_BACKED_MS));
+        };
+        let backed = isBacked(latest, latestMs);
+        // #452 N11: the client writes the preview first and the message a moment
+        // later. The preview is hidden already, so wait a few seconds and read
+        // the newest message once more before locking and alerting from the
+        // preview alone; if the message is there its trigger owns the incident,
+        // the lock and the one alert. Nothing found, or any error: carry on
+        // exactly as before (detection is never skipped).
+        if (!backed && typeof ctx.refetchLatest === 'function') {
+            try {
+                await sleep(PREVIEW_RECHECK_MS);
+                const again = await ctx.refetchLatest();
+                if (again && again.message) backed = isBacked(again.message, Number(again.atMs) || 0);
+            } catch (e) { backed = false; }
+        }
         if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
         const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
         const id = incidentId('dm_preview', [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)]);
@@ -574,20 +601,40 @@ function makeSeedGuardServer(deps) {
         return { hit: true, redacted: true, lockedUids: lockedUids, previewOnly: true, alert: alert };
     }
 
-    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins };
+    // #452 N12: the retry cutoff dropped an event. Alert admins with text only
+    // (no message data), once per trigger per hour.
+    async function alertRetryDrop(label) {
+        const lab = String(label || 'chat').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 40) || 'chat';
+        const id = incidentId('retry_dropped', [lab, String(Math.floor(now() / PREVIEW_ALERT_BUCKET_MS))]);
+        try {
+            await db.collection(INCIDENTS).doc(id).create({
+                type: 'retry_dropped', channel: 'retry_dropped', label: lab,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            });
+        } catch (e) {
+            if (e && (e.code === 6 || /already exists/i.test(String(e.message || '')))) return { repeat: true };
+            // Could not record it: alert anyway, an extra alert is better than none.
+        }
+        return alertAdmins({ id: id, channel: 'retry_dropped', retryDropped: true, label: lab, wordCount: 0 });
+    }
+
+    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop };
 }
 
 // #452 N7: a guard trigger has retry: true so a failed window check or
 // redaction runs again. A persistent error would retry for days, so an event
 // older than RETRY_MAX_AGE_MS is logged and dropped instead. eventTime is the
 // CloudEvent time (ISO string); a missing or bad time keeps the retry.
-async function withRetryCutoff(eventTime, fn, nowMs) {
+async function withRetryCutoff(eventTime, fn, nowMs, onDrop) {
     try { return await fn(); }
     catch (e) {
         const t = Date.parse(String(eventTime || ''));
         const n = typeof nowMs === 'number' ? nowMs : Date.now();
         if (t && n - t > RETRY_MAX_AGE_MS) {
             console.error('[seedGuard] giving up on an event older than ' + (RETRY_MAX_AGE_MS / 3600000) + 'h');
+            // #452 N12: tell the admins (text only). A failing alert must not
+            // turn the drop back into a retry.
+            if (typeof onDrop === 'function') { try { await onDrop(); } catch (e2) { console.error('[seedGuard] drop alert failed'); } }
             return null;
         }
         throw e;
@@ -812,6 +859,7 @@ module.exports = {
     withRetryCutoff: withRetryCutoff,
     RETRY_MAX_AGE_MS: RETRY_MAX_AGE_MS,
     PREVIEW_BACKED_MS: PREVIEW_BACKED_MS,
+    PREVIEW_RECHECK_MS: PREVIEW_RECHECK_MS,
     WINDOWS: WINDOWS,
     WINDOW_FIELDS: WINDOW_FIELDS,
     LOCKS: LOCKS,
