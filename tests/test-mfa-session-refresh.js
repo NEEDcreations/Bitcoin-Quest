@@ -108,6 +108,9 @@ function load() {
             }
             sandbox.calls.push({ name: name, data: snap });
             const prior = sandbox.calls.filter(function (c) { return c.name === name; }).length;
+            if (sandbox.failOnly && sandbox.failOnly.indexOf(name) === -1) {
+                return Promise.resolve({ data: { ok: true, name: name } });
+            }
             if (sandbox.failMode === 'always' || (sandbox.failMode === 'once' && prior === 1)) {
                 return Promise.reject(sessionError());
             }
@@ -262,7 +265,122 @@ test('the sign-in code dialog is reused and the wheel waits while it is open', f
     assert.ok(handler.indexOf('SPIN_SERVER_TIMEOUT_MS = 15000') !== -1);
     assert.ok(handler.indexOf('window._mfaPromptOpen') !== -1);
     assert.ok(handler.indexOf('Enter your authenticator code to keep earning rewards') !== -1);
-    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2829'") !== -1);
+    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2833'") !== -1);
+});
+
+// Recovery-code path on the refresh prompt: "Turn off 2FA with this code".
+function loadRecovery() {
+    const s = load();
+    const removed = [];
+    const fields = {
+        totpRecoveryInput: { value: 'ABCD-EFGH' },
+        totpSignInStatus: { textContent: '' },
+        totpSignInOverlay: { remove: function () { removed.push('totpSignInOverlay'); s.overlay = null; } }
+    };
+    s.document.getElementById = function (id) {
+        if (id === 'totpSignInOverlay') return s.overlay ? fields.totpSignInOverlay : null;
+        return fields[id] || null;
+    };
+    s.removed = removed;
+    s.fields = fields;
+    s.loadedUsers = [];
+    s.loadUser = function (uid) { s.loadedUsers.push(uid); return Promise.resolve(); };
+    s.mfaForgetSession = function (uid) {
+        s.localStorage.removeItem('btc_mfa_session_' + uid);
+        s.localStorage.removeItem('btc_mfa_session_exp_' + uid);
+    };
+    s._mfaFailure = function (e) { return (e && e.message) || 'Something went wrong.'; };
+    s._mfaStatus = { enabled: true };
+    const src = extractBetween(ranking, 'window._submitRecoveryCode = async function', 'window._regenerateRecoveryCodes = async function');
+    vm.runInContext(src, s, { filename: 'submit-recovery-code.js' });
+    return s;
+}
+
+function settleWithin(promise, ms) {
+    return Promise.race([
+        promise.then(function (v) { return { state: 'settled', value: v }; }, function (e) { return { state: 'rejected', error: e }; }),
+        new Promise(function (resolve) { setTimeout(function () { resolve({ state: 'pending' }); }, ms); })
+    ]);
+}
+
+test('turning off 2FA with a recovery code settles the refresh prompt and the call retries', async function () {
+    const s = loadRecovery();
+    s.failOnly = ['titleFlair', 'dailySpin'];
+    s.failMode = 'once';
+    const flair = s.firebase.functions().httpsCallable('titleFlair')({ action: 'equip' });
+    const joined = s.firebase.functions().httpsCallable('dailySpin')({});
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s._mfaPromptOpen, true);
+    s.localStorage.setItem('btc_mfa_device_player', hexId());
+    await s._submitRecoveryCode('totp');
+    const first = await settleWithin(flair, 200);
+    const second = await settleWithin(joined, 200);
+    assert.strictEqual(first.state, 'settled', 'the original call must not hang');
+    assert.strictEqual(second.state, 'settled', 'a call that joined the prompt must not hang');
+    assert.strictEqual(first.value.data.ok, true);
+    assert.strictEqual(second.value.data.ok, true);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'titleFlair'; }).length, 2);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'dailySpin'; }).length, 2);
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s._mfaPromptOpen, false);
+    assert.strictEqual(s._mfaRefreshDeclined, false);
+    assert.deepStrictEqual(s.toasts, ['Two-factor authentication is off. You can turn it on again in Settings.']);
+    assert.deepStrictEqual(s.loadedUsers, ['player']);
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_device_player'), null);
+});
+
+test('after the recovery code turns 2FA off, this browser no longer asks for a code', async function () {
+    const s = loadRecovery();
+    s.failOnly = ['titleFlair'];
+    s.failMode = 'once';
+    const flair = s.firebase.functions().httpsCallable('titleFlair')({});
+    await Promise.resolve();
+    await Promise.resolve();
+    await s._submitRecoveryCode('totp');
+    await settleWithin(flair, 200);
+    assert.strictEqual(s.mfaUserHasAuthenticator(), false);
+    assert.strictEqual(s._mfaStatus.enabled, false);
+    assert.strictEqual(s.currentUser.totpEnabled, false);
+    const open = await s._promptAuthenticatorIfStale({ recheck: true });
+    assert.strictEqual(open, false);
+    assert.strictEqual(s.prompts.length, 1);
+});
+
+test('a recovery code that fails keeps the prompt open and the call waiting', async function () {
+    const s = loadRecovery();
+    s.failOnly = ['titleFlair', 'useRecoveryCode'];
+    s.failMode = 'once';
+    const flair = s.firebase.functions().httpsCallable('titleFlair')({});
+    await Promise.resolve();
+    await Promise.resolve();
+    await s._submitRecoveryCode('totp');
+    assert.deepStrictEqual(s.removed, []);
+    assert.ok(s.fields.totpSignInStatus.textContent.length > 0);
+    assert.strictEqual(s._mfaPromptOpen, true);
+    assert.strictEqual(s.currentUser.totpEnabled, true);
+    const waiting = await settleWithin(flair, 100);
+    assert.strictEqual(waiting.state, 'pending');
+    s._mfaRefreshReject();
+    const done = await settleWithin(flair, 200);
+    assert.strictEqual(done.state, 'rejected');
+});
+
+test('a phone recovery code does not touch the authenticator prompt', async function () {
+    const s = loadRecovery();
+    s.failOnly = ['titleFlair'];
+    s.failMode = 'once';
+    s.fields.mfaRecoveryEmail = { value: 'a@example.invalid' };
+    s.auth.signOut = function () { s.signedOut = true; return Promise.resolve(); };
+    const flair = s.firebase.functions().httpsCallable('titleFlair')({});
+    await Promise.resolve();
+    await Promise.resolve();
+    await s._submitRecoveryCode('phone');
+    assert.strictEqual(s.signedOut, true);
+    assert.strictEqual((await settleWithin(flair, 100)).state, 'pending');
+    s._mfaRefreshReject();
+    await settleWithin(flair, 100);
 });
 
 function readSw() {
