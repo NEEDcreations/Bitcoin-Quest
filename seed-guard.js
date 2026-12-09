@@ -456,7 +456,7 @@
         var best = 0, from = -1;
         for (var i = 0; i < joined.length; i++) {
             if (joined[i].c === 0 || joined[i].m === last) continue;
-            if (i > 0 && joined[i - 1].c !== 0) continue; // only from the start of a run
+            if (i > 0 && (joined[i - 1].c === 2 || joined[i - 1].c === 3)) continue; // only from the start of a run of exact words (a typo may start one, #452 N14)
             var seeds = 0, distinct = 0, breaks = 0, typos = 0;
             for (var j = i; j < joined.length && j - i < MAX_RUN; j++) {
                 var t = joined[j];

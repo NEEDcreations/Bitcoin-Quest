@@ -952,7 +952,10 @@ function noSeedAnywhere(store) {
         assert.deepStrictEqual(slept, [accountLock.PREVIEW_RECHECK_MS]);
         assert.strictEqual(out.backedByMessage, true);
         assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED, 'the preview is hidden before the wait');
-        assert.strictEqual(count(w, /^security_incidents\//), 0);
+        const claimed = Object.keys(w.db.store).filter(function (p) { return /^security_incidents\//.test(p); });
+        assert.strictEqual(claimed.length, 1, 'the claimed incident is kept, marked as backed by the message');
+        assert.strictEqual(w.db.store[claimed[0]].backedByMessage, true);
+        assert.ok(!w.db.store[claimed[0]].alerted && !w.db.store[claimed[0]].locksDone);
         assert.strictEqual(count(w, /^admin_notifications\//), 0);
         assert.ok(!w.db.store['account_locks/aliceUid01'] && !w.db.store['account_locks/bobUid0002'], 'the message trigger owns the lock');
         noSeedAnywhere(w.db.store);
@@ -1027,6 +1030,101 @@ function noSeedAnywhere(store) {
         assert.ok(/alertRetryDrop\(label\)/.test(src));
         ['global chat', 'global chat edit', 'DM edit', 'DM preview', 'DM'].forEach(function (l) { assert.ok(src.indexOf("}), '" + l + "');") !== -1, l); });
         assert.ok(/refetchLatest: readLatest/.test(src));
+    });
+
+    // ---- #452 N13: parallel preview writes claim the incident before the wait
+    const tick = function () { return new Promise(function (r) { setImmediate(r); }); };
+    const PSEED = { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } };
+    await test('N13: 8 parallel preview writes (nothing backs them) give exactly 1 incident, 1 admin notification and 1 DM to Phil; only the claim winner waits', async function () {
+        const w = world({ dm: true, sleep: tick, seed: PSEED });
+        const slept = [];
+        const outs = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(function (i) {
+            return w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'p' + i],
+                refetchLatest: async function () { slept.push(i); return { message: null, atMs: 0 }; } }));
+        }));
+        assert.strictEqual(outs.filter(function (o) { return o.repeat; }).length, 7, 'seven lose the claim');
+        assert.strictEqual(outs.filter(function (o) { return !o.repeat && o.previewOnly; }).length, 1, 'one carries it out');
+        assert.strictEqual(slept.length, 1, 'only the winner re-reads the newest message');
+        assert.strictEqual(count(w, /^security_incidents\//), 1);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1, 'one admin alert');
+        assert.strictEqual(count(w, /^notifications\//), 1, 'one in-app notification per admin');
+        assert.strictEqual(w.pushes.length, 1);
+        assert.strictEqual(w.dms.length, 1, 'one DM to Phil');
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'writer locked');
+        assert.ok(!w.db.store['account_locks/bobUid0002'], 'recipient not locked');
+        assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED, 'the preview is hidden');
+        const inc = w.db.store['security_incidents/seed_dm_preview_aliceUid01_preview_' + BUCKET0];
+        assert.strictEqual(inc.locksDone, true); assert.strictEqual(inc.alerted, true);
+        noSeedAnywhere(w.db.store);
+        // a later sequential repeat in the same hour is still deduped
+        w.db.store[PREV].lastMessage = V12;
+        const again = await w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'p-later'], refetchLatest: async function () { return { message: null, atMs: 0 }; } }));
+        assert.strictEqual(again.repeat, true);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        assert.strictEqual(w.dms.length, 1);
+        assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED, 'a repeat still hides the preview');
+    });
+    await test('N13: parallel preview writes hide every preview first; no wait or claim for a preview a message already backs', async function () {
+        let slept = 0;
+        const w = world({ dm: true, sleep: async function () { slept++; }, seed: PSEED });
+        const outs = await Promise.all([0, 1, 2, 3].map(function (i) {
+            return w.server.handleMessage(previewCtx(w, { latestMessage: { senderUid: 'aliceUid01', text: V12 }, ids: ['aliceUid01_bobUid0002', 'preview', 'q' + i] }));
+        }));
+        assert.ok(outs.every(function (o) { return o.backedByMessage === true; }));
+        assert.strictEqual(slept, 0);
+        assert.strictEqual(count(w, /^security_incidents\//), 0);
+        assert.strictEqual(count(w, /^admin_notifications\//), 0);
+        assert.strictEqual(w.db.store[PREV].lastMessage, BLOCKED);
+    });
+    await test('N13: 8 parallel previews that a message backs after the wait: the incident is marked backed, no alert and no lock; the message trigger still alerts and locks once', async function () {
+        const MP = 'dm_conversations/aliceUid01_bobUid0002/messages/m1';
+        const w = world({ dm: true, sleep: tick, seed: Object.assign({ [MP]: { senderUid: 'aliceUid01', text: V12 } }, PSEED) });
+        const msgOut = [];
+        const outs = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(function (i) {
+            return w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', 'b' + i],
+                refetchLatest: async function () { return { message: { senderUid: 'aliceUid01', text: V12 }, atMs: 0 }; } }));
+        }));
+        assert.strictEqual(outs.filter(function (o) { return o.backedByMessage; }).length, 1);
+        assert.strictEqual(outs.filter(function (o) { return o.repeat; }).length, 7);
+        const pinc = w.db.store['security_incidents/seed_dm_preview_aliceUid01_preview_' + BUCKET0];
+        assert.strictEqual(pinc.backedByMessage, true);
+        assert.ok(!pinc.alerted && !pinc.locksDone, 'no lock and no alert from the preview incident');
+        assert.strictEqual(count(w, /^admin_notifications\//), 0);
+        assert.strictEqual(w.dms.length, 0);
+        assert.ok(!w.db.store['account_locks/aliceUid01']);
+        // the message trigger's own incident is separate: it still locks and alerts once
+        const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002').collection('messages').doc('m1');
+        const out = await w.server.handleMessage({ channel: 'dm', ref: ref, data: w.db.store[MP], convoRef: w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002'),
+            senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['aliceUid01_bobUid0002', 'm1'] });
+        assert.strictEqual(out.hit, true);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1, 'the message trigger alert is not dropped');
+        assert.strictEqual(w.dms.length, 1);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(w.db.store['security_incidents/seed_dm_aliceUid01_bobUid0002_m1'].alerted, true);
+        noSeedAnywhere(w.db.store);
+    });
+    await test('N13: the next hour claims a new incident; a retry of the winner\'s own event resumes its claim, another event does not', async function () {
+        let tm = Date.UTC(2026, 11, 7, 21, 53);
+        const w = world({ dm: true, sleep: tick, now: function () { return tm; }, seed: PSEED });
+        const run = function (id, extra) { w.db.store[PREV].lastMessage = V12; return w.server.handleMessage(previewCtx(w, Object.assign({ latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', id] }, extra || {}))); };
+        // the winner's lock step fails after the claim (1 = hide preview, 2 = lock)
+        const realTx = w.db.runTransaction; let n = 0;
+        w.db.runTransaction = async function (fn) { if (++n === 2) throw new Error('lock failed'); return realTx(fn); };
+        const realGet = w.admin.authApi.getUser;
+        w.admin.authApi.getUser = async function () { throw new Error('x'); };
+        await assert.rejects(run('own'));
+        w.db.runTransaction = realTx; w.admin.authApi.getUser = realGet;
+        assert.strictEqual((await run('other')).repeat, true, 'a different event leaves the unfinished claim alone');
+        assert.strictEqual(count(w, /^admin_notifications\//), 0);
+        const done = await run('own');
+        assert.ok(!done.repeat && done.previewOnly, 'the same event resumes');
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        assert.strictEqual((await run('own')).repeat, true);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        tm += 61 * 60 * 1000;
+        await Promise.all([run('n0'), run('n1'), run('n2')]);
+        assert.strictEqual(count(w, /^admin_notifications\//), 2, 'one more in the next hour');
+        assert.strictEqual(count(w, /^security_incidents\//), 2);
     });
 
     // ---- index.js wiring

@@ -514,6 +514,8 @@ function makeSeedGuardServer(deps) {
     //    writer is skipped, as everywhere), and
     //  - the incident id is per writer per hour, so a flood of preview writes
     //    gives one incident and one alert an hour, not one per write.
+    //    The incident is claimed with create() before the 4-second wait, so
+    //    writes that arrive at the same moment also give one (#452 N13).
     // ctx: { ref, data, participants, latestMessage, latestMessageAtMs, atMs, ids }
     async function handlePreview(ctx) {
         const data = ctx.data || {};
@@ -544,34 +546,53 @@ function makeSeedGuardServer(deps) {
                 || (msg.seedBlocked === true && msgMs > 0 && Math.abs(previewMs - msgMs) <= PREVIEW_BACKED_MS));
         };
         let backed = isBacked(latest, latestMs);
+        if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
+        // #452 N13: claim the per-writer-per-hour incident BEFORE the wait, with
+        // create(), so parallel preview writes (the wait widens the window) give
+        // one incident, one lock and one alert, not one per write. Whoever loses
+        // the claim returns at once. A retry of the SAME event (same event id)
+        // that finds its own unfinished claim carries on where it stopped.
+        const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+        const id = incidentId('dm_preview', [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)]);
+        const incRef = db.collection(INCIDENTS).doc(id);
+        const eventId = String((ctx.ids && ctx.ids[2]) || '').slice(0, 120);
+        let claimed = false;
+        try {
+            await incRef.create({
+                type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
+                senderUid: writerOk ? writer : null, recipientUid: null, wordCount: scan.wordCount,
+                fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
+                locksDone: false, lockedUids: [], claimEvent: eventId,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            });
+            claimed = true;
+        } catch (e) {
+            if (!(e && (e.code === 6 || /already exists/i.test(String(e.message || ''))))) throw e; // trigger retries
+        }
+        let prev = {};
+        if (!claimed) {
+            const have = await incRef.get();
+            prev = have.exists ? (have.data() || {}) : {};
+            const mine = !!eventId && prev.claimEvent === eventId && prev.backedByMessage !== true && !(prev.locksDone && prev.alerted);
+            if (!mine) return { hit: true, redacted: true, lockedUids: prev.lockedUids || [], previewOnly: true, repeat: true };
+        }
         // #452 N11: the client writes the preview first and the message a moment
         // later. The preview is hidden already, so wait a few seconds and read
         // the newest message once more before locking and alerting from the
-        // preview alone; if the message is there its trigger owns the incident,
-        // the lock and the one alert. Nothing found, or any error: carry on
-        // exactly as before (detection is never skipped).
-        if (!backed && typeof ctx.refetchLatest === 'function') {
+        // preview alone; if the message is there its trigger owns the lock and
+        // the one alert, and this incident is only marked as backed by it.
+        // Nothing found, or any error: carry on exactly as before (detection is
+        // never skipped).
+        if (typeof ctx.refetchLatest === 'function') {
             try {
                 await sleep(PREVIEW_RECHECK_MS);
                 const again = await ctx.refetchLatest();
                 if (again && again.message) backed = isBacked(again.message, Number(again.atMs) || 0);
             } catch (e) { backed = false; }
         }
-        if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
-        const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
-        const id = incidentId('dm_preview', [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)]);
-        const incRef = db.collection(INCIDENTS).doc(id);
-        const incSnap = await incRef.get();
-        const prev = incSnap.exists ? (incSnap.data() || {}) : {};
-        if (prev.locksDone && prev.alerted) return { hit: true, redacted: true, lockedUids: prev.lockedUids || [], previewOnly: true, repeat: true };
-        if (!incSnap.exists) {
-            await incRef.set({
-                type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
-                senderUid: writerOk ? writer : null, recipientUid: null, wordCount: scan.wordCount,
-                fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
-                locksDone: false, lockedUids: [],
-                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
-            }, { merge: true });
+        if (backed) {
+            await incRef.set({ backedByMessage: true, backedAtMs: now() }, { merge: true });
+            return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
         }
         const names = [];
         for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));

@@ -221,6 +221,35 @@ test('R1: a near-miss does not change listRun (push preview guard counts exact w
 test('R1: a near-miss in ordinary chat is still not a window hit', function () {
     assert.strictEqual(win(['gm everyone, hope you all have a good day', missWord(w12[5]) + ' ' + w12[4] + ' and thanks for the quiz tips', 'yes the wallet backup quiz was good']).hit, false);
 });
+// #452 N14: R1 made a typo block the start of a run, so a 24-word phrase with 2+ typos
+// lost detection. A near-miss word may now start a run (one per run still).
+test('N14: 24 words split 12/12 with two near-misses is a hit, for every pair of damaged words', function () {
+    const w24 = words(V24);
+    const damaged = w24.map(function (x) { try { return missWord(x); } catch (e) { return null; } });
+    let n = 0;
+    for (let i = 0; i < 24; i++) for (let j = i + 1; j < 24; j++) {
+        if (!damaged[i] || !damaged[j]) continue;
+        const w = w24.map(function (x, k) { return (k === i || k === j) ? damaged[k] : x; });
+        assert.strictEqual(win([w.slice(0, 12).join(' '), w.slice(12).join(' ')]).hit, true, 'near-misses at ' + i + ' and ' + j);
+        n++;
+    }
+    assert.ok(n > 150, 'pairs tried: ' + n);
+    // a typo at the very start of the second half, and at the very end of the first half
+    const w = w24.map(function (x, k) { return (k === 11 || k === 13) ? damaged[k] : x; });
+    assert.ok(damaged[11] && damaged[13]);
+    assert.strictEqual(win([w.slice(0, 12).join(' '), w.slice(12).join(' ')]).hit, true);
+});
+test('N14: WINDOW_TYPOS stays 1 in both copies of the detector', function () {
+    assert.ok(/WINDOW_TYPOS = 1;/.test(read('seed-guard.js')) && /WINDOW_TYPOS = 1;/.test(read('functions/src/seedGuard.js')));
+});
+test('N14: 12-word behavior is unchanged: one near-miss is a hit, two are not (other tests above), and ordinary chat is not', function () {
+    const pairs = [[0, 2], [5, 6], [8, 11]];
+    pairs.forEach(function (p) {
+        const w = w12.map(function (x, k) { return p.indexOf(k) !== -1 ? missWord(x) : x; });
+        assert.strictEqual(win([w.slice(0, 6).join(' '), w.slice(6).join(' ')]).hit, false, 'two near-misses in 12 words: ' + p);
+    });
+    assert.strictEqual(win(['gm everyone, hope you all have a good day', missWord(w12[5]) + ' ' + missWord(w12[2]) + ' thanks for the quiz tips', 'yes the wallet backup quiz was good']).hit, false);
+});
 test('4 x 3 split is a hit (window is 4 messages); 6 x 2 is a documented gap', function () {
     assert.strictEqual(guard.WINDOW_MSGS, 4);
     assert.strictEqual(win([0, 3, 6, 9].map(function (i) { return w12.slice(i, i + 3).join(' '); })).hit, true);
