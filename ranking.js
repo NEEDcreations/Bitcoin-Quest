@@ -14371,7 +14371,14 @@ window._submitRecoveryCode = async function (kind) {
                 localStorage.removeItem('btc_mfa_device_' + auth.currentUser.uid);
             } catch (e) {}
         }
+        // 2FA is off now. Drop the stale local flags, then finish the shared
+        // refresh prompt so the original call and any joined calls retry
+        // instead of waiting forever.
+        window._totpChallengeRefresh = false;
+        if (window._mfaStatus && typeof window._mfaStatus === 'object') window._mfaStatus.enabled = false;
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.totpEnabled = false;
         if (typeof showToast === 'function') showToast('Two-factor authentication is off. You can turn it on again in Settings.');
+        if (typeof window._mfaRefreshResolve === 'function') window._mfaRefreshResolve();
         if (typeof loadUser === 'function' && auth && auth.currentUser) loadUser(auth.currentUser.uid);
     } catch (e) {
         if (statusEl) statusEl.textContent = _mfaFailure(e);
