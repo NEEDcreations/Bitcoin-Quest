@@ -40,6 +40,12 @@ const REFUND_POLICY = Object.freeze({
     id: 'final_sale_2026_11_18',
     text: 'All sales are final. No refunds. Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders\' Lifetime and bitcoin payments are final.',
 });
+// Legal's Founders' line (L5), Dec 8 legal review. Shown only when the
+// Founders' Lifetime offer is selected. Monthly and Yearly keep REFUND_POLICY
+// until the broader Premium terms decision is made.
+const FOUNDERS_REFUND_POLICY = Object.freeze({
+    text: 'One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.',
+});
 
 const PLANS = Object.freeze({
     monthly: { id: 'monthly', label: 'Premium Monthly', baseCents: 500, card: 'subscription', interval: 'month', lightning: false },
@@ -285,6 +291,7 @@ module.exports = {
     PERKS_START_MS,
     MAX_TRIAL_DAYS,
     REFUND_POLICY,
+    FOUNDERS_REFUND_POLICY,
     PLANS,
     DEFAULT_CONFIG,
     PricingError,

@@ -30,6 +30,25 @@
     return;
   }
 
+  // Terms above the pay button: Legal's Founders' line (#pmTermsFounders, hidden
+  // by default in premium.html) only while the Founders' Lifetime plan is
+  // selected; Monthly and Yearly keep #pmTermsShared.
+  (function () {
+    var sharedEl = document.getElementById('pmTermsShared');
+    var foundersEl = document.getElementById('pmTermsFounders');
+    if (!form || !sharedEl || !foundersEl) return;
+    function syncTerms() {
+      var chosen = form.querySelector('input[name="plan"]:checked');
+      var founders = !!chosen && chosen.value === 'founders';
+      sharedEl.hidden = founders;
+      foundersEl.hidden = !founders;
+    }
+    form.addEventListener('change', function (e) {
+      if (e.target && e.target.name === 'plan') syncTerms();
+    });
+    syncTerms();
+  })();
+
   function endpoint() { return LIVE_HOSTS.indexOf(location.hostname) !== -1 ? ENDPOINTS.live : ENDPOINTS.staging; }
   function cleanSrc(v) { v = String(v || '').toLowerCase().trim(); return /^[a-z0-9][a-z0-9_-]{0,39}$/.test(v) ? v : ''; }
   var PLAN_NAMES = { monthly: 'monthly', yearly: 'yearly', founders: "Founders' Lifetime" };

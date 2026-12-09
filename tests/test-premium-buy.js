@@ -472,6 +472,34 @@ async function mountWith(status, fail) {
         assert.ok(src.indexOf("font:16px/1.45") !== -1);
         assert.ok(src.indexOf('max-width:460px') !== -1);
     });
+    await atest("Legal Founders' line (L5) shows on the in-app buy sheet only while Founders' Lifetime is selected", async function () {
+        const L = "One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. \"Lifetime\" means for as long as Bitcoin Quest offers Premium, and perks may change over time.";
+        const OLD = "All sales are final. No refunds. Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders' Lifetime and bitcoin payments are final.";
+        ctx.document.createElement = fakeNode;
+        const st = { active: false, checkoutOpen: true, checkoutPaused: false, foundersLeft: 400,
+            offers: [{ plan: 'monthly', rail: 'card', amountCents: 500 }, { plan: 'yearly', rail: 'card', amountCents: 5000 }, { plan: 'founders', rail: 'card', amountCents: 15000 }],
+            refundPolicy: { id: 'final_sale_2026_11_18', text: OLD }, foundersRefundPolicy: { text: L } };
+        function findAll(n, pred, out) { out = out || []; if (pred(n)) out.push(n); (n.children || []).forEach(function (c) { findAll(c, pred, out); }); return out; }
+        [[null, 'yearly'], ['founders', 'founders']].forEach(function (h) {
+            const box = fakeNode('div');
+            T.render(box, st, h[0]);
+            const terms = findAll(box, function (n) { return n.textContent === OLD || n.textContent === L; });
+            assert.strictEqual(terms.length, 1, 'one terms paragraph');
+            assert.strictEqual(terms[0].textContent, h[1] === 'founders' ? L : OLD, 'initial hint ' + h[0]);
+            const radios = findAll(box, function (n) { return n.tag === 'input' && n.name === 'bqPremiumPlan'; });
+            assert.ok(radios.length >= 2, 'plan radios');
+            function pick(v) { const r = radios.filter(function (x) { return x.value === v; })[0]; assert.ok(r, 'radio ' + v); r.onchange(); }
+            pick('founders');
+            assert.strictEqual(terms[0].textContent, L);
+            pick('monthly');
+            assert.strictEqual(terms[0].textContent, OLD);
+            pick('founders');
+            assert.strictEqual(terms[0].textContent, L);
+            pick('yearly');
+            assert.strictEqual(terms[0].textContent, OLD);
+        });
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

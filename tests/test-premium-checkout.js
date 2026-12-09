@@ -671,7 +671,9 @@ test('Founders charged at purchase: seat sold now, lifetime active now, Embers f
     assert.ok(body.indexOf('mode=payment') !== -1);
     assert.ok(body.indexOf('trial_end') === -1);
     assert.ok(body.indexOf("Founders' Lifetime is a one-time payment and never renews.") !== -1);
-    assert.ok(body.indexOf("Founders' Lifetime and bitcoin payments are final.") !== -1);
+    // Legal's Founders' line (L5) replaces the shared final-sale text on Founders' Stripe Checkout.
+    assert.ok(body.indexOf(pricing.FOUNDERS_REFUND_POLICY.text) !== -1, 'Founders line on Stripe');
+    assert.ok(body.indexOf('All sales are final. No refunds.') === -1, 'old final-sale text not on Founders Stripe');
     const r = await stripePost(a, completed(out.orderId, 'cs_test_1', { amount_total: 15000, mode: 'payment', subscription: null }));
     assert.strictEqual(r.body.outcome, 'granted');
     assert.strictEqual(a.db.store.get('premium_counters/founders').sold, 1);

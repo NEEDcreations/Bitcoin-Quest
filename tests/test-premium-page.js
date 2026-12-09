@@ -251,6 +251,42 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/premium\.js\?v=20261202_v2749/.test(html));
     });
 
+    test("Legal Founders' line (L5) is in the page, hidden until Founders' Lifetime is selected; shared text unchanged", function () {
+        const L = "One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. \"Lifetime\" means for as long as Bitcoin Quest offers Premium, and perks may change over time.";
+        const pricing = require('../functions/src/premiumPricing');
+        assert.strictEqual(pricing.FOUNDERS_REFUND_POLICY.text, L);
+        assert.ok(html.indexOf('<span id="pmTermsFounders" hidden>' + L + '</span>') !== -1, 'Founders span hidden by default');
+        assert.ok(html.indexOf('<span id="pmTermsShared"><strong>All sales are final. No refunds.</strong> Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders\' Lifetime and bitcoin payments are final.</span>') !== -1, 'shared span unchanged');
+        assert.ok(js.indexOf('sharedEl.hidden = founders;') !== -1 && js.indexOf('foundersEl.hidden = !founders;') !== -1);
+    });
+
+    test("Legal Founders' line shows on /premium only while Founders' Lifetime is picked", function () {
+        const nodes = {};
+        const listeners = {};
+        const plan = { value: 'monthly' };
+        function el(id) { return nodes[id] || (nodes[id] = { id: id, hidden: false, value: '', textContent: '', appendChild: function () {}, addEventListener: function () {} }); }
+        const form = el('premiumForm');
+        form.addEventListener = function (t, fn) { (listeners[t] = listeners[t] || []).push(fn); };
+        form.querySelector = function () { return { value: plan.value }; };
+        const ctx = {
+            location: { hostname: 'bitcoin-quest-staging.web.app', search: '', href: 'https://bitcoin-quest-staging.web.app/premium', pathname: '/premium', hash: '', assign: function () {} },
+            URL: URL, URLSearchParams: URLSearchParams,
+            history: { replaceState: function () {}, state: null },
+            document: { getElementById: el, createElement: function () { return {}; }, head: { appendChild: function () {} } },
+            window: {},
+        };
+        vm.runInNewContext(js, ctx);
+        assert.strictEqual(nodes.pmTermsShared.hidden, false);
+        assert.strictEqual(nodes.pmTermsFounders.hidden, true);
+        function pick(v) { plan.value = v; (listeners.change || []).forEach(function (fn) { fn({ target: { name: 'plan' } }); }); }
+        pick('founders');
+        assert.strictEqual(nodes.pmTermsShared.hidden, true);
+        assert.strictEqual(nodes.pmTermsFounders.hidden, false);
+        pick('yearly');
+        assert.strictEqual(nodes.pmTermsShared.hidden, false);
+        assert.strictEqual(nodes.pmTermsFounders.hidden, true);
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

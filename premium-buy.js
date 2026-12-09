@@ -393,6 +393,8 @@
         var terms = el('p', 'margin:10px 0;padding:10px 12px;border-radius:10px;background:#1a1410;border:1px solid #5a3a12;color:#f3d9b5;font-size:.88rem',
             (st.refundPolicy && st.refundPolicy.text) || "All sales are final. No refunds. Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders' Lifetime and bitcoin payments are final.");
         body.appendChild(terms);
+        var sharedTerms = terms.textContent;
+        var foundersTerms = (st.foundersRefundPolicy && st.foundersRefundPolicy.text) || 'One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.';
         var agreeRow = el('label', 'display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:.92rem');
         var agree = el('input', 'margin-top:3px;width:18px;height:18px');
         agree.type = 'checkbox';
@@ -451,6 +453,8 @@
             });
             if (!offerFor(st, state.plan, state.rail)) state.plan = state.rail === 'lightning' ? 'months' : 'monthly';
             monthsRow.style.display = state.plan === 'months' ? 'block' : 'none';
+            // Legal's Founders' line only while Founders' Lifetime is selected.
+            terms.textContent = state.plan === 'founders' ? foundersTerms : sharedTerms;
             var off = offerFor(st, state.plan, state.rail);
             var total = off ? off.amountCents * (state.plan === 'months' ? state.months : 1) : 0;
             priceLine.textContent = off ? 'Total today: ' + usd(total) + (state.plan === 'months' ? ' (' + state.months + ' × ' + usd(off.amountCents) + ')' : '') : '';

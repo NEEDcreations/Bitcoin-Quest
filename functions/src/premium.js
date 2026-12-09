@@ -549,7 +549,7 @@ function checkoutNote(q, perksStartMs, trialEndMs, holdMinutes) {
     if (q.lifetime) parts.push("Founders' Lifetime is a one-time payment and never renews.");
     if (q.lifetime && holdMinutes > 0) parts.push('Your Founders seat is held for ' + holdMinutes + ' minutes. Pay before then to keep it.');
     if (perksStartMs) parts.push('Embers and Citadel cosmetics start ' + fmtEt(perksStartMs) + ' at 12:00 AM ET. Your other Premium perks start right away.');
-    parts.push(pricing.REFUND_POLICY.text);
+    parts.push(q.lifetime ? pricing.FOUNDERS_REFUND_POLICY.text : pricing.REFUND_POLICY.text);
     return parts.join(' ').slice(0, 1200);
 }
 
@@ -2419,6 +2419,7 @@ function createPremiumHandlers(deps) {
             trialsOpen: cfg.trialsEnabled === true && cfg.trialDays > 0,
             trialDays: cfg.trialsEnabled === true ? cfg.trialDays : 0,
             refundPolicy: { id: pricing.REFUND_POLICY.id, text: pricing.REFUND_POLICY.text },
+            foundersRefundPolicy: { text: pricing.FOUNDERS_REFUND_POLICY.text },
             checkoutOpen: checkoutOpenNow,
             lightningOpen: cfg.lightningEnabled === true && !!cfg.btcpayHost && !paused,
             checkoutPaused: paused,
