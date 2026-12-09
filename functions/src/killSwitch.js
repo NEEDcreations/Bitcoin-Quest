@@ -114,6 +114,8 @@ const GATED = Object.freeze({
         'resetLightningAddressOnce',
         'tctvWatchHeartbeat',
         'sparkCitizenTeaser',
+        'dailyCompletionistSync',
+        'exploreTopicTimer',
         'syncStravaWalks',
         'activateHashBooster',
         'useHintToken',
@@ -154,6 +156,10 @@ const GATED = Object.freeze({
         'onIrlEventCreated',
         'onChatMessageCreated',
         'onPushDeviceWritten',
+        'onDailyTaskProofWritten',
+        'onDailyTvClaimCreated',
+        'onDailyPollVoteCreated',
+        'onDailyPredictionWritten',
     ]),
     // HTTP onRequest handlers cannot be wrapped by gateExport. Each has an
     // in-body killSwitchIsOn() check (stravaAuth must run it before the nonce

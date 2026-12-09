@@ -693,6 +693,8 @@
         el.textContent = text;
     }
 
+    var lastCompletionistSig = '';
+
     function paintTiles() {
         var q = quizDone();
         var t = triviaDone();
@@ -746,13 +748,19 @@
         setSub('sayHiBtnSub', saidHi ? 'Done' : 'to the community');
         if (sayHiBtn) sayHiBtn.setAttribute('aria-label', saidHi ? 'Say hi, completed' : 'Say hi!');
         var flex = paintFlex();
+        // Explore the channel of the day: explore-topic.js reads the server proof doc.
+        var explored = typeof window._exploreTopicDone === 'function' && window._exploreTopicDone() === true;
+        var exploreBtn = document.getElementById('todayExploreBtn');
+        mark(exploreBtn, explored);
+        if (explored) setSub('todayExploreSub', 'Done');
         var tiles = [
             { id: 'trifecta', el: document.getElementById('todayTrifectaBtn'), done: tri === 3 },
             { id: 'spin', el: document.getElementById('nqSpinBtn'), done: !!spun },
             { id: 'tctvWatch', el: document.getElementById('tctvWatchBtn'), done: !!watched },
             { id: 'pricePrediction', el: predictBtn, done: !!predicted },
             { id: 'sayHi', el: document.getElementById('sayHiBtn'), done: !!saidHi },
-            { id: 'flex', el: document.getElementById('todayFlexBtn'), done: !!flex }
+            { id: 'flex', el: document.getElementById('todayFlexBtn'), done: !!flex },
+            { id: 'exploreTopic', el: exploreBtn, done: !!explored }
         ];
         var visibleTiles = tiles.filter(function (tile) {
             if (!tile.el) return false;
@@ -768,6 +776,13 @@
         visibleTiles.forEach(function (tile) { if (tile.done) done++; });
         var counter = document.getElementById('todayDoneCount');
         if (counter) counter.textContent = done + '/' + visibleTiles.length + ' done today';
+        // Daily Completionist: when a task state changes, ask the server to check
+        // the day. It only credits a day whose server proofs exist.
+        var doneSig = tiles.map(function (tile) { return tile.done ? '1' : '0'; }).join('');
+        if (signedIn() && doneSig !== lastCompletionistSig) {
+            lastCompletionistSig = doneSig;
+            if (typeof window._dailyCompletionistNudge === 'function') window._dailyCompletionistNudge(doneSig.indexOf('0') === -1);
+        }
     }
 
     window._paintTodayCard = function (opts) {

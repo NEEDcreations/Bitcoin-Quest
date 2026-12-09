@@ -2527,6 +2527,12 @@ function getBadgeHTML() {
         _sections['secret badges'] = _ssec; // 'secret badges' sorts under S
     }
 
+    // 💯 Daily Completionist: one repeatable card with the days-completed tracker.
+    if (typeof window._dailyCompletionistSectionHtml === 'function') {
+        _bcIdx++;
+        _sections['daily completionist'] = window._dailyCompletionistSectionHtml('bc_' + _bcIdx);
+    }
+
     // Render all sections in strict alphabetical order
     Object.keys(_sections).sort(function(a, b) { return a.localeCompare(b); }).forEach(function(k) {
         html += _sections[k];
@@ -3519,6 +3525,178 @@ if (window.BadgeSearch && window.BadgeSearch.install) window.BadgeSearch.install
 setTimeout(initBadges, 2000);
 
 
+
+// ---- Daily Completionist (one tier, repeatable, unlimited) ----
+// Display only. dailyCompletionistSync is the only thing that credits a day: it
+// checks the server proofs for every daily task (the seven Today tiles) and pays
+// a flat 250 XP (outside the daily cap; doubled in a Double XP window like other
+// badge XP) and 10 Orange Tickets once per day. Task triggers credit the day as
+// soon as the last task lands; this call is the fallback and the tracker. This shows the count, today's progress and a toast.
+// Counting starts the day the server first runs it, so everyone starts at 0.
+var DC_REWARD_XP = 250;
+var DC_REWARD_TICKETS = 10;
+var DC_TOTAL_TASKS = 7;
+var DC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+var _dcState = null;
+var _dcInflight = null;
+var _dcLastAt = 0;
+var _dcRetries = 0;
+var _dcTimer = 0;
+var _dcRetryTimer = 0;
+
+function _dcDayKey() {
+    try { if (typeof getDailyKey === 'function') return getDailyKey(); } catch (e) {}
+    return new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+}
+function _dcUser() {
+    try { return (typeof currentUser !== 'undefined' && currentUser) || window.currentUser || null; } catch (e) { return window.currentUser || null; }
+}
+function _dcSignedIn() {
+    try {
+        var u = firebase.auth().currentUser;
+        return !!(u && !u.isAnonymous);
+    } catch (e) { return false; }
+}
+function _dcUid() {
+    try { return firebase.auth().currentUser.uid || ''; } catch (e) { return ''; }
+}
+// The cached server answer belongs to one player. A different sign-in drops it.
+function _dcOwn() {
+    return (_dcState && _dcState._uid && _dcState._uid === _dcUid()) ? _dcState : null;
+}
+// Times completed. The server answer wins; the user doc counter paints first.
+function _dcCount() {
+    var own = _dcOwn();
+    if (own && typeof own.count === 'number') return own.count;
+    var u = _dcUser();
+    var map = u && u.badgeCounters;
+    var n = map ? parseInt(map.dailyCompletionist, 10) : 0;
+    return isFinite(n) && n > 0 ? n : 0;
+}
+function _dcToday() {
+    var own = _dcOwn();
+    return (own && own.day === _dcDayKey()) ? own : null;
+}
+function _dcSinceText(day) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+    if (!m) return '';
+    return DC_MONTHS[parseInt(m[2], 10) - 1] + ' ' + parseInt(m[3], 10);
+}
+function _dcTaskRow(t) {
+    var extra = '';
+    if (t.parts) {
+        extra = ' (' + [['Quiz', t.parts.quiz], ['Trivia', t.parts.trivia], ['Poll', t.parts.poll]].map(function(p) { return p[0] + (p[1] ? ' ✓' : ''); }).join(', ') + ')';
+    } else if (t.id === 'flex' && typeof t.count === 'number') {
+        extra = ' (' + Math.min(t.count, 5) + '/5)';
+    }
+    return '<li style="margin:0 0 2px;color:' + (t.done ? '#22c55e' : 'var(--text-muted,#bbb)') + ';">' + (t.done ? '✅ ' : '⬜ ') + _badgeEsc(t.label) + _badgeEsc(extra) + '</li>';
+}
+function _dcTooltipHtml() {
+    var n = _dcCount();
+    var s = _dcToday();
+    var h = '<div class="bq-dc-tip" style="max-width:min(336px, calc(100vw - 24px));box-sizing:border-box;text-align:left;">' +
+        '<div style="font-weight:800;color:#f7931a;margin-bottom:4px;">💯 Daily Completionist</div>' +
+        '<div class="bq-dc-tip-count" style="font-size:0.72rem;margin-bottom:6px;">Completed <strong>' + n + '</strong> time' + (n === 1 ? '' : 's') + '</div>' +
+        '<div style="font-size:0.7rem;color:var(--text-muted,#bbb);margin-bottom:6px;">Finish all ' + DC_TOTAL_TASKS + ' daily tasks on the Today card in one day. Each day you finish pays ' + DC_REWARD_XP + ' XP (even past the daily XP cap) and ' + DC_REWARD_TICKETS + ' Orange Tickets, credited as soon as the last task is done. One tier, no limit: earn it every day.</div>';
+    if (s && s.tasks && s.tasks.length) {
+        h += '<div style="font-size:0.72rem;font-weight:700;margin-bottom:3px;">' + (s.creditedToday ? 'Today: done ✅' : 'Today: ' + s.done + ' of ' + s.total + ' tasks') + '</div>' +
+            '<ul style="list-style:none;margin:0;padding:0;font-size:0.7rem;">' + s.tasks.map(_dcTaskRow).join('') + '</ul>';
+        if (s.startDay) h += '<div style="font-size:0.62rem;color:var(--text-faint);margin-top:5px;">Counting since ' + _badgeEsc(_dcSinceText(s.startDay)) + '</div>';
+    } else if (!_dcSignedIn()) {
+        h += '<div style="font-size:0.7rem;color:var(--accent);font-weight:700;">Sign in to track your days.</div>';
+    }
+    return h + '</div>';
+}
+function _dcTodayLine() {
+    var s = _dcToday();
+    if (s && s.creditedToday) return 'Today ✅';
+    if (s && typeof s.done === 'number') return 'Today ' + s.done + '/' + s.total;
+    return '';
+}
+function _dcApply() {
+    var card = document.getElementById('dcBadgeCard');
+    var n = _dcCount();
+    if (card) {
+        card.classList.toggle('earned', n > 0);
+        card.classList.toggle('locked', n <= 0);
+        var emoji = document.getElementById('dcCardEmoji');
+        if (emoji) emoji.textContent = n > 0 ? '💯' : '🔘';
+        var times = document.getElementById('dcCardCount');
+        if (times) times.textContent = '×' + n;
+        var today = document.getElementById('dcCardToday');
+        if (today) today.textContent = _dcTodayLine();
+        var inner = card.querySelector('.badge-tooltip');
+        if (inner) inner.innerHTML = _dcTooltipHtml();
+        var tip = document.getElementById('badgeFloatTip');
+        if (tip && tip._srcEl === card && tip.style.display === 'block') tip.innerHTML = _dcTooltipHtml();
+    }
+    var head = document.getElementById('dcCatCount');
+    if (head) head.textContent = '×' + n + (n > 0 ? ' ✅' : '');
+}
+window._dailyCompletionistSectionHtml = function(bcId) {
+    var n = _dcCount();
+    var sec = '';
+    sec += '<div style="margin-bottom:6px;border:1px solid var(--border);border-radius:10px;overflow:visible;">';
+    sec += '<button onclick="var c=document.getElementById(\'' + bcId + '\');c.style.display=c.style.display===\'none\'?\'grid\':\'none\';this.querySelector(\'.bca\').textContent=c.style.display===\'none\'?\'▶\':\'▼\'" style="width:100%;padding:10px 12px;background:rgba(255,255,255,0.03);border:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-family:inherit;touch-action:manipulation;">';
+    sec += '<span class="bca" style="color:var(--text-faint);font-size:0.7rem;">▶</span>';
+    sec += '<span style="color:var(--text);font-size:0.8rem;font-weight:700;">💯 Daily Completionist</span>';
+    sec += '<span id="dcCatCount" style="margin-left:auto;font-size:0.7rem;color:var(--accent);font-weight:700;">×' + n + (n > 0 ? ' ✅' : '') + '</span>';
+    sec += '</button>';
+    sec += '<div id="' + bcId + '" class="badges-grid" style="display:none;">';
+    sec += '<div id="dcBadgeCard" class="badge-item ' + (n > 0 ? 'earned' : 'locked') + '" data-badge-id="daily_completionist" data-badge-cat="💯 Daily Completionist" onclick="window._showBadgeTip(event,this)" style="padding:10px 5px; background:var(--card-bg); border-radius:12px; border:1px solid var(--border); overflow:visible;">' +
+        '<div id="dcCardEmoji" class="badge-emoji" style="font-size:1.8rem; margin-bottom:4px;">' + (n > 0 ? '💯' : '🔘') + '</div>' +
+        '<div class="badge-name" style="font-size:0.6rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">Daily Completionist</div>' +
+        '<div id="dcCardCount" class="badge-xp" style="font-size:0.7rem;color:var(--accent);font-weight:800;margin-top:1px;">×' + n + '</div>' +
+        '<div style="font-size:0.5rem;color:var(--text-muted);font-weight:600;margin-top:1px;white-space:nowrap;">+' + DC_REWARD_XP + ' XP · +' + DC_REWARD_TICKETS + ' 🎟️/day</div>' +
+        '<div id="dcCardToday" style="font-size:0.5rem;color:var(--text-muted);font-weight:700;margin-top:1px;min-height:0.6rem;">' + _dcTodayLine() + '</div>' +
+        '<div class="badge-tooltip" style="white-space:normal; min-width:150px; line-height:1.4; z-index:200;">' + _dcTooltipHtml() + '</div>' +
+    '</div>';
+    sec += '</div></div>';
+    setTimeout(function() { if (typeof window._dailyCompletionistSync === 'function') window._dailyCompletionistSync({ force: true }); }, 0);
+    return sec;
+};
+
+// opts.force skips the 15s spacing (badge screen). opts.expectComplete: the
+// Today card shows every task done, so retry a few times while the server proofs land.
+window._dailyCompletionistSync = function(opts) {
+    opts = opts || {};
+    if (typeof firebase === 'undefined' || !firebase.functions || !_dcSignedIn()) return Promise.resolve(null);
+    var known = _dcToday();
+    if (known && known.creditedToday && !opts.force) return Promise.resolve(known);
+    if (_dcInflight) return _dcInflight;
+    var now = Date.now();
+    if (now - _dcLastAt < (opts.force ? 3000 : 15000)) return Promise.resolve(known);
+    _dcLastAt = now;
+    _dcInflight = firebase.functions().httpsCallable('dailyCompletionistSync')({}).then(function(res) {
+        var d = res && res.data;
+        if (!d || d.ok === false) return null;
+        d._uid = _dcUid();
+        _dcState = d;
+        if (d.creditedToday) _dcRetries = 0;
+        var u = _dcUser();
+        if (u && typeof d.count === 'number') {
+            u.badgeCounters = Object.assign({}, u.badgeCounters || {}, { dailyCompletionist: d.count, dailyCompletionistLastDay: d.day });
+        }
+        if (d.awarded && typeof showToast === 'function') {
+            var xp = parseInt(d.xp, 10) || 0;
+            showToast('💯 Daily Completionist! ' + (xp > 0 ? '+' + xp + ' XP and ' : '') + '+' + (d.tickets || DC_REWARD_TICKETS) + ' 🎟️ (' + d.count + (d.count === 1 ? ' day' : ' days') + ')');
+        }
+        _dcApply();
+        if (opts.expectComplete && !d.complete && _dcRetries < 3) {
+            _dcRetries++;
+            clearTimeout(_dcRetryTimer);
+            _dcRetryTimer = setTimeout(function() { window._dailyCompletionistSync({ expectComplete: true }); }, 20000);
+        }
+        return d;
+    }).catch(function() { return null; }).then(function(d) { _dcInflight = null; return d; });
+    return _dcInflight;
+};
+
+// The Today card calls this when its task states change. Debounced.
+window._dailyCompletionistNudge = function(allDone) {
+    clearTimeout(_dcTimer);
+    _dcTimer = setTimeout(function() { window._dailyCompletionistSync({ expectComplete: allDone === true }); }, 2500);
+};
 
 // ---- Five-tier badge ladder (Bronze → Diamond) ----
 // Display copy of functions/src/badgeTiers.js ACTIVE + TIER_TICKETS. The server
