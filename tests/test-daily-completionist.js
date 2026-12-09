@@ -107,6 +107,7 @@ function seedAllProofs(h, uid, day, ms) {
     h.put(u + 'daily_action_counts/' + day + '_say_hi', { day: day });
     h.put(u + 'award_claims/' + day + '_tctv_watch_ticket', { day: day });
     h.put(u + 'daily_action_counts/' + day + '_flex', { count: 5 });
+    h.put(u + 'daily_action_counts/' + day + '_explore_topic', { day: day, awarded: 50 });
     h.put('active_predictions/' + uid, { uid: uid, direction: 'up', price: 1, time: ms, resolved: false });
     const user = h.get('users/' + uid) || {};
     user.lastSpinDate = new Date(ms).toISOString().slice(0, 10);
@@ -118,28 +119,29 @@ function newPlayer(h, extra) {
     return 'p1';
 }
 
-test('the six Today-card tasks are the whole set, in tile order', () => {
-    assert.deepStrictEqual(dc.TASKS.map(function (t) { return t.id; }), ['trifecta', 'spin', 'tctvWatch', 'pricePrediction', 'sayHi', 'flex']);
+test('the seven Today-card tasks are the whole set, in tile order (Explore is seventh)', () => {
+    assert.deepStrictEqual(dc.TASKS.map(function (t) { return t.id; }), ['trifecta', 'spin', 'tctvWatch', 'pricePrediction', 'sayHi', 'flex', 'exploreTopic']);
+    assert.strictEqual(dc.TASKS[6].label, 'Explore the channel of the day');
     assert.deepStrictEqual(dc.TASKS[0].parts, ['quiz', 'trivia', 'poll']);
     assert.strictEqual(dc.DAILY_COMPLETIONIST_XP, 250);
     assert.strictEqual(dc.DAILY_COMPLETIONIST_TICKETS, 10);
 });
 
 test('evaluate needs every task, and the trifecta needs quiz, trivia and poll', () => {
-    const all = { quiz: true, trivia: true, poll: true, spin: true, tctv: true, prediction: true, sayHi: true, flex: true, flexCount: 5 };
+    const all = { quiz: true, trivia: true, poll: true, spin: true, tctv: true, prediction: true, sayHi: true, flex: true, flexCount: 5, explore: true };
     assert.strictEqual(dc.evaluate(all).complete, true);
-    assert.strictEqual(dc.evaluate(all).done, 6);
+    assert.strictEqual(dc.evaluate(all).done, 7);
     Object.keys(all).filter(function (k) { return k !== 'flexCount'; }).forEach(function (k) {
         const p = Object.assign({}, all);
         p[k] = false;
         const r = dc.evaluate(p);
         assert.strictEqual(r.complete, false, k + ' missing must not complete the day');
-        assert.strictEqual(r.total, 6);
+        assert.strictEqual(r.total, 7);
     });
     const noPoll = dc.evaluate(Object.assign({}, all, { poll: false }));
     assert.strictEqual(noPoll.tasks[0].done, false);
     assert.deepStrictEqual(noPoll.tasks[0].parts, { quiz: true, trivia: true, poll: false });
-    assert.strictEqual(noPoll.done, 5);
+    assert.strictEqual(noPoll.done, 6);
 });
 
 test('first call writes the start day and an incomplete day pays nothing', async () => {
@@ -196,7 +198,9 @@ test('every task proven pays 250 XP and 10 tickets once, and counts 1', async ()
     const marker = h.get('users/p1/daily_action_counts/' + DAY0 + '_completionist');
     assert.strictEqual(marker.xp, 250);
     assert.strictEqual(marker.tickets, 10);
-    assert.strictEqual(h.get('users/p1/daily_points/' + DAY0).total, 250);
+    assert.strictEqual(marker.capExempt, true);
+    // Flat and cap-exempt: the 250 does not use up the daily_points room.
+    assert.strictEqual(h.get('users/p1/daily_points/' + DAY0), undefined);
 });
 
 test('retries and a second device do not pay the same day twice', async () => {
@@ -256,7 +260,7 @@ test('banned, sats-disabled and ledger-banned players earn nothing but still see
         const r = await dc.sync({ db: h.db, admin: h.admin, uid: uid, nowMs: T0 });
         assert.strictEqual(r.awarded, false);
         assert.strictEqual(r.reason, 'held');
-        assert.strictEqual(r.done, 6);
+        assert.strictEqual(r.done, 7);
         assert.strictEqual(h.get('users/p1').orangeTickets, 3);
     }
     const h2 = makeDb();
@@ -268,26 +272,45 @@ test('banned, sats-disabled and ledger-banned players earn nothing but still see
     assert.strictEqual(r2.reason, 'held');
 });
 
-test('XP follows the shared daily taper; tickets are always 10', async () => {
+test('flat 250 XP even past the daily cap, without using up daily_points room (Phil, Dec 9)', async () => {
+    for (const used of [0, 900, 1000, 5000]) {
+        const h = makeDb();
+        const uid = newPlayer(h);
+        seedAllProofs(h, uid, DAY0, T0);
+        if (used) h.put('users/p1/daily_points/' + DAY0, { total: used });
+        const r = await dc.sync({ db: h.db, admin: h.admin, uid: uid, nowMs: T0 });
+        assert.strictEqual(r.awarded, true, 'used ' + used);
+        assert.strictEqual(r.xp, 250, 'used ' + used);
+        assert.strictEqual(r.tickets, 10);
+        assert.strictEqual(h.get('users/p1').points, 350);
+        assert.strictEqual(h.get('users/p1').orangeTickets, 13);
+        const dp = h.get('users/p1/daily_points/' + DAY0);
+        assert.strictEqual(dp ? dp.total : 0, used, 'daily_points untouched');
+    }
+});
+
+test('Double XP doubles it once (500), the same rule as badge XP and the cert bonus; never more', async () => {
     const h = makeDb();
-    const uid = newPlayer(h);
+    const uid = newPlayer(h, { doubleXpUntil: T0 + 3600 * 1000 });
     seedAllProofs(h, uid, DAY0, T0);
-    h.put('users/p1/daily_points/' + DAY0, { total: 900 });
+    h.put('users/p1/daily_points/' + DAY0, { total: 1000 });
     const r = await dc.sync({ db: h.db, admin: h.admin, uid: uid, nowMs: T0 });
-    assert.strictEqual(r.awarded, true);
-    assert.strictEqual(r.xp, 62, 'quarter rate from 900 to 1,000 (floor 250 / 4)');
-    assert.strictEqual(r.tickets, 10);
-    assert.strictEqual(h.get('users/p1').orangeTickets, 13);
-    assert.strictEqual(h.get('users/p1').points, 162);
+    assert.strictEqual(r.xp, 500);
+    assert.strictEqual(r.doubled, true);
+    assert.strictEqual(r.tickets, 10, 'tickets are never doubled');
+    const marker = h.get('users/p1/daily_action_counts/' + DAY0 + '_completionist');
+    assert.strictEqual(marker.base, 250);
+    assert.strictEqual(marker.doubled, true);
+    // An expired window pays the flat 250.
     const h2 = makeDb();
-    const uid2 = newPlayer(h2);
+    const uid2 = newPlayer(h2, { doubleXpUntil: T0 - 1 });
     seedAllProofs(h2, uid2, DAY0, T0);
-    h2.put('users/p1/daily_points/' + DAY0, { total: 1000 });
     const r2 = await dc.sync({ db: h2.db, admin: h2.admin, uid: uid2, nowMs: T0 });
-    assert.strictEqual(r2.xp, 0);
-    assert.strictEqual(r2.tickets, 10);
-    assert.strictEqual(h2.get('users/p1').points, 100);
-    assert.strictEqual(h2.get('users/p1').orangeTickets, 13);
+    assert.strictEqual(r2.xp, 250);
+    assert.strictEqual(r2.doubled, false);
+    // Badge XP itself goes through planXpGrant (applyDailyXp), which doubles in the window.
+    assert.ok(/planXpGrant doubles it once/.test(read('functions/src/applyDailyXp.js')));
+    assert.strictEqual(dc.planCompletionistXp({}, T0).capExempt, true);
 });
 
 test('each task is individually required (server proofs)', async () => {
@@ -300,6 +323,7 @@ test('each task is individually required (server proofs)', async () => {
         prediction: function (h) { h.store.delete('active_predictions/p1'); },
         spin: function (h) { const u = h.get('users/p1'); u.lastSpinDate = '2026-01-01'; },
         sayHi: function (h, d) { h.store.delete('users/p1/daily_action_counts/' + d + '_say_hi'); },
+        exploreTopic: function (h, d) { h.store.delete('users/p1/daily_action_counts/' + d + '_explore_topic'); },
     };
     for (const name of Object.keys(removals)) {
         const h = makeDb();
@@ -309,7 +333,7 @@ test('each task is individually required (server proofs)', async () => {
         const r = await dc.sync({ db: h.db, admin: h.admin, uid: uid, nowMs: T0 });
         assert.strictEqual(r.awarded, false, name + ' missing');
         assert.strictEqual(r.reason, 'incomplete', name);
-        assert.strictEqual(r.done, 5, name);
+        assert.strictEqual(r.done, 6, name);
     }
 });
 
@@ -419,6 +443,92 @@ test('client: badge card shows a times-completed tracker and never writes the co
     assert.ok(js.includes("_sections['daily completionist']"));
     const today = read('today-card.js');
     assert.ok(today.includes('_dailyCompletionistNudge'));
+});
+
+test('immediate credit: proof ids that can finish a day, and the day they carry', () => {
+    ['_trivia', '_quest', '_say_hi', '_flex', '_explore_topic', '_tctv_watch_ticket'].forEach(function (suf) {
+        assert.strictEqual(dc.isTaskProofId(DAY0 + suf), true, suf);
+    });
+    ['_completionist', '_daily_five', '_beats_upload', 'once_x', 'flex', ''].forEach(function (id) {
+        assert.strictEqual(dc.isTaskProofId(id.charAt(0) === '_' ? DAY0 + id : id), false, id);
+    });
+    assert.strictEqual(dc.dayOfDocId(DAY0 + '_flex'), DAY0);
+    assert.strictEqual(dc.dayOfDocId('nope'), '');
+});
+
+test('immediate credit: the last task landing pays the day with no client call', async () => {
+    const h = makeDb();
+    const uid = newPlayer(h);
+    seedAllProofs(h, uid, DAY0, T0);
+    h.store.delete('users/p1/daily_action_counts/' + DAY0 + '_explore_topic');
+    const before = await dc.syncAfterTask({ db: h.db, admin: h.admin, uid: uid, day: DAY0, nowMs: T0, isGuest: function () { return Promise.resolve(false); } });
+    assert.strictEqual(before.awarded, false);
+    assert.strictEqual(before.done, 6);
+    // The explore claim writes its proof; the trigger runs syncAfterTask.
+    h.put('users/p1/daily_action_counts/' + DAY0 + '_explore_topic', { day: DAY0 });
+    const after = await dc.syncAfterTask({ db: h.db, admin: h.admin, uid: uid, day: DAY0, nowMs: T0 + 1000, isGuest: function () { return Promise.resolve(false); } });
+    assert.strictEqual(after.awarded, true);
+    assert.strictEqual(after.xp, 250);
+    assert.strictEqual(h.get('users/p1').badgeCounters.dailyCompletionist, 1);
+    // A second trigger (any later task write) pays nothing more.
+    const again = await dc.syncAfterTask({ db: h.db, admin: h.admin, uid: uid, day: DAY0, nowMs: T0 + 2000 });
+    assert.strictEqual(again.awarded, false);
+    assert.strictEqual(again.reason, 'already');
+    assert.strictEqual(h.get('users/p1').points, 350);
+});
+
+test('immediate credit: an old-day proof, a guest, or an error never pays and never throws', async () => {
+    const h = makeDb();
+    const uid = newPlayer(h);
+    seedAllProofs(h, uid, DAY0, T0);
+    assert.strictEqual(await dc.syncAfterTask({ db: h.db, admin: h.admin, uid: uid, day: '2026-01-01', nowMs: T0 }), null);
+    const g = await dc.syncAfterTask({ db: h.db, admin: h.admin, uid: uid, day: DAY0, nowMs: T0, isGuest: function () { return Promise.resolve(true); } });
+    assert.strictEqual(g.awarded, false);
+    assert.strictEqual(g.reason, 'guest');
+    assert.strictEqual(h.get('users/p1').points, 100);
+    const broken = { collection: function () { throw new Error('boom'); } };
+    assert.strictEqual(await dc.syncAfterTask({ db: broken, admin: h.admin, uid: uid, nowMs: T0 }), null);
+});
+
+test('immediate credit wiring: triggers on every proof source, Daily Spin hook, kill switch', () => {
+    const idx = read('functions/index.js');
+    [
+        ["exports.onDailyTaskProofWritten = onDocumentWritten('users/{uid}/daily_action_counts/{docId}'", 'trivia, quest, say hi, flex, explore'],
+        ["exports.onDailyTvClaimCreated = onDocumentCreated('users/{uid}/award_claims/{claimId}'", 'tctv'],
+        ["exports.onDailyPollVoteCreated = onDocumentCreated('polls/{day}/votes/{uid}'", 'poll'],
+        ["exports.onDailyPredictionWritten = onDocumentWritten('active_predictions/{uid}'", 'prediction'],
+    ].forEach(function (row) {
+        const at = idx.indexOf(row[0]);
+        assert.ok(at > 0, row[1]);
+        const body = idx.slice(at, idx.indexOf('\n});', at));
+        assert.ok(body.includes('if (await killSwitchIsOn()) return null;'), row[0] + ' checks the kill switch');
+        assert.ok(body.includes('_dcAfterTask('), row[0]);
+    });
+    const spin = idx.slice(idx.indexOf('exports.dailySpin = '), idx.indexOf('exports.dailySpin = ') + 14000);
+    assert.ok(spin.includes("if (result && result.countedDay) await _dcAfterTask(uid, '');"), 'Daily Spin credits the day right away');
+    const helper = idx.slice(idx.indexOf('async function _dcAfterTask('), idx.indexOf('exports.onDailyTaskProofWritten'));
+    assert.ok(helper.includes('killSwitchIsOn()'));
+    assert.ok(helper.includes('isGuestUid(admin, u)'));
+    const ks = require('../functions/src/killSwitch');
+    ['onDailyTaskProofWritten', 'onDailyTvClaimCreated', 'onDailyPollVoteCreated', 'onDailyPredictionWritten'].forEach(function (n) {
+        assert.ok(ks.gatedTriggerNames().indexOf(n) !== -1, n + ' listed as a self-checking trigger');
+    });
+    // The callable stays as the fallback and the tracker's data source.
+    assert.ok(idx.includes('exports.dailyCompletionistSync = dailyCompletionistSync;'));
+});
+
+test('client: tracker shows n/7 and lists the explore task; copy says past the cap and immediate', () => {
+    const js = read('badges.js');
+    assert.ok(js.includes('var DC_TOTAL_TASKS = 7;'));
+    assert.ok(js.includes("Finish all ' + DC_TOTAL_TASKS + ' daily tasks on the Today card in one day."));
+    assert.ok(js.includes('(even past the daily XP cap)'));
+    assert.ok(js.includes('credited as soon as the last task is done'));
+    // Labels and n/total come from the server task list, which now has seven rows.
+    assert.ok(js.includes("'Today: ' + s.done + ' of ' + s.total + ' tasks'"));
+    const bundle = read('bundle.src.js');
+    assert.ok(bundle.includes('var DC_TOTAL_TASKS = 7;'), 'bundle rebuilt');
+    const today = read('today-card.js');
+    assert.ok(today.includes("{ id: 'exploreTopic', el: exploreBtn, done: !!explored }"), 'Today card nudge covers the seventh tile');
 });
 
 test('search and FAQ are untouched until it ships', () => {

@@ -20,6 +20,17 @@
 //   pricePrediction Predict Price
 //   sayHi           Say hi (the claim, or a Global Chat post, as the tile shows)
 //   flex            Flex, FLEX_DAY_GOAL (5) actions
+//   exploreTopic    Explore the channel of the day (1 minute, exploreTopicTimer)
+//
+// Reward (Phil, Dec 9 2026): a flat 250 XP that ignores the daily taper and
+// the 1,000 cap (capExempt, like the certification bonus) and does not use up
+// daily_points room. Like every profile-XP grant (planXpGrant, badge XP
+// included), it is doubled once while the player's Double XP window is open.
+//
+// Credit is immediate: Firestore triggers on the task proof docs and the
+// Daily Spin callable call syncAfterTask, so the day is credited when the last
+// task lands, whether or not the player opens the badge. The callable
+// dailyCompletionistSync stays as the fallback and the tracker's data source.
 // Nothing here trusts a client value. Proofs are docs only Cloud Functions write.
 
 const { rewardBlocked } = require('./cipherClaim');
@@ -46,6 +57,7 @@ const TASKS = Object.freeze([
     Object.freeze({ id: 'pricePrediction', label: 'Predict Price' }),
     Object.freeze({ id: 'sayHi', label: 'Say hi' }),
     Object.freeze({ id: 'flex', label: 'Flex' }),
+    Object.freeze({ id: 'exploreTopic', label: 'Explore the channel of the day' }),
 ]);
 
 function utcDateKey(nowMs) {
@@ -83,11 +95,12 @@ function predictionPlacedOn(day, active, stats) {
 
 async function readProofs(db, uid, day, nowMs, user) {
     const base = db.collection('users').doc(uid);
-    const [five, flex, active, stats] = await Promise.all([
+    const [five, flex, active, stats, explore] = await Promise.all([
         dailyFive.proofsFor(db, uid, day),
         base.collection('daily_action_counts').doc(day + '_flex').get(),
         db.collection('active_predictions').doc(uid).get(),
         db.collection('prediction_stats').doc(uid).get(),
+        base.collection('daily_action_counts').doc(day + '_explore_topic').get(),
     ]);
     const u = user || {};
     const spun = u.lastSpinDate === day || u.lastSpinDate === utcDateKey(nowMs);
@@ -106,6 +119,7 @@ async function readProofs(db, uid, day, nowMs, user) {
         sayHi: five.sayHi === true || String(u.chatPostedDay || '') === day,
         flex: awardActions.flexDayStatus(flexCount).complete === true,
         flexCount: flexCount,
+        explore: !!(explore && explore.exists),
     };
 }
 
@@ -119,6 +133,7 @@ function evaluate(proofs) {
         pricePrediction: p.prediction === true,
         sayHi: p.sayHi === true,
         flex: p.flex === true,
+        exploreTopic: p.explore === true,
     };
     const tasks = TASKS.map(function (t) {
         const row = { id: t.id, label: t.label, done: done[t.id] === true };
@@ -213,7 +228,7 @@ async function sync(opts) {
     const count = counterOf(user);
 
     if (markerSnap.exists) {
-        const all = evaluate({ quiz: true, trivia: true, poll: true, spin: true, tctv: true, prediction: true, sayHi: true, flex: true, flexCount: awardActions.FLEX_DAY_GOAL || 5 });
+        const all = evaluate({ quiz: true, trivia: true, poll: true, spin: true, tctv: true, prediction: true, sayHi: true, flex: true, flexCount: awardActions.FLEX_DAY_GOAL || 5, explore: true });
         return statusBody({
             day: day, startDay: startDay, counting: counting, tasks: all.tasks, done: all.done, complete: true,
             creditedToday: true, count: count, reason: 'already',
@@ -229,6 +244,8 @@ async function sync(opts) {
     if (!counting) return statusBody(Object.assign(base, { reason: 'not_started' }));
     if (!result.complete) return statusBody(Object.assign(base, { reason: 'incomplete' }));
     if (rewardBlocked(user, ledger)) return statusBody(Object.assign(base, { reason: 'held' }));
+    // Trigger path only: a guest (anonymous, no real sign-in) never earns it.
+    if (typeof o.isGuest === 'function' && (await o.isGuest(uid))) return statusBody(Object.assign(base, { reason: 'guest' }));
 
     const dailyRef = userRef.collection('daily_points').doc(day);
     const written = await db.runTransaction(async function (tx) {
@@ -240,8 +257,8 @@ async function sync(opts) {
         const u = freshUser.data() || {};
         const l = freshLedger && freshLedger.exists ? (freshLedger.data() || {}) : {};
         if (rewardBlocked(u, l)) return { created: false, reason: 'held' };
-        const dailyUsed = daily.exists ? Number((daily.data() || {}).total || 0) : 0;
-        const split = planXpGrant({ base: DAILY_COMPLETIONIST_XP, user: u, now: nowMs, dailyUsed: dailyUsed });
+        void daily;
+        const split = planCompletionistXp(u, nowMs);
         const next = counterOf(u) + 1;
         const FieldValue = admin.firestore.FieldValue;
         const update = {};
@@ -256,12 +273,15 @@ async function sync(opts) {
         tx.set(markerRef, {
             day: day,
             xp: split.awarded,
+            base: split.base,
+            doubled: split.doubled === true,
+            capExempt: true,
             tickets: DAILY_COMPLETIONIST_TICKETS,
             count: next,
             at: FieldValue.serverTimestamp(),
         });
         tx.update(userRef, update);
-        if (split.awarded > 0) tx.set(dailyRef, { total: split.dailyXp }, { merge: true });
+        // Cap-exempt: the 250 does not use up the player's daily_points room.
         try {
             const rewardNotify = require('./rewardNotify');
             rewardNotify.apply(tx, db, FieldValue.serverTimestamp(), rewardNotify.plan({
@@ -275,12 +295,12 @@ async function sync(opts) {
         } catch (notifyErr) {
             console.warn('[dailyCompletionist] reward notify skipped:', notifyErr && notifyErr.message);
         }
-        return { created: true, count: next, xp: split.awarded };
+        return { created: true, count: next, xp: split.awarded, doubled: split.doubled === true };
     });
 
     if (written && written.created) {
         return statusBody(Object.assign(base, {
-            creditedToday: true, awarded: true, count: written.count, xp: written.xp,
+            creditedToday: true, awarded: true, count: written.count, xp: written.xp, doubled: written.doubled === true,
             tickets: DAILY_COMPLETIONIST_TICKETS, reason: 'awarded',
         }));
     }
@@ -288,6 +308,41 @@ async function sync(opts) {
     return statusBody(Object.assign(base, {
         creditedToday: lost, count: lost ? count + 1 : count, reason: written ? written.reason : 'unavailable',
     }));
+}
+
+// Flat 250: no taper, no daily cap. Doubled once in a Double XP window,
+// the same rule planXpGrant applies to badge XP and the cert bonus.
+function planCompletionistXp(user, nowMs) {
+    return planXpGrant({ base: DAILY_COMPLETIONIST_XP, user: user, now: nowMs, capExempt: true });
+}
+
+// Day keys a proof doc id or path can carry: YYYY-MM-DD at the start.
+function dayOfDocId(id) {
+    const m = /^(\d{4}-\d{2}-\d{2})(?:_|$)/.exec(String(id || ''));
+    return m ? m[1] : '';
+}
+
+// Which proof writes can finish a day. The completionist's own marker and the
+// daily-five marker are not tasks, so they never re-run the check.
+function isTaskProofId(id) {
+    const s = String(id || '');
+    if (!dayOfDocId(s)) return false;
+    return /_(trivia|quest|say_hi|flex|explore_topic)$/.test(s) || /_tctv_watch_ticket$/.test(s);
+}
+
+// Called by the task triggers and Daily Spin. Best effort: never throws, and
+// skips work for a proof that is not from the current day.
+async function syncAfterTask(opts) {
+    const o = opts || {};
+    const nowMs = Number(o.nowMs) || Date.now();
+    if (!o.uid) return null;
+    if (o.day && o.day !== offsetDateKey(nowMs)) return null;
+    try {
+        return await sync({ db: o.db, admin: o.admin, uid: o.uid, nowMs: nowMs, isGuest: o.isGuest });
+    } catch (e) {
+        console.warn('[dailyCompletionist] after task', e && e.message);
+        return null;
+    }
 }
 
 module.exports = {
@@ -309,4 +364,8 @@ module.exports = {
     ensureStartDay: ensureStartDay,
     takeRate: takeRate,
     sync: sync,
+    planCompletionistXp: planCompletionistXp,
+    dayOfDocId: dayOfDocId,
+    isTaskProofId: isTaskProofId,
+    syncAfterTask: syncAfterTask,
 };

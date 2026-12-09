@@ -4967,6 +4967,8 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
             await require('./src/comboActivity').noteComboZone(db, admin, uid, 'spin', getOffsetDateKey());
         }
     } catch (spinBadgeErr) { console.warn('[SPIN] badges', spinBadgeErr && spinBadgeErr.message); }
+    // Daily Completionist: the spin may be the last task of the day.
+    if (result && result.countedDay) await _dcAfterTask(uid, '');
 
     if (result && result.breakthrough && result.breakthrough.unlocked && result.breakthrough.badgeId) {
         const bipBadgeId = result.breakthrough.badgeId;
@@ -10031,6 +10033,45 @@ exports.sparkCitizenTeaser = sparkCitizenTeaser;
 // Daily Completionist: credits a day once every daily task has a server proof.
 const { dailyCompletionistSync } = require('./daily-completionist-callable');
 exports.dailyCompletionistSync = dailyCompletionistSync;
+
+// Daily Completionist, immediate credit: when a task proof lands, check the day
+// right away. sync re-reads every proof on the server and pays once per day.
+// Offline (kill switch): skip; the next task or the callable catches up.
+async function _dcAfterTask(uid, day) {
+    const dc = require('./src/dailyCompletionist');
+    try { if (await killSwitchIsOn()) return null; } catch (e) { return null; }
+    return dc.syncAfterTask({
+        db: db, admin: admin, uid: uid, day: day,
+        isGuest: function (u) { return require('./src/guestGate').isGuestUid(admin, u); },
+    });
+}
+exports.onDailyTaskProofWritten = onDocumentWritten('users/{uid}/daily_action_counts/{docId}', async (event) => {
+    if (!event.data || !event.data.after || !event.data.after.exists) return null;
+    const dc = require('./src/dailyCompletionist');
+    if (!dc.isTaskProofId(event.params.docId)) return null;
+    if (await killSwitchIsOn()) return null;
+    await _dcAfterTask(event.params.uid, dc.dayOfDocId(event.params.docId));
+    return null;
+});
+exports.onDailyTvClaimCreated = onDocumentCreated('users/{uid}/award_claims/{claimId}', async (event) => {
+    const dc = require('./src/dailyCompletionist');
+    if (!dc.isTaskProofId(event.params.claimId)) return null;
+    if (await killSwitchIsOn()) return null;
+    await _dcAfterTask(event.params.uid, '');
+    return null;
+});
+exports.onDailyPollVoteCreated = onDocumentCreated('polls/{day}/votes/{uid}', async (event) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(event.params.day || ''))) return null;
+    if (await killSwitchIsOn()) return null;
+    await _dcAfterTask(event.params.uid, event.params.day);
+    return null;
+});
+exports.onDailyPredictionWritten = onDocumentWritten('active_predictions/{uid}', async (event) => {
+    if (!event.data || !event.data.after || !event.data.after.exists) return null;
+    if (await killSwitchIsOn()) return null;
+    await _dcAfterTask(event.params.uid, '');
+    return null;
+});
 // Daily task: Explore the channel of the day (1 minute, server clock).
 const { exploreTopicTimer } = require('./explore-topic-callable');
 exports.exploreTopicTimer = exploreTopicTimer;

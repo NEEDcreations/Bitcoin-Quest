@@ -2475,12 +2475,14 @@ setTimeout(initBadges, 2000);
 
 // ---- Daily Completionist (one tier, repeatable, unlimited) ----
 // Display only. dailyCompletionistSync is the only thing that credits a day: it
-// checks the server proofs for every daily task and pays 250 XP and 10 Orange
-// Tickets once per day. This shows the count, today's progress and a toast.
+// checks the server proofs for every daily task (the seven Today tiles) and pays
+// a flat 250 XP (outside the daily cap; doubled in a Double XP window like other
+// badge XP) and 10 Orange Tickets once per day. Task triggers credit the day as
+// soon as the last task lands; this call is the fallback and the tracker. This shows the count, today's progress and a toast.
 // Counting starts the day the server first runs it, so everyone starts at 0.
 var DC_REWARD_XP = 250;
 var DC_REWARD_TICKETS = 10;
-var DC_TOTAL_TASKS = 6;
+var DC_TOTAL_TASKS = 7;
 var DC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var _dcState = null;
 var _dcInflight = null;
@@ -2542,7 +2544,7 @@ function _dcTooltipHtml() {
     var h = '<div class="bq-dc-tip" style="max-width:min(336px, calc(100vw - 24px));box-sizing:border-box;text-align:left;">' +
         '<div style="font-weight:800;color:#f7931a;margin-bottom:4px;">💯 Daily Completionist</div>' +
         '<div class="bq-dc-tip-count" style="font-size:0.72rem;margin-bottom:6px;">Completed <strong>' + n + '</strong> time' + (n === 1 ? '' : 's') + '</div>' +
-        '<div style="font-size:0.7rem;color:var(--text-muted,#bbb);margin-bottom:6px;">Finish every daily task on the Today card in one day. Each day you finish pays ' + DC_REWARD_XP + ' XP and ' + DC_REWARD_TICKETS + ' Orange Tickets. One tier, no limit: earn it every day.</div>';
+        '<div style="font-size:0.7rem;color:var(--text-muted,#bbb);margin-bottom:6px;">Finish all ' + DC_TOTAL_TASKS + ' daily tasks on the Today card in one day. Each day you finish pays ' + DC_REWARD_XP + ' XP (even past the daily XP cap) and ' + DC_REWARD_TICKETS + ' Orange Tickets, credited as soon as the last task is done. One tier, no limit: earn it every day.</div>';
     if (s && s.tasks && s.tasks.length) {
         h += '<div style="font-size:0.72rem;font-weight:700;margin-bottom:3px;">' + (s.creditedToday ? 'Today: done ✅' : 'Today: ' + s.done + ' of ' + s.total + ' tasks') + '</div>' +
             '<ul style="list-style:none;margin:0;padding:0;font-size:0.7rem;">' + s.tasks.map(_dcTaskRow).join('') + '</ul>';
