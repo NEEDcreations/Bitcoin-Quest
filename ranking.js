@@ -510,6 +510,9 @@ var APP_CHECK_CALLABLES = {
 // authenticator session is missing or expired. Concurrent failures share
 // that prompt, then each retries once. Establishing the session (totpCheck
 // and the other authenticator calls) must not re-enter this path.
+// A remembered device (30 days on the server) is tried quietly first, once,
+// shared by every failing call. The code prompt only opens when that device
+// is missing, expired, revoked, or the quiet check could not run.
 var MFA_EARN_CANCEL_MSG = 'Enter your authenticator code to keep earning rewards';
 var MFA_SESSION_RECHECK_MS = 12 * 60 * 60 * 1000;
 var MFA_SESSION_REFRESH_SKIP = {
@@ -566,35 +569,49 @@ function mfaStampSession(body, overwrite) {
     return body;
 }
 
-window._ensureAuthenticatorSession = function () {
+// Resolves 'resumed' when the remembered device reopened the session without
+// a prompt, true when the player entered a code. opts.skipQuiet is for callers
+// that already tried the remembered device themselves.
+function mfaQuietResume(opts) {
+    if (opts && opts.skipQuiet) return Promise.resolve(false);
+    var user = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+    if (!user || user.isAnonymous || typeof window._serverTotpAllows !== 'function') return Promise.resolve(false);
+    return Promise.resolve().then(function () { return window._serverTotpAllows(user.uid); })
+        .then(function (open) { return open === true; }, function () { return false; });
+}
+
+window._ensureAuthenticatorSession = function (opts) {
     if (_mfaRefreshInflight) return _mfaRefreshInflight;
     window._mfaPromptOpen = true;
-    var inner = new Promise(function (resolve, reject) {
-        window._mfaRefreshResolve = function () {
-            window._mfaRefreshResolve = null;
-            window._mfaRefreshReject = null;
-            resolve(true);
-        };
-        window._mfaRefreshReject = function () {
-            window._mfaRefreshResolve = null;
-            window._mfaRefreshReject = null;
-            window._mfaRefreshDeclined = true;
-            var err = new Error(MFA_EARN_CANCEL_MSG);
-            err.code = 'failed-precondition';
-            err.mfaCancelled = true;
-            reject(err);
-        };
-        if (typeof window._showTotpSignInChallenge !== 'function') {
-            window._mfaRefreshReject();
-            return;
-        }
-        window._showTotpSignInChallenge({ purpose: 'refresh' });
+    var inner = mfaQuietResume(opts).then(function (resumed) {
+        if (resumed) return 'resumed';
+        return new Promise(function (resolve, reject) {
+            window._mfaRefreshResolve = function () {
+                window._mfaRefreshResolve = null;
+                window._mfaRefreshReject = null;
+                resolve(true);
+            };
+            window._mfaRefreshReject = function () {
+                window._mfaRefreshResolve = null;
+                window._mfaRefreshReject = null;
+                window._mfaRefreshDeclined = true;
+                var err = new Error(MFA_EARN_CANCEL_MSG);
+                err.code = 'failed-precondition';
+                err.mfaCancelled = true;
+                reject(err);
+            };
+            if (typeof window._showTotpSignInChallenge !== 'function') {
+                window._mfaRefreshReject();
+                return;
+            }
+            window._showTotpSignInChallenge({ purpose: 'refresh' });
+        });
     });
-    _mfaRefreshInflight = inner.then(function (ok) {
+    _mfaRefreshInflight = inner.then(function (how) {
         _mfaRefreshInflight = null;
         window._mfaPromptOpen = false;
         window._mfaRefreshDeclined = false;
-        return ok;
+        return how;
     }, function (err) {
         _mfaRefreshInflight = null;
         window._mfaPromptOpen = false;
@@ -626,7 +643,7 @@ window._promptAuthenticatorIfStale = function (opts) {
         if (typeof document !== 'undefined' && document.getElementById && document.getElementById('totpSignInOverlay')) {
             return false;
         }
-        return window._ensureAuthenticatorSession().then(function () { return true; }, function () { return false; });
+        return window._ensureAuthenticatorSession({ skipQuiet: true }).then(function () { return true; }, function () { return false; });
     }, function () { return false; });
 };
 
@@ -686,7 +703,7 @@ function installMfaCallablePatch() {
                 return callable(body);
             });
             };
-            function attempt(body, allowRefresh) {
+            function attempt(body, stage) {
                 var pending;
                 if (name !== 'totpRevokeDevice' && typeof flushPendingDeviceRevokes === 'function') {
                     var flushUser = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
@@ -698,14 +715,17 @@ function installMfaCallablePatch() {
                 }
                 if (!pending) pending = runCallable(body);
                 return pending.catch(function (err) {
-                    if (!allowRefresh || MFA_SESSION_REFRESH_SKIP[name] || !mfaIsAuthenticatorSessionError(err)) throw err;
+                    if (stage >= 2 || MFA_SESSION_REFRESH_SKIP[name] || !mfaIsAuthenticatorSessionError(err)) throw err;
                     if (typeof window._ensureAuthenticatorSession !== 'function') throw err;
-                    return window._ensureAuthenticatorSession().then(function () {
-                        return attempt(mfaStampSession(body, true), false);
+                    // Stage 0: try the remembered device quietly, then prompt if needed.
+                    // After a quiet resume the server still said no (stage 1): prompt once
+                    // and retry once more. Never more than three calls.
+                    return window._ensureAuthenticatorSession({ skipQuiet: stage >= 1 }).then(function (how) {
+                        return attempt(mfaStampSession(body, true), (stage === 0 && how === 'resumed') ? 1 : 2);
                     });
                 });
             }
-            return attempt(payload, true);
+            return attempt(payload, 0);
         };
     }
     wrapped._mfaPatched = true;
