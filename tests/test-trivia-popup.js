@@ -24,7 +24,7 @@ add('index.html and 404.html share the trivia bundle pin', function() {
     const index = read('index.html');
     const html404 = read('404.html');
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2829'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2835'"));
     assert.ok(index.includes('bundle.min.js?v=20261209_v2808'));
     assert.strictEqual((index.match(/bundle\.min\.js\?v=20261209_v2808/g) || []).length, 2);
     assert.ok(html404.includes('bundle.min.js?v=20261209_v2808'));
