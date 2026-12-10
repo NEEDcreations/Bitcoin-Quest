@@ -130,5 +130,55 @@ test('public_profiles mirrors the server-only role fields, and rules still block
     assert.ok(serverKeys.includes("'coreContributorUntil'"));
 });
 
+// WCAG contrast of rank chip ink against the chip fill, with any rgba fill
+// composited over the dark chat surface (#0f172a), OLED black, and a light card (#ffffff).
+function parseColor(str) {
+    const s = String(str).trim();
+    let m = s.match(/^#([0-9a-f]{6})$/i);
+    if (m) return { r: parseInt(m[1].slice(0, 2), 16), g: parseInt(m[1].slice(2, 4), 16), b: parseInt(m[1].slice(4, 6), 16), a: 1 };
+    m = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
+    if (m) return { r: +m[1], g: +m[2], b: +m[3], a: m[4] == null ? 1 : +m[4] };
+    throw new Error('bad color ' + s);
+}
+function over(fg, bg) {
+    return { r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a), a: 1 };
+}
+function lum(c) {
+    const ch = [c.r, c.g, c.b].map(function (v) { v = v / 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+function ratio(a, b) {
+    const la = lum(a), lb = lum(b);
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+function styleProp(style, name) {
+    const m = String(style).match(new RegExp('(?:^|;)' + name + ':([^;]+)'));
+    return m ? m[1] : '';
+}
+
+test('TOP 10, TOP 25, and TOP 50 chips read at 4.5:1 or better on dark, OLED, and light surfaces', () => {
+    const ctx = loadHelpers();
+    const surfaces = { dark: '#0f172a', oled: '#000000', light: '#ffffff' };
+    ['top10', 'top25', 'top50'].forEach(function (tag) {
+        const chip = Array.from(ctx.window._idBadgesFromProfile({ rankTag: tag }))[0];
+        assert.ok(chip && chip.kind === 'rank', tag + ' chip');
+        const ink = parseColor(styleProp(chip.style, 'color'));
+        const fill = parseColor(styleProp(chip.style, 'background'));
+        Object.keys(surfaces).forEach(function (name) {
+            const bg = over(fill, parseColor(surfaces[name]));
+            const r = ratio(over(ink, bg), bg);
+            assert.ok(r >= 4.5, chip.label + ' on ' + name + ' is ' + r.toFixed(2) + ':1');
+        });
+    });
+});
+
+test('rank chips keep their labels and gold / silver / bronze fills', () => {
+    const ctx = loadHelpers();
+    const labels = ['top10', 'top25', 'top50'].map(function (t) { return Array.from(ctx.window._idBadgesFromProfile({ rankTag: t }))[0].label; });
+    assert.deepStrictEqual(labels, ['TOP 10', 'TOP 25', 'TOP 50']);
+    const top10 = Array.from(ctx.window._idBadgesFromProfile({ rankTag: 'top10' }))[0];
+    assert.ok(/background:#facc15/.test(top10.style), 'gold fill');
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exit(1);
