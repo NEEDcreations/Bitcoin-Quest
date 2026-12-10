@@ -206,7 +206,9 @@ service cloud.firestore {
         'shareCardsShown',
         // Which earned tag shows next to the name. Value shape checked in
         // profileShapeOk; syncPublicProfile mirrors it only while it is held.
-        'shownTag'
+        'shownTag',
+        // Settings language (Google Translate code). Value checked in profileShapeOk.
+        'btc_lang'
       ];
     }
 
@@ -507,6 +509,10 @@ service cloud.firestore {
             || request.resource.data.inviteCard == 'open'
             || request.resource.data.inviteCard == 'min'
             || request.resource.data.inviteCard == 'off')
+          // Language pick. Owner may only store a known Google Translate code. Delete is allowed.
+          && (!changed.hasAny(['btc_lang'])
+            || !('btc_lang' in request.resource.data)
+            || request.resource.data.btc_lang in ['es', 'pt', 'fr', 'de', 'it', 'nl', 'ru', 'uk', 'ar', 'zh-CN', 'zh-TW', 'ja', 'ko', 'hi', 'th', 'vi', 'tr', 'pl', 'sv', 'cs'])
           // Experience Mode. Owner may only store the four whitelisted mode ids.
           && (!changed.hasAny(['experienceMode'])
             || !('experienceMode' in request.resource.data)

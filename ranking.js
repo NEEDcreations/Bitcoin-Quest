@@ -4106,6 +4106,7 @@ async function loadUser(uid, prefetchedDoc) {
     if (doc.exists) {
         currentUser = { uid, ...doc.data() };
         docSaysTotp = !!(currentUser && currentUser.totpEnabled);
+        if (typeof window.bqSyncLangFromAccount === 'function') { try { window.bqSyncLangFromAccount(currentUser); } catch (e) {} }
         // Cache profile for instant next-load. The display snapshot is a separate,
         // non-sensitive projection and is not allowed to grant anything.
         // twoFa is explicit: true, false, or left unknown when the doc has no flag.
@@ -11996,73 +11997,190 @@ function accountDeleteRowHtml(user) {
 }
 
 // Language translation via Google Translate
+/* LANG_START */
+// Pick A (Dec 7): retry until the widget applies, Arabic gets lang+dir=rtl, success shows only
+// once the page is really translated, user chat stays in its own language (notranslate in
+// global-chat.js), and the pick is saved as users.btc_lang so it follows the account.
+var BQ_LANGS = ['es', 'pt', 'fr', 'de', 'it', 'nl', 'ru', 'uk', 'ar', 'zh-CN', 'zh-TW', 'ja', 'ko', 'hi', 'th', 'vi', 'tr', 'pl', 'sv', 'cs'];
+var BQ_RTL_LANGS = ['ar'];
+function bqLangOk(lang) {
+    return typeof lang === 'string' && BQ_LANGS.indexOf(lang) !== -1;
+}
+
+function bqSetLangCookie(lang) {
+    document.cookie = 'googtrans=/en/' + lang + '; path=/;';
+    document.cookie = 'googtrans=/en/' + lang + '; path=/; domain=.' + location.hostname;
+}
+
+function bqClearLangCookie() {
+    document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
+    document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.' + location.hostname;
+    document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=' + location.hostname;
+}
+
+// Arabic reads right to left. English (or any reset) restores lang=en, dir=ltr.
+function bqApplyLangDir(lang) {
+    var el = document.documentElement;
+    if (!el) return;
+    if (bqLangOk(lang)) {
+        el.setAttribute('lang', lang);
+        el.setAttribute('dir', BQ_RTL_LANGS.indexOf(lang) !== -1 ? 'rtl' : 'ltr');
+    } else {
+        el.setAttribute('lang', 'en');
+        el.setAttribute('dir', 'ltr');
+    }
+}
+
+// True only after Google Translate has switched the page (it adds translated-ltr/rtl on <html>).
+function bqLangApplied(lang) {
+    var el = document.documentElement;
+    var cls = el && el.className ? String(el.className) : '';
+    if (!/(^|\s)translated-(ltr|rtl)(\s|$)/.test(cls)) return false;
+    var combo = document.querySelector('.goog-te-combo');
+    return !combo || combo.value === lang;
+}
+
+var _bqGtReady = false;
+var _bqGtCallbacks = [];
+function _bqFlushGt() {
+    var list = _bqGtCallbacks.splice(0, _bqGtCallbacks.length);
+    list.forEach(function(fn) { try { fn(); } catch (e) {} });
+}
+// Load the hidden widget once; queue work until it is ready.
+function bqLoadTranslateWidget(cb) {
+    if (typeof cb === 'function') _bqGtCallbacks.push(cb);
+    if (_bqGtReady) { _bqFlushGt(); return; }
+    if (document.getElementById('gtranslate')) return;
+    window.googleTranslateReady = function() {
+        try {
+            new google.translate.TranslateElement({ pageLanguage: 'en', autoDisplay: false }, 'gtranslateWidget');
+        } catch (e) {}
+        _bqGtReady = true;
+        _bqFlushGt();
+    };
+    if (!document.getElementById('gtranslateWidget')) {
+        const div = document.createElement('div');
+        div.id = 'gtranslateWidget';
+        div.style.display = 'none';
+        document.body.appendChild(div);
+    }
+    const s = document.createElement('script');
+    s.id = 'gtranslate';
+    s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateReady';
+    document.head.appendChild(s);
+}
+
+var _bqLangTimer = null;
+// Retry until the combo exists, select the language, and keep nudging until the page is
+// translated (the first change after the widget loads is often ignored).
+function triggerGoogleTranslate(lang, opts) {
+    opts = opts || {};
+    if (!bqLangOk(lang)) return;
+    if (_bqLangTimer) { clearInterval(_bqLangTimer); _bqLangTimer = null; }
+    var tries = 0;
+    var max = opts.maxTries || 50;
+    var picked = false;
+    function stop() {
+        if (_bqLangTimer) { clearInterval(_bqLangTimer); _bqLangTimer = null; }
+    }
+    function tick() {
+        tries++;
+        if (bqLangApplied(lang)) {
+            stop();
+            if (typeof opts.onApplied === 'function') opts.onApplied();
+            return;
+        }
+        var sel = document.querySelector('.goog-te-combo');
+        if (sel && (!picked || sel.value !== lang || tries % 10 === 0)) {
+            sel.value = lang;
+            sel.dispatchEvent(new Event('change'));
+            picked = true;
+        }
+        if (tries >= max) {
+            stop();
+            if (typeof opts.onTimeout === 'function') opts.onTimeout();
+        }
+    }
+    _bqLangTimer = setInterval(tick, opts.intervalMs || 300);
+    tick();
+}
+
+// users.btc_lang: the signed-in pick, so it follows the account. localStorage stays the
+// fast cache and the signed-out fallback. Rules allow only the codes in BQ_LANGS.
+function bqSaveLangToAccount(lang) {
+    try {
+        if (typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+        if (typeof db === 'undefined' || !db) return;
+        var value = bqLangOk(lang) ? lang : firebase.firestore.FieldValue.delete();
+        db.collection('users').doc(auth.currentUser.uid).update({ btc_lang: value }).catch(function() {});
+        if (typeof currentUser !== 'undefined' && currentUser) {
+            if (bqLangOk(lang)) currentUser.btc_lang = lang; else delete currentUser.btc_lang;
+        }
+    } catch (e) {}
+}
+
+// Called after the user doc loads. Applies the account language on a new device.
+window.bqSyncLangFromAccount = function(user) {
+    var acct = user && user.btc_lang;
+    if (!bqLangOk(acct)) return false;
+    var local = '';
+    try { local = localStorage.getItem('btc_lang') || ''; } catch (e) {}
+    if (local === acct) return false;
+    try { localStorage.setItem('btc_lang', acct); } catch (e) {}
+    bqSetLangCookie(acct);
+    bqApplyLangDir(acct);
+    bqLoadTranslateWidget(function() { triggerGoogleTranslate(acct); });
+    return true;
+};
+
 function changeLanguage(lang) {
     const status = document.getElementById('langStatus');
     if (!lang) {
         // Reset to English - clear storage/cookies then reload (in-place DOM cleanup is unreliable after GT mutation)
-        document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-        document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=.' + location.hostname;
-        document.cookie = 'googtrans=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=' + location.hostname;
+        bqClearLangCookie();
         localStorage.setItem('btc_lang', '');
+        bqApplyLangDir('');
+        bqSaveLangToAccount('');
         if (status) status.innerHTML = '<span style="color:#22c55e;">✅ Reloading in English...</span>';
         setTimeout(function() { location.reload(); }, 400);
         return;
     }
+    if (!bqLangOk(lang)) return;
     localStorage.setItem('btc_lang', lang);
-    document.cookie = 'googtrans=/en/' + lang + '; path=/;';
-    document.cookie = 'googtrans=/en/' + lang + '; path=/; domain=.' + location.hostname;
+    bqSetLangCookie(lang);
+    bqApplyLangDir(lang);
+    bqSaveLangToAccount(lang);
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Translating...</span>';
-    // Load Google Translate if not loaded
-    if (!document.getElementById('gtranslate')) {
-        const s = document.createElement('script');
-        s.id = 'gtranslate';
-        s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateReady';
-        document.head.appendChild(s);
-        window.googleTranslateReady = function() {
-            new google.translate.TranslateElement({ pageLanguage: 'en', autoDisplay: false }, 'gtranslateWidget');
-            setTimeout(() => {
-                triggerGoogleTranslate(lang);
+    bqLoadTranslateWidget(function() {
+        triggerGoogleTranslate(lang, {
+            onApplied: function() {
                 if (status) status.innerHTML = '<span style="color:#22c55e;">✅ Translated!</span>';
-            }, 1500);
-        };
-        // Hidden widget container
-        const div = document.createElement('div');
-        div.id = 'gtranslateWidget';
-        div.style.display = 'none';
-        document.body.appendChild(div);
-    } else {
-        triggerGoogleTranslate(lang);
-        if (status) status.innerHTML = '<span style="color:#22c55e;">✅ Translated!</span>';
-    }
+            },
+            onTimeout: function() {
+                if (status) status.innerHTML = '<span style="color:var(--text-muted);">Still translating. If the page stays in English, reload once.</span>';
+            }
+        });
+    });
 }
 
-function triggerGoogleTranslate(lang) {
-    const sel = document.querySelector('.goog-te-combo');
-    if (sel) {
-        sel.value = lang;
-        sel.dispatchEvent(new Event('change'));
-    }
-}
-
-// Restore language on load
+// Restore language on load, and re-apply after big repaints (route changes) if it slipped.
 (function() {
-    const saved = localStorage.getItem('btc_lang');
-    if (saved) {
-        document.cookie = 'googtrans=/en/' + saved + '; path=/;';
-        document.cookie = 'googtrans=/en/' + saved + '; path=/; domain=.' + location.hostname;
-        const s = document.createElement('script');
-        s.id = 'gtranslate';
-        s.src = 'https://translate.google.com/translate_a/element.js?cb=googleTranslateReady';
-        document.head.appendChild(s);
-        window.googleTranslateReady = function() {
-            new google.translate.TranslateElement({ pageLanguage: 'en', autoDisplay: false }, 'gtranslateWidget');
-        };
-        const div = document.createElement('div');
-        div.id = 'gtranslateWidget';
-        div.style.display = 'none';
-        document.body.appendChild(div);
+    var saved = '';
+    try { saved = localStorage.getItem('btc_lang') || ''; } catch (e) {}
+    if (bqLangOk(saved)) {
+        bqSetLangCookie(saved);
+        bqApplyLangDir(saved);
+        bqLoadTranslateWidget(function() { triggerGoogleTranslate(saved); });
+    }
+    if (typeof window.addEventListener === 'function') {
+        window.addEventListener('hashchange', function() {
+            var cur = '';
+            try { cur = localStorage.getItem('btc_lang') || ''; } catch (e) {}
+            if (bqLangOk(cur) && _bqGtReady && !bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
+        });
     }
 })();
+/* LANG_END */
 
 
 // Soundscapes
