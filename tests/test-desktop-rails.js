@@ -17,18 +17,44 @@ const html = read('index.html');
 const ads = read('ads.js');
 const chat = read('global-chat.js');
 
-test('script is loaded by index.html and 404.html with the SW v2845 buster', () => {
-    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2848" defer></script>'));
-    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2848" defer></script>'));
+test('script is loaded by index.html and 404.html with the SW v2856 buster', () => {
+    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2856" defer></script>'));
+    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2856" defer></script>'));
     assert.strictEqual(read('index.html'), read('404.html'));
 });
-test('rails are gated to 1280px and signed-in Home', () => {
+test('rails are gated to 1280px for signed-in and signed-out Home', () => {
     assert.ok(rails.includes('MIN_VIEWPORT = 1280'));
     assert.ok(rails.includes("classList.contains('home-signed-in')"));
-    assert.ok(/window\.innerWidth < MIN_VIEWPORT \|\| !isSignedIn\(\)/.test(rails));
-    // every layout rule is behind .bq-rails-on, and the rails are hidden by default
+    assert.ok(/if \(window\.innerWidth < MIN_VIEWPORT\) return false;/.test(rails));
+    assert.ok(!/window\.innerWidth < MIN_VIEWPORT \|\| !isSignedIn\(\)/.test(rails));
+    assert.ok(rails.includes('if (!isSignedIn()) return;'));
+    // injected rules still hide rails until the page CSS or .bq-rails-on shows them
     assert.ok(rails.includes("'.bq-rail{display:none}'"));
     assert.ok(!/'\.home-inner\{/.test(rails));
+});
+test('first paint CSS and markup show the columns before desktop-rails.js runs', () => {
+    const styleEnd = html.indexOf('</style>');
+    const style = html.slice(0, styleEnd);
+    const railsAt = html.indexOf('id="bqRailLeft"');
+    const scriptAt = html.indexOf('<script src="/desktop-rails.js?');
+    assert.ok(railsAt > 0 && railsAt < scriptAt, 'rail markup is in the document before the deferred script');
+    assert.ok(html.indexOf('id="bqRailRight"') < scriptAt);
+    assert.ok(style.includes('.bq-rail { display: none; }'));
+    assert.ok(style.includes('@media (min-width: 1280px)'));
+    assert.ok(style.includes('html:not(.bq-rails-off) #home:not(.bq-rails-off)'));
+    assert.ok(style.includes('flex: 0 0 650px'));
+    const start = style.indexOf('Desktop Home columns');
+    const columns = style.slice(start, style.indexOf('.home-logos { display: flex', start));
+    const flexAt = columns.indexOf('display: flex; flex-direction: column');
+    const selector = columns.slice(columns.lastIndexOf('html:not(.bq-rails-off)', flexAt), flexAt);
+    assert.ok(selector.includes('#home:not(.bq-rails-off) .bq-rail'));
+    assert.ok(!selector.includes('home-signed-in'), 'wide columns do not wait for the signed-in class');
+    assert.ok(html.includes('Sign in to start a streak.'));
+    assert.ok(html.includes('Sign in to track today.'));
+    assert.ok(html.includes('Sign in to see the top 10.'));
+    assert.ok(html.includes('Sign in to say hi to the community.'));
+    assert.ok(html.includes('html.home-signed-in .bq-rail-guest'));
+    assert.ok(style.indexOf('--bq-rail-w') > 0);
 });
 test('rails open no Firestore listeners and never touch db directly', () => {
     assert.ok(!/onSnapshot|\.collection\(|\bdb\./.test(rails));
@@ -61,7 +87,11 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
             addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
             insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
             querySelector(sel) { return sel === '.home-inner' ? els.inner : sel === '#bqRailAd' ? els.bqRailAd : null; },
-            set innerHTML(v) { this._h = v; if (/bqRailAd/.test(v)) els.bqRailAd = mk('bqRailAd'); }, get innerHTML() { return this._h || ''; },
+            set innerHTML(v) {
+                this._h = v;
+                var re = /id="([^"]+)"/g, m;
+                while ((m = re.exec(String(v)))) { if (!els[m[1]]) els[m[1]] = mk(m[1]); }
+            }, get innerHTML() { return this._h || ''; },
             set textContent(v) { this._t = v; }, get textContent() { return this._t || ''; } };
         els[id] = el; return el;
     };
@@ -91,6 +121,34 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
     win.innerWidth = 1400; els.main.clientWidth = 800; win._bqRails.evaluate();
     assert.ok(!win._bqRails.isActive(), 'inactive when #main is too narrow for 650px + two rails');
     assert.ok(!els.home.classList.contains('bq-rails-on'));
+    assert.ok(els.home.classList.contains('bq-rails-off'));
+    // Signed-out wide Home keeps the columns and does not read Firestore.
+    win.innerWidth = 1800; els.main.clientWidth = 1600;
+    docEl.classList.remove('home-signed-in');
+    global.currentUser = { streak: 42 };
+    var fetches = 0;
+    var trackers = 0;
+    win._lbSnapRead = function () { return null; };
+    win._lbSnapFresh = function () { return false; };
+    win._lbSnapFetch = function () { fetches++; return Promise.resolve(); };
+    win.startUnreadTracker = function () { trackers++; };
+    win._bqChatPreview = [{ name: 'Ada', text: 'hello from a signed-in session' }];
+    try { global.localStorage = { getItem: function (k) { return k === 'hasUsedChat' ? '1' : null; } }; } catch (e) {}
+    win._bqRails.evaluate();
+    assert.ok(win._bqRails.isActive(), 'signed-out wide home still has the columns');
+    assert.ok(els.home.classList.contains('bq-rails-on'));
+    assert.strictEqual(fetches, 0, 'signed-out does not fetch the leaderboard');
+    assert.strictEqual(trackers, 0, 'signed-out does not start the chat listener');
+    assert.ok(els.bqRailStreak && /Sign in to start a streak/.test(els.bqRailStreak.innerHTML));
+    assert.ok(!/42/.test(els.bqRailStreak.innerHTML || ''), 'signed-out streak is not the player streak');
+    assert.ok(els.bqRailChat && /Sign in to say hi/.test(els.bqRailChat.innerHTML));
+    assert.ok(!/Ada/.test(els.bqRailChat.innerHTML || ''), 'signed-out chat does not show the preview');
+    assert.ok(els.bqRailTop && /Sign in to see the top 10/.test(els.bqRailTop.innerHTML));
+    docEl.classList.add('home-signed-in');
+    win._bqRails.evaluate();
+    assert.ok(win._bqRails.isActive(), 'signing back in keeps the columns');
+    assert.ok(/🔥 42/.test(els.bqRailStreak.innerHTML), 'signed-in streak returns');
+    assert.ok(fetches >= 1, 'signed-in may refresh the leaderboard snapshot');
 });
 test('More quests is two columns on wide screens and one column on phones', () => {
     const wide = html.slice(html.indexOf('@media (min-width: 901px) {\n            #todayMorePanel'));

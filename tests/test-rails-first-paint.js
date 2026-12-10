@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+// First paint of Home at 1280px and wider is the multi-column layout for
+// signed-out and signed-in visitors, before desktop-rails.js runs.
+'use strict';
+const assert = require('assert');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const root = path.join(__dirname, '..');
+const PORT = 8877;
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+    try { fn(); console.log('✅ ' + name); passed++; }
+    catch (e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
+}
+
+const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    let p = decodeURIComponent(u.pathname);
+    if (p === '/') p = '/index.html';
+    const file = path.normalize(path.join(root, p));
+    if (!file.startsWith(root)) { res.writeHead(403); res.end(); return; }
+    fs.readFile(file, (err, data) => {
+        if (err) { res.writeHead(404); res.end('missing'); return; }
+        const ext = path.extname(file);
+        const type = ext === '.html' ? 'text/html' : ext === '.js' ? 'text/javascript' : 'application/octet-stream';
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+        res.end(data);
+    });
+});
+
+function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+const cdp = { next: 1, wait: {} };
+function send(ws, method, params, sessionId) {
+    const id = cdp.next++;
+    const msg = { id, method, params: params || {} };
+    if (sessionId) msg.sessionId = sessionId;
+    ws.send(JSON.stringify(msg));
+    return new Promise((resolve, reject) => {
+        const t = setTimeout(() => reject(new Error('timeout ' + method)), 20000);
+        cdp.wait[id] = (m) => {
+            clearTimeout(t);
+            if (m.error) reject(new Error(method + ' ' + JSON.stringify(m.error)));
+            else resolve(m.result || {});
+        };
+    });
+}
+
+const MEASURE = `(() => {
+  const home = document.getElementById('home');
+  const inner = document.querySelector('#home .home-inner');
+  const left = document.getElementById('bqRailLeft');
+  const right = document.getElementById('bqRailRight');
+  const guest = document.querySelector('#bqRailStreak .bq-rail-guest');
+  const member = document.querySelector('#bqRailStreak .bq-rail-member');
+  const todayGuest = document.getElementById('bqRailTodayGuest');
+  const topGuest = document.querySelector('#bqRailTop .bq-rail-guest');
+  const chatGuest = document.querySelector('#bqRailChat .bq-rail-guest');
+  const cs = (el) => el ? getComputedStyle(el) : null;
+  const box = (el) => el ? el.getBoundingClientRect() : null;
+  return {
+    signed: document.documentElement.classList.contains('home-signed-in'),
+    railsOnClass: !!(home && home.classList.contains('bq-rails-on')),
+    flexDirection: cs(home) && cs(home).flexDirection,
+    alignItems: cs(home) && cs(home).alignItems,
+    innerWidth: inner ? Math.round(inner.getBoundingClientRect().width) : 0,
+    railDisplay: cs(left) && cs(left).display,
+    rightDisplay: cs(right) && cs(right).display,
+    railWidth: box(left) ? Math.round(box(left).width) : 0,
+    rightWidth: box(right) ? Math.round(box(right).width) : 0,
+    leftX: box(left) ? Math.round(box(left).x) : 0,
+    innerX: box(inner) ? Math.round(box(inner).x) : 0,
+    rightX: box(right) ? Math.round(box(right).x) : 0,
+    guestDisplay: cs(guest) && cs(guest).display,
+    memberDisplay: cs(member) && cs(member).display,
+    todayGuest: cs(todayGuest) && cs(todayGuest).display,
+    topGuest: cs(topGuest) && cs(topGuest).display,
+    chatGuest: cs(chatGuest) && cs(chatGuest).display,
+    guestText: guest ? guest.textContent : ''
+  };
+})()`;
+
+function columnsOn(m, label) {
+    assert.strictEqual(m.railDisplay, 'flex', label + ' left rail display ' + m.railDisplay);
+    assert.strictEqual(m.rightDisplay, 'flex', label + ' right rail display');
+    assert.strictEqual(m.flexDirection, 'row', label + ' home flex direction');
+    assert.strictEqual(m.alignItems, 'flex-start', label + ' home align');
+    assert.strictEqual(m.innerWidth, 650, label + ' center width ' + m.innerWidth);
+    assert.ok(m.railWidth >= 112, label + ' left rail width ' + m.railWidth);
+    assert.ok(m.rightWidth >= 112, label + ' right rail width ' + m.rightWidth);
+    assert.ok(m.leftX < m.innerX && m.innerX < m.rightX, label + ' column order ' + [m.leftX, m.innerX, m.rightX].join(','));
+    assert.strictEqual(m.railsOnClass, false, label + ' must not need the JS class bq-rails-on');
+}
+
+async function main() {
+    await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+    const udd = fs.mkdtempSync('/tmp/chrome-rails-paint-');
+    const chrome = spawn('google-chrome', [
+        '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+        '--remote-debugging-port=0', '--user-data-dir=' + udd, 'about:blank'
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let dbg = '';
+    const browserWs = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no devtools port')), 15000);
+        chrome.stderr.on('data', (b) => {
+            dbg += b.toString();
+            const m = dbg.match(/DevTools listening on (ws:\/\/\S+)/);
+            if (m) { clearTimeout(timer); resolve(m[1]); }
+        });
+    });
+    const ws = new WebSocket(browserWs);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    ws.onmessage = (ev) => {
+        const m = JSON.parse(ev.data);
+        if (m.id && cdp.wait[m.id]) { const fn = cdp.wait[m.id]; delete cdp.wait[m.id]; fn(m); }
+    };
+    const { targetId } = await send(ws, 'Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send(ws, 'Target.attachToTarget', { targetId, flatten: true });
+    await send(ws, 'Page.enable', {}, sessionId);
+    await send(ws, 'Runtime.enable', {}, sessionId);
+    await send(ws, 'Emulation.setScriptExecutionDisabled', { value: true }, sessionId);
+
+    async function load(width, height) {
+        await send(ws, 'Emulation.setDeviceMetricsOverride', {
+            width: width, height: height, deviceScaleFactor: 1, mobile: width < 900
+        }, sessionId);
+        await send(ws, 'Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/index.html' }, sessionId);
+        await wait(800);
+        const r = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
+        return r.result.value;
+    }
+
+    const signedOut = await load(1440, 900);
+    test('signed-out first paint at 1440 is the multi-column layout', () => {
+        assert.strictEqual(signedOut.signed, false);
+        columnsOn(signedOut, 'signed-out');
+        assert.notStrictEqual(signedOut.guestDisplay, 'none');
+        assert.strictEqual(signedOut.memberDisplay, 'none');
+        assert.notStrictEqual(signedOut.todayGuest, 'none');
+        assert.notStrictEqual(signedOut.topGuest, 'none');
+        assert.notStrictEqual(signedOut.chatGuest, 'none');
+        assert.ok(/Sign in to start a streak/.test(signedOut.guestText));
+    });
+
+    await send(ws, 'Runtime.evaluate', {
+        expression: "document.documentElement.classList.add('home-signed-in'); document.body && document.body.classList.add('home-signed-in');",
+        returnByValue: true
+    }, sessionId);
+    const signedInRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
+    const signedIn = signedInRaw.result.value;
+    test('signed-in first paint at 1440 is the same multi-column layout', () => {
+        assert.strictEqual(signedIn.signed, true);
+        columnsOn(signedIn, 'signed-in');
+        assert.strictEqual(signedIn.guestDisplay, 'none', 'signed-in hides the sign-in prompts');
+        assert.notStrictEqual(signedIn.memberDisplay, 'none');
+        assert.strictEqual(signedIn.todayGuest, 'none');
+        assert.strictEqual(signedIn.topGuest, 'none');
+        assert.strictEqual(signedIn.chatGuest, 'none');
+    });
+
+    await send(ws, 'Emulation.setDeviceMetricsOverride', {
+        width: 390, height: 800, deviceScaleFactor: 1, mobile: true
+    }, sessionId);
+    await wait(200);
+    const phoneRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
+    const phone = phoneRaw.result.value;
+    test('a phone width keeps the single column', () => {
+        assert.strictEqual(phone.railDisplay, 'none', 'left rail ' + phone.railDisplay);
+        assert.strictEqual(phone.rightDisplay, 'none');
+        assert.ok(phone.innerWidth < 650, 'center is not locked to 650 on a phone, got ' + phone.innerWidth);
+        assert.strictEqual(phone.railWidth, 0);
+    });
+
+    await send(ws, 'Emulation.setDeviceMetricsOverride', {
+        width: 1100, height: 800, deviceScaleFactor: 1, mobile: false
+    }, sessionId);
+    await wait(200);
+    const midRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
+    const mid = midRaw.result.value;
+    test('1100px stays the single column', () => {
+        assert.strictEqual(mid.railDisplay, 'none');
+        assert.strictEqual(mid.rightDisplay, 'none');
+    });
+
+    await send(ws, 'Emulation.setDeviceMetricsOverride', {
+        width: 1280, height: 800, deviceScaleFactor: 1, mobile: false
+    }, sessionId);
+    await wait(200);
+    const edgeRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
+    const edge = edgeRaw.result.value;
+    test('1280px first paint is already multi-column', () => {
+        columnsOn(edge, '1280');
+    });
+
+    chrome.kill('SIGKILL');
+    server.close();
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
