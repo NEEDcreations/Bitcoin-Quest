@@ -125,6 +125,30 @@ const DEFAULT_SA_HOLDOVER = Object.freeze({
     regenerateRecoveryCodes: Object.freeze(['bitcoin-education-archive']),
 });
 
+// Holdover 2 (Dec 10, 2026, Phil's call): these 13 Telegram-mirror, shoutout
+// retractor and raid-boss schedule functions keep running as the live
+// project's default compute account (<number>-compute@developer...), the
+// account they already run as, because their own fn-* accounts were never
+// created on live. Same rules as the TOTP holdover: keyed only on the project
+// id, manifest entries stay so runtime-sa-plan.js still plans the accounts,
+// secrets are unchanged (each still binds TG_BOT_TOKEN), staging keeps its own.
+const LIVE_PROJECT_NUMBERS = Object.freeze({ 'bitcoin-education-archive': '1055248200518' });
+const COMPUTE_SA_HOLDOVER = Object.freeze({
+    flushTelegramMirror: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegram: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
+    onForumShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
+    onForumShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegram: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
+    onMarketplaceShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
+    onMarketplaceShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
+    scheduleRaidBoss: Object.freeze(['bitcoin-education-archive']),
+    scheduleRaidBossCatchup: Object.freeze(['bitcoin-education-archive']),
+});
+
 const EXTRA_ROLES = Object.freeze({
     auth: 'roles/firebaseauth.admin',
     authViewer: 'roles/firebaseauth.viewer',
@@ -150,6 +174,16 @@ function runtimeSaOrDefault(functionName) {
     return project + '@appspot.gserviceaccount.com';
 }
 
+// runtimeSa() plus the compute-account holdover above. Throws for unknown functions.
+function runtimeSaOrCompute(functionName) {
+    const own = runtimeSa(functionName);
+    if (!Object.prototype.hasOwnProperty.call(COMPUTE_SA_HOLDOVER, functionName)) return own;
+    const project = projectId();
+    if (COMPUTE_SA_HOLDOVER[functionName].indexOf(project) === -1) return own;
+    if (!Object.prototype.hasOwnProperty.call(LIVE_PROJECT_NUMBERS, project)) return own;
+    return LIVE_PROJECT_NUMBERS[project] + '-compute@developer.gserviceaccount.com';
+}
+
 function projectId() {
     if (process.env.GCLOUD_PROJECT) return process.env.GCLOUD_PROJECT;
     if (process.env.GOOGLE_CLOUD_PROJECT) return process.env.GOOGLE_CLOUD_PROJECT;
@@ -166,4 +200,6 @@ module.exports = {
     runtimeSa: runtimeSa,
     runtimeSaOrDefault: runtimeSaOrDefault,
     DEFAULT_SA_HOLDOVER: DEFAULT_SA_HOLDOVER,
+    runtimeSaOrCompute: runtimeSaOrCompute,
+    COMPUTE_SA_HOLDOVER: COMPUTE_SA_HOLDOVER,
 };
