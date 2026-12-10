@@ -145,6 +145,7 @@ const TESTS = [
     { name: 'Nacho Quiz Me', file: 'test-nacho-quiz-me.js' },
     { name: 'Nacho quiet on certificate links', file: 'test-nacho-cert-quiet.js' },
     { name: 'Mobile Learn and Explore Apps', file: 'test-mobile-menus.js' },
+    { name: 'Phone nav Chat slot and Explore tools', file: 'test-phone-nav-tools.js' },
     { name: 'Favorite apps', file: 'test-favorites.js' },
     { name: 'Experience Mode', file: 'test-experience-mode.js' },
     { name: 'Wallet tap failure', file: 'test-wallet-tap.js' },

@@ -6590,19 +6590,19 @@ function createNacho() {
             #nacho-avatar { width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 200060; }
             #nachoDragHandle { bottom: 2px !important; }
             #nacho-avatar .nacho-name { top: auto; bottom: calc(100% + 4px); }
-            /* Speech bubble shares the FAB baseline: nav + safe area + gap,
-               then the button height, then the same gap again (--above-fab). */
+            /* Speech bubble stays above Nacho. Phone floating buttons are gone, so
+               --above-fab only clears the nav and must not drop the bubble onto the avatar. */
             #nacho-bubble {
                 position: fixed !important;
                 left: 12px !important;
                 right: calc(12px + env(safe-area-inset-right, 0px)) !important;
-                bottom: var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) !important;
+                bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) !important;
                 margin: 0 !important;
                 max-width: none !important;
                 width: auto !important;
                 min-width: 0 !important;
                 /* Sit below the reserved hero + Experience bar + Sign up / Start Here stack so the card cannot cover either CTA. */
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
                 overflow-y: auto;
                 -webkit-overflow-scrolling: touch;
                 font-size: 0.8rem;
@@ -6613,7 +6613,7 @@ function createNacho() {
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
             #nacho-bubble[data-trivia="1"].trivia-expanded {
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - env(safe-area-inset-top, 0px) - 24px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
         }
@@ -17541,6 +17541,7 @@ function initBottomNav() {
             '<button onclick="goHome()" class="bnav-btn" id="bnavHome"><span class="bnav-icon">🏠</span><span class="bnav-label">Home</span></button>' +
             '<button type="button" onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps" aria-expanded="false" aria-controls="appsMenu"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;">Explore<br>Apps</span></button>' +
             '<button type="button" onclick="toggleMobileLearnMenu()" class="bnav-btn" id="bnavLearn" aria-expanded="false" aria-controls="mobileLearnMenu" style="position:relative;"><span class="bnav-icon">🎓</span><span class="bnav-label">Learn</span></button>' +
+            '<button type="button" onclick="if(typeof toggleChatOverlay===\'function\')toggleChatOverlay();else{window._pendingChatOpen=true;if(typeof window._loadDeferred===\'function\')window._loadDeferred();}" class="bnav-btn" id="bnavChat" aria-label="Open Chat" style="position:relative;"><span class="bnav-icon">💬<span class="bnav-live-dot" id="bnavChatLive" aria-hidden="true"></span></span><span class="bnav-label">Chat</span></button>' +
             '<button onclick="if(typeof toggleNotifOverlay===\'function\')toggleNotifOverlay()" class="bnav-btn" id="bnavNotif" style="position:relative;"><span class="bnav-icon">🔔</span><span class="bnav-label">Alerts</span><span id="bnavNotifBadge" style="display:none;position:absolute;top:2px;right:4px;background:#ef4444;color:#fff;font-size:0.55rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;"></span></button>' +
             '<button onclick="if(typeof showSettings===\'function\')showSettings()" class="bnav-btn" id="bnavSettings" style="position:relative;"><span class="bnav-icon">⚙️</span><span class="bnav-label">Settings</span><span class="whats-new-dot" hidden></span></button>' +
         '</div>';
@@ -17549,8 +17550,19 @@ function initBottomNav() {
     var style = document.createElement('style');
     style.textContent =
         '.bnav-btn{background:none;border:none;color:var(--text-dim,#666);font-size:0.6rem;cursor:pointer;font-family:inherit;padding:6px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:0.2s;flex:1;min-width:0;min-height:44px;}' +
-        '.bnav-icon{font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
+        '.bnav-icon{position:relative;font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
         '.bnav-label{font-size:12px;line-height:1.1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-live-dot{position:absolute;top:-2px;right:-8px;width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 2px rgba(10,10,10,0.95);}' +
+        'body.chat-fab-hidden #bnavChat{display:none!important;}' +
+        'body.chat-panel-open #bnavChat{color:var(--accent);}' +
+        'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
+        'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '#exploreTools{margin:0 0 14px;}' +
+        '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;}' +
+        '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
         '@media(min-width:901px){#bottomNav{display:none!important;}}' +
@@ -18415,6 +18427,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -18501,8 +18514,8 @@ window.exploreAppsForMode = function(mode) {
 };
 
 function mobileSheetBox() {
-    // Bottom stays above the chat button and the bottom bar (--above-fab).
-    // The sheet grows up to 70vh so a short phone shows more than a fixed top gap allows.
+    // On phones --above-fab clears the bottom nav. The floating buttons are gone,
+    // so the sheet can sit just above the nav. It still grows up to 70vh.
     return 'position:fixed;left:8px;right:8px;' +
         'top:max(8px, calc(100dvh - var(--above-fab, 160px) - 70vh));' +
         'bottom:var(--above-fab, 160px);' +
@@ -18935,6 +18948,53 @@ window.toggleMobileLearnMenu = function() {
     if (learnBtn) learnBtn.setAttribute('aria-expanded', 'true');
 };
 
+var EXPLORE_TOOL_ICONS = {
+    ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
+    metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
+};
+
+function exploreToolButton(id, label, icon, open) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'explore-tool';
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
+    var name = btn.querySelector('.explore-tool-label');
+    if (name) name.textContent = label;
+    btn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMobileSheets();
+        open();
+    });
+    return btn;
+}
+
+function appendExploreTools(menu) {
+    var wrap = document.createElement('div');
+    wrap.id = 'exploreTools';
+    var kicker = document.createElement('div');
+    kicker.className = 'explore-kicker';
+    kicker.textContent = 'TOOLS';
+    var row = document.createElement('div');
+    row.className = 'explore-tools-row';
+    row.appendChild(exploreToolButton('exploreToolAi', 'AI Tools', EXPLORE_TOOL_ICONS.ai, function() {
+        if (typeof window.toggleAITools === 'function') window.toggleAITools();
+        else if (typeof showToast === 'function') showToast('AI Tools loading...');
+    }));
+    row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
+        if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+    }));
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+        if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    wrap.appendChild(kicker);
+    wrap.appendChild(row);
+    menu.appendChild(wrap);
+}
+
 window.openMobileExploreApps = function() {
     var existing = document.getElementById('appsMenu');
     if (existing) { dismissSheet(existing); return; }
@@ -18964,6 +19024,12 @@ window.openMobileExploreApps = function() {
     header.appendChild(title);
     header.appendChild(closeBtn);
     menu.appendChild(header);
+    appendExploreTools(menu);
+    var appsKicker = document.createElement('div');
+    appsKicker.id = 'exploreAppsKicker';
+    appsKicker.className = 'explore-kicker';
+    appsKicker.textContent = 'APPS';
+    menu.appendChild(appsKicker);
 
     var grid = document.createElement('div');
     grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;';

@@ -982,19 +982,19 @@ function createNacho() {
             #nacho-avatar { width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 200060; }
             #nachoDragHandle { bottom: 2px !important; }
             #nacho-avatar .nacho-name { top: auto; bottom: calc(100% + 4px); }
-            /* Speech bubble shares the FAB baseline: nav + safe area + gap,
-               then the button height, then the same gap again (--above-fab). */
+            /* Speech bubble stays above Nacho. Phone floating buttons are gone, so
+               --above-fab only clears the nav and must not drop the bubble onto the avatar. */
             #nacho-bubble {
                 position: fixed !important;
                 left: 12px !important;
                 right: calc(12px + env(safe-area-inset-right, 0px)) !important;
-                bottom: var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) !important;
+                bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) !important;
                 margin: 0 !important;
                 max-width: none !important;
                 width: auto !important;
                 min-width: 0 !important;
                 /* Sit below the reserved hero + Experience bar + Sign up / Start Here stack so the card cannot cover either CTA. */
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
                 overflow-y: auto;
                 -webkit-overflow-scrolling: touch;
                 font-size: 0.8rem;
@@ -1005,7 +1005,7 @@ function createNacho() {
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
             #nacho-bubble[data-trivia="1"].trivia-expanded {
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - env(safe-area-inset-top, 0px) - 24px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
         }

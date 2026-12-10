@@ -118,7 +118,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261210_v2848" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261210_v2858" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -670,7 +670,8 @@
                 --fab-min: 28px;
                 --bnav-h: 72px;
                 --fab-bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + var(--fab-gap));
-                --above-fab: calc(var(--fab-bottom) + var(--fab-size) + var(--fab-gap));
+                /* Phones have no floating buttons, so panels clear the nav rather than the old button row. */
+                --above-fab: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 8px);
             }
             #leaderboard { right: var(--fab-edge); left: 10px; bottom: calc(var(--above-fab) + 8px); width: auto; }
             .fab-btn {
@@ -1474,6 +1475,22 @@
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
     #bnavSettings .whats-new-dot { position:absolute; top:6px; right:18%; }
+    /* Phones (the bottom nav, 900px and under): Chat is a nav slot and the three
+       tools live in Explore Apps, so the floating buttons stay off. 901px and up
+       keep them. A wide-column layout may hide them again only while those columns show. */
+    @media (max-width: 900px) {
+        html body #chatOverlayBtn,
+        html body #fabExpandBtn,
+        html body #fabMinimizeBtn,
+        html body #aiToolsBtn,
+        html body #dashboardFloatBtn,
+        html body #lbFloatBtn,
+        html body.fab-tools-open #aiToolsBtn,
+        html body.fab-tools-open #dashboardFloatBtn,
+        html body.fab-tools-open #lbFloatBtn {
+            display: none !important;
+        }
+    }
     </style>
     <!-- Google Sign-In (gsi/client) lazy-loaded on demand. Not integrity-pinned: Google replaces this file and does not send CORS headers, so a pinned hash blocks the button. -->
     <script>window._loadGSI=function(){if(window._gsiLoaded)return;window._gsiLoaded=true;var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.appendChild(s);};</script>
@@ -2399,8 +2416,14 @@
       function chatHidden() {
         var chat = document.getElementById('chatOverlayBtn');
         if (!chat) return true;
-        var cs = window.getComputedStyle(chat);
-        return cs.display === 'none' || cs.visibility === 'hidden';
+        // A stylesheet hide is not "chat is gone". Phones remove the floating
+        // button on purpose, and a wide-column layout can hide it the same way.
+        // Experience mode and other real hides set data-em-hidden or an
+        // important inline display.
+        if (chat.hasAttribute('data-em-hidden')) return true;
+        if (chat.style.getPropertyValue('display') === 'none' && chat.style.getPropertyPriority('display') === 'important') return true;
+        if (chat.style.getPropertyValue('visibility') === 'hidden' && chat.style.getPropertyPriority('visibility') === 'important') return true;
+        return false;
       }
       // A tool is offered unless experience mode or an important inline hide removed it.
       // The collapsed stylesheet rule is display:none !important with no inline style, so
@@ -2581,7 +2604,7 @@
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
     <script src="/ranking.js?v=20261209_v2846" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261210_v2848" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20261210_v2858" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
     <script src="/features.registry.js?v=20261209_v2804" defer></script>
@@ -2616,7 +2639,7 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261209_v2845',
+            'global-chat.js?v=20261210_v2858',
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
@@ -2885,10 +2908,10 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261210_v2858'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261210_v2858'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261210_v2858'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261210_v2858'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261128_v2744'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
