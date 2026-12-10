@@ -665,10 +665,10 @@ async function test(name, fn) {
         }
     });
 
-    await test('rules sha256 is pinned at fd392c10 (17758f6b plus forum, marketplace, notification and bio seed locks)', async function () {
+    await test('rules sha256 is pinned at aeec49be (fd392c10 plus marketplace message, forum field, and seed-flag rules)', async function () {
         const crypto = require('crypto');
         const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'firestore.rules'))).digest('hex');
-        assert.strictEqual(sha, 'fd392c10598d0b2b7a2ac13d98e7e5180fb6a60de6977e3d2d2d799e3f3b3f1e');
+        assert.strictEqual(sha, 'aeec49bebf8e8e1c8189377404012bd9a7f4d5cfa0cefe0d94ca4bb6920bb5fd');
     });
 
     await test('refusal text: linked accounts are told the 7 days count from the link; others keep the old text', async function () {

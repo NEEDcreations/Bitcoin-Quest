@@ -911,15 +911,16 @@ exports.onForumPost = onDocumentCreated({
             // If user has triggered > 3 notification emails in an hour, skip the email (but log the notif)
             const skipEmail = recentNotifsSnap.size >= 3;
 
-            // Store notification for admin (server-side only)
+            // A phrase is not copied into the notice or the email (N21).
+            const notice = require('./src/accountLock').forumNoticeText(post);
             await db.collection('admin_notifications').add({
                 type: 'forum_post',
                 postId: postId,
                 authorId: authorId,
-                title: post.title || '',
+                title: notice.title,
                 author: post.authorName || 'Unknown',
                 category: post.category || 'general',
-                body: (post.body || '').substring(0, 200),
+                body: notice.body,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 read: false,
                 emailSent: !skipEmail
@@ -941,16 +942,17 @@ exports.onForumPost = onDocumentCreated({
             });
 
             if (functions.config().mail && functions.config().mail.user) {
+                const mailTitle = notice.seed ? 'New forum post' : (notice.title || 'Untitled');
                 await transporter.sendMail({
                     from: '"Bitcoin Education Archive" <' + functions.config().mail.user + '>',
                     to: 'info.603btc@gmail.com',
-                    subject: '🗣️ New Forum Post: ' + (post.title || 'Untitled'),
+                    subject: '🗣️ New Forum Post: ' + mailTitle,
                     html: '<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;">' +
                         '<h2 style="color:#f7931a;">🗣️ New Forum Post</h2>' +
                         '<div style="background:#1a1a2e;border:1px solid #333;border-radius:12px;padding:16px;margin-bottom:16px;">' +
-                            '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(post.title || 'Untitled') + '</h3>' +
+                            (notice.seed ? '' : '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(mailTitle) + '</h3>') +
                             '<div style="color:#aaa;font-size:0.9rem;">By: ' + _escHtml(post.authorName || 'Unknown') + ' · Category: ' + _escHtml(post.category || 'general') + '</div>' +
-                            (post.body ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml((post.body || '').substring(0, 300)) + (post.body.length > 300 ? '...' : '') + '</p>' : '') +
+                            (notice.emailBody ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml(notice.emailBody) + (String(post.body || '').length > 300 ? '...' : '') + '</p>' : '') +
                         '</div>' +
                         '<a href="https://bitcoineducation.quest/#forum" style="display:inline-block;padding:10px 24px;background:#f7931a;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">View Forum →</a>' +
                     '</div>'
@@ -10078,6 +10080,9 @@ exports.onForumReplyToTopic = onDocumentCreated({
         if (!fresh.exists) return null;
         const data = fresh.data() || {};
         if (data.deleted === true || data.hidden === true) return null;
+        const seedGuard = require('./src/seedGuard');
+        const replyBody = String(data.body || '');
+        if (data.seedBlocked === true || replyBody === seedGuard.BLOCKED_TEXT || seedGuard.hasSeedPhrase(replyBody)) return null;
         await topicForumMirror.mirrorForumReplyToTopic({
             db: db,
             admin: admin,
@@ -10239,6 +10244,7 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
         channel: 'global_chat', ref: event.data.ref, data: data,
         senderUid: String(data.uid || ''), ids: [event.params.msgId],
         atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
     });
     return null;
 }), 'global chat');
@@ -10325,7 +10331,7 @@ function _seedGuardUpdateMs(snap) {
     } catch (e) { /* unknown */ }
     return 0;
 }
-async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs) {
+async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs, freshCreate) {
     const convoRef = db.collection('dm_conversations').doc(cid);
     const convo = await convoRef.get();
     const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
@@ -10337,12 +10343,13 @@ async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs) {
         recipientUid: recipient,
         ids: [cid, mid].concat(extraIds || []),
         atMs: atMs || 0,
+        freshCreate: freshCreate === true,
     });
 }
 exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data));
+    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'DM');
 // Forum, marketplace, notifications, and bios. Same redact / lock / alert
@@ -10351,23 +10358,31 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
 // (seedBlocked false -> true, text already hidden) is not processed again.
 function _seedOwnRedaction(before, after, fields) {
     const hit = accountLock.scanFields(after, fields).hits.length > 0;
-    if (before.seedBlocked !== true && after.seedBlocked === true && !hit) return true;
     const changed = fields.some(function (f) { return before[f] !== after[f]; });
+    if (before.seedBlocked !== true && after.seedBlocked === true && !hit) {
+        // A client flag must not hide a new partial phrase. Our own redaction
+        // replaces the text with the blocked line.
+        const leftover = fields.some(function (f) {
+            return before[f] !== after[f] && after[f] !== accountLock.BLOCKED_TEXT && typeof after[f] === 'string' && after[f];
+        });
+        if (!leftover) return true;
+    }
     if (!hit && after.seedBlocked !== true && !changed) return true;
     return false;
 }
-async function _seedSurface(channel, ref, data, senderUid, recipientUid, ids, atMs) {
+async function _seedSurface(channel, ref, data, senderUid, recipientUid, ids, atMs, freshCreate) {
     await seedGuardServer.handleMessage({
         channel: channel, ref: ref, data: data,
         senderUid: String(senderUid || ''),
         recipientUid: recipientUid ? String(recipientUid) : '',
         ids: ids, atMs: atMs || 0,
+        freshCreate: freshCreate === true,
     });
 }
 exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data));
+    await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'forum post');
 exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10383,7 +10398,7 @@ exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{p
 exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data));
+    await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'forum reply');
 exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10399,7 +10414,7 @@ exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies
 exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
-    await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data));
+    await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'marketplace listing');
 exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10416,8 +10431,9 @@ exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketpla
     if (!event.data) return null;
     const data = event.data.data() || {};
     const buyer = String(data.buyerUid || '');
-    const seller = String(data.sellerUid || '');
-    await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller && seller !== buyer ? seller : '', [event.params.msgId], _seedGuardCreateMs(event.data));
+    // Listing seller only. A missing listing leaves the seller unset (buyer only).
+    const seller = await accountLock.resolveMarketMessageSeller(db, data);
+    await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'marketplace message');
 exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10425,7 +10441,7 @@ exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{
     const data = event.data.data() || {};
     // Server reward notices have no sender. A hit there is still hidden.
     // The recipient is not locked: they did not write the text.
-    await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data));
+    await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'notification');
 exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {

@@ -883,6 +883,11 @@ window.forumSubmitPost = async function() {
         if (status) status.innerHTML = '';
         return;
     }
+    if (window.bqSeedGuard && window.bqSeedGuard.hasSeedPhrase((title + ' ' + body).trim())
+        && typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([(title + ' ' + body).trim()])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
 
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 

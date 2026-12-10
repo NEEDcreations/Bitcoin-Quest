@@ -190,11 +190,49 @@ const parts = emu.split(':');
         await expect('locked user creates a marketplace listing', function () {
             return setDoc(doc(bob, 'marketplace', 'bbbbbbbbbbbbbbbbbbbb'), listing('bobuid1', 'bobby'));
         }, false);
-        await expect('unlocked user sends a marketplace message', function () {
-            return setDoc(doc(alice, 'marketplace_messages', 'mmalice01'), { buyerUid: 'aliceuid', sellerUid: 'bobuid1', listingId: listingId, message: 'hello' });
+        const carolListing = 'cccccccccccccccccccc';
+        await expect('unlocked seller creates a listing a buyer can message', function () {
+            return setDoc(doc(carol, 'marketplace', carolListing), listing('carouid', 'carol'));
+        }, true);
+        await expect('buyer messages the listing seller', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmalice01'), {
+                buyerUid: 'aliceuid', sellerUid: 'carouid', listingId: carolListing, message: 'hello',
+                buyerName: 'alice', read: false, createdAt: serverTimestamp(),
+            });
         }, true);
         await expect('locked user sends a marketplace message', function () {
-            return setDoc(doc(bob, 'marketplace_messages', 'mmbob0001'), { buyerUid: 'bobuid1', sellerUid: 'aliceuid', listingId: listingId, message: 'hello' });
+            return setDoc(doc(bob, 'marketplace_messages', 'mmbob0001'), { buyerUid: 'bobuid1', sellerUid: 'carouid', listingId: carolListing, message: 'hello' });
+        }, false);
+        const anon = env.authenticatedContext('anonuid1', { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+        await expect('anonymous sign-in cannot send a marketplace message', function () {
+            return setDoc(doc(anon, 'marketplace_messages', 'mmanon001'), { buyerUid: 'anonuid1', sellerUid: 'carouid', listingId: carolListing, message: 'hello' });
+        }, false);
+        await expect('marketplace message cannot name a different seller', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmspoof01'), { buyerUid: 'aliceuid', sellerUid: 'bobuid1', listingId: carolListing, message: 'hello' });
+        }, false);
+        await expect('marketplace message requires a real listing', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmmissing'), { buyerUid: 'aliceuid', sellerUid: 'carouid', listingId: 'zzzzzzzzzzzzzzzzzzzz', message: 'hello' });
+        }, false);
+        await expect('buyer cannot message their own listing', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmself001'), { buyerUid: 'aliceuid', sellerUid: 'aliceuid', listingId: listingId, message: 'hello' });
+        }, false);
+        await expect('marketplace message rejects an extra field', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmextra01'), { buyerUid: 'aliceuid', sellerUid: 'carouid', listingId: carolListing, message: 'hello', seedBlocked: true });
+        }, false);
+        await expect('marketplace message rejects an oversized body', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmlong001'), { buyerUid: 'aliceuid', sellerUid: 'carouid', listingId: carolListing, message: 'x'.repeat(1001) });
+        }, false);
+        await expect('forum post rejects a client seed flag', function () {
+            return setDoc(doc(alice, 'forum_posts', 'postseed01'), Object.assign({}, forumPost, { seedBlocked: true }));
+        }, false);
+        await expect('forum post rejects an oversized author name', function () {
+            return setDoc(doc(alice, 'forum_posts', 'postname01'), Object.assign({}, forumPost, { authorName: 'a'.repeat(41) }));
+        }, false);
+        await expect('forum reply rejects a client seed flag', function () {
+            return setDoc(doc(alice, 'forum_replies', 'replyseed1'), Object.assign({}, reply, { seedBlocked: true }));
+        }, false);
+        await expect('forum author cannot set seedBlocked on update', function () {
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), { seedBlocked: true });
         }, false);
         function notice(sender) {
             return {

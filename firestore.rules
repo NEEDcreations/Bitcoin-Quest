@@ -1102,14 +1102,21 @@ service cloud.firestore {
       allow read: if true;
       allow create: if clientWritesOk() && (request.auth != null
                     && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['title', 'body', 'link', 'category', 'authorId', 'authorName', 'authorFaction', 'authorPoints', 'upvotes', 'voters', 'replyCount', 'createdAt'])
                     && request.resource.data.keys().hasAll(['title', 'authorId', 'authorName', 'createdAt'])
                     && request.resource.data.title is string
                     && request.resource.data.title.size() >= 5
                     && request.resource.data.title.size() <= 120
                     && request.resource.data.authorId == request.auth.uid
+                    && request.resource.data.authorName is string
+                    && request.resource.data.authorName.size() >= 1
+                    && request.resource.data.authorName.size() <= 40
+                    && (!('body' in request.resource.data) || (request.resource.data.body is string && request.resource.data.body.size() <= 2000))
+                    && (!('link' in request.resource.data) || request.resource.data.link == null || (request.resource.data.link is string && request.resource.data.link.size() <= 500))
                     && forumMirrorFieldsAbsent()
                     && (!('replyCount' in request.resource.data) || request.resource.data.replyCount == 0));
       allow update: if clientWritesOk() && (request.auth != null
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seedBlocked', 'seedBlockedAt'])
                     && evidenceAuthorFrozen()
                     && (
                       isAdmin()
@@ -1147,13 +1154,18 @@ service cloud.firestore {
       allow read: if true;
       allow create: if clientWritesOk() && (request.auth != null
                     && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['postId', 'body', 'authorId', 'authorName', 'authorFaction', 'authorPoints', 'upvotes', 'voters', 'createdAt', 'parentReplyId', 'parentAuthorName'])
                     && request.resource.data.keys().hasAll(['postId', 'body', 'authorId', 'authorName', 'createdAt'])
                     && request.resource.data.body is string
                     && request.resource.data.body.size() >= 2
                     && request.resource.data.body.size() <= 1000
                     && request.resource.data.authorId == request.auth.uid
+                    && request.resource.data.authorName is string
+                    && request.resource.data.authorName.size() >= 1
+                    && request.resource.data.authorName.size() <= 40
                     && forumMirrorFieldsAbsent());
       allow update: if clientWritesOk() && (request.auth != null
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seedBlocked', 'seedBlockedAt'])
                     && evidenceAuthorFrozen()
                     && (
                       isAdmin()
@@ -1357,9 +1369,24 @@ service cloud.firestore {
                   && (resource.data.buyerUid == request.auth.uid
                       || resource.data.sellerUid == request.auth.uid);
       allow create: if clientWritesOk() && (request.auth != null
+                    && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                     && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['buyerUid', 'sellerUid', 'listingId', 'message', 'buyerName', 'createdAt', 'read'])
+                    && request.resource.data.keys().hasAll(['buyerUid', 'sellerUid', 'listingId', 'message'])
                     && request.resource.data.buyerUid == request.auth.uid
-                    && request.resource.data.keys().hasAll(['buyerUid', 'sellerUid', 'listingId', 'message']));
+                    && request.resource.data.sellerUid is string
+                    && request.resource.data.sellerUid != request.resource.data.buyerUid
+                    && request.resource.data.listingId is string
+                    && request.resource.data.listingId.matches('^[A-Za-z0-9]{20}$')
+                    && exists(/databases/$(database)/documents/marketplace/$(request.resource.data.listingId))
+                    && get(/databases/$(database)/documents/marketplace/$(request.resource.data.listingId)).data.sellerUid == request.resource.data.sellerUid
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() >= 1
+                    && request.resource.data.message.size() <= 1000
+                    && (!('buyerName' in request.resource.data) || (request.resource.data.buyerName is string && request.resource.data.buyerName.size() <= 40))
+                    && (!('read' in request.resource.data) || request.resource.data.read == false)
+                    && (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time));
+      allow update, delete: if false;
     }
 
     // =============================================

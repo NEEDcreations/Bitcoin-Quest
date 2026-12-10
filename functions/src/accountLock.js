@@ -26,6 +26,9 @@ const LOCK_DM_RECIPIENT = true;
 // Lock read error in the callable gate. Only the exact string 'open' fails
 // open. Phil: if the lock list cannot be read, refuse with "try again".
 const LOCK_READ_FAIL_MODE = 'closed';
+// Marketplace messages. false = lock the buyer only. true = also lock the
+// seller of the real listing. Buyer-only until Phil decides.
+const LOCK_MARKET_SELLER = false;
 // ---------------------------
 
 const WINDOWS = 'seed_guard_windows';
@@ -48,7 +51,7 @@ const SCAN_FIELDS = Object.freeze({
     global_chat: ['text', 'caption', 'replyToText'],
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
-    forum_post: ['title', 'body'],
+    forum_post: ['title', 'body', 'link'],
     forum_reply: ['body'],
     marketplace: ['title', 'description'],
     marketplace_message: ['message'],
@@ -69,8 +72,8 @@ const WINDOW_FIELDS = Object.freeze({
     bio: ['bio'],
     artist_bio: ['bio'],
 });
-// Private two-person writes. LOCK_DM_RECIPIENT locks the other person too.
-const PAIR_CHANNELS = Object.freeze({ dm: true, marketplace_message: true });
+// DM uses LOCK_DM_RECIPIENT. Marketplace seller lock is LOCK_MARKET_SELLER.
+const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
     dm: 'a DM',
     global_chat: 'global chat',
@@ -129,13 +132,71 @@ function etStamp(ms) {
 function scanFields(data, fields) {
     const hits = [];
     let wordCount = 0;
-    (fields || []).forEach(function (f) {
-        const v = data ? data[f] : null;
-        if (typeof v !== 'string' || v === BLOCKED_TEXT) return;
-        const r = seedGuard.scan(v);
-        if (r.hit) { hits.push(f); if (r.wordCount > wordCount) wordCount = r.wordCount; }
-    });
+    function consider(field, value) {
+        if (typeof value !== 'string' || !value || value === BLOCKED_TEXT) return;
+        const r = seedGuard.scan(value);
+        if (!r.hit) return;
+        if (hits.indexOf(field) === -1) hits.push(field);
+        if (r.wordCount > wordCount) wordCount = r.wordCount;
+    }
+    (fields || []).forEach(function (f) { consider(f, data ? data[f] : null); });
+    // One forum post: a phrase split across the title and the body.
+    const list = fields || [];
+    if (data && list.indexOf('title') !== -1 && list.indexOf('body') !== -1) {
+        const title = data.title;
+        const body = data.body;
+        if (typeof title === 'string' && title && title !== BLOCKED_TEXT
+            && typeof body === 'string' && body && body !== BLOCKED_TEXT) {
+            const joined = seedGuard.scan(title + ' ' + body);
+            // A phrase that sits in one field is already recorded. The join
+            // only adds both fields when the phrase is split across them.
+            if (joined.hit && hits.indexOf('title') === -1 && hits.indexOf('body') === -1) {
+                hits.push('title');
+                hits.push('body');
+                if (joined.wordCount > wordCount) wordCount = joined.wordCount;
+            }
+        }
+    }
     return { hits: hits, wordCount: wordCount };
+}
+
+// Create events must not trust a client-written seedBlocked flag. That flag
+// would skip the cross-message window.
+function withoutClientSeedFlags(data) {
+    const copy = Object.assign({}, data || {});
+    delete copy.seedBlocked;
+    delete copy.seedBlockedAt;
+    return copy;
+}
+
+// Seller on a marketplace message is the listing's seller, never the
+// client-supplied field. Missing or unreadable listing: no seller.
+async function resolveMarketMessageSeller(db, data) {
+    const listingId = data && typeof data.listingId === 'string' ? data.listingId : '';
+    const buyer = data && typeof data.buyerUid === 'string' ? data.buyerUid : '';
+    if (!/^[A-Za-z0-9]{20}$/.test(listingId)) return '';
+    try {
+        const snap = await db.collection('marketplace').doc(listingId).get();
+        if (!snap.exists) return '';
+        const seller = String((snap.data() || {}).sellerUid || '');
+        if (!uidOk(seller) || seller === buyer) return '';
+        return seller;
+    } catch (e) { return ''; }
+}
+
+// Admin forum notice. A phrase is not copied into the notice or the email.
+function forumNoticeText(post) {
+    const src = post || {};
+    const title = typeof src.title === 'string' ? src.title : '';
+    const body = typeof src.body === 'string' ? src.body : '';
+    const seed = src.seedBlocked === true
+        || seedGuard.hasSeedPhrase(title)
+        || seedGuard.hasSeedPhrase(body)
+        || (title && body && seedGuard.hasSeedPhrase(title + ' ' + body));
+    if (!seed) {
+        return { seed: false, title: title, body: body.slice(0, 200), emailBody: body.slice(0, 300) };
+    }
+    return { seed: true, title: '', body: '', emailBody: '' };
 }
 
 function incidentId(channel, parts) {
@@ -164,7 +225,7 @@ function alertText(inc) {
             ' Repeats from the same account are not alerted again for an hour. Review in the Admin panel > Locked accounts.';
     }
     const where = SURFACE_LABEL[inc.channel] || 'chat';
-    const pair = !!PAIR_CHANNELS[inc.channel];
+    const pair = !!PAIR_CHANNELS[inc.channel] || inc.channel === 'marketplace_message';
     const accountSurface = inc.channel === 'bio' || inc.channel === 'artist_bio';
     const who = pair
         ? 'Sender ' + inc.senderMask + ', recipient ' + (inc.recipientMask || 'unknown') + '.'
@@ -192,6 +253,7 @@ function makeSeedGuardServer(deps) {
     // Tests pass the switch values explicitly; production uses the constants.
     const sleep = deps.sleep || function (ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); };
     const lockDmRecipient = typeof deps.lockDmRecipient === 'boolean' ? deps.lockDmRecipient : LOCK_DM_RECIPIENT;
+    const lockMarketSeller = typeof deps.lockMarketSeller === 'boolean' ? deps.lockMarketSeller : LOCK_MARKET_SELLER;
 
     async function usernameOf(uid) {
         if (!uidOk(uid)) return '';
@@ -442,7 +504,7 @@ function makeSeedGuardServer(deps) {
     //        recipientUid, convoRef (dm), ids: [..] }
     async function handleMessage(ctx) {
         const channel = ctx.channel;
-        const data = ctx.data || {};
+        const data = ctx.freshCreate ? withoutClientSeedFlags(ctx.data || {}) : (ctx.data || {});
         const fields = SCAN_FIELDS[channel] || ['text'];
         const scan = scanFields(data, fields);
         const id = incidentId(channel, ctx.ids || []);
@@ -512,12 +574,15 @@ function makeSeedGuardServer(deps) {
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
         const senderName = await usernameOf(senderUid);
-        const recipientName = PAIR_CHANNELS[channel] ? await usernameOf(recipientUid) : '';
-        // Public surface: the writer. A private pair (DM, marketplace message):
-        // both people when LOCK_DM_RECIPIENT is true.
+        const showRecipient = PAIR_CHANNELS[channel] || channel === 'marketplace_message';
+        const recipientName = showRecipient ? await usernameOf(recipientUid) : '';
+        // Public surface: the writer. A DM locks the other person when
+        // LOCK_DM_RECIPIENT is true. A marketplace message locks the listing
+        // seller only when LOCK_MARKET_SELLER is true.
         // A reply that only quotes a genuine original locks nobody.
         const targets = inc.quotedOnly === true ? [] : [senderUid];
         if (PAIR_CHANNELS[channel] && lockDmRecipient && inc.quotedOnly !== true) targets.push(recipientUid);
+        if (channel === 'marketplace_message' && lockMarketSeller && inc.quotedOnly !== true) targets.push(recipientUid);
         const lockedMasks = [];
         const skippedMasks = [];
         const lockedUids = [];
@@ -541,7 +606,7 @@ function makeSeedGuardServer(deps) {
                 wordCount: inc.wordCount || scan.wordCount,
                 whenEt: etStamp(inc.createdAtMs || now()),
                 senderMask: maskName(senderName),
-                recipientMask: PAIR_CHANNELS[channel] ? maskName(recipientName) : null,
+                recipientMask: showRecipient ? maskName(recipientName) : null,
                 lockedMasks: lockedMasks,
                 skippedMasks: skippedMasks,
             });
@@ -996,7 +1061,11 @@ function makeAdminAccountLocks(deps) {
 
 module.exports = {
     LOCK_DM_RECIPIENT: LOCK_DM_RECIPIENT,
+    LOCK_MARKET_SELLER: LOCK_MARKET_SELLER,
     LOCK_READ_FAIL_MODE: LOCK_READ_FAIL_MODE,
+    withoutClientSeedFlags: withoutClientSeedFlags,
+    resolveMarketMessageSeller: resolveMarketMessageSeller,
+    forumNoticeText: forumNoticeText,
     failsOpen: failsOpen,
     withRetryCutoff: withRetryCutoff,
     RETRY_MAX_AGE_MS: RETRY_MAX_AGE_MS,

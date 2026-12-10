@@ -144,6 +144,7 @@ function world(opts) {
         sendUserPush: async function (uid, cat, payload, popts) { pushes.push({ uid: uid, cat: cat, payload: payload, opts: popts }); return { sent: 1 }; },
         sendPhilDm: o.dm ? async function (text) { dms.push(text); return true; } : null,
         lockDmRecipient: typeof o.lockDmRecipient === 'boolean' ? o.lockDmRecipient : undefined,
+        lockMarketSeller: typeof o.lockMarketSeller === 'boolean' ? o.lockMarketSeller : undefined,
         sleep: o.sleep,
     });
     return { db: db, admin: admin, server: server, pushes: pushes, dms: dms };
@@ -1286,7 +1287,8 @@ function noSeedAnywhere(store) {
         const w3 = world({ dm: true, seed: { 'marketplace_messages/mm1': { buyerUid: 'aliceUid01', sellerUid: 'bobUid0002', message: V12 } } });
         const mm = await w3.server.handleMessage({ channel: 'marketplace_message', ref: w3.db.collection('marketplace_messages').doc('mm1'), data: w3.db.store['marketplace_messages/mm1'], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['mm1'] });
         assert.strictEqual(w3.db.store['marketplace_messages/mm1'].message, BLOCKED);
-        assert.deepStrictEqual(mm.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        assert.deepStrictEqual(mm.lockedUids, ['aliceUid01'], 'seller lock stays off until Phil decides');
+        assert.ok(!w3.db.store['account_locks/bobUid0002']);
         const mmNote = Object.keys(w3.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w3.db.store[p].text; })[0];
         assert.ok(/a marketplace message/.test(mmNote), mmNote);
 
@@ -1323,6 +1325,88 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w4.db.store);
         noSeedAnywhere(w5.db.store);
         noSeedAnywhere(w6.db.store);
+    });
+
+    await test('N18: marketplace seller comes from the listing, and the seller lock is off by default', async function () {
+        assert.strictEqual(accountLock.LOCK_MARKET_SELLER, false);
+        const listingId = 'abcdEFGHijklMNOPqrst';
+        const w = world({ seed: {
+            ['marketplace/' + listingId]: { sellerUid: 'bobUid0002', title: 'Book' },
+        } });
+        const seller = await accountLock.resolveMarketMessageSeller(w.db, { listingId: listingId, buyerUid: 'aliceUid01', sellerUid: 'philAdmin1' });
+        assert.strictEqual(seller, 'bobUid0002', 'client seller is ignored');
+        assert.strictEqual(await accountLock.resolveMarketMessageSeller(w.db, { listingId: 'missingListingIdXXXX', buyerUid: 'aliceUid01', sellerUid: 'bobUid0002' }), '');
+        const both = world({ lockMarketSeller: true, dm: true, seed: { 'marketplace_messages/mm2': { buyerUid: 'aliceUid01', message: V12 } } });
+        const out = await both.server.handleMessage({
+            channel: 'marketplace_message', ref: both.db.collection('marketplace_messages').doc('mm2'),
+            data: both.db.store['marketplace_messages/mm2'], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['mm2'],
+        });
+        assert.deepStrictEqual(out.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        assert.ok(src.indexOf('resolveMarketMessageSeller') !== -1);
+        assert.ok(src.indexOf("const seller = String(data.sellerUid || '')") === -1);
+    });
+
+    await test('N20: a client seedBlocked flag on create does not hide a phrase split across two replies', async function () {
+        const words = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 21, 50);
+        const w = world({ seed: {
+            'forum_replies/a': { authorId: 'aliceUid01', body: words.slice(0, 6).join(' '), seedBlocked: true },
+            'forum_replies/b': { authorId: 'aliceUid01', body: words.slice(6).join(' '), seedBlocked: true },
+        } });
+        for (const id of ['a', 'b']) {
+            await w.server.handleMessage({
+                channel: 'forum_reply', ref: w.db.collection('forum_replies').doc(id),
+                data: w.db.store['forum_replies/' + id], senderUid: 'aliceUid01', ids: [id],
+                atMs: t0, freshCreate: true,
+            });
+        }
+        assert.strictEqual(w.db.store['forum_replies/a'].body, BLOCKED);
+        assert.strictEqual(w.db.store['forum_replies/b'].body, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+    });
+
+    await test('N23/N24: a forum link is scanned, and a phrase split across title and body is caught', async function () {
+        const words = V12.split(' ');
+        const w = world({ seed: {
+            'forum_posts/join1': { authorId: 'aliceUid01', title: words.slice(0, 6).join(' '), body: words.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({
+            channel: 'forum_post', ref: w.db.collection('forum_posts').doc('join1'),
+            data: w.db.store['forum_posts/join1'], senderUid: 'aliceUid01', ids: ['join1'],
+        });
+        assert.strictEqual(w.db.store['forum_posts/join1'].title, BLOCKED);
+        assert.strictEqual(w.db.store['forum_posts/join1'].body, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        const w2 = world({ seed: { 'forum_posts/link1': { authorId: 'bobUid0002', title: 'A normal title here', body: 'Just a note.', link: V12 } } });
+        await w2.server.handleMessage({
+            channel: 'forum_post', ref: w2.db.collection('forum_posts').doc('link1'),
+            data: w2.db.store['forum_posts/link1'], senderUid: 'bobUid0002', ids: ['link1'],
+        });
+        assert.strictEqual(w2.db.store['forum_posts/link1'].link, BLOCKED);
+        assert.strictEqual(w2.db.store['forum_posts/link1'].title, 'A normal title here');
+        assert.ok(w2.db.store['account_locks/bobUid0002']);
+    });
+
+    await test('N21: a forum notice drops the post text when the title or body matches', async function () {
+        const plain = accountLock.forumNoticeText({ title: 'Hello there friends', body: 'A short note.' });
+        assert.strictEqual(plain.seed, false);
+        assert.strictEqual(plain.title, 'Hello there friends');
+        assert.ok(plain.body.indexOf('short note') !== -1);
+        const hit = accountLock.forumNoticeText({ title: 'Hello', body: V12 });
+        assert.strictEqual(hit.seed, true);
+        assert.strictEqual(hit.title, '');
+        assert.strictEqual(hit.body, '');
+        assert.strictEqual(hit.emailBody, '');
+        const flagged = accountLock.forumNoticeText({ title: V12, body: 'later', seedBlocked: true });
+        assert.strictEqual(flagged.seed, true);
+        assert.strictEqual(flagged.title, '');
+        const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        const block = src.slice(src.indexOf('exports.onForumPost'), src.indexOf('exports.onForumShoutout'));
+        assert.ok(block.indexOf('forumNoticeText') !== -1);
+        assert.ok(block.indexOf('notice.title') !== -1);
+        assert.ok(block.indexOf('notice.emailBody') !== -1);
+        assert.ok(block.indexOf('mailTitle') !== -1);
     });
 
     await test('index wires forum, marketplace, notification and bio guards', async function () {
