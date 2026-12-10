@@ -105,7 +105,12 @@ const tctvWatchHeartbeat = functionsV1.runWith({
         const presence = presenceSnap.exists ? (presenceSnap.data() || {}) : null;
         const stored = watchSnap.exists ? (watchSnap.data() || {}) : {};
         const lastCredit = watch.creditMillis(stored.lastCreditAt);
-        const stationOk = tctvPresence.isTctvStation(presence && presence.station);
+        const premiumActive = !!(user.premium && user.premium.active === true);
+        const onOriginals = !!(presence && presence.station === 'bq-originals');
+        // Channel 22 credits watch time only for a Premium member. Unknown
+        // entitlement fails closed. Payout amounts are unchanged.
+        const stationOk = tctvPresence.isTctvStation(presence && presence.station)
+            && (!onOriginals || premiumActive);
         const freshOk = tctvPresence.isFreshPresence(presence, nowMs);
         const decision = watch.applyWatchHeartbeat({
             uid: uid,

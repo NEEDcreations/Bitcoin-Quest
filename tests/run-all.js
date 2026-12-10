@@ -123,6 +123,7 @@ const TESTS = [
     { name: 'Timechain TV Daily Watch', file: 'test-tctv-watch.js' },
     { name: 'Timechain TV player fallback', file: 'test-tctv-player-fallback.js' },
     { name: 'Timechain TV Originals legal gates', file: 'test-tctv-originals.js' },
+    { name: 'Timechain TV BQ Originals channel', file: 'test-tctv-bq-originals.js' },
     { name: 'Hot Topics', file: 'test-hot-topics.js' },
     { name: 'Citadel Spark launch', file: 'test-citadel-spark.js' },
     { name: 'Signal ticker refresh', file: 'test-update-ticker.js' },
