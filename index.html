@@ -1084,6 +1084,14 @@
         #todayMoreToggle { width: 100%; margin-top: 10px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 800; font-size: 0.85rem; }
         #todayMorePanel { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
         #todayMorePanel[hidden] { display: none !important; }
+        /* Wide screens only. The list lives in the 650px center column, so three
+           columns squeeze "Nook/Inventory" plus its cadence label. Two columns
+           (three rows) keep every label on one line. Phones and the narrow
+           layout (max-width: 900px) stay the single column below. */
+        @media (min-width: 901px) {
+            #todayMorePanel > [role="group"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+            #todayMorePanel .today-more-item { min-width: 0; }
+        }
         .today-more-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 700; font-size: 0.85rem; }
         .today-more-item .today-more-name { flex: 1; min-width: 0; }
         .today-more-cadence { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); }

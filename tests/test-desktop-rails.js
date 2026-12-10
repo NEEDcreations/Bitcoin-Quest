@@ -92,6 +92,20 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
     assert.ok(!win._bqRails.isActive(), 'inactive when #main is too narrow for 650px + two rails');
     assert.ok(!els.home.classList.contains('bq-rails-on'));
 });
+test('More quests is two columns on wide screens and one column on phones', () => {
+    const wide = html.slice(html.indexOf('@media (min-width: 901px) {\n            #todayMorePanel'));
+    assert.ok(wide.startsWith('@media (min-width: 901px)'), 'two-column rule is inside the desktop breakpoint');
+    assert.ok(wide.includes("#todayMorePanel > [role=\"group\"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }"));
+    assert.ok(!/@media \(max-width: 900px\) \{[^}]*#todayMorePanel > \[role="group"\]/.test(html));
+    assert.ok(html.includes('#todayMorePanel { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }'));
+    assert.ok(html.includes('#todayMorePanel[hidden] { display: none !important; }'));
+    ['todayCitadelBtn', 'todayNookBtn', 'todayStoryBtn', 'todayCadenceRaid', 'todayDotRaid', 'todayCadenceNook', 'todayDotStory'].forEach((id) => {
+        assert.ok(html.includes('id="' + id + '"'), id);
+    });
+    assert.ok(html.includes("onclick=\"if(window.openTodayQuest)window.openTodayQuest('nook')\""));
+    assert.ok(html.includes("localStorage.getItem('btc_today_more_open')==='1'"));
+    assert.strictEqual(html, read('404.html'));
+});
 test('rails stay slim and compact only at the narrow end, and never shrink the center column', () => {
     assert.ok(rails.includes("RAIL_MIN = 112"));
     assert.ok(rails.includes("COMPACT_BELOW = 180"));
