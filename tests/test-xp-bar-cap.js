@@ -60,9 +60,9 @@ add('index.html and 404.html share the XP bar pins', function() {
     const sw = read('sw.js');
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2847'"));
     assert.ok(index.includes('today-card.js?v=20261209_v2846'));
-    assert.ok(index.includes('ranking.js?v=20261209_v2846'));
+    assert.ok(index.includes('ranking.js?v=20261209_v2847'));
     assert.ok(html404.includes('today-card.js?v=20261209_v2846'));
-    assert.ok(html404.includes('ranking.js?v=20261209_v2846'));
+    assert.ok(html404.includes('ranking.js?v=20261209_v2847'));
     assert.ok(!index.includes('today-card.js?v=20261128_v2744'));
     assert.ok(!index.includes('ranking.js?v=20261128_v2746'));
 });

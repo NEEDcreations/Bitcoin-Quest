@@ -249,124 +249,43 @@ document.addEventListener('touchend', function(e) {
 
 // ---- #10: Daily Streak Banner ----
 // In-app only. Players with a 3+ day streak who have not played today see
-// this on open. "Played today" is lastVisit, the same field the scheduled
-// streak reminder compares to the 5 AM UTC game day. The streak is alive only
-// under the server rule in streakBoard.currentStreak: lastVisit is today,
-// yesterday, or two days ago with a streak freeze left. That comparison uses
-// the last visit from before this open's check-in. The day count is that
-// pre-check-in streak, so it does not become N+1 when recordDailyVisit returns.
-// This is the only streak banner; do not add a second one.
-var _streakPrevAtLoad = '';
-var _streakPrevExistedAtLoad = false;
-try {
-    _streakPrevAtLoad = sessionStorage.getItem('btc_push_prev_visit') || '';
-    _streakPrevExistedAtLoad = _streakPrevAtLoad !== '';
-} catch (eStreakLoad) {}
-
+// this on open. The streak is alive under the server rule in
+// streakBoard.currentStreak: the last visit was yesterday, or two days ago with
+// a streak freeze. It is judged on the state from before today's check-in
+// (window._bqStreakPreVisit, saved by awardVisitPoints before it changes
+// anything), so it does not depend on when recordDailyVisit returns. The count
+// is the streak that check-in makes. This is the only streak banner; do not add
+// a second one.
 function streakGameDay(nowMs) {
     var RESET_HOUR_UTC = 5;
     var ms = typeof nowMs === 'number' ? nowMs : Date.now();
     return new Date(ms - RESET_HOUR_UTC * 3600000).toISOString().split('T')[0];
 }
 
-function streakVisitDay(lastVisit) {
+function streakDayDiff(lastVisit, todayKey) {
     var m = /^(\d{4}-\d{2}-\d{2})/.exec(lastVisit == null ? '' : String(lastVisit));
-    return m ? m[1] : '';
+    var last = m ? Date.parse(m[1] + 'T00:00:00Z') : NaN;
+    var today = Date.parse(String(todayKey || '').slice(0, 10) + 'T00:00:00Z');
+    if (!Number.isFinite(last) || !Number.isFinite(today)) return null;
+    return Math.round((today - last) / 86400000);
 }
 
 function streakAtRiskCopy(streak) {
     return 'Keep your ' + Math.floor(Number(streak) || 0) + '-day streak going. One quest does it.';
 }
 
-// env.prevNow is the session snapshot of lastVisit taken before this open's
-// check-in overwrites it. env.prevExistedAtLoad means an earlier page in this
-// tab already took that snapshot, so this load uses the stored lastVisit.
-function streakPlayedToday(user, todayKey, env) {
-    env = env || {};
-    var today = todayKey || streakGameDay(env.now);
-    var last = streakVisitDay(env.lastVisit != null ? env.lastVisit : (user && user.lastVisit));
-    var openVisit = streakVisitDay(env.openVisit);
-    if (openVisit && openVisit !== today) return false;
-    if (env.prevExistedAtLoad) return last === today;
-    var prevNow = streakVisitDay(env.prevNow);
-    if (prevNow) return prevNow === today;
-    if (openVisit) return openVisit === today;
-    return last === today;
-}
-
-function streakDayDiff(lastDay, todayKey) {
-    var last = Date.parse(String(lastDay || '').slice(0, 10) + 'T00:00:00Z');
-    var today = Date.parse(String(todayKey || '').slice(0, 10) + 'T00:00:00Z');
-    if (!Number.isFinite(last) || !Number.isFinite(today)) return null;
-    return Math.round((today - last) / 86400000);
-}
-
-// The visit recordDailyVisit has not overwritten yet. Same snapshot order as
-// streakPlayedToday: this page's first lastVisit, then the session snapshot
-// taken before the check-in, then the stored lastVisit.
-function streakPriorState(streak, user, todayKey, env) {
-    env = env || {};
-    var today = todayKey || streakGameDay(env.now);
-    var last = streakVisitDay(env.lastVisit != null ? env.lastVisit : (user && user.lastVisit));
-    var openVisit = streakVisitDay(env.openVisit);
-    var prevNow = streakVisitDay(env.prevNow);
-    var visit = '';
-    if (env.prevExistedAtLoad) visit = last;
-    else if (openVisit && openVisit !== today) visit = openVisit;
-    else if (prevNow) visit = prevNow;
-    else if (openVisit) visit = openVisit;
-    else visit = last;
-    var n = Math.floor(Number(streak) || 0);
-    var freezes = Math.floor(Number(user && user.streakFreezes) || 0);
-    // recordDailyVisit has already written today and raised the streak by one
-    // when the prior visit was still inside the grace window. Put that back so
-    // the banner shows the same count it would have shown before the write.
-    if (last === today && visit && visit !== today) {
-        var diff = streakDayDiff(visit, today);
-        if (diff === 1) n = n - 1;
-        else if (diff === 2 && n > 1) {
-            n = n - 1;
-            freezes = freezes + 1;
-        } else if (diff != null && diff >= 2) n = 0;
-    }
-    if (n < 0) n = 0;
-    return { streak: n, lastVisit: visit, streakFreezes: freezes, today: today };
-}
-
-// functions/src/streakBoard.js currentStreak. A stored streak counts only when
-// the pre-check-in visit is today, yesterday, or two days ago with a freeze.
-function streakStillAlive(state, todayKey) {
-    var n = state ? Math.floor(Number(state.streak) || 0) : 0;
-    var last = streakVisitDay(state && state.lastVisit);
-    var today = todayKey || (state && state.today) || '';
-    if (n <= 0 || !last || !today) return false;
-    if (last === today) return true;
-    var diff = streakDayDiff(last, today);
-    if (diff === 1) return true;
-    if (diff === 2 && Math.floor(Number(state.streakFreezes) || 0) > 0) return true;
-    return false;
-}
-
-function streakBannerDays(streak, user, todayKey, env) {
-    var today = todayKey || streakGameDay(env && env.now);
-    var prior = streakPriorState(streak, user, today, env);
-    if (!streakStillAlive(prior, today)) return 0;
-    if (streakPlayedToday(user, today, env)) return 0;
-    if (prior.streak < 3) return 0;
-    return prior.streak;
-}
-
-function streakAtRisk(streak, user, todayKey, env) {
-    return streakBannerDays(streak, user, todayKey, env) >= 3;
-}
-
-function rememberStreakOpenVisit() {
-    if (window._streakOpenVisit) return;
-    try {
-        if (typeof currentUser !== 'undefined' && currentUser && currentUser.lastVisit) {
-            window._streakOpenVisit = String(currentUser.lastVisit);
-        }
-    } catch (eRemember) {}
+// pre is { lastVisit, streak, streakFreezes } from before today's check-in.
+// Returns the day count to show, or 0 for no banner. pre.visitNotCounted is set
+// by ranking.js when recordDailyVisit failed, was blocked by the kill switch, or
+// found today already counted: the check-in did not make the streak, so no banner.
+function streakBannerDays(pre, todayKey) {
+    if (pre && pre.visitNotCounted) return 0;
+    var n = Math.floor(Number(pre && pre.streak) || 0);
+    var freezes = Math.floor(Number(pre && pre.streakFreezes) || 0);
+    var diff = streakDayDiff(pre && pre.lastVisit, todayKey);
+    if (n < 3 || diff == null) return 0;
+    if (diff === 1 || (diff === 2 && freezes > 0)) return n + 1;
+    return 0;
 }
 
 function showStreakBanner() {
@@ -375,7 +294,6 @@ function showStreakBanner() {
         streakMode = (typeof window.getExperienceMode === 'function' && window.getExperienceMode()) || localStorage.getItem('btc_experience_mode') || 'advanced';
     } catch (eStreak) {}
     if (streakMode === 'lite') return;
-    rememberStreakOpenVisit();
     if (typeof currentUser === 'undefined' || !currentUser) {
         if (!window._streakBannerWait) {
             window._streakBannerWait = true;
@@ -383,17 +301,9 @@ function showStreakBanner() {
         }
         return;
     }
-    var streak = Math.floor(Number(currentUser.streak) || 0);
-    var prevNow = '';
-    try { prevNow = sessionStorage.getItem('btc_push_prev_visit') || ''; } catch (ePrev) {}
-    var env = {
-        lastVisit: currentUser.lastVisit,
-        openVisit: window._streakOpenVisit || '',
-        prevNow: prevNow,
-        prevAtLoad: _streakPrevAtLoad,
-        prevExistedAtLoad: _streakPrevExistedAtLoad
-    };
-    var days = streakBannerDays(streak, currentUser, streakGameDay(), env);
+    var pre = window._bqStreakPreVisit;
+    if (!pre || pre.uid !== currentUser.uid) pre = currentUser;
+    var days = streakBannerDays(pre, streakGameDay());
     if (!days) return;
 
     var existing = document.getElementById('streakBanner');
@@ -1876,16 +1786,8 @@ function initMobileUX() {
     initScrollNav();
     initComposerKeyboard();
 
-    // Remember lastVisit before recordDailyVisit overwrites it, then show the banner.
-    rememberStreakOpenVisit();
-    var rememberTimer = setInterval(function () {
-        rememberStreakOpenVisit();
-        if (window._streakOpenVisit) clearInterval(rememberTimer);
-    }, 200);
     // Wait for user data to load
     setTimeout(function() {
-        clearInterval(rememberTimer);
-        rememberStreakOpenVisit();
         showStreakBanner();
         showWelcomeBack();
         renderDailyChallenge();

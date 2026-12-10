@@ -516,7 +516,7 @@ test('service worker is v2746 and the changed files carry the new cache buster',
     assert.strictEqual(html, read('404.html'));
     assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2847'"));
     assert.ok(html.includes('src="/age-confirm.js?v=20261128_v2746"'));
-    assert.ok(html.includes('src="/ranking.js?v=20261209_v2846"'));
+    assert.ok(html.includes('src="/ranking.js?v=20261209_v2847"'));
     assert.ok(html.includes("'quests.js?v=20261209_v2836'"));
     assert.ok(html.includes("'gifting.js?v=20261128_v2746'"));
     assert.ok(html.includes("'global-chat.js?v=20261209_v2845'"));
