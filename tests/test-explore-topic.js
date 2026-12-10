@@ -330,9 +330,9 @@ test('Today card: seventh tile, same look, n/7 counter, timer script loaded', ()
     assert.ok(block.includes('<span id="todayExploreSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">1 min</span>'));
     assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.ok(html.includes('#em-quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }'));
-    // Explore keeps its v2846 pin. The inventory sheet moved today-card to v2848. This tab fix moves the SW to v2850.
+    // Explore keeps its v2846 pin. The inventory sheet moved today-card to v2848. Featured On moves the SW to v2859.
     const sw = /const CACHE_NAME = 'btc-archive-(v\d+)'/.exec(read('sw.js'))[1];
-    assert.strictEqual(sw, 'v2850');
+    assert.strictEqual(sw, 'v2859');
     assert.ok(html.includes('explore-topic.js?v=20261209_v2846'), 'explore-topic.js stays on its own pin');
     assert.ok(html.indexOf('today-card.js?v=20261210_v2848') > 0);
     assert.ok(html.indexOf('today-card.js?v=20261210_v2848') < html.indexOf('explore-topic.js?v=20261209_v2846'));
