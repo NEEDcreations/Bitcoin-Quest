@@ -122,6 +122,7 @@ const TESTS = [
     { name: 'Timechain TV Views', file: 'test-tctv-views.js' },
     { name: 'Timechain TV Daily Watch', file: 'test-tctv-watch.js' },
     { name: 'Timechain TV player fallback', file: 'test-tctv-player-fallback.js' },
+    { name: 'Timechain TV reliability', file: 'test-tctv-reliability.js' },
     { name: 'Timechain TV Originals legal gates', file: 'test-tctv-originals.js' },
     { name: 'Hot Topics', file: 'test-hot-topics.js' },
     { name: 'Citadel Spark launch', file: 'test-citadel-spark.js' },
