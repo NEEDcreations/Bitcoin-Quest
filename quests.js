@@ -6245,10 +6245,35 @@ window._cleanupRaidBoss = function() {
     window._raidHistoryLoading = false;
 };
 
+// The attack clip and Nacho pop-up live in raid-presentation.js.
+// Fetch it when the Raid tab opens or when a hit lands, not on first paint.
+window._ensureRaidPresentation = function (done) {
+    if (typeof done !== 'function') done = function () {};
+    if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+    var src = '/raid-presentation.js?v=20261210_v2842';
+    var existing = document.querySelector('script[data-raid-presentation="1"]');
+    if (existing) {
+        if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+        existing.addEventListener('load', done);
+        existing.addEventListener('error', done);
+        return;
+    }
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-raid-presentation', '1');
+    s.onload = done;
+    s.onerror = done;
+    (document.head || document.documentElement).appendChild(s);
+};
+
 function _renderRaidTab(body) {
     body.innerHTML = '<div id="raidBossContent" style="text-align:center;color:var(--text-muted);padding:20px;">' +
         '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Loading Raid Boss...</div>';
-    window._loadRaidBoss();
+    window._ensureRaidPresentation(function () {
+        if (!document.getElementById('raidBossContent')) return;
+        window._loadRaidBoss();
+    });
 }
 
 window._loadRaidBoss = function() {
@@ -6710,7 +6735,20 @@ function _renderRaidBossCard(container, boss) {
     var target = stats.maxHp;
     var bossName = typeof escapeHtml === 'function' ? escapeHtml(boss.name || 'Raid Boss') : (boss.name || 'Raid Boss');
     var bossDesc = typeof escapeHtml === 'function' ? escapeHtml(boss.description || '') : (boss.description || '');
-    var activeImgHtml = bossImage ? '<img src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    // Video src stays empty until raidMountAttackClips runs below, and only
+    // for a boss that has a clip. Reduced motion and everyone else keep the still.
+    var activeImgHtml = '';
+    if (window.raidBossAttackHtml) {
+        activeImgHtml = window.raidBossAttackHtml(boss, {
+            poster: bossImage,
+            alt: boss.name || 'Raid Boss',
+            reducedMotion: window.raidPrefersReducedMotion ? window.raidPrefersReducedMotion() : false,
+            mount: false
+        });
+    }
+    if (!activeImgHtml) {
+        activeImgHtml = bossImage ? '<img class="raid-boss-still" src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    }
     var hpMeter = '';
     if (stats.hasMax) {
         hpMeter = '<div style="display:flex;justify-content:space-between;margin-bottom:6px;">' +
@@ -6758,6 +6796,9 @@ function _renderRaidBossCard(container, boss) {
             '<div id="raidParticipants" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">Loading...</div>' +
         '</div>' +
     '</div>';
+
+    // The raid tab is open. Attach the clip now; the home card never reaches this.
+    if (window.raidMountAttackClips) window.raidMountAttackClips(container);
 
     // Add shimmer animation
     if (!document.getElementById('raidShimmerStyle')) {
@@ -7275,6 +7316,16 @@ window._raidContribute = function(metric, amount, detail) {
                 }
                 // Patch HP bar in real-time from response — works from any tab
                 if (r.data.success && r.data.damage > 0) {
+                    var _hitBoss = window._currentRaidBoss;
+                    var _hitResult = { current: r.data.current, target: r.data.target, damage: r.data.damage, success: true };
+                    var _hitPoster = (typeof _getRaidBossImage === 'function') ? _getRaidBossImage(_hitBoss) : (_hitBoss && _hitBoss.image);
+                    if (window._ensureRaidPresentation) {
+                        window._ensureRaidPresentation(function () {
+                            if (window.raidNachoOnDamage) {
+                                window.raidNachoOnDamage({ boss: _hitBoss, result: _hitResult, poster: _hitPoster });
+                            }
+                        });
+                    }
                     var _cur = r.data.current || 0;
                     var _tgt = r.data.target || (window._currentRaidBoss && (window._currentRaidBoss.target || window._currentRaidBoss.targetHP)) || 0;
                     var _stats = window.raidBossStats({ current: _cur, target: _tgt });
