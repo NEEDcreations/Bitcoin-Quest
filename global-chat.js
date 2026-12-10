@@ -2118,7 +2118,7 @@ function bindChatTitleClearance() {
 }
 
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -4276,11 +4276,9 @@ function initPresence() {
 }
 
 function updateOnlineCount(count) {
-    // Update bottom nav Chat label
-    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
-    if (chatLabel) {
-        chatLabel.innerHTML = 'Chat' + (count > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + count + '</span>' : '');
-    }
+    // The phone Chat slot uses a live dot. The count stays in the chat header.
+    var live = document.getElementById('bnavChatLive');
+    if (live) live.title = count > 0 ? (count + ' online') : '';
 
     // Update desktop overlay button
     var chatBtn = document.getElementById('chatOverlayBtn');

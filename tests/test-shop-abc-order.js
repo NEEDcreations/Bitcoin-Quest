@@ -91,7 +91,7 @@ t('shop rows are collected then sorted before cosmetics and raffle', () => {
 });
 
 t('placeholder SW is v2754 and quests.js cache buster moved', () => {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2856'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2858'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(html.includes('quests.js?v=20261210_v2852'));
     assert.ok(!html.includes('quests.js?v=20261128_v2746'));
