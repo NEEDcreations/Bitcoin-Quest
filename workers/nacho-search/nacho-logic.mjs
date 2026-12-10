@@ -1162,6 +1162,9 @@ const HISTORY_TTL = 60 * 60 * 1000;
 const DOMINANCE_TTL = 5 * 60 * 1000;
 const GOLD_TTL = 30 * 60 * 1000;
 const TREASURY_TTL = 60 * 60 * 1000;
+// CoinGecko's free public-treasury endpoint often answers 429 from shared edge IPs.
+// Keep the last good payload in the isolate and serve it, marked stale, for up to a week.
+const TREASURY_STALE_MAX = 7 * 24 * 60 * 60 * 1000;
 const CBBI_TTL = 6 * 60 * 60 * 1000;
 
 async function loadDailyHistory(grab) {
@@ -1254,14 +1257,31 @@ async function loadTreasury(grab) {
                 totalHoldings: num(d.total_holdings),
                 totalValueUsd: num(d.total_value_usd),
                 companies: top,
-                source: "coingecko"
+                source: "coingecko",
+                asOf: Date.now()
             },
             mstr: mstr
         };
     });
-    if (!(got && got.treasury && got.treasury.companies && got.treasury.companies.length)) return null;
+    if (!(got && got.treasury && got.treasury.companies && got.treasury.companies.length)) {
+        return treasuryLastGood(_slowMemo.get("treasury"), Date.now());
+    }
     memoSet("treasury", got);
     return got;
+}
+
+// An empty or failed fetch never wipes the last good treasury. Returns it marked stale
+// (asOf keeps the time of the good fetch), or null when there is none or it is too old.
+export function treasuryLastGood(hit, now) {
+    const data = hit && hit.data;
+    const t = data && data.treasury;
+    if (!t || !Array.isArray(t.companies) || !t.companies.length) return null;
+    const at = Number(hit.at);
+    if (!isFinite(at) || now - at > TREASURY_STALE_MAX) return null;
+    return {
+        treasury: Object.assign({}, t, { stale: true, asOf: Number(t.asOf) || at }),
+        mstr: data.mstr || null
+    };
 }
 
 function cbbiLatest(series) {
