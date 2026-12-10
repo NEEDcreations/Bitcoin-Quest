@@ -203,5 +203,21 @@ test('the home card styles a check badge for dark, light, and oled', function ()
     assert.ok(!notes.includes('Latest: After you pick a mode'));
 });
 
+test('the home card is labeled HUB, and Satoshi\'s Favor and Today keep their names', function () {
+    ['index.html', '404.html'].forEach(function (file) {
+        const html = fs.readFileSync(path.join(root, file), 'utf8');
+        const start = html.indexOf('<section id="todayCard"');
+        assert.ok(start !== -1, file + ' has #todayCard');
+        const card = html.slice(start, html.indexOf('</section>', start));
+        assert.ok(/<section id="todayCard" aria-labelledby="todayHubLabel">/.test(card), file + ' card is named by the HUB label');
+        const label = card.match(/<div id="todayHubLabel" class="today-hub-label">([^<]*)<\/div>/);
+        assert.ok(label && label[1] === 'HUB', file + ' visible label is HUB');
+        assert.ok(card.indexOf('todayHubLabel') < card.indexOf('id="todayFavorStrip"'), file + ' HUB sits above the Favor strip');
+        assert.ok(card.indexOf('<div id="todayFavorTitle">Satoshi\'s Favor</div>') !== -1, file + ' Favor title unchanged');
+        assert.ok(card.indexOf('<h2 id="todayCardTitle">Today</h2>') !== -1, file + ' Today heading unchanged');
+        assert.ok(/\[data-theme="light"\] \.today-hub-label \{ color: #0f172a; \}/.test(html), file + ' light theme label color');
+    });
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
