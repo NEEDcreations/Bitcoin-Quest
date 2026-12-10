@@ -975,7 +975,9 @@ function _chatMentionTargets(text) {
 // allowlist render, and the src is a fixed same-origin path. User-made emojis
 // can be added later by extending this registry from a server-approved list.
 var CUSTOM_EMOJIS = {
-    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' }
+    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' },
+    // Orange GM (Phil, Dec 5). Typed "GM" stays plain text; only the :gm: shortcode renders.
+    gm: { src: '/assets/emoji/gm.svg', alt: 'GM', keywords: 'gm good morning hello hi greeting orange' }
 };
 function _customEmojiImg(id) {
     var e = CUSTOM_EMOJIS[id];
