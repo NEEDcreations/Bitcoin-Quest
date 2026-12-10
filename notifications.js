@@ -196,21 +196,20 @@ function startDMListener(uid) {
     if (window._dmUnsub) { window._dmUnsub(); window._dmUnsub = null; }
     if (!uid || typeof db === 'undefined') return;
     try {
-        window._dmUnsub = db.collection('dm_conversations')
-            .where('participants', 'array-contains', uid)
-            .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
-            .onSnapshot(function(snap) {
-                var unread = 0;
-                snap.forEach(function(doc) {
-                    var d = doc.data();
-                    var lastRead = d['lastRead_' + uid];
-                    if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                        unread++;
-                    }
-                });
-                window._dmUnreadCount = unread;
-                updateDMBadge();
-            }, function(err) {
+            window._dmUnsub = db.collection('dm_conversations')
+                .where('participants', 'array-contains', uid)
+                .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+                .onSnapshot(function(snap) {
+                    // Sum unread message counters already on these conversation docs.
+                    // This replaces the 30-second inbox poll.
+                    var unread = 0;
+                    snap.forEach(function(doc) {
+                        var d = doc.data() || {};
+                        unread += Number(d['unread_' + uid]) || 0;
+                    });
+                    window._dmUnreadCount = unread;
+                    updateDMBadge();
+                }, function(err) {
                 console.warn('[notif] DM listener error:', err);
                 // Fallback: one-time read, no retry loop
                 checkUnreadDMsOnce();
@@ -233,11 +232,8 @@ function checkUnreadDMsOnce() {
         .get().then(function(snap) {
             var unread = 0;
             snap.forEach(function(doc) {
-                var d = doc.data();
-                var lastRead = d['lastRead_' + uid];
-                if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                    unread++;
-                }
+                var d = doc.data() || {};
+                unread += Number(d['unread_' + uid]) || 0;
             });
             window._dmUnreadCount = unread;
             updateDMBadge();
@@ -269,10 +265,17 @@ function updateNotifBadge() {
 
 // Update DM unread badge on bottom nav
 function updateDMBadge() {
+    var n = window._dmUnreadCount || 0;
+    var label = n > 99 ? '99+' : String(n);
+    var badges = document.querySelectorAll('.dm-unread-badge');
+    for (var i = 0; i < badges.length; i++) {
+        badges[i].textContent = label;
+        badges[i].style.display = n > 0 ? 'inline-flex' : 'none';
+    }
     var badge = document.getElementById('bnavMsgBadge');
     if (badge) {
-        if (window._dmUnreadCount > 0) {
-            badge.textContent = window._dmUnreadCount > 9 ? '9+' : window._dmUnreadCount;
+        if (n > 0) {
+            badge.textContent = label;
             badge.style.display = 'block';
         } else {
             badge.style.display = 'none';

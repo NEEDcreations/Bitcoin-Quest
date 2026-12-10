@@ -19,27 +19,38 @@ var _annUnsub = null; // announcements live listener
 var _typingUnsub = null;
 var _typingDebTimer = null;
 var _myTypingUid = null; // uid of the local user, set when they start typing
+var _typingOn = false;
+var _typingWroteAt = 0;
+var TYPING_REFRESH_MS = 4000; // matches functions/src/scalingCounters.js
 
 function _gcSetTyping(isTyping) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof db === 'undefined') { console.warn('[TYPING] db not ready'); return; }
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
     if (!uid) { console.warn('[TYPING] no uid — not signed in'); return; }
     _myTypingUid = uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Someone';
     var ref = db.collection('global_chat_meta').doc('typing');
+    var now = Date.now();
     if (isTyping) {
-        // Simplest reliable write: set the whole map field for this uid using dot-notation key
-        // This avoids serverTimestamp-in-nested-map bugs in SDK v8 compat mode
+        // Write on the not-typing → typing edge, then at most every 4s while keys continue.
+        if (_typingOn && (now - _typingWroteAt) < TYPING_REFRESH_MS) return;
+        _typingOn = true;
+        _typingWroteAt = now;
+        // Rules allow only a `typing` map. Dot-path keeps other people's entries.
         var entry = {};
-        entry[uid] = { username: username, at: Date.now() };
+        entry['typing.' + uid] = { username: username, at: now };
         ref.set(entry, { merge: true }).then(function() {
             console.log('[TYPING] wrote typing for', uid);
         }).catch(function(e) {
             console.warn('[TYPING] set failed:', e && e.code, e && e.message);
         });
     } else {
+        if (!_typingOn) return;
+        _typingOn = false;
+        _typingWroteAt = now;
         var delData = {};
-        delData[uid] = firebase.firestore.FieldValue.delete();
+        delData['typing.' + uid] = firebase.firestore.FieldValue.delete();
         ref.set(delData, { merge: true }).catch(function(e) {
             console.warn('[TYPING] clear failed:', e && e.code, e && e.message);
         });
@@ -86,7 +97,19 @@ function _playTypingSound() {
     } catch(e) { /* Web Audio not available */ }
 }
 
+function _gcStopTyping() {
+    if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
+}
+
+function _gcTypingWanted() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (document.getElementById('globalChatMessages')) return true;
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    return false;
+}
+
 function _gcSubscribeTyping() {
+    if (!_gcTypingWanted()) { _gcStopTyping(); return; }
     if (typeof db === 'undefined') return;
     if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
     var _prevTyperCount = 0;
@@ -95,7 +118,8 @@ function _gcSubscribeTyping() {
         var el = document.getElementById('gcTypingIndicator');
         if (!el) { console.warn('[TYPING:OBS] gcTypingIndicator not in DOM'); return; }
         if (!snap.exists) { _prevTyperCount = 0; el.textContent = ''; return; }
-        var data = snap.data() || {};
+        var raw = snap.data() || {};
+        var data = (raw.typing && typeof raw.typing === 'object') ? raw.typing : raw;
         var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
         var suppressSelf = !!_typingDebTimer;
         var now = Date.now();
@@ -122,6 +146,12 @@ function _gcSubscribeTyping() {
         }
         el.textContent = text;
     }, function() {});
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden') { _gcStopTyping(); return; }
+        if (_gcTypingWanted()) _gcSubscribeTyping();
+    });
 }
 var _lastSendTime = 0;
 
@@ -583,6 +613,7 @@ function renderGlobalChat() {
     // Start listening for messages and typing indicators
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 function startChatListener() {
@@ -1715,8 +1746,8 @@ window.sendGlobalChat = function() {
         if (_sb) { _sb.disabled = false; _sb.textContent = 'Send'; }
         // Track for daily challenge
         try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_chat_sent_' + _t, 'true'); } catch(e) {}
-        // Increment global chat counter
-        db.collection('stats').doc('global').set({ chatMessages: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {});
+        // Chat count is folded from shards by onChatMessageCreated. A client
+        // increment here double-counted and wrote the hot stats/global doc.
         // Raid Boss: chat message
         if (typeof window._raidOnChatMessage === 'function') window._raidOnChatMessage();
         if (docRef && docRef.id) {
@@ -2248,12 +2279,14 @@ window.toggleChatOverlay = function() {
         // Unsubscribe when closing
         if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
         if (_annUnsub) { _annUnsub(); _annUnsub = null; }
+        _gcStopTyping();
     }
 };
 
 var _overlayTab = 'global';
 
 function renderOverlayChat() {
+    _gcStopTyping();
     var body = document.getElementById('chatOverlayBody');
     if (!body) return;
 
@@ -2454,6 +2487,7 @@ function renderOverlayChat() {
 
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 window._switchOverlayTab = function(tab) {
@@ -4174,40 +4208,12 @@ if (document.readyState === 'loading') {
 }
 
 // ---- Online Users Counter ----
-var _presenceInterval = null;
-
+// The signed-in bundle (messaging.js) is the only presence writer and the
+// only reader of stats/online. This used to list every presence doc per tab.
 function initPresence() {
-    if (_presenceInterval) return;
-    if (typeof db === 'undefined' || !db) return;
-
-    // Write presence heartbeat every 60s
-    function writePresence() {
-        if (!auth || !auth.currentUser) return;
-        var uid = auth.currentUser.uid;
-        var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
-        db.collection('presence').doc(uid).set({
-            uid: uid,
-            name: username || 'Anon',
-            lastSeen: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(function() {});
-    }
-
-    writePresence();
-    _presenceInterval = setInterval(writePresence, 60000);
-
-    // Count online users (poll every 2 min instead of real-time listener to save reads)
-    function pollPresence() {
-        var threeMinAgo = new Date(Date.now() - 180000);
-        db.collection('presence')
-            .where('lastSeen', '>', threeMinAgo)
-            .get().then(function(snap) {
-                updateOnlineCount(snap.size);
-            }).catch(function() {
-                updateOnlineCount(0);
-            });
-    }
-    pollPresence();
-    setInterval(pollPresence, 120000);
+    if (typeof window.bqStartPresence === 'function') window.bqStartPresence();
+    var agg = window._bqOnlineAgg;
+    if (agg && agg.fresh && typeof agg.count === 'number') updateOnlineCount(agg.count);
 }
 
 function updateOnlineCount(count) {
@@ -4249,13 +4255,8 @@ if (typeof auth !== 'undefined' && auth) {
     });
 }
 
-// Cleanup on page unload
-window.addEventListener('beforeunload', function() {
-    if (auth && auth.currentUser && typeof db !== 'undefined') {
-        // Mark as offline by setting lastSeen far in the past
-        navigator.sendBeacon && db.collection('presence').doc(auth.currentUser.uid).delete();
-    }
-});
+// Closing the tab stops the heartbeat. The unload delete was not a real
+// beacon, so the count drops after the 3-minute window instead.
 
 // ---- Chat Rules Modal ----
 window.showChatRules = function() {

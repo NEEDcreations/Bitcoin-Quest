@@ -332,7 +332,7 @@ test('Today card: seventh tile, same look, n/7 counter, timer script loaded', ()
     assert.ok(html.includes('#em-quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }'));
     // Explore keeps its v2846 pin. The inventory sheet moved the SW and today-card to v2848.
     const sw = /const CACHE_NAME = 'btc-archive-(v\d+)'/.exec(read('sw.js'))[1];
-    assert.strictEqual(sw, 'v2848');
+    assert.strictEqual(sw, 'v2851');
     assert.ok(html.includes('explore-topic.js?v=20261209_v2846'), 'explore-topic.js stays on its own pin');
     assert.ok(html.indexOf('today-card.js?v=20261210_v2848') > 0);
     assert.ok(html.indexOf('today-card.js?v=20261210_v2848') < html.indexOf('explore-topic.js?v=20261209_v2846'));

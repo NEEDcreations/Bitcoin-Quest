@@ -1209,7 +1209,7 @@ function initRanking() {
                 } else {
                     setTimeout(showNewAccountNamePrompt, 400);
                 }
-                try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                // userCount is incremented by onUserDocCreated. A second client write double-counted.
                 if (typeof attachReferral === 'function') attachReferral(user.uid);
             } else if (anonData) {
                 const existData = existingDoc.data();
@@ -2670,7 +2670,7 @@ async function finishEmailSignIn(email, _signInUrl) {
             if (pendingFaction) {
                 try { await flushSignupFaction(pendingFaction); } catch (e) {}
             }
-            try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+            /* userCount is incremented by onUserDocCreated. A second client write double-counted. */
             if (typeof attachReferral === 'function') attachReferral(emailUid);
         }
         var guestHold = false;
@@ -3295,7 +3295,7 @@ window.nostrCompleteAuth = async function(pubkey, sig, event) {
             // not try to patch it here.
             if (!userDoc.exists) {
                 await db.collection('users').doc(uid).set(clientCreatePayload({ nostr: pubkey }), { merge: true });
-                try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                // userCount is incremented by onUserDocCreated. A second client write double-counted.
             } else if (pubkey) {
                 try { await db.collection('users').doc(uid).set({ nostr: pubkey }, { merge: true }); } catch (e) {}
             }
@@ -3436,7 +3436,7 @@ window.signInWithLightning = async function() {
                     var userDoc = await db.collection('users').doc(uid).get();
                     if (!userDoc.exists) {
                         await db.collection('users').doc(uid).set(clientCreatePayload({}));
-                        try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                        // userCount is incremented by onUserDocCreated. A second client write double-counted.
                     }
                     if (!userDoc.exists || !userDoc.data() || !userDoc.data().username) {
                         var lnName = 'ln' + String(k1 || '').replace(/[^a-f0-9]/gi, '').substring(0, 8);
@@ -5774,7 +5774,7 @@ async function createUser(username, email, enteredGiveaway, giveawayLnAddress, c
     }
     userData.username = username;
     // Increment global registered user count
-    try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+    /* userCount is incremented by onUserDocCreated. A second client write double-counted. */
     currentUser = { uid, ...userData };
     if (!bqJoinDateMs(currentUser.created)) {
         var born = (auth.currentUser && auth.currentUser.metadata && auth.currentUser.metadata.creationTime) ? new Date(auth.currentUser.metadata.creationTime) : new Date();
@@ -8156,7 +8156,7 @@ function _lbYouOutside(users, period) {
         monthlyXP: currentUser.monthlyXP || 0,
         faction: currentUser.faction || '',
         earnedHidden: currentUser.earnedHidden || [],
-        lastSeen: currentUser.lastSeen || null,
+        lastSeen: (typeof window.bqResolveLastSeen === 'function') ? window.bqResolveLastSeen(uid, currentUser.lastSeen || null) : (currentUser.lastSeen || null),
         lightningAddress: currentUser.lightningAddress || currentUser.lightning || '',
         _rankLabel: '50+',
         _you: true
@@ -8173,7 +8173,8 @@ function _lbXpRowHtml(d, period, index) {
     }
     var medal = d._rankLabel ? d._rankLabel : (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank);
     var hidden = ' class="lb-row' + (isMe ? ' lb-me' : '') + '"';
-    var statusDot = typeof onlineStatusDot === 'function' ? onlineStatusDot(d.lastSeen) : '';
+    var _seenForDot = (typeof window.bqResolveLastSeen === 'function') ? window.bqResolveLastSeen(d.id, d.lastSeen) : d.lastSeen;
+    var statusDot = typeof onlineStatusDot === 'function' ? onlineStatusDot(_seenForDot) : '';
     var certIcons = '';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_scholar') !== -1) certIcons += ' 🎓';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_tech') !== -1) certIcons += ' 🛠️';
@@ -11621,7 +11622,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261209_v2804';
+            s.src = 'notifications.js?v=20261210_v2851';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -13857,7 +13858,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261209_v2804';
+    s.src = 'notifications.js?v=20261210_v2851';
     s.onload = run;
     document.body.appendChild(s);
 };

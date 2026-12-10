@@ -387,56 +387,174 @@ function restoreBlockedList() {
 }
 
 // ---- ONLINE PRESENCE ----
+// One writer, on presence/{uid} only. users/{uid} is not touched: that doc is
+// live-listened by the Today card and other panels. A hidden tab does not
+// write and does not listen. The minute job aggregateOnlinePresence publishes
+// stats/online { count, seen } so no tab lists the presence collection.
+// Thresholds match functions/src/scalingCounters.js.
+var PRESENCE_WRITE_MS = 60 * 1000;
+var PRESENCE_LEADER_STALE_MS = 90 * 1000;
+var ONLINE_FRESH_MS = 8 * 60 * 1000;
 var _presenceTimer = null;
+var _presenceCleared = false;
+var _presenceVisBound = false;
+var _onlineUnsub = null;
+var _presenceTabId = (function() {
+    try {
+        var existing = sessionStorage.getItem('bq_presence_tab');
+        if (existing) return existing;
+        var created = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem('bq_presence_tab', created);
+        return created;
+    } catch (e) {
+        return Math.random().toString(36).slice(2);
+    }
+})();
+
+function _presenceStatusOn() {
+    try { return localStorage.getItem('btc_online_status') !== 'false'; } catch (e) { return true; }
+}
+
+function _presenceHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function _presenceLeader() {
+    var now = Date.now();
+    var existing = null;
+    try { existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null'); } catch (e) {}
+    var mine = !existing || existing.tab === _presenceTabId || !existing.at || (now - existing.at) > PRESENCE_LEADER_STALE_MS;
+    if (!mine) return false;
+    try { localStorage.setItem('bq_presence_leader', JSON.stringify({ tab: _presenceTabId, at: now })); } catch (e) {}
+    return true;
+}
+
+function _presenceRelease() {
+    try {
+        var existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null');
+        if (existing && existing.tab === _presenceTabId) localStorage.removeItem('bq_presence_leader');
+    } catch (e) {}
+}
+
+function _paintOnlineCount(count) {
+    var n = Number(count) || 0;
+    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
+    if (chatLabel) {
+        chatLabel.innerHTML = 'Chat' + (n > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + n + '</span>' : '');
+    }
+    var chatBtn = document.getElementById('chatOverlayBtn');
+    if (chatBtn) {
+        var badge = document.getElementById('chatOnlineBadge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'chatOnlineBadge';
+            badge.style.cssText = 'position:absolute;top:-4px;left:-4px;background:#22c55e;color:#fff;font-size:0.5rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;';
+            chatBtn.appendChild(badge);
+        }
+        if (n > 0) {
+            badge.textContent = n;
+            badge.style.display = 'block';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+    var globalTab = document.getElementById('chatTabGlobal');
+    if (globalTab) {
+        globalTab.innerHTML = '🌍 Global' + (n > 0 ? ' <span style="font-size:0.65rem;color:#22c55e;font-weight:400;">● ' + n + '</span>' : '');
+    }
+}
+
+function _applyOnlineSnap(snap) {
+    if (!snap || !snap.exists) return;
+    var data = snap.data() || {};
+    var ms = data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : (typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0);
+    var age = Date.now() - ms;
+    var fresh = !!ms && age < ONLINE_FRESH_MS && age > -120000;
+    window._bqOnlineAgg = {
+        fresh: fresh,
+        count: Number(data.count) || 0,
+        seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
+        at: ms
+    };
+    if (!fresh) return;
+    if (typeof updateOnlineCount === 'function') updateOnlineCount(window._bqOnlineAgg.count);
+    else _paintOnlineCount(window._bqOnlineAgg.count);
+}
+
+function _onlineStop() {
+    if (_onlineUnsub) { _onlineUnsub(); _onlineUnsub = null; }
+}
+
+function _onlineListen() {
+    if (_presenceHidden()) { _onlineStop(); return; }
+    if (_onlineUnsub || typeof db === 'undefined' || !db) return;
+    _onlineUnsub = db.collection('stats').doc('online').onSnapshot(_applyOnlineSnap, function() {});
+}
+
+window.bqResolveLastSeen = function(uid, fallback) {
+    var agg = window._bqOnlineAgg;
+    if (!agg || !agg.fresh) return fallback;
+    var id = String(uid || '');
+    if (agg.seen && Object.prototype.hasOwnProperty.call(agg.seen, id)) return agg.seen[id];
+    return null;
+};
+
+function bqWritePresence() {
+    if (_presenceHidden()) return;
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || typeof db === 'undefined' || !db) return;
+    var uid = auth.currentUser.uid;
+    if (!_presenceStatusOn()) {
+        if (_presenceCleared) return;
+        _presenceCleared = true;
+        db.collection('presence').doc(uid).delete().catch(function() {});
+        return;
+    }
+    _presenceCleared = false;
+    if (!_presenceLeader()) return;
+    var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
+    db.collection('presence').doc(uid).set({
+        uid: uid,
+        name: username || 'Anon',
+        lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(function() {});
+}
+window.bqWritePresence = bqWritePresence;
+
+function bqStartPresence() {
+    if (!_presenceVisBound && typeof document !== 'undefined') {
+        _presenceVisBound = true;
+        document.addEventListener('visibilitychange', function() {
+            if (_presenceHidden()) {
+                _presenceRelease();
+                _onlineStop();
+                return;
+            }
+            bqWritePresence();
+            _onlineListen();
+        });
+    }
+    _onlineListen();
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+    if (_presenceTimer) return;
+    bqWritePresence();
+    _presenceTimer = setInterval(bqWritePresence, PRESENCE_WRITE_MS);
+}
+window.bqStartPresence = bqStartPresence;
 
 function updatePresence() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
-    if (!db) return;
-    // Respect user's online status toggle
-    var statusOn = localStorage.getItem('btc_online_status') !== 'false';
-    try {
-        if (statusOn) {
-            db.collection('users').doc(auth.currentUser.uid).update({
-                lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                isOnline: true,
-            }).catch(function() {});
-        } else {
-            // Clear online status so user appears offline
-            db.collection('users').doc(auth.currentUser.uid).update({
-                isOnline: false,
-                lastSeen: null,
-            }).catch(function() {});
-        }
-    } catch(e) {}
+    bqWritePresence();
 }
 
 // Called when user toggles online status in settings
 window.toggleOnlineStatus = function() {
-    updatePresence();
+    _presenceCleared = false;
+    bqWritePresence();
 };
 
 function startPresenceTracking() {
-    updatePresence();
-    if (_presenceTimer) clearInterval(_presenceTimer);
-    _presenceTimer = setInterval(updatePresence, MSG_CONFIG.presenceInterval);
-
-    // Mark offline on page close
-    window.addEventListener('beforeunload', function() {
-        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && db) {
-            // Use sendBeacon pattern - update via navigator if available
-            try {
-                db.collection('users').doc(auth.currentUser.uid).update({
-                    isOnline: false,
-                    lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                });
-            } catch(e) {}
-        }
-    });
-
-    // Also update on visibility change (tab focus)
-    document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'visible') updatePresence();
-    });
+    bqStartPresence();
 }
 
 window.getOnlineStatus = function(lastSeen) {
@@ -680,7 +798,7 @@ window.showUserProfile = function(uid) {
             } catch(e) {}
         }
 
-        var status = getOnlineStatus(u.lastSeen);
+        var status = getOnlineStatus(typeof window.bqResolveLastSeen === 'function' ? window.bqResolveLastSeen(uid, u.lastSeen) : u.lastSeen);
         var lvl = typeof getLevel === 'function' ? getLevel(u.points || 0) : { name: 'Newbie', emoji: '🌱' };
         var joinSources = [u];
         // Auth creationTime is only known for the signed-in viewer. It is a
@@ -1147,14 +1265,21 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         }
     }).catch(function() {});
 
-    // Update other user's online status
-    db.collection('users').doc(otherUid).get().then(function(doc) {
-        if (doc.exists) {
-            var s = getOnlineStatus(doc.data().lastSeen);
-            var dot = document.getElementById('dmStatusDot');
-            if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
-        }
-    }).catch(function() {});
+    // Online dot from the minute aggregate when it is fresh. Otherwise the
+    // profile lastSeen already on the user doc, until that job is deployed.
+    function _paintDmStatus(lastSeen) {
+        var s = getOnlineStatus(lastSeen);
+        var dot = document.getElementById('dmStatusDot');
+        if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
+    }
+    var _agg = window._bqOnlineAgg;
+    if (_agg && _agg.fresh && typeof window.bqResolveLastSeen === 'function') {
+        _paintDmStatus(window.bqResolveLastSeen(otherUid, null));
+    } else {
+        db.collection('users').doc(otherUid).get().then(function(doc) {
+            if (doc.exists) _paintDmStatus(doc.data().lastSeen);
+        }).catch(function() {});
+    }
 }
 
 window.closeDM = function() {
@@ -2007,26 +2132,9 @@ window.showInbox = function() {
 var _unreadCount = 0;
 var _unreadTimer = null;
 
-function checkUnreadCount() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || !db) return;
-    var myUid = auth.currentUser.uid;
-
-    if (typeof document !== 'undefined' && document.hidden) return;
-    db.collection('dm_conversations')
-        .where('participants', 'array-contains', myUid)
-        .orderBy('lastMessageTime', 'desc')
-        .limit(50)
-        .get()
-        .then(function(snap) {
-            var total = 0;
-            snap.forEach(function(doc) {
-                var c = doc.data();
-                total += (c['unread_' + myUid] || 0);
-            });
-            _unreadCount = total;
-            updateUnreadBadge();
-        }).catch(function() {});
-}
+// The notifications DM listener already holds these conversations and sums
+// unread_{uid}. This poll used to read up to 50 of the same docs every 30s.
+function checkUnreadCount() {}
 
 function updateUnreadBadge() {
     // Update inbox button badges
@@ -2052,11 +2160,7 @@ function updateUnreadBadge() {
     }
 }
 
-function startUnreadPolling() {
-    checkUnreadCount();
-    if (_unreadTimer) clearInterval(_unreadTimer);
-    _unreadTimer = setInterval(checkUnreadCount, MSG_CONFIG.unreadPollInterval);
-}
+function startUnreadPolling() {}
 
 // ---- INIT ----
 window.initMessaging = function() {
@@ -2064,8 +2168,7 @@ window.initMessaging = function() {
     startPresenceTracking();
     // Restore blocked users list from Firestore
     restoreBlockedList();
-    // Start unread polling (with delay to let auth settle)
-    setTimeout(startUnreadPolling, 5000);
+    // DM badge comes from the notifications listener. No second poll.
 };
 
 // Auto-init when auth is ready

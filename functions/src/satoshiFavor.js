@@ -964,31 +964,39 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     console.warn('[FAVOR] session_hashes write failed:', e.message);
   }
 
-  // Feature 4A: Increment community totalHashes counter + track lowest hash this window
+  // Hash totals stay off satoshiFavor/current. A per-hash write there wakes every
+  // Favor listener and the live-announce trigger. Shards absorb the increment.
+  // foldFavorCounters (the minute reset cron) copies the sums back onto current
+  // and difficultyStats. Lowest-hash still updates current, and only on a new low.
+  try {
+    const scaling = require('./scalingCounters');
+    const shardId = scaling.shardIndex(String(hashDoc.id || uid));
+    const shardRef = db.collection('counter_shards').doc('favor_' + shardId);
+    await db.runTransaction(async function (t) {
+      const shardSnap = await t.get(shardRef);
+      const nextShard = scaling.planFavorShard(
+        shardSnap.exists ? shardSnap.data() : null,
+        stateData.currentCycleId || '',
+        LIVE_TARGET
+      );
+      t.set(shardRef, nextShard);
+    });
+  } catch (e) {
+    console.warn('[FAVOR] hash shard failed:', e.message);
+  }
+
   try {
     const currentDoc = await stateRef.get();
     const currentLowest = currentDoc.exists ? (currentDoc.data().lowestHashThisWindow || Infinity) : Infinity;
-    const updatePayload = { totalHashes: admin.firestore.FieldValue.increment(1), eraHashes: admin.firestore.FieldValue.increment(1) };
     if (value < currentLowest) {
-      updatePayload.lowestHashThisWindow = value;
-      updatePayload.lowestHashThisWindowUid = uid;
-      updatePayload.lowestHashThisWindowUsername = username || null;
+      await stateRef.update({
+        lowestHashThisWindow: value,
+        lowestHashThisWindowUid: uid,
+        lowestHashThisWindowUsername: username || null,
+      });
     }
-    await stateRef.update(updatePayload);
   } catch (e) {
-    console.warn('[FAVOR] totalHashes/lowestHash update failed:', e.message);
-  }
-
-  // Feature 4A-ext: Increment cumulative hashes per difficulty in a SEPARATE doc that is
-  // never overwritten by transaction.set() — survives all window resets/activations safely
-  try {
-    const diffStatsRef = db.collection('satoshiFavor').doc('difficultyStats');
-    await diffStatsRef.set(
-      { ['target_' + LIVE_TARGET]: admin.firestore.FieldValue.increment(1) },
-      { merge: true }
-    );
-  } catch (e) {
-    console.warn('[FAVOR] difficultyStats increment failed:', e.message);
+    console.warn('[FAVOR] lowestHash update failed:', e.message);
   }
 
   // Increment per-user lifetime hash counter + stamp firstHashAt on first ever hash + track wins

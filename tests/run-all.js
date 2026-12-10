@@ -118,6 +118,7 @@ const TESTS = [
     { name: 'Outage streak restore', file: 'test-outage-streak-restore.js' },
     { name: 'Quest leaderboard', file: 'test-quest-leaderboard.js' },
     { name: 'Timechain TV Presence', file: 'test-tctv-presence.js' },
+    { name: 'Scaling counters', file: 'test-scaling-counters.js' },
     { name: 'Timechain TV Leave', file: 'test-tctv-leave.js' },
     { name: 'Timechain TV Block Height', file: 'test-tctv-block-height.js' },
     { name: 'Timechain TV Views', file: 'test-tctv-views.js' },
