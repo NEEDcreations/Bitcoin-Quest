@@ -6338,7 +6338,7 @@ window._cleanupRaidBoss = function() {
 window._ensureRaidPresentation = function (done) {
     if (typeof done !== 'function') done = function () {};
     if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
-    var src = '/raid-presentation.js?v=20261210_v2855';
+    var src = '/raid-presentation.js?v=20261210_v2860';
     var existing = document.querySelector('script[data-raid-presentation="1"]');
     if (existing) {
         if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }

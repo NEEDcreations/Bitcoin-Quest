@@ -424,13 +424,13 @@ test('clips are muted 3-5s files and the service worker is v2855', function () {
         assert.strictEqual(audio.trim(), '');
     });
     var sw = read('sw.js');
-    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2855'") !== -1);
-    assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2850'"), -1);
+    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2860'") !== -1);
+    assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2860'"), -1);
     assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2830'"), -1);
     var quests = read('quests.js');
-    assert.ok(quests.indexOf('/raid-presentation.js?v=20261210_v2855') !== -1);
+    assert.ok(quests.indexOf('/raid-presentation.js?v=20261210_v2860') !== -1);
     assert.ok(quests.indexOf('raidNachoOnDamage') !== -1);
-    assert.ok(read('index.html').indexOf('quests.js?v=20261210_v2855') !== -1);
+    assert.ok(read('index.html').indexOf('quests.js?v=20261210_v2860') !== -1);
     var pres = read('raid-presentation.js');
     assert.ok(pres.indexOf('prefers-reduced-motion: reduce') !== -1);
     assert.strictEqual(pres.indexOf('AudioContext'), -1);

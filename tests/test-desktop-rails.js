@@ -18,8 +18,8 @@ const ads = read('ads.js');
 const chat = read('global-chat.js');
 
 test('script is loaded by index.html and 404.html with the SW v2856 buster', () => {
-    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2856" defer></script>'));
-    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2856" defer></script>'));
+    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2860" defer></script>'));
+    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2860" defer></script>'));
     assert.strictEqual(read('index.html'), read('404.html'));
 });
 test('rails are gated to 1280px for signed-in and signed-out Home', () => {

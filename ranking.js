@@ -3982,7 +3982,7 @@ function settleAdminClaim() {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261209_v2824';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261210_v2860';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
@@ -11622,7 +11622,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261209_v2836';
+            s.src = 'notifications.js?v=20261210_v2860';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -13869,7 +13869,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261209_v2836';
+    s.src = 'notifications.js?v=20261210_v2860';
     s.onload = run;
     document.body.appendChild(s);
 };
