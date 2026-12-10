@@ -109,6 +109,7 @@ function makeDb(seed) {
             const b = {
                 set: function (r, d, o) { ops.push(function () { write(r.path, d, !!(o && o.merge)); }); return b; },
                 update: function (r, d) { ops.push(function () { write(r.path, d, true, true); }); return b; },
+                delete: function (r) { ops.push(function () { delete store[r.path]; }); return b; },
                 commit: async function () { ops.forEach(function (f) { f(); }); },
             };
             return b;
@@ -223,16 +224,65 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w.db.store);
     });
 
-    await test('a reply quoting a real message word for word is hidden but locks nobody (the original\'s sender is handled by its own trigger)', async function () {
-        const w = world({ seed: {
+    await test('a reply quoting a real seed message locks the account that posted the reply, not the original author', async function () {
+        const w = world({ dm: true, seed: {
             'global_chat/orig0001': { uid: 'bobUid0002', text: V12 },
             'global_chat/g2': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyTo: 'orig0001', replyToText: V12 },
         } });
+        const seen = [];
+        const realTx = w.db.runTransaction;
+        w.db.runTransaction = async function (fn) {
+            return realTx(async function (tx) {
+                const wrapped = Object.assign({}, tx, { get: async function (r) {
+                    if (String(r.path || '').indexOf('account_locks/') === 0) {
+                        seen.push({
+                            post: Object.prototype.hasOwnProperty.call(w.db.store, 'global_chat/g2'),
+                            alerts: Object.keys(w.db.store).some(function (p) { return /^admin_notifications\//.test(p); }),
+                        });
+                    }
+                    return tx.get(r);
+                } });
+                return fn(wrapped);
+            });
+        };
         const ref = w.db.collection('global_chat').doc('g2');
         await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g2'], senderUid: 'aliceUid01', ids: ['g2'] });
-        assert.ok(!w.db.store['global_chat/g2'], 'deleted after the lock');
-        assert.ok(!w.db.store['account_locks/aliceUid01']);
-        assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2'].quotedOnly, true);
+        assert.ok(!w.db.store['global_chat/g2'], 'quoting reply deleted');
+        assert.ok(w.db.store['global_chat/orig0001'], 'original stays for its own trigger');
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'quoting account locked');
+        assert.ok(!w.db.store['account_locks/bobUid0002'], 'original author is not locked by the reply');
+        const inc = w.db.store['security_incidents/seed_global_chat_g2'];
+        assert.strictEqual(inc.quotedOnly, true);
+        assert.deepStrictEqual(inc.lockedUids, ['aliceUid01']);
+        assert.ok(seen.length >= 1 && seen.every(function (s) { return s.post === false && s.alerts === false; }), 'deleted before the lock and the alert');
+        const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; })[0];
+        assert.ok(/Locked:/.test(note) && /al\u2026r/.test(note), note);
+        assert.ok(note.indexOf('alice_wonder') === -1 && note.indexOf('scheme') === -1, note);
+        await w.server.handleMessage({
+            channel: 'global_chat', ref: w.db.collection('global_chat').doc('orig0001'),
+            data: w.db.store['global_chat/orig0001'], senderUid: 'bobUid0002', ids: ['orig0001'],
+        });
+        assert.ok(!w.db.store['global_chat/orig0001'], 'original deleted by its own trigger');
+        assert.ok(w.db.store['account_locks/bobUid0002'], 'original author locked by the original message');
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+    });
+
+    await test('an admin reply that only quotes a seed phrase is deleted and alerted, and the admin is not locked', async function () {
+        const w = world({ dm: true, seed: {
+            'global_chat/orig0001': { uid: 'bobUid0002', text: V12 },
+            'global_chat/g2admin': { uid: 'philAdmin1', name: 'NEEDcreations', text: 'what is this?', replyTo: 'orig0001', replyToText: V12 },
+        } });
+        await w.server.handleMessage({
+            channel: 'global_chat', ref: w.db.collection('global_chat').doc('g2admin'),
+            data: w.db.store['global_chat/g2admin'], senderUid: 'philAdmin1', ids: ['g2admin'],
+        });
+        assert.ok(!w.db.store['global_chat/g2admin']);
+        assert.ok(!w.db.store['account_locks/philAdmin1']);
+        assert.ok(!w.db.store['account_locks/bobUid0002']);
+        assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2admin'].quotedOnly, true);
+        const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; })[0];
+        assert.ok(/Not locked \(admin account\)/.test(note), note);
+        assert.ok(/No account was locked/.test(note), note);
     });
 
     await test('a reply quote that does not match a real message is the sender\'s own text: sender locked', async function () {
@@ -275,18 +325,22 @@ function noSeedAnywhere(store) {
         assert.ok(JSON.stringify(win).indexOf('stackers') === -1, 'window keeps fingerprints only');
     });
 
-    await test('retry after redaction finishes the lock and alert once', async function () {
+    await test('retry after the delete finishes the lock and alert once', async function () {
         const w = world({ seed: { 'global_chat/g4': { uid: 'bobUid0002', text: V12 } } });
         const ref = w.db.collection('global_chat').doc('g4');
-        // First run dies after the redaction batch (simulated by a failing lock).
+        const original = clone(w.db.store['global_chat/g4']);
+        // First run deletes the post, then the lock transaction fails.
         const realTx = w.db.runTransaction;
         w.db.runTransaction = async function () { throw new Error('boom'); };
-        await assert.rejects(w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g4'], senderUid: 'bobUid0002', ids: ['g4'] }));
-        assert.strictEqual(w.db.store['global_chat/g4'].text, BLOCKED);
+        await assert.rejects(w.server.handleMessage({ channel: 'global_chat', ref: ref, data: original, senderUid: 'bobUid0002', ids: ['g4'] }));
+        assert.ok(!w.db.store['global_chat/g4'], 'deleted before the lock');
+        assert.ok(!w.db.store['account_locks/bobUid0002']);
+        assert.ok(w.db.store['security_incidents/seed_global_chat_g4'], 'incident kept for the retry');
+        assert.strictEqual(Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).length, 0);
         w.db.runTransaction = realTx;
-        // Retry sees the redacted doc (seedBlocked), finishes the lock, then deletes the post.
-        await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g4'], senderUid: 'bobUid0002', ids: ['g4'] });
-        assert.ok(!w.db.store['global_chat/g4'], 'deleted after the lock');
+        // Retry still has the original event text. The post is already gone.
+        await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: original, senderUid: 'bobUid0002', ids: ['g4'] });
+        assert.ok(!w.db.store['global_chat/g4']);
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g4'].alerted, true);
         const n1 = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).length;
@@ -924,10 +978,15 @@ function noSeedAnywhere(store) {
         const eventData = clone(w.db.store[B + '/messages/b1']); // a retry gets the original event data
         await assert.rejects(dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03', eventData));
         assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED, 'message hidden despite the preview error');
+        assert.ok(!w.db.store['account_locks/aliceUid01'], 'lock waits until the held post can be deleted');
+        assert.strictEqual(count(w, /^admin_notifications\//), 0, 'no alert while a post is still stored');
         w.db.runTransaction = realTx;
         assert.strictEqual(w.db.store[X].lastMessage, half1, 'preview still to clean');
         await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03', eventData);
+        assert.ok(!w.db.store[X + '/messages/x1'], 'deleted once the preview cleanup can finish');
+        assert.ok(!w.db.store[B + '/messages/b1']);
         assert.strictEqual(w.db.store[X].lastMessage, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
         assert.strictEqual(count(w, /^admin_notifications\//), 1);
     });
 
@@ -1323,6 +1382,101 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w4.db.store);
         noSeedAnywhere(w5.db.store);
         noSeedAnywhere(w6.db.store);
+    });
+
+    await test('every posted channel is deleted before the lock and the alert; bios are cleared in place', async function () {
+        const posts = [
+            { channel: 'global_chat', path: 'global_chat/ord1', data: { uid: 'bobUid0002', text: V12 }, senderUid: 'bobUid0002', ids: ['ord1'] },
+            { channel: 'dm', path: 'dm_conversations/aliceUid01_bobUid0002/messages/ordm', data: { senderUid: 'aliceUid01', text: V12 }, senderUid: 'aliceUid01', recipientUid: 'bobUid0002', convo: true, ids: ['aliceUid01_bobUid0002', 'ordm'] },
+            { channel: 'forum_post', path: 'forum_posts/ordp', data: { authorId: 'aliceUid01', title: 'Hello there friends', body: V12 }, senderUid: 'aliceUid01', ids: ['ordp'] },
+            { channel: 'forum_reply', path: 'forum_replies/ordr', data: { authorId: 'bobUid0002', body: V12 }, senderUid: 'bobUid0002', ids: ['ordr'] },
+            { channel: 'marketplace', path: 'marketplace/ordl', data: { sellerUid: 'bobUid0002', title: 'Book', description: V12 }, senderUid: 'bobUid0002', ids: ['ordl'] },
+            { channel: 'marketplace_message', path: 'marketplace_messages/ordmm', data: { buyerUid: 'aliceUid01', message: V12 }, senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['ordmm'] },
+            { channel: 'notification', path: 'notifications/ordn', data: { senderId: 'bobUid0002', recipientId: 'aliceUid01', message: V12 }, senderUid: 'bobUid0002', ids: ['ordn'] },
+        ];
+        for (let i = 0; i < posts.length; i++) {
+            const c = posts[i];
+            const seed = {};
+            seed[c.path] = c.data;
+            if (c.convo) seed['dm_conversations/aliceUid01_bobUid0002'] = { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12 };
+            const w = world({ seed: seed });
+            const seen = [];
+            const realTx = w.db.runTransaction;
+            w.db.runTransaction = async function (fn) {
+                return realTx(async function (tx) {
+                    const wrapped = Object.assign({}, tx, { get: async function (r) {
+                        if (String(r.path || '').indexOf('account_locks/') === 0) {
+                            seen.push({
+                                post: Object.prototype.hasOwnProperty.call(w.db.store, c.path),
+                                alerts: Object.keys(w.db.store).some(function (p) { return /^admin_notifications\//.test(p); }),
+                                preview: c.convo ? w.db.store['dm_conversations/aliceUid01_bobUid0002'].lastMessage : null,
+                            });
+                        }
+                        return tx.get(r);
+                    } });
+                    return fn(wrapped);
+                });
+            };
+            const ref = w.db.doc(c.path);
+            const ctx = {
+                channel: c.channel, ref: ref, data: clone(c.data),
+                senderUid: c.senderUid, recipientUid: c.recipientUid || '', ids: c.ids,
+            };
+            if (c.convo) ctx.convoRef = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002');
+            await w.server.handleMessage(ctx);
+            assert.ok(!w.db.store[c.path], c.channel + ' document deleted');
+            assert.ok(seen.length >= 1, c.channel + ' locked');
+            seen.forEach(function (s) {
+                assert.strictEqual(s.post, false, c.channel + ' still stored at lock time');
+                assert.strictEqual(s.alerts, false, c.channel + ' alerted before the lock finished');
+            });
+            if (c.convo) assert.strictEqual(seen[0].preview, BLOCKED, 'DM preview cleaned before the lock');
+            assert.ok(w.db.store['account_locks/' + c.senderUid], c.channel + ' writer locked');
+            if (c.channel === 'dm' || c.channel === 'marketplace_message') {
+                assert.ok(w.db.store['account_locks/bobUid0002'], c.channel + ' other account locked');
+            }
+            if (c.channel === 'notification') assert.ok(!w.db.store['account_locks/aliceUid01'], 'notification recipient stays unlocked');
+            const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; })[0];
+            assert.ok(/The message was deleted/.test(note), c.channel + ' ' + note);
+            assert.ok(note.indexOf('scheme') === -1, c.channel);
+        }
+        const bio = world({ seed: { 'users/aliceUid01': { username: 'alice_wonder', bio: V12, satsDisabled: false } } });
+        const bioSeen = [];
+        const bioTx = bio.db.runTransaction;
+        bio.db.runTransaction = async function (fn) {
+            return bioTx(async function (tx) {
+                const wrapped = Object.assign({}, tx, { get: async function (r) {
+                    if (String(r.path || '').indexOf('account_locks/') === 0) {
+                        const user = bio.db.store['users/aliceUid01'];
+                        bioSeen.push({ exists: !!user, bio: user && user.bio, alerts: Object.keys(bio.db.store).some(function (p) { return /^admin_notifications\//.test(p); }) });
+                    }
+                    return tx.get(r);
+                } });
+                return fn(wrapped);
+            });
+        };
+        await bio.server.handleMessage({
+            channel: 'bio', ref: bio.db.collection('users').doc('aliceUid01'),
+            data: { bio: V12 }, senderUid: 'aliceUid01', ids: ['aliceUid01', 'bio', 'ord'],
+        });
+        assert.ok(bio.db.store['users/aliceUid01'], 'user document stays');
+        assert.strictEqual(bio.db.store['users/aliceUid01'].bio, '');
+        assert.strictEqual(bio.db.store['users/aliceUid01'].username, 'alice_wonder');
+        assert.ok(bioSeen.length >= 1 && bioSeen.every(function (s) { return s.exists === true && s.bio === '' && s.alerts === false; }));
+        assert.ok(/The field was cleared/.test(Object.keys(bio.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return bio.db.store[p].text; })[0]));
+        const artist = world({ seed: { 'users/bobUid0002': { username: 'crewman_stencil', artistProfile: { bio: V12, stageName: 'Crew' } } } });
+        await artist.server.handleMessage({
+            channel: 'artist_bio', ref: artist.db.collection('users').doc('bobUid0002'),
+            data: { bio: V12 }, fieldMap: { bio: 'artistProfile.bio' },
+            senderUid: 'bobUid0002', ids: ['bobUid0002', 'artist', 'ord'],
+        });
+        assert.ok(artist.db.store['users/bobUid0002'], 'artist user document stays');
+        assert.strictEqual(artist.db.store['users/bobUid0002'].artistProfile.bio, '');
+        assert.strictEqual(artist.db.store['users/bobUid0002'].artistProfile.stageName, 'Crew');
+        assert.ok(artist.db.store['account_locks/bobUid0002']);
+        const artistNote = Object.keys(artist.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return artist.db.store[p].text; })[0];
+        assert.ok(/The field was cleared/.test(artistNote), artistNote);
+        assert.ok(/an artist bio/.test(artistNote), artistNote);
     });
 
     await test('N18: marketplace seller comes from the listing, and Phil locks both sides', async function () {

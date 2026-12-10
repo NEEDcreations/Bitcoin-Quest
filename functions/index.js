@@ -10258,9 +10258,11 @@ exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
 
 // ================================================================
 // SEED PHRASE GUARD: a chat, DM, forum, marketplace, notification, or bio
-// write that looks like a 12-24 word seed phrase is hidden at once, the
-// account(s) are locked (DM and marketplace messages: both people; every
-// other surface: the writer), and admins are alerted with masked names only.
+// write that looks like a 12-24 word seed phrase is deleted at once (a bio
+// field is cleared; the user document stays), then the account(s) are locked
+// (DM and marketplace messages: both people; a reply that only quotes a
+// phrase: the account that posted the reply; every other surface: the writer),
+// and admins are alerted with masked names only.
 // Locked accounts are refused by every claim, withdrawal and reward callable.
 // Only an admin can unlock (adminAccountLocks). See src/accountLock.js.
 // ================================================================
@@ -10397,7 +10399,7 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
     return null;
 }), 'DM');
-// Forum, marketplace, notifications, and bios. Same redact / lock / alert
+// Forum, marketplace, notifications, and bios. Same delete / lock / alert
 // path as chat. A locked account is also stopped by the rules. Edits that
 // do not change the scanned text are ignored, and our own redaction write
 // (seedBlocked false -> true, text already hidden) is not processed again.
