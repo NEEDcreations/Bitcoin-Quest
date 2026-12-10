@@ -150,7 +150,10 @@ function usernameTagHtml(name, uid, opts) {
     if (!resolved) return safeName;
     var safeUid = _usernameTagEscape(resolved);
     var title = opts.alreadyEscaped ? (opts.title || 'View profile') : _usernameTagEscape(opts.title || 'View profile');
-    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + '" title="' + title + '">' + safeName + '</a>';
+    // opts.style is a caller constant (e.g. 'color:inherit;' inside a faction-styled name) appended
+    // after the base so it wins. Quotes and angle brackets are dropped so it cannot leave the attribute.
+    var extraStyle = opts.style ? String(opts.style).replace(/["'<>&]/g, '') : '';
+    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + extraStyle + '" title="' + title + '">' + safeName + '</a>';
 }
 
 if (typeof window !== 'undefined') {

@@ -726,7 +726,8 @@ function renderChatMessages(msgs) {
             nameStyle += 'cursor:pointer;';
             var nameUid = isNacho ? 'nacho-bot' : (m.uid || '');
             if (typeof usernameTagHtml === 'function') {
-                nameHtml = usernameTagHtml(m.name || 'Anon', nameUid, { at: false });
+                // Faction names (Honey Badger black, Hornet yellow) keep their color inside the profile link.
+                nameHtml = usernameTagHtml(m.name || 'Anon', nameUid, { at: false, style: _factionStyle ? 'color:inherit;' : '' });
             } else {
                 nameClick = gcUidOk(String(m.uid || '')) ? ' data-gc-action="profile" data-id="' + esc(String(m.uid)) + '"' : '';
                 nameHtml = esc(m.name || 'Anon');
