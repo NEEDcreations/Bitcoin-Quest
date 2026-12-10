@@ -2,9 +2,12 @@
 
 // Seed phrase guard, server side.
 // 1. Chat triggers call handleMessage(): a message that looks like a seed phrase
-//    is redacted at once, an incident row is written (ids, channel, time and
-//    word count only, never the text), the account(s) are locked, and admins
-//    are alerted (masked usernames only).
+//    is deleted at once (a bio field is cleared and the user document stays),
+//    an incident row is written (ids, channel, time and word count only, never
+//    the text), the account(s) are locked, and admins are alerted (masked
+//    usernames only). The delete happens before the lock and the alert.
+//    A reply that only quotes a seed phrase locks the account that posted the
+//    reply. A marketplace message still locks the buyer and the listing seller.
 // 2. gateLockedCallables() wraps user callables so a locked account gets a
 //    clear error from every claim, withdrawal and reward path.
 // 3. makeAdminAccountLocks() is the admin-only list / unlock callable.
@@ -246,8 +249,9 @@ function alertText(inc) {
     const skipped = inc.skippedMasks && inc.skippedMasks.length
         ? ' Not locked (admin account): ' + inc.skippedMasks.join(', ') + '.'
         : '';
+    const removed = accountSurface ? ' The field was cleared.' : ' The message was deleted.';
     return '\uD83D\uDEA8 Possible seed phrase blocked in ' + where + ' at ' + inc.whenEt + '. ' + who +
-        ' ' + inc.wordCount + ' words. The message was hidden.' + locked + skipped +
+        ' ' + inc.wordCount + ' words.' + removed + locked + skipped +
         ' Review and unlock in the Admin panel > Locked accounts.';
 }
 
@@ -462,13 +466,72 @@ function makeSeedGuardServer(deps) {
         return m ? m[1] : null;
     }
 
-    // Hide every message the split phrase covers: each scanned field that holds
-    // list-like words gets the blocked text. A message deleted in the meantime
-    // is skipped; the triggering message is always done first.
-    async function redactWindow(channel, ctx, paths) {
+    // Posts are deleted as soon as the phrase is detected, before the lock
+    // and the admin alert. A profile bio is a field on the user document,
+    // so only that field is cleared. A DM preview is the conversation's last
+    // line; the conversation stays and the line is replaced from memory.
+    const DELETE_POST = Object.freeze({
+        global_chat: true, dm: true, forum_post: true, forum_reply: true,
+        marketplace: true, marketplace_message: true, notification: true,
+    });
+
+    function isMissingDoc(e) {
+        const msg = String((e && (e.code || e.message)) || '');
+        return /NOT_FOUND|not-found|^5$/.test(msg) || (e && e.code === 5);
+    }
+
+    // Last-resort hide when a delete cannot finish yet (a preview cleanup
+    // still needs the document, or the delete itself failed). The words are
+    // replaced so a retry can see seedBlocked and finish the real delete.
+    async function hideDoc(channel, ctx, path, docData) {
         const fields = SCAN_FIELDS[channel] || ['text'];
+        const d = docData || {};
+        const patch = {};
+        fields.forEach(function (f) {
+            const v = (path === (ctx.ref && ctx.ref.path) && typeof d[f] === 'string') ? d[f] : storedFieldValue(d, f, ctx);
+            if (typeof v !== 'string' || !v || v === BLOCKED_TEXT) return;
+            const listy = seedGuard.tokenStream(v).some(function (tk) { return tk.c !== 0; });
+            if (listy) patch[writeFieldName(ctx, f)] = BLOCKED_TEXT;
+        });
+        if (!Object.keys(patch).length && d.seedBlocked === true) return null;
+        patch.seedBlocked = true;
+        patch.seedBlockedAt = FieldValue.serverTimestamp();
+        try {
+            await db.doc(path).update(patch);
+            return null;
+        } catch (e) {
+            if (isMissingDoc(e)) return null;
+            return e;
+        }
+    }
+
+    // Delete one posted document, or clear a bio field. A missing document
+    // is already gone. Returns an error when the drop did not finish.
+    async function dropOne(channel, ctx, path) {
+        try {
+            if (DELETE_POST[channel]) {
+                await db.doc(path).delete();
+                return null;
+            }
+            if (channel === 'bio' || channel === 'artist_bio') {
+                await db.doc(path).update({ [writeFieldName(ctx, 'bio')]: '' });
+            }
+            return null;
+        } catch (e) {
+            if (isMissingDoc(e)) return null;
+            return e;
+        }
+    }
+
+    // Drop every message a split phrase covers. The triggering message is
+    // first. Another DM's preview is cleaned before that message is deleted,
+    // because the preview match needs the original text. If that cleanup
+    // fails, the message is hidden and kept so the retry can finish it.
+    // Returns { error, held }. held means a post is still in the database.
+    async function dropPostedWindow(channel, ctx, paths) {
         const order = [ctx.ref.path].concat((paths || []).filter(function (p) { return p !== ctx.ref.path; }));
         let firstError = null;
+        let held = false;
         for (let i = 0; i < order.length; i++) {
             const p = order[i];
             try {
@@ -481,43 +544,38 @@ function makeSeedGuardServer(deps) {
                 }
                 // #452 N10: a DM window can reach into other conversations. The
                 // newest message's conversation is cleaned by handleMessage;
-                // clean the others here, before the text is replaced (the
+                // clean the others here, before this message is deleted (the
                 // original is needed to recognise the preview as its own).
+                let previewError = null;
                 if (channel === 'dm' && p !== ctx.ref.path) {
                     const cp = convoPathOf(p);
                     if (cp && !(ctx.convoRef && ctx.convoRef.path === cp)) {
-                        const perr = await hideConvoPreview(db.doc(cp), [d.text, d.caption], d.seedBlocked === true);
-                        if (perr && !firstError) firstError = perr;
+                        previewError = await hideConvoPreview(db.doc(cp), [d.text, d.caption], d.seedBlocked === true);
+                        if (previewError && !firstError) firstError = previewError;
                     }
                 }
-                const patch = {};
-                fields.forEach(function (f) {
-                    const v = (p === ctx.ref.path && d && typeof d[f] === 'string') ? d[f] : storedFieldValue(d, f, ctx);
-                    if (typeof v !== 'string' || !v || v === BLOCKED_TEXT) return;
-                    const listy = seedGuard.tokenStream(v).some(function (tk) { return tk.c !== 0; });
-                    if (listy) patch[writeFieldName(ctx, f)] = BLOCKED_TEXT;
-                });
-                if (!Object.keys(patch).length && d.seedBlocked === true) continue;
-                patch.seedBlocked = true;
-                patch.seedBlockedAt = FieldValue.serverTimestamp();
-                await db.doc(p).update(patch);
+                if (previewError) {
+                    held = true;
+                    const herr = await hideDoc(channel, ctx, p, d);
+                    if (herr && !firstError) firstError = herr;
+                    continue;
+                }
+                const derr = await dropOne(channel, ctx, p);
+                if (derr) {
+                    held = true;
+                    if (!firstError) firstError = derr;
+                    const herr = await hideDoc(channel, ctx, p, d);
+                    if (herr && !firstError) firstError = herr;
+                }
             } catch (e) {
-                const msg = String((e && (e.code || e.message)) || '');
-                if (/NOT_FOUND|not-found|^5$/.test(msg) || (e && e.code === 5)) continue; // deleted meanwhile
+                if (isMissingDoc(e)) continue;
+                held = true;
                 if (!firstError) firstError = e;
             }
         }
-        return firstError;
+        return { error: firstError, held: held };
     }
 
-    // Standalone posts are deleted after the lock. A profile bio is a field
-    // on the user document, so only that field is cleared. A DM preview is
-    // the conversation's last line; the conversation stays and the line is
-    // already replaced before the lock.
-    const DELETE_POST = Object.freeze({
-        global_chat: true, dm: true, forum_post: true, forum_reply: true,
-        marketplace: true, marketplace_message: true, notification: true,
-    });
     function postedPaths(inc, ctx, windowInfo) {
         if (windowInfo && Array.isArray(windowInfo.refs) && windowInfo.refs.length) return windowInfo.refs;
         if (inc && Array.isArray(inc.windowPaths) && inc.windowPaths.length) return inc.windowPaths;
@@ -583,59 +641,98 @@ function makeSeedGuardServer(deps) {
         const quotedOnly = scan.hits.length > 0 && scan.hits.every(function (f) { return f === 'replyToText'; })
             && await quoteIsGenuine(data);
 
-        // 1. Hide it first. Single message: redaction + incident row in one
-        // atomic batch. Split phrase: the incident row was written with the
-        // window hit; each covered message is then hidden on its own.
-        let redactError = null;
+        // Delete as soon as the phrase is detected, before the lock and the
+        // admin alert. Single message: the incident row and the delete (or
+        // the bio clear) commit together. Split phrase: the incident row was
+        // written with the window hit; each covered message is then deleted.
+        // held means a post is still stored, so the lock waits for the retry.
+        let dropError = null;
+        let dropHeld = false;
         if (windowInfo) {
-            redactError = await redactWindow(channel, ctx, windowInfo.refs);
+            const dropped = await dropPostedWindow(channel, ctx, windowInfo.refs);
+            dropError = dropped.error;
+            dropHeld = dropped.held === true;
         } else if (scan.hits.length) {
-            const batch = db.batch();
-            const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
-            scan.hits.forEach(function (f) { patch[writeFieldName(ctx, f)] = BLOCKED_TEXT; });
-            batch.update(ctx.ref, patch);
-            batch.set(incRef, {
+            const incident = {
                 type: REASON,
                 channel: channel,
                 messagePath: ctx.ref.path,
                 senderUid: uidOk(ctx.senderUid) ? ctx.senderUid : null,
                 recipientUid: uidOk(ctx.recipientUid) ? ctx.recipientUid : null,
-                wordCount: scan.wordCount || (windowInfo && windowInfo.wordCount) || 0,
-                fields: scan.hits.length ? scan.hits : ['window'],
+                wordCount: scan.wordCount || 0,
+                fields: scan.hits,
                 splitAcrossMessages: false,
                 quotedOnly: quotedOnly,
                 createdAt: FieldValue.serverTimestamp(),
                 createdAtMs: now(),
-            }, { merge: true });
-            await batch.commit();
+            };
+            const batch = db.batch();
+            if (DELETE_POST[channel]) batch.delete(ctx.ref);
+            else if (channel === 'bio' || channel === 'artist_bio') {
+                batch.update(ctx.ref, { [writeFieldName(ctx, 'bio')]: '' });
+            }
+            batch.set(incRef, incident, { merge: true });
+            try {
+                await batch.commit();
+            } catch (e) {
+                if (isMissingDoc(e)) {
+                    try { await incRef.set(incident, { merge: true }); }
+                    catch (e2) { dropError = e2; dropHeld = true; }
+                } else {
+                    dropError = e;
+                    dropHeld = true;
+                    try { await incRef.set(incident, { merge: true }); }
+                    catch (e2) { /* the retry writes it again */ }
+                    const herr = await hideDoc(channel, ctx, ctx.ref.path, data);
+                    if (herr && !dropError) dropError = herr;
+                }
+            }
         }
         if ((scan.hits.length || windowInfo) && ctx.convoRef) {
             // Single hit: hide the preview if it shows a phrase. Window hit: also
-            // hide it when it is this message's own text (the first half).
-            await hideConvoPreview(ctx.convoRef, windowInfo ? [data.text] : [], false);
+            // hide it when it is this message's own text (the second half).
+            // The post may already be gone; the match uses this event's text.
+            const perr = await hideConvoPreview(ctx.convoRef, windowInfo ? [data.text] : [], false);
+            if (perr && !dropError) dropError = perr;
         }
 
         const incSnap = await incRef.get();
         const inc = incSnap.exists ? (incSnap.data() || {}) : null;
-        if (!inc) return { hit: true, redacted: scan.hits.length > 0 };
-        // A retry that already locked and alerted still removes the post if
-        // an earlier delete did not finish.
+        if (!inc) {
+            if (dropError) throw dropError;
+            return { hit: true, redacted: scan.hits.length > 0 };
+        }
+        // A retry that already locked and alerted still removes a post the
+        // first delete missed, and still finishes a preview cleanup.
         if (inc.locksDone && inc.alerted) {
             const removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
-            if (removeError) throw removeError;
+            if (removeError || dropError) throw removeError || dropError;
             return { hit: true, redacted: true, removed: true, repeat: true };
         }
+        // The event no longer carries the phrase (already deleted, or hidden
+        // after a failed delete). Finish that delete before the lock.
+        if (!windowInfo && !scan.hits.length) {
+            const removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
+            if (removeError) { dropError = removeError; dropHeld = true; }
+        }
+        // A post still stored, or a preview that must be cleaned before that
+        // post can be deleted: retry before locking or alerting.
+        if (dropHeld) throw dropError || new Error('seed phrase post still stored');
 
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
         const senderName = await usernameOf(senderUid);
         const showRecipient = PAIR_CHANNELS[channel] || channel === 'marketplace_message';
         const recipientName = showRecipient ? await usernameOf(recipientUid) : '';
-        // Public surface: the writer. A DM locks the other person when
-        // LOCK_DM_RECIPIENT is true. A marketplace message locks the listing
-        // seller only when LOCK_MARKET_SELLER is true.
-        // A reply that only quotes a genuine original locks nobody.
-        const targets = inc.quotedOnly === true ? [] : [senderUid];
+        // The writer is always a lock target, including a reply whose only
+        // hit is a genuine quote of an earlier message. That reply's author
+        // posted the phrase. The original author is locked by the original
+        // message's own trigger. A DM locks the other person when
+        // LOCK_DM_RECIPIENT is true, and a marketplace message locks the
+        // listing seller when LOCK_MARKET_SELLER is true. Neither of those
+        // pair locks applies to a quote-only hit. Admin accounts are skipped
+        // below, same as every other channel.
+        const targets = [senderUid];
         if (PAIR_CHANNELS[channel] && lockDmRecipient && inc.quotedOnly !== true) targets.push(recipientUid);
         if (channel === 'marketplace_message' && lockMarketSeller && inc.quotedOnly !== true) targets.push(recipientUid);
         const lockedMasks = [];
@@ -653,13 +750,6 @@ function makeSeedGuardServer(deps) {
         }
         if (!inc.locksDone) await incRef.set({ locksDone: true, lockedUids: lockedUids }, { merge: true });
 
-        // The phrase is already replaced. Delete the post now, before the
-        // admin alert, so a slow email does not leave it up. If a preview
-        // cleanup failed, keep the hidden post so the retry can finish that
-        // cleanup, then delete.
-        let removeError = null;
-        if (!redactError) removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
-
         let alert = null;
         if (!inc.alerted) {
             alert = await alertAdmins({
@@ -674,8 +764,9 @@ function makeSeedGuardServer(deps) {
             });
             await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
         }
-        if (redactError) throw redactError; // locks and alert are done; retry the redaction
-        if (removeError) throw removeError;
+        // The post is already gone. A preview that failed after that delete
+        // still retries, without leaving the phrase up during the lock.
+        if (dropError) throw dropError;
         return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, removed: true, lockedUids: lockedUids, alert: alert };
     }
 
