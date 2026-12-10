@@ -24,7 +24,7 @@ add('index.html and 404.html share the compact notifications pin', function() {
     const html404 = read('404.html');
     const sw = read('sw.js');
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));
-    assert.ok(index.includes('notifications.js?v=20261210_v2854'));    assert.ok(!index.includes('notifications.js?v=20261106_v2512'));
+    assert.ok(index.includes('notifications.js?v=20261210_v2860'));    assert.ok(!index.includes('notifications.js?v=20261106_v2512'));
     assert.ok(html404.includes('notifications.js?v=20261210_v2860'));
     assert.ok(!html404.includes('notifications.js?v=20261106_v2512'));
 });

@@ -84,7 +84,7 @@ queue.push(test('index.html and 404.html stay identical at v2744 pins', function
     assert.ok(html.includes('beats.js?v=20261128_v2744'));
     assert.ok(html.includes('global-chat.js?v=20261210_v2860'));
     assert.ok(!html.includes('beats.js?v=20261119_v2666'));
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2854'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
 }));
 
 queue.push(test('direct uploads get a BQ Artist tag', function() {

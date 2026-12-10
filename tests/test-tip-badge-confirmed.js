@@ -66,7 +66,7 @@ t('ranking syncs localStorage from users.tipsReceived and does not write back a 
 });
 
 t('placeholder SW is v2755 and changed-file cache busters moved', () => {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2854'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2748'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(html.includes('ranking.js?v=20261210_v2860'));
     assert.ok(html.includes('notifications.js?v=20261210_v2860'));
     assert.ok(html.includes('bundle.min.js?v=20261210_v2860'));
