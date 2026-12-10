@@ -433,7 +433,7 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(watchTag.includes('color:var(--text-faint)'));
     assert.strictEqual(client.includes('borderColor'), false);
     assert.strictEqual(client.includes('style.color'), false);
-    assert.ok(html.includes('timechain-tv.js?v=20261209_v2804'));
+    assert.ok(html.includes('timechain-tv.js?v=20261210_v2837'));
     assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
     assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
@@ -468,7 +468,7 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(spin >= 0 && spin < watchBtn && watchBtn < predict && predict < hi && hi < story);
     const sw = read('sw.js');
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2830'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2837'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2692'"));
     assert.ok(!sw.includes('btc-archive-v2691'));
     assert.ok(!sw.includes('btc-archive-v2690'));
