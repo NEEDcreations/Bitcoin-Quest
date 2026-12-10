@@ -1177,7 +1177,7 @@ test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () =>
     assert.ok(iPU < iSM && iSM < iBT && iBT < iCR, 'The Crucible should sit after Bitcoin Today');
     assert.ok(featured.indexOf('src="/bitcoin-today-logo.webp"') < featured.indexOf('src="/crucible-logo.jpg"'));
     assert.ok(featured.includes('src="/pleb-underground-logo.webp"'));
-    assert.ok(!featured.includes('plebunderground.com'));
+    assert.ok(!featured.includes('logo-wordmark-dark-v3.png'));
     assert.ok(html.includes('#featuredOnGrid .fo-wordmark { width:100%; aspect-ratio:16 / 9;'));
     assert.ok(html.includes('filter:invert(1) brightness(0.9)'));
     assert.ok(featured.includes('src="/stackchain-magazine-logo.jpg"'));
