@@ -53,6 +53,8 @@ test('first paint CSS and markup show the columns before desktop-rails.js runs',
     assert.ok(html.includes('Sign in to track today.'));
     assert.ok(html.includes('Sign in to see the top 10.'));
     assert.ok(html.includes('Sign in to say hi to the community.'));
+    assert.ok(html.includes('class="bq-rail-chat-preview bq-rail-member"'));
+    assert.ok(html.includes('aria-label="Open full chat"'));
     assert.ok(html.includes('data-rail-tile="todayExploreBtn"'));
     assert.ok(rails.includes("['todayExploreBtn', '🧭', 'Explore', 'todayExploreSub', 'Explore']"));
     assert.strictEqual((html.match(/data-rail-tile="/g) || []).length, 7);
@@ -158,10 +160,26 @@ test('rails script runs headless: builds once, then hides on a narrow viewport',
     assert.ok(!/Ada/.test(els.bqRailChat.innerHTML || ''), 'signed-out chat does not show the preview');
     assert.ok(els.bqRailTop && /Sign in to see the top 10/.test(els.bqRailTop.innerHTML));
     docEl.classList.add('home-signed-in');
+    win._bqChatPreview = [
+        { name: 'Ann', text: 'one' },
+        { name: 'Bea', text: 'two' },
+        { name: 'Cy', text: 'three' },
+        { name: 'Dee', text: 'four' },
+        { name: 'Eve', text: 'five' }
+    ];
     win._bqRails.evaluate();
     assert.ok(win._bqRails.isActive(), 'signing back in keeps the columns');
     assert.ok(/🔥 42/.test(els.bqRailStreak.innerHTML), 'signed-in streak returns');
     assert.ok(fetches >= 1, 'signed-in may refresh the leaderboard snapshot');
+    var preview = els.bqRailChat.innerHTML;
+    assert.ok(preview.indexOf('bq-rail-chat-preview') !== -1, 'preview is a button');
+    assert.ok(preview.indexOf('data-rail="chat"') !== -1, 'preview opens chat');
+    assert.ok(preview.indexOf('aria-label="Open full chat"') !== -1);
+    assert.strictEqual((preview.match(/bq-rail-msg/g) || []).length, 3);
+    assert.ok(preview.indexOf('Cy') !== -1 && preview.indexOf('Dee') !== -1 && preview.indexOf('Eve') !== -1);
+    assert.ok(preview.indexOf('Ann') === -1 && preview.indexOf('Bea') === -1);
+    assert.ok(!/slice\(-4\)/.test(rails));
+    assert.ok(/slice\(-3\)/.test(rails));
 });
 test('More quests is two columns on wide screens and one column on phones', () => {
     const wide = html.slice(html.indexOf('@media (min-width: 901px) {\n            #todayMorePanel'));

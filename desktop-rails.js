@@ -295,9 +295,11 @@
             box.innerHTML = '<div class="bq-rail-empty">' + (used ? 'Waiting for messages…' : 'Say hi to the community.') + '</div>';
             return;
         }
-        box.innerHTML = msgs.slice(-4).map(function (m) {
-            return '<div class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</div>';
-        }).join('');
+        var last = msgs.slice(-3);
+        box.innerHTML = '<button type="button" class="bq-rail-chat-preview" data-rail="chat" aria-label="Open full chat">' +
+            last.map(function (m) {
+                return '<span class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</span>';
+            }).join('') + '</button>';
     }
     function startChatFeed() {
         if (!isSignedIn()) return;
