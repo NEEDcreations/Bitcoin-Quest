@@ -1150,7 +1150,10 @@
         @media (max-width: 900px) {
             #mobileSearchBtn { display: flex !important; }
             aside { display: none; position: fixed; inset: 0; z-index: 100; width: 100% !important; max-width: 100%; min-width: 0 !important; }
-            aside.open { display: flex; padding-bottom: calc(var(--above-fab) + 44px + var(--fab-gap)); }
+            /* Topics hides the floating row (toggleMenu), so only the bottom nav sits over the sheet. */
+            aside.open { display: flex; padding-bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + 8px); }
+            aside.open .cat-toggle { min-height: 48px; margin: 8px 0 4px 4px; font-size: 0.9rem; letter-spacing: 1px; }
+            aside.open .cat-arrow { font-size: 0.75rem; }
             aside.open > * { opacity: 1 !important; pointer-events: auto !important; }
             aside.sidebar-collapsed { width: 100% !important; min-width: 0 !important; border-right: none; }
             .sidebar-expand-btn { display: none !important; }
