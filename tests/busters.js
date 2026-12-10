@@ -1,5 +1,5 @@
-// Cache-buster pin. Seed-phrase draft brought up to live v2850: SW btc-archive-v2853 (v2849-v2852 are taken by other drafts). bundle.min.js is 20261210_v2853. gifting.js stays 20261210_v2850. Other live pins stay.
-// Cache-buster pin. Inventory tabs paint from memory: SW btc-archive-v2850 (v2849 is left for the desktop price/block draft; live gh-pages was v2848). gifting.js is 20261210_v2850. today-card.js and desktop-rails.js stay 20261210_v2848.
+// Cache-buster pin. The Crucible on As Featured On, 2x2 grid: SW btc-archive-v2859 (v2851 through v2858 are claimed by other drafts; live gh-pages is v2850). index.html and 404.html add crucible-logo.jpg. Other files keep their pins.
+// Cache-buster pin. Inventory tabs paint from memory: SW btc-archive-v2850 (v2849 is left for the desktop price/block draft; live gh-pages is v2848). gifting.js is 20261210_v2850. today-card.js, desktop-rails.js and bundle.min.js stay 20261210_v2848. Other files keep their pins.
 // Cache-buster pin. Daily task Explore the channel of the day, brought up to date with gh-pages 317f19bff: SW btc-archive-v2846 (live gh-pages is v2845; v2842 and v2843 are reserved by other drafts). ranking.js, today-card.js and the new explore-topic.js are 20261209_v2846. ads.js, global-chat.js and desktop-rails.js stay 20261209_v2845. Other files keep their pins.
 // Cache-buster pin. Desktop side rails on signed-in Home: SW btc-archive-v2845 (v2840, v2841, v2842 and v2843 are reserved by other drafts; live gh-pages is v2844). ads.js, global-chat.js and desktop-rails.js are 20261209_v2845. index.html and 404.html stay identical and keep the Bitcoin Today logo. Other files keep their pins.
 // Cache-buster pin. Bitcoin Today on As Featured On: SW btc-archive-v2844 (v2842 and v2843 are reserved by other drafts; v2844 was free on every remote branch). index.html and 404.html add the logo. ranking.js stays 20261209_v2830. Other files keep their pins.
@@ -62,9 +62,15 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
     assert.ok(!html.includes('features.registry.js?v=20261109_v2538'));
 });
 
-test('service worker cache is v2853', () => {
+test('service worker cache is v2859', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2853'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2859'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2858'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2857'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2856'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2855'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2854'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2853'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2852'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2851'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2850'"))
@@ -792,7 +798,16 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2853');
+    assert.ok(swVersion && swVersion[1] === 'v2859');
+    assert.notStrictEqual(swVersion[1], 'v2858');
+    assert.notStrictEqual(swVersion[1], 'v2857');
+    assert.notStrictEqual(swVersion[1], 'v2856');
+    assert.notStrictEqual(swVersion[1], 'v2855');
+    assert.notStrictEqual(swVersion[1], 'v2854');
+    assert.notStrictEqual(swVersion[1], 'v2853');
+    assert.notStrictEqual(swVersion[1], 'v2852');
+    assert.notStrictEqual(swVersion[1], 'v2851');
+    assert.notStrictEqual(swVersion[1], 'v2850');
     assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
@@ -1095,7 +1110,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2853'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2859'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
@@ -1150,22 +1165,32 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('bundle.min.js?v=20261119_v2682b'));
 });
 
-test('As Featured On shows Bitcoin Today centered under the existing logos', () => {
+test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     const featured = html.split('id="featuredOnSection"')[1].split('id="featuredOnMini"')[0];
     const iPU = featured.indexOf('alt="Pleb Underground"');
     const iSM = featured.indexOf('alt="Stackchain Magazine"');
     const iBT = featured.indexOf('alt="Bitcoin Today"');
-    assert.ok(iPU !== -1 && iSM !== -1 && iBT !== -1, 'missing featured alt text');
-    assert.ok(iPU < iSM && iSM < iBT, 'Bitcoin Today should sit after Pleb Underground and Stackchain Magazine');
-    assert.ok(featured.includes('src="/bitcoin-today-logo.webp"'));
-    assert.ok(featured.includes('flex-direction:column'));
-    assert.ok(featured.includes('justify-content:center'));
-    assert.ok(featured.includes('height:clamp(80px,16vw,140px)'));
+    const iCR = featured.indexOf('alt="The Crucible"');
+    assert.ok(iPU !== -1 && iSM !== -1 && iBT !== -1 && iCR !== -1, 'missing featured alt text');
+    assert.ok(iPU < iSM && iSM < iBT && iBT < iCR, 'The Crucible should sit after Bitcoin Today');
+    assert.ok(featured.indexOf('src="/bitcoin-today-logo.webp"') < featured.indexOf('src="/crucible-logo.jpg"'));
+    assert.ok(featured.includes('src="/pleb-underground-logo.webp"'));
+    assert.ok(!featured.includes('logo-wordmark-dark-v3.png'));
+    assert.ok(html.includes('#featuredOnGrid .fo-wordmark { width:100%; aspect-ratio:16 / 9;'));
+    assert.ok(html.includes('filter:invert(1) brightness(0.9)'));
+    assert.ok(featured.includes('src="/stackchain-magazine-logo.jpg"'));
+    assert.ok(featured.includes('id="featuredOnGrid"'));
+    assert.ok(html.includes('#featuredOnGrid { display:grid; grid-template-columns:1fr 1fr;'));
+    assert.strictEqual((featured.match(/onerror="this\.style\.display='none';this\.nextElementSibling\.style\.display='inline';"/g) || []).length, 4);
+    assert.ok(featured.includes('>The Crucible</span>'));
+    assert.ok(!featured.includes('<a '), 'featured logos stay unlinked');
     assert.ok(featured.includes("localStorage.setItem('btc_featured_on_collapsed','1')"));
     assert.ok(html.includes("localStorage.removeItem('btc_featured_on_collapsed')"));
     assert.ok(fs.existsSync(path.join(root, 'bitcoin-today-logo.webp')));
+    assert.ok(fs.existsSync(path.join(root, 'crucible-logo.jpg')));
+    assert.ok(fs.existsSync(path.join(root, 'pleb-underground-logo.webp')));
     const topics = read('hot-topics.js');
     assert.ok(topics.includes('More high-signal news: Citadel Wire by Odell'));
     assert.ok(!topics.includes('Citadel Wire: More high-signal News'));
