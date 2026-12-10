@@ -2047,7 +2047,10 @@ service cloud.firestore {
     // PRESENCE (online users)
     // =============================================
     match /presence/{userId} {
-      allow read: if true;
+      // One-doc reads for a profile or leaderboard dot. Listing the
+      // collection is what made the old online counter scale with N².
+      allow get: if true;
+      allow list: if false;
       allow create, update: if clientWritesOk() && (request.auth != null
                             && request.auth.uid == userId);
       allow delete: if clientWritesOk() && (request.auth != null
@@ -2066,6 +2069,23 @@ service cloud.firestore {
       allow write: if clientWritesOk() && (request.auth != null
                    && request.resource.data.keys().hasOnly(['typing'])
                    && request.resource.data.typing is map);
+
+      // One doc per typer so keystrokes do not pile onto a single hot doc.
+      // A player can write only their own doc, and only with a fresh timestamp.
+      match /typers/{uid} {
+        allow read: if true;
+        allow create, update: if clientWritesOk() && request.auth != null
+                   && request.auth.uid == uid
+                   && request.resource.data.keys().hasOnly(['username', 'at'])
+                   && request.resource.data.username is string
+                   && request.resource.data.username.size() >= 1
+                   && request.resource.data.username.size() <= 40
+                   && request.resource.data.at is int
+                   && request.resource.data.at <= request.time.toMillis() + 15000
+                   && request.resource.data.at >= request.time.toMillis() - 20000;
+        allow delete: if clientWritesOk() && request.auth != null
+                   && request.auth.uid == uid;
+      }
     }
 
     match /global_chat_meta/pinned {

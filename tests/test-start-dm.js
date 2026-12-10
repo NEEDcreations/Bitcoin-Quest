@@ -106,10 +106,9 @@ const queue = [];
 
 queue.push(test('index.html and 404.html match, and pins are v2744', function() {
     assert.strictEqual(html, html404);
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));
-    assert.ok(html.includes('bundle.min.js?v=20261210_v2860'));
-    assert.ok(html.includes('global-chat.js?v=20261210_v2860'));
-    assert.ok(!html.includes('bundle.min.js?v=20261119_v2682b'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2854'"));
+    assert.ok(html.includes('bundle.min.js?v=20261210_v2854'));
+    assert.ok(html.includes('global-chat.js?v=20261210_v2854'));    assert.ok(!html.includes('bundle.min.js?v=20261119_v2682b'));
 }));
 
 queue.push(test('the DMs section has a Start DM control and a search-back panel', function() {

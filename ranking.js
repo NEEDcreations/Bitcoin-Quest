@@ -1210,7 +1210,7 @@ function initRanking() {
                 } else {
                     setTimeout(showNewAccountNamePrompt, 400);
                 }
-                try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                // userCount is incremented by onUserDocCreated. A second client write double-counted.
                 if (typeof attachReferral === 'function') attachReferral(user.uid);
             } else if (anonData) {
                 const existData = existingDoc.data();
@@ -2671,7 +2671,7 @@ async function finishEmailSignIn(email, _signInUrl) {
             if (pendingFaction) {
                 try { await flushSignupFaction(pendingFaction); } catch (e) {}
             }
-            try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+            /* userCount is incremented by onUserDocCreated. A second client write double-counted. */
             if (typeof attachReferral === 'function') attachReferral(emailUid);
         }
         var guestHold = false;
@@ -3296,7 +3296,7 @@ window.nostrCompleteAuth = async function(pubkey, sig, event) {
             // not try to patch it here.
             if (!userDoc.exists) {
                 await db.collection('users').doc(uid).set(clientCreatePayload({ nostr: pubkey }), { merge: true });
-                try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                // userCount is incremented by onUserDocCreated. A second client write double-counted.
             } else if (pubkey) {
                 try { await db.collection('users').doc(uid).set({ nostr: pubkey }, { merge: true }); } catch (e) {}
             }
@@ -3437,7 +3437,7 @@ window.signInWithLightning = async function() {
                     var userDoc = await db.collection('users').doc(uid).get();
                     if (!userDoc.exists) {
                         await db.collection('users').doc(uid).set(clientCreatePayload({}));
-                        try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+                        // userCount is incremented by onUserDocCreated. A second client write double-counted.
                     }
                     if (!userDoc.exists || !userDoc.data() || !userDoc.data().username) {
                         var lnName = 'ln' + String(k1 || '').replace(/[^a-f0-9]/gi, '').substring(0, 8);
@@ -5775,7 +5775,7 @@ async function createUser(username, email, enteredGiveaway, giveawayLnAddress, c
     }
     userData.username = username;
     // Increment global registered user count
-    try { db.collection('stats').doc('global').set({ userCount: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {}); } catch(e) {}
+    /* userCount is incremented by onUserDocCreated. A second client write double-counted. */
     currentUser = { uid, ...userData };
     if (!bqJoinDateMs(currentUser.created)) {
         var born = (auth.currentUser && auth.currentUser.metadata && auth.currentUser.metadata.creationTime) ? new Date(auth.currentUser.metadata.creationTime) : new Date();
@@ -8175,6 +8175,7 @@ function _lbXpRowHtml(d, period, index) {
     var medal = d._rankLabel ? d._rankLabel : (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank);
     var hidden = ' class="lb-row' + (isMe ? ' lb-me' : '') + '"';
     var statusDot = typeof onlineStatusDot === 'function' ? onlineStatusDot(d.lastSeen) : '';
+    if (safeId) statusDot = '<span data-presence-uid="' + safeId + '">' + statusDot + '</span>';
     var certIcons = '';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_scholar') !== -1) certIcons += ' 🎓';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_tech') !== -1) certIcons += ' 🛠️';
@@ -8259,6 +8260,7 @@ async function toggleLeaderboard() {
     var _lbEarlyDoc = _lbSnapRead(_lbBoardSpec(_lbEarlyPeriod).docId);
     if (_lbEarlyDoc) {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>' + _lbBadgeShellHtml();
+        if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
     } else {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>' + _lbBadgeShellHtml();
@@ -8372,6 +8374,7 @@ async function toggleLeaderboard() {
         html += '</div>';
 
         lb.innerHTML = html;
+        if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
 
         // Secondary boards, badges, rank replay and share prewarm are below the
@@ -8399,6 +8402,7 @@ async function toggleLeaderboard() {
                 if ((window._lbPeriod || 'alltime') !== _lbPaintPeriod) return;
                 if (Number(next.updatedAt) === Number(_lbCachedDoc.updatedAt)) return;
                 list.innerHTML = _lbXpRowsHtml(_lbUsersFromSnap(next, _lbPaintPeriod), _lbPaintPeriod);
+                if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(list);
                 _lbKickRestPaint();
             }).catch(function () {});
         }

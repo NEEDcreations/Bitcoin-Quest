@@ -15251,56 +15251,204 @@ function restoreBlockedList() {
 }
 
 // ---- ONLINE PRESENCE ----
+// One writer, on presence/{uid} only. users/{uid} is not touched: that doc is
+// live-listened by the Today card and other panels. A hidden tab does not
+// write and does not listen. The minute job publishes stats/online { count }
+// only. Last-seen dots read presence/{uid} when a profile or board is open.
+// Thresholds match functions/src/scalingCounters.js.
+var PRESENCE_WRITE_MS = 60 * 1000;
+var PRESENCE_LEADER_STALE_MS = 90 * 1000;
+var ONLINE_FRESH_MS = 8 * 60 * 1000;
 var _presenceTimer = null;
+var _presenceCleared = false;
+var _presenceVisBound = false;
+var _onlineUnsub = null;
+var _presenceTabId = (function() {
+    try {
+        var existing = sessionStorage.getItem('bq_presence_tab');
+        if (existing) return existing;
+        var created = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem('bq_presence_tab', created);
+        return created;
+    } catch (e) {
+        return Math.random().toString(36).slice(2);
+    }
+})();
+
+function _presenceStatusOn() {
+    try { return localStorage.getItem('btc_online_status') !== 'false'; } catch (e) { return true; }
+}
+
+function _presenceHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function _presenceLeader() {
+    var now = Date.now();
+    var existing = null;
+    try { existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null'); } catch (e) {}
+    var mine = !existing || existing.tab === _presenceTabId || !existing.at || (now - existing.at) > PRESENCE_LEADER_STALE_MS;
+    if (!mine) return false;
+    try { localStorage.setItem('bq_presence_leader', JSON.stringify({ tab: _presenceTabId, at: now })); } catch (e) {}
+    return true;
+}
+
+function _presenceRelease() {
+    try {
+        var existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null');
+        if (existing && existing.tab === _presenceTabId) localStorage.removeItem('bq_presence_leader');
+    } catch (e) {}
+}
+
+function _paintOnlineCount(count) {
+    var n = Number(count) || 0;
+    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
+    if (chatLabel) {
+        chatLabel.innerHTML = 'Chat' + (n > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + n + '</span>' : '');
+    }
+    var chatBtn = document.getElementById('chatOverlayBtn');
+    if (chatBtn) {
+        var badge = document.getElementById('chatOnlineBadge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'chatOnlineBadge';
+            badge.style.cssText = 'position:absolute;top:-4px;left:-4px;background:#22c55e;color:#fff;font-size:0.5rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;';
+            chatBtn.appendChild(badge);
+        }
+        if (n > 0) {
+            badge.textContent = n;
+            badge.style.display = 'block';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+    var globalTab = document.getElementById('chatTabGlobal');
+    if (globalTab) {
+        globalTab.innerHTML = '🌍 Global' + (n > 0 ? ' <span style="font-size:0.65rem;color:#22c55e;font-weight:400;">● ' + n + '</span>' : '');
+    }
+}
+
+function _applyOnlineSnap(snap) {
+    if (!snap || !snap.exists) return;
+    var data = snap.data() || {};
+    var ms = data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : (typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0);
+    var age = Date.now() - ms;
+    var fresh = !!ms && age < ONLINE_FRESH_MS && age > -120000;
+    window._bqOnlineAgg = {
+        fresh: fresh,
+        count: Number(data.count) || 0,
+        at: ms
+    };
+    if (!fresh) return;
+    if (typeof updateOnlineCount === 'function') updateOnlineCount(window._bqOnlineAgg.count);
+    else _paintOnlineCount(window._bqOnlineAgg.count);
+}
+
+function _onlineStop() {
+    if (_onlineUnsub) { _onlineUnsub(); _onlineUnsub = null; }
+}
+
+function _onlineAllowed() {
+    return !!(auth && auth.currentUser && !auth.currentUser.isAnonymous);
+}
+
+function _onlineListen() {
+    // Guests and signed-out visitors do not subscribe. They were the likely
+    // source of a large listener fan-out on the count doc.
+    if (!_onlineAllowed() || _presenceHidden()) { _onlineStop(); return; }
+    if (_onlineUnsub || typeof db === 'undefined' || !db) return;
+    _onlineUnsub = db.collection('stats').doc('online').onSnapshot(_applyOnlineSnap, function() {});
+}
+
+window.bqResolveLastSeen = function(uid, fallback) {
+    return fallback;
+};
+
+function _paintPresenceNode(node, lastSeen) {
+    if (!node) return;
+    var s = getOnlineStatus(lastSeen);
+    if (s.status === 'offline') { node.innerHTML = ''; return; }
+    node.innerHTML = '<span title="' + s.label + '" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';margin-left:4px;vertical-align:middle;' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '"></span>';
+}
+
+window.bqRefreshPresenceDots = function(root) {
+    if (!root || typeof db === 'undefined' || !db) return;
+    var nodes = root.querySelectorAll('[data-presence-uid]');
+    for (var i = 0; i < nodes.length; i++) {
+        (function(node) {
+            var uid = node.getAttribute('data-presence-uid');
+            if (!uid) return;
+            db.collection('presence').doc(uid).get().then(function(snap) {
+                var seen = snap.exists ? (snap.data() || {}).lastSeen : null;
+                if (node.isConnected) _paintPresenceNode(node, seen);
+            }).catch(function() {});
+        })(nodes[i]);
+    }
+};
+
+window.bqLoadPresence = function(uid, callback) {
+    if (!uid || typeof db === 'undefined' || !db) { if (callback) callback(null); return; }
+    db.collection('presence').doc(uid).get().then(function(snap) {
+        if (callback) callback(snap.exists ? (snap.data() || {}).lastSeen : null);
+    }).catch(function() { if (callback) callback(null); });
+};
+
+function bqWritePresence() {
+    if (_presenceHidden()) return;
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || typeof db === 'undefined' || !db) return;
+    var uid = auth.currentUser.uid;
+    if (!_presenceStatusOn()) {
+        if (_presenceCleared) return;
+        _presenceCleared = true;
+        db.collection('presence').doc(uid).delete().catch(function() {});
+        return;
+    }
+    _presenceCleared = false;
+    if (!_presenceLeader()) return;
+    var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
+    db.collection('presence').doc(uid).set({
+        uid: uid,
+        name: username || 'Anon',
+        lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(function() {});
+}
+window.bqWritePresence = bqWritePresence;
+
+function bqStartPresence() {
+    if (!_presenceVisBound && typeof document !== 'undefined') {
+        _presenceVisBound = true;
+        document.addEventListener('visibilitychange', function() {
+            if (_presenceHidden()) {
+                _presenceRelease();
+                _onlineStop();
+                return;
+            }
+            bqWritePresence();
+            _onlineListen();
+        });
+    }
+    if (_onlineAllowed()) _onlineListen();
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+    if (_presenceTimer) return;
+    bqWritePresence();
+    _presenceTimer = setInterval(bqWritePresence, PRESENCE_WRITE_MS);
+}
+window.bqStartPresence = bqStartPresence;
 
 function updatePresence() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
-    if (!db) return;
-    // Respect user's online status toggle
-    var statusOn = localStorage.getItem('btc_online_status') !== 'false';
-    try {
-        if (statusOn) {
-            db.collection('users').doc(auth.currentUser.uid).update({
-                lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                isOnline: true,
-            }).catch(function() {});
-        } else {
-            // Clear online status so user appears offline
-            db.collection('users').doc(auth.currentUser.uid).update({
-                isOnline: false,
-                lastSeen: null,
-            }).catch(function() {});
-        }
-    } catch(e) {}
+    bqWritePresence();
 }
 
 // Called when user toggles online status in settings
 window.toggleOnlineStatus = function() {
-    updatePresence();
+    _presenceCleared = false;
+    bqWritePresence();
 };
 
 function startPresenceTracking() {
-    updatePresence();
-    if (_presenceTimer) clearInterval(_presenceTimer);
-    _presenceTimer = setInterval(updatePresence, MSG_CONFIG.presenceInterval);
-
-    // Mark offline on page close
-    window.addEventListener('beforeunload', function() {
-        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && db) {
-            // Use sendBeacon pattern - update via navigator if available
-            try {
-                db.collection('users').doc(auth.currentUser.uid).update({
-                    isOnline: false,
-                    lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                });
-            } catch(e) {}
-        }
-    });
-
-    // Also update on visibility change (tab focus)
-    document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'visible') updatePresence();
-    });
+    bqStartPresence();
 }
 
 window.getOnlineStatus = function(lastSeen) {
@@ -15623,7 +15771,7 @@ window.showUserProfile = function(uid) {
             '<div style="text-align:center;margin-bottom:16px;">' +
                 avatarHtml +
                 '<div style="color:var(--heading);font-weight:800;font-size:1.2rem;">' + escapeHtml(uName || 'Bitcoiner') +
-                    '<span title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
+                    '<span id="profilePresenceDot" title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
                     (typeof window._idBadgeChipsHtml === 'function' ? window._idBadgeChipsHtml(window._idBadgesFromProfile((typeof window._idBadgeSeedSelf === 'function' && auth && auth.currentUser && auth.currentUser.uid === uid) ? Object.assign({}, u, window._idBadgeSeedSelf(uid)) : u)) : '') +
                 '</div>' +
                 // Active title pill
@@ -15636,7 +15784,7 @@ window.showUserProfile = function(uid) {
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
-                '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
+                '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
@@ -15726,6 +15874,19 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        window.bqLoadPresence(uid, function(seen) {
+            var s = getOnlineStatus(seen);
+            var dot = document.getElementById('profilePresenceDot');
+            var label = document.getElementById('profilePresenceLabel');
+            if (dot) {
+                dot.title = s.label;
+                dot.style.background = s.color;
+                dot.style.boxShadow = s.status === 'online' ? ('0 0 8px ' + s.color) : '';
+                if (s.status === 'offline') dot.style.display = 'none';
+                else dot.style.display = 'inline-block';
+            }
+            if (label) label.textContent = s.label;
+        });
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -16011,14 +16172,12 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         }
     }).catch(function() {});
 
-    // Update other user's online status
-    db.collection('users').doc(otherUid).get().then(function(doc) {
-        if (doc.exists) {
-            var s = getOnlineStatus(doc.data().lastSeen);
-            var dot = document.getElementById('dmStatusDot');
-            if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
-        }
-    }).catch(function() {});
+    function _paintDmStatus(lastSeen) {
+        var s = getOnlineStatus(lastSeen);
+        var dot = document.getElementById('dmStatusDot');
+        if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
+    }
+    window.bqLoadPresence(otherUid, _paintDmStatus);
 }
 
 window.closeDM = function() {
@@ -16870,69 +17029,13 @@ window.showInbox = function() {
     if (inner && typeof _renderInboxInto === 'function') _renderInboxInto(inner);
 };
 
-// ---- UNREAD COUNT BADGE ----
-var _unreadCount = 0;
-var _unreadTimer = null;
-
-function checkUnreadCount() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || !db) return;
-    var myUid = auth.currentUser.uid;
-
-    if (typeof document !== 'undefined' && document.hidden) return;
-    db.collection('dm_conversations')
-        .where('participants', 'array-contains', myUid)
-        .orderBy('lastMessageTime', 'desc')
-        .limit(50)
-        .get()
-        .then(function(snap) {
-            var total = 0;
-            snap.forEach(function(doc) {
-                var c = doc.data();
-                total += (c['unread_' + myUid] || 0);
-            });
-            _unreadCount = total;
-            updateUnreadBadge();
-        }).catch(function() {});
-}
-
-function updateUnreadBadge() {
-    // Update inbox button badges
-    var badges = document.querySelectorAll('.dm-unread-badge');
-    badges.forEach(function(b) {
-        if (_unreadCount > 0) {
-            b.textContent = _unreadCount > 99 ? '99+' : _unreadCount;
-            b.style.display = 'inline-flex';
-        } else {
-            b.style.display = 'none';
-        }
-    });
-
-    // Update bottom nav badge
-    var navBadge = document.getElementById('bnavMsgBadge');
-    if (navBadge) {
-        if (_unreadCount > 0) {
-            navBadge.textContent = _unreadCount;
-            navBadge.style.display = 'block';
-        } else {
-            navBadge.style.display = 'none';
-        }
-    }
-}
-
-function startUnreadPolling() {
-    checkUnreadCount();
-    if (_unreadTimer) clearInterval(_unreadTimer);
-    _unreadTimer = setInterval(checkUnreadCount, MSG_CONFIG.unreadPollInterval);
-}
-
 // ---- INIT ----
 window.initMessaging = function() {
     // Start presence tracking
     startPresenceTracking();
     // Restore blocked users list from Firestore
     restoreBlockedList();
-    // Start unread polling (with delay to let auth settle)
-    setTimeout(startUnreadPolling, 5000);
+    // DM badge comes from the notifications listener. No second poll.
 };
 
 // Auto-init when auth is ready
@@ -17667,29 +17770,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {

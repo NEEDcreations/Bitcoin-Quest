@@ -5754,10 +5754,14 @@ exports.onChatMessageCreated = onDocumentCreated({
                 console.warn('[onChatMessageCreated] claimReq', claimErr && claimErr.message);
             }
         }
-        const chatStats = db.collection('stats').doc('global').set({
-            chatMessages: admin.firestore.FieldValue.increment(1)
+        // One shard write per message. foldChatCounter adds the new counts onto
+        // stats/global about once a minute, so chat no longer contends on that doc.
+        const scaling = require('./src/scalingCounters');
+        const chatShard = scaling.shardIndex(String(_context.params.msgId || data.uid || ''));
+        const chatStats = db.collection('counter_shards').doc('chat_' + chatShard).set({
+            n: admin.firestore.FieldValue.increment(1)
         }, { merge: true }).catch(function (e) {
-            console.error('[onChatMessageCreated] failed:', e);
+            console.error('[onChatMessageCreated] chat counter shard failed:', e);
         });
         await Promise.all([chatDay, chatStats]);
         const mentioned = data.mentionUid;
@@ -6999,6 +7003,38 @@ exports.tctvAggregatePresence = onSchedule({
     }
 });
 
+// One online count for every open tab. Clients read stats/online instead of
+// listing the presence collection.
+exports.aggregateOnlinePresence = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const result = await require('./src/scalingCounters').aggregateOnlinePresence(db, admin, Date.now());
+        console.log('[presence] count=' + result.count + ' wrote=' + result.wrote);
+    } catch (e) {
+        console.error('[presence] aggregate failed:', e && e.message);
+    }
+    return null;
+});
+
+// Folds chat shard increments onto stats/global.chatMessages. Historical
+// totals stay on stats/global; only counts new shard growth.
+exports.foldChatCounter = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const delta = await require('./src/scalingCounters').foldChatCounter(db, admin);
+        if (delta) console.log('[chat-counter] folded ' + delta);
+    } catch (e) {
+        console.error('[chat-counter] fold failed:', e && e.message);
+    }
+    return null;
+});
+
 // ==========================================
 // PROOF OF WALK (STRAVA INTEGRATION)
 // ==========================================
@@ -7401,6 +7437,11 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
 exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+    try {
+        await require('./src/scalingCounters').foldFavorCounters(db, admin);
+    } catch (e) {
+        console.warn('[SF-CRON] hash counter fold failed:', e && e.message);
+    }
     try {
         const result = await resetExpiredFavor();
         if (result && result.reset) {
