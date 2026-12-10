@@ -2,6 +2,8 @@
 'use strict';
 // A missing authenticator session prompts once for every failing callable,
 // then each call retries once. Cancelling tells the player why rewards stopped.
+// A remembered device (30 days on the server) reopens the session quietly first;
+// the code prompt only opens when that device is missing, expired or revoked.
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -56,7 +58,15 @@ function hexId() {
     return 'ab'.repeat(32);
 }
 
-function load() {
+const DEVICE = 'cd'.repeat(32);
+
+function settle() {
+    return new Promise(function (resolve) { setImmediate(resolve); });
+}
+
+function load(opts) {
+    opts = opts || {};
+    const real = opts.real === true;
     const store = {};
     const sandbox = {
         console: console,
@@ -92,16 +102,44 @@ function load() {
     };
     sandbox.window = sandbox;
     sandbox.showToast = function (msg) { sandbox.toasts.push(msg); };
-    sandbox._mfaSessionId = function () { return sandbox.sid || ''; };
+    if (!real) sandbox._mfaSessionId = function () { return sandbox.sid || ''; };
     sandbox._showTotpSignInChallenge = function (opts) {
         sandbox.prompts.push(opts || {});
         sandbox.overlay = { id: 'totpSignInOverlay' };
         if (sandbox.autoCancel && typeof sandbox._mfaRefreshReject === 'function') sandbox._mfaRefreshReject();
     };
-    sandbox._serverTotpAllows = async function () { return sandbox.serverAllows === true; };
+    sandbox.stubCalls = 0;
+    if (!real) sandbox._serverTotpAllows = async function () { sandbox.stubCalls++; return sandbox.serverAllows === true; };
     function FunctionsClient() {}
+    // Real-server mode: totpStatus and totpResumeDevice behave like the server,
+    // and a reward call fails with session-required until the session is open.
+    sandbox.server = { sessionOpen: false, trustedToken: DEVICE, resumeError: null, sessionStaysClosed: false };
+    sandbox.maybeOffers = 0;
+    sandbox._maybeOfferRecoveryCodes = function () { sandbox.maybeOffers++; };
+    function serverCall(name, data) {
+        const sv = sandbox.server;
+        if (name === 'totpStatus') {
+            return Promise.resolve({ data: { enabled: true, sessionVerified: sv.sessionOpen, expiresAt: sv.sessionOpen ? Date.now() + 43200000 : null } });
+        }
+        if (name === 'totpResumeDevice') {
+            if (sv.resumeError) return Promise.reject(sv.resumeError);
+            if (data && data.deviceToken && data.deviceToken === sv.trustedToken) {
+                if (!sv.sessionStaysClosed) sv.sessionOpen = true;
+                return Promise.resolve({ data: { success: true, sessionId: hexId(), expiresAt: Date.now() + 43200000 } });
+            }
+            return Promise.reject(Object.assign(new Error('Device is not trusted.'), { code: 'functions/failed-precondition' }));
+        }
+        if (!sv.sessionOpen) return Promise.reject(sessionError());
+        return Promise.resolve({ data: { ok: true, name: name } });
+    }
     FunctionsClient.prototype.httpsCallable = function (name) {
         return function (data) {
+            if (real) {
+                const snap = {};
+                if (data && typeof data === 'object') Object.keys(data).forEach(function (k) { snap[k] = data[k]; });
+                sandbox.calls.push({ name: name, data: snap });
+                return serverCall(name, data);
+            }
             const snap = {};
             if (data && typeof data === 'object') {
                 Object.keys(data).forEach(function (k) { snap[k] = data[k]; });
@@ -118,12 +156,19 @@ function load() {
         };
     };
     sandbox.firebase = { functions: function () { return new FunctionsClient(); } };
-    const prelude = extractBetween(ranking, 'function mfaSessionKey(uid)', 'function mfaDeviceKey(uid)');
+    const prelude = real
+        ? extractBetween(ranking, 'function mfaSessionKey(uid)', '// Names of https callables')
+        : extractBetween(ranking, 'function mfaSessionKey(uid)', 'function mfaDeviceKey(uid)');
     const body = extractBetween(ranking, '// MFA_SESSION_REFRESH_START', '// MFA_SESSION_REFRESH_END');
+    const serverAllows = real ? extractBetween(ranking, 'window._serverTotpAllows = async function', 'window._maybeOfferRecoveryCodes = async function') : '';
     vm.createContext(sandbox);
-    vm.runInContext(prelude + '\n' + body, sandbox, { filename: 'mfa-session-refresh.js' });
+    vm.runInContext(prelude + '\n' + body + '\n' + serverAllows, sandbox, { filename: 'mfa-session-refresh.js' });
     sandbox.installMfaCallablePatch();
     sandbox.store = store;
+    if (real) {
+        sandbox.localStorage.setItem('btc_mfa_device_player', DEVICE);
+        sandbox.sid = '';
+    }
     return sandbox;
 }
 
@@ -154,8 +199,7 @@ test('concurrent reward calls share one prompt and each retry once', async funct
     const raid = s.firebase.functions().httpsCallable('contributeRaid');
     const flair = s.firebase.functions().httpsCallable('titleFlair');
     const pendingCalls = [spin({}), award({ pts: 10 }), raid({ amount: 1 }), flair({ action: 'equip' })];
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     assert.strictEqual(s.prompts.length, 1);
     assert.strictEqual(s.prompts[0].purpose, 'refresh');
     assert.strictEqual(s.calls.length, 4);
@@ -178,8 +222,7 @@ test('cancelling the prompt fails every waiter once with a clear message', async
     const spin = s.firebase.functions().httpsCallable('dailySpin');
     const award = s.firebase.functions().httpsCallable('awardPoints');
     const pendingCalls = [spin({}), award({ pts: 5 })];
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     assert.strictEqual(s.prompts.length, 1);
     s._mfaRefreshReject();
     const errors = await Promise.all(pendingCalls.map(function (p) {
@@ -196,8 +239,7 @@ test('a retry that still lacks a session does not prompt again', async function 
     const s = load();
     s.failMode = 'always';
     const call = s.firebase.functions().httpsCallable('dailySpin')({});
-    await Promise.resolve();
-    await Promise.resolve();
+    await settle();
     assert.strictEqual(s.prompts.length, 1);
     s.sid = hexId();
     s._mfaRefreshResolve();
@@ -246,6 +288,154 @@ test('a fresh local session does not prompt', async function () {
     assert.strictEqual(s.prompts.length, 0);
 });
 
+
+test('server keeps the 30 day device lifetime and a resume never extends it', function () {
+    assert.ok(secondFactorSrc.indexOf('const DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;') !== -1);
+    assert.ok(secondFactorSrc.indexOf('const expiresAtMs = nowMs + DEVICE_TTL_MS;') !== -1);
+    const resumeAt = secondFactorSrc.indexOf('const totpResumeDevice = ');
+    const resume = secondFactorSrc.slice(resumeAt, secondFactorSrc.indexOf('const totpStepUp = ', resumeAt));
+    assert.ok(resume.indexOf("expiresAtMs > nowMs") !== -1, 'expired devices are rejected');
+    assert.ok(resume.indexOf("row.revoked === true") !== -1, 'revoked devices are rejected');
+    const update = resume.slice(resume.indexOf('tx.update('), resume.indexOf('return true;', resume.indexOf('tx.update(')));
+    assert.ok(update.indexOf('lastUsedAtMs') !== -1);
+    assert.ok(update.indexOf('expiresAt') === -1, 'resume only stamps lastUsed, never expiresAt');
+    assert.ok(resume.indexOf('issueSession(uid, nowMs)') !== -1, 'resume issues a normal 12 hour session');
+    assert.strictEqual((secondFactorSrc.match(/DEVICE_TTL_MS/g) || []).length, 4, 'DEVICE_TTL_MS is read in three places and exported');
+});
+
+test('trusted device: session-required resumes quietly and retries with no prompt', async function () {
+    const s = load({ real: true });
+    const spin = s.firebase.functions().httpsCallable('dailySpin');
+    const res = await spin({});
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(s.prompts.length, 0);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'dailySpin'; }).length, 2);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'dailySpin'; })[1].data.mfaSessionId, hexId());
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_session_player'), hexId());
+    assert.ok(Number(s.localStorage.getItem('btc_mfa_session_exp_player')) > Date.now());
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_device_player'), DEVICE);
+    assert.strictEqual(s._mfaPromptOpen, false);
+    assert.deepStrictEqual(s.toasts, []);
+    assert.strictEqual(s.overlay, null);
+});
+
+test('trusted device: concurrent failing calls share one quiet resume and none prompt', async function () {
+    const s = load({ real: true });
+    const results = await Promise.all([
+        s.firebase.functions().httpsCallable('dailySpin')({}),
+        s.firebase.functions().httpsCallable('awardPoints')({ pts: 3 }),
+        s.firebase.functions().httpsCallable('contributeRaid')({ amount: 1 }),
+        s.firebase.functions().httpsCallable('titleFlair')({ action: 'equip' })
+    ]);
+    assert.strictEqual(results.length, 4);
+    assert.strictEqual(s.prompts.length, 0);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpStatus'; }).length, 1);
+});
+
+test('untrusted device: the server refuses it, so the code prompt opens and the stale token is forgotten', async function () {
+    const s = load({ real: true });
+    s.server.trustedToken = 'ee'.repeat(32);
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.prompts[0].purpose, 'refresh');
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 1);
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_device_player'), null);
+    s.server.sessionOpen = true;
+    s.sid = hexId();
+    s._mfaRefreshResolve();
+    const res = await call;
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(s.prompts.length, 1);
+});
+
+test('expired or revoked device gets the same Device is not trusted answer and prompts', async function () {
+    const s = load({ real: true });
+    s.server.resumeError = Object.assign(new Error('Device is not trusted.'), { code: 'functions/failed-precondition' });
+    const call = s.firebase.functions().httpsCallable('awardPoints')({ pts: 1 });
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_device_player'), null);
+    s._mfaRefreshReject();
+    const err = await call.then(function () { return null; }, function (e) { return e; });
+    assert.strictEqual(err.message, 'Enter your authenticator code to keep earning rewards');
+});
+
+test('no remembered device token: no resume call, straight to the prompt', async function () {
+    const s = load({ real: true });
+    s.localStorage.removeItem('btc_mfa_device_player');
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 0);
+    s._mfaRefreshReject();
+    await call.then(function () {}, function () {});
+});
+
+test('a network or App Check failure on the quiet resume prompts but keeps the device token', async function () {
+    const s = load({ real: true });
+    s.server.resumeError = Object.assign(new Error('App Check token is not ready'), { code: 'app-check-unavailable' });
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.localStorage.getItem('btc_mfa_device_player'), DEVICE);
+    s._mfaRefreshReject();
+    await call.then(function () {}, function () {});
+});
+
+test('a quiet resume the server still rejects prompts once, retries once, and stops (three calls max)', async function () {
+    const s = load({ real: true });
+    s.server.sessionStaysClosed = true;
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'dailySpin'; }).length, 2);
+    s.sid = hexId();
+    s._mfaRefreshResolve();
+    const err = await call.then(function () { return null; }, function (e) { return e; });
+    assert.strictEqual(err.message, 'Authenticator session required');
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'dailySpin'; }).length, 3);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 1);
+});
+
+test('signed-out or guest callers skip the quiet resume and keep the old prompt', async function () {
+    const s = load({ real: true });
+    s.auth.currentUser = { uid: 'player', isAnonymous: true };
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    assert.strictEqual(s.prompts.length, 1);
+    assert.strictEqual(s.calls.filter(function (c) { return c.name === 'totpResumeDevice'; }).length, 0);
+    s._mfaRefreshReject();
+    await call.then(function () {}, function () {});
+});
+
+test('the stale-session prompt does not repeat the quiet check it already ran', async function () {
+    const s = load();
+    s.autoCancel = true;
+    s.serverAllows = false;
+    s.localStorage.setItem('btc_mfa_session_player', hexId());
+    s.localStorage.setItem('btc_mfa_session_exp_player', '1');
+    await s._promptAuthenticatorIfStale();
+    assert.strictEqual(s.stubCalls, 1);
+    assert.strictEqual(s.prompts.length, 1);
+});
+
+test('stub mode: a trusted device skips the prompt and the retry carries the new session', async function () {
+    const s = load();
+    s.serverAllows = true;
+    s.failMode = 'once';
+    const call = s.firebase.functions().httpsCallable('dailySpin')({});
+    await settle();
+    const res = await call;
+    assert.strictEqual(res.data.ok, true);
+    assert.strictEqual(s.prompts.length, 0);
+    assert.strictEqual(s.stubCalls, 1);
+    assert.strictEqual(s.calls.length, 2);
+});
+
 test('the sign-in code dialog is reused and the wheel waits while it is open', function () {
     const showAt = ranking.indexOf('window._showTotpSignInChallenge = function');
     const submitAt = ranking.indexOf('window._submitTotpSignIn = async function');
@@ -262,7 +452,7 @@ test('the sign-in code dialog is reused and the wheel waits while it is open', f
     assert.ok(handler.indexOf('SPIN_SERVER_TIMEOUT_MS = 15000') !== -1);
     assert.ok(handler.indexOf('window._mfaPromptOpen') !== -1);
     assert.ok(handler.indexOf('Enter your authenticator code to keep earning rewards') !== -1);
-    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2834'") !== -1);
+    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2846'") !== -1);
 });
 
 function readSw() {
