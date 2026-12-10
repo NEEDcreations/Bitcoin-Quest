@@ -356,6 +356,46 @@ test('streak banner uses lastVisit against the 5 AM UTC game day', function () {
     assert.ok(!FORBIDDEN.test(box.streakAtRiskCopy(9)));
 });
 
+test('a broken streak stays hidden, and the day count matches before and after check-in', function () {
+    const box = loadStreakFns();
+    const today = '2026-12-10';
+    const yesterday = '2026-12-09';
+    const twoAgo = '2026-12-08';
+    const stale = '2026-12-01';
+
+    assert.strictEqual(box.streakBannerDays(10, { lastVisit: stale, streakFreezes: 0 }, today, {
+        lastVisit: stale, openVisit: stale
+    }), 0);
+    assert.strictEqual(box.streakBannerDays(1, { lastVisit: today, streakFreezes: 0 }, today, {
+        lastVisit: today, openVisit: stale, prevExistedAtLoad: false
+    }), 0);
+    assert.strictEqual(box.streakBannerDays(10, { lastVisit: twoAgo, streakFreezes: 0 }, today, {
+        lastVisit: twoAgo, openVisit: twoAgo
+    }), 0);
+    assert.strictEqual(box.streakBannerDays(1, { lastVisit: today, streakFreezes: 0 }, today, {
+        lastVisit: today, openVisit: twoAgo
+    }), 0);
+
+    const before = box.streakBannerDays(10, { lastVisit: yesterday, streakFreezes: 0 }, today, {
+        lastVisit: yesterday, openVisit: yesterday
+    });
+    const after = box.streakBannerDays(11, { lastVisit: today, streakFreezes: 0 }, today, {
+        lastVisit: today, openVisit: yesterday, prevNow: yesterday, prevExistedAtLoad: false
+    });
+    assert.strictEqual(before, 10);
+    assert.strictEqual(after, before);
+    assert.strictEqual(box.streakAtRiskCopy(before), 'Keep your 10-day streak going. One quest does it.');
+
+    const freezeBefore = box.streakBannerDays(10, { lastVisit: twoAgo, streakFreezes: 1 }, today, {
+        lastVisit: twoAgo, openVisit: twoAgo
+    });
+    const freezeAfter = box.streakBannerDays(11, { lastVisit: today, streakFreezes: 0 }, today, {
+        lastVisit: today, openVisit: twoAgo
+    });
+    assert.strictEqual(freezeBefore, 10);
+    assert.strictEqual(freezeAfter, freezeBefore);
+});
+
 test('the existing streak banner shows the new rule and not a second banner', function () {
     const todayBox = loadStreakFns();
     const today = todayBox.streakGameDay();
@@ -400,8 +440,35 @@ test('the existing streak banner shows the new rule and not a second banner', fu
     });
     assert.strictEqual(played._body.children.length, 0);
 
+    const beforeCheckIn = show({
+        currentUser: { streak: 10, lastVisit: yesterday, streakFreezes: 0 },
+        _streakPrevExistedAtLoad: false,
+        window: { _streakOpenVisit: yesterday }
+    });
+    const afterCheckIn = show({
+        currentUser: { streak: 11, lastVisit: today, streakFreezes: 0 },
+        _streakPrevExistedAtLoad: false,
+        window: { _streakOpenVisit: yesterday }
+    });
+    assert.strictEqual(beforeCheckIn._body.children.length, 1);
+    assert.strictEqual(afterCheckIn._body.children.length, 1);
+    assert.strictEqual(beforeCheckIn._body.children[0].textContent, 'Keep your 10-day streak going. One quest does it.');
+    assert.strictEqual(afterCheckIn._body.children[0].textContent, beforeCheckIn._body.children[0].textContent);
+
+    const staleVisit = shiftDay(today, -9);
+    const stale = show({
+        currentUser: { streak: 10, lastVisit: staleVisit, streakFreezes: 0 },
+        window: { _streakOpenVisit: staleVisit }
+    });
+    const staleAfter = show({
+        currentUser: { streak: 1, lastVisit: today, streakFreezes: 0 },
+        window: { _streakOpenVisit: staleVisit }
+    });
+    assert.strictEqual(stale._body.children.length, 0);
+    assert.strictEqual(staleAfter._body.children.length, 0);
+
     const freshOpen = show({
-        currentUser: { streak: 3, lastVisit: today },
+        currentUser: { streak: 4, lastVisit: today, streakFreezes: 0 },
         _streakPrevExistedAtLoad: false,
         window: { _streakOpenVisit: today },
         _session: { btc_push_prev_visit: yesterday }
@@ -423,7 +490,7 @@ test('the existing streak banner shows the new rule and not a second banner', fu
     assert.ok(!ux.includes('Keep it alive'));
     assert.ok(ux.includes('if (streakMode === \'lite\') return;'));
     const bannerFn = sliceBetween(ux, 'function showStreakBanner', '// ---- #11: Daily Challenge ----');
-    assert.ok(bannerFn.includes('streakAtRisk('));
+    assert.ok(bannerFn.includes('streakBannerDays('));
     assert.ok(bannerFn.includes('streakAtRiskCopy('));
     assert.ok(!bannerFn.includes('sendUserPush'));
     assert.ok(!bannerFn.includes('Notification'));
@@ -432,19 +499,19 @@ test('the existing streak banner shows the new rule and not a second banner', fu
     assert.ok(functionsIndex.includes("title: 'Your ' + streak + '-day streak is about to expire'"));
 });
 
-test('service worker v2836 pins the changed quest and bundle files', function () {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2836'"));
-    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2835'"));
-    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2830'"));
+test('service worker v2840 pins the changed bundle and leaves quests.js at v2836', function () {
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2840'"));
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2839'"));
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2836'"));
     const index = read('index.html');
     const missing = read('404.html');
     assert.strictEqual(index, missing);
-    assert.ok(index.includes('bundle.min.js?v=20261209_v2836'));
+    assert.ok(index.includes('bundle.min.js?v=20261209_v2840'));
     assert.ok(index.includes('quests.js?v=20261209_v2836'));
     assert.ok(index.includes('ranking.js?v=20261209_v2830'));
     const notes = read('patch-notes.html');
-    assert.ok(notes.includes('data-sw-cache="v2836"'));
-    assert.ok(notes.includes('id="pnAppVersionNum">v2836<'));
+    assert.ok(notes.includes('data-sw-cache="v2840"'));
+    assert.ok(notes.includes('id="pnAppVersionNum">v2840<'));
     const bundle = read('bundle.min.js');
     assert.ok(bundle.includes('Keep your '));
     assert.ok(bundle.includes('-day streak going. One quest does it.'));
