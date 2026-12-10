@@ -121,6 +121,7 @@ const TESTS = [
     { name: 'Timechain TV Block Height', file: 'test-tctv-block-height.js' },
     { name: 'Timechain TV Views', file: 'test-tctv-views.js' },
     { name: 'Timechain TV Daily Watch', file: 'test-tctv-watch.js' },
+    { name: 'Timechain TV YouTube allowlist', file: 'test-tctv-youtube-allowlist.js' },
     { name: 'Timechain TV player fallback', file: 'test-tctv-player-fallback.js' },
     { name: 'Timechain TV Originals legal gates', file: 'test-tctv-originals.js' },
     { name: 'Hot Topics', file: 'test-hot-topics.js' },
