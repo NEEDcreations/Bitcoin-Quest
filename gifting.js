@@ -1847,6 +1847,12 @@ function _keySendExplainer() {
     return details;
 }
 
+function _peerCountNow() {
+    if (window._myPeers && typeof window._myPeers.size === 'number') return window._myPeers.size;
+    if (typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) return currentUser.peers.length;
+    return null;
+}
+
 async function _readPeerCount() {
     if (window._myPeers && typeof window._myPeers.size === 'number') return window._myPeers.size;
     if (typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) return currentUser.peers.length;
@@ -1892,9 +1898,14 @@ window.renderKeysAndCiphersPanel = async function(container) {
         return;
     }
     var loaded = await Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]);
-    var data = loaded[0];
-    var satsOff = loaded[1];
-    var peerCount = loaded[2];
+    _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+}
+
+// The sheet already has holdings in memory. Drawing them here avoids a second
+// server wait and the "Loading keys and ciphers…" flash on the Ciphers tab.
+function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
+    if (!el) return;
+    data = data || { ownKeys: [], peerKeys: [], ciphers: [] };
     el.innerHTML = '';
     if (satsOff) _satsOffNote(el);
 
@@ -2099,7 +2110,7 @@ window.renderKeysAndCiphersPanel = async function(container) {
     cap.style.cssText = 'font-size:0.72rem;color:var(--text-dim);text-align:center;margin-top:8px;';
     cap.textContent = 'You can open up to ' + CIPHER_OPENS_PER_DAY + ' ciphers per day.';
     el.appendChild(cap);
-};
+}
 
 window.renderKeysTab = function(containerId) { return window.renderKeysAndCiphersPanel(containerId); };
 window.renderCiphersTab = window.renderKeysTab;
@@ -2764,6 +2775,11 @@ var INV_TABS = [
     { id: 'cosmetics', label: 'Cosmetics' }
 ];
 var _invPaintGen = 0;
+var _invViewFlight = null;
+var _invRefreshAt = 0;
+// A tab switch paints what is already loaded. A server refresh is shared and
+// only replaces the sheet when the counts actually changed.
+var INV_VIEW_FRESH_MS = 15000;
 
 function _syncUserInventory() {
     if (!_isSignedIn() || typeof db === 'undefined') return Promise.resolve();
@@ -2778,8 +2794,54 @@ function _syncUserInventory() {
     }).catch(function() { /* the loaded profile is enough to draw */ });
 }
 
+function _inventorySnapshot() {
+    if (!_isSignedIn()) {
+        return {
+            holdings: { ownKeys: [], peerKeys: [], ciphers: [] },
+            gifts: [],
+            matches: [],
+            satsOff: false,
+            user: {}
+        };
+    }
+    // Both caches are filled by the badge refresh and by a sheet refresh.
+    // An empty list is loaded. A missing cache is not.
+    if (!_holdingsCache || !Array.isArray(window._inventoryGiftCache)) return null;
+    var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
+    return {
+        holdings: _filteredHoldings(_holdingsCache),
+        gifts: window._inventoryGiftCache.slice(),
+        matches: _remainingMatches(),
+        satsOff: _satsDisabledCached(),
+        user: user
+    };
+}
+
+function _inventorySig(view) {
+    var h = (view && view.holdings) || {};
+    var u = (view && view.user) || {};
+    var gifts = (view && view.gifts) || [];
+    var matches = (view && view.matches) || [];
+    function ids(rows) {
+        return (rows || []).map(function(row) { return row && row.id; }).join(',');
+    }
+    return [
+        ids(h.ownKeys), ids(h.peerKeys), ids(h.ciphers),
+        ids(gifts),
+        matches.map(function(m) { return (m && m.cipherId) + ':' + (m && m.label); }).join(','),
+        view && view.satsOff ? 1 : 0,
+        u.bonusSpins || 0, u.streakFreezes || 0, u.hintTokens || 0, u.hashBoosters || 0,
+        u.doubleXPCharges || 0, u.raffleEntries || 0, u.secondRigCharges || 0, u.spamHasherCharges || 0,
+        (u.ownedCosmetics || []).join(','),
+        u.doubleXpUntil || u.doubleXPExpiry || 0,
+        u.cipherSatsBalance || 0,
+        u.satsDisabled ? 1 : 0
+    ].join('|');
+}
+
 function _loadInventoryView() {
-    return Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
+    if (_invViewFlight) return _invViewFlight;
+    var run = Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
         return _readSatsDisabled().then(function(satsOff) {
             var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
             var gifts = loaded[1] || [];
@@ -2790,6 +2852,7 @@ function _loadInventoryView() {
                 gifts: gifts.length,
                 spins: user.bonusSpins
             });
+            _invRefreshAt = Date.now();
             return {
                 holdings: loaded[0] || { ownKeys: [], peerKeys: [], ciphers: [] },
                 gifts: gifts,
@@ -2798,7 +2861,11 @@ function _loadInventoryView() {
                 user: user
             };
         });
+    }).finally(function() {
+        if (_invViewFlight === run) _invViewFlight = null;
     });
+    _invViewFlight = run;
+    return run;
 }
 
 function _setSheetPrimary(label, run) {
@@ -3089,11 +3156,18 @@ function _renderCiphers(body, view) {
     var host = document.createElement('div');
     host.id = 'inventoryCiphersHost';
     body.appendChild(host);
-    window.renderKeysAndCiphersPanel(host).then(function() {
+    var holdings = (view && view.holdings) || { ownKeys: [], peerKeys: [], ciphers: [] };
+    var satsOff = !!(view && view.satsOff);
+    var peers = _peerCountNow();
+    _paintKeysAndCiphers(host, holdings, satsOff, peers);
+    _wireSheetPanel(host);
+    if (peers != null) return;
+    _readPeerCount().then(function(n) {
+        if (n !== 0 || !host.parentNode || host.id !== 'inventoryCiphersHost') return;
         if (!document.getElementById('inventoryCiphersHost')) return;
+        _paintKeysAndCiphers(host, holdings, satsOff, 0);
         _wireSheetPanel(host);
     });
-    if (view && view.satsOff) { /* the panel draws its own note */ }
 }
 
 function _renderGifts(body, view) {
@@ -3186,29 +3260,43 @@ function _paintInventoryTabs() {
     });
 }
 
-function _paintInventoryTab(id) {
-    var gen = ++_invPaintGen;
-    var body = document.getElementById('inventorySheetBody');
-    if (!body) return;
+function _showInventoryLoading(body) {
     body.innerHTML = '';
     var loading = document.createElement('div');
     loading.className = 'inv-empty';
     loading.textContent = 'Loading inventory…';
     body.appendChild(loading);
     _setSheetPrimary(null, null);
+}
+
+function _renderInventoryPane(body, id, view) {
+    body.innerHTML = '';
+    if (id === 'ciphers') _renderCiphers(body, view);
+    else if (id === 'gifts') _renderGifts(body, view);
+    else if (id === 'items') _renderItems(body, view);
+    else if (id === 'cosmetics') _renderCosmetics(body, view);
+    else _renderReady(body, view);
+}
+
+function _paintInventoryTab(id) {
+    var gen = ++_invPaintGen;
+    var body = document.getElementById('inventorySheetBody');
+    if (!body) return;
+    var snap = _inventorySnapshot();
+    if (snap) _renderInventoryPane(body, id, snap);
+    else _showInventoryLoading(body);
+    if (snap && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
+    var paintedSig = snap ? _inventorySig(snap) : '';
     _loadInventoryView().then(function(view) {
         if (gen !== _invPaintGen) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
-        live.innerHTML = '';
-        if (id === 'ciphers') _renderCiphers(live, view);
-        else if (id === 'gifts') _renderGifts(live, view);
-        else if (id === 'items') _renderItems(live, view);
-        else if (id === 'cosmetics') _renderCosmetics(live, view);
-        else _renderReady(live, view);
+        var tab = window._inventorySheetTab || id;
+        if (paintedSig && _inventorySig(view) === paintedSig && tab === id) return;
+        _renderInventoryPane(live, tab, view);
     }).catch(function(err) {
         console.warn('[inventory-sheet]', (err && err.message) || err);
-        if (gen !== _invPaintGen) return;
+        if (gen !== _invPaintGen || snap) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
         live.innerHTML = '';
