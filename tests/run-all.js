@@ -254,6 +254,7 @@ const TESTS = [
     { name: 'Android assetlinks', file: 'test-assetlinks.js' },
     { name: 'New-user fixes (Week 1)', file: 'test-onboarding-w1-1125.js' },
     { name: 'Guided tour for new players', file: 'test-guided-tour.js' },
+    { name: 'Explore milestone popups once (RLDA-108)', file: 'test-milestone-popups-once.js' },
     { name: 'Username repick', file: 'test-username-repick.js' },
     { name: 'Favor display name', file: 'test-favor-display-name.js' },
     { name: 'Username spaces', file: 'test-username-spaces.js' },
