@@ -181,7 +181,8 @@ test('global chat names, message text, and reply previews are marked notranslate
     const render = chat.slice(chat.indexOf("var _factionStyle = !isNacho && m.faction"), chat.indexOf('var reactions = m.reactions || {};'));
     assert.ok(render.indexOf('<span class="notranslate" translate="no" style="\' + nameStyle') !== -1, 'name');
     assert.strictEqual((render.match(/<div class="notranslate" translate="no" style="color:var\(--text\);font-size:0\.85rem;line-height:1\.5;word-break:break-word;/g) || []).length, 3, 'three text bodies');
-    assert.ok(render.indexOf('<span class="notranslate" translate="no" style="color:var(--text-muted);">\' + esc((m.replyToText') !== -1, 'reply preview');
+    // Reply preview text goes through the ship's _gcSeedMask; accept it masked or unmasked.
+    assert.ok(/<span class="notranslate" translate="no" style="color:var\(--text-muted\);">' \+ esc\((?:_gcSeedMask\()?m\.replyToText/.test(render), 'reply preview');
 });
 
 test('rules allow btc_lang only as a known language code', () => {

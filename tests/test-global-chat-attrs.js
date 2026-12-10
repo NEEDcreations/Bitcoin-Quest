@@ -11,6 +11,20 @@ const SRC = H.read('global-chat.js');
 const ALLOWED = ['style', 'class', 'id', 'title', 'src', 'loading', 'onclick', 'onerror', 'onmouseover', 'onmouseout',
     'onmouseenter', 'onmouseleave', 'ontouchstart', 'ontouchend', 'autoplay', 'loop', 'muted', 'playsinline', 'datetime'];
 
+// The language setting marks user chat notranslate. Only the constant translate="no" is
+// accepted; any other translate value (or a dynamic one) is still reported as stray.
+function strayAttrs(html) {
+    const bad = [];
+    H.readTags(html).forEach(function(t) {
+        Object.keys(t.attrs).forEach(function(k) {
+            if (ALLOWED.indexOf(k) !== -1 || /^data-/.test(k)) return;
+            if (k === 'translate' && t.attrs[k] === 'no') return;
+            bad.push(t.name + ' ' + k + (k === 'translate' ? '="' + t.attrs[k] + '"' : ''));
+        });
+    });
+    return bad;
+}
+
 function load() {
     const els = {};
     const calls = [];
@@ -83,7 +97,7 @@ test('odd message ids never reach chat markup', function() {
     t.win.renderChatMessages(msgs());
     const html = t.els.globalChatMessages.innerHTML;
     assert.ok(!/MARKQ[1-8](?!\d)/.test(html), 'odd id text reached the markup');
-    assert.deepStrictEqual(H.strayAttrs(html, ALLOWED), []);
+    assert.deepStrictEqual(strayAttrs(html), []);
     const ids = H.readTags(html).map(function(x) { return x.attrs['data-msg-id']; }).filter(Boolean);
     ids.forEach(function(id) { assert.ok(H.ID_RE.test(id), id); });
     assert.ok(ids.indexOf('msgA_1') !== -1);
@@ -98,7 +112,7 @@ test('chat handler text carries no ids or names', function() {
         assert.ok(!/MARKQ|msgA_1|named\d|Bea|toggleReaction|showTipOverlay|deleteChatMsg|pinChatMessage|editChatMsg|showUserProfile/.test(h), h);
     });
     assert.ok(html.indexOf('MARKQ9') !== -1 || html.indexOf('Bob') !== -1, 'names still display as text');
-    assert.deepStrictEqual(H.strayAttrs(html, ALLOWED), []);
+    assert.deepStrictEqual(strayAttrs(html), []);
 });
 
 test('valid chat ids route through the listener', function() {
@@ -169,7 +183,7 @@ test('DJ bar uses data attributes for the DJ and artist', function() {
     let html = t.els.djNowPlaying.innerHTML;
     assert.strictEqual(html.indexOf('MARKQ2'), -1);
     assert.ok(!H.readTags(html).some(function(x) { return x.name === 'img' && /MARKQ/.test(x.attrs.src || ''); }));
-    assert.deepStrictEqual(H.strayAttrs(html, ALLOWED), []);
+    assert.deepStrictEqual(strayAttrs(html), []);
     assert.ok(!H.readTags(html).some(function(x) { return x.attrs['data-id'] && !H.ID_RE.test(x.attrs['data-id']); }));
     t.win.showDJBar({ djUid: 'dj1', djName: 'Dee', artistUid: 'artist_1', trackId: 'track_1', trackArtist: 'Art', trackTitle: 't' });
     html = t.els.djNowPlaying.innerHTML;
