@@ -93,13 +93,46 @@
 <div class="container">
   <p class="intro">Newest week first. Each week is named for its biggest change. Open one for the highlights.</p>
 
-  <details class="patch" id="week-2026-12-09" open style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
+  <details class="patch" id="week-2026-12-10" open style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
     <summary class="patch-header" style="background:linear-gradient(135deg,rgba(247,147,26,0.08),transparent);">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Large-Screen Home</h2>
+        <div class="patch-date">December 10, 2026</div>
+      </div>
+      <div class="patch-badge">Latest</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">On a wide desktop, signed-in Home lines up in three columns. The left side is Go to, your streak, and Chat, in that order. The middle stays your Today list. The right side is a taller Leaderboard, then the live Bitcoin price and block.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The Bitcoin price and the block height stay fully readable on large screens, from a slim side column up to a wide one. They no longer get cut off.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Explore the channel of the day, the 7th daily task, shows in the Today list in the middle of Home. It uses the same done check and the same tap as the other daily tasks.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The side column no longer repeats Today, since those tasks are already in the middle. Chat sits on the left under your streak. The Leaderboard uses the freed space and shows as many names as fit your screen, so the heading says Leaderboard.</div></div>
+    </div>
+  </details>
+
+  <!-- Coming soon sits under the Latest entry. Fill #pnUpcomingList with a JSON
+       array of strings (or { "text": "..." } objects) to publish items. Leave
+       the array empty to keep this section hidden. When adding a new Latest
+       week, keep this block directly under that entry, or the page script will
+       move it there. Set data-version="vNNNN" on a details.patch when that
+       week's service worker pin is recorded; omit it when the pin is unknown. -->
+  <script type="application/json" id="pnUpcomingList">["Premium checkout, Premium perks and Epoch Passes arrive January 3, 2027.","Faction chats and group DMs, the Manna energy bar, a public Roadmap, and a Members-only Bitcoin market research page are on the way."]</script>
+  <section class="patch coming-soon" id="comingSoonPatch" hidden>
+    <div class="patch-header">
+      <div>
+        <h2 class="coming-soon-title">Coming soon</h2>
+      </div>
+      <div class="patch-badge coming">Coming soon</div>
+    </div>
+    <div class="patch-body" id="comingSoonBody"></div>
+  </section>
+
+  <details class="patch" id="week-2026-12-09">
+    <summary class="patch-header">
       <div style="flex:1;">
         <h2 class="patch-title" style="font-size:1.35rem;">Cash Out All Your XP + Guided Tour</h2>
         <div class="patch-date">December 9, 2026</div>
       </div>
-      <div class="patch-badge">Latest</div>
+      <div class="patch-badge prev">Previous</div>
     </summary>
     <div class="patch-body">
       <div class="item"><span class="tag feat">NEW</span><div class="item-text">You can now cash out the XP you earn for sats, including Flex cards, Chess Flex and Beats listens. If you had Flex or Beats XP that couldn't be claimed before, it's unlocked now. Monthly sats payouts have a hard 100,000-sat limit to keep rewards sustainable.</div></div>
@@ -119,23 +152,6 @@
     </div>
   </details>
 
-
-  <!-- Coming soon sits under the Latest entry. Fill #pnUpcomingList with a JSON
-       array of strings (or { "text": "..." } objects) to publish items. Leave
-       the array empty to keep this section hidden. When adding a new Latest
-       week, keep this block directly under that entry, or the page script will
-       move it there. Set data-version="vNNNN" on a details.patch when that
-       week's service worker pin is recorded; omit it when the pin is unknown. -->
-  <script type="application/json" id="pnUpcomingList">["Premium checkout, Premium perks and Epoch Passes arrive January 3, 2027.","Faction chats and group DMs, the Manna energy bar, a public Roadmap, and a Members-only Bitcoin market research page are on the way."]</script>
-  <section class="patch coming-soon" id="comingSoonPatch" hidden>
-    <div class="patch-header">
-      <div>
-        <h2 class="coming-soon-title">Coming soon</h2>
-      </div>
-      <div class="patch-badge coming">Coming soon</div>
-    </div>
-    <div class="patch-body" id="comingSoonBody"></div>
-  </section>
   <details class="patch" id="week-2026-11-28">
     <summary class="patch-header">
       <div style="flex:1;">
