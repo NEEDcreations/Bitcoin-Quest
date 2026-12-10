@@ -2068,6 +2068,9 @@ function createChatOverlay() {
     // thread does not chain into the page behind the panel.
     var style = document.createElement('style');
     style.textContent = '@media(min-width:901px){#chatOverlay{max-width:400px;right:16px;left:auto;border-radius:16px 16px 0 0;height:calc(100vh - var(--chat-title-bottom, 12px) - 8px)!important;max-height:none!important;}}' +
+        // Phones: size by the visible viewport (dvh) and stay under the top inset, so
+        // iOS Safari toolbars and the Dynamic Island never cover the header. vh is the fallback.
+        '@media(max-width:900px){#chatOverlay{height:92vh!important;height:92dvh!important;max-height:calc(100vh - env(safe-area-inset-top, 0px))!important;max-height:calc(100dvh - env(safe-area-inset-top, 0px))!important;}}' +
         '#chatOverlay,#chatOverlayBody,#globalChatMessages,#overlayAnnouncementsBody,#overlayDMsBody,#chatAutocomplete,#gifResults,#emojiGrid{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}' +
         '#globalChatMessages:has(#chatPinnedBanner){padding-top:0!important;}' +
         '#globalChatMessages #chatPinnedBanner{top:0;}' +
