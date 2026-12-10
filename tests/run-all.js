@@ -227,6 +227,7 @@ const TESTS = [
     { name: 'Leaderboard prefix and lazy rows', file: 'test-lb-fast.js' },
     { name: 'Search topics placement', file: 'test-search-topics-placement.js' },
     { name: 'Emoji wave and Recent tab', file: 'test-emoji-wave-recent.js' },
+    { name: 'Orange GM emoji', file: 'test-gm-emoji.js' },
     { name: 'Start hashing on Favor announcements', file: 'test-sf-start-hashing.js' },
     { name: 'Username profile tags', file: 'test-username-tags.js' },
     { name: 'Leaderboard sort options', file: 'test-leaderboard-sorts.js' },
