@@ -133,6 +133,7 @@
             root.style.setProperty('--bq-rail-w', rail + 'px');
             root.style.setProperty('--bq-rail-pad', pad + 'px');
             root.style.setProperty('--bq-rail-gap', gap + 'px');
+            root.classList.toggle('bq-rails-compact', rail < 180);
         } catch (e) {}
     })();
     </script>
@@ -829,6 +830,11 @@
         .bq-rail button.bq-rail-row:focus-visible { outline: 2px solid var(--accent); }
         .bq-rr-full, .bq-rr-short { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .bq-rr-short { display: none; }
+        .bq-rail-guest { display: block; margin: 0 0 6px; line-height: 1.35; }
+        html.bq-rails-compact .bq-rail-guest .bq-rr-full,
+        #home.bq-rails-compact .bq-rail-guest .bq-rr-full { display: none; }
+        html.bq-rails-compact .bq-rail-guest .bq-rr-short,
+        #home.bq-rails-compact .bq-rail-guest .bq-rr-short { display: inline; }
         .bq-rail-row .bq-rr-sub { margin-left: auto; font-size: .7rem; color: var(--text-faint); font-weight: 600; white-space: nowrap; }
         .bq-rail-row.is-done { opacity: .6; }
         .bq-rail-row.is-done .bq-rr-check { color: #22c55e; }
@@ -850,6 +856,8 @@
         .bq-rail-btc strong { font-size: .95rem; color: var(--heading, var(--text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
         .bq-rail-row .bq-rr-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #ef4444; color: #fff; font-size: .68rem; font-weight: 800; line-height: 18px; text-align: center; flex: 0 0 auto; }
         .bq-rail-row .bq-rr-badge[hidden] { display: none !important; }
+        .bq-rail-row[hidden], #bqRailTools[hidden] { display: none !important; }
+        #bqRailTools:not(:has(button:not([data-em-hidden]))) { display: none; }
         #bqRailAd { display: none; }
         #bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])) { display: block; }
         html.bq-rails-off #home .bq-rail, #home.bq-rails-off .bq-rail { display: none !important; }
@@ -865,6 +873,11 @@
             html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailLeft { order: 0; }
             html:not(.bq-rails-off) #home:not(.bq-rails-off) .home-inner { order: 1; }
             html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight { order: 2; }
+            /* Leave the bottom of the left rail clear for Nacho, who sits just right of the sidebar. */
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailLeft {
+                max-height: calc(100vh - 220px);
+                max-height: calc(100dvh - 220px);
+            }
             html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail {
                 display: flex; flex-direction: column; gap: 14px; flex: 1 1 0;
                 width: var(--bq-rail-w, auto); max-width: var(--bq-rail-w, 280px); min-width: 0;
@@ -1557,6 +1570,39 @@
     body.chat-panel-open.fab-tools-open:not(.kb-open) #aiToolsBtn,
     body.chat-panel-open.fab-tools-open:not(.kb-open) #dashboardFloatBtn,
     body.chat-panel-open.fab-tools-open:not(.kb-open) #lbFloatBtn { z-index: 250002 !important; }
+    /* Wide columns replace Chat, More tools, and the AI / Metrics / Leaderboard stack.
+       They stay hidden only while the columns are actually on. A narrow main area
+       (bq-rails-off) and every width under 1280 keep today's floating buttons. */
+    @media (min-width: 1280px) {
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #chatOverlayBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #fabExpandBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #aiToolsBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #dashboardFloatBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #lbFloatBtn {
+            display: none !important;
+        }
+        /* Nacho's fixed spot (left: 330px) is the left column once the rails are on.
+           Keep him at the bottom and end the left column above him. Phones are unchanged. */
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-container,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-toggle {
+            bottom: 12px !important;
+        }
+        /* The speech bubble sits beside the deer and used to cover the left column.
+           Park it at the bottom of the center column instead. */
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble {
+            position: fixed !important;
+            left: calc(100vw - var(--bq-rail-pad, 8px) - var(--bq-rail-w, 200px) - var(--bq-rail-gap, 8px) - 650px + 12px) !important;
+            right: auto !important;
+            bottom: 16px !important;
+            margin: 0 !important;
+            max-width: min(280px, 36vw);
+            max-height: min(240px, 36vh);
+        }
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::before,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::after {
+            display: none !important;
+        }
+    }
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
     #bnavSettings .whats-new-dot { position:absolute; top:6px; right:18%; }
@@ -1932,7 +1978,7 @@
                     <button type="button" class="bq-rail-row" data-rail="inventory"><span aria-hidden="true">🎒</span><span class="bq-rr-full">Inventory</span><span class="bq-rr-badge" data-inv-badge hidden></span></button>
                 </section>
                 <section class="bq-rail-card"><h3>Today <small id="bqRailDone"></small></h3>
-                    <p class="bq-rail-guest bq-rail-empty" id="bqRailTodayGuest">Sign in to track today.</p>
+                    <p class="bq-rail-guest bq-rail-empty" id="bqRailTodayGuest"><span class="bq-rr-full">Sign in to track today.</span><span class="bq-rr-short">Sign in to track.</span></p>
                     <div id="bqRailQuests">
                         <button type="button" class="bq-rail-row" data-rail-tile="todayTrifectaBtn"><span class="bq-rr-check" aria-hidden="true">🎯</span><span class="bq-rr-full">Daily Trifecta</span></button>
                         <button type="button" class="bq-rail-row" data-rail-tile="nqSpinBtn"><span class="bq-rr-check" aria-hidden="true">🎡</span><span class="bq-rr-full">Daily Spin</span></button>
@@ -1940,14 +1986,19 @@
                         <button type="button" class="bq-rail-row" data-rail-tile="todayPredictBtn"><span class="bq-rr-check" aria-hidden="true">📈</span><span class="bq-rr-full">Predict Price</span></button>
                         <button type="button" class="bq-rail-row" data-rail-tile="sayHiBtn"><span class="bq-rr-check" aria-hidden="true">👋</span><span class="bq-rr-full">Say hi!</span></button>
                         <button type="button" class="bq-rail-row" data-rail-tile="todayFlexBtn"><span class="bq-rr-check" aria-hidden="true">🏆</span><span class="bq-rr-full">Flex</span></button>
+                        <button type="button" class="bq-rail-row" data-rail-tile="todayExploreBtn"><span class="bq-rr-check" aria-hidden="true">🧭</span><span class="bq-rr-full">Explore</span><span class="bq-rr-short">Explore</span></button>
                     </div>
                 </section>
-                <section class="bq-rail-card"><h3>Streak</h3><div class="bq-rail-streak" id="bqRailStreak"><span class="bq-rail-guest">Sign in to start a streak.</span><span class="bq-rail-member"></span></div></section>
+                <section class="bq-rail-card"><h3>Streak</h3><div class="bq-rail-streak" id="bqRailStreak"><span class="bq-rail-guest"><span class="bq-rr-full">Sign in to start a streak.</span><span class="bq-rr-short">Sign in to start.</span></span><span class="bq-rail-member"></span></div></section>
             </aside>
-            <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, chat and Bitcoin">
+            <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, chat, tools and Bitcoin">
                 <section class="bq-rail-card"><h3>Top 10 <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
                 <section class="bq-rail-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"><div class="bq-rail-guest bq-rail-empty">Sign in to say hi to the community.</div><div class="bq-rail-member bq-rail-empty">Waiting for messages…</div></div>
                     <button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>
+                <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
+                    <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
+                    <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
+                </section>
                 <section class="bq-rail-card"><h3>Bitcoin</h3><div class="bq-rail-btc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>
                 <div id="bqRailAd" aria-label="Advertisement"></div>
             </aside>
@@ -2511,7 +2562,16 @@
     <script>
     (function(){
       var TOOL_IDS = ['aiToolsBtn', 'dashboardFloatBtn', 'lbFloatBtn'];
+      function railsCoverFabs() {
+        if (window.innerWidth < 1280) return false;
+        if (document.documentElement.classList.contains('bq-rails-off')) return false;
+        var home = document.getElementById('home');
+        if (home && home.classList.contains('bq-rails-off')) return false;
+        return true;
+      }
       function chatHidden() {
+        // Wide columns hide the chat button on purpose. That is not "chat is gone".
+        if (railsCoverFabs()) return false;
         var chat = document.getElementById('chatOverlayBtn');
         if (!chat) return true;
         var cs = window.getComputedStyle(chat);
@@ -2583,6 +2643,7 @@
       }
       syncChrome();
       watchChrome();
+      window.addEventListener('resize', syncChrome);
       document.addEventListener('DOMContentLoaded', function() {
         syncChrome();
         watchChrome();
@@ -2699,7 +2760,7 @@
     <script src="/bundle.min.js?v=20261210_v2848" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261209_v2804" defer></script>
+    <script src="/features.registry.js?v=20261210_v2856" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>

@@ -96,11 +96,18 @@ const MEASURE = `(() => {
     todayGuest: cs(todayGuest) && cs(todayGuest).display,
     topGuest: cs(topGuest) && cs(topGuest).display,
     chatGuest: cs(chatGuest) && cs(chatGuest).display,
-    guestText: guest ? guest.textContent : ''
+    guestText: guest ? guest.textContent : '',
+    chatFab: cs(document.getElementById('chatOverlayBtn')) && cs(document.getElementById('chatOverlayBtn')).display,
+    moreFab: cs(document.getElementById('fabExpandBtn')) && cs(document.getElementById('fabExpandBtn')).display,
+    aiFab: cs(document.getElementById('aiToolsBtn')) && cs(document.getElementById('aiToolsBtn')).display,
+    metricsFab: cs(document.getElementById('dashboardFloatBtn')) && cs(document.getElementById('dashboardFloatBtn')).display,
+    lbFab: cs(document.getElementById('lbFloatBtn')) && cs(document.getElementById('lbFloatBtn')).display,
+    hasAi: !!document.getElementById('bqRailAi'),
+    hasMetrics: !!document.getElementById('bqRailMetrics')
   };
 })()`;
 
-function columnsOn(m, label) {
+function columnsShowing(m, label) {
     assert.strictEqual(m.railDisplay, 'flex', label + ' left rail display ' + m.railDisplay);
     assert.strictEqual(m.rightDisplay, 'flex', label + ' right rail display');
     assert.strictEqual(m.flexDirection, 'row', label + ' home flex direction');
@@ -109,7 +116,21 @@ function columnsOn(m, label) {
     assert.ok(m.railWidth >= 112, label + ' left rail width ' + m.railWidth);
     assert.ok(m.rightWidth >= 112, label + ' right rail width ' + m.rightWidth);
     assert.ok(m.leftX < m.innerX && m.innerX < m.rightX, label + ' column order ' + [m.leftX, m.innerX, m.rightX].join(','));
+    assert.strictEqual(m.chatFab, 'none', label + ' chat button still showing');
+    assert.strictEqual(m.moreFab, 'none', label + ' more-tools button still showing');
+    assert.strictEqual(m.aiFab, 'none', label + ' AI button still showing');
+    assert.strictEqual(m.metricsFab, 'none', label + ' metrics button still showing');
+    assert.strictEqual(m.lbFab, 'none', label + ' leaderboard button still showing');
+    assert.strictEqual(m.hasAi, true, label + ' missing AI Tools row');
+    assert.strictEqual(m.hasMetrics, true, label + ' missing Metrics row');
+}
+function columnsOn(m, label) {
+    columnsShowing(m, label);
     assert.strictEqual(m.railsOnClass, false, label + ' must not need the JS class bq-rails-on');
+}
+function fabsStay(m, label) {
+    assert.notStrictEqual(m.chatFab, 'none', label + ' chat button display ' + m.chatFab);
+    assert.notStrictEqual(m.moreFab, 'none', label + ' more-tools button display ' + m.moreFab);
 }
 
 async function main() {
@@ -181,11 +202,12 @@ async function main() {
     await wait(200);
     const phoneRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
     const phone = phoneRaw.result.value;
-    test('a phone width keeps the single column', () => {
+    test('a phone width keeps the single column and the floating buttons', () => {
         assert.strictEqual(phone.railDisplay, 'none', 'left rail ' + phone.railDisplay);
         assert.strictEqual(phone.rightDisplay, 'none');
         assert.ok(phone.innerWidth < 650, 'center is not locked to 650 on a phone, got ' + phone.innerWidth);
         assert.strictEqual(phone.railWidth, 0);
+        fabsStay(phone, '390');
     });
 
     await send(ws, 'Emulation.setDeviceMetricsOverride', {
@@ -194,9 +216,10 @@ async function main() {
     await wait(200);
     const midRaw = await send(ws, 'Runtime.evaluate', { expression: MEASURE, returnByValue: true }, sessionId);
     const mid = midRaw.result.value;
-    test('1100px stays the single column', () => {
+    test('1100px stays the single column and keeps the floating buttons', () => {
         assert.strictEqual(mid.railDisplay, 'none');
         assert.strictEqual(mid.rightDisplay, 'none');
+        fabsStay(mid, '1100');
     });
 
     await send(ws, 'Emulation.setDeviceMetricsOverride', {
@@ -210,9 +233,116 @@ async function main() {
     });
 
     chrome.kill('SIGKILL');
+    await openFromColumns();
     server.close();
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
+}
+
+async function openFromColumns() {
+    const udd = fs.mkdtempSync('/tmp/chrome-rails-tools-');
+    const chrome = spawn('google-chrome', [
+        '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+        '--remote-debugging-port=0', '--user-data-dir=' + udd, 'about:blank'
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let dbg = '';
+    const browserWs = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('no devtools port')), 15000);
+        chrome.stderr.on('data', (b) => {
+            dbg += b.toString();
+            const found = dbg.match(/DevTools listening on (ws:\/\/\S+)/);
+            if (found) { clearTimeout(timer); resolve(found[1]); }
+        });
+    });
+    const ws = new WebSocket(browserWs);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    ws.onmessage = (ev) => { onCdpMessage(ev.data); };
+    const { targetId } = await send(ws, 'Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await send(ws, 'Target.attachToTarget', { targetId, flatten: true });
+    await send(ws, 'Page.enable', {}, sessionId);
+    await send(ws, 'Runtime.enable', {}, sessionId);
+    await send(ws, 'Page.addScriptToEvaluateOnNewDocument', {
+        source: 'Object.defineProperty(window, "db", { configurable: true, get: function () { return null; }, set: function () {} });'
+    }, sessionId);
+    async function shot(name) {
+        const img = await send(ws, 'Page.captureScreenshot', { format: 'png' }, sessionId);
+        fs.writeFileSync('/opt/cursor/artifacts/' + name + '.png', Buffer.from(img.data, 'base64'));
+    }
+    async function evalJson(expr) {
+        const r = await send(ws, 'Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId);
+        return r.result && r.result.value;
+    }
+    async function atWidth(width, signed) {
+        await send(ws, 'Emulation.setDeviceMetricsOverride', {
+            width: width, height: 900, deviceScaleFactor: 1, mobile: width < 900
+        }, sessionId);
+        const klass = signed ? "document.documentElement.classList.add('home-signed-in');" : "document.documentElement.classList.remove('home-signed-in');";
+        await evalJson(klass + ' true');
+        await wait(250);
+        return evalJson(MEASURE);
+    }
+    await send(ws, 'Emulation.setDeviceMetricsOverride', {
+        width: 1440, height: 900, deviceScaleFactor: 1, mobile: false
+    }, sessionId);
+    await send(ws, 'Page.navigate', { url: 'http://127.0.0.1:' + PORT + '/index.html' }, sessionId);
+    var ready = false;
+    for (var i = 0; i < 40 && !ready; i++) {
+        await wait(250);
+        ready = await evalJson("typeof toggleAITools === 'function' && typeof toggleDashboard === 'function' && !!document.getElementById('bqRailAi')");
+    }
+    test('AI Tools and Metrics handlers are available', () => {
+        assert.strictEqual(ready, true);
+    });
+    const wideOut = await atWidth(1440, false);
+    await shot('after-tools-signed-out-1440');
+    test('signed-out 1440 hides the floating buttons while the columns show', () => {
+        columnsShowing(wideOut, 'open-signed-out-1440');
+    });
+    const ai = await evalJson(`(() => {
+      var row = document.getElementById('bqRailAi');
+      var err = '';
+      try { row.click(); } catch (e) { err = String(e); }
+      var panel = document.getElementById('aiToolsPanel');
+      return { err: err, open: !!window._aiToolsOpen, transform: panel ? panel.style.transform : '', em: row.getAttribute('data-em-hidden'), display: getComputedStyle(row).display };
+    })()`);
+    if (!ai || ai.open !== true) console.log('AI click', JSON.stringify(ai));
+    test('signed-out AI Tools opens from the column', () => { assert.strictEqual(ai && ai.open, true); });
+    await evalJson("if (window._aiToolsOpen && typeof toggleAITools === 'function') toggleAITools(); document.getElementById('bqRailMetrics').click();");
+    await wait(400);
+    const metrics = await evalJson("!!document.getElementById('btcDashOverlay')");
+    test('signed-out Bitcoin Metrics opens from the column', () => { assert.strictEqual(metrics, true); });
+    await evalJson("var d = document.getElementById('btcDashOverlay'); if (d) d.remove();");
+    await evalJson("var dash=document.getElementById('btcDashOverlay'); if(dash) dash.remove(); var ai=document.getElementById('aiToolsPanel'); if(ai) ai.style.transform='translateY(100%)';");
+    const wideIn = await atWidth(1440, true);
+    await shot('after-tools-signed-in-1440');
+    test('signed-in 1440 hides the floating buttons while the columns show', () => {
+        columnsShowing(wideIn, 'open-signed-in-1440');
+    });
+    const aiIn = await evalJson(`(() => {
+      if (window._aiToolsOpen && typeof toggleAITools === 'function') toggleAITools();
+      document.getElementById('bqRailAi').click();
+      var panel = document.getElementById('aiToolsPanel');
+      return { open: !!window._aiToolsOpen, transform: panel ? panel.style.transform : '' };
+    })()`);
+    if (!aiIn || aiIn.open !== true) console.log('signed-in AI', JSON.stringify(aiIn));
+    test('signed-in AI Tools opens from the column', () => { assert.strictEqual(aiIn && aiIn.open, true); });
+    await evalJson("var dash=document.getElementById('btcDashOverlay'); if(dash) dash.remove(); if(window._aiToolsOpen && typeof toggleAITools==='function') toggleAITools(); document.getElementById('bqRailMetrics').click();");
+    await wait(300);
+    const metricsIn = await evalJson("!!document.getElementById('btcDashOverlay')");
+    test('signed-in Bitcoin Metrics opens from the column', () => { assert.strictEqual(metricsIn, true); });
+    await evalJson("var dash=document.getElementById('btcDashOverlay'); if(dash) dash.remove();");
+    const wide1280 = await atWidth(1280, false);
+    await shot('after-tools-1280');
+    test('1280 hides the floating buttons while the columns show', () => {
+        columnsShowing(wide1280, 'open-1280');
+    });
+    const mid = await atWidth(1100, false);
+    await shot('after-tools-1100');
+    test('1100 keeps the floating buttons', () => { fabsStay(mid, 'open-1100'); });
+    const phone = await atWidth(390, false);
+    await shot('after-tools-390');
+    test('390 keeps the floating buttons', () => { fabsStay(phone, 'open-390'); });
+    chrome.kill('SIGKILL');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

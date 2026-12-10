@@ -48,7 +48,8 @@
         ['tctvWatchBtn', '📺', 'Watch Timechain TV', 'tctvWatchSub', 'Watch TV'],
         ['todayPredictBtn', '📈', 'Predict Price', '', 'Predict'],
         ['sayHiBtn', '👋', 'Say hi!', '', 'Say hi'],
-        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub', 'Flex']
+        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub', 'Flex'],
+        ['todayExploreBtn', '🧭', 'Explore', 'todayExploreSub', 'Explore']
     ];
 
     function esc(v) {
@@ -164,6 +165,10 @@
             '<section class="bq-rail-card"><h3>Top 10 <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"></div>' +
                 '<button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>' +
+            '<section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>' +
+                '<button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>' +
+                '<button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>' +
+            '</section>' +
             '<section class="bq-rail-card"><h3>Bitcoin</h3><div class="bq-rail-btc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
                 '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
             '<div id="bqRailAd" aria-label="Advertisement"></div>';
@@ -196,6 +201,11 @@
             else if (k === 'inventory') {
                 if (typeof window.openNookInventory === 'function') window.openNookInventory();
                 else { window._pendingInventoryOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
+            } else if (k === 'ai') {
+                if (typeof window.toggleAITools === 'function') window.toggleAITools();
+                else if (typeof window.showToast === 'function') window.showToast('AI Tools loading...');
+            } else if (k === 'metrics') {
+                if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
             }
             else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
             else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));
@@ -229,7 +239,7 @@
         var el = $('bqRailStreak');
         if (!el) return;
         if (!isSignedIn()) {
-            el.innerHTML = '<span class="bq-rail-guest">Sign in to start a streak.</span>';
+            el.innerHTML = '<span class="bq-rail-guest"><span class="bq-rr-full">Sign in to start a streak.</span><span class="bq-rr-short">Sign in to start.</span></span>';
             return;
         }
         var s = 0;
@@ -380,6 +390,9 @@
             home.classList.add('bq-rails-off');
         }
         if (document.body) document.body.classList.remove('bq-rails-on');
+        if (document.documentElement && document.documentElement.classList) {
+            document.documentElement.classList.remove('bq-rails-compact');
+        }
         if (adHost) adHost.setAttribute('data-active', '0');
         // Give the ad slot back to the center column, right after the hero.
         var slot = $('bqAadsHome'), hero = $('homeHero');
@@ -416,6 +429,9 @@
         publishVars();
         var home = $('home');
         if (home && home.classList) home.classList.toggle('bq-rails-compact', !!layout.compact);
+        if (document.documentElement && document.documentElement.classList) {
+            document.documentElement.classList.toggle('bq-rails-compact', !!layout.compact);
+        }
         if (active) { paintStreak(); paintBtc(); }
     }
     function evaluate() {
@@ -425,6 +441,7 @@
             applyLayout();
             if (!first) syncAuthContent(false);
         } else deactivate();
+        if (typeof window.syncFabToolsToggle === 'function') window.syncFabToolsToggle();
     }
 
     var tick = 0;
