@@ -129,7 +129,7 @@ test('retired copy does not scan presence', () => {
 
 test('TV page presence code writes expiresAt and listens to one doc', () => {
     const src = read('timechain-tv.js');
-    const start = src.indexOf('function c(i){if("undefined"==typeof firebase');
+    const start = src.indexOf('function tctvOriginalsMayCount(station){');
     const end = src.indexOf('!function(){if("undefined"!=typeof window&&!window._tctvPresenceUnloadInstalled)');
     assert.ok(start > 0 && end > start);
     const writes = [];
@@ -378,7 +378,7 @@ test('cache name is current (v2692 or later) and the TV script cache-buster move
     assert.ok(!sw.includes('btc-archive-v2240'));
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('timechain-tv.js?v=20261209_v2804'));
+    assert.ok(html.includes('timechain-tv.js?v=20261210_v2839'));
     assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
     assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));

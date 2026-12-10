@@ -213,7 +213,7 @@ function memoryStorage(seed) {
 
 function loadClient(storage, authUser) {
     const src = read('timechain-tv.js');
-    const start = src.indexOf('function c(i){if("undefined"==typeof firebase');
+    const start = src.indexOf('function tctvOriginalsMayCount(station){');
     const end = src.indexOf('!function(){if("undefined"!=typeof window&&!window._tctvPresenceUnloadInstalled)');
     assert.ok(start > 0 && end > start);
     const writes = [];

@@ -2430,7 +2430,7 @@ service cloud.firestore {
     }
 
     function tctvStationOk(id) {
-      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials)$');
+      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials|bq-originals)$');
     }
 
     // TCTV public stats — 'views' (cumulative tune-ins) + 'peak' (all-time concurrent).
