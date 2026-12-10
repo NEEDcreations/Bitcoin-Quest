@@ -1053,7 +1053,7 @@ window.contactSeller = function(listingId, sellerName) {
     var html = '<div id="contactSellerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
         '<div style="background:var(--bg-side);border:2px solid var(--accent);border-radius:20px;padding:24px;max-width:400px;width:100%;">' +
         '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);margin-bottom:12px;">💬 Message ' + escapeHtml(sellerName) + '</div>' +
-        '<textarea id="mktMessage" rows="4" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
+        '<textarea id="mktMessage" rows="4" maxlength="1000" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
         '<button data-mkt-action="message" data-listing-id="' + escapeHtml(listingId) + '" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;">Send Message ⚡</button>' +
         '</div></div>';
     var div = document.createElement('div');
@@ -1064,6 +1064,10 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (msg.length > 1000) {
+        showToast('Messages can be up to 1000 characters');
+        msg = msg.substring(0, 1000);
+    }
     if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';

@@ -52,7 +52,7 @@ const SCAN_FIELDS = Object.freeze({
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
     forum_post: ['title', 'body', 'link'],
-    forum_reply: ['body'],
+    forum_reply: ['body', 'parentAuthorName'],
     marketplace: ['title', 'description'],
     marketplace_message: ['message'],
     notification: ['message'],
@@ -158,6 +158,15 @@ function scanFields(data, fields) {
         }
     }
     return { hits: hits, wordCount: wordCount };
+}
+
+// True when a scanned field still holds the writer's text. The blocked line
+// and an empty field do not. A seedBlocked flag alone must not hide this.
+function hasOpenScanText(data, fields) {
+    return (fields || []).some(function (f) {
+        const v = data ? data[f] : '';
+        return typeof v === 'string' && v.length > 0 && v !== BLOCKED_TEXT;
+    });
 }
 
 // Create events must not trust a client-written seedBlocked flag. That flag
@@ -511,7 +520,10 @@ function makeSeedGuardServer(deps) {
         const incRef = db.collection(INCIDENTS).doc(id);
         if (channel === 'dm_preview') return handlePreview(ctx);
         let windowInfo = null;
-        if (!scan.hits.length && data.seedBlocked !== true) {
+        // A document already marked seedBlocked still joins the split check
+        // when a scanned field holds text other than empty or the blocked line.
+        // That is an edit after an unlock. The blocked line itself does not.
+        if (!scan.hits.length && hasOpenScanText(data, fields)) {
             // Not a hit on its own: check the sender's recent messages together.
             if (!uidOk(ctx.senderUid)) return { hit: false };
             // A retry after a window hit finds the incident written with it.

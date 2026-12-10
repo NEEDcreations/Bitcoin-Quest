@@ -234,6 +234,27 @@ const parts = emu.split(':');
         await expect('forum author cannot set seedBlocked on update', function () {
             return updateDoc(doc(alice, 'forum_posts', 'postalice1'), { seedBlocked: true });
         }, false);
+        await expect('forum author edits title and body', function () {
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), {
+                title: 'A revised forum title', body: 'Edited body.', edited: true, editedAt: serverTimestamp(),
+            });
+        }, true);
+        await expect('forum author cannot add an extra key', function () {
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), { parentAuthorName: 'not a field' });
+        }, false);
+        await expect('forum reply author edits the body', function () {
+            return updateDoc(doc(alice, 'forum_replies', 'replyalice'), { body: 'An edited reply body.', edited: true, editedAt: serverTimestamp() });
+        }, true);
+        await expect('forum reply author cannot add parentAuthorName', function () {
+            return updateDoc(doc(alice, 'forum_replies', 'replyalice'), { parentAuthorName: 'pasted words' });
+        }, false);
+        await expect('someone else can upvote a forum post', function () {
+            return updateDoc(doc(carol, 'forum_posts', 'postalice1'), { upvotes: 1, voters: ['carouid'] });
+        }, true);
+        const admin = env.authenticatedContext('adminuid', { admin: true, firebase: { sign_in_provider: 'password' } }).firestore();
+        await expect('admin can hide a forum post', function () {
+            return updateDoc(doc(admin, 'forum_posts', 'postalice1'), { hidden: true });
+        }, true);
         function notice(sender) {
             return {
                 recipientId: 'carouid', senderId: sender, senderName: 'x', type: 'mention',

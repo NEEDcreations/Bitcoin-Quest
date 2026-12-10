@@ -193,18 +193,18 @@ test('rules and deploy list freeze mirror fields and keep one announcement path'
     assert.ok(!rules.includes('function forumPaceOk()'));
     assert.ok(!rules.includes('lastForumPostMs >= 30000'));
     assert.ok(rules.includes('function forumMirroredDoc()'));
-    assert.ok(rules.includes('function forumAuthorMayUpdate(maxBody)'));
+    assert.ok(rules.includes('function forumAuthorMayUpdate(maxBody, postEdit)'));
     assert.ok(rules.includes("affectedKeys().hasOnly(['body'])"));
     assert.ok(rules.includes('request.resource.data.authorId == resource.data.authorId'));
     const posts = rules.split('match /forum_posts/{postId}')[1].split('match /forum_replies/{replyId}')[0];
     assert.ok(posts.includes('forumMirrorFieldsAbsent()'));
     assert.ok(!posts.includes('forumPaceOk()'));
     assert.ok(posts.includes('forumMirrorFieldsFrozen()'));
-    assert.ok(posts.includes('forumAuthorMayUpdate(2000)'));
+    assert.ok(posts.includes('forumAuthorMayUpdate(2000, true)'));
     const replies = rules.split('match /forum_replies/{replyId}')[1].split('function marketImageValueOk')[0];
     assert.ok(replies.includes('forumMirrorFieldsAbsent()'));
     assert.ok(replies.includes('forumMirrorFieldsFrozen()'));
-    assert.ok(replies.includes('forumAuthorMayUpdate(1000)'));
+    assert.ok(replies.includes('forumAuthorMayUpdate(1000, false)'));
     assert.ok(!replies.includes('forumPaceOk()'));
     const index = read('functions/index.js');
     ['onForumReplyToTopic', 'onForumReplyMirrorSync', 'onForumReplyMirrorDelete', 'onForumPostMirrorDelete', 'onTopicPostMirrorSync'].forEach(function(name) {

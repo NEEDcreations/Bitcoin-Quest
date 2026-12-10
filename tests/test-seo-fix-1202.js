@@ -284,11 +284,11 @@ test('robots.txt still allows crawling and points at the sitemap', () => {
 });
 
 // ---- Pins ----
-test('SW is v2836 and ranking.js carries the matching buster in both shells', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2836'"));
+test('SW is v2841 and ranking.js carries the matching buster in both shells', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2841'"));
     assert.ok(html.includes('src="/ranking.js?v=20261209_v2836"'));
-    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2836"'));
-    assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">v2836<'));
+    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2841"'));
+    assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">v2841<'));
 });
 
 // ---- Worker: real 404s ----

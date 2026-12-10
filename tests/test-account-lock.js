@@ -1366,6 +1366,67 @@ function noSeedAnywhere(store) {
         assert.ok(w.db.store['account_locks/aliceUid01']);
     });
 
+    await test('N25: an already blocked document still joins a split when the text is not the blocked line', async function () {
+        const words = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 22, 10);
+        const w = world({ seed: {
+            'forum_posts/a': { authorId: 'aliceUid01', title: 'Hello there friends', body: words.slice(0, 6).join(' '), seedBlocked: true },
+            'forum_posts/b': { authorId: 'aliceUid01', title: 'Another short title', body: words.slice(6).join(' '), seedBlocked: true },
+        } });
+        await w.server.handleMessage({
+            channel: 'forum_post', ref: w.db.collection('forum_posts').doc('a'),
+            data: w.db.store['forum_posts/a'], senderUid: 'aliceUid01', ids: ['a', 'edit'],
+            atMs: t0, freshCreate: false,
+        });
+        assert.ok(!w.db.store['account_locks/aliceUid01'], 'one half is not a lock');
+        assert.notStrictEqual(w.db.store['forum_posts/a'].body, BLOCKED);
+        await w.server.handleMessage({
+            channel: 'forum_post', ref: w.db.collection('forum_posts').doc('b'),
+            data: w.db.store['forum_posts/b'], senderUid: 'aliceUid01', ids: ['b', 'edit'],
+            atMs: t0, freshCreate: false,
+        });
+        assert.strictEqual(w.db.store['forum_posts/a'].body, BLOCKED);
+        assert.strictEqual(w.db.store['forum_posts/b'].body, BLOCKED);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+
+        const chat = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: words.slice(0, 6).join(' '), seedBlocked: true },
+            'global_chat/c2': { uid: 'bobUid0002', text: words.slice(6).join(' '), seedBlocked: true },
+        } });
+        for (const id of ['c1', 'c2']) {
+            await chat.server.handleMessage({
+                channel: 'global_chat', ref: chat.db.collection('global_chat').doc(id),
+                data: chat.db.store['global_chat/' + id], senderUid: 'bobUid0002', ids: [id, 'edit'],
+                atMs: t0, freshCreate: false,
+            });
+        }
+        assert.strictEqual(chat.db.store['global_chat/c1'].text, BLOCKED);
+        assert.strictEqual(chat.db.store['global_chat/c2'].text, BLOCKED);
+        assert.ok(chat.db.store['account_locks/bobUid0002']);
+
+        const quiet = world({ seed: {
+            'dm_conversations/aliceUid01_bobUid0002/messages/d1': { senderUid: 'aliceUid01', text: BLOCKED, seedBlocked: true },
+        } });
+        const skipped = await quiet.server.handleMessage({
+            channel: 'dm', ref: quiet.db.collection('dm_conversations').doc('aliceUid01_bobUid0002').collection('messages').doc('d1'),
+            data: quiet.db.store['dm_conversations/aliceUid01_bobUid0002/messages/d1'],
+            senderUid: 'aliceUid01', ids: ['d1', 'edit'], atMs: t0, freshCreate: false,
+        });
+        assert.ok(!quiet.db.store['account_locks/aliceUid01']);
+        assert.notStrictEqual(skipped.lockedUids && skipped.lockedUids.length, 1);
+
+        const named = world({ seed: {
+            'forum_replies/name1': { authorId: 'aliceUid01', body: 'A normal reply.', parentAuthorName: V12 },
+        } });
+        await named.server.handleMessage({
+            channel: 'forum_reply', ref: named.db.collection('forum_replies').doc('name1'),
+            data: named.db.store['forum_replies/name1'], senderUid: 'aliceUid01', ids: ['name1'],
+        });
+        assert.strictEqual(named.db.store['forum_replies/name1'].parentAuthorName, BLOCKED);
+        assert.strictEqual(named.db.store['forum_replies/name1'].body, 'A normal reply.');
+        assert.ok(named.db.store['account_locks/aliceUid01']);
+    });
+
     await test('N23/N24: a forum link is scanned, and a phrase split across title and body is caught', async function () {
         const words = V12.split(' ');
         const w = world({ seed: {
