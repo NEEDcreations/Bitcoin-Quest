@@ -428,12 +428,12 @@ test('mute then unmute never layers a second melody loop', () => {
 test('index.html and 404.html load the hook with the current buster and stay in sync', () => {
     const html = read('index.html');
     const html404 = read('404.html');
-    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2804'));
-    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2804'));
+    assert.ok(html.includes('seasonal-themes.js?v=20261210_v2860'));
+    assert.ok(html404.includes('seasonal-themes.js?v=20261210_v2860'));
     assert.ok(html.includes('class="home-page"') && html.includes('class="home-inner"'));
     assert.strictEqual(
-        html.includes('seasonal-themes.js?v=20261209_v2804'),
-        html404.includes('seasonal-themes.js?v=20261209_v2804')
+        html.includes('seasonal-themes.js?v=20261210_v2860'),
+        html404.includes('seasonal-themes.js?v=20261210_v2860')
     );
 });
 

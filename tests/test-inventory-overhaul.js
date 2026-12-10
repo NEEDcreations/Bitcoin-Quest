@@ -143,14 +143,14 @@ test('bag buttons and the rail entry are wired, and the service worker is v2859'
     assert.ok(html.includes('gifting.js?v=20261210_v2860'));
     assert.ok(html.includes('desktop-rails.js?v=20261210_v2860'));
     assert.ok(html.includes('today-card.js?v=20261210_v2848'));
-    assert.ok(html.includes('bundle.min.js?v=20261210_v2854'));
+    assert.ok(html.includes('bundle.min.js?v=20261210_v2860'));
     const rails = read('desktop-rails.js');
     assert.ok(rails.includes("nav('inventory', '🎒', 'Inventory')"));
     assert.ok(rails.includes('data-inv-badge'));
     assert.ok(rails.includes("k === 'inventory'"));
     assert.ok(!rails.includes('MIN_VIEWPORT = 1279'));
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2854'"));    assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));    assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
     const card = read('today-card.js');
     assert.ok(card.includes("tab === 'nook' && !sub"));
     assert.ok(card.includes('window.openNookInventory()'));
