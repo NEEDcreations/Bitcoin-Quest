@@ -11,9 +11,15 @@ function read(name) { return fs.readFileSync(path.join(root, name), 'utf8'); }
 
 let passed = 0;
 let failed = 0;
+const pending = [];
 function test(name, fn) {
-    try { fn(); console.log('✅ ' + name); passed++; }
-    catch (e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
+    function pass() { console.log('✅ ' + name); passed++; }
+    function fail(e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
+    try {
+        const out = fn();
+        if (out && typeof out.then === 'function') pending.push(out.then(pass, fail));
+        else pass();
+    } catch (e) { fail(e); }
 }
 
 const quests = read('quests.js');
@@ -412,6 +418,124 @@ test('awardVisitPoints saves the pre-visit streak state before it changes anythi
     assert.ok(award.indexOf('currentUser.lastVisit === yesterday') > snap);
 });
 
+// Runs the real awardVisitPoints and the real banner functions in one sandbox,
+// with a fake recordDailyVisit that the test settles by hand.
+function loadVisitFlow(user, today) {
+    const box = loadStreakFns();
+    const ranking = read('ranking.js');
+    const block = sliceBetween(ranking, 'function streakVisitNotCounted()', 'function inferAwardActionKey');
+    box.currentUser = Object.assign({ uid: 'p1' }, user);
+    box.window = {};
+    box.optimisticProfilePending = function () { return false; };
+    box.POINTS = { visit: 5, streak: 5 };
+    box.awardPoints = function () { return Promise.resolve(); };
+    box.showToast = function () {};
+    box.updateRankUI = function () {};
+    box.refreshLeaderboardIfOpen = function () {};
+    box.calls = 0;
+    box.settle = null;
+    box.firebase = {
+        functions: function () {
+            return {
+                httpsCallable: function (name) {
+                    assert.strictEqual(name, 'recordDailyVisit');
+                    return function () {
+                        box.calls += 1;
+                        return new Promise(function (resolve, reject) { box.settle = { resolve: resolve, reject: reject }; });
+                    };
+                }
+            };
+        }
+    };
+    vm.runInContext(block, box, { filename: 'award-visit.js' });
+    box.shown = function () {
+        return box._body.children.filter(function (el) { return el.parentNode; }).map(function (el) { return el.textContent; });
+    };
+    return box;
+}
+
+test('a failed recordDailyVisit keeps the streak banner away, or takes it down', async function () {
+    const today = loadStreakFns().streakGameDay();
+    const yesterday = shiftDay(today, -1);
+    const alive = { streak: 10, lastVisit: yesterday, streakFreezes: 0 };
+    const copy11 = ['Keep your 11-day streak going. One quest does it.'];
+    const flick = function () { return new Promise(function (resolve) { setImmediate(resolve); }); };
+
+    // Control: the visit counts, the banner shows the same before and after.
+    const ok = loadVisitFlow(alive);
+    const okRun = ok.awardVisitPoints();
+    await flick();
+    ok.showStreakBanner();
+    assert.deepStrictEqual(ok.shown(), copy11);
+    ok.settle.resolve({ data: { success: true, streak: 11, bestStreak: 11, bonusTickets: 0, totalVisits: 20 } });
+    await okRun;
+    assert.deepStrictEqual(ok.shown(), copy11);
+    assert.ok(!ok.window._bqStreakPreVisit.visitNotCounted);
+
+    // Failure kinds: a thrown error (the kill switch answers a callable with
+    // an unavailable error), a resolved failure, a missing body, and a visit
+    // the server already counted today.
+    const kinds = {
+        'kill switch (callable throws unavailable)': function (box) { box.settle.reject(Object.assign(new Error('Bitcoin Quest is temporarily offline for maintenance.'), { code: 'functions/unavailable' })); },
+        'network error': function (box) { box.settle.reject(new Error('network down')); },
+        'resolves with success false': function (box) { box.settle.resolve({ data: { success: false, error: 'Visit recording failed' } }); },
+        'resolves with no body': function (box) { box.settle.resolve({}); },
+        'already counted today': function (box) { box.settle.resolve({ data: { success: true, alreadyVisited: true } }); }
+    };
+    for (const name of Object.keys(kinds)) {
+        // Fails before the banner opens: it never shows.
+        const early = loadVisitFlow(alive);
+        const earlyRun = early.awardVisitPoints();
+        await flick();
+        kinds[name](early);
+        await earlyRun;
+        early.showStreakBanner();
+        assert.deepStrictEqual(early.shown(), [], name + ': hidden when it fails first');
+        assert.strictEqual(early.window._bqStreakPreVisit.visitNotCounted, true, name);
+
+        // Fails after the banner opened: the banner comes down.
+        const late = loadVisitFlow(alive);
+        const lateRun = late.awardVisitPoints();
+        await flick();
+        late.showStreakBanner();
+        assert.deepStrictEqual(late.shown(), copy11, name + ': shown while the call is pending');
+        kinds[name](late);
+        await lateRun;
+        assert.deepStrictEqual(late.shown(), [], name + ': taken down when it fails after');
+        late.showStreakBanner();
+        assert.deepStrictEqual(late.shown(), [], name + ': stays hidden');
+    }
+
+    // Freeze case: the same hide rule.
+    const frozen = loadVisitFlow({ streak: 10, lastVisit: shiftDay(today, -2), streakFreezes: 1 });
+    const frozenRun = frozen.awardVisitPoints();
+    await flick();
+    frozen.settle.reject(new Error('offline'));
+    await frozenRun;
+    frozen.showStreakBanner();
+    assert.deepStrictEqual(frozen.shown(), []);
+
+    // Another account's failure does not hide this account's banner.
+    const box = loadStreakFns();
+    box.currentUser = Object.assign({ uid: 'p1' }, alive);
+    box.window = { _bqStreakPreVisit: Object.assign({ uid: 'other', visitNotCounted: true }, alive) };
+    box.showStreakBanner();
+    assert.deepStrictEqual(box._body.children.map(function (el) { return el.textContent; }), copy11);
+});
+
+test('the banner day rule returns 0 once the visit is flagged as not counted', function () {
+    const box = loadStreakFns();
+    const today = '2026-12-10';
+    const base = { streak: 10, lastVisit: shiftDay(today, -1), streakFreezes: 0 };
+    assert.strictEqual(box.streakBannerDays(base, today), 11);
+    assert.strictEqual(box.streakBannerDays(Object.assign({ visitNotCounted: true }, base), today), 0);
+    assert.strictEqual(box.streakBannerDays(Object.assign({ visitNotCounted: false }, base), today), 11);
+    const ranking = read('ranking.js');
+    const award = sliceBetween(ranking, 'async function awardVisitPoints()', 'function inferAwardActionKey');
+    assert.strictEqual((award.match(/streakVisitNotCounted\(\)/g) || []).length, 2);
+    assert.ok(ux.includes('if (pre && pre.visitNotCounted) return 0;'));
+});
+
 test('there is one streak banner, with the plan copy', function () {
     assert.strictEqual((ux.match(/function showStreakBanner/g) || []).length, 1);
     assert.strictEqual((ux.match(/banner\.id = 'streakBanner'/g) || []).length, 1);
@@ -428,24 +552,26 @@ test('there is one streak banner, with the plan copy', function () {
     assert.ok(functionsIndex.includes("title: 'Your ' + streak + '-day streak is about to expire'"));
 });
 
-test('service worker v2843 pins the changed bundle and leaves quests.js at v2836', function () {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2843'"));
-    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2839'"));
+test('service worker v2847 pins the changed bundle and leaves quests.js at v2836', function () {
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2847'"));
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2846'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2836'"));
     const index = read('index.html');
     const missing = read('404.html');
     assert.strictEqual(index, missing);
-    assert.ok(index.includes('bundle.min.js?v=20261209_v2843'));
+    assert.ok(index.includes('bundle.min.js?v=20261209_v2847'));
     assert.ok(index.includes('quests.js?v=20261209_v2836'));
-    assert.ok(index.includes('ranking.js?v=20261209_v2843'));
+    assert.ok(index.includes('ranking.js?v=20261209_v2847'));
     const notes = read('patch-notes.html');
-    assert.ok(notes.includes('data-sw-cache="v2843"'));
-    assert.ok(notes.includes('id="pnAppVersionNum">v2843<'));
+    assert.ok(notes.includes('data-sw-cache="v2847"'));
+    assert.ok(notes.includes('id="pnAppVersionNum">v2847<'));
     const bundle = read('bundle.min.js');
     assert.ok(bundle.includes('Keep your '));
     assert.ok(bundle.includes('-day streak going. One quest does it.'));
     assert.ok(!bundle.includes('Keep it alive'));
 });
 
-console.log('\n' + passed + ' passed, ' + failed + ' failed');
-process.exit(failed > 0 ? 1 : 0);
+Promise.all(pending).then(function () {
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed > 0 ? 1 : 0);
+});

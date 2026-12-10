@@ -17791,8 +17791,11 @@ function streakAtRiskCopy(streak) {
 }
 
 // pre is { lastVisit, streak, streakFreezes } from before today's check-in.
-// Returns the day count to show, or 0 for no banner.
+// Returns the day count to show, or 0 for no banner. pre.visitNotCounted is set
+// by ranking.js when recordDailyVisit failed, was blocked by the kill switch, or
+// found today already counted: the check-in did not make the streak, so no banner.
 function streakBannerDays(pre, todayKey) {
+    if (pre && pre.visitNotCounted) return 0;
     var n = Math.floor(Number(pre && pre.streak) || 0);
     var freezes = Math.floor(Number(pre && pre.streakFreezes) || 0);
     var diff = streakDayDiff(pre && pre.lastVisit, todayKey);

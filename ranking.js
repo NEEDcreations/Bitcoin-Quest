@@ -466,6 +466,7 @@ var APP_CHECK_CALLABLES = {
     confirmAgeUnder18: 1,
     deleteAccount: 1,
     deleteTopicComment: 1,
+    exploreTopicTimer: 1,
     gradeQuest: 1,
     gradeScholarExam: 1,
     issueCertificate: 1,
@@ -5822,6 +5823,20 @@ async function createUser(username, email, enteredGiveaway, giveawayLnAddress, c
     } catch(e) {}
 }
 
+// The streak banner promises a streak that today's check-in makes. When
+// recordDailyVisit throws (the offline kill switch answers with an error),
+// resolves without success, or says today was already counted, mark the
+// pre-visit snapshot so the banner stays hidden, and take down a banner that
+// is already on screen.
+function streakVisitNotCounted() {
+    try {
+        var pre = window._bqStreakPreVisit;
+        if (pre && currentUser && pre.uid === currentUser.uid) pre.visitNotCounted = true;
+        var el = document.getElementById('streakBanner');
+        if (el && el.parentNode) el.remove();
+    } catch (e) {}
+}
+
 async function awardVisitPoints() {
     if (!currentUser || optimisticProfilePending()) return;
     // Streak state from before today's check-in, for the streak banner. Taken
@@ -5903,9 +5918,12 @@ async function awardVisitPoints() {
                 if (newStreak > 0 && newStreak % 7 === 0 && typeof window._raidContribute === 'function') {
                     setTimeout(function() { window._raidContribute('streakUsers', 1); }, 1500);
                 }
+            } else {
+                streakVisitNotCounted();
             }
         } catch (e) {
             console.warn('[VISIT] Cloud Function failed:', e.message);
+            streakVisitNotCounted();
         }
         // Award points through Cloud Function (daily cap enforced server-side)
         var _visitPts = pointsToAdd + (bonusTickets * 5);
