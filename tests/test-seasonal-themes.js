@@ -254,6 +254,39 @@ test('boot injects a compact in-flow tree above the Favor banner with countdown 
     assert.ok(!doc.getElementById('seasonalMelodyToggle'));
 });
 
+test('small 603BTC logo sits beside the tree on phones and stays when the tree is gone', () => {
+    const src = read('seasonal-themes.js');
+    assert.ok(src.includes('#bqPhoneLogo{display:none;}'));
+    assert.ok(src.includes('@media (max-width:1279px)'));
+    assert.ok(src.includes('@media (min-width:1280px)'));
+    assert.ok(src.includes('#bqPhoneLogo{display:none !important;}'));
+    assert.ok(src.includes("#bqPhoneLogo{flex:0 0 72px"));
+    assert.ok(!/\bsrc=['"]/.test(src), 'the tree file still has no image src');
+    const { JSDOM } = (function () { try { return require('jsdom'); } catch (e) { return {}; } })();
+    if (!JSDOM) return;
+    const doc = new JSDOM('<div id="home" class="home-page"><div class="home-inner"><section id="todayCard"></section></div></div>').window.document;
+    const today = doc.getElementById('todayCard');
+    const logo = doc.createElement('div');
+    logo.id = 'bqPhoneLogo';
+    today.parentNode.insertBefore(logo, today);
+    const id = themes.boot(etDate('2026-12-10T17:00:00Z'), doc);
+    assert.strictEqual(id, 'bitcoin-christmas');
+    const slot = doc.getElementById('seasonalThemeSlot');
+    const parked = doc.getElementById('bqPhoneLogo');
+    assert.ok(slot && parked);
+    assert.strictEqual(parked.parentNode, slot);
+    assert.strictEqual(slot.firstChild, parked);
+    const root = doc.getElementById('seasonalThemeRoot');
+    assert.ok(root && root.innerHTML.indexOf('603btc-logo') < 0);
+    const off = themes.boot(etDate('2026-07-04T16:00:00Z'), doc);
+    assert.strictEqual(off, null);
+    const kept = doc.getElementById('bqPhoneLogo');
+    assert.ok(kept, 'phone logo stays after the tree is cleared');
+    assert.ok(!doc.getElementById('seasonalThemeSlot'));
+    assert.strictEqual(kept.parentNode, today.parentNode);
+    assert.ok(today.parentNode.children ? true : kept.nextSibling === today || kept.nextElementSibling === today);
+});
+
 test('countdown is to Dec 25, 2026 00:00 ET, merry on the 25th, hidden Dec 26–31', () => {
     assert.strictEqual(themes.CHRISTMAS_AT, Date.parse('2026-12-25T00:00:00-05:00'));
     const eve = themes.countdownState(etDate('2026-12-24T00:00:00-05:00'));
@@ -395,12 +428,12 @@ test('mute then unmute never layers a second melody loop', () => {
 test('index.html and 404.html load the hook with the current buster and stay in sync', () => {
     const html = read('index.html');
     const html404 = read('404.html');
-    assert.ok(html.includes('seasonal-themes.js?v=20261209_v2804'));
-    assert.ok(html404.includes('seasonal-themes.js?v=20261209_v2804'));
+    assert.ok(html.includes('seasonal-themes.js?v=20261210_v2860'));
+    assert.ok(html404.includes('seasonal-themes.js?v=20261210_v2860'));
     assert.ok(html.includes('class="home-page"') && html.includes('class="home-inner"'));
     assert.strictEqual(
-        html.includes('seasonal-themes.js?v=20261209_v2804'),
-        html404.includes('seasonal-themes.js?v=20261209_v2804')
+        html.includes('seasonal-themes.js?v=20261210_v2860'),
+        html404.includes('seasonal-themes.js?v=20261210_v2860')
     );
 });
 

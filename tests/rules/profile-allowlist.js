@@ -44,6 +44,7 @@ function valueFor(field) {
     if (field === 'inviteCard') return 'open';
     if (field === 'beatsShowUncensored' || field === 'ghostMode' || field === 'isOnline' || field === 'newsletterOptIn' || field === 'nachoStoryComplete' || field === 'pvpAlertsMuted' || field === 'pvpPushEnabled') return true;
     if (field === 'experienceMode') return 'beginner';
+    if (field === 'btc_lang') return 'es';
     if (field === 'pvpPushShard') return 0;
     if (field === 'spinCount' || field === 'questsCompletedToday' || field === 'nachoStoryProgress' || field === 'nachoInteractions' || field === 'nachoQuestions' || field === 'sfWindowStreak') return 1;
     if (field === 'notificationPrefs') return { master: true, rewards: false };
@@ -135,6 +136,27 @@ function valueFor(field) {
         }, true);
         await expect('deny experienceMode expert', function () {
             return updateDoc(ref, { experienceMode: 'expert' });
+        }, false);
+        await expect('btc_lang ar', function () {
+            return updateDoc(ref, { btc_lang: 'ar' });
+        }, true);
+        await expect('btc_lang zh-CN', function () {
+            return updateDoc(ref, { btc_lang: 'zh-CN' });
+        }, true);
+        await expect('deny btc_lang unknown code', function () {
+            return updateDoc(ref, { btc_lang: 'xx' });
+        }, false);
+        await expect('deny btc_lang markup', function () {
+            return updateDoc(ref, { btc_lang: '<script>' });
+        }, false);
+        await expect('deny btc_lang number', function () {
+            return updateDoc(ref, { btc_lang: 7 });
+        }, false);
+        await expect('delete btc_lang', function () {
+            return updateDoc(ref, { btc_lang: deleteField() });
+        }, true);
+        await expect('deny btc_lang on another user', function () {
+            return updateDoc(doc(user, 'users', 'user2'), { btc_lang: 'es' });
         }, false);
         await expect('pvp alerts off', function () {
             return updateDoc(ref, { pvpAlertsMuted: false });

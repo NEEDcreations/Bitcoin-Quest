@@ -126,5 +126,15 @@ test('rules allow the client create fields and block impersonation', () => {
     assert.ok(block.includes('marketSaveToggle()'));
 });
 
+test('N28: the message box and the send function stay within 1000 characters', () => {
+    assert.ok(market.includes('id="mktMessage"'));
+    assert.ok(market.includes('maxlength="1000"'));
+    const send = market.slice(market.indexOf('window.sendMarketMessage = function'), market.indexOf('window.sendMarketMessage = function') + 700);
+    assert.ok(send.includes('msg.length > 1000'));
+    assert.ok(send.includes('msg.substring(0, 1000)'));
+    const rulesBlock = rules.slice(rules.indexOf('match /marketplace_messages/{msgId}'));
+    assert.ok(rulesBlock.includes('request.resource.data.message.size() <= 1000'));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed > 0 ? 1 : 0);

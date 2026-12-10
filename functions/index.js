@@ -911,15 +911,16 @@ exports.onForumPost = onDocumentCreated({
             // If user has triggered > 3 notification emails in an hour, skip the email (but log the notif)
             const skipEmail = recentNotifsSnap.size >= 3;
 
-            // Store notification for admin (server-side only)
+            // A phrase is not copied into the notice or the email (N21).
+            const notice = require('./src/accountLock').forumNoticeText(post);
             await db.collection('admin_notifications').add({
                 type: 'forum_post',
                 postId: postId,
                 authorId: authorId,
-                title: post.title || '',
+                title: notice.title,
                 author: post.authorName || 'Unknown',
                 category: post.category || 'general',
-                body: (post.body || '').substring(0, 200),
+                body: notice.body,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 read: false,
                 emailSent: !skipEmail
@@ -941,16 +942,17 @@ exports.onForumPost = onDocumentCreated({
             });
 
             if (functions.config().mail && functions.config().mail.user) {
+                const mailTitle = notice.seed ? 'New forum post' : (notice.title || 'Untitled');
                 await transporter.sendMail({
                     from: '"Bitcoin Education Archive" <' + functions.config().mail.user + '>',
                     to: 'info.603btc@gmail.com',
-                    subject: '🗣️ New Forum Post: ' + (post.title || 'Untitled'),
+                    subject: '🗣️ New Forum Post: ' + mailTitle,
                     html: '<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;">' +
                         '<h2 style="color:#f7931a;">🗣️ New Forum Post</h2>' +
                         '<div style="background:#1a1a2e;border:1px solid #333;border-radius:12px;padding:16px;margin-bottom:16px;">' +
-                            '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(post.title || 'Untitled') + '</h3>' +
+                            (notice.seed ? '' : '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(mailTitle) + '</h3>') +
                             '<div style="color:#aaa;font-size:0.9rem;">By: ' + _escHtml(post.authorName || 'Unknown') + ' · Category: ' + _escHtml(post.category || 'general') + '</div>' +
-                            (post.body ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml((post.body || '').substring(0, 300)) + (post.body.length > 300 ? '...' : '') + '</p>' : '') +
+                            (notice.emailBody ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml(notice.emailBody) + (String(post.body || '').length > 300 ? '...' : '') + '</p>' : '') +
                         '</div>' +
                         '<a href="https://bitcoineducation.quest/#forum" style="display:inline-block;padding:10px 24px;background:#f7931a;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">View Forum →</a>' +
                     '</div>'
@@ -5752,15 +5754,19 @@ exports.onChatMessageCreated = onDocumentCreated({
                 console.warn('[onChatMessageCreated] claimReq', claimErr && claimErr.message);
             }
         }
-        const chatStats = db.collection('stats').doc('global').set({
-            chatMessages: admin.firestore.FieldValue.increment(1)
+        // One shard write per message. foldChatCounter adds the new counts onto
+        // stats/global about once a minute, so chat no longer contends on that doc.
+        const scaling = require('./src/scalingCounters');
+        const chatShard = scaling.shardIndex(String(_context.params.msgId || data.uid || ''));
+        const chatStats = db.collection('counter_shards').doc('chat_' + chatShard).set({
+            n: admin.firestore.FieldValue.increment(1)
         }, { merge: true }).catch(function (e) {
-            console.error('[onChatMessageCreated] failed:', e);
+            console.error('[onChatMessageCreated] chat counter shard failed:', e);
         });
         await Promise.all([chatDay, chatStats]);
         const mentioned = data.mentionUid;
         const raidMedia = !!(data.imageUrl || data.gifUrl || data.imageBase64 || data.stickerUrl || data.attachmentUrl);
-        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) ? null : (data.text || '');
+        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) || require('./src/seedGuard').hasSeedPhrase(String(data.text || '')) ? null : (data.text || '');
         if (raidText != null) {
             try {
                 await require('./src/raidBossEngine').noteTrusted(db, admin, {
@@ -5828,7 +5834,13 @@ exports.onDmMessageCreated = onDocumentCreated('dm_conversations/{cid}/messages/
         const recipientSnap = await db.collection('users').doc(recipient).get();
         const recipientData = recipientSnap.exists ? (recipientSnap.data() || {}) : {};
         if (_pushSenderBlocked(recipientData, sender)) return null;
-        const preview = msg.imageUrl ? 'Sent you an image' : (msg.text || 'New message');
+        // A possible seed phrase never goes into a push preview, nor does a
+        // likely half of one (6+ list words in a row), since a push cannot be
+        // taken back once the split phrase is caught.
+        const _sg = require('./src/seedGuard');
+        const seedHit = _sg.hasSeedPhrase(String(msg.text || '')) || _sg.hasSeedPhrase(String(msg.caption || ''))
+            || _sg.listRun(String(msg.text || '')) >= 6 || _sg.listRun(String(msg.caption || '')) >= 6;
+        const preview = msg.imageUrl ? 'Sent you an image' : (seedHit ? 'New message' : (msg.text || 'New message'));
         await sendUserPush(recipient, 'dms', {
             title: 'Message from ' + _pushDisplayName(senderSnap.data(), 'a Bitcoiner'),
             body: preview,
@@ -6991,6 +7003,38 @@ exports.tctvAggregatePresence = onSchedule({
     }
 });
 
+// One online count for every open tab. Clients read stats/online instead of
+// listing the presence collection.
+exports.aggregateOnlinePresence = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const result = await require('./src/scalingCounters').aggregateOnlinePresence(db, admin, Date.now());
+        console.log('[presence] count=' + result.count + ' wrote=' + result.wrote);
+    } catch (e) {
+        console.error('[presence] aggregate failed:', e && e.message);
+    }
+    return null;
+});
+
+// Folds chat shard increments onto stats/global.chatMessages. Historical
+// totals stay on stats/global; only counts new shard growth.
+exports.foldChatCounter = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const delta = await require('./src/scalingCounters').foldChatCounter(db, admin);
+        if (delta) console.log('[chat-counter] folded ' + delta);
+    } catch (e) {
+        console.error('[chat-counter] fold failed:', e && e.message);
+    }
+    return null;
+});
+
 // ==========================================
 // PROOF OF WALK (STRAVA INTEGRATION)
 // ==========================================
@@ -7393,6 +7437,11 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
 exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+    try {
+        await require('./src/scalingCounters').foldFavorCounters(db, admin);
+    } catch (e) {
+        console.warn('[SF-CRON] hash counter fold failed:', e && e.message);
+    }
     try {
         const result = await resetExpiredFavor();
         if (result && result.reset) {
@@ -9051,6 +9100,8 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
 exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
+    // A possible seed phrase is never mirrored (onGlobalChatSeedGuard hides it).
+    if (require('./src/accountLock').scanFields(snap.data() || {}, ['text', 'caption', 'replyToText']).hits.length) return null;
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -10074,6 +10125,9 @@ exports.onForumReplyToTopic = onDocumentCreated({
         if (!fresh.exists) return null;
         const data = fresh.data() || {};
         if (data.deleted === true || data.hidden === true) return null;
+        const seedGuard = require('./src/seedGuard');
+        const replyBody = String(data.body || '');
+        if (data.seedBlocked === true || replyBody === seedGuard.BLOCKED_TEXT || seedGuard.hasSeedPhrase(replyBody)) return null;
         await topicForumMirror.mirrorForumReplyToTopic({
             db: db,
             admin: admin,
@@ -10200,6 +10254,285 @@ exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
     functionsV1: functionsV1,
     admin: admin,
     getDb: function () { return db; },
+});
+
+// ================================================================
+// SEED PHRASE GUARD: a chat, DM, forum, marketplace, notification, or bio
+// write that looks like a 12-24 word seed phrase is deleted at once (a bio
+// field is cleared; the user document stays), then the account(s) are locked
+// (DM and marketplace messages: both people; a reply that only quotes a
+// phrase: the account that posted the reply; every other surface: the writer),
+// and admins are alerted with masked names only.
+// Locked accounts are refused by every claim, withdrawal and reward callable.
+// Only an admin can unlock (adminAccountLocks). See src/accountLock.js.
+// ================================================================
+const accountLock = require('./src/accountLock');
+const seedGuardServer = accountLock.makeSeedGuardServer({
+    db: db,
+    admin: admin,
+    listAdminUids: _listAdminClaimUids,
+    sendUserPush: sendUserPush,
+});
+// #452 N7: the guard triggers retry on error; an event older than 6 hours is
+// logged and dropped so a persistent failure cannot retry for days. #452 N12: a
+// drop also alerts the admins, with text only (the trigger name, no message data).
+function _seedGuardRetry(fn, label) {
+    return function (event) {
+        return accountLock.withRetryCutoff(event && event.time, function () { return fn(event); }, undefined,
+            function () { return seedGuardServer.alertRetryDrop(label); });
+    };
+}
+exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    // Always runs: a phrase split over several messages is caught by the
+    // per-sender window inside handleMessage.
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}), 'global chat');
+// Every update is checked: an edit can turn a harmless message into a seed
+// phrase, and a reactions-only update can finish a redaction that failed.
+exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    const change = event.data || {};
+    const after = change.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = change.before && change.before.exists ? (change.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.global_chat;
+    const scanTextChanged = fields.some(function (f) { return before[f] !== data[f]; });
+    const hit = accountLock.scanFields(data, fields).hits.length > 0;
+    // Our own redaction write (seedBlocked false -> true) is not re-processed.
+    if (before.seedBlocked !== true && data.seedBlocked === true && !hit) return null;
+    if (!hit && data.seedBlocked !== true && !scanTextChanged) return null;
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: after.ref, data: data,
+        senderUid: String(data.uid || ''), atMs: _seedGuardCreateMs(after),
+        ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
+    });
+    return null;
+}), 'global chat edit');
+// DM edits (if a DM message is ever updated) get the same check.
+exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
+    return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
+}), 'DM edit');
+// The DM preview (lastMessage) is written by participants on the conversation
+// doc itself, so it gets its own guard. The preview is hidden. The rules make
+// lastSenderUid the writer, so a preview with no backing message locks that
+// account only (never the other person) and alerts once per writer per hour.
+// The newest real message (senderUid is rule-checked) decides whether the
+// message trigger already handles it. Needs the matching firestore.rules.
+exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{cid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    if (before.lastMessage === data.lastMessage) return null;
+    if (typeof data.lastMessage !== 'string' || !require('./src/seedGuard').hasSeedPhrase(data.lastMessage)) return null;
+    const participants = Array.isArray(data.participants) ? data.participants : [];
+    let latestMessage = null;
+    let latestMessageAtMs = 0;
+    const readLatest = async function () {
+        let message = null;
+        let atMs = 0;
+        const q = await after.ref.collection('messages').orderBy('createdAt', 'desc').limit(1).get();
+        q.forEach(function (d) { message = d.data() || null; atMs = _seedGuardCreateMs(d); });
+        return { message: message, atMs: atMs };
+    };
+    try {
+        const first = await readLatest();
+        latestMessage = first.message;
+        latestMessageAtMs = first.atMs;
+    } catch (e) { latestMessage = null; }
+    await seedGuardServer.handleMessage({
+        channel: 'dm_preview', ref: after.ref, data: data,
+        participants: participants, latestMessage: latestMessage, latestMessageAtMs: latestMessageAtMs,
+        atMs: _seedGuardUpdateMs(after),
+        refetchLatest: readLatest, // #452 N11: read once more before alerting from the preview alone
+        ids: [event.params.cid, 'preview', String(event.id || '')],
+    });
+    return null;
+}), 'DM preview');
+// Server-side create time of a trigger snapshot (ms), so a client-written
+// createdAt cannot move a message out of the cross-message window.
+function _seedGuardCreateMs(snap) {
+    try {
+        const t = snap && snap.createTime;
+        if (t && typeof t.toMillis === 'function') return t.toMillis();
+    } catch (e) { /* fall back to the doc time */ }
+    return 0;
+}
+// Time of this write (the trigger snapshot's updateTime), 0 if unknown.
+function _seedGuardUpdateMs(snap) {
+    try {
+        const t = snap && snap.updateTime;
+        if (t && typeof t.toMillis === 'function') return t.toMillis();
+    } catch (e) { /* unknown */ }
+    return 0;
+}
+async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs, freshCreate) {
+    const convoRef = db.collection('dm_conversations').doc(cid);
+    const convo = await convoRef.get();
+    const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
+    const sender = String(data.senderUid || '');
+    const recipient = participants.find(function (id) { return id && id !== sender; }) || '';
+    await seedGuardServer.handleMessage({
+        channel: 'dm', ref: ref, data: data, convoRef: convoRef,
+        senderUid: participants.indexOf(sender) !== -1 ? sender : '',
+        recipientUid: recipient,
+        ids: [cid, mid].concat(extraIds || []),
+        atMs: atMs || 0,
+        freshCreate: freshCreate === true,
+    });
+}
+exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'DM');
+// Forum, marketplace, notifications, and bios. Same delete / lock / alert
+// path as chat. A locked account is also stopped by the rules. Edits that
+// do not change the scanned text are ignored, and our own redaction write
+// (seedBlocked false -> true, text already hidden) is not processed again.
+function _seedOwnRedaction(before, after, fields) {
+    const hit = accountLock.scanFields(after, fields).hits.length > 0;
+    const changed = fields.some(function (f) { return before[f] !== after[f]; });
+    if (before.seedBlocked !== true && after.seedBlocked === true && !hit) {
+        // A client flag must not hide a new partial phrase. Our own redaction
+        // replaces the text with the blocked line.
+        const leftover = fields.some(function (f) {
+            return before[f] !== after[f] && after[f] !== accountLock.BLOCKED_TEXT && typeof after[f] === 'string' && after[f];
+        });
+        if (!leftover) return true;
+    }
+    if (!hit && after.seedBlocked !== true && !changed) return true;
+    return false;
+}
+async function _seedSurface(channel, ref, data, senderUid, recipientUid, ids, atMs, freshCreate) {
+    await seedGuardServer.handleMessage({
+        channel: channel, ref: ref, data: data,
+        senderUid: String(senderUid || ''),
+        recipientUid: recipientUid ? String(recipientUid) : '',
+        ids: ids, atMs: atMs || 0,
+        freshCreate: freshCreate === true,
+    });
+}
+exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'forum post');
+exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_post;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum post edit');
+exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'forum reply');
+exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_reply;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum reply edit');
+exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'marketplace listing');
+exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.marketplace;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'marketplace listing edit');
+exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    const buyer = String(data.buyerUid || '');
+    // Listing seller only. A missing listing leaves the seller unset (buyer only).
+    const seller = await accountLock.resolveMarketMessageSeller(db, data);
+    await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'marketplace message');
+exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    // Server reward notices have no sender. A hit there is still hidden.
+    // The recipient is not locked: they did not write the text.
+    await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'notification');
+exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const beforeSnap = event.data.before;
+    const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : {};
+    const data = after.data() || {};
+    const uid = String(event.params.uid || '');
+    const bio = typeof data.bio === 'string' ? data.bio : '';
+    const prevBio = typeof before.bio === 'string' ? before.bio : '';
+    const artist = data.artistProfile && typeof data.artistProfile.bio === 'string' ? data.artistProfile.bio : '';
+    const prevArtist = before.artistProfile && typeof before.artistProfile.bio === 'string' ? before.artistProfile.bio : '';
+    const blocked = accountLock.BLOCKED_TEXT;
+    if (bio !== prevBio && bio && bio !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'bio', ref: after.ref, data: { bio: bio },
+            senderUid: uid, ids: [uid, 'bio', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    if (artist !== prevArtist && artist && artist !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'artist_bio', ref: after.ref, data: { bio: artist },
+            fieldMap: { bio: 'artistProfile.bio' },
+            senderUid: uid, ids: [uid, 'artist', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    return null;
+}), 'profile bio');
+exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
+    runWith: { enforceAppCheck: true },
+    functionsV1: functionsV1,
+    admin: admin,
+    getDb: function () { return db; },
+    requireAdminStepUp: function (data, context, action) {
+        return secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), action);
+    },
+});
+accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
+    getDb: function () { return db; },
+    HttpsError: functionsV1.https.HttpsError,
+    verifyIdToken: function (token) { return admin.auth().verifyIdToken(token); },
 });
 
 // ================================================================

@@ -38,6 +38,7 @@ const FRESH_ACTIONS = {
     adminGetSitewideCaps: true,
     adminUnconfirmAge18: true,
     adminResetAge18: true,
+    adminAccountLocks: true,
 };
 const RECOVERY_COUNT = 10;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
