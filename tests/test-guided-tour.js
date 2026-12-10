@@ -1050,7 +1050,7 @@ test('no Nacho tips toggle is added', () => {
 test('the tour touches no rules, functions, secrets, or account fields', () => {
     assert.ok(!/firebase\.functions|httpsCallable|\.collection\(|\.doc\(|firestore/i.test(SRC), 'guided-tour.js is client-only and local');
     assert.ok(!/AIza|secret|token|password/i.test(SRC));
-    assert.ok(/const CACHE_NAME = 'btc-archive-v2836'/.test(read('sw.js')), 'SW is v2836, above v2829 and the reserved v2830-v2835');
+    assert.ok(/const CACHE_NAME = 'btc-archive-v2836'/.test(read('sw.js')), 'SW is v2836, above v2830 and the reserved v2831-v2835');
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

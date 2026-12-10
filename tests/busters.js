@@ -1,5 +1,6 @@
 // Cache-buster pin. sec/seed-phrase-block-1207: SW btc-archive-v2836 (above gh-pages v2829 and the reserved v2830-v2835). ranking.js, bundle.min.js, notifications.js and reset-reminder-ui.js are 20261209_v2836. global-chat.js and admin-panel.js stay 20261209_v2824.
 // Cache-buster pin. TCTV watch-timer hotfix: SW btc-archive-v2829 (v2808 was live before it). tctv-watch.js is 20261209_v2829. Other files keep their pins.
+// Cache-buster pin. 2FA remembered-device fix: SW btc-archive-v2830 (live was v2829). ranking.js is 20261209_v2830. tctv-watch.js stays 20261209_v2829. Other files keep their pins.
 // Cache-buster pin. authenticator session prompt: SW btc-archive-v2808 (v2807 is reserved by the desktop-rails draft; live gh-pages was v2806). ranking.js and bundle.min.js are 20261209_v2808. Other files keep their pins. ads.js stays 20261209_v2806.
 // Cache-buster pin. feat/admin-ads-holdout-bypass-1207: SW btc-archive-v2806 (above live v2805). ads.js is 20261209_v2806; every other file keeps its prior pin.
 // Cache-buster pin. fix/cipher-cracker-art: SW btc-archive-v2805 (above live v2804). quests.js is 20261209_v2805; every other file keeps its prior pin.
