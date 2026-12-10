@@ -1,4 +1,4 @@
-// Cache-buster pin. Inventory tabs paint from memory: SW btc-archive-v2850 (v2849 is left for the desktop price/block draft; live gh-pages is v2848). gifting.js is 20261210_v2850. today-card.js, desktop-rails.js and bundle.min.js stay 20261210_v2848. Other files keep their pins.
+// Cache-buster pin. Large-screen Home: SW btc-archive-v2857 (v2851 through v2856 are claimed by other open branches; live gh-pages is v2850). desktop-rails.js is 20261210_v2857. gifting.js stays 20261210_v2850. today-card.js and bundle.min.js stay 20261210_v2848. ranking.js, explore-topic.js, ads.js and global-chat.js keep their pins.
 // Cache-buster pin. Daily task Explore the channel of the day, brought up to date with gh-pages 317f19bff: SW btc-archive-v2846 (live gh-pages is v2845; v2842 and v2843 are reserved by other drafts). ranking.js, today-card.js and the new explore-topic.js are 20261209_v2846. ads.js, global-chat.js and desktop-rails.js stay 20261209_v2845. Other files keep their pins.
 // Cache-buster pin. Desktop side rails on signed-in Home: SW btc-archive-v2845 (v2840, v2841, v2842 and v2843 are reserved by other drafts; live gh-pages is v2844). ads.js, global-chat.js and desktop-rails.js are 20261209_v2845. index.html and 404.html stay identical and keep the Bitcoin Today logo. Other files keep their pins.
 // Cache-buster pin. Bitcoin Today on As Featured On: SW btc-archive-v2844 (v2842 and v2843 are reserved by other drafts; v2844 was free on every remote branch). index.html and 404.html add the logo. ranking.js stays 20261209_v2830. Other files keep their pins.
@@ -61,9 +61,10 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
     assert.ok(!html.includes('features.registry.js?v=20261109_v2538'));
 });
 
-test('service worker cache is v2850', () => {
+test('service worker cache is v2857', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2850'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2857'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2850'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2849'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2848'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2847'"))
@@ -788,7 +789,8 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2850');
+    assert.ok(swVersion && swVersion[1] === 'v2857');
+    assert.notStrictEqual(swVersion[1], 'v2850');
     assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
@@ -925,7 +927,7 @@ test('homepage topics ring counts explored channels and says 145', () => {
     assert.ok(notes.includes('The Supercharged Window'));
     assert.ok(notes.includes('Pick a Title'));
     assert.ok(notes.indexOf('November 2–5, 2026') < notes.indexOf('June 28 – July 5, 2026'));
-    assert.strictEqual((notes.match(/<h2 class="patch-title"/g) || []).length, 20);
+    assert.strictEqual((notes.match(/<h2 class="patch-title"/g) || []).length, 21);
     assert.ok(!notes.includes('Cloud Functions'));
     assert.ok(!notes.includes('Firestore'));
     assert.ok(!notes.includes('App Check'));
@@ -1091,7 +1093,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2850'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2857'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));

@@ -17,9 +17,9 @@ const html = read('index.html');
 const ads = read('ads.js');
 const chat = read('global-chat.js');
 
-test('script is loaded by index.html and 404.html with the SW v2845 buster', () => {
-    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2848" defer></script>'));
-    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2848" defer></script>'));
+test('script is loaded by index.html and 404.html with the SW v2857 buster', () => {
+    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2857" defer></script>'));
+    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2857" defer></script>'));
     assert.strictEqual(read('index.html'), read('404.html'));
 });
 test('rails are gated to 1280px and signed-in Home', () => {
@@ -50,7 +50,7 @@ test('ad slot moves into the rail only while the rails are active', () => {
     assert.ok(ads.includes("getAttribute('data-active') === '1'"));
     assert.ok(ads.includes("getElementById('bqRailAd')"));
     assert.ok(rails.includes("adHost.setAttribute('data-active', '0')"));
-    assert.ok(rails.includes("'#bqRailAd{display:none}'"));
+    assert.ok(rails.includes("'#bqRailAd{display:none;flex:0 0 auto}'"));
 });
 test('rails script runs headless: builds once, then hides on a narrow viewport', () => {
     const els = {};
@@ -113,6 +113,90 @@ test('rails stay slim and compact only at the narrow end, and never shrink the c
     assert.ok(rails.includes("flex:0 0 ' + CENTER + 'px"));
     assert.ok(rails.includes("#home.bq-rails-compact #bqRailChat{display:none}"));
     assert.ok(rails.includes("#home.bq-rails-compact .bq-rail-lb .x{display:none}"));
+});
+test('left rail is Go to, then streak, then Chat, with no side Today list', () => {
+    const leftAt = rails.indexOf('left.innerHTML');
+    const rightAt = rails.indexOf('right.innerHTML');
+    assert.ok(leftAt > 0 && rightAt > leftAt);
+    const leftHtml = rails.slice(leftAt, rightAt);
+    assert.ok(leftHtml.indexOf('>Go to<') < leftHtml.indexOf('>Streak<'));
+    assert.ok(leftHtml.indexOf('>Streak<') < leftHtml.indexOf('>Chat <'));
+    assert.ok(leftHtml.includes('id="bqRailChat"'));
+    assert.ok(leftHtml.includes('id="bqRailStreak"'));
+    assert.ok(!leftHtml.includes('>Today'));
+    assert.ok(!leftHtml.includes('bqRailQuests'));
+    assert.ok(!leftHtml.includes('todayExploreBtn'));
+    assert.ok(!rails.includes('QUEST_TILES'));
+    assert.ok(!rails.includes('>Top 10'));
+});
+test('right rail is Leaderboard then Bitcoin, and the row count follows the screen', () => {
+    const rightAt = rails.indexOf('right.innerHTML');
+    const rightHtml = rails.slice(rightAt, rails.indexOf('adHost ='));
+    assert.ok(rightHtml.indexOf('>Leaderboard <') < rightHtml.indexOf('>Bitcoin<'));
+    assert.ok(rightHtml.includes('id="bqRailPrice"') && rightHtml.includes('id="bqRailBlock"'));
+    assert.ok(!rightHtml.includes('id="bqRailChat"'));
+    assert.ok(rails.includes('function rowsThatFit'));
+    assert.ok(!rails.includes('rows.slice(0, 10)'));
+    assert.ok(!rails.includes('rows.slice(0, 6)'));
+    assert.ok(rails.includes('text-overflow:clip;font-size:1.05rem'));
+    assert.ok(!rails.includes('.bq-rail-btc strong{font-size:.95rem;color:var(--heading,var(--text));overflow:hidden;text-overflow:ellipsis'));
+    assert.ok(rails.includes('BTC_STACK_BELOW = 250'));
+});
+test('leaderboard rows scale with height and price stacks on a narrow rail', () => {
+    const els = {};
+    const mk = (id) => {
+        const el = { id, children: [], style: { setProperty() {} }, attrs: {}, listeners: {},
+            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); }, toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return !!on; } },
+            setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
+            addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+            insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
+            querySelector(sel) { return sel === '.home-inner' ? els.inner : sel === '#bqRailAd' ? els.bqRailAd : null; },
+            set innerHTML(v) { this._h = v; if (/bqRailAd/.test(v)) els.bqRailAd = mk('bqRailAd'); }, get innerHTML() { return this._h || ''; },
+            set textContent(v) { this._t = v; }, get textContent() { return this._t || ''; } };
+        els[id] = el; return el;
+    };
+    mk('home'); mk('inner'); mk('main').clientWidth = 1600;
+    const docEl = mk('html'); docEl.classList.add('home-signed-in');
+    const win = { innerWidth: 1800, innerHeight: 900, matchMedia() {}, addEventListener() {}, _btcData: { price: 90478, height: 979533 } };
+    global.window = win; global.document = {
+        readyState: 'complete', documentElement: docEl, body: mk('body'), head: mk('head'), hidden: false,
+        getElementById: (id) => els[id] || null, createElement: () => mk('new-' + Math.random()),
+        addEventListener() {}, removeEventListener() {} };
+    global.localStorage = { getItem: () => null }; global.requestAnimationFrame = (f) => f();
+    global.setInterval = () => 1; global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
+    const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    new Function('window', 'document', rails)(win, global.document);
+    assert.strictEqual(win._bqRails.rowsThatFit(900, 180, 36), 20);
+    assert.strictEqual(win._bqRails.rowsThatFit(768, 520, 42), 5);
+    assert.strictEqual(win._bqRails.rowsThatFit(400, 500, 42), 1);
+    assert.strictEqual(win._bqRails.btcStacks(139), true);
+    assert.strictEqual(win._bqRails.btcStacks(220), true);
+    assert.strictEqual(win._bqRails.btcStacks(280), false);
+    const rows = [];
+    for (let i = 0; i < 20; i++) rows.push({ rank: i + 1, uid: 'u' + i, username: 'player' + i, points: 1000 - i });
+    win._lbSnapRead = () => ({ rows: rows });
+    win._lbSnapFresh = () => true;
+    els.bqRailTop = mk('bqRailTop');
+    els.bqRailBtcCard = { offsetHeight: 120 };
+    els.bqRailAd = { getAttribute: () => '0', offsetHeight: 0 };
+    win.innerHeight = 1000;
+    win._bqRails.evaluate();
+    const shown = Number(els.bqRailTop.getAttribute('data-shown'));
+    assert.ok(shown >= 10, 'a tall screen shows at least the old top 10, got ' + shown);
+    assert.ok(shown <= 20, 'does not draw rows the snapshot does not have, got ' + shown);
+    assert.ok(!/Top 10/.test(els.right && els.right.innerHTML || ''));
+});
+test('the 7th daily task stays in the center Today row and is not hidden by the rails', () => {
+    const start = html.indexOf('<div id="em-quick-actions"');
+    const end = html.indexOf('<div id="todayTrifectaChooser"');
+    const block = html.slice(start, end);
+    assert.strictEqual((block.match(/class="today-tile"/g) || []).length, 7);
+    assert.ok(block.indexOf('id="todayExploreBtn"') > block.indexOf('id="todayFlexBtn"'));
+    assert.ok(block.includes('onclick="if(window.openExploreTopic)window.openExploreTopic()"'));
+    assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
+    assert.ok(!rails.includes('#todayExploreBtn{display:none'));
+    assert.ok(!rails.includes('#em-quick-actions{display:none'));
+    assert.ok(rails.includes('.bq-rail{display:none}'));
 });
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

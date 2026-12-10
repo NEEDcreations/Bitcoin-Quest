@@ -141,7 +141,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2850'
     assert.ok(html.includes('data-inv-badge'));
     assert.ok(html.includes('min-width:44px; min-height:44px'));
     assert.ok(html.includes('gifting.js?v=20261210_v2850'));
-    assert.ok(html.includes('desktop-rails.js?v=20261210_v2848'));
+    assert.ok(html.includes('desktop-rails.js?v=20261210_v2857'));
     assert.ok(html.includes('today-card.js?v=20261210_v2848'));
     assert.ok(html.includes('bundle.min.js?v=20261210_v2848'));
     const rails = read('desktop-rails.js');
@@ -150,7 +150,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2850'
     assert.ok(rails.includes("k === 'inventory'"));
     assert.ok(!rails.includes('MIN_VIEWPORT = 1279'));
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2850'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2857'"));
     assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
     const card = read('today-card.js');
     assert.ok(card.includes("tab === 'nook' && !sub"));
