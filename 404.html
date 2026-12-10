@@ -118,7 +118,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261209_v2808" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261210_v2848" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -1291,6 +1291,10 @@
     .mobile-bar .mobile-brand-home { font-size:12px; font-weight:800; letter-spacing:0.14em; color:var(--text-muted); line-height:1; margin-top:2px; }
     .mobile-bar .mobile-tools { flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0; }
     .mobile-bar .mobile-tools button { min-width:44px; min-height:44px; box-sizing:border-box; }
+    .inv-bag-btn { position:relative; flex-shrink:0; }
+    .inv-bag-badge { position:absolute; top:2px; right:2px; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:#ef4444; color:#fff; font-size:0.65rem; font-weight:800; line-height:16px; text-align:center; pointer-events:none; }
+    .inv-bag-badge[hidden] { display:none !important; }
+    .sidebar-header .inv-bag-btn { width:44px; height:44px; min-width:44px; min-height:44px; border-radius:8px; border:1px solid var(--border); background:none; color:var(--text-dim); font-size:1.15rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; font-family:inherit; }
     .mobile-bar #mobileThemeBtn { width:44px; height:44px; }
     .mobile-bar h2 { letter-spacing:0; font-size:clamp(11px, 3.1vw, 0.85rem); line-height:1.05; }
     .mobile-bar h2 span { display:block; }
@@ -1564,6 +1568,7 @@
                 <button onclick="toggleMenu()" style="background:var(--accent);color:#fff;border:none;padding:8px 12px;min-width:44px;min-height:44px;box-sizing:border-box;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;touch-action:manipulation;">☰ Topics</button>
                 <button id="headerSearchBtn" type="button" aria-label="Search" onclick="var _so=document.getElementById('searchOverlay');_so.setAttribute('data-open','1');_so.style.display='flex';document.getElementById('searchOverlayInput').focus();" style="background:none;border:1px solid var(--border);color:var(--text-dim);width:44px;height:44px;min-width:44px;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;cursor:pointer;flex-shrink:0;">🔍</button>
                 <button onclick="toggleTheme()" id="mobileThemeBtn" style="background:none;border:1px solid var(--border);color:var(--text-dim);width:44px;height:44px;min-width:44px;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;flex-shrink:0;" title="Light/Dark mode"><script>document.write(localStorage.getItem('theme')==='light'?'☀️':'🌙')</script></button>
+                <button type="button" id="inventoryBagBtn" class="inv-bag-btn" aria-label="Inventory" title="Inventory" onclick="if(window.openNookInventory){window.openNookInventory()}else{window._pendingInventoryOpen=true;if(window._loadDeferred)window._loadDeferred()}">🎒<span class="inv-bag-badge" data-inv-badge hidden></span></button>
             </div>
         </div>
     </div>
@@ -1578,6 +1583,7 @@
             </div>
             <div class="sb-tools">
                 <div id="sidebarBellSlot" class="sb-bell-slot"></div>
+                <button type="button" id="inventoryBagBtnDesktop" class="inv-bag-btn" aria-label="Inventory" title="Inventory" onclick="if(window.openNookInventory){window.openNookInventory()}else{window._pendingInventoryOpen=true;if(window._loadDeferred)window._loadDeferred()}">🎒<span class="inv-bag-badge" data-inv-badge hidden></span></button>
                 <button class="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Collapse sidebar">◀</button>
             </div>
             <div class="sb-controls">
@@ -2575,7 +2581,7 @@
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
     <script src="/ranking.js?v=20261209_v2846" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261209_v2808" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20261210_v2848" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
     <script src="/features.registry.js?v=20261209_v2804" defer></script>
@@ -2586,7 +2592,7 @@
     <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
     <script src="/tctv-drip.js?v=20261128_v2744" defer></script>
 
-    <script src="/today-card.js?v=20261209_v2846" defer></script>
+    <script src="/today-card.js?v=20261210_v2848" defer></script>
     <script src="/explore-topic.js?v=20261209_v2846" defer></script>
     <script src="/citadel-spark.js?v=20261128_v2744" defer></script>
     <script src="/achievement-share.js?v=20261109_v2536" defer></script>
@@ -2600,7 +2606,7 @@
     <script src="/onboarding.js?v=20261209_v2804" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261209_v2845" defer></script>
+    <script src="/desktop-rails.js?v=20261210_v2848" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -2619,7 +2625,7 @@
             'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261128_v2744',
             'scholar.js?v=20261105_v2490','beats.js?v=20261128_v2744',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261128_v2744',
-            'notifications.js?v=20261209_v2804','gifting.js?v=20261128_v2746','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261209_v2804','gifting.js?v=20261210_v2848','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',

@@ -117,7 +117,9 @@
             /* the ad host takes no space unless the ad slot inside it is showing */
             'body.bq-rails-on #chatOverlayBtn{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px)!important}' +            'body.bq-rails-on #fabExpandBtn,body.bq-rails-on #fabMinimizeBtn,body.bq-rails-on.fab-tools-open #aiToolsBtn,body.bq-rails-on.fab-tools-open #dashboardFloatBtn,body.bq-rails-on.fab-tools-open #lbFloatBtn{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px + 48px + 10px)!important}' +            '#bqRailAd{display:none}' +
             '#bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])){display:block}' +
-            '#bqRailAd .bq-ad-slot{margin:0 auto;max-width:100%}';
+            '#bqRailAd .bq-ad-slot{margin:0 auto;max-width:100%}' +
+            '.bq-rail-row .bq-rr-badge{margin-left:auto;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#ef4444;color:#fff;font-size:.68rem;font-weight:800;line-height:18px;text-align:center;flex:0 0 auto}' +
+            '.bq-rail-row .bq-rr-badge[hidden]{display:none !important}';
         document.head.appendChild(st);
     }
 
@@ -135,7 +137,7 @@
         left.innerHTML =
             '<section class="bq-rail-card"><h3>Go to</h3>' +
                 nav('learn', '🎓', 'Learn') + nav('quests', '⚔️', 'Quests') + nav('tctv', '📺', 'Timechain TV', 'TCTV') +
-                nav('chat', '💬', 'Chat') + nav('citadel', '🏰', 'Citadel') +
+                nav('chat', '💬', 'Chat') + nav('citadel', '🏰', 'Citadel') + nav('inventory', '🎒', 'Inventory') +
             '</section>' +
             '<section class="bq-rail-card"><h3>Today <small id="bqRailDone"></small></h3><div id="bqRailQuests"></div></section>' +
             '<section class="bq-rail-card"><h3>Streak</h3><div class="bq-rail-streak" id="bqRailStreak"></div></section>';
@@ -159,7 +161,8 @@
     function nav(key, emoji, label, short) {
         var lab = '<span class="bq-rr-full">' + esc(label) + '</span>';
         if (short && short !== label) lab += '<span class="bq-rr-short">' + esc(short) + '</span>';
-        return '<button type="button" class="bq-rail-row" data-rail="' + key + '"><span aria-hidden="true">' + emoji + '</span>' + lab + '</button>';
+        var badge = key === 'inventory' ? '<span class="bq-rr-badge" data-inv-badge hidden></span>' : '';
+        return '<button type="button" class="bq-rail-row" data-rail="' + key + '"><span aria-hidden="true">' + emoji + '</span>' + lab + badge + '</button>';
     }
 
     // ---- actions: reuse the app's own handlers ----
@@ -175,6 +178,10 @@
                 if (typeof window.toggleChatOverlay === 'function') window.toggleChatOverlay();
                 else { window._pendingChatOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
             } else if (k === 'citadel' && window.openTodayQuest) window.openTodayQuest('citadel');
+            else if (k === 'inventory') {
+                if (typeof window.openNookInventory === 'function') window.openNookInventory();
+                else { window._pendingInventoryOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
+            }
             else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
             else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));
         } catch (err) {}
@@ -289,6 +296,7 @@
         var slot = $('bqAadsHome');
         if (slot && slot.parentNode !== adHost) adHost.appendChild(slot);
         paintQuests(); paintStreak(); paintTop(); paintChat(); paintBtc();
+        if (typeof window.paintInventoryBadge === 'function') window.paintInventoryBadge();
         refreshTop(); startChatFeed();
         var tiles = $('em-quick-actions');
         if (tiles && window.MutationObserver) {

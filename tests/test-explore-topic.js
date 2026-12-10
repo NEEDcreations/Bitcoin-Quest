@@ -330,11 +330,12 @@ test('Today card: seventh tile, same look, n/7 counter, timer script loaded', ()
     assert.ok(block.includes('<span id="todayExploreSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">1 min</span>'));
     assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.ok(html.includes('#em-quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }'));
-    // Pins follow the branch's service worker version (v2846 on this branch).
+    // Explore keeps its v2846 pin. The inventory sheet moved the SW and today-card to v2848.
     const sw = /const CACHE_NAME = 'btc-archive-(v\d+)'/.exec(read('sw.js'))[1];
-    assert.ok(html.includes('explore-topic.js?v=20261209_' + sw), 'explore-topic.js pinned to ' + sw);
-    assert.ok(html.indexOf('today-card.js?v=20261209_' + sw) > 0);
-    assert.ok(html.indexOf('today-card.js?v=20261209_' + sw) < html.indexOf('explore-topic.js?v=20261209_' + sw));
+    assert.strictEqual(sw, 'v2848');
+    assert.ok(html.includes('explore-topic.js?v=20261209_v2846'), 'explore-topic.js stays on its own pin');
+    assert.ok(html.indexOf('today-card.js?v=20261210_v2848') > 0);
+    assert.ok(html.indexOf('today-card.js?v=20261210_v2848') < html.indexOf('explore-topic.js?v=20261209_v2846'));
     const card = read('today-card.js');
     assert.ok(card.includes("{ id: 'exploreTopic', el: exploreBtn, done: !!explored }"));
     assert.ok(card.includes("window._exploreTopicDone()"));
