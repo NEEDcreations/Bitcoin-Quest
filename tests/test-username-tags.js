@@ -170,16 +170,34 @@ test('GGs mention path does not add a per-message Firestore query', function() {
 });
 
 test('forum article list and view reuse usernameTagHtml', function() {
-    assert.ok(forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false })') !== -1);
-    var first = forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false })');
-    var second = forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false })', first + 1);
+    assert.ok(forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false') !== -1);
+    var first = forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false');
+    var second = forumSrc.indexOf('usernameTagHtml(a.authorName || \'Anon\', a.authorId, { at: false', first + 1);
     assert.ok(second > first, 'list and view both use the helper');
 });
 
 test('global chat author names and reply names use the shared helper', function() {
-    assert.ok(chatSrc.indexOf("usernameTagHtml(m.name || 'Anon', nameUid, { at: false })") !== -1);
+    assert.ok(chatSrc.indexOf("usernameTagHtml(m.name || 'Anon', nameUid, { at: false") !== -1);
     assert.ok(chatSrc.indexOf('usernameTagHtml(m.replyToName') !== -1);
     assert.ok(chatSrc.indexOf('data-profile-uid') !== -1);
+});
+
+test('faction names keep Honey Badger black and Hornet yellow inside the indigo profile link', function() {
+    var s = loadUtils();
+    var plain = s.usernameTagHtml('Bonzi', 'uidBonzi', { at: false });
+    var inFaction = s.usernameTagHtml('Bonzi', 'uidBonzi', { at: false, style: 'color:inherit;' });
+    assert.ok(/style="color:#6366f1;[^"]*"/.test(plain), 'non-faction names stay indigo');
+    assert.ok(/style="color:#6366f1;[^"]*color:inherit;"/.test(inFaction), 'inherit comes after the indigo base so it wins');
+    assert.ok(chatSrc.indexOf("style: _factionStyle ? 'color:inherit;' : ''") !== -1, 'chat passes inherit for faction names');
+    var forumHits = forumSrc.split("style: a.authorFaction ? 'color:inherit;' : ''").length - 1;
+    assert.strictEqual(forumHits, 2, 'forum list and article view pass inherit for faction authors');
+});
+
+test('usernameTagHtml style option cannot break out of the style attribute', function() {
+    var s = loadUtils();
+    var tag = s.usernameTagHtml('Bonzi', 'uidBonzi', { style: 'color:red;" onmouseover="alert(1)' });
+    assert.ok(tag.indexOf('" onmouseover=') === -1, tag);
+    assert.ok(/ style="[^"]*onmouseover=alert\(1\)" title="View profile">/.test(tag), 'leftover text stays inside the style value');
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
