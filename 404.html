@@ -1059,6 +1059,7 @@
         .today-body { padding: 12px 12px 14px; }
         .today-check-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 2px 2px 8px; }
         .today-check-head h2 { margin: 0; font-size: 1rem; font-weight: 900; color: #fff; }
+        .today-hub-label { padding: 8px 14px 6px; font-size: 0.75rem; font-weight: 900; letter-spacing: 0.16em; line-height: 1.2; color: #f8fafc; }
         #todayDoneCount { font-size: 0.78rem; font-weight: 800; color: #f7931a; }
         #em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
         #em-quick-actions .today-tile,
@@ -1116,6 +1117,7 @@
         .today-dot[hidden] { display: none !important; }
         [data-theme="light"] #todayCard { background: #ffffff; border-color: #e2e8f0; color: #1e293b; }
         [data-theme="light"] .today-check-head h2 { color: #0f172a; }
+        [data-theme="light"] .today-hub-label { color: #0f172a; }
         [data-theme="light"] #em-quick-actions .today-tile,
         [data-theme="light"] #todayTrifectaChooser button,
         [data-theme="light"] .today-more-item,
@@ -2131,7 +2133,8 @@
                 </div>
                 <script>if(localStorage.getItem('btc_guide_collapsed')==='1'){var _gf=document.getElementById('questGuideFull');var _gm=document.getElementById('questGuideMini');if(_gf)_gf.style.display='none';if(_gm)_gm.style.display='flex';}</script>
                 <div id="progressRings" style="margin-bottom:16px;"></div>
-                <section id="todayCard" aria-labelledby="todayCardTitle">
+                <section id="todayCard" aria-labelledby="todayHubLabel">
+                    <div id="todayHubLabel" class="today-hub-label">HUB</div>
                     <div id="todayFavorStrip" role="button" tabindex="0" onclick="if(window.todayEarnFavor)window.todayEarnFavor()">
                         <div id="todayFavorTitle">Satoshi's Favor</div>
                         <div id="todayFavorPoints">Earn Favor daily, payouts every epoch</div>
