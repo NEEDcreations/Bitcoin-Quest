@@ -34,20 +34,36 @@ const server = http.createServer((req, res) => {
 
 function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-const cdp = { next: 1, wait: {} };
+let nextId = 1;
+const pending = new Map();
 function send(ws, method, params, sessionId) {
-    const id = cdp.next++;
+    const id = nextId++;
     const msg = { id, method, params: params || {} };
     if (sessionId) msg.sessionId = sessionId;
     ws.send(JSON.stringify(msg));
     return new Promise((resolve, reject) => {
-        const t = setTimeout(() => reject(new Error('timeout ' + method)), 20000);
-        cdp.wait[id] = (m) => {
-            clearTimeout(t);
-            if (m.error) reject(new Error(method + ' ' + JSON.stringify(m.error)));
-            else resolve(m.result || {});
-        };
+        const timer = setTimeout(() => {
+            pending.delete(id);
+            reject(new Error('timeout ' + method));
+        }, 20000);
+        pending.set(id, { resolve: resolve, reject: reject, timer: timer });
     });
+}
+function takeWaiter(rawId) {
+    if (typeof rawId !== 'number' || !Number.isInteger(rawId) || rawId < 1 || rawId >= nextId) return null;
+    const waiter = pending.get(rawId);
+    if (!waiter) return null;
+    pending.delete(rawId);
+    clearTimeout(waiter.timer);
+    return waiter;
+}
+function onCdpMessage(raw) {
+    let message;
+    try { message = JSON.parse(String(raw || '')); } catch (e) { return; }
+    const waiter = takeWaiter(message && message.id);
+    if (!waiter) return;
+    if (message.error) waiter.reject(new Error(JSON.stringify(message.error)));
+    else waiter.resolve(message.result || {});
 }
 
 const MEASURE = `(() => {
@@ -114,10 +130,7 @@ async function main() {
     });
     const ws = new WebSocket(browserWs);
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-    ws.onmessage = (ev) => {
-        const m = JSON.parse(ev.data);
-        if (m.id && cdp.wait[m.id]) { const fn = cdp.wait[m.id]; delete cdp.wait[m.id]; fn(m); }
-    };
+    ws.onmessage = (ev) => { onCdpMessage(ev.data); };
     const { targetId } = await send(ws, 'Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await send(ws, 'Target.attachToTarget', { targetId, flatten: true });
     await send(ws, 'Page.enable', {}, sessionId);
