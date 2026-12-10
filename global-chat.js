@@ -2671,6 +2671,48 @@ window.showReactPicker = function(msgId, btnEl) {
         document.addEventListener('click', _reactPickerDismiss);
     }, 50);
 };
+// Reaction helpers: the message on screen, a one-user reaction patch, and the field path.
+function _gcReactMsg(msgId) {
+    var m = gcMsgFor(msgId);
+    if (m) return m;
+    var all = window._chatAllMsgs || [];
+    for (var i = 0; i < all.length; i++) { if (all[i] && all[i]._id === msgId) return all[i]; }
+    return null;
+}
+// Sets (on=true) or clears (on=false) this user's entry under one emoji in the in-memory
+// message. Returns true when the message was found and the list changed.
+function _gcPaintReaction(msgId, emoji, uid, on) {
+    var m = _gcReactMsg(msgId);
+    if (!m) return false;
+    if (!m.reactions || typeof m.reactions !== 'object') m.reactions = {};
+    var users = Array.isArray(m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
+    var idx = users.indexOf(uid);
+    if (on && idx === -1) users.push(uid);
+    else if (!on && idx !== -1) users.splice(idx, 1);
+    else return false;
+    if (users.length === 0) delete m.reactions[emoji]; else m.reactions[emoji] = users;
+    return true;
+}
+// Field path for one emoji under reactions. FieldPath keeps odd characters in the key from
+// being read as a path separator.
+function _gcReactPath(emoji) {
+    if (typeof firebase !== 'undefined' && firebase.firestore && firebase.firestore.FieldPath) return new firebase.firestore.FieldPath('reactions', emoji);
+    return /[.~*\/\[\]\x60]/.test(emoji) ? null : 'reactions.' + emoji;
+}
+// After a removal saved, drop this emoji key only if the stored array is empty right now,
+// checked inside a transaction. Runs after the paint. A failure here is ignored.
+function _gcCleanEmptyReaction(ref, path, emoji) {
+    if (typeof db === 'undefined' || !db || typeof db.runTransaction !== 'function') return;
+    db.runTransaction(function(tx) {
+        return tx.get(ref).then(function(doc) {
+            if (!doc.exists) return;
+            var r = doc.data().reactions;
+            if (!r || typeof r !== 'object') return;
+            if (!Array.isArray(r[emoji]) || r[emoji].length !== 0) return;
+            tx.update(ref, path, firebase.firestore.FieldValue.delete());
+        });
+    }).catch(function() {});
+}
 window.toggleReaction = function(msgId, emoji) {
     // Close any open picker immediately — prevents stale btnEl / dismissPicker race
     var _openPicker = document.getElementById('reactPicker');
@@ -2689,29 +2731,46 @@ window.toggleReaction = function(msgId, emoji) {
     var uid = auth.currentUser.uid;
     var ref = db.collection(CHAT_COLLECTION).doc(msgId);
 
-    ref.get().then(function(doc) {
-        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
-        var data = doc.data();
-        var reactions = data.reactions || {};
-        var users = reactions[emoji] || [];
-        var idx = users.indexOf(uid);
-
-        if (idx !== -1) {
-            // Remove reaction
-            users.splice(idx, 1);
-        } else {
-            // Add reaction
-            users.push(uid);
+    // Decide from the message already on screen, paint at once, then write only this
+    // user's entry. No read before the write, so nothing waits on the network.
+    function fail(already, e) {
+        console.error('[CHAT] Reaction error:', e);
+        // Undo the on-screen change by applying the opposite for this user only.
+        if (_gcPaintReaction(msgId, emoji, uid, already)) renderChatMessages(window._chatAllMsgs);
+        if (e && e.code === 'not-found') return;
+        if (typeof showToast === 'function') showToast('\u26a0\ufe0f Reaction failed \u2014 try again');
+    }
+    function go(already) {
+        var path = _gcReactPath(emoji);
+        if (!path) return;
+        if (_gcPaintReaction(msgId, emoji, uid, !already)) renderChatMessages(window._chatAllMsgs);
+        if (!already) {
             var _rc = parseInt(localStorage.getItem('btc_chat_reactions') || '0'); localStorage.setItem('btc_chat_reactions', String(_rc + 1));
         }
-
-        if (users.length === 0) {
-            delete reactions[emoji];
-        } else {
-            reactions[emoji] = users;
+        var FV = firebase.firestore.FieldValue;
+        // A removal only ever removes this user. The screen can be stale, so the whole
+        // key is never deleted from what the screen shows.
+        var val = already ? FV.arrayRemove(uid) : FV.arrayUnion(uid);
+        var p;
+        try { p = ref.update(path, val); } catch (err) { fail(already, err); return; }
+        if (p && typeof p.catch === 'function') {
+            p.catch(function(e) { fail(already, e); });
+            if (already && typeof p.then === 'function') p.then(function() { _gcCleanEmptyReaction(ref, path, emoji); }, function() {});
         }
+    }
 
-        return ref.update({ reactions: reactions });
+    var msg = _gcReactMsg(msgId);
+    if (msg) {
+        var cur = (msg.reactions && Array.isArray(msg.reactions[emoji])) ? msg.reactions[emoji] : [];
+        go(cur.indexOf(uid) !== -1);
+        return;
+    }
+    // Message not in memory (should not happen from the chat list): read once to decide.
+    ref.get().then(function(doc) {
+        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
+        var r = doc.data().reactions || {};
+        var users = Array.isArray(r[emoji]) ? r[emoji] : [];
+        go(users.indexOf(uid) !== -1);
     }).catch(function(e) {
         console.error('[CHAT] Reaction error:', e);
         if (typeof showToast === 'function') showToast('⚠️ Reaction failed — try again');
