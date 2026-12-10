@@ -36,9 +36,18 @@ function load(opts) {
         else if (val.op === 'remove') { d.reactions[key] = (d.reactions[key] || []).filter(function(x) { return x !== val.v; }); }
     }
     const db = {
+        runTransaction: function(fn) {
+            ops.transactions = (ops.transactions || 0) + 1;
+            const tx = {
+                get: function(rf) { return rf.get(); },
+                update: function(rf, p, val) { ops.txUpdates = (ops.txUpdates || []).concat([{ path: p, val: val }]); applyUpdate(rf.__id, p, val); },
+            };
+            return Promise.resolve().then(function() { return fn(tx); });
+        },
         collection: function() {
             return { doc: function(id) {
                 return {
+                    __id: id,
                     get: function() { ops.gets++; return Promise.resolve({ exists: !!store[id], data: function() { return JSON.parse(JSON.stringify(store[id])); } }); },
                     update: function(p, val) {
                         ops.updates.push({ id: id, path: p, val: val, keys: Object.keys(arguments).length });
@@ -128,14 +137,36 @@ test('tapping a chip I already used removes only me with arrayRemove', async fun
     assert.strictEqual(t.storage.btc_chat_reactions, undefined, 'removing does not bump the counter');
 });
 
-test('removing the last user of an emoji deletes the key instead of leaving an empty array', async function() {
+test('removing the last user of an emoji writes arrayRemove, then the transaction drops the empty key', async function() {
     const t = load();
     assert.ok(chipFor(t.html(), 'm3', '🔥'));
     t.win.toggleReaction('m3', '🔥');
     assert.ok(!chipFor(t.html(), 'm3', '🔥'), 'chip gone at once');
-    assert.deepStrictEqual(t.ops.updates[0].val, { op: 'delete' });
-    await flush();
+    assert.deepStrictEqual(t.ops.updates[0].val, { op: 'remove', v: 'me' });
+    await flush(); await flush(); await flush();
     assert.deepStrictEqual(t.store.m3.reactions, {});
+    assert.strictEqual(t.ops.transactions, 1);
+});
+
+test('screen shows only me but the stored doc also has another user: my removal keeps theirs', async function() {
+    const t = load();
+    // m3 on screen has only me on the fire emoji.
+    assert.deepStrictEqual(t.win._chatAllMsgs.find(function(m) { return m._id === 'm3'; }).reactions['🔥'], ['me']);
+    // Someone else added the same emoji after the screen last updated.
+    t.store.m3.reactions['🔥'] = ['me', 'u7'];
+    t.win.toggleReaction('m3', '🔥');
+    assert.deepStrictEqual(t.ops.updates[0].val, { op: 'remove', v: 'me' }, 'removal is arrayRemove, never a key delete');
+    await flush(); await flush(); await flush();
+    assert.deepStrictEqual(t.store.m3.reactions['🔥'], ['u7'], 'the other user survives');
+    assert.ok(!(t.ops.txUpdates || []).some(function(u) { return u.val.op === 'delete'; }));
+});
+
+test('a removal never sends a key delete in its own write', function() {
+    const fn = H.sliceBetween(SRC, 'window.toggleReaction = function', '// ---- GIF Picker ----');
+    assert.ok(fn.indexOf('FV.delete()') === -1);
+    const clean = H.sliceFunction(SRC, 'function _gcCleanEmptyReaction(');
+    assert.ok(clean.indexOf('runTransaction') !== -1);
+    assert.ok(clean.indexOf('r[emoji].length !== 0') !== -1);
 });
 
 test('two people reacting at once do not overwrite each other', async function() {
@@ -233,7 +264,7 @@ test('a message not in memory is read once, then written with the same one-entry
 test('source: no whole-map write, sign-in check, validation and counter are kept', function() {
     const fn = H.sliceBetween(SRC, 'window.toggleReaction = function', '// ---- GIF Picker ----');
     assert.ok(!/ref\.update\(\s*\{\s*reactions/.test(fn), 'no whole map write');
-    assert.ok(fn.indexOf('arrayUnion') !== -1 && fn.indexOf('arrayRemove') !== -1 && fn.indexOf('FV.delete()') !== -1);
+    assert.ok(fn.indexOf('arrayUnion') !== -1 && fn.indexOf('arrayRemove') !== -1);
     assert.ok(fn.indexOf("showToast('Sign in to react!')") !== -1);
     assert.ok(fn.indexOf('/[<>"\'\\\\&;(){}]/.test(emoji)') !== -1);
     assert.ok(fn.indexOf('btc_chat_reactions') !== -1);

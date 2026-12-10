@@ -2693,6 +2693,20 @@ function _gcReactPath(emoji) {
     if (typeof firebase !== 'undefined' && firebase.firestore && firebase.firestore.FieldPath) return new firebase.firestore.FieldPath('reactions', emoji);
     return /[.~*\/\[\]\x60]/.test(emoji) ? null : 'reactions.' + emoji;
 }
+// After a removal saved, drop this emoji key only if the stored array is empty right now,
+// checked inside a transaction. Runs after the paint. A failure here is ignored.
+function _gcCleanEmptyReaction(ref, path, emoji) {
+    if (typeof db === 'undefined' || !db || typeof db.runTransaction !== 'function') return;
+    db.runTransaction(function(tx) {
+        return tx.get(ref).then(function(doc) {
+            if (!doc.exists) return;
+            var r = doc.data().reactions;
+            if (!r || typeof r !== 'object') return;
+            if (!Array.isArray(r[emoji]) || r[emoji].length !== 0) return;
+            tx.update(ref, path, firebase.firestore.FieldValue.delete());
+        });
+    }).catch(function() {});
+}
 window.toggleReaction = function(msgId, emoji) {
     // Close any open picker immediately — prevents stale btnEl / dismissPicker race
     var _openPicker = document.getElementById('reactPicker');
@@ -2720,7 +2734,7 @@ window.toggleReaction = function(msgId, emoji) {
         if (e && e.code === 'not-found') return;
         if (typeof showToast === 'function') showToast('\u26a0\ufe0f Reaction failed \u2014 try again');
     }
-    function go(already, lastUser) {
+    function go(already) {
         var path = _gcReactPath(emoji);
         if (!path) return;
         if (_gcPaintReaction(msgId, emoji, uid, !already)) renderChatMessages(window._chatAllMsgs);
@@ -2728,18 +2742,21 @@ window.toggleReaction = function(msgId, emoji) {
             var _rc = parseInt(localStorage.getItem('btc_chat_reactions') || '0'); localStorage.setItem('btc_chat_reactions', String(_rc + 1));
         }
         var FV = firebase.firestore.FieldValue;
-        // Removing the last user of an emoji drops the key, so empty arrays never pile up
-        // against the 20 key limit in the rules.
-        var val = already ? (lastUser ? FV.delete() : FV.arrayRemove(uid)) : FV.arrayUnion(uid);
+        // A removal only ever removes this user. The screen can be stale, so the whole
+        // key is never deleted from what the screen shows.
+        var val = already ? FV.arrayRemove(uid) : FV.arrayUnion(uid);
         var p;
         try { p = ref.update(path, val); } catch (err) { fail(already, err); return; }
-        if (p && typeof p.catch === 'function') p.catch(function(e) { fail(already, e); });
+        if (p && typeof p.catch === 'function') {
+            p.catch(function(e) { fail(already, e); });
+            if (already && typeof p.then === 'function') p.then(function() { _gcCleanEmptyReaction(ref, path, emoji); }, function() {});
+        }
     }
 
     var msg = _gcReactMsg(msgId);
     if (msg) {
         var cur = (msg.reactions && Array.isArray(msg.reactions[emoji])) ? msg.reactions[emoji] : [];
-        go(cur.indexOf(uid) !== -1, cur.length === 1 && cur[0] === uid);
+        go(cur.indexOf(uid) !== -1);
         return;
     }
     // Message not in memory (should not happen from the chat list): read once to decide.
@@ -2747,7 +2764,7 @@ window.toggleReaction = function(msgId, emoji) {
         if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
         var r = doc.data().reactions || {};
         var users = Array.isArray(r[emoji]) ? r[emoji] : [];
-        go(users.indexOf(uid) !== -1, users.length === 1 && users[0] === uid);
+        go(users.indexOf(uid) !== -1);
     }).catch(function(e) {
         console.error('[CHAT] Reaction error:', e);
         if (typeof showToast === 'function') showToast('⚠️ Reaction failed — try again');
