@@ -16,7 +16,7 @@ function test(name, fn) {
 
 process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
 process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: 'bitcoin-education-archive', storageBucket: 'bitcoin-education-archive.firebasestorage.app' });
-const { RUNTIME_SERVICE_ACCOUNTS, runtimeSa, runtimeSaOrDefault, DEFAULT_SA_HOLDOVER } = require(path.join(fnRoot, 'src', 'runtimeServiceAccounts.js'));
+const { RUNTIME_SERVICE_ACCOUNTS, runtimeSa, runtimeSaOrDefault, DEFAULT_SA_HOLDOVER, runtimeSaOrCompute, COMPUTE_SA_HOLDOVER } = require(path.join(fnRoot, 'src', 'runtimeServiceAccounts.js'));
 const planMod = require(path.join(fnRoot, 'scripts', 'runtime-sa-plan.js'));
 const endpoints = planMod.loadEndpoints();
 const plan = planMod.buildPlan(endpoints);
@@ -32,10 +32,13 @@ test('manifest lists exactly the secret-bound exports (61)', function () {
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];
 const LIVE_APPSPOT = 'bitcoin-education-archive@appspot.gserviceaccount.com';
+const COMPUTE_HOLD = ['flushTelegramMirror', 'onAnnouncementsTelegram', 'onAnnouncementsTelegramDeleted', 'onAnnouncementsTelegramUpdated', 'onForumShoutoutDeleted', 'onForumShoutoutUpdated', 'onGlobalChatTelegram', 'onGlobalChatTelegramDeleted', 'onGlobalChatTelegramUpdated', 'onMarketplaceShoutoutDeleted', 'onMarketplaceShoutoutUpdated', 'scheduleRaidBoss', 'scheduleRaidBossCatchup'];
+const LIVE_COMPUTE = '1055248200518-compute@developer.gserviceaccount.com';
 
 test('every secret-bound function runs as its own account (live TOTP holdover excepted)', function () {
     secretBound.forEach(function (n) {
         const want = HOLDOVER.indexOf(n) !== -1 ? LIVE_APPSPOT
+            : COMPUTE_HOLD.indexOf(n) !== -1 ? LIVE_COMPUTE
             : RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com';
         assert.strictEqual(endpoints[n].serviceAccount, want, n);
     });
@@ -247,9 +250,28 @@ test('no source passes a default or literal service account', function () {
     })(fnRoot);
     files.forEach(function (p) {
         const src = fs.readFileSync(p, 'utf8');
-        const hits = src.match(/\bserviceAccount:\s+(?!runtimeSa\(|runtimeSaOrDefault\()[^,}\n]*/g) || [];
+        const hits = src.match(/\bserviceAccount:\s+(?!runtimeSa\(|runtimeSaOrDefault\(|runtimeSaOrCompute\()[^,}\n]*/g) || [];
         assert.deepStrictEqual(hits, [], path.relative(fnRoot, p));
     });
+});
+
+test('compute holdover: exactly the 13 Telegram/shoutout/raid functions, live only, TG_BOT_TOKEN unchanged', function () {
+    assert.deepStrictEqual(Object.keys(COMPUTE_SA_HOLDOVER).sort(), COMPUTE_HOLD);
+    COMPUTE_HOLD.forEach(function (n) {
+        assert.deepStrictEqual(Array.from(COMPUTE_SA_HOLDOVER[n]), ['bitcoin-education-archive'], n);
+        assert.ok(Object.prototype.hasOwnProperty.call(RUNTIME_SERVICE_ACCOUNTS, n), n);
+        assert.strictEqual(runtimeSaOrCompute(n), LIVE_COMPUTE, n);
+        assert.deepStrictEqual(endpoints[n].secrets, ['TG_BOT_TOKEN'], n);
+    });
+    manifest.filter(function (n) { return COMPUTE_HOLD.indexOf(n) === -1; }).forEach(function (n) {
+        assert.strictEqual(runtimeSaOrCompute(n), runtimeSa(n), n);
+    });
+    const prev = process.env.GCLOUD_PROJECT;
+    try {
+        process.env.GCLOUD_PROJECT = 'bitcoin-quest-staging';
+        COMPUTE_HOLD.forEach(function (n) { assert.strictEqual(runtimeSaOrCompute(n), runtimeSa(n), 'staging ' + n); });
+    } finally { process.env.GCLOUD_PROJECT = prev; }
+    assert.throws(function () { runtimeSaOrCompute('notAFunction'); });
 });
 
 test('runtimeSaOrDefault is used only by the TOTP key callables in secondFactor.js', function () {
