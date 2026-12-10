@@ -1,5 +1,4 @@
-// Cache-buster pin. Difficulty History loads faster: SW btc-archive-v2852 (live gh-pages is v2848; v2849 may be claimed by the large-screen drafts, v2850 by the Inventory tabs draft, v2851 by the chat reactions draft). quests.js is 20261210_v2852, in index.html, 404.html, global-chat.js and admin-panel.js. Other files keep their pins.
-// Cache-buster pin. Inventory sheet: SW btc-archive-v2848 (v2847 is reserved by another draft; live gh-pages is v2846). gifting.js, today-card.js, desktop-rails.js and bundle.min.js are 20261210_v2848. ranking.js, explore-topic.js, ads.js and global-chat.js keep their pins.
+// Cache-buster pin. Desktop Home columns paint first: SW btc-archive-v2856 (v2849 is #474, v2851 is #472, v2852 is #473, v2853 is #452, v2854 is #475, v2855 is #467). desktop-rails.js is 20261210_v2856. gifting.js stays 20261210_v2850. today-card.js and bundle.min.js stay 20261210_v2848. Other files keep their pins.
 // Cache-buster pin. Daily task Explore the channel of the day, brought up to date with gh-pages 317f19bff: SW btc-archive-v2846 (live gh-pages is v2845; v2842 and v2843 are reserved by other drafts). ranking.js, today-card.js and the new explore-topic.js are 20261209_v2846. ads.js, global-chat.js and desktop-rails.js stay 20261209_v2845. Other files keep their pins.
 // Cache-buster pin. Desktop side rails on signed-in Home: SW btc-archive-v2845 (v2840, v2841, v2842 and v2843 are reserved by other drafts; live gh-pages is v2844). ads.js, global-chat.js and desktop-rails.js are 20261209_v2845. index.html and 404.html stay identical and keep the Bitcoin Today logo. Other files keep their pins.
 // Cache-buster pin. Bitcoin Today on As Featured On: SW btc-archive-v2844 (v2842 and v2843 are reserved by other drafts; v2844 was free on every remote branch). index.html and 404.html add the logo. ranking.js stays 20261209_v2830. Other files keep their pins.
@@ -57,14 +56,16 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
     const reg = read('features.registry.js');
     assert.ok(reg.includes('function bqSyncMobileBarPad'));
     assert.ok(reg.includes("--bq-mobile-bar-h"));
-    assert.ok(html.includes('features.registry.js?v=20261209_v2804'));
-    assert.ok(html404.includes('features.registry.js?v=20261209_v2804'));
+    assert.ok(html.includes('features.registry.js?v=20261210_v2856'));
+    assert.ok(html404.includes('features.registry.js?v=20261210_v2856'));
     assert.ok(!html.includes('features.registry.js?v=20261109_v2538'));
 });
 
-test('service worker cache is v2852', () => {
+test('service worker cache is v2856', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2852'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2856'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2850'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2849'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2848'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2847'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2846'"))
@@ -587,7 +588,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('beats.js?v=20261022_v2322'));
     assert.ok(!html.includes('beats.js?v=20261013_2307'));
     assert.ok(html.includes('beats-censor.js?v=20261022_v2322'));
-    assert.ok(html.includes('features.registry.js?v=20261209_v2804'));
+    assert.ok(html.includes('features.registry.js?v=20261210_v2856'));
     assert.ok(!html.includes('features.registry.js?v=20261105_v2494'));
     assert.ok(html.includes('favorites.js?v=20261105_v2501'));
     assert.ok(!html.includes('favorites.js?v=20261105_v2494'));
@@ -788,7 +789,9 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2852');
+    assert.ok(swVersion && swVersion[1] === 'v2856');
+    assert.notStrictEqual(swVersion[1], 'v2850');
+    assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
     assert.notStrictEqual(swVersion[1], 'v2844');
@@ -992,7 +995,7 @@ test('PR #252 asset busters are v2512 (popup-stack bumped to v2519)', () => {
     assert.ok(!html.includes('bundle.min.js?v=20261119_v2635'));
     assert.ok(!html.includes('bundle.min.js?v=20261118_v2602'));
     assert.ok(!html.includes('bundle.min.js?v=20261106_v2512'));
-    assert.ok(html.includes('features.registry.js?v=20261209_v2804'));
+    assert.ok(html.includes('features.registry.js?v=20261210_v2856'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
     assert.ok(html.includes('quests.js?v=20261210_v2852'))
     assert.ok(!html.includes('quests.js?v=20261128_v2746'));
@@ -1090,7 +1093,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2852'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2856'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));

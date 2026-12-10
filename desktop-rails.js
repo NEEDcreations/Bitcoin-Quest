@@ -1,11 +1,16 @@
 // © 2024-2026 603BTC LLC. All rights reserved.
-// Desktop side rails for the signed-in Home page.
+// Desktop side rails for Home at 1280px and wider, signed in or signed out.
+// The column layout itself is in the page CSS so it paints before this
+// deferred script runs. This file fills the columns and turns them off only
+// when #main is too narrow for the 650px center plus two rails.
 // Shows only when the viewport is 1280px or wider AND #main is wide enough to
 // hold the 650px home column (never shrunk) plus two rails. Rails scale from
 // a slim compact width (sidebar open at 1280) up to 280px. At the narrow end
 // typography tightens, names truncate, TOP 10 hides XP, and the chat preview
 // hides (the Open chat button stays). Phones and narrow layouts never
-// build or show any of this. It adds no Firestore listeners and no new reads
+// show any of this. Signed-out visitors get the same columns with public
+// navigation and sign-in prompts. No Firestore read or listener is started
+// for them. Signed-in, it adds no Firestore listeners and no new reads
 // beyond the leaderboard snapshot doc the leaderboard already caches:
 //   quests   -> mirrors the Today tiles (#em-quick-actions) already on the page
 //   streak   -> currentUser.streak
@@ -35,6 +40,7 @@
     var obs = [];
     var lastLbTry = 0;
     var chatTries = 0;
+    var authShown = null;
 
     var QUEST_TILES = [
         ['todayTrifectaBtn', '🎯', 'Daily Trifecta', '', 'Trifecta'],
@@ -42,7 +48,8 @@
         ['tctvWatchBtn', '📺', 'Watch Timechain TV', 'tctvWatchSub', 'Watch TV'],
         ['todayPredictBtn', '📈', 'Predict Price', '', 'Predict'],
         ['sayHiBtn', '👋', 'Say hi!', '', 'Say hi'],
-        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub', 'Flex']
+        ['todayFlexBtn', '🏆', 'Flex', 'todayFlexSub', 'Flex'],
+        ['todayExploreBtn', '🧭', 'Explore', 'todayExploreSub', 'Explore']
     ];
 
     function esc(v) {
@@ -130,6 +137,15 @@
         var inner = home && home.querySelector('.home-inner');
         if (!inner) return;
         injectCss();
+        left = $('bqRailLeft');
+        right = $('bqRailRight');
+        if (left && right) {
+            adHost = $('bqRailAd');
+            left.addEventListener('click', onClick);
+            right.addEventListener('click', onClick);
+            built = true;
+            return;
+        }
         left = document.createElement('aside');
         left.id = 'bqRailLeft';
         left.className = 'bq-rail';
@@ -149,6 +165,10 @@
             '<section class="bq-rail-card"><h3>Top 10 <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"></div>' +
                 '<button type="button" class="bq-rail-row" data-rail="chat" style="margin-top:6px"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>' +
+            '<section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>' +
+                '<button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>' +
+                '<button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>' +
+            '</section>' +
             '<section class="bq-rail-card"><h3>Bitcoin</h3><div class="bq-rail-btc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
                 '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
             '<div id="bqRailAd" aria-label="Advertisement"></div>';
@@ -181,6 +201,11 @@
             else if (k === 'inventory') {
                 if (typeof window.openNookInventory === 'function') window.openNookInventory();
                 else { window._pendingInventoryOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
+            } else if (k === 'ai') {
+                if (typeof window.toggleAITools === 'function') window.toggleAITools();
+                else if (typeof window.showToast === 'function') window.showToast('AI Tools loading...');
+            } else if (k === 'metrics') {
+                if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
             }
             else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
             else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));
@@ -191,13 +216,14 @@
     function paintQuests() {
         var box = $('bqRailQuests');
         if (!box) return;
+        var signed = isSignedIn();
         var done = 0, shown = 0, html = '';
         QUEST_TILES.forEach(function (q) {
             var el = $(q[0]);
             if (!el) return;
             if (el.getAttribute('data-em-hidden') || el.getAttribute('data-simplified-hidden')) return;
-            var isDone = el.classList.contains('is-done');
-            var sub = q[3] && $(q[3]) ? $(q[3]).textContent : '';
+            var isDone = signed && el.classList.contains('is-done');
+            var sub = signed && q[3] && $(q[3]) ? $(q[3]).textContent : '';
             shown++; if (isDone) done++;
             var name = '<span class="bq-rr-full">' + esc(q[2]) + '</span>';
             if (q[4] && q[4] !== q[2]) name += '<span class="bq-rr-short">' + esc(q[4]) + '</span>';
@@ -212,6 +238,10 @@
     function paintStreak() {
         var el = $('bqRailStreak');
         if (!el) return;
+        if (!isSignedIn()) {
+            el.innerHTML = '<span class="bq-rail-guest"><span class="bq-rr-full">Sign in to start a streak.</span><span class="bq-rr-short">Sign in to start.</span></span>';
+            return;
+        }
         var s = 0;
         try { if (typeof currentUser !== 'undefined' && currentUser) s = currentUser.streak || 0; } catch (e) {}
         var compact = layout && layout.compact;
@@ -225,7 +255,10 @@
         if (!box) return;
         var doc = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(LB_DOC) : null;
         var rows = (doc && doc.rows) || [];
-        if (!rows.length) { box.innerHTML = '<div class="bq-rail-empty">Leaderboard loading…</div>'; return; }
+        if (!rows.length) {
+            box.innerHTML = '<div class="bq-rail-empty">' + (isSignedIn() ? 'Leaderboard loading…' : 'Sign in to see the top 10.') + '</div>';
+            return;
+        }
         box.innerHTML = rows.slice(0, 10).map(function (r, i) {
             var rank = r.rank || i + 1;
             var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
@@ -237,6 +270,7 @@
     }
     function refreshTop() {
         paintTop();
+        if (!isSignedIn()) return;
         if (typeof window._lbSnapRead !== 'function' || typeof window._lbSnapFetch !== 'function') return;
         var doc = window._lbSnapRead(LB_DOC);
         var fresh = doc && window._lbSnapFresh && window._lbSnapFresh(doc, LB_INTERVAL);
@@ -250,6 +284,10 @@
     function paintChat() {
         var box = $('bqRailChat');
         if (!box) return;
+        if (!isSignedIn()) {
+            box.innerHTML = '<div class="bq-rail-empty">Sign in to say hi to the community.</div>';
+            return;
+        }
         var msgs = window._bqChatPreview;
         if (!msgs || !msgs.length) {
             var used = false;
@@ -257,11 +295,14 @@
             box.innerHTML = '<div class="bq-rail-empty">' + (used ? 'Waiting for messages…' : 'Say hi to the community.') + '</div>';
             return;
         }
-        box.innerHTML = msgs.slice(-4).map(function (m) {
-            return '<div class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</div>';
-        }).join('');
+        var last = msgs.slice(-3);
+        box.innerHTML = '<button type="button" class="bq-rail-chat-preview" data-rail="chat" aria-label="Open full chat">' +
+            last.map(function (m) {
+                return '<span class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</span>';
+            }).join('') + '</button>';
     }
     function startChatFeed() {
+        if (!isSignedIn()) return;
         // Same rule global-chat.js uses: the tracker only runs for people who have used chat.
         var used = false;
         try { used = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
@@ -284,20 +325,49 @@
         if (!active || raf) return;
         raf = requestAnimationFrame(function () { raf = 0; paintQuests(); paintStreak(); });
     }
+    function hideInvBadge() {
+        var b = left && left.querySelector && left.querySelector('[data-inv-badge]');
+        if (!b) return;
+        if (b.setAttribute) b.setAttribute('hidden', '');
+        b.hidden = true;
+        if ('textContent' in b) b.textContent = '';
+    }
+    function syncAuthContent(force) {
+        var signed = isSignedIn();
+        if (!force && authShown === signed) return;
+        authShown = signed;
+        paintQuests(); paintStreak(); paintTop(); paintChat(); paintBtc();
+        if (!signed) { hideInvBadge(); return; }
+        refreshTop(); startChatFeed();
+        if (typeof window.paintInventoryBadge === 'function') window.paintInventoryBadge();
+    }
+    function publishVars() {
+        if (!layout) return;
+        var root = document.documentElement;
+        if (root && root.style && root.style.setProperty) {
+            root.style.setProperty('--bq-rail-w', layout.railW + 'px');
+            root.style.setProperty('--bq-rail-pad', layout.pad + 'px');
+            root.style.setProperty('--bq-rail-gap', layout.gap + 'px');
+        }
+    }
     function activate() {
         if (active) return;
         build();
         if (!built) return;
         active = true;
-        $('home').classList.add('bq-rails-on');
+        publishVars();
+        var home = $('home');
+        if (home) {
+            home.classList.remove('bq-rails-off');
+            home.classList.add('bq-rails-on');
+        }
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove('bq-rails-off');
         if (document.body) document.body.classList.add('bq-rails-on');
-        adHost.setAttribute('data-active', '1');
+        if (adHost) adHost.setAttribute('data-active', '1');
         // Move the one existing home ad slot into the rail.
         var slot = $('bqAadsHome');
-        if (slot && slot.parentNode !== adHost) adHost.appendChild(slot);
-        paintQuests(); paintStreak(); paintTop(); paintChat(); paintBtc();
-        if (typeof window.paintInventoryBadge === 'function') window.paintInventoryBadge();
-        refreshTop(); startChatFeed();
+        if (slot && adHost && slot.parentNode !== adHost) adHost.appendChild(slot);
+        syncAuthContent(true);
         var tiles = $('em-quick-actions');
         if (tiles && window.MutationObserver) {
             var mo = new MutationObserver(paintLocal);
@@ -314,9 +384,17 @@
     function deactivate() {
         if (!active) return;
         active = false;
+        authShown = null;
         var home = $('home');
-        if (home) { home.classList.remove('bq-rails-on'); home.classList.remove('bq-rails-compact'); }
+        if (home) {
+            home.classList.remove('bq-rails-on');
+            home.classList.remove('bq-rails-compact');
+            home.classList.add('bq-rails-off');
+        }
         if (document.body) document.body.classList.remove('bq-rails-on');
+        if (document.documentElement && document.documentElement.classList) {
+            document.documentElement.classList.remove('bq-rails-compact');
+        }
         if (adHost) adHost.setAttribute('data-active', '0');
         // Give the ad slot back to the center column, right after the hero.
         var slot = $('bqAadsHome'), hero = $('homeHero');
@@ -328,7 +406,7 @@
         document.removeEventListener('bq:chat-preview', paintChat);
     }
     function fits() {
-        if (window.innerWidth < MIN_VIEWPORT || !isSignedIn()) return false;
+        if (window.innerWidth < MIN_VIEWPORT) return false;
         var main = $('main');
         var w = (main && main.clientWidth) || window.innerWidth;
         // Border-box: horizontal padding and gaps come out of #main's width.
@@ -350,19 +428,22 @@
     }
     function applyLayout() {
         if (!layout) return;
-        var root = document.documentElement;
-        if (root && root.style && root.style.setProperty) {
-            root.style.setProperty('--bq-rail-w', layout.railW + 'px');
-            root.style.setProperty('--bq-rail-pad', layout.pad + 'px');
-            root.style.setProperty('--bq-rail-gap', layout.gap + 'px');
-        }
+        publishVars();
         var home = $('home');
         if (home && home.classList) home.classList.toggle('bq-rails-compact', !!layout.compact);
+        if (document.documentElement && document.documentElement.classList) {
+            document.documentElement.classList.toggle('bq-rails-compact', !!layout.compact);
+        }
         if (active) { paintStreak(); paintBtc(); }
     }
     function evaluate() {
-        if (fits()) { activate(); applyLayout(); }
-        else deactivate();
+        if (fits()) {
+            var first = !active;
+            activate();
+            applyLayout();
+            if (!first) syncAuthContent(false);
+        } else deactivate();
+        if (typeof window.syncFabToolsToggle === 'function') window.syncFabToolsToggle();
     }
 
     var tick = 0;
