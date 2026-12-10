@@ -452,7 +452,7 @@ test('the sign-in code dialog is reused and the wheel waits while it is open', f
     assert.ok(handler.indexOf('SPIN_SERVER_TIMEOUT_MS = 15000') !== -1);
     assert.ok(handler.indexOf('window._mfaPromptOpen') !== -1);
     assert.ok(handler.indexOf('Enter your authenticator code to keep earning rewards') !== -1);
-    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2848'") !== -1);
+    assert.ok(readSw().indexOf("const CACHE_NAME = 'btc-archive-v2852'") !== -1);
 });
 
 function readSw() {

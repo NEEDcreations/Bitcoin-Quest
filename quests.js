@@ -3113,7 +3113,55 @@ function _renderPBHTML(val) {
 // Live listener on satoshiFavor/current — updates current-period hashes + luck in real time
 var _difficultyCurrentUnsub = null;
 
-function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockCounts) {
+// Block counts per period (from the winner query, or the saved copy until it returns) and a
+// repaint hook. The hashes listener starts at once; luck fills in when the counts land.
+var _sfDhCounts = null;
+var _sfDhRepaint = null;
+var SF_DH_CACHE_KEY = 'bq_sf_dh_cache_v1';
+var _sfDhCacheAt = 0;
+
+function _sfDhTargetStats(data) {
+    var out = {};
+    Object.keys(data || {}).forEach(function(k) {
+        var v = Number(data[k]);
+        if (/^target_[0-9.]+$/.test(k) && v >= 0 && isFinite(v)) out[k] = v;
+    });
+    return out;
+}
+// Last known values from the previous visit, so a returning player never waits on "...".
+function _sfDhCacheRead(rows) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) return null;
+        var counts = null;
+        if (Array.isArray(o.counts) && o.counts.length === rows) {
+            counts = o.counts.map(function(n) { n = Number(n); return n > 0 && isFinite(n) ? Math.floor(n) : 0; });
+        }
+        return { counts: counts, stats: (o.stats && typeof o.stats === 'object') ? _sfDhTargetStats(o.stats) : null };
+    } catch (e) { return null; }
+}
+function _sfDhCacheWrite(rows, patch) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) o = { rows: rows };
+        Object.keys(patch).forEach(function(k) { o[k] = patch[k]; });
+        localStorage.setItem(SF_DH_CACHE_KEY, JSON.stringify(o));
+    } catch (e) {}
+}
+// Blocks cells for every row plus the running total.
+function _sfDhPaintBlocks(dh, counts) {
+    var totalBlocks = 0;
+    dh.forEach(function(row, i) {
+        var el = document.getElementById('sfBlocksRow' + i);
+        var n = counts[i] || 0;
+        if (el) el.textContent = n.toString();
+        totalBlocks += n;
+    });
+    var totalBlocksEl = document.getElementById('sfTotalBlocks');
+    if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
+}
+
+function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
     var _dh = (typeof window !== 'undefined' && window.SF_DIFFICULTY_HISTORY) || [];
@@ -3124,63 +3172,86 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
     // statsTarget overrides target for difficultyStats key lookup
     // (used when deployed function lags behind a difficulty change and writes to old key)
     var curTarget = curRow.statsTarget || curRow.target;
+    var lastDoc = null;
+
+    function paint(doc) {
+        if (!document.getElementById('sfDifficultyHistoryBody')) {
+            // Table gone, clean up
+            if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
+            _sfDhRepaint = null;
+            return;
+        }
+        var data = doc.exists ? doc.data() : {};
+        var counts = _sfDhCounts;
+        var haveCounts = Array.isArray(counts);
+        var blocksFoundForCurrentPeriod = haveCounts ? (counts[currentIdx] || 0) : 0;
+        // Read cumulative hashes for current difficulty target from the dedicated stats doc.
+        // Subtract eraHashOffset if set, which handles cases where the same target value existed
+        // in a prior period (e.g. 10,000 in July AND August).
+        var rawEraHashes = data['target_' + curTarget] || 0;
+        var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
+        var eraHashes = Math.max(0, rawEraHashes - offset);
+        var hashEl = document.getElementById('sfHashesRow' + currentIdx);
+        if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
+
+        // Past rows without frozen hashes (liveStats) read the per-target counter,
+        // when that target value appears only once in the history.
+        var _tCount = {};
+        _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
+        var pastHashSum = 0;
+        for (var _pi = 0; _pi < currentIdx; _pi++) {
+            var _row = _dh[_pi];
+            if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
+            if (!_row.liveStats) continue;
+            var _hEl = document.getElementById('sfHashesRow' + _pi);
+            var _lEl = document.getElementById('sfLuckRow' + _pi);
+            var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
+            if (_raw == null) { if (_hEl) _hEl.textContent = '\u2014'; if (_lEl) _lEl.textContent = '\u2014'; continue; }
+            var _h = Math.max(0, Number(_raw) || 0);
+            pastHashSum += _h;
+            if (_hEl) _hEl.textContent = _sfCompactNum(_h);
+            var _b = (haveCounts && counts[_pi]) || 0;
+            if (_lEl && haveCounts) {
+                if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
+                else {
+                    var _lv = _b * (100000000 / _row.target) / _h * 100;
+                    _lEl.textContent = _lv.toFixed(1) + '%';
+                    _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
+                }
+            }
+        }
+        var totalHashEl = document.getElementById('sfTotalHashes');
+        if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+
+        var luckEl = document.getElementById('sfLuckRow' + currentIdx);
+        if (!luckEl || !haveCounts) return;
+        if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
+            luckEl.textContent = '\u2014';
+            luckEl.style.color = 'var(--text-faint)';
+        } else {
+            var expectedPerBlock = 100000000 / curRow.target;
+            var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
+            luckEl.textContent = lv.toFixed(1) + '%';
+            luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+        }
+    }
+    _sfDhRepaint = function() { if (lastDoc) paint(lastDoc); };
+
+    // Saved values from the last visit paint first; the live snapshot replaces them.
+    if (seedStats) {
+        lastDoc = { exists: true, data: function() { return seedStats; } };
+        paint(lastDoc);
+    }
+
     // Listen to difficultyStats (separate doc that only ever receives merge+increment, never overwritten)
     _difficultyCurrentUnsub = db.collection('satoshiFavor').doc('difficultyStats')
         .onSnapshot(function(doc) {
-            if (!document.getElementById('sfDifficultyHistoryBody')) {
-                // Table gone — clean up
-                if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
-                return;
-            }
-            var data = doc.exists ? doc.data() : {};
-            // Read cumulative hashes for current difficulty target from the dedicated stats doc.
-            // Subtract eraHashOffset if set — handles cases where the same target value existed
-            // in a prior period (e.g. 10,000 in July AND August).
-            var rawEraHashes = data['target_' + curTarget] || 0;
-            var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
-            var eraHashes = Math.max(0, rawEraHashes - offset);
-            var hashEl = document.getElementById('sfHashesRow' + currentIdx);
-            if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
-
-            // Past rows without frozen hashes (liveStats) read the per-target counter,
-            // when that target value appears only once in the history.
-            var _tCount = {};
-            _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
-            var pastHashSum = 0;
-            for (var _pi = 0; _pi < currentIdx; _pi++) {
-                var _row = _dh[_pi];
-                if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
-                if (!_row.liveStats) continue;
-                var _hEl = document.getElementById('sfHashesRow' + _pi);
-                var _lEl = document.getElementById('sfLuckRow' + _pi);
-                var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
-                if (_raw == null) { if (_hEl) _hEl.textContent = '—'; if (_lEl) _lEl.textContent = '—'; continue; }
-                var _h = Math.max(0, Number(_raw) || 0);
-                pastHashSum += _h;
-                if (_hEl) _hEl.textContent = _sfCompactNum(_h);
-                var _b = (pastBlockCounts && pastBlockCounts[_pi]) || 0;
-                if (_lEl) {
-                    if (!_h || !_b) { _lEl.textContent = '—'; _lEl.style.color = 'var(--text-faint)'; }
-                    else {
-                        var _lv = _b * (100000000 / _row.target) / _h * 100;
-                        _lEl.textContent = _lv.toFixed(1) + '%';
-                        _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
-                    }
-                }
-            }
-            var totalHashEl = document.getElementById('sfTotalHashes');
-            if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
-
-            var luckEl = document.getElementById('sfLuckRow' + currentIdx);
-            if (!luckEl) return;
-            if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
-                luckEl.textContent = '—';
-                luckEl.style.color = 'var(--text-faint)';
-            } else {
-                var expectedPerBlock = 100000000 / curRow.target;
-                var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
-                luckEl.textContent = lv.toFixed(1) + '%';
-                luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+            lastDoc = doc;
+            paint(doc);
+            var now = Date.now();
+            if (doc.exists && now - _sfDhCacheAt > 5000) {
+                _sfDhCacheAt = now;
+                _sfDhCacheWrite(_dh.length, { stats: _sfDhTargetStats(doc.data()) });
             }
         }, function() {
             var hashEl = document.getElementById('sfHashesRow' + currentIdx);
@@ -3266,6 +3337,13 @@ function _loadDifficultyHistoryBlocks() {
         return result;
     }
 
+    // Paint the last known counts and hashes first, then start the live hashes + luck
+    // listener right away. It no longer waits for the winner query below.
+    var cached = _sfDhCacheRead(_dh.length);
+    _sfDhCounts = (cached && cached.counts) ? cached.counts : null;
+    if (_sfDhCounts) _sfDhPaintBlocks(_dh, _sfDhCounts);
+    _startDifficultyCurrentListener(cached && cached.stats);
+
     // Query all winner hashes to get block counts per difficulty period
     // Use timestamp ranges so repeated targets (e.g. 10,000 in July and August) are counted separately
     db.collection('satoshiFavor').doc('current').collection('hashes')
@@ -3278,22 +3356,15 @@ function _loadDifficultyHistoryBlocks() {
                 counts[_sfAssignDifficultyPeriod(_dh, doc.data())]++;
             });
 
-            // Update Blocks cells for all rows + running total
-            var totalBlocks = 0;
-            _dh.forEach(function(row, i) {
-                var el = document.getElementById('sfBlocksRow' + i);
-                var n = counts[i] || 0;
-                if (el) el.textContent = n.toString();
-                totalBlocks += n;
-            });
-            var totalBlocksEl = document.getElementById('sfTotalBlocks');
-            if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
-
-            // Start live listener on current doc for hashes + luck (uses eraHashes field)
-            var curBlocksFound = currentIdx >= 0 ? (counts[currentIdx] || 0) : 0;
-            _startDifficultyCurrentListener(curBlocksFound, counts);
+            // Update Blocks cells for all rows + running total, save them for the next visit,
+            // then let the already running listener refresh luck with the real counts.
+            _sfDhCounts = counts;
+            _sfDhCacheWrite(_dh.length, { counts: counts });
+            _sfDhPaintBlocks(_dh, counts);
+            if (typeof _sfDhRepaint === 'function') _sfDhRepaint();
         })
         .catch(function() {
+            if (_sfDhCounts) return; // keep the saved counts on screen
             _dh.forEach(function(_, i) {
                 var el = document.getElementById('sfBlocksRow' + i);
                 if (el) el.textContent = '?';
