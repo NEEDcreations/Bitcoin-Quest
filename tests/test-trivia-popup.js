@@ -26,9 +26,9 @@ add('index.html and 404.html share the trivia bundle pin', function() {
     const sw = read('sw.js');
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));
     assert.ok(index.includes('bundle.min.js?v=20261210_v2860'));
-    assert.strictEqual((index.match(/bundle\.min\.js\?v=20261210_v2854/g) || []).length, 2);
+    assert.strictEqual((index.match(/bundle\.min\.js\?v=20261210_v2860/g) || []).length, 2);
     assert.ok(html404.includes('bundle.min.js?v=20261210_v2860'));
-    assert.strictEqual((html404.match(/bundle\.min\.js\?v=20261210_v2854/g) || []).length, 2);});
+    assert.strictEqual((html404.match(/bundle\.min\.js\?v=20261210_v2860/g) || []).length, 2);});
 
 add('the trivia bubble can expand and answer buttons are tappable', function() {
     const css = read('nacho.js');

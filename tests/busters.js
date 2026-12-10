@@ -1,4 +1,4 @@
-// Cache-buster pin. Scaling counters: SW btc-archive-v2860 (v2851 is #472, v2852 is #473, v2853 is #452, v2849 is #474; live gh-pages is v2850). bundle.min.js, global-chat.js, notifications.js and ranking.js are 20261210_v2854. gifting.js stays 20261210_v2850. today-card.js and desktop-rails.js stay 20261210_v2848.
+// Cache-buster pin. Scaling counters: SW btc-archive-v2860 (v2851 is #472, v2852 is #473, v2853 is #452, v2849 is #474; live gh-pages is v2850). bundle.min.js, global-chat.js, notifications.js and ranking.js are 20261210_v2860. gifting.js stays 20261210_v2850. today-card.js and desktop-rails.js stay 20261210_v2848.
 // Cache-buster pin. Inventory tabs paint from memory: SW btc-archive-v2860 (v2849 is left for the desktop price/block draft; live gh-pages is v2848). gifting.js is 20261210_v2850. today-card.js, desktop-rails.js and bundle.min.js stay 20261210_v2848. Other files keep their pins.
 // Cache-buster pin. Daily task Explore the channel of the day, brought up to date with gh-pages 317f19bff: SW btc-archive-v2846 (live gh-pages is v2845; v2842 and v2843 are reserved by other drafts). ranking.js, today-card.js and the new explore-topic.js are 20261209_v2846. ads.js, global-chat.js and desktop-rails.js stay 20261209_v2845. Other files keep their pins.
 // Cache-buster pin. Desktop side rails on signed-in Home: SW btc-archive-v2845 (v2840, v2841, v2842 and v2843 are reserved by other drafts; live gh-pages is v2844). ads.js, global-chat.js and desktop-rails.js are 20261209_v2845. index.html and 404.html stay identical and keep the Bitcoin Today logo. Other files keep their pins.
@@ -540,7 +540,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('global-chat.js?v=20261029_v2432'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('global-chat.js?v=20261028_v2431'));
-    assert.strictEqual((html.match(/global-chat\.js\?v=20261210_v2854/g) || []).length, 5);
+    assert.strictEqual((html.match(/global-chat\.js\?v=20261210_v2860/g) || []).length, 5);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261119_v2682/g) || []).length, 0);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261119_v2665/g) || []).length, 0);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261030_v2436/g) || []).length, 0);
@@ -732,7 +732,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('satoshi-favor.js?v=20261023_v2324'));
     assert.ok(html.includes('lightning.js?v=20261128_v2744'));
     assert.ok(!html.includes('lightning.js?v=20261022_faucet'));
-    assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261210_v2855/g) || []).length, 4);
+    assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261210_v2860/g) || []).length, 4);
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261120_v2686/g) || []).length, 0);
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261118_v2590/g) || []).length, 0);
     assert.ok(!html.includes('quests.js?v=20261116_v2582'));
@@ -789,7 +789,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2854');
+    assert.ok(swVersion && swVersion[1] === 'v2860');
     assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
@@ -1092,12 +1092,12 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2854'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2860'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2718'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2714'"));
-    assert.strictEqual((html.match(/bundle.min.js\?v=20261210_v2854/g) || []).length, 2);
+    assert.strictEqual((html.match(/bundle.min.js\?v=20261210_v2860/g) || []).length, 2);
     assert.ok(!html.includes('bundle.min.js?v=20261126_v2712'));
     assert.ok(html.includes("'hot-topics.js?v=20261128_v2744'"));
     assert.ok(!html.includes('hot-topics.js?v=20261114_citadelwire3'));

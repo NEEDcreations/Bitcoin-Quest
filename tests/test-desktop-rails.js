@@ -86,7 +86,8 @@ test('rails reuse the shared data sources', () => {
     assert.ok(rails.includes('bq:chat-preview'));
 });
 test('chat preview shares the existing unread tracker listener', () => {
-    const tracker = chat.slice(chat.indexOf('function startUnreadTracker'), chat.indexOf('window.markChatAsRead'));
+    // #475 moved the snapshot handler into _applyChatTail, which startUnreadTracker passes to its one onSnapshot.
+    const tracker = chat.slice(chat.indexOf(chat.includes('function _applyChatTail') ? 'function _applyChatTail' : 'function startUnreadTracker'), chat.indexOf('window.markChatAsRead'));
     assert.strictEqual((tracker.match(/onSnapshot/g) || []).length, 1);
     assert.ok(tracker.includes('window._bqChatPreview'));
     assert.ok(tracker.includes("new CustomEvent('bq:chat-preview')"));
