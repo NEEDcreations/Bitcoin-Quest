@@ -37,15 +37,26 @@ function makeAdmin(claims) {
 }
 function apply(base, patch, merge) {
     const out = merge ? Object.assign({}, base || {}) : {};
+    function put(obj, key, value) {
+        if (key.indexOf('.') === -1) { obj[key] = value; return; }
+        const bits = key.split('.');
+        let cur = obj;
+        for (let i = 0; i < bits.length - 1; i++) {
+            if (!cur[bits[i]] || typeof cur[bits[i]] !== 'object' || Array.isArray(cur[bits[i]])) cur[bits[i]] = {};
+            cur = cur[bits[i]];
+        }
+        cur[bits[bits.length - 1]] = value;
+    }
     Object.keys(patch).forEach(function (k) {
         const v = patch[k];
-        if (v && v.__op === 'ts') out[k] = { ts: true };
-        else if (v && v.__op === 'del') delete out[k];
-        else if (v && v.__op === 'union') {
+        if (v && v.__op === 'ts') put(out, k, { ts: true });
+        else if (v && v.__op === 'del') {
+            if (k.indexOf('.') === -1) delete out[k];
+        } else if (v && v.__op === 'union') {
             const list = Array.isArray(out[k]) ? out[k].slice() : [];
             v.v.forEach(function (x) { if (list.indexOf(x) === -1) list.push(x); });
             out[k] = list;
-        } else out[k] = clone(v);
+        } else put(out, k, clone(v));
     });
     return out;
 }
@@ -345,7 +356,7 @@ function noSeedAnywhere(store) {
         const note = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; });
         assert.strictEqual(note.length, 1);
         assert.ok(/DM preview/.test(note[0]) && /account that wrote the preview was locked/.test(note[0]), note[0]);
-        assert.strictEqual(accountLock.LOCK_DM_RECIPIENT, true, 'recipient lock unchanged until Phil decides');
+        assert.strictEqual(accountLock.LOCK_DM_RECIPIENT, true, 'Phil 2026-12-09: a DM phrase locks both people');
         noSeedAnywhere(w.db.store);
     });
 
@@ -700,8 +711,9 @@ function noSeedAnywhere(store) {
         assert.strictEqual(w.db.store['users/aliceUid01'].withdrawals_disabled, true);
     });
 
-    await test('lock read mode constant is open (unchanged until Phil decides)', async function () {
-        assert.strictEqual(accountLock.LOCK_READ_FAIL_MODE, 'open');
+    await test('lock read mode constant is closed (Phil 2026-12-09: fail closed)', async function () {
+        assert.strictEqual(accountLock.LOCK_READ_FAIL_MODE, 'closed');
+        assert.strictEqual(accountLock.failsOpen(accountLock.LOCK_READ_FAIL_MODE), false);
     });
 
     async function failWorld(mode) {
@@ -725,12 +737,17 @@ function noSeedAnywhere(store) {
         const resD = fakeRes();
         await dflt.claimSats({ method: 'POST', headers: { authorization: 'Bearer tok-free' } }, resD);
         assert.strictEqual(resD.code, accountLock.LOCK_READ_FAIL_MODE === 'open' ? 200 : 503, 'default follows the constant');
+        if (accountLock.LOCK_READ_FAIL_MODE !== 'open') {
+            assert.strictEqual(resD.body.error.message, 'Could not check your account. Please try again.');
+            assert.strictEqual(resD.body.error.status, 'UNAVAILABLE');
+        }
         for (const mode of ['closed', 'Closed', 'clsoed', '', 'OPEN']) {
             const g = await failWorld(mode);
             const res = fakeRes();
             await g.claimSats({ method: 'POST', headers: { authorization: 'Bearer tok-free', origin: 'https://bitcoineducation.quest' } }, res);
             assert.strictEqual(res.code, 503, 'http ' + JSON.stringify(mode));
             assert.strictEqual(res.body.error.status, 'UNAVAILABLE');
+            assert.strictEqual(res.body.error.message, 'Could not check your account. Please try again.');
             assert.strictEqual(g.claimSats.calls.length, 0, 'handler not run');
             await assert.rejects(g.claimSats.run({}, { auth: { uid: 'aliceUid01' } }), function (e) { return e.code === 'unavailable'; });
         }
@@ -1028,7 +1045,7 @@ function noSeedAnywhere(store) {
         } finally { console.error = origErr; }
         const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
         assert.ok(/alertRetryDrop\(label\)/.test(src));
-        ['global chat', 'global chat edit', 'DM edit', 'DM preview', 'DM'].forEach(function (l) { assert.ok(src.indexOf("}), '" + l + "');") !== -1, l); });
+        ['global chat', 'global chat edit', 'DM edit', 'DM preview', 'DM', 'forum post', 'forum reply', 'marketplace listing', 'marketplace message', 'notification', 'profile bio'].forEach(function (l) { assert.ok(src.indexOf("}), '" + l + "');") !== -1, l); });
         assert.ok(/refetchLatest: readLatest/.test(src));
     });
 
@@ -1103,7 +1120,7 @@ function noSeedAnywhere(store) {
         assert.strictEqual(w.db.store['security_incidents/seed_dm_aliceUid01_bobUid0002_m1'].alerted, true);
         noSeedAnywhere(w.db.store);
     });
-    await test('N13: the next hour claims a new incident; a retry of the winner\'s own event resumes its claim, another event does not', async function () {
+    await test('N13/N16: the next hour claims a new incident; a later event finishes an unfinished claim once', async function () {
         let tm = Date.UTC(2026, 11, 7, 21, 53);
         const w = world({ dm: true, sleep: tick, now: function () { return tm; }, seed: PSEED });
         const run = function (id, extra) { w.db.store[PREV].lastMessage = V12; return w.server.handleMessage(previewCtx(w, Object.assign({ latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', id] }, extra || {}))); };
@@ -1114,13 +1131,14 @@ function noSeedAnywhere(store) {
         w.admin.authApi.getUser = async function () { throw new Error('x'); };
         await assert.rejects(run('own'));
         w.db.runTransaction = realTx; w.admin.authApi.getUser = realGet;
-        assert.strictEqual((await run('other')).repeat, true, 'a different event leaves the unfinished claim alone');
-        assert.strictEqual(count(w, /^admin_notifications\//), 0);
+        const other = await run('other');
+        assert.ok(!other.repeat && other.previewOnly, 'N16: a later event finishes the unfinished lock');
+        assert.strictEqual(count(w, /^admin_notifications\//), 1, 'one alert, not two');
+        assert.ok(w.db.store['account_locks/aliceUid01']);
         const done = await run('own');
-        assert.ok(!done.repeat && done.previewOnly, 'the same event resumes');
+        assert.strictEqual(done.repeat, true, 'the original event does not alert again');
         assert.strictEqual(count(w, /^admin_notifications\//), 1);
         assert.strictEqual((await run('own')).repeat, true);
-        assert.strictEqual(count(w, /^admin_notifications\//), 1);
         tm += 61 * 60 * 1000;
         await Promise.all([run('n0'), run('n1'), run('n2')]);
         assert.strictEqual(count(w, /^admin_notifications\//), 2, 'one more in the next hour');
@@ -1140,7 +1158,7 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 5);
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 14);
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
@@ -1150,6 +1168,169 @@ function noSeedAnywhere(store) {
         (src.match(/console\.\w+\([^)]*\)/g) || []).forEach(function (line) {
             assert.ok(!/text|data\b|msg/.test(line.replace(/'[^']*'/g, '')), line);
         });
+    });
+
+    await test('Phil 2026-12-09: production DM switch locks both people', async function () {
+        assert.strictEqual(accountLock.LOCK_DM_RECIPIENT, true);
+        const w = world({ dm: true, seed: {
+            'dm_conversations/aliceUid01_bobUid0002/messages/both1': { senderUid: 'aliceUid01', text: V12 },
+        } });
+        const ref = w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002').collection('messages').doc('both1');
+        const out = await w.server.handleMessage({
+            channel: 'dm', ref: ref, data: w.db.store[ref.path],
+            convoRef: w.db.collection('dm_conversations').doc('aliceUid01_bobUid0002'),
+            senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['aliceUid01_bobUid0002', 'both1'],
+        });
+        assert.deepStrictEqual(out.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+    });
+
+    await test('fail closed: claims, spins and other gated actions return try again when the lock list cannot be read', async function () {
+        assert.strictEqual(accountLock.LOCK_READ_FAIL_MODE, 'closed');
+        const names = ['claimSats', 'dailySpin', 'claimFavorBlock', 'openGift', 'claimCipherSats'];
+        const target = {};
+        names.forEach(function (n) {
+            target[n] = fakeCallable(n);
+            target[n].run = async function () { return 'ran'; };
+        });
+        const brokenDb = { collection: function () { return { doc: function () { return { get: async function () { throw new Error('UNAVAILABLE'); } }; } }; } };
+        class HE extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+        accountLock.gateLockedCallables(target, names, {
+            getDb: function () { return brokenDb; }, HttpsError: HE,
+            verifyIdToken: async function () { return { uid: 'aliceUid01' }; },
+        });
+        for (let i = 0; i < names.length; i++) {
+            const res = fakeRes();
+            await target[names[i]]({ method: 'POST', headers: { authorization: 'Bearer tok-free' } }, res);
+            assert.strictEqual(res.code, 503, names[i]);
+            assert.strictEqual(res.body.error.message, 'Could not check your account. Please try again.', names[i]);
+            assert.strictEqual(target[names[i]].calls.length, 0, names[i] + ' handler not run');
+            await assert.rejects(target[names[i]].run({}, { auth: { uid: 'aliceUid01' } }), function (e) {
+                return e.code === 'unavailable' && e.message === 'Could not check your account. Please try again.';
+            });
+        }
+    });
+
+    await test('N17: after an admin unlock, the same writer is locked and alerted again inside the hour', async function () {
+        const w = world({ dm: true, seed: { [PREV]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: V12, lastSenderUid: 'aliceUid01' } } });
+        const run = function (id) {
+            w.db.store[PREV].lastMessage = V12;
+            return w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', id] }));
+        };
+        await run('n17a');
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        const fn = accountLock.makeAdminAccountLocks({ functionsV1: fakeFunctionsV1(), admin: w.admin, getDb: function () { return w.db; }, requireAdminStepUp: async function () {} });
+        await fn({ action: 'unlock', uid: 'aliceUid01' }, { auth: { uid: 'philAdmin1', token: { admin: true } } });
+        assert.ok(!w.db.store['account_locks/aliceUid01']);
+        const again = await run('n17b');
+        assert.ok(!again.repeat && again.previewOnly, 're-offence is not treated as already handled');
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'locked again');
+        assert.strictEqual(count(w, /^admin_notifications\//), 2, 'alerted again');
+        assert.strictEqual(count(w, /^security_incidents\//), 2);
+        await run('n17c');
+        assert.strictEqual(count(w, /^admin_notifications\//), 2, 'still locked: no third alert');
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('N16: a later preview finishes an unfinished winning claim once, and a third does not alert again', async function () {
+        const w = world({ dm: true, sleep: tick, seed: PSEED });
+        const id = 'security_incidents/seed_dm_preview_aliceUid01_preview_' + BUCKET0;
+        w.db.store[id] = {
+            type: 'seed_phrase', channel: 'dm_preview', previewOnly: true,
+            senderUid: 'aliceUid01', locksDone: false, alerted: false, working: false,
+            claimEvent: 'winner-left', lockedUids: [], wordCount: 12, createdAtMs: Date.UTC(2026, 11, 7, 21, 53),
+        };
+        const run = function (ev) {
+            w.db.store[PREV].lastMessage = V12;
+            return w.server.handleMessage(previewCtx(w, { latestMessage: null, ids: ['aliceUid01_bobUid0002', 'preview', ev], refetchLatest: async function () { return { message: null, atMs: 0 }; } }));
+        };
+        const first = await run('later-1');
+        assert.ok(!first.repeat && first.previewOnly);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        assert.strictEqual(w.db.store[id].locksDone, true);
+        assert.strictEqual(w.db.store[id].alerted, true);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        const second = await run('later-2');
+        assert.strictEqual(second.repeat, true);
+        assert.strictEqual(count(w, /^admin_notifications\//), 1);
+        assert.strictEqual(w.dms.length, 1);
+    });
+
+    await test('forum, marketplace, notification and bio: redact, lock the writer, alert once', async function () {
+        const w = world({ dm: true, seed: {
+            'forum_posts/p1': { authorId: 'aliceUid01', title: 'Hello there friends', body: V12 },
+            'forum_replies/r1': { authorId: 'bobUid0002', body: V12 },
+        } });
+        await w.server.handleMessage({ channel: 'forum_post', ref: w.db.collection('forum_posts').doc('p1'), data: w.db.store['forum_posts/p1'], senderUid: 'aliceUid01', ids: ['p1'] });
+        assert.strictEqual(w.db.store['forum_posts/p1'].body, BLOCKED);
+        assert.strictEqual(w.db.store['forum_posts/p1'].title, 'Hello there friends');
+        assert.strictEqual(w.db.store['forum_posts/p1'].seedBlocked, true);
+        assert.ok(w.db.store['account_locks/aliceUid01']);
+        const postNote = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; })[0];
+        assert.ok(/a forum post/.test(postNote), postNote);
+
+        await w.server.handleMessage({ channel: 'forum_reply', ref: w.db.collection('forum_replies').doc('r1'), data: w.db.store['forum_replies/r1'], senderUid: 'bobUid0002', ids: ['r1'] });
+        assert.strictEqual(w.db.store['forum_replies/r1'].body, BLOCKED);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+
+        const w2 = world({ dm: true, seed: { 'marketplace/listing1': { sellerUid: 'bobUid0002', title: 'Book', description: V12 } } });
+        await w2.server.handleMessage({ channel: 'marketplace', ref: w2.db.collection('marketplace').doc('listing1'), data: w2.db.store['marketplace/listing1'], senderUid: 'bobUid0002', ids: ['listing1'] });
+        assert.strictEqual(w2.db.store['marketplace/listing1'].description, BLOCKED);
+        assert.ok(w2.db.store['account_locks/bobUid0002']);
+        assert.ok(!w2.db.store['account_locks/aliceUid01']);
+        const mNote = Object.keys(w2.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w2.db.store[p].text; })[0];
+        assert.ok(/a marketplace listing/.test(mNote), mNote);
+
+        const w3 = world({ dm: true, seed: { 'marketplace_messages/mm1': { buyerUid: 'aliceUid01', sellerUid: 'bobUid0002', message: V12 } } });
+        const mm = await w3.server.handleMessage({ channel: 'marketplace_message', ref: w3.db.collection('marketplace_messages').doc('mm1'), data: w3.db.store['marketplace_messages/mm1'], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['mm1'] });
+        assert.strictEqual(w3.db.store['marketplace_messages/mm1'].message, BLOCKED);
+        assert.deepStrictEqual(mm.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        const mmNote = Object.keys(w3.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w3.db.store[p].text; })[0];
+        assert.ok(/a marketplace message/.test(mmNote), mmNote);
+
+        const w4 = world({ dm: true, seed: { 'notifications/n1': { senderId: 'bobUid0002', recipientId: 'aliceUid01', message: V12 } } });
+        await w4.server.handleMessage({ channel: 'notification', ref: w4.db.collection('notifications').doc('n1'), data: w4.db.store['notifications/n1'], senderUid: 'bobUid0002', ids: ['n1'] });
+        assert.strictEqual(w4.db.store['notifications/n1'].message, BLOCKED);
+        assert.ok(w4.db.store['account_locks/bobUid0002']);
+        assert.ok(!w4.db.store['account_locks/aliceUid01'], 'notification recipient is not locked');
+        const nNote = Object.keys(w4.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w4.db.store[p].text; })[0];
+        assert.ok(/a notification/.test(nNote), nNote);
+
+        const w5 = world({ dm: true });
+        const userRef = w5.db.collection('users').doc('aliceUid01');
+        await w5.server.handleMessage({ channel: 'bio', ref: userRef, data: { bio: V12 }, senderUid: 'aliceUid01', ids: ['aliceUid01', 'bio', 'e1'] });
+        assert.strictEqual(w5.db.store['users/aliceUid01'].bio, BLOCKED);
+        assert.ok(w5.db.store['account_locks/aliceUid01']);
+        const bNote = Object.keys(w5.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w5.db.store[p].text; })[0];
+        assert.ok(/a profile bio/.test(bNote), bNote);
+
+        const w6 = world({ dm: true, seed: { 'users/bobUid0002': { username: 'crewman_stencil', artistProfile: { bio: 'old', stageName: 'Crew' } } } });
+        await w6.server.handleMessage({
+            channel: 'artist_bio', ref: w6.db.collection('users').doc('bobUid0002'),
+            data: { bio: V12 }, fieldMap: { bio: 'artistProfile.bio' },
+            senderUid: 'bobUid0002', ids: ['bobUid0002', 'artist', 'e1'],
+        });
+        assert.strictEqual(w6.db.store['users/bobUid0002'].artistProfile.bio, BLOCKED);
+        assert.strictEqual(w6.db.store['users/bobUid0002'].artistProfile.stageName, 'Crew');
+        assert.ok(w6.db.store['account_locks/bobUid0002']);
+        const aNote = Object.keys(w6.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w6.db.store[p].text; })[0];
+        assert.ok(/an artist bio/.test(aNote), aNote);
+        noSeedAnywhere(w.db.store);
+        noSeedAnywhere(w2.db.store);
+        noSeedAnywhere(w3.db.store);
+        noSeedAnywhere(w4.db.store);
+        noSeedAnywhere(w5.db.store);
+        noSeedAnywhere(w6.db.store);
+    });
+
+    await test('index wires forum, marketplace, notification and bio guards', async function () {
+        const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        ['onForumPostSeedGuard', 'onForumReplySeedGuard', 'onMarketplaceSeedGuard', 'onMarketplaceMessageSeedGuard', 'onNotificationSeedGuard', 'onUserBioSeedGuard'].forEach(function (name) {
+            assert.ok(src.indexOf('exports.' + name) !== -1, name);
+        });
+        assert.ok(/fieldMap: \{ bio: 'artistProfile\.bio' \}/.test(src));
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

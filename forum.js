@@ -879,6 +879,11 @@ window.forumSubmitPost = async function() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, body])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -972,6 +977,12 @@ window.forumSubmitReply = async function(postId) {
     if (!isCleanText(body)) {
         if (status) status.innerHTML = '<span style="color:#ef4444;">Reply contains inappropriate language</span>';
         window._forumReplySubmitting = false; return;
+    }
+
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([body])) {
+        if (status) status.innerHTML = '';
+        window._forumReplySubmitting = false;
+        return;
     }
 
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';

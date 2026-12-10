@@ -409,6 +409,16 @@ test('chat and DM bodies render through the mask', function () {
     assert.ok(/esc\(_gcSeedMask\(m\.replyToText/.test(read('global-chat.js')));
     assert.ok(/bqSeedMask\(m\.text\)/.test(read('messaging.js')));
 });
+test('forum, marketplace, notifications and bios check before writing', function () {
+    checkedBeforeWrite(read('forum.js'), /window\.forumSubmitPost = async function/, "collection('forum_posts').add");
+    checkedBeforeWrite(read('forum.js'), /window\.forumSubmitReply = async function/, "collection('forum_replies').add");
+    checkedBeforeWrite(read('marketplace.js'), /window\.submitListing = function/, 'sendWithFreshUsername(');
+    checkedBeforeWrite(read('marketplace.js'), /window\.sendMarketMessage = function/, "collection('marketplace_messages').add");
+    checkedBeforeWrite(read('marketplace.js'), /window\.updateExistingListing = function/, "collection('marketplace').doc");
+    checkedBeforeWrite(read('notifications.js'), /window\.sendNotification = async function/, "collection('notifications').add");
+    checkedBeforeWrite(read('ranking.js'), /async function saveProfile\(/, "collection('users').doc");
+    checkedBeforeWrite(read('ranking.js'), /window\.saveArtistProfile = function/, 'artistProfile: profile');
+});
 test('bundle ships the guard ahead of messaging', function () {
     const build = read('build.sh');
     const m = /SOURCES="([^"]+)"/.exec(build);

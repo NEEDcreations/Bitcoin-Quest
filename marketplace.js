@@ -919,6 +919,7 @@ window.submitListing = function() {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     if (!auth || !auth.currentUser) {
         if (typeof showToast === 'function') showToast('🔒 Sign in to create a listing!');
@@ -1063,6 +1064,7 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';
 
@@ -1280,6 +1282,7 @@ window.updateExistingListing = function(listingId) {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     var updateData = {
         title: title.substring(0, 80),

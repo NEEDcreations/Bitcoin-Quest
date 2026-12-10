@@ -665,10 +665,10 @@ async function test(name, fn) {
         }
     });
 
-    await test('rules sha256 is pinned at 17758f6b (9a79bc3e plus the #452 Dec 9 round: DM preview names its writer, DM server time, no delete while locked or of a hidden message)', async function () {
+    await test('rules sha256 is pinned at fd392c10 (17758f6b plus forum, marketplace, notification and bio seed locks)', async function () {
         const crypto = require('crypto');
         const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'firestore.rules'))).digest('hex');
-        assert.strictEqual(sha, '17758f6b3e915b5766c47420a71e0b23b6149bb4785a13e3a1d00aef2084a6b9');
+        assert.strictEqual(sha, 'fd392c10598d0b2b7a2ac13d98e7e5180fb6a60de6977e3d2d2d799e3f3b3f1e');
     });
 
     await test('refusal text: linked accounts are told the 7 days count from the link; others keep the old text', async function () {

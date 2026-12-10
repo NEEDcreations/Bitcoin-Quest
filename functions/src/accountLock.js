@@ -19,14 +19,14 @@ const INCIDENTS = 'security_incidents';
 const REASON = 'seed_phrase';
 const LOCKED_TEXT = seedGuard.LOCKED_TEXT;
 const BLOCKED_TEXT = seedGuard.BLOCKED_TEXT;
-// ---- Decisions waiting on Phil (one-line change after he answers) ----
+// ---- Phil, Dec 9, 2026 ----
 // DM lock scope: true = lock both people in a DM, false = lock the sender only.
+// Phil: a recovery phrase in a DM locks both people. Keep true.
 const LOCK_DM_RECIPIENT = true;
-// Lock read error in the callable gate: 'open' lets the call through (current),
-// 'closed' refuses it with 503 "try again". Only the exact string 'open' fails
-// open; any other value (a typo, '', undefined) fails closed.
-const LOCK_READ_FAIL_MODE = 'open';
-// ----------------------------------------------------------------------
+// Lock read error in the callable gate. Only the exact string 'open' fails
+// open. Phil: if the lock list cannot be read, refuse with "try again".
+const LOCK_READ_FAIL_MODE = 'closed';
+// ---------------------------
 
 const WINDOWS = 'seed_guard_windows';
 const WINDOW_KEEP_MS = 10 * 60 * 1000;
@@ -48,12 +48,39 @@ const SCAN_FIELDS = Object.freeze({
     global_chat: ['text', 'caption', 'replyToText'],
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
+    forum_post: ['title', 'body'],
+    forum_reply: ['body'],
+    marketplace: ['title', 'description'],
+    marketplace_message: ['message'],
+    notification: ['message'],
+    bio: ['bio'],
+    artist_bio: ['bio'],
 });
 // The cross-message window reads the sender's own words only (a reply quote is
 // someone else's text and is checked on its own by scanFields).
 const WINDOW_FIELDS = Object.freeze({
     global_chat: ['text', 'caption'],
     dm: ['text', 'caption'],
+    forum_post: ['title', 'body'],
+    forum_reply: ['body'],
+    marketplace: ['title', 'description'],
+    marketplace_message: ['message'],
+    notification: ['message'],
+    bio: ['bio'],
+    artist_bio: ['bio'],
+});
+// Private two-person writes. LOCK_DM_RECIPIENT locks the other person too.
+const PAIR_CHANNELS = Object.freeze({ dm: true, marketplace_message: true });
+const SURFACE_LABEL = Object.freeze({
+    dm: 'a DM',
+    global_chat: 'global chat',
+    forum_post: 'a forum post',
+    forum_reply: 'a forum reply',
+    marketplace: 'a marketplace listing',
+    marketplace_message: 'a marketplace message',
+    notification: 'a notification',
+    bio: 'a profile bio',
+    artist_bio: 'an artist bio',
 });
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
@@ -62,6 +89,24 @@ const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
 function failsOpen(mode) { return mode === 'open'; }
 
 function uidOk(uid) { return typeof uid === 'string' && UID_RE.test(uid) && !NON_USER_UIDS[uid] && !/^tg_/.test(uid); }
+
+// ctx.fieldMap renames a scanned field when the stored path is nested
+// (artistProfile.bio). The value passed in ctx.data stays flat.
+function writeFieldName(ctx, field) {
+    return (ctx && ctx.fieldMap && ctx.fieldMap[field]) || field;
+}
+function storedFieldValue(doc, field, ctx) {
+    const path = writeFieldName(ctx, field);
+    if (!doc || typeof path !== 'string') return undefined;
+    if (path.indexOf('.') === -1) return doc[path];
+    const bits = path.split('.');
+    let cur = doc;
+    for (let i = 0; i < bits.length; i++) {
+        if (!cur || typeof cur !== 'object') return undefined;
+        cur = cur[bits[i]];
+    }
+    return cur;
+}
 
 // "crewman_stencil" -> "cr…l (15)". Enough to recognise, not to copy.
 function maskName(name) {
@@ -118,10 +163,12 @@ function alertText(inc) {
             inc.wordCount + ' words. The preview was hidden.' + lockedNote + skippedNote +
             ' Repeats from the same account are not alerted again for an hour. Review in the Admin panel > Locked accounts.';
     }
-    const where = inc.channel === 'dm' ? 'a DM' : 'global chat';
-    const who = inc.channel === 'dm'
+    const where = SURFACE_LABEL[inc.channel] || 'chat';
+    const pair = !!PAIR_CHANNELS[inc.channel];
+    const accountSurface = inc.channel === 'bio' || inc.channel === 'artist_bio';
+    const who = pair
         ? 'Sender ' + inc.senderMask + ', recipient ' + (inc.recipientMask || 'unknown') + '.'
-        : 'Sender ' + inc.senderMask + '.';
+        : (accountSurface ? 'Account ' : 'Sender ') + inc.senderMask + '.';
     const locked = inc.lockedMasks && inc.lockedMasks.length
         ? ' Locked: ' + inc.lockedMasks.join(', ') + '.'
         : ' No account was locked.';
@@ -373,10 +420,10 @@ function makeSeedGuardServer(deps) {
                 }
                 const patch = {};
                 fields.forEach(function (f) {
-                    const v = d[f];
+                    const v = (p === ctx.ref.path && d && typeof d[f] === 'string') ? d[f] : storedFieldValue(d, f, ctx);
                     if (typeof v !== 'string' || !v || v === BLOCKED_TEXT) return;
                     const listy = seedGuard.tokenStream(v).some(function (tk) { return tk.c !== 0; });
-                    if (listy) patch[f] = BLOCKED_TEXT;
+                    if (listy) patch[writeFieldName(ctx, f)] = BLOCKED_TEXT;
                 });
                 if (!Object.keys(patch).length && d.seedBlocked === true) continue;
                 patch.seedBlocked = true;
@@ -434,7 +481,7 @@ function makeSeedGuardServer(deps) {
         } else if (scan.hits.length) {
             const batch = db.batch();
             const patch = { seedBlocked: true, seedBlockedAt: FieldValue.serverTimestamp() };
-            scan.hits.forEach(function (f) { patch[f] = BLOCKED_TEXT; });
+            scan.hits.forEach(function (f) { patch[writeFieldName(ctx, f)] = BLOCKED_TEXT; });
             batch.update(ctx.ref, patch);
             batch.set(incRef, {
                 type: REASON,
@@ -465,11 +512,12 @@ function makeSeedGuardServer(deps) {
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
         const senderName = await usernameOf(senderUid);
-        const recipientName = channel === 'dm' ? await usernameOf(recipientUid) : '';
-        // Public channel: the sender. DM: both people (LOCK_DM_RECIPIENT).
+        const recipientName = PAIR_CHANNELS[channel] ? await usernameOf(recipientUid) : '';
+        // Public surface: the writer. A private pair (DM, marketplace message):
+        // both people when LOCK_DM_RECIPIENT is true.
         // A reply that only quotes a genuine original locks nobody.
         const targets = inc.quotedOnly === true ? [] : [senderUid];
-        if (channel === 'dm' && lockDmRecipient && inc.quotedOnly !== true) targets.push(recipientUid);
+        if (PAIR_CHANNELS[channel] && lockDmRecipient && inc.quotedOnly !== true) targets.push(recipientUid);
         const lockedMasks = [];
         const skippedMasks = [];
         const lockedUids = [];
@@ -493,7 +541,7 @@ function makeSeedGuardServer(deps) {
                 wordCount: inc.wordCount || scan.wordCount,
                 whenEt: etStamp(inc.createdAtMs || now()),
                 senderMask: maskName(senderName),
-                recipientMask: channel === 'dm' ? maskName(recipientName) : null,
+                recipientMask: PAIR_CHANNELS[channel] ? maskName(recipientName) : null,
                 lockedMasks: lockedMasks,
                 skippedMasks: skippedMasks,
             });
@@ -549,77 +597,149 @@ function makeSeedGuardServer(deps) {
         if (backed) return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
         // #452 N13: claim the per-writer-per-hour incident BEFORE the wait, with
         // create(), so parallel preview writes (the wait widens the window) give
-        // one incident, one lock and one alert, not one per write. Whoever loses
-        // the claim returns at once. A retry of the SAME event (same event id)
-        // that finds its own unfinished claim carries on where it stopped.
+        // one incident, one lock and one alert, not one per write. The claim is
+        // marked working so the other writes return at once.
+        // #452 N16: if that claim is left unfinished (the winner threw, and
+        // working was cleared), a later event finishes the lock and the alert
+        // once. A claim that is still working is left to its owner.
+        // #452 N17: an admin unlock inside the same hour is a new offence. The
+        // finished incident stays; the next preview uses the next id and locks
+        // and alerts again. A writer who is still locked is not alerted again.
         const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
-        const id = incidentId('dm_preview', [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)]);
-        const incRef = db.collection(INCIDENTS).doc(id);
         const eventId = String((ctx.ids && ctx.ids[2]) || '').slice(0, 120);
+        const baseParts = [writerOk ? writer : (ctx.ids && ctx.ids[0]) || 'unknown', 'preview', String(bucket)];
+        async function unlockedAgain(prevDoc) {
+            if (!writerOk) return false;
+            if (!prevDoc || !Array.isArray(prevDoc.lockedUids) || prevDoc.lockedUids.indexOf(writer) === -1) return false;
+            try { return !(await isLocked(db, writer)); }
+            catch (e) { return false; }
+        }
+        let id = '';
+        let incRef = null;
         let claimed = false;
-        try {
-            await incRef.create({
-                type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
-                senderUid: writerOk ? writer : null, recipientUid: null, wordCount: scan.wordCount,
-                fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
-                locksDone: false, lockedUids: [], claimEvent: eventId,
-                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
-            });
-            claimed = true;
-        } catch (e) {
-            if (!(e && (e.code === 6 || /already exists/i.test(String(e.message || ''))))) throw e; // trigger retries
-        }
         let prev = {};
-        if (!claimed) {
-            const have = await incRef.get();
-            prev = have.exists ? (have.data() || {}) : {};
-            const mine = !!eventId && prev.claimEvent === eventId && prev.backedByMessage !== true && !(prev.locksDone && prev.alerted);
-            if (!mine) return { hit: true, redacted: true, lockedUids: prev.lockedUids || [], previewOnly: true, repeat: true };
-        }
-        // #452 N11: the client writes the preview first and the message a moment
-        // later. The preview is hidden already, so wait a few seconds and read
-        // the newest message once more before locking and alerting from the
-        // preview alone; if the message is there its trigger owns the lock and
-        // the one alert, and this incident is only marked as backed by it.
-        // Nothing found, or any error: carry on exactly as before (detection is
-        // never skipped).
-        if (typeof ctx.refetchLatest === 'function') {
+        for (let gen = 0; gen < 8; gen++) {
+            const parts = gen === 0 ? baseParts : baseParts.concat(['r' + gen]);
+            id = incidentId('dm_preview', parts);
+            incRef = db.collection(INCIDENTS).doc(id);
             try {
-                await sleep(PREVIEW_RECHECK_MS);
-                const again = await ctx.refetchLatest();
-                if (again && again.message) backed = isBacked(again.message, Number(again.atMs) || 0);
-            } catch (e) { backed = false; }
-        }
-        if (backed) {
-            await incRef.set({ backedByMessage: true, backedAtMs: now() }, { merge: true });
-            return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
-        }
-        const names = [];
-        for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));
-        const lockedMasks = prev.lockedMasks || [];
-        const skippedMasks = prev.skippedMasks || [];
-        let lockedUids = prev.lockedUids || [];
-        if (!prev.locksDone) {
-            lockedUids = [];
-            lockedMasks.length = 0;
-            if (writerOk) {
-                const wName = await usernameOf(writer);
-                if (await isAdminAccount(writer)) skippedMasks.push(maskName(wName));
-                else { await lockAccount(writer, id, wName); lockedUids.push(writer); lockedMasks.push(maskName(wName)); }
+                await incRef.create({
+                    type: REASON, channel: 'dm_preview', messagePath: ctx.ref.path,
+                    senderUid: writerOk ? writer : null, recipientUid: null, wordCount: scan.wordCount,
+                    fields: scan.hits, splitAcrossMessages: false, quotedOnly: false, previewOnly: true,
+                    locksDone: false, lockedUids: [], claimEvent: eventId, working: true,
+                    createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+                });
+                claimed = true;
+                prev = {};
+                break;
+            } catch (e) {
+                if (!(e && (e.code === 6 || /already exists/i.test(String(e.message || ''))))) throw e; // trigger retries
+                const have = await incRef.get();
+                prev = have.exists ? (have.data() || {}) : {};
+                if (prev.locksDone === true && prev.alerted === true && await unlockedAgain(prev)) continue;
+                claimed = false;
+                break;
             }
-            await incRef.set({ locksDone: true, lockedUids: lockedUids, lockedMasks: lockedMasks, skippedMasks: skippedMasks }, { merge: true });
         }
-        let alert = null;
-        if (!prev.alerted) {
-            alert = await alertAdmins({
-                id: id, channel: 'dm', previewOnly: true, wordCount: scan.wordCount,
-                whenEt: etStamp(prev.createdAtMs || now()),
-                senderMask: names[0] || 'unknown', recipientMask: names[1] || 'unknown',
-                lockedMasks: lockedMasks, skippedMasks: skippedMasks,
-            });
-            await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
+        let hold = false;
+        const release = async function () {
+            if (!hold || !incRef) return;
+            hold = false;
+            try {
+                await db.runTransaction(async function (tx) {
+                    const s = await tx.get(incRef);
+                    if (!s.exists) return;
+                    const d = s.data() || {};
+                    if (d.locksDone === true && d.alerted === true) return;
+                    const owner = d.finishEvent || d.claimEvent || '';
+                    if (owner !== eventId || d.working !== true) return;
+                    tx.set(incRef, { working: false }, { merge: true });
+                });
+            } catch (e2) { /* the same event's retry can finish a stuck claim */ }
+        };
+        try {
+            if (!claimed) {
+                const took = await db.runTransaction(async function (tx) {
+                    const s = await tx.get(incRef);
+                    if (!s.exists) return 'missing';
+                    const d = s.data() || {};
+                    if (d.backedByMessage === true) return 'backed';
+                    if (d.locksDone === true && d.alerted === true) return 'done';
+                    const owner = d.finishEvent || d.claimEvent || '';
+                    if (d.working === true && owner && owner !== eventId) return 'busy';
+                    tx.set(incRef, { working: true, finishEvent: eventId }, { merge: true });
+                    return 'go';
+                });
+                if (took === 'backed') return { hit: true, redacted: true, lockedUids: [], backedByMessage: true, repeat: true };
+                if (took !== 'go') {
+                    return { hit: true, redacted: true, lockedUids: prev.lockedUids || [], previewOnly: true, repeat: true };
+                }
+                const again = await incRef.get();
+                prev = again.exists ? (again.data() || {}) : prev;
+            }
+            hold = true;
+            // #452 N11: the client writes the preview first and the message a moment
+            // later. The preview is hidden already, so wait a few seconds and read
+            // the newest message once more before locking and alerting from the
+            // preview alone; if the message is there its trigger owns the lock and
+            // the one alert, and this incident is only marked as backed by it.
+            // Nothing found, or any error: carry on exactly as before (detection is
+            // never skipped).
+            if (typeof ctx.refetchLatest === 'function') {
+                try {
+                    await sleep(PREVIEW_RECHECK_MS);
+                    const again = await ctx.refetchLatest();
+                    if (again && again.message) backed = isBacked(again.message, Number(again.atMs) || 0);
+                } catch (e) { backed = false; }
+            }
+            if (backed) {
+                await incRef.set({ backedByMessage: true, backedAtMs: now(), working: false }, { merge: true });
+                hold = false;
+                return { hit: true, redacted: true, lockedUids: [], backedByMessage: true };
+            }
+            const freshSnap = await incRef.get();
+            const fresh = freshSnap.exists ? (freshSnap.data() || {}) : {};
+            if (fresh.backedByMessage === true) {
+                hold = false;
+                return { hit: true, redacted: true, lockedUids: [], backedByMessage: true, repeat: true };
+            }
+            if (fresh.locksDone === true && fresh.alerted === true) {
+                hold = false;
+                return { hit: true, redacted: true, lockedUids: fresh.lockedUids || [], previewOnly: true, repeat: true };
+            }
+            const names = [];
+            for (let i = 0; i < participants.length && i < 2; i++) names.push(maskName(await usernameOf(participants[i])));
+            const lockedMasks = [];
+            const skippedMasks = [];
+            let lockedUids = fresh.lockedUids || [];
+            if (fresh.locksDone !== true) {
+                lockedUids = [];
+                if (writerOk) {
+                    const wName = await usernameOf(writer);
+                    if (await isAdminAccount(writer)) skippedMasks.push(maskName(wName));
+                    else { await lockAccount(writer, id, wName); lockedUids.push(writer); lockedMasks.push(maskName(wName)); }
+                }
+                await incRef.set({ locksDone: true, lockedUids: lockedUids, lockedMasks: lockedMasks, skippedMasks: skippedMasks }, { merge: true });
+            }
+            let alert = null;
+            if (fresh.alerted !== true) {
+                alert = await alertAdmins({
+                    id: id, channel: 'dm', previewOnly: true, wordCount: fresh.wordCount || scan.wordCount,
+                    whenEt: etStamp(fresh.createdAtMs || prev.createdAtMs || now()),
+                    senderMask: names[0] || 'unknown', recipientMask: names[1] || 'unknown',
+                    lockedMasks: lockedMasks.length ? lockedMasks : (fresh.lockedMasks || []),
+                    skippedMasks: skippedMasks.length ? skippedMasks : (fresh.skippedMasks || []),
+                });
+                await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert, working: false }, { merge: true });
+            } else {
+                await incRef.set({ working: false }, { merge: true });
+            }
+            hold = false;
+            return { hit: true, redacted: true, lockedUids: lockedUids, previewOnly: true, alert: alert };
+        } finally {
+            await release();
         }
-        return { hit: true, redacted: true, lockedUids: lockedUids, previewOnly: true, alert: alert };
     }
 
     // #452 N12: the retry cutoff dropped an event. Alert admins with text only
@@ -865,8 +985,9 @@ function makeAdminAccountLocks(deps) {
             });
             tx.delete(lockRef);
             // The sender's cross-message window records (shape codes only).
-            tx.delete(db.collection(WINDOWS).doc('global_chat_' + uid.replace(/[^A-Za-z0-9:_-]/g, '_')));
-            tx.delete(db.collection(WINDOWS).doc('dm_' + uid.replace(/[^A-Za-z0-9:_-]/g, '_')));
+            ['global_chat', 'dm', 'forum_post', 'forum_reply', 'marketplace', 'marketplace_message', 'notification', 'bio', 'artist_bio'].forEach(function (ch) {
+                tx.delete(db.collection(WINDOWS).doc((ch + '_' + uid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300)));
+            });
             return true;
         });
         return { ok: true, changed: changed };

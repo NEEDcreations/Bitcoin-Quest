@@ -161,6 +161,66 @@ const parts = emu.split(':');
         await expect('locked user clears the server sats flags', function () {
             return updateDoc(doc(bob, 'users', 'bobuid1'), { satsDisabled: false, withdrawals_disabled: false });
         }, false);
+        const forumPost = { title: 'A valid forum title', authorId: 'aliceuid', authorName: 'alice', createdAt: serverTimestamp() };
+        await expect('unlocked user creates a forum post', function () {
+            return setDoc(doc(alice, 'forum_posts', 'postalice1'), forumPost);
+        }, true);
+        await expect('locked user creates a forum post', function () {
+            return setDoc(doc(bob, 'forum_posts', 'postbob001'), Object.assign({}, forumPost, { authorId: 'bobuid1', authorName: 'bobby' }));
+        }, false);
+        const reply = { postId: 'postalice1', body: 'A reply body', authorId: 'aliceuid', authorName: 'alice', createdAt: serverTimestamp() };
+        await expect('unlocked user creates a forum reply', function () {
+            return setDoc(doc(alice, 'forum_replies', 'replyalice'), reply);
+        }, true);
+        await expect('locked user creates a forum reply', function () {
+            return setDoc(doc(bob, 'forum_replies', 'replybob01'), Object.assign({}, reply, { authorId: 'bobuid1', authorName: 'bobby' }));
+        }, false);
+        const listingId = 'abcdEFGHijklMNOPqrst';
+        function listing(uid, name) {
+            return {
+                title: 'A book', description: 'nice', priceSats: 100, category: 'books', condition: 'good',
+                imageUrl: null, lightningAddress: null, shipping: false, localPickup: false,
+                sellerUid: uid, sellerName: name, sellerRank: '', status: 'active', views: 0, saves: 0,
+                createdAt: serverTimestamp(),
+            };
+        }
+        await expect('unlocked user creates a marketplace listing', function () {
+            return setDoc(doc(alice, 'marketplace', listingId), listing('aliceuid', 'alice'));
+        }, true);
+        await expect('locked user creates a marketplace listing', function () {
+            return setDoc(doc(bob, 'marketplace', 'bbbbbbbbbbbbbbbbbbbb'), listing('bobuid1', 'bobby'));
+        }, false);
+        await expect('unlocked user sends a marketplace message', function () {
+            return setDoc(doc(alice, 'marketplace_messages', 'mmalice01'), { buyerUid: 'aliceuid', sellerUid: 'bobuid1', listingId: listingId, message: 'hello' });
+        }, true);
+        await expect('locked user sends a marketplace message', function () {
+            return setDoc(doc(bob, 'marketplace_messages', 'mmbob0001'), { buyerUid: 'bobuid1', sellerUid: 'aliceuid', listingId: listingId, message: 'hello' });
+        }, false);
+        function notice(sender) {
+            return {
+                recipientId: 'carouid', senderId: sender, senderName: 'x', type: 'mention',
+                message: 'hello there', targetType: null, targetId: null,
+                read: false, createdAt: serverTimestamp(),
+            };
+        }
+        await expect('unlocked user creates a notification', function () {
+            return setDoc(doc(alice, 'notifications', 'noticalice'), notice('aliceuid'));
+        }, true);
+        await expect('locked user creates a notification', function () {
+            return setDoc(doc(bob, 'notifications', 'noticbob01'), notice('bobuid1'));
+        }, false);
+        await expect('unlocked user sets a bio', function () {
+            return updateDoc(doc(alice, 'users', 'aliceuid'), { bio: 'learning bitcoin' });
+        }, true);
+        await expect('locked user sets a bio', function () {
+            return updateDoc(doc(bob, 'users', 'bobuid1'), { bio: 'should not save' });
+        }, false);
+        await expect('locked user sets an artist bio', function () {
+            return updateDoc(doc(bob, 'users', 'bobuid1'), { artistProfile: { bio: 'should not save' } });
+        }, false);
+        await expect('unlocked user sets an artist bio', function () {
+            return updateDoc(doc(alice, 'users', 'aliceuid'), { artistProfile: { bio: 'plays guitar', stageName: 'Ada' } });
+        }, true);
     } finally {
         await env.cleanup();
     }

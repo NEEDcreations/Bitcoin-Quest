@@ -10207,9 +10207,10 @@ exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
 });
 
 // ================================================================
-// SEED PHRASE GUARD: a chat or DM message that looks like a 12-24 word seed
-// phrase is hidden at once, the account(s) are locked (DM: both people;
-// global chat: the sender), and admins are alerted with masked names only.
+// SEED PHRASE GUARD: a chat, DM, forum, marketplace, notification, or bio
+// write that looks like a 12-24 word seed phrase is hidden at once, the
+// account(s) are locked (DM and marketplace messages: both people; every
+// other surface: the writer), and admins are alerted with masked names only.
 // Locked accounts are refused by every claim, withdrawal and reward callable.
 // Only an admin can unlock (adminAccountLocks). See src/accountLock.js.
 // ================================================================
@@ -10344,6 +10345,118 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data));
     return null;
 }), 'DM');
+// Forum, marketplace, notifications, and bios. Same redact / lock / alert
+// path as chat. A locked account is also stopped by the rules. Edits that
+// do not change the scanned text are ignored, and our own redaction write
+// (seedBlocked false -> true, text already hidden) is not processed again.
+function _seedOwnRedaction(before, after, fields) {
+    const hit = accountLock.scanFields(after, fields).hits.length > 0;
+    if (before.seedBlocked !== true && after.seedBlocked === true && !hit) return true;
+    const changed = fields.some(function (f) { return before[f] !== after[f]; });
+    if (!hit && after.seedBlocked !== true && !changed) return true;
+    return false;
+}
+async function _seedSurface(channel, ref, data, senderUid, recipientUid, ids, atMs) {
+    await seedGuardServer.handleMessage({
+        channel: channel, ref: ref, data: data,
+        senderUid: String(senderUid || ''),
+        recipientUid: recipientUid ? String(recipientUid) : '',
+        ids: ids, atMs: atMs || 0,
+    });
+}
+exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data));
+    return null;
+}), 'forum post');
+exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_post;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum post edit');
+exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data));
+    return null;
+}), 'forum reply');
+exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_reply;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum reply edit');
+exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data));
+    return null;
+}), 'marketplace listing');
+exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.marketplace;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'marketplace listing edit');
+exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    const buyer = String(data.buyerUid || '');
+    const seller = String(data.sellerUid || '');
+    await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller && seller !== buyer ? seller : '', [event.params.msgId], _seedGuardCreateMs(event.data));
+    return null;
+}), 'marketplace message');
+exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    // Server reward notices have no sender. A hit there is still hidden.
+    // The recipient is not locked: they did not write the text.
+    await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data));
+    return null;
+}), 'notification');
+exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const beforeSnap = event.data.before;
+    const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : {};
+    const data = after.data() || {};
+    const uid = String(event.params.uid || '');
+    const bio = typeof data.bio === 'string' ? data.bio : '';
+    const prevBio = typeof before.bio === 'string' ? before.bio : '';
+    const artist = data.artistProfile && typeof data.artistProfile.bio === 'string' ? data.artistProfile.bio : '';
+    const prevArtist = before.artistProfile && typeof before.artistProfile.bio === 'string' ? before.artistProfile.bio : '';
+    const blocked = accountLock.BLOCKED_TEXT;
+    if (bio !== prevBio && bio && bio !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'bio', ref: after.ref, data: { bio: bio },
+            senderUid: uid, ids: [uid, 'bio', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    if (artist !== prevArtist && artist && artist !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'artist_bio', ref: after.ref, data: { bio: artist },
+            fieldMap: { bio: 'artistProfile.bio' },
+            senderUid: uid, ids: [uid, 'artist', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    return null;
+}), 'profile bio');
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
     runWith: { enforceAppCheck: true },
     functionsV1: functionsV1,
