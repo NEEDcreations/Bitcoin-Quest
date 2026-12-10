@@ -26,9 +26,10 @@ const LOCK_DM_RECIPIENT = true;
 // Lock read error in the callable gate. Only the exact string 'open' fails
 // open. Phil: if the lock list cannot be read, refuse with "try again".
 const LOCK_READ_FAIL_MODE = 'closed';
-// Marketplace messages. false = lock the buyer only. true = also lock the
-// seller of the real listing. Buyer-only until Phil decides.
-const LOCK_MARKET_SELLER = false;
+// Marketplace messages. Phil, Dec 10, 2026: a recovery phrase locks both the
+// buyer and the seller of the real listing. A missing listing still locks
+// only the buyer, because there is no seller to lock.
+const LOCK_MARKET_SELLER = true;
 // ---------------------------
 
 const WINDOWS = 'seed_guard_windows';
@@ -509,6 +510,42 @@ function makeSeedGuardServer(deps) {
         return firstError;
     }
 
+    // Standalone posts are deleted after the lock. A profile bio is a field
+    // on the user document, so only that field is cleared. A DM preview is
+    // the conversation's last line; the conversation stays and the line is
+    // already replaced before the lock.
+    const DELETE_POST = Object.freeze({
+        global_chat: true, dm: true, forum_post: true, forum_reply: true,
+        marketplace: true, marketplace_message: true, notification: true,
+    });
+    function postedPaths(inc, ctx, windowInfo) {
+        if (windowInfo && Array.isArray(windowInfo.refs) && windowInfo.refs.length) return windowInfo.refs;
+        if (inc && Array.isArray(inc.windowPaths) && inc.windowPaths.length) return inc.windowPaths;
+        return ctx && ctx.ref ? [ctx.ref.path] : [];
+    }
+    async function removePosted(channel, ctx, paths) {
+        const list = [];
+        (paths || []).forEach(function (p) {
+            if (typeof p === 'string' && p && list.indexOf(p) === -1) list.push(p);
+        });
+        let firstError = null;
+        for (let i = 0; i < list.length; i++) {
+            const p = list[i];
+            try {
+                if (DELETE_POST[channel]) {
+                    await db.doc(p).delete();
+                } else if (channel === 'bio' || channel === 'artist_bio') {
+                    await db.doc(p).update({ [writeFieldName(ctx, 'bio')]: '' });
+                }
+            } catch (e) {
+                const msg = String((e && (e.code || e.message)) || '');
+                if (/NOT_FOUND|not-found|^5$/.test(msg) || (e && e.code === 5)) continue;
+                if (!firstError) firstError = e;
+            }
+        }
+        return firstError;
+    }
+
     // ctx: { channel: 'global_chat'|'dm'|'dm_preview', ref, data, senderUid,
     //        recipientUid, convoRef (dm), ids: [..] }
     async function handleMessage(ctx) {
@@ -581,7 +618,13 @@ function makeSeedGuardServer(deps) {
         const incSnap = await incRef.get();
         const inc = incSnap.exists ? (incSnap.data() || {}) : null;
         if (!inc) return { hit: true, redacted: scan.hits.length > 0 };
-        if (inc.locksDone && inc.alerted) return { hit: true, redacted: scan.hits.length > 0, repeat: true };
+        // A retry that already locked and alerted still removes the post if
+        // an earlier delete did not finish.
+        if (inc.locksDone && inc.alerted) {
+            const removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
+            if (removeError) throw removeError;
+            return { hit: true, redacted: true, removed: true, repeat: true };
+        }
 
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;
@@ -610,6 +653,13 @@ function makeSeedGuardServer(deps) {
         }
         if (!inc.locksDone) await incRef.set({ locksDone: true, lockedUids: lockedUids }, { merge: true });
 
+        // The phrase is already replaced. Delete the post now, before the
+        // admin alert, so a slow email does not leave it up. If a preview
+        // cleanup failed, keep the hidden post so the retry can finish that
+        // cleanup, then delete.
+        let removeError = null;
+        if (!redactError) removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
+
         let alert = null;
         if (!inc.alerted) {
             alert = await alertAdmins({
@@ -625,7 +675,8 @@ function makeSeedGuardServer(deps) {
             await incRef.set({ alerted: true, alertedAtMs: now(), alertCounts: alert }, { merge: true });
         }
         if (redactError) throw redactError; // locks and alert are done; retry the redaction
-        return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, lockedUids: lockedUids, alert: alert };
+        if (removeError) throw removeError;
+        return { hit: true, redacted: scan.hits.length > 0 || !!windowInfo, removed: true, lockedUids: lockedUids, alert: alert };
     }
 
     // DM conversation preview (lastMessage on dm_conversations/{cid}). The

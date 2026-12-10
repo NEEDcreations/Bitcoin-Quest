@@ -97,6 +97,7 @@ function makeDb(seed) {
                 write(p, d, false);
             },
             update: async function (d) { write(p, d, true, true); },
+            delete: async function () { delete store[p]; },
         };
     }
     return {
@@ -169,9 +170,7 @@ function noSeedAnywhere(store) {
             senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['aliceUid01_bobUid0002', 'm1'],
         });
         assert.strictEqual(out.hit, true);
-        const msg = w.db.store[ref.path];
-        assert.strictEqual(msg.text, BLOCKED);
-        assert.strictEqual(msg.seedBlocked, true);
+        assert.ok(!w.db.store[ref.path], 'message deleted after the lock');
         assert.strictEqual(w.db.store['dm_conversations/aliceUid01_bobUid0002'].lastMessage, BLOCKED);
         const inc = w.db.store['security_incidents/seed_dm_aliceUid01_bobUid0002_m1'];
         assert.ok(inc);
@@ -215,7 +214,7 @@ function noSeedAnywhere(store) {
         const w = world({ seed: { 'global_chat/g1': { uid: 'bobUid0002', name: 'crewman_stencil', text: V24 } } });
         const ref = w.db.collection('global_chat').doc('g1');
         await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g1'], senderUid: 'bobUid0002', ids: ['g1'] });
-        assert.strictEqual(w.db.store['global_chat/g1'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/g1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.ok(!w.db.store['account_locks/aliceUid01']);
         const inc = w.db.store['security_incidents/seed_global_chat_g1'];
@@ -231,8 +230,7 @@ function noSeedAnywhere(store) {
         } });
         const ref = w.db.collection('global_chat').doc('g2');
         await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g2'], senderUid: 'aliceUid01', ids: ['g2'] });
-        assert.strictEqual(w.db.store['global_chat/g2'].replyToText, BLOCKED);
-        assert.strictEqual(w.db.store['global_chat/g2'].text, 'what is this?');
+        assert.ok(!w.db.store['global_chat/g2'], 'deleted after the lock');
         assert.ok(!w.db.store['account_locks/aliceUid01']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2'].quotedOnly, true);
     });
@@ -244,7 +242,7 @@ function noSeedAnywhere(store) {
             'global_chat/g2c': { uid: 'aliceUid01', name: 'alice_wonder', text: 'no reply id', replyToText: V12 },
         } });
         await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('g2b'), data: w.db.store['global_chat/g2b'], senderUid: 'aliceUid01', ids: ['g2b'] });
-        assert.strictEqual(w.db.store['global_chat/g2b'].replyToText, BLOCKED);
+        assert.ok(!w.db.store['global_chat/g2b'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g2b'].quotedOnly, false);
         const w2 = world({ seed: { 'global_chat/g2c': { uid: 'aliceUid01', text: 'no reply id', replyToText: V12 } } });
@@ -286,8 +284,9 @@ function noSeedAnywhere(store) {
         await assert.rejects(w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g4'], senderUid: 'bobUid0002', ids: ['g4'] }));
         assert.strictEqual(w.db.store['global_chat/g4'].text, BLOCKED);
         w.db.runTransaction = realTx;
-        // Retry sees the redacted doc (seedBlocked) and completes.
+        // Retry sees the redacted doc (seedBlocked), finishes the lock, then deletes the post.
         await w.server.handleMessage({ channel: 'global_chat', ref: ref, data: w.db.store['global_chat/g4'], senderUid: 'bobUid0002', ids: ['g4'] });
+        assert.ok(!w.db.store['global_chat/g4'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_g4'].alerted, true);
         const n1 = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).length;
@@ -319,7 +318,7 @@ function noSeedAnywhere(store) {
         for (const id of ['s1', 's2', 's3']) {
             await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc(id), data: w.db.store['global_chat/' + id], senderUid: 'bobUid0002', ids: [id] });
         }
-        ['s1', 's2', 's3'].forEach(function (id) { assert.strictEqual(w.db.store['global_chat/' + id].text, BLOCKED, id); });
+        ['s1', 's2', 's3'].forEach(function (id) { assert.ok(!w.db.store['global_chat/' + id], 'deleted after the lock', id); });
         assert.ok(w.db.store['account_locks/bobUid0002']);
         noSeedAnywhere(w.db.store);
         const win = w.db.store['seed_guard_windows/global_chat_bobUid0002'];
@@ -435,8 +434,8 @@ function noSeedAnywhere(store) {
         assert.ok(win.expireAt, 'expireAt set (TTL policy in firestore.indexes.json)');
         w.db.store['global_chat/h2'] = { uid: 'bobUid0002', text: W12.slice(6).join(' '), ts: T0 + 30000 };
         await sendAll(w, ['h2']);
-        assert.strictEqual(w.db.store['global_chat/h1'].text, BLOCKED);
-        assert.strictEqual(w.db.store['global_chat/h2'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/h1'], 'deleted after the lock');
+        assert.ok(!w.db.store['global_chat/h2'], 'deleted after the lock');
         assert.deepStrictEqual(w.db.store['seed_guard_windows/global_chat_bobUid0002'].entries, []);
         assert.ok(w.db.store['account_locks/bobUid0002']);
     });
@@ -449,7 +448,7 @@ function noSeedAnywhere(store) {
             'global_chat/q4': { uid: 'bobUid0002', text: W12.slice(9).join(' '), ts: T0 + 30000 },
         } });
         await sendAll(w, ['q1', 'q2', 'q3', 'q4']);
-        ['q1', 'q2', 'q3', 'q4'].forEach(function (id) { assert.strictEqual(w.db.store['global_chat/' + id].text, BLOCKED, id); });
+        ['q1', 'q2', 'q3', 'q4'].forEach(function (id) { assert.ok(!w.db.store['global_chat/' + id], 'deleted after the lock', id); });
         assert.ok(w.db.store['account_locks/bobUid0002']);
     });
 
@@ -459,8 +458,8 @@ function noSeedAnywhere(store) {
             'global_chat/c2': { uid: 'bobUid0002', text: W12.slice(6).join(' '), ts: T0 + 30000 },
         } });
         await sendAll(w, ['c1', 'c2']);
-        assert.strictEqual(w.db.store['global_chat/c1'].caption, BLOCKED);
-        assert.strictEqual(w.db.store['global_chat/c2'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/c1'], 'deleted after the lock');
+        assert.ok(!w.db.store['global_chat/c2'], 'deleted after the lock');
         noSeedAnywhere(w.db.store);
         const dump = JSON.stringify(w.db.store);
         W12.forEach(function (word) { assert.ok(dump.indexOf(' ' + word + ' ') === -1, word); });
@@ -472,7 +471,7 @@ function noSeedAnywhere(store) {
         delete w.db.store['global_chat/e1'];
         w.db.store['global_chat/e2'] = { uid: 'bobUid0002', text: W12.slice(6).join(' '), ts: T0 + 30000 };
         await sendAll(w, ['e2']);
-        assert.strictEqual(w.db.store['global_chat/e2'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/e2'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_e2'].alerted, true);
         assert.ok(!w.db.store['global_chat/e1'], 'deleted doc not recreated');
@@ -487,8 +486,8 @@ function noSeedAnywhere(store) {
         await assert.rejects(sendAll(w, ['f2']));
         w.db.runTransaction = realTx;
         await sendAll(w, ['f2']);
-        assert.strictEqual(w.db.store['global_chat/f1'].text, BLOCKED);
-        assert.strictEqual(w.db.store['global_chat/f2'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/f1'], 'deleted after the lock');
+        assert.ok(!w.db.store['global_chat/f2'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
     });
 
@@ -508,7 +507,7 @@ function noSeedAnywhere(store) {
         w.admin.authApi.getUser = realGet;
         await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('r2'), data: original, senderUid: 'bobUid0002', ids: ['r2'] });
         await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('r2'), data: original, senderUid: 'bobUid0002', ids: ['r2'] });
-        assert.strictEqual(w.db.store['global_chat/r1'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/r1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.strictEqual(Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).length, 1);
     });
@@ -523,8 +522,8 @@ function noSeedAnywhere(store) {
             const ref = convoRef.collection('messages').doc(id);
             await w.server.handleMessage({ channel: 'dm', ref: ref, data: w.db.store[ref.path], convoRef: convoRef, senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['aliceUid01_bobUid0002', id], atMs: at });
         }
-        assert.strictEqual(w.db.store['dm_conversations/aliceUid01_bobUid0002/messages/d1'].text, BLOCKED);
-        assert.strictEqual(w.db.store['dm_conversations/aliceUid01_bobUid0002/messages/d2'].text, BLOCKED);
+        assert.ok(!w.db.store['dm_conversations/aliceUid01_bobUid0002/messages/d1'], 'deleted after the lock');
+        assert.ok(!w.db.store['dm_conversations/aliceUid01_bobUid0002/messages/d2'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
     });
 
@@ -534,7 +533,7 @@ function noSeedAnywhere(store) {
             'global_chat/qq1': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyTo: 'orig0003', replyToText: V12 },
         } });
         await sendAll(w, ['qq1']);
-        assert.strictEqual(w.db.store['global_chat/qq1'].replyToText, BLOCKED);
+        assert.ok(!w.db.store['global_chat/qq1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
         assert.strictEqual(w.db.store['security_incidents/seed_global_chat_qq1'].quotedOnly, false);
     });
@@ -564,7 +563,7 @@ function noSeedAnywhere(store) {
     await test('Telegram-bridged sender (tg_...) is never locked', async function () {
         const w = world({ seed: { 'global_chat/tg1': { uid: 'tg_12345', text: V12 } } });
         await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('tg1'), data: w.db.store['global_chat/tg1'], senderUid: 'tg_12345', ids: ['tg1'] });
-        assert.strictEqual(w.db.store['global_chat/tg1'].text, BLOCKED);
+        assert.ok(!w.db.store['global_chat/tg1'], 'deleted after the lock');
         assert.ok(!w.db.store['account_locks/tg_12345']);
     });
 
@@ -890,8 +889,8 @@ function noSeedAnywhere(store) {
         await dmSend(w, X, 'aliceUid01_bobUid0002', 'x1', T0, 'bobUid0002');
         assert.strictEqual(w.db.store[X].lastMessage, half1, 'one half alone is not a hit');
         await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03');
-        assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED);
-        assert.strictEqual(w.db.store[B + '/messages/b1'].text, BLOCKED);
+        assert.ok(!w.db.store[X + '/messages/x1'], 'deleted after the lock');
+        assert.ok(!w.db.store[B + '/messages/b1'], 'deleted after the lock');
         assert.strictEqual(w.db.store[B].lastMessage, BLOCKED, 'newest conversation preview');
         assert.strictEqual(w.db.store[X].lastMessage, BLOCKED, 'the other conversation preview');
         assert.ok(w.db.store['account_locks/aliceUid01']);
@@ -902,7 +901,7 @@ function noSeedAnywhere(store) {
         const w = n10world({ [X]: { participants: ['aliceUid01', 'bobUid0002'], lastMessage: 'see you at 5', lastSenderUid: 'bobUid0002' } });
         await dmSend(w, X, 'aliceUid01_bobUid0002', 'x1', T0, 'bobUid0002');
         await dmSend(w, B, 'aliceUid01_carolUid03', 'b1', T0 + 20000, 'carolUid03');
-        assert.strictEqual(w.db.store[X + '/messages/x1'].text, BLOCKED);
+        assert.ok(!w.db.store[X + '/messages/x1'], 'deleted after the lock');
         assert.strictEqual(w.db.store[X].lastMessage, 'see you at 5');
     });
 
@@ -940,7 +939,7 @@ function noSeedAnywhere(store) {
         } });
         await dmSend(w, X, 'aliceUid01_bobUid0002', 'y1', T0, 'bobUid0002');
         await dmSend(w, X, 'aliceUid01_bobUid0002', 'y2', T0 + 20000, 'bobUid0002');
-        assert.strictEqual(w.db.store[X + '/messages/y1'].text, BLOCKED);
+        assert.ok(!w.db.store[X + '/messages/y1'], 'deleted after the lock');
         assert.strictEqual(w.db.store[X].lastMessage, BLOCKED);
     });
 
@@ -1265,20 +1264,18 @@ function noSeedAnywhere(store) {
             'forum_replies/r1': { authorId: 'bobUid0002', body: V12 },
         } });
         await w.server.handleMessage({ channel: 'forum_post', ref: w.db.collection('forum_posts').doc('p1'), data: w.db.store['forum_posts/p1'], senderUid: 'aliceUid01', ids: ['p1'] });
-        assert.strictEqual(w.db.store['forum_posts/p1'].body, BLOCKED);
-        assert.strictEqual(w.db.store['forum_posts/p1'].title, 'Hello there friends');
-        assert.strictEqual(w.db.store['forum_posts/p1'].seedBlocked, true);
+        assert.ok(!w.db.store['forum_posts/p1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
         const postNote = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; })[0];
         assert.ok(/a forum post/.test(postNote), postNote);
 
         await w.server.handleMessage({ channel: 'forum_reply', ref: w.db.collection('forum_replies').doc('r1'), data: w.db.store['forum_replies/r1'], senderUid: 'bobUid0002', ids: ['r1'] });
-        assert.strictEqual(w.db.store['forum_replies/r1'].body, BLOCKED);
+        assert.ok(!w.db.store['forum_replies/r1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/bobUid0002']);
 
         const w2 = world({ dm: true, seed: { 'marketplace/listing1': { sellerUid: 'bobUid0002', title: 'Book', description: V12 } } });
         await w2.server.handleMessage({ channel: 'marketplace', ref: w2.db.collection('marketplace').doc('listing1'), data: w2.db.store['marketplace/listing1'], senderUid: 'bobUid0002', ids: ['listing1'] });
-        assert.strictEqual(w2.db.store['marketplace/listing1'].description, BLOCKED);
+        assert.ok(!w2.db.store['marketplace/listing1'], 'deleted after the lock');
         assert.ok(w2.db.store['account_locks/bobUid0002']);
         assert.ok(!w2.db.store['account_locks/aliceUid01']);
         const mNote = Object.keys(w2.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w2.db.store[p].text; })[0];
@@ -1286,15 +1283,15 @@ function noSeedAnywhere(store) {
 
         const w3 = world({ dm: true, seed: { 'marketplace_messages/mm1': { buyerUid: 'aliceUid01', sellerUid: 'bobUid0002', message: V12 } } });
         const mm = await w3.server.handleMessage({ channel: 'marketplace_message', ref: w3.db.collection('marketplace_messages').doc('mm1'), data: w3.db.store['marketplace_messages/mm1'], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['mm1'] });
-        assert.strictEqual(w3.db.store['marketplace_messages/mm1'].message, BLOCKED);
-        assert.deepStrictEqual(mm.lockedUids, ['aliceUid01'], 'seller lock stays off until Phil decides');
-        assert.ok(!w3.db.store['account_locks/bobUid0002']);
+        assert.ok(!w3.db.store['marketplace_messages/mm1'], 'deleted after the lock');
+        assert.deepStrictEqual(mm.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        assert.ok(w3.db.store['account_locks/bobUid0002']);
         const mmNote = Object.keys(w3.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w3.db.store[p].text; })[0];
         assert.ok(/a marketplace message/.test(mmNote), mmNote);
 
         const w4 = world({ dm: true, seed: { 'notifications/n1': { senderId: 'bobUid0002', recipientId: 'aliceUid01', message: V12 } } });
         await w4.server.handleMessage({ channel: 'notification', ref: w4.db.collection('notifications').doc('n1'), data: w4.db.store['notifications/n1'], senderUid: 'bobUid0002', ids: ['n1'] });
-        assert.strictEqual(w4.db.store['notifications/n1'].message, BLOCKED);
+        assert.ok(!w4.db.store['notifications/n1'], 'deleted after the lock');
         assert.ok(w4.db.store['account_locks/bobUid0002']);
         assert.ok(!w4.db.store['account_locks/aliceUid01'], 'notification recipient is not locked');
         const nNote = Object.keys(w4.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w4.db.store[p].text; })[0];
@@ -1303,7 +1300,8 @@ function noSeedAnywhere(store) {
         const w5 = world({ dm: true });
         const userRef = w5.db.collection('users').doc('aliceUid01');
         await w5.server.handleMessage({ channel: 'bio', ref: userRef, data: { bio: V12 }, senderUid: 'aliceUid01', ids: ['aliceUid01', 'bio', 'e1'] });
-        assert.strictEqual(w5.db.store['users/aliceUid01'].bio, BLOCKED);
+        assert.strictEqual(w5.db.store['users/aliceUid01'].bio, '');
+        assert.ok(w5.db.store['users/aliceUid01'].username);
         assert.ok(w5.db.store['account_locks/aliceUid01']);
         const bNote = Object.keys(w5.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w5.db.store[p].text; })[0];
         assert.ok(/a profile bio/.test(bNote), bNote);
@@ -1314,7 +1312,7 @@ function noSeedAnywhere(store) {
             data: { bio: V12 }, fieldMap: { bio: 'artistProfile.bio' },
             senderUid: 'bobUid0002', ids: ['bobUid0002', 'artist', 'e1'],
         });
-        assert.strictEqual(w6.db.store['users/bobUid0002'].artistProfile.bio, BLOCKED);
+        assert.strictEqual(w6.db.store['users/bobUid0002'].artistProfile.bio, '');
         assert.strictEqual(w6.db.store['users/bobUid0002'].artistProfile.stageName, 'Crew');
         assert.ok(w6.db.store['account_locks/bobUid0002']);
         const aNote = Object.keys(w6.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w6.db.store[p].text; })[0];
@@ -1327,8 +1325,8 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w6.db.store);
     });
 
-    await test('N18: marketplace seller comes from the listing, and the seller lock is off by default', async function () {
-        assert.strictEqual(accountLock.LOCK_MARKET_SELLER, false);
+    await test('N18: marketplace seller comes from the listing, and Phil locks both sides', async function () {
+        assert.strictEqual(accountLock.LOCK_MARKET_SELLER, true);
         const listingId = 'abcdEFGHijklMNOPqrst';
         const w = world({ seed: {
             ['marketplace/' + listingId]: { sellerUid: 'bobUid0002', title: 'Book' },
@@ -1342,6 +1340,15 @@ function noSeedAnywhere(store) {
             data: both.db.store['marketplace_messages/mm2'], senderUid: 'aliceUid01', recipientUid: 'bobUid0002', ids: ['mm2'],
         });
         assert.deepStrictEqual(out.lockedUids.sort(), ['aliceUid01', 'bobUid0002']);
+        assert.ok(!both.db.store['marketplace_messages/mm2'], 'deleted after the lock');
+        const missing = world({ dm: true, seed: { 'marketplace_messages/mm3': { buyerUid: 'aliceUid01', message: V12 } } });
+        const onlyBuyer = await missing.server.handleMessage({
+            channel: 'marketplace_message', ref: missing.db.collection('marketplace_messages').doc('mm3'),
+            data: missing.db.store['marketplace_messages/mm3'], senderUid: 'aliceUid01', recipientUid: '', ids: ['mm3'],
+        });
+        assert.deepStrictEqual(onlyBuyer.lockedUids, ['aliceUid01']);
+        assert.ok(!missing.db.store['account_locks/bobUid0002']);
+        assert.ok(!missing.db.store['marketplace_messages/mm3']);
         const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
         assert.ok(src.indexOf('resolveMarketMessageSeller') !== -1);
         assert.ok(src.indexOf("const seller = String(data.sellerUid || '')") === -1);
@@ -1361,8 +1368,8 @@ function noSeedAnywhere(store) {
                 atMs: t0, freshCreate: true,
             });
         }
-        assert.strictEqual(w.db.store['forum_replies/a'].body, BLOCKED);
-        assert.strictEqual(w.db.store['forum_replies/b'].body, BLOCKED);
+        assert.ok(!w.db.store['forum_replies/a'], 'deleted after the lock');
+        assert.ok(!w.db.store['forum_replies/b'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
     });
 
@@ -1385,8 +1392,8 @@ function noSeedAnywhere(store) {
             data: w.db.store['forum_posts/b'], senderUid: 'aliceUid01', ids: ['b', 'edit'],
             atMs: t0, freshCreate: false,
         });
-        assert.strictEqual(w.db.store['forum_posts/a'].body, BLOCKED);
-        assert.strictEqual(w.db.store['forum_posts/b'].body, BLOCKED);
+        assert.ok(!w.db.store['forum_posts/a'], 'deleted after the lock');
+        assert.ok(!w.db.store['forum_posts/b'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
 
         const chat = world({ seed: {
@@ -1400,8 +1407,8 @@ function noSeedAnywhere(store) {
                 atMs: t0, freshCreate: false,
             });
         }
-        assert.strictEqual(chat.db.store['global_chat/c1'].text, BLOCKED);
-        assert.strictEqual(chat.db.store['global_chat/c2'].text, BLOCKED);
+        assert.ok(!chat.db.store['global_chat/c1'], 'deleted after the lock');
+        assert.ok(!chat.db.store['global_chat/c2'], 'deleted after the lock');
         assert.ok(chat.db.store['account_locks/bobUid0002']);
 
         const quiet = world({ seed: {
@@ -1422,8 +1429,7 @@ function noSeedAnywhere(store) {
             channel: 'forum_reply', ref: named.db.collection('forum_replies').doc('name1'),
             data: named.db.store['forum_replies/name1'], senderUid: 'aliceUid01', ids: ['name1'],
         });
-        assert.strictEqual(named.db.store['forum_replies/name1'].parentAuthorName, BLOCKED);
-        assert.strictEqual(named.db.store['forum_replies/name1'].body, 'A normal reply.');
+        assert.ok(!named.db.store['forum_replies/name1'], 'deleted after the lock');
         assert.ok(named.db.store['account_locks/aliceUid01']);
     });
 
@@ -1436,16 +1442,15 @@ function noSeedAnywhere(store) {
             channel: 'forum_post', ref: w.db.collection('forum_posts').doc('join1'),
             data: w.db.store['forum_posts/join1'], senderUid: 'aliceUid01', ids: ['join1'],
         });
-        assert.strictEqual(w.db.store['forum_posts/join1'].title, BLOCKED);
-        assert.strictEqual(w.db.store['forum_posts/join1'].body, BLOCKED);
+        assert.ok(!w.db.store['forum_posts/join1'], 'deleted after the lock');
+        assert.ok(!w.db.store['forum_posts/join1'], 'deleted after the lock');
         assert.ok(w.db.store['account_locks/aliceUid01']);
         const w2 = world({ seed: { 'forum_posts/link1': { authorId: 'bobUid0002', title: 'A normal title here', body: 'Just a note.', link: V12 } } });
         await w2.server.handleMessage({
             channel: 'forum_post', ref: w2.db.collection('forum_posts').doc('link1'),
             data: w2.db.store['forum_posts/link1'], senderUid: 'bobUid0002', ids: ['link1'],
         });
-        assert.strictEqual(w2.db.store['forum_posts/link1'].link, BLOCKED);
-        assert.strictEqual(w2.db.store['forum_posts/link1'].title, 'A normal title here');
+        assert.ok(!w2.db.store['forum_posts/link1'], 'deleted after the lock');
         assert.ok(w2.db.store['account_locks/bobUid0002']);
     });
 
