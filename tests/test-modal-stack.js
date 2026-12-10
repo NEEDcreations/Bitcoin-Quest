@@ -317,14 +317,39 @@ async function main() {
         var giftZ = zOf(env.document.getElementById('postSpinGiftOverlay'));
         env.sandbox.openNookInventory();
         await wait(160);
-        var hub = env.document.getElementById('questHubOverlay');
+        var hub = env.document.getElementById('inventorySheetOverlay');
         assert.ok(hub);
-        assert.ok(zOf(hub) > giftZ, 'hub z ' + zOf(hub) + ' gift z ' + giftZ);
+        assert.ok(zOf(hub) > giftZ, 'sheet z ' + zOf(hub) + ' gift z ' + giftZ);
         assert.strictEqual(hub.childNodes[0].getAttribute('role'), 'dialog');
+        var sheet = env.document.getElementById('inventorySheet');
+        var sheetBody = env.document.getElementById('inventorySheetBody');
+        var bar = env.document.getElementById('inventorySheetBar');
+        assert.ok(sheet && sheetBody && bar);
+        assert.strictEqual(sheetBody.parentNode, sheet);
+        assert.strictEqual(bar.parentNode, sheet);
+        assert.strictEqual(sheetBody.childNodes.indexOf(bar), -1);
+        var css = env.document.getElementById('giftingCSS');
+        var cssText = css ? css.textContent : '';
+        assert.ok(cssText.indexOf('height:100vh') !== -1 && cssText.indexOf('height:100dvh') !== -1, 'sheet uses the visible viewport');
+        assert.ok(cssText.indexOf('safe-area-inset-top') !== -1 && cssText.indexOf('safe-area-inset-bottom') !== -1, 'sheet pads safe areas');
+        assert.ok(cssText.indexOf('max-width:560px') !== -1);
         pressEscape(env.document);
-        assert.strictEqual(env.document.getElementById('questHubOverlay'), null);
+        assert.strictEqual(env.document.getElementById('inventorySheetOverlay'), null);
         assert.ok(env.document.getElementById('postSpinGiftOverlay'));
         assert.strictEqual(env.document.activeElement, opener);
+        assert.strictEqual(env.sandbox._wentHome(), false);
+    });
+
+    await test('Back closes the inventory sheet and leaves the gift', async function() {
+        var env = boot();
+        env.sandbox.showPostSpinGiftModal([{ id: 'g1', rewardType: 'tickets' }]);
+        env.sandbox.openNookInventory();
+        await wait(160);
+        assert.ok(env.document.getElementById('inventorySheetOverlay'));
+        env.sandbox.history.back();
+        await flush();
+        assert.strictEqual(env.document.getElementById('inventorySheetOverlay'), null);
+        assert.ok(env.document.getElementById('postSpinGiftOverlay'));
         assert.strictEqual(env.sandbox._wentHome(), false);
     });
 

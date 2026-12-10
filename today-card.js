@@ -810,6 +810,16 @@
             if (typeof showNachoStory === 'function') showNachoStory();
             return;
         }
+        // More quests → Nook/Inventory opens the bag, not the Nook shop.
+        if (tab === 'nook' && !sub) {
+            if (typeof window.openNookInventory === 'function') {
+                window.openNookInventory();
+                return;
+            }
+            window._pendingInventoryOpen = true;
+            if (window._loadDeferred) window._loadDeferred();
+            return;
+        }
         if (sub) window._nookSubTab = sub;
         if (typeof window.showQuestHub === 'function') {
             window.showQuestHub(tab);

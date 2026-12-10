@@ -153,7 +153,29 @@ function _injectGiftingCSS() {
         '.kc-copy{flex:1;min-width:0;}',
         '.kc-copy-title,.kc-copy-note{overflow-wrap:anywhere;word-break:break-word;}',
         '@media (max-width:520px){.kc-card{flex-wrap:wrap;align-items:flex-start;}.kc-card .cipher-open-btn,.kc-card .key-send-btn{width:100%;}.kc-intro{flex-direction:column;align-items:flex-start;}.kc-send-wrap{width:100%;align-items:stretch;}.kc-send-hint{max-width:none;text-align:left;}}',
-        '@media (max-width:360px){.kc-card{padding:10px 8px;gap:8px;}.kc-copy-title{font-size:0.84rem;}.kc-stack-label{font-size:0.95rem;}.kc-key-title{font-size:0.68rem;letter-spacing:0.04em;}.kc-key-note{flex-basis:100%;}}'
+        '@media (max-width:360px){.kc-card{padding:10px 8px;gap:8px;}.kc-copy-title{font-size:0.84rem;}.kc-stack-label{font-size:0.95rem;}.kc-key-title{font-size:0.68rem;letter-spacing:0.04em;}.kc-key-note{flex-basis:100%;}}',
+        '.inv-sheet-overlay{position:fixed;inset:0;background:rgba(2,6,23,0.82);display:flex;align-items:flex-end;justify-content:center;}',
+        '.inv-sheet{background:var(--bg-side,#0f172a);color:var(--text,#e2e8f0);width:100%;max-width:560px;height:100vh;height:100dvh;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-sizing:border-box;overflow:hidden;padding-top:env(safe-area-inset-top,0px);}',
+        '.inv-sheet-head{flex:0 0 auto;padding:12px 14px 0;}',
+        '.inv-sheet-title{font-size:1.05rem;font-weight:900;color:var(--heading,#fff);margin-bottom:8px;}',
+        '.inv-sheet-tabs{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:8px;}',
+        '.inv-tab{flex:1 1 auto;min-height:44px;padding:8px 10px;border-radius:999px;border:1px solid var(--border,#334155);background:transparent;color:var(--text-muted,#94a3b8);font-weight:800;font-size:0.78rem;cursor:pointer;font-family:inherit;}',
+        '.inv-tab.is-on{background:#f7931a;border-color:#f7931a;color:#fff;}',
+        '.inv-sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 14px 12px;}',
+        '.inv-sheet-bar{flex:0 0 auto;display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--border,#334155);background:var(--bg-side,#0f172a);}',
+        '.inv-sheet-bar button{flex:1 1 0;min-height:44px;}',
+        '.inv-sheet-bar button[hidden]{display:none !important;}',
+        '.inv-card{display:flex;align-items:flex-start;gap:10px;padding:12px;margin-bottom:8px;border:1px solid var(--border,#333);border-radius:12px;background:var(--card-bg,#0b1220);}',
+        '.inv-card.is-selected{border-color:#34d399;}',
+        '.inv-card-icon{font-size:1.4rem;flex:0 0 auto;line-height:1.2;}',
+        '.inv-card-copy{flex:1;min-width:0;}',
+        '.inv-card-title{font-weight:800;font-size:0.9rem;color:var(--heading,#fff);overflow-wrap:anywhere;}',
+        '.inv-card-note{font-size:0.75rem;color:var(--text-muted,#94a3b8);margin-top:2px;line-height:1.35;overflow-wrap:anywhere;}',
+        '.inv-card-actions{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;}',
+        '.inv-empty{padding:22px 8px;text-align:center;color:var(--text-muted,#94a3b8);font-size:0.88rem;line-height:1.45;}',
+        '.inv-empty button{margin-top:12px;}',
+        '.inv-qty-zero{opacity:0.55;}',
+        '@media (min-width:901px){.inv-sheet-overlay{align-items:center;padding:24px;}.inv-sheet{height:auto;max-height:min(720px,100vh);max-height:min(720px,100dvh);border-radius:18px;}}'
     ].join('');
     document.head.appendChild(s);
 }
@@ -523,7 +545,7 @@ function _raiseGiftLayer() {
         }
     }
     if (document.activeElement) consider(document.activeElement);
-    ['usernameModal', 'questHubOverlay', 'spinModal', 'onboardingOverlay', 'tosModal'].forEach(function(id) {
+    ['usernameModal', 'questHubOverlay', 'inventorySheetOverlay', 'spinModal', 'onboardingOverlay', 'tosModal'].forEach(function(id) {
         var el = document.getElementById(id);
         if (el) consider(el);
     });
@@ -541,7 +563,7 @@ var _giftingIgnorePop = 0;
 
 function _topLayerZ() {
     var top = _giftLayerZ || 480000;
-    var ids = ['postSpinGiftOverlay', 'decryptCipherOverlay', 'cipherClaimOverlay', 'peerPickerOverlay', 'keyPickerOverlay', 'questHubOverlay'];
+    var ids = ['postSpinGiftOverlay', 'decryptCipherOverlay', 'cipherClaimOverlay', 'peerPickerOverlay', 'keyPickerOverlay', 'questHubOverlay', 'inventorySheetOverlay'];
     for (var i = 0; i < ids.length; i++) {
         var el = document.getElementById(ids[i]);
         if (!el) continue;
@@ -926,6 +948,13 @@ function _onGiftModalKeydown(e) {
         return;
     }
     if (key !== 'Escape' && key !== 'Esc' && e.keyCode !== 27) return;
+    var giftLayer = document.getElementById('postSpinGiftOverlay');
+    if (top && giftLayer && _numericZ(giftLayer) > _numericZ(top.el)) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        _closePostSpinGiftModal();
+        return;
+    }
     if (top) {
         if (e.preventDefault) e.preventDefault();
         if (e.stopPropagation) e.stopPropagation();
@@ -1302,6 +1331,7 @@ async function _refreshHoldingsViews() {
         await _showGiftFollowUp();
     }
     if (typeof window.refreshGiftBadges === 'function') await window.refreshGiftBadges();
+    if (document.getElementById('inventorySheetOverlay')) _paintInventoryTab(window._inventorySheetTab || 'ready');
 }
 
 async function _showGiftFollowUp() {
@@ -1444,22 +1474,95 @@ async function _loadHoldings() {
     }
 }
 
+// Openable gifts: the same query refreshGiftBadges already used.
+// unopened is the live status; inventory and sent are legacy rows that can still be opened.
+async function _loadOpenableGifts() {
+    if (!_isSignedIn() || typeof db === 'undefined') return [];
+    var snap = await _qget(db.collection('gifts').where('ownerId', '==', _getUid()).where('status', 'in', ['unopened', 'inventory', 'sent']).limit(40), true);
+    var docs = (snap && snap.docs) || [];
+    return docs.map(function(d) {
+        var data = (d && d.data) ? (d.data() || {}) : {};
+        return { id: d.id, status: data.status || 'unopened', rewardType: data.rewardType || '' };
+    });
+}
+
+var _invBadgeParts = { matches: 0, gifts: 0, spins: 0 };
+
+function _badgeCountPart(value) {
+    var n = Math.floor(Number(value) || 0);
+    return n > 0 ? n : 0;
+}
+
+// Actionable count: matching cipher/key pairs + openable gifts + unused bonus spins.
+window.inventoryActionableCount = function(parts) {
+    var src = parts || _invBadgeParts;
+    return _badgeCountPart(src.matches) + _badgeCountPart(src.gifts) + _badgeCountPart(src.spins);
+};
+
+function _inventoryBadgeNodes() {
+    if (!document || typeof document.querySelectorAll !== 'function') return [];
+    try { return document.querySelectorAll('[data-inv-badge]'); }
+    catch (e) { return []; }
+}
+
+window.paintInventoryBadge = function(parts) {
+    if (parts) {
+        _invBadgeParts = {
+            matches: _badgeCountPart(parts.matches),
+            gifts: _badgeCountPart(parts.gifts),
+            spins: _badgeCountPart(parts.spins)
+        };
+    } else if (typeof currentUser !== 'undefined' && currentUser) {
+        _invBadgeParts.spins = _badgeCountPart(currentUser.bonusSpins);
+    }
+    var count = window.inventoryActionableCount(_invBadgeParts);
+    window._inventoryBadgeCount = count;
+    var nodes = _inventoryBadgeNodes();
+    var label = count > 0 ? ('Inventory, ' + count + ' ready') : 'Inventory';
+    for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el) continue;
+        if (count <= 0) {
+            el.setAttribute('hidden', '');
+            el.textContent = '';
+        } else {
+            el.removeAttribute('hidden');
+            el.textContent = count > 99 ? '99+' : String(count);
+        }
+    }
+    ['inventoryBagBtn', 'inventoryBagBtnDesktop'].forEach(function(id) {
+        var btn = document.getElementById(id);
+        if (btn) btn.setAttribute('aria-label', label);
+    });
+    return count;
+};
+
 window.refreshGiftBadges = async function() {
     var el = document.getElementById('peersGiftsBadge');
-    if (!_isSignedIn() || typeof db === 'undefined') return;
-    var uid = _getUid();
+    if (!_isSignedIn() || typeof db === 'undefined') {
+        window.paintInventoryBadge({ matches: 0, gifts: 0, spins: 0 });
+        return;
+    }
     try {
         _forceServerHoldings = true;
         var holdings = await _loadHoldings();
-        var giftSnap = await _qget(db.collection('gifts').where('ownerId', '==', uid).where('status', 'in', ['unopened', 'inventory', 'sent']).limit(40), true);
-        if (!el) return;
-        var parts = [];
-        if (giftSnap.size > 0) parts.push('🎁 ' + giftSnap.size);
-        var keyCount = holdings.ownKeys.length + holdings.peerKeys.length;
-        if (keyCount > 0) parts.push('🔑 ' + keyCount);
-        if (holdings.ciphers.length > 0) parts.push('🔒 ' + holdings.ciphers.length);
-        if (!parts.length) { el.innerHTML = ''; return; }
-        el.innerHTML = ' <span style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.35);border-radius:10px;padding:1px 7px;font-size:0.72rem;color:#f7931a;font-weight:800;">' + parts.join(' · ') + '</span>';
+        var gifts = await _loadOpenableGifts();
+        window._inventoryGiftCache = gifts;
+        if (el) {
+            var parts = [];
+            if (gifts.length > 0) parts.push('🎁 ' + gifts.length);
+            var keyCount = holdings.ownKeys.length + holdings.peerKeys.length;
+            if (keyCount > 0) parts.push('🔑 ' + keyCount);
+            if (holdings.ciphers.length > 0) parts.push('🔒 ' + holdings.ciphers.length);
+            if (!parts.length) el.innerHTML = '';
+            else el.innerHTML = ' <span style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.35);border-radius:10px;padding:1px 7px;font-size:0.72rem;color:#f7931a;font-weight:800;">' + parts.join(' · ') + '</span>';
+        }
+        var spins = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.bonusSpins : 0;
+        window.paintInventoryBadge({
+            matches: _remainingMatches().length,
+            gifts: gifts.length,
+            spins: spins
+        });
     } catch (e) { /* badge is decorative */ }
 };
 
@@ -1906,9 +2009,12 @@ window.renderKeysAndCiphersPanel = async function(container) {
         lab.style.cssText = 'font-size:1.05rem;min-width:0;flex:0 1 auto;';
         lab.textContent = '🔑 ' + _stackPhrase(label, group.length, stack.sender);
         card.appendChild(lab);
+        var matchingCiphers = cipherGroups[label] || [];
         _copy(card,
             'Send to a peer',
-            'If a peer opens a cipher with your key, you both win the same prize. One send of up to 3 keys per peer each day. You have ' + group.length + '.');
+            matchingCiphers.length
+                ? ('You have a locked ' + label + ' cipher. Open it, or send this key to a peer. You have ' + group.length + '.')
+                : ('If a peer opens a cipher with your key, you both win the same prize. One send of up to 3 keys per peer each day. You have ' + group.length + '.'));
         var send = _btn('Send keys');
         send.className = 'key-send-btn';
         var ids = group.slice(0, 3).map(function(k) { return k.id; });
@@ -1916,6 +2022,18 @@ window.renderKeysAndCiphersPanel = async function(container) {
         var sendWrap = document.createElement('div');
         sendWrap.className = 'kc-send-wrap';
         sendWrap.appendChild(send);
+        if (!satsOff && matchingCiphers.length) {
+            var openOwn = _btn('Open ' + label, 'linear-gradient(135deg,#34d399,#10b981)');
+            openOwn.className = 'cipher-open-btn';
+            openOwn.disabled = _cipherBusy;
+            if (_cipherBusy) openOwn.style.opacity = '0.55';
+            openOwn.onclick = function() {
+                var cipher = (cipherGroups[label] || [])[0];
+                if (!cipher) return;
+                window.openCipherWithMatch(cipher.id, label);
+            };
+            sendWrap.appendChild(openOwn);
+        }
         if (peerCount === 0) {
             var noPeer = document.createElement('p');
             noPeer.className = 'kc-send-hint';
@@ -2634,20 +2752,556 @@ window.renderGiftsSettingsTab = async function() {
     }
 };
 
-window.openNookInventory = function() {
-    if (typeof showQuestHub !== 'function') return;
-    var returnFocus = document.activeElement || null;
-    var giftOpen = !!document.getElementById('postSpinGiftOverlay');
-    showQuestHub();
+// ─── Inventory sheet ─────────────────────────────────────────────────────────
+// Own overlay, not the Quest Hub. The Nook shop stays in the hub.
+// Last tab is remembered for this page session only. The first open is Ready.
+
+var INV_TABS = [
+    { id: 'ready', label: 'Ready' },
+    { id: 'ciphers', label: 'Ciphers & Keys' },
+    { id: 'gifts', label: 'Gifts & Spins' },
+    { id: 'items', label: 'Items' },
+    { id: 'cosmetics', label: 'Cosmetics' }
+];
+var _invPaintGen = 0;
+
+function _syncUserInventory() {
+    if (!_isSignedIn() || typeof db === 'undefined') return Promise.resolve();
+    return db.collection('users').doc(_getUid()).get().then(function(snap) {
+        if (!snap || !snap.exists || typeof currentUser === 'undefined' || !currentUser) return;
+        var fresh = snap.data() || {};
+        ['streakFreezes', 'hintTokens', 'hashBoosters', 'doubleXPCharges', 'bonusSpins',
+            'raffleEntries', 'secondRigCharges', 'spamHasherCharges', 'ownedCosmetics',
+            'doubleXPExpiry', 'doubleXpUntil', 'satsDisabled', 'cipherSatsBalance'].forEach(function(field) {
+            if (fresh[field] !== undefined) currentUser[field] = fresh[field];
+        });
+    }).catch(function() { /* the loaded profile is enough to draw */ });
+}
+
+function _loadInventoryView() {
+    return Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
+        return _readSatsDisabled().then(function(satsOff) {
+            var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
+            var gifts = loaded[1] || [];
+            window._inventoryGiftCache = gifts;
+            var matches = _remainingMatches();
+            window.paintInventoryBadge({
+                matches: matches.length,
+                gifts: gifts.length,
+                spins: user.bonusSpins
+            });
+            return {
+                holdings: loaded[0] || { ownKeys: [], peerKeys: [], ciphers: [] },
+                gifts: gifts,
+                matches: matches,
+                satsOff: !!satsOff,
+                user: user
+            };
+        });
+    });
+}
+
+function _setSheetPrimary(label, run) {
+    var btn = document.getElementById('inventorySheetPrimary');
+    if (!btn) return;
+    if (!label || typeof run !== 'function') {
+        btn.setAttribute('hidden', '');
+        btn.textContent = '';
+        btn.onclick = null;
+        return;
+    }
+    btn.removeAttribute('hidden');
+    btn.textContent = label;
+    btn.onclick = function() { run(btn); };
+}
+
+function _eachInvEl(node, visit) {
+    if (!node || node.nodeType !== 1) return;
+    visit(node);
+    var kids = node.childNodes || [];
+    for (var i = 0; i < kids.length; i++) _eachInvEl(kids[i], visit);
+}
+
+function _selectInvRow(row, action) {
+    var body = document.getElementById('inventorySheetBody');
+    _eachInvEl(body, function(card) {
+        if (!card.className || String(card.className).indexOf('is-selected') === -1) return;
+        card.className = String(card.className).replace(/\s*is-selected/g, '');
+    });
+    if (row) {
+        if (String(row.className || '').indexOf('is-selected') === -1) row.className = (row.className || 'inv-card') + ' is-selected';
+    }
+    if (!action) { _setSheetPrimary(null, null); return; }
+    _setSheetPrimary(action.label, function(btn) { if (action.run) action.run(btn); });
+}
+
+function _wrapNookRender() {
+    if (window._invNookRenderWrapped || typeof window._renderNookSubTabs !== 'function') return;
+    var orig = window._renderNookSubTabs;
+    window._renderNookSubTabs = function() {
+        try { orig(); } catch (e) { /* the nook can repaint on its own next open */ }
+        if (document.getElementById('inventorySheetOverlay')) _paintInventoryTab(window._inventorySheetTab || 'ready');
+        if (typeof window.refreshGiftBadges === 'function') window.refreshGiftBadges();
+    };
+    window._invNookRenderWrapped = true;
+}
+
+function _invokeNook(name, btn) {
+    var fn = window[name];
+    if (typeof fn !== 'function') {
+        _toast('That action is still loading. Try again in a moment.');
+        if (typeof window._loadDeferred === 'function') window._loadDeferred();
+        return;
+    }
+    _wrapNookRender();
+    fn(btn);
+}
+
+function _deploySecondRig() {
+    window._qhReopenOnMinerClose = false;
+    if (typeof window.closeQuestHubForFavor === 'function') window.closeQuestHubForFavor();
+    window.closeInventorySheet();
+    setTimeout(function() {
+        if (typeof window.openSatoshiFavorMiner === 'function') window.openSatoshiFavorMiner();
+    }, 100);
+}
+
+function _inventoryItemSpecs(user, holdings) {
+    var u = user || {};
+    var dxUntil = (typeof window._doubleXpUntilMs === 'function')
+        ? window._doubleXpUntilMs(u)
+        : (typeof u.doubleXpUntil === 'number' ? u.doubleXpUntil : (typeof u.doubleXPExpiry === 'number' ? u.doubleXPExpiry : 0));
+    var dxActive = dxUntil > Date.now();
+    var dxMin = dxActive ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
+    var specs = [
+        { key: 'freeze', icon: '🧊', name: 'Streak Freezes', qty: u.streakFreezes || 0, note: 'Auto-applied when you miss a day — nothing to do.' },
+        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Grants 100 hashes with no cooldown.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
+        { key: 'hint', icon: '🧠', name: 'Hint Tokens', qty: u.hintTokens || 0, note: 'Used automatically from the quiz screen.' },
+        { key: 'dxp', icon: '🎯', name: 'Double XP', qty: Math.max(u.doubleXPCharges || 0, dxActive ? 1 : 0), note: dxActive ? ('Double XP is active (' + dxMin + ' min left).') : '2× XP for 1 hour.', activate: dxActive ? null : { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateDoubleXP', btn); } } },
+        { key: 'spin', icon: '🎰', name: 'Bonus Spins', qty: u.bonusSpins || 0, note: 'Spin the wheel without using your daily spin.', activate: { label: 'Use', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } } },
+        { key: 'raffle', icon: '🎲', name: 'Raffle Entries (this month)', qty: u.raffleEntries || 0, note: 'Winner announced on the 1st of each month.' },
+        { key: 'rig', icon: '⚡', name: 'Second Mining Rig', qty: u.secondRigCharges || 0, note: 'One charge unlocks Hash #2 for the current mining window.', activate: { label: 'Use', run: function() { _deploySecondRig(); } } },
+        { key: 'spam', icon: '🌪️', name: 'Spam Hasher', qty: u.spamHasherCharges || 0, note: 'Tap Activate during an open window. Up to 60 hashes a minute per rig.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateSpamHasher', btn); } } }
+    ];
+    var own = (holdings && holdings.ownKeys) || [];
+    if (own.length) {
+        var ids = own.slice(0, 3).map(function(key) { return key.id; });
+        specs.push({
+            key: 'keys',
+            icon: '🔑',
+            name: 'Keys to gift',
+            qty: own.length,
+            note: 'Send up to 3 keys to a peer.',
+            gift: true,
+            activate: { label: 'Gift', run: function() { if (window.showPeerPickerForKeys) window.showPeerPickerForKeys(ids); } }
+        });
+    }
+    return specs;
+}
+
+function _fillActionList(body, specs) {
+    var first = null;
+    specs.forEach(function(spec) {
+        var row = document.createElement('div');
+        row.className = 'inv-card' + (spec.dim ? ' inv-qty-zero' : '');
+        row.setAttribute('data-inv-card', '1');
+        var icon = document.createElement('div');
+        icon.className = 'inv-card-icon';
+        icon.textContent = spec.icon || '📦';
+        var copy = document.createElement('div');
+        copy.className = 'inv-card-copy';
+        var title = document.createElement('div');
+        title.className = 'inv-card-title';
+        title.textContent = spec.title || '';
+        var note = document.createElement('div');
+        note.className = 'inv-card-note';
+        note.textContent = spec.note || '';
+        copy.appendChild(title);
+        copy.appendChild(note);
+        row.appendChild(icon);
+        row.appendChild(copy);
+        var primary = null;
+        if (spec.actions && spec.actions.length) {
+            var actions = document.createElement('div');
+            actions.className = 'inv-card-actions';
+            spec.actions.forEach(function(action) {
+                var button = _btn(action.label, action.bg);
+                if (action.className) button.className = action.className;
+                button.onclick = function(ev) {
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
+                    _selectInvRow(row, action);
+                    if (action.run) action.run(button);
+                };
+                actions.appendChild(button);
+                if (action.primary && !primary) primary = action;
+            });
+            row.appendChild(actions);
+        }
+        row.onclick = function() { if (primary) _selectInvRow(row, primary); };
+        body.appendChild(row);
+        if (!first && primary) first = { row: row, action: primary };
+    });
+    if (first) _selectInvRow(first.row, first.action);
+    else _setSheetPrimary(null, null);
+}
+
+function _invEmpty(body, text, actionLabel, run) {
+    var box = document.createElement('div');
+    box.className = 'inv-empty';
+    var line = document.createElement('div');
+    line.textContent = text;
+    box.appendChild(line);
+    if (actionLabel && run) {
+        var button = _btn(actionLabel);
+        button.onclick = function() { run(button); };
+        box.appendChild(button);
+    }
+    body.appendChild(box);
+    _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+}
+
+function _openDailySpin() {
+    window.closeInventorySheet();
+    if (typeof showSpinWheel === 'function') showSpinWheel();
+    else _toast('Daily Spin is still loading.');
+}
+
+function _openNookShop() {
+    window.closeInventorySheet();
+    if (typeof showQuestHub !== 'function') {
+        _toast('The Nook shop is still loading.');
+        if (typeof window._loadDeferred === 'function') window._loadDeferred();
+        return;
+    }
+    window._nookSubTab = 'shop';
+    showQuestHub('nook');
     setTimeout(function() {
         window._questHubTab = 'nook';
-        window._nookSubTab = 'inventory';
+        window._nookSubTab = 'shop';
         if (typeof _renderQuestHubTab === 'function') _renderQuestHubTab();
-        var hub = document.getElementById('questHubOverlay');
-        var settings = document.getElementById('usernameModal');
-        if (hub && settings && settings.classList.contains('open')) hub.style.zIndex = '450000';
-        if (giftOpen) _noteInventoryOverGift(returnFocus);
     }, 120);
+}
+
+function _signedOutSheet(body) {
+    _invEmpty(body, 'Sign in to see your inventory.', 'Sign in', function() {
+        if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
+        else _toast('Sign in to see your inventory.');
+    });
+}
+
+function _renderReady(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    if (view.satsOff) _satsOffNote(body);
+    var specs = [];
+    (view.matches || []).forEach(function(match) {
+        var actions = [];
+        if (!view.satsOff) {
+            actions.push({
+                label: 'Open',
+                className: 'cipher-open-btn',
+                primary: true,
+                bg: 'linear-gradient(135deg,#34d399,#10b981)',
+                run: function() { window.openCipherWithMatch(match.cipherId, match.label); }
+            });
+        }
+        specs.push({
+            icon: view.satsOff ? '🔒' : '🔓',
+            title: 'Open ' + match.label + ' cipher',
+            note: view.satsOff ? 'You have the matching key. Sats are disabled on this account, so Open stays hidden.' : ('You have a matching ' + match.label + ' key.'),
+            actions: actions
+        });
+    });
+    (view.gifts || []).forEach(function(gift, index) {
+        specs.push({
+            icon: '🎁',
+            title: 'Gift ' + (index + 1),
+            note: 'Open it to see what is inside.',
+            actions: [{
+                label: 'Open',
+                className: 'gift-open-btn',
+                primary: true,
+                run: function() { window.showPostSpinGiftModal([gift], { pending: true }); }
+            }]
+        });
+    });
+    _inventoryItemSpecs(view.user, view.holdings).forEach(function(item) {
+        if (!item.activate || item.gift || !(item.qty > 0)) return;
+        specs.push({
+            icon: item.icon,
+            title: item.name + ' ×' + item.qty,
+            note: item.note,
+            actions: [{ label: item.activate.label, primary: true, className: 'inv-use-btn', run: item.activate.run }]
+        });
+    });
+    if (!specs.length) {
+        _invEmpty(body, 'Nothing is ready to open or use.', 'Daily Spin', _openDailySpin);
+        return;
+    }
+    _fillActionList(body, specs);
+}
+
+function _wireSheetPanel(root) {
+    if (!root) return;
+    var cards = [];
+    function walk(node) {
+        if (!node || node.nodeType !== 1) return;
+        if (node.className && String(node.className).split(' ').indexOf('kc-card') !== -1) cards.push(node);
+        var kids = node.childNodes || [];
+        for (var i = 0; i < kids.length; i++) walk(kids[i]);
+    }
+    walk(root);
+    var first = null;
+    cards.forEach(function(card) {
+        var buttons = [];
+        function collect(node) {
+            if (!node || node.nodeType !== 1) return;
+            if (String(node.tagName || '').toUpperCase() === 'BUTTON') buttons.push(node);
+            var kids = node.childNodes || [];
+            for (var i = 0; i < kids.length; i++) collect(kids[i]);
+        }
+        collect(card);
+        var chosen = null;
+        for (var b = 0; b < buttons.length; b++) {
+            var name = buttons[b].className || '';
+            if (String(name).indexOf('cipher-open-btn') !== -1 && String(buttons[b].textContent || '').indexOf('Open Global Chat') !== 0) { chosen = buttons[b]; break; }
+        }
+        if (!chosen) {
+            for (var s = 0; s < buttons.length; s++) {
+                if (String(buttons[s].className || '').indexOf('key-send-btn') !== -1) { chosen = buttons[s]; break; }
+            }
+        }
+        if (!chosen && buttons.length) chosen = buttons[0];
+        if (!chosen) return;
+        var action = { label: chosen.textContent || 'Open', run: function() { if (chosen.onclick) chosen.onclick(); } };
+        var previous = card.onclick;
+        card.onclick = function(ev) {
+            if (typeof previous === 'function') previous(ev);
+            _selectInvRow(card, action);
+        };
+        if (!first) first = { card: card, action: action };
+    });
+    if (first) _selectInvRow(first.card, first.action);
+    else _setSheetPrimary(null, null);
+}
+
+function _renderCiphers(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var host = document.createElement('div');
+    host.id = 'inventoryCiphersHost';
+    body.appendChild(host);
+    window.renderKeysAndCiphersPanel(host).then(function() {
+        if (!document.getElementById('inventoryCiphersHost')) return;
+        _wireSheetPanel(host);
+    });
+    if (view && view.satsOff) { /* the panel draws its own note */ }
+}
+
+function _renderGifts(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var specs = [];
+    (view.gifts || []).forEach(function(gift, index) {
+        specs.push({
+            icon: '🎁',
+            title: 'Gift ' + (index + 1),
+            note: 'Open it to see what is inside.',
+            actions: [{
+                label: 'Open',
+                className: 'gift-open-btn',
+                primary: true,
+                run: function() { window.showPostSpinGiftModal(view.gifts, { pending: true }); }
+            }]
+        });
+    });
+    var spins = Math.max(0, Math.floor(Number(view.user && view.user.bonusSpins) || 0));
+    specs.push({
+        icon: '🎰',
+        title: 'Bonus Spins ×' + spins,
+        note: spins > 0 ? 'Spin the wheel without using your daily spin.' : 'No bonus spins yet. The Nook shop sells them.',
+        dim: spins <= 0,
+        actions: spins > 0 ? [{ label: 'Use', primary: true, className: 'inv-use-btn', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } }] : []
+    });
+    _fillActionList(body, specs);
+}
+
+function _renderItems(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var specs = _inventoryItemSpecs(view.user, view.holdings).map(function(item) {
+        var actions = [];
+        if (item.qty > 0 && item.activate) {
+            actions.push({ label: item.activate.label, primary: true, className: item.gift ? 'inv-gift-btn' : 'inv-use-btn', run: item.activate.run });
+        }
+        return {
+            icon: item.icon,
+            title: item.name + ' ×' + item.qty,
+            note: item.note,
+            dim: !(item.qty > 0),
+            actions: actions
+        };
+    });
+    var any = specs.some(function(spec) { return !spec.dim; });
+    _fillActionList(body, specs);
+    if (!any) _setSheetPrimary('Nook shop', function() { _openNookShop(); });
+}
+
+function _renderCosmetics(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var labels = {
+        profile_frame: { icon: '🪪', name: 'Profile Frame' },
+        chat_flair: { icon: '💬', name: 'Chat Flair', action: { label: 'Change Flair', run: function() { if (window._showChatFlairPicker) window._showChatFlairPicker(); else _toast('That action is still loading.'); } } },
+        pinned_badge: { icon: '📌', name: 'Pinned Badge', action: { label: 'Choose Badge', run: function() { if (window._showPinnedBadgeSelector) window._showPinnedBadgeSelector(); else _toast('That action is still loading.'); } } },
+        nacho_skin_nook: { icon: '🦌', name: 'Exclusive Nacho Skin' },
+        second_rig: { icon: '⚡', name: 'Second Mining Rig (legacy)' }
+    };
+    var owned = (view.user && view.user.ownedCosmetics) || [];
+    if (!owned.length) {
+        _invEmpty(body, 'No cosmetics yet.', 'Nook shop', _openNookShop);
+        return;
+    }
+    var specs = owned.map(function(id) {
+        var meta = labels[id] || { icon: '✨', name: String(id) };
+        var actions = meta.action ? [{ label: meta.action.label, primary: true, run: meta.action.run }] : [];
+        return { icon: meta.icon, title: meta.name, note: 'Owned', actions: actions };
+    });
+    _fillActionList(body, specs);
+}
+
+function _paintInventoryTabs() {
+    var host = document.getElementById('inventorySheetTabs');
+    if (!host) return;
+    host.innerHTML = '';
+    var current = window._inventorySheetTab || 'ready';
+    INV_TABS.forEach(function(tab) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'inv-tab' + (tab.id === current ? ' is-on' : '');
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', tab.id === current ? 'true' : 'false');
+        button.textContent = tab.label;
+        button.onclick = function() {
+            window._inventorySheetTab = tab.id;
+            _paintInventoryTabs();
+            _paintInventoryTab(tab.id);
+        };
+        host.appendChild(button);
+    });
+}
+
+function _paintInventoryTab(id) {
+    var gen = ++_invPaintGen;
+    var body = document.getElementById('inventorySheetBody');
+    if (!body) return;
+    body.innerHTML = '';
+    var loading = document.createElement('div');
+    loading.className = 'inv-empty';
+    loading.textContent = 'Loading inventory…';
+    body.appendChild(loading);
+    _setSheetPrimary(null, null);
+    _loadInventoryView().then(function(view) {
+        if (gen !== _invPaintGen) return;
+        var live = document.getElementById('inventorySheetBody');
+        if (!live) return;
+        live.innerHTML = '';
+        if (id === 'ciphers') _renderCiphers(live, view);
+        else if (id === 'gifts') _renderGifts(live, view);
+        else if (id === 'items') _renderItems(live, view);
+        else if (id === 'cosmetics') _renderCosmetics(live, view);
+        else _renderReady(live, view);
+    }).catch(function(err) {
+        console.warn('[inventory-sheet]', (err && err.message) || err);
+        if (gen !== _invPaintGen) return;
+        var live = document.getElementById('inventorySheetBody');
+        if (!live) return;
+        live.innerHTML = '';
+        _invEmpty(live, 'Inventory could not load. Close this and try again.', null, null);
+    });
+}
+
+function _buildInventorySheet() {
+    var overlay = document.createElement('div');
+    overlay.id = 'inventorySheetOverlay';
+    overlay.className = 'inv-sheet-overlay';
+    var panel = document.createElement('div');
+    panel.className = 'inv-sheet';
+    panel.id = 'inventorySheet';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-labelledby', 'inventorySheetTitle');
+    panel.tabIndex = -1;
+    panel.setAttribute('tabindex', '-1');
+    var head = document.createElement('div');
+    head.className = 'inv-sheet-head';
+    var title = document.createElement('div');
+    title.id = 'inventorySheetTitle';
+    title.className = 'inv-sheet-title';
+    title.textContent = '🎒 Inventory';
+    var tabs = document.createElement('div');
+    tabs.id = 'inventorySheetTabs';
+    tabs.className = 'inv-sheet-tabs';
+    tabs.setAttribute('role', 'tablist');
+    head.appendChild(title);
+    head.appendChild(tabs);
+    var body = document.createElement('div');
+    body.id = 'inventorySheetBody';
+    body.className = 'inv-sheet-body';
+    var bar = document.createElement('div');
+    bar.id = 'inventorySheetBar';
+    bar.className = 'inv-sheet-bar';
+    var primary = _btn('Open', 'linear-gradient(135deg,#34d399,#10b981)');
+    primary.id = 'inventorySheetPrimary';
+    primary.className = 'inv-sheet-primary';
+    primary.setAttribute('hidden', '');
+    var close = _btn('Close', 'transparent');
+    close.className = 'inv-sheet-close';
+    close.style.border = '1px solid var(--border,#334155)';
+    close.style.color = 'var(--text,#e2e8f0)';
+    close.onclick = function() { window.closeInventorySheet('close'); };
+    bar.appendChild(primary);
+    bar.appendChild(close);
+    panel.appendChild(head);
+    panel.appendChild(body);
+    panel.appendChild(bar);
+    overlay.appendChild(panel);
+    return overlay;
+}
+
+function _openInventorySheet(returnFocus) {
+    _injectGiftingCSS();
+    _bindGiftModalKeys();
+    var existing = document.getElementById('inventorySheetOverlay');
+    if (!existing) {
+        existing = _buildInventorySheet();
+        document.body.appendChild(existing);
+        _mountGiftingChild(existing, returnFocus || null);
+    }
+    if (!window._inventorySheetTab) window._inventorySheetTab = 'ready';
+    _paintInventoryTabs();
+    _paintInventoryTab(window._inventorySheetTab);
+    window._pendingInventoryOpen = false;
+}
+
+window.closeInventorySheet = function(reason) {
+    _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
+};
+
+// Escape closes the sheet only when it is the front layer. A gift opened from
+// the sheet sits above it and keeps the gift's own Escape path.
+window.bqHandleInventoryEscape = function() {
+    var sheet = document.getElementById('inventorySheetOverlay');
+    if (!sheet) return false;
+    var gift = document.getElementById('postSpinGiftOverlay');
+    if (gift && _numericZ(gift) > _numericZ(sheet)) return false;
+    window.closeInventorySheet('escape');
+    return true;
+};
+
+window.openNookInventory = function() {
+    var returnFocus = document.activeElement || null;
+    var giftOpen = !!document.getElementById('postSpinGiftOverlay');
+    _openInventorySheet(returnFocus);
+    if (giftOpen) {
+        var sheet = document.getElementById('inventorySheetOverlay');
+        if (sheet) sheet.style.zIndex = String(_topLayerZ());
+    }
 };
 
 // ─── Admin ledger ────────────────────────────────────────────────────────────
@@ -2804,7 +3458,18 @@ function _boot() {
         if (_isSignedIn() && typeof db !== 'undefined') {
             clearInterval(timer);
             window.checkPendingGifts();
-        } else if (tries > 40) clearInterval(timer);
+            if (typeof window.refreshGiftBadges === 'function') window.refreshGiftBadges();
+            if (window._pendingInventoryOpen) {
+                window._pendingInventoryOpen = false;
+                window.openNookInventory();
+            }
+        } else if (tries > 40) {
+            clearInterval(timer);
+            if (window._pendingInventoryOpen) {
+                window._pendingInventoryOpen = false;
+                window.openNookInventory();
+            }
+        }
     }, 500);
 }
 _boot();
