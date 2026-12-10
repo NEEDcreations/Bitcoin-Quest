@@ -304,7 +304,8 @@ test('keyboard: [ and ] or TV remote keys change channel, Enter tunes a focused 
 
 test('the player wiring uses the helpers', () => {
     const logic = tv.slice(tv.indexOf('var p=0,m=0,T=null,S=null,f=0,w=null;'));
-    assert.ok(logic.includes('Q=!0,z=!1'), 'muted autoplay for every browser');
+    assert.ok(logic.includes('if(/iPhone|iPad|iPod/i.test(i))return!0;if(/Macintosh/i.test(i)&&"number"==typeof navigator.maxTouchPoints&&navigator.maxTouchPoints>1)return!0'), 'mute only on iPhone, iPad, iPod, and touch Macs');
+    assert.ok(!logic.includes('Q=!0,z=!1'), 'desktop autoplay is not forced muted');
     assert.ok(logic.includes('onError:function(i){i&&i.target&&P&&i.target!==P||(ti("yt-error-"+(i&&i.data)),tctvOnError(i&&i.data))}'));
     assert.ok(logic.includes('t.data===YT.PlayerState.ENDED&&(e=!1,tctvOnEnded())'));
     assert.ok(logic.includes('void setTimeout(function(){tctvSeq===tctvLoadSeq&&window._tctvActive&&_(i,t+.2)},200)'), 'stale API retries cancel');
@@ -315,7 +316,7 @@ test('the player wiring uses the helpers', () => {
     assert.ok(logic.includes('role="button" tabindex="0" data-station-id="'));
     assert.ok(logic.includes('tctvTeardown();var i=document.getElementById("tctv-player")'));
     assert.ok(logic.includes('P=window._tctvYtPlayer=new YT.Player("tctv-player"'));
-    assert.ok(!/navigator\.userAgent\|\|"";if\(\/iPhone/.test(logic));
+    assert.ok(/navigator\.userAgent\|\|"";if\(\/iPhone/.test(logic));
 });
 
 test('user-facing copy has no em-dashes', () => {
