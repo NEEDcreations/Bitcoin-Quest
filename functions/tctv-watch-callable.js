@@ -17,6 +17,7 @@ const ticketGrants = require('./src/ticketGrants');
 const { rewardBlocked } = require('./src/cipherClaim');
 const claimReqs = require('./src/claimReqs');
 const originals = require('./src/tctvOriginals');
+const youtubeAllow = require('./src/tctvYoutubeAllowlist');
 const { nyDateKey } = require('./src/offsetDay');
 const killSwitch = require('./src/killSwitch');
 
@@ -56,7 +57,9 @@ const tctvWatchHeartbeat = functionsV1.runWith({
     const videoId = typeof body.videoId === 'string' ? body.videoId.slice(0, 80) : '';
     const taskOn = originals.dailyTaskEnabled();
     const originalOk = originals.isOriginal(videoId);
-    const creditOk = originalOk || originals.isYoutubeVideoId(videoId);
+    // Catalog YouTube ids still count. An 11-character id that is not in the
+    // catalog is refused. Originals stay eligible even when this list is empty.
+    const creditOk = originalOk || youtubeAllow.isAllowed(videoId);
     const visible = body.visible === true;
     const muted = body.muted === true;
     const paused = body.paused === true;
