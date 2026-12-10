@@ -126,6 +126,10 @@
             /* Keep the fixed scroll arrows and chat button off the right rail. */
             'body.bq-rails-on #chatOverlayBtn,body.bq-rails-on #backToTop,body.bq-rails-on #scrollToBottom{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px)!important}' +
             'body.bq-rails-on #fabExpandBtn,body.bq-rails-on #fabMinimizeBtn,body.bq-rails-on.fab-tools-open #aiToolsBtn,body.bq-rails-on.fab-tools-open #dashboardFloatBtn,body.bq-rails-on.fab-tools-open #lbFloatBtn{right:calc(var(--bq-rail-w,0px) + var(--bq-rail-pad,8px) + 10px + 48px + 10px)!important}' +
+            /* 603BTC mark sits under Today only while the rails are on. Hidden otherwise. */
+            '#bqHomeLogo{display:none}' +
+            '#home.bq-rails-on #bqHomeLogo{display:flex;justify-content:center;align-items:flex-start;width:100%;max-width:100%;margin:18px 0 8px;pointer-events:none}' +
+            '#home.bq-rails-on #bqHomeLogo img{display:block;width:auto;height:auto;max-width:min(460px,100%);max-height:min(460px,calc(100dvh - 340px));object-fit:contain}' +
             '#bqRailAd{display:none;flex:0 0 auto}' +
             '#bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])){display:block}' +
             '#bqRailAd .bq-ad-slot{margin:0 auto;max-width:100%}' +
@@ -165,7 +169,57 @@
         home.insertBefore(left, inner);
         home.insertBefore(right, inner.nextSibling);
         [left, right].forEach(function (r) { r.addEventListener('click', onClick); });
+        placeLogo();
         built = true;
+    }
+    // Big 603BTC badge directly under the Today card. The wide layout is the
+    // only place it shows; the CSS stays display:none until .bq-rails-on.
+    function placeLogo() {
+        var card = $('todayCard');
+        if (!card || !card.parentNode) return;
+        var logo = $('bqHomeLogo');
+        if (!logo) {
+            logo = document.createElement('div');
+            logo.id = 'bqHomeLogo';
+            logo.innerHTML = '<img src="/603btc-logo.png" alt="603BTC. Live free with BTC." width="500" height="500">';
+        }
+        if (card.nextSibling !== logo) card.parentNode.insertBefore(logo, card.nextSibling);
+        fitHomeLogo();
+    }
+    function fitHomeLogo() {
+        var logo = $('bqHomeLogo');
+        var img = logo && logo.querySelector ? logo.querySelector('img') : null;
+        if (!img || !img.style || !logo.getBoundingClientRect) return;
+        img.style.maxHeight = '';
+        var top = logo.getBoundingClientRect().top;
+        var avail = (window.innerHeight || 800) - top - 20;
+        if (avail > 460) avail = 460;
+        if (avail < 140) avail = 140;
+        img.style.maxHeight = Math.round(avail) + 'px';
+    }
+    // Small mark for phones, beside the Christmas tree when that slot exists,
+    // otherwise in the same spot above Today. Wide screens hide it in CSS.
+    function placePhoneLogo() {
+        var today = $('todayCard');
+        if (!today || !today.parentNode) return;
+        var logo = $('bqPhoneLogo');
+        if (!logo) {
+            logo = document.createElement('div');
+            logo.id = 'bqPhoneLogo';
+            logo.innerHTML = '<img src="/603btc-logo.png" alt="603BTC. Live free with BTC." width="500" height="500">';
+        }
+        var slot = $('seasonalThemeSlot');
+        if (slot) {
+            if (logo.parentNode !== slot) {
+                if (logo.parentNode && logo.parentNode.removeChild) logo.parentNode.removeChild(logo);
+                slot.insertBefore(logo, slot.firstChild);
+            }
+            return;
+        }
+        if (logo.parentNode !== today.parentNode) {
+            if (logo.parentNode && logo.parentNode.removeChild) logo.parentNode.removeChild(logo);
+            today.parentNode.insertBefore(logo, today);
+        }
     }
     function nav(key, emoji, label, short) {
         var lab = '<span class="bq-rr-full">' + esc(label) + '</span>';
@@ -323,6 +377,7 @@
             if (!active) return;
             paintTop();
             layoutBtc();
+            fitHomeLogo();
         });
     }
 
@@ -421,6 +476,7 @@
             cls.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
             if (document.body) cls.observe(document.body, { attributes: true, attributeFilter: ['class'] });
         }
+        placePhoneLogo();
         evaluate();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

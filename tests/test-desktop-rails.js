@@ -198,5 +198,19 @@ test('the 7th daily task stays in the center Today row and is not hidden by the 
     assert.ok(!rails.includes('#em-quick-actions{display:none'));
     assert.ok(rails.includes('.bq-rail{display:none}'));
 });
+test('603BTC logo sits under Today on the wide layout and stays hidden below 1280', () => {
+    assert.ok(fs.existsSync(path.join(root, '603btc-logo.png')));
+    assert.ok(rails.includes("logo.id = 'bqHomeLogo'"));
+    assert.ok(rails.includes('src="/603btc-logo.png"'));
+    assert.ok(rails.includes('alt="603BTC. Live free with BTC."'));
+    assert.ok(rails.includes('card.parentNode.insertBefore(logo, card.nextSibling)'));
+    assert.ok(rails.includes("'#bqHomeLogo{display:none}'"));
+    assert.ok(rails.includes('#home.bq-rails-on #bqHomeLogo{display:flex'));
+    assert.ok(rails.includes('max-height:min(460px,calc(100dvh - 340px))'));
+    assert.ok(rails.includes('MIN_VIEWPORT = 1280'));
+    // The mark is not in the phone HTML. It is created only by the rails script.
+    assert.ok(!html.includes('603btc-logo.png'));
+    assert.ok(!html.includes('id="bqHomeLogo"'));
+});
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
