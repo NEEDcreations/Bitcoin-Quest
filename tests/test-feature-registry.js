@@ -539,7 +539,7 @@ test('show/open/enter navigation openers are in the registry', function () {
         src.replace(/function ((?:show|open|enter)[A-Z][A-Za-z0-9_]*)\s*\(/g, function (_, name) { names.add(name); return _; });
     });
     const helpers = new Set([
-        'openGiftModal', 'openImg', 'showACResults', 'showAccountInfo', 'showArtistProfileModal',
+        'openGiftModal', 'openUnopenedGifts', 'openImg', 'showACResults', 'showAccountInfo', 'showArtistProfileModal',
         'showBeginnerGuide', 'showBubble', 'showCelebration', 'showChatRules', 'showCipherClaim',
         'showContinueReading', 'showConvoQuizQuestion', 'showDJBar', 'showDJControlPanel',
         'showDMGifPicker', 'showDMImagePreview', 'showDMWindow', 'showDeleteAccountConfirm', 'showReauthStep', 'showChangeEmailModal',
