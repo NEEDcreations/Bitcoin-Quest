@@ -5824,6 +5824,11 @@ async function createUser(username, email, enteredGiveaway, giveawayLnAddress, c
 
 async function awardVisitPoints() {
     if (!currentUser || optimisticProfilePending()) return;
+    // Streak state from before today's check-in, for the streak banner. Taken
+    // first, before the freeze and streak updates below change currentUser.
+    if (!window._bqStreakPreVisit || window._bqStreakPreVisit.uid !== currentUser.uid) {
+        window._bqStreakPreVisit = { uid: currentUser.uid, lastVisit: currentUser.lastVisit || '', streak: currentUser.streak || 0, streakFreezes: currentUser.streakFreezes || 0 };
+    }
     // Snapshot the previous visit before recordDailyVisit overwrites it,
     // so the push prompt can tell a 7-day return from a same-day reload.
     try {
