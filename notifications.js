@@ -198,10 +198,11 @@ function startDMListener(uid) {
     try {
             window._dmUnsub = db.collection('dm_conversations')
                 .where('participants', 'array-contains', uid)
-                .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+                .orderBy('lastMessageTime', 'desc')
+                .limit(50)
                 .onSnapshot(function(snap) {
-                    // Sum unread message counters already on these conversation docs.
-                    // This replaces the 30-second inbox poll.
+                    // Same 50 newest threads the old poll read, including unread
+                    // older than a day. Sum the unread message counters.
                     var unread = 0;
                     snap.forEach(function(doc) {
                         var d = doc.data() || {};
@@ -217,9 +218,6 @@ function startDMListener(uid) {
     } catch(e) {
         checkUnreadDMsOnce();
     }
-    // Refresh the 24h window every 30 min so stale conversations drop off
-    if (window._dmRefreshTimer) clearInterval(window._dmRefreshTimer);
-    window._dmRefreshTimer = setInterval(function() { startDMListener(uid); }, 1800000);
 }
 
 // One-time fallback (no interval) — used only if onSnapshot fails
@@ -228,7 +226,8 @@ function checkUnreadDMsOnce() {
     var uid = auth.currentUser.uid;
     db.collection('dm_conversations')
         .where('participants', 'array-contains', uid)
-        .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+        .orderBy('lastMessageTime', 'desc')
+        .limit(50)
         .get().then(function(snap) {
             var unread = 0;
             snap.forEach(function(doc) {

@@ -23,6 +23,10 @@ var _typingOn = false;
 var _typingWroteAt = 0;
 var TYPING_REFRESH_MS = 4000; // matches functions/src/scalingCounters.js
 
+function _gcTyperRef(uid) {
+    return db.collection('global_chat_meta').doc('typing').collection('typers').doc(uid);
+}
+
 function _gcSetTyping(isTyping) {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof db === 'undefined') { console.warn('[TYPING] db not ready'); return; }
@@ -30,17 +34,15 @@ function _gcSetTyping(isTyping) {
     if (!uid) { console.warn('[TYPING] no uid — not signed in'); return; }
     _myTypingUid = uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Someone';
-    var ref = db.collection('global_chat_meta').doc('typing');
     var now = Date.now();
     if (isTyping) {
         // Write on the not-typing → typing edge, then at most every 4s while keys continue.
+        // Each person writes their own doc. set() on the shared typing doc treated
+        // dotted keys as literal field names and the rules rejected them.
         if (_typingOn && (now - _typingWroteAt) < TYPING_REFRESH_MS) return;
         _typingOn = true;
         _typingWroteAt = now;
-        // Rules allow only a `typing` map. Dot-path keeps other people's entries.
-        var entry = {};
-        entry['typing.' + uid] = { username: username, at: now };
-        ref.set(entry, { merge: true }).then(function() {
+        _gcTyperRef(uid).set({ username: username, at: now }).then(function() {
             console.log('[TYPING] wrote typing for', uid);
         }).catch(function(e) {
             console.warn('[TYPING] set failed:', e && e.code, e && e.message);
@@ -49,9 +51,7 @@ function _gcSetTyping(isTyping) {
         if (!_typingOn) return;
         _typingOn = false;
         _typingWroteAt = now;
-        var delData = {};
-        delData['typing.' + uid] = firebase.firestore.FieldValue.delete();
-        ref.set(delData, { merge: true }).catch(function(e) {
+        _gcTyperRef(uid).delete().catch(function(e) {
             console.warn('[TYPING] clear failed:', e && e.code, e && e.message);
         });
     }
@@ -102,8 +102,8 @@ function _gcStopTyping() {
 }
 
 function _gcTypingWanted() {
+    if (typeof _chatSurfaceOpen === 'function') return _chatSurfaceOpen();
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
-    if (document.getElementById('globalChatMessages')) return true;
     if (_overlayOpen && _overlayTab === 'global') return true;
     return false;
 }
@@ -113,22 +113,20 @@ function _gcSubscribeTyping() {
     if (typeof db === 'undefined') return;
     if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
     var _prevTyperCount = 0;
-    var ref = db.collection('global_chat_meta').doc('typing');
+    var ref = db.collection('global_chat_meta').doc('typing').collection('typers')
+        .where('at', '>', Date.now() - 15000);
     _typingUnsub = ref.onSnapshot(function(snap) {
         var el = document.getElementById('gcTypingIndicator');
         if (!el) { console.warn('[TYPING:OBS] gcTypingIndicator not in DOM'); return; }
-        if (!snap.exists) { _prevTyperCount = 0; el.textContent = ''; return; }
-        var raw = snap.data() || {};
-        var data = (raw.typing && typeof raw.typing === 'object') ? raw.typing : raw;
         var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
         var suppressSelf = !!_typingDebTimer;
         var now = Date.now();
         var typers = [];
-        Object.keys(data).forEach(function(uid) {
-            if (uid === myUid && suppressSelf) return;
-            var entry = data[uid];
-            var atMs = entry.at && typeof entry.at.toMillis === 'function' ? entry.at.toMillis() : (typeof entry.at === 'number' ? entry.at : 0);
-            if (atMs && (now - atMs) > 10000) return; // stale
+        snap.forEach(function(doc) {
+            if (doc.id === myUid && suppressSelf) return;
+            var entry = doc.data() || {};
+            var atMs = typeof entry.at === 'number' ? entry.at : 0;
+            if (!atMs || (now - atMs) > 10000) return;
             typers.push(entry.username || 'Someone');
         });
         // Play sound only on 0→1 transition (someone starts typing)
@@ -2249,7 +2247,7 @@ window.toggleChatOverlay = function() {
         _overlayTab = 'global';
         // Render Satoshi's Favor banner
         if (typeof window._renderFavorChatBanner === 'function') window._renderFavorChatBanner();
-        if (!_bgChatUnsub && typeof db !== 'undefined' && db) startUnreadTracker();
+        stopUnreadTracker();
         history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash);
     }
 
@@ -2280,6 +2278,8 @@ window.toggleChatOverlay = function() {
         if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
         if (_annUnsub) { _annUnsub(); _annUnsub = null; }
         _gcStopTyping();
+        stopUnreadTracker();
+        refreshClosedChatBadge();
     }
 };
 
@@ -4297,37 +4297,64 @@ var _unreadChatCount = 0;
 var _lastSeenChatTs = parseInt(localStorage.getItem('btc_chat_last_seen') || '0');
 var _bgChatUnsub = null;
 
+function _chatSurfaceOpen() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    // The overlay keeps #globalChatMessages in the DOM after it slides away,
+    // so that id is not a sign the chat screen is open.
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    if (document.getElementById('chatContent')) return true;
+    return false;
+}
+
+function stopUnreadTracker() {
+    if (_bgChatUnsub) { _bgChatUnsub(); _bgChatUnsub = null; }
+}
+
+function _applyChatTail(snapshot) {
+    var count = 0;
+    snapshot.forEach(function(doc) {
+        var d = doc.data();
+        if (d.ts) {
+            var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
+            if (msgTs > _lastSeenChatTs) count++;
+        }
+    });
+    _unreadChatCount = count;
+    updateChatUnreadBadge();
+    try {
+        var _pv = [];
+        snapshot.forEach(function(doc) {
+            var pd = doc.data() || {};
+            pd._id = doc.id;
+            if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+            if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+            _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+        });
+        window._bqChatPreview = _pv.slice(0, 5).reverse();
+        document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+    } catch (ePv) {}
+}
+
+function refreshClosedChatBadge() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (_chatSurfaceOpen()) return;
+    if (typeof db === 'undefined' || !db) return;
+    try { if (!localStorage.getItem('hasUsedChat')) return; } catch (e) { return; }
+    db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
+        if (_chatSurfaceOpen()) return;
+        _applyChatTail(snapshot);
+    }).catch(function() {});
+}
+
 function startUnreadTracker() {
+    // Live listener only while the chat screen is open and the tab is visible.
+    // A closed tab used to keep this listener forever, one read per message per tab.
+    if (!_chatSurfaceOpen()) { stopUnreadTracker(); return; }
     if (_bgChatUnsub || typeof db === 'undefined' || !db) return;
     _bgChatUnsub = db.collection(CHAT_COLLECTION)
         .orderBy('ts', 'desc')
         .limit(10)
-        .onSnapshot(function(snapshot) {
-            var count = 0;
-            snapshot.forEach(function(doc) {
-                var d = doc.data();
-                if (d.ts) {
-                    var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
-                    if (msgTs > _lastSeenChatTs) count++;
-                }
-            });
-            _unreadChatCount = count;
-            updateChatUnreadBadge();
-            // Desktop side rail: share this existing 10-message listener for the
-            // chat preview instead of opening a second one.
-            try {
-                var _pv = [];
-                snapshot.forEach(function(doc) {
-                    var pd = doc.data() || {};
-                    pd._id = doc.id;
-                    if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
-                    if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
-                    _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
-                });
-                window._bqChatPreview = _pv.slice(0, 5).reverse();
-                document.dispatchEvent(new CustomEvent('bq:chat-preview'));
-            } catch (ePv) {}
-        }, function() {});
+        .onSnapshot(_applyChatTail, function() {});
 }
 window.startUnreadTracker = startUnreadTracker;
 
@@ -4398,13 +4425,20 @@ if (_origToggleChatOverlay) {
     };
 }
 
-// Only start unread tracker if user has previously opened chat (saves Firestore reads)
-// The tracker will auto-start on first chat open instead
+// Closed chat does not keep a live listener. One read of the last 10 messages
+// seeds the badge and the desktop preview, then again every 3 minutes while visible.
 if (localStorage.getItem('hasUsedChat')) {
-    setTimeout(function() {
-        if (typeof db !== 'undefined' && db) startUnreadTracker();
-        else setTimeout(function() { if (typeof db !== 'undefined' && db) startUnreadTracker(); }, 5000);
-    }, 10000); // Delay 10s to let more critical loads go first
+    setTimeout(refreshClosedChatBadge, 10000);
+    setInterval(refreshClosedChatBadge, 3 * 60 * 1000);
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden' || _chatSurfaceOpen()) {
+            stopUnreadTracker();
+            return;
+        }
+        refreshClosedChatBadge();
+    });
 }
 
 // ---- Lookup User by Username (for clickable @mentions) ----

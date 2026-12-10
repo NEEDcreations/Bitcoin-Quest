@@ -8156,7 +8156,7 @@ function _lbYouOutside(users, period) {
         monthlyXP: currentUser.monthlyXP || 0,
         faction: currentUser.faction || '',
         earnedHidden: currentUser.earnedHidden || [],
-        lastSeen: (typeof window.bqResolveLastSeen === 'function') ? window.bqResolveLastSeen(uid, currentUser.lastSeen || null) : (currentUser.lastSeen || null),
+        lastSeen: currentUser.lastSeen || null,
         lightningAddress: currentUser.lightningAddress || currentUser.lightning || '',
         _rankLabel: '50+',
         _you: true
@@ -8173,8 +8173,8 @@ function _lbXpRowHtml(d, period, index) {
     }
     var medal = d._rankLabel ? d._rankLabel : (rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank);
     var hidden = ' class="lb-row' + (isMe ? ' lb-me' : '') + '"';
-    var _seenForDot = (typeof window.bqResolveLastSeen === 'function') ? window.bqResolveLastSeen(d.id, d.lastSeen) : d.lastSeen;
-    var statusDot = typeof onlineStatusDot === 'function' ? onlineStatusDot(_seenForDot) : '';
+    var statusDot = typeof onlineStatusDot === 'function' ? onlineStatusDot(d.lastSeen) : '';
+    if (safeId) statusDot = '<span data-presence-uid="' + safeId + '">' + statusDot + '</span>';
     var certIcons = '';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_scholar') !== -1) certIcons += ' 🎓';
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_tech') !== -1) certIcons += ' 🛠️';
@@ -8259,6 +8259,7 @@ async function toggleLeaderboard() {
     var _lbEarlyDoc = _lbSnapRead(_lbBoardSpec(_lbEarlyPeriod).docId);
     if (_lbEarlyDoc) {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>' + _lbBadgeShellHtml();
+        if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
     } else {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>' + _lbBadgeShellHtml();
@@ -8372,6 +8373,7 @@ async function toggleLeaderboard() {
         html += '</div>';
 
         lb.innerHTML = html;
+        if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
 
         // Secondary boards, badges, rank replay and share prewarm are below the
@@ -8399,6 +8401,7 @@ async function toggleLeaderboard() {
                 if ((window._lbPeriod || 'alltime') !== _lbPaintPeriod) return;
                 if (Number(next.updatedAt) === Number(_lbCachedDoc.updatedAt)) return;
                 list.innerHTML = _lbXpRowsHtml(_lbUsersFromSnap(next, _lbPaintPeriod), _lbPaintPeriod);
+                if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(list);
                 _lbKickRestPaint();
             }).catch(function () {});
         }
@@ -11622,7 +11625,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261210_v2851';
+            s.src = 'notifications.js?v=20261210_v2854';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -13858,7 +13861,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261210_v2851';
+    s.src = 'notifications.js?v=20261210_v2854';
     s.onload = run;
     document.body.appendChild(s);
 };

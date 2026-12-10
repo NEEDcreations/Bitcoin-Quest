@@ -389,8 +389,8 @@ function restoreBlockedList() {
 // ---- ONLINE PRESENCE ----
 // One writer, on presence/{uid} only. users/{uid} is not touched: that doc is
 // live-listened by the Today card and other panels. A hidden tab does not
-// write and does not listen. The minute job aggregateOnlinePresence publishes
-// stats/online { count, seen } so no tab lists the presence collection.
+// write and does not listen. The minute job publishes stats/online { count }
+// only. Last-seen dots read presence/{uid} when a profile or board is open.
 // Thresholds match functions/src/scalingCounters.js.
 var PRESENCE_WRITE_MS = 60 * 1000;
 var PRESENCE_LEADER_STALE_MS = 90 * 1000;
@@ -475,7 +475,6 @@ function _applyOnlineSnap(snap) {
     window._bqOnlineAgg = {
         fresh: fresh,
         count: Number(data.count) || 0,
-        seen: data.seen && typeof data.seen === 'object' ? data.seen : {},
         at: ms
     };
     if (!fresh) return;
@@ -487,18 +486,49 @@ function _onlineStop() {
     if (_onlineUnsub) { _onlineUnsub(); _onlineUnsub = null; }
 }
 
+function _onlineAllowed() {
+    return !!(auth && auth.currentUser && !auth.currentUser.isAnonymous);
+}
+
 function _onlineListen() {
-    if (_presenceHidden()) { _onlineStop(); return; }
+    // Guests and signed-out visitors do not subscribe. They were the likely
+    // source of a large listener fan-out on the count doc.
+    if (!_onlineAllowed() || _presenceHidden()) { _onlineStop(); return; }
     if (_onlineUnsub || typeof db === 'undefined' || !db) return;
     _onlineUnsub = db.collection('stats').doc('online').onSnapshot(_applyOnlineSnap, function() {});
 }
 
 window.bqResolveLastSeen = function(uid, fallback) {
-    var agg = window._bqOnlineAgg;
-    if (!agg || !agg.fresh) return fallback;
-    var id = String(uid || '');
-    if (agg.seen && Object.prototype.hasOwnProperty.call(agg.seen, id)) return agg.seen[id];
-    return null;
+    return fallback;
+};
+
+function _paintPresenceNode(node, lastSeen) {
+    if (!node) return;
+    var s = getOnlineStatus(lastSeen);
+    if (s.status === 'offline') { node.innerHTML = ''; return; }
+    node.innerHTML = '<span title="' + s.label + '" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';margin-left:4px;vertical-align:middle;' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '"></span>';
+}
+
+window.bqRefreshPresenceDots = function(root) {
+    if (!root || typeof db === 'undefined' || !db) return;
+    var nodes = root.querySelectorAll('[data-presence-uid]');
+    for (var i = 0; i < nodes.length; i++) {
+        (function(node) {
+            var uid = node.getAttribute('data-presence-uid');
+            if (!uid) return;
+            db.collection('presence').doc(uid).get().then(function(snap) {
+                var seen = snap.exists ? (snap.data() || {}).lastSeen : null;
+                if (node.isConnected) _paintPresenceNode(node, seen);
+            }).catch(function() {});
+        })(nodes[i]);
+    }
+};
+
+window.bqLoadPresence = function(uid, callback) {
+    if (!uid || typeof db === 'undefined' || !db) { if (callback) callback(null); return; }
+    db.collection('presence').doc(uid).get().then(function(snap) {
+        if (callback) callback(snap.exists ? (snap.data() || {}).lastSeen : null);
+    }).catch(function() { if (callback) callback(null); });
 };
 
 function bqWritePresence() {
@@ -535,7 +565,7 @@ function bqStartPresence() {
             _onlineListen();
         });
     }
-    _onlineListen();
+    if (_onlineAllowed()) _onlineListen();
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
     if (_presenceTimer) return;
     bqWritePresence();
@@ -798,7 +828,7 @@ window.showUserProfile = function(uid) {
             } catch(e) {}
         }
 
-        var status = getOnlineStatus(typeof window.bqResolveLastSeen === 'function' ? window.bqResolveLastSeen(uid, u.lastSeen) : u.lastSeen);
+        var status = getOnlineStatus(u.lastSeen);
         var lvl = typeof getLevel === 'function' ? getLevel(u.points || 0) : { name: 'Newbie', emoji: '🌱' };
         var joinSources = [u];
         // Auth creationTime is only known for the signed-in viewer. It is a
@@ -877,7 +907,7 @@ window.showUserProfile = function(uid) {
             '<div style="text-align:center;margin-bottom:16px;">' +
                 avatarHtml +
                 '<div style="color:var(--heading);font-weight:800;font-size:1.2rem;">' + escapeHtml(uName || 'Bitcoiner') +
-                    '<span title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
+                    '<span id="profilePresenceDot" title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
                     (typeof window._idBadgeChipsHtml === 'function' ? window._idBadgeChipsHtml(window._idBadgesFromProfile((typeof window._idBadgeSeedSelf === 'function' && auth && auth.currentUser && auth.currentUser.uid === uid) ? Object.assign({}, u, window._idBadgeSeedSelf(uid)) : u)) : '') +
                 '</div>' +
                 // Active title pill
@@ -890,7 +920,7 @@ window.showUserProfile = function(uid) {
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
-                '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
+                '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
@@ -980,6 +1010,19 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        window.bqLoadPresence(uid, function(seen) {
+            var s = getOnlineStatus(seen);
+            var dot = document.getElementById('profilePresenceDot');
+            var label = document.getElementById('profilePresenceLabel');
+            if (dot) {
+                dot.title = s.label;
+                dot.style.background = s.color;
+                dot.style.boxShadow = s.status === 'online' ? ('0 0 8px ' + s.color) : '';
+                if (s.status === 'offline') dot.style.display = 'none';
+                else dot.style.display = 'inline-block';
+            }
+            if (label) label.textContent = s.label;
+        });
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -1265,21 +1308,12 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         }
     }).catch(function() {});
 
-    // Online dot from the minute aggregate when it is fresh. Otherwise the
-    // profile lastSeen already on the user doc, until that job is deployed.
     function _paintDmStatus(lastSeen) {
         var s = getOnlineStatus(lastSeen);
         var dot = document.getElementById('dmStatusDot');
         if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
     }
-    var _agg = window._bqOnlineAgg;
-    if (_agg && _agg.fresh && typeof window.bqResolveLastSeen === 'function') {
-        _paintDmStatus(window.bqResolveLastSeen(otherUid, null));
-    } else {
-        db.collection('users').doc(otherUid).get().then(function(doc) {
-            if (doc.exists) _paintDmStatus(doc.data().lastSeen);
-        }).catch(function() {});
-    }
+    window.bqLoadPresence(otherUid, _paintDmStatus);
 }
 
 window.closeDM = function() {
@@ -2127,40 +2161,6 @@ window.showInbox = function() {
     var inner = document.getElementById('dmInboxInner');
     if (inner && typeof _renderInboxInto === 'function') _renderInboxInto(inner);
 };
-
-// ---- UNREAD COUNT BADGE ----
-var _unreadCount = 0;
-var _unreadTimer = null;
-
-// The notifications DM listener already holds these conversations and sums
-// unread_{uid}. This poll used to read up to 50 of the same docs every 30s.
-function checkUnreadCount() {}
-
-function updateUnreadBadge() {
-    // Update inbox button badges
-    var badges = document.querySelectorAll('.dm-unread-badge');
-    badges.forEach(function(b) {
-        if (_unreadCount > 0) {
-            b.textContent = _unreadCount > 99 ? '99+' : _unreadCount;
-            b.style.display = 'inline-flex';
-        } else {
-            b.style.display = 'none';
-        }
-    });
-
-    // Update bottom nav badge
-    var navBadge = document.getElementById('bnavMsgBadge');
-    if (navBadge) {
-        if (_unreadCount > 0) {
-            navBadge.textContent = _unreadCount;
-            navBadge.style.display = 'block';
-        } else {
-            navBadge.style.display = 'none';
-        }
-    }
-}
-
-function startUnreadPolling() {}
 
 // ---- INIT ----
 window.initMessaging = function() {

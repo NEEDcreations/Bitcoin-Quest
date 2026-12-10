@@ -28,27 +28,22 @@ function read(rel) {
 const now = 1_700_000_000_000;
 
 test('online count uses a 3 minute window and ignores stale rows', () => {
-    const summary = scaling.summarizePresence([
+    const count = scaling.countOnline([
         { id: 'aaa', lastSeenMs: now - 60 * 1000 },
         { id: 'bbb', lastSeenMs: now - 4 * 60 * 1000 },
         { id: 'ccc', lastSeenMs: now - 20 * 60 * 1000 },
         { id: 'bad id', lastSeenMs: now },
         { id: 'ddd', lastSeenMs: now + scaling.ONLINE_MS },
     ], now);
-    assert.strictEqual(summary.count, 1);
-    assert.strictEqual(summary.seen.aaa, now - 60 * 1000);
-    assert.strictEqual(summary.seen.bbb, now - 4 * 60 * 1000);
-    assert.strictEqual(summary.seen.ccc, undefined);
-    assert.strictEqual(summary.seen.ddd, undefined);
+    assert.strictEqual(count, 1);
 });
 
-test('unchanged online snapshots skip the write until the keepalive', () => {
-    const next = { count: 2, seen: { aaa: 5, bbb: 4 } };
-    const prev = { count: 2, seen: { bbb: 4, aaa: 5 } };
-    assert.strictEqual(scaling.shouldWriteOnline(prev, next, now - 60 * 1000, now), false);
-    assert.strictEqual(scaling.shouldWriteOnline(prev, { count: 3, seen: next.seen }, now, now), true);
-    assert.strictEqual(scaling.shouldWriteOnline(prev, next, now - scaling.ONLINE_KEEPALIVE_MS - 1, now), true);
-    assert.strictEqual(scaling.shouldWriteOnline(null, next, 0, now), true);
+test('unchanged online count skips the write until the keepalive', () => {
+    assert.strictEqual(scaling.shouldWriteOnline(2, 2, now - 60 * 1000, now, false), false);
+    assert.strictEqual(scaling.shouldWriteOnline(2, 3, now, now, false), true);
+    assert.strictEqual(scaling.shouldWriteOnline(2, 2, now - scaling.ONLINE_KEEPALIVE_MS - 1, now, false), true);
+    assert.strictEqual(scaling.shouldWriteOnline(null, 2, 0, now, false), true);
+    assert.strictEqual(scaling.shouldWriteOnline(2, 2, now, now, true), true);
 });
 
 test('only one visible tab claims the presence write', () => {
@@ -113,44 +108,26 @@ test('chat fold adds only new shard counts', () => {
     assert.strictEqual(same.delta, 0);
 });
 
-test('favor shards reset the window count on a new cycle and keep era', () => {
-    const first = scaling.planFavorShard(null, 'cycle_a', 10000);
-    assert.strictEqual(first.era, 1);
-    assert.strictEqual(first.window, 1);
-    assert.strictEqual(first.target_10000, 1);
-    const more = scaling.planFavorShard(first, 'cycle_a', 10000);
-    assert.strictEqual(more.era, 2);
-    assert.strictEqual(more.window, 2);
-    assert.strictEqual(more.target_10000, 2);
-    const nextCycle = scaling.planFavorShard(more, 'cycle_b', 20000);
-    assert.strictEqual(nextCycle.era, 3);
-    assert.strictEqual(nextCycle.window, 1);
-    assert.strictEqual(nextCycle.windowId, 'cycle_b');
-    assert.strictEqual(nextCycle.target_10000, 2);
-    assert.strictEqual(nextCycle.target_20000, 1);
+test('favor shard fields increment without reading the shard', () => {
+    assert.deepStrictEqual(scaling.favorShardFields('cycle_a', 10000), ['era', 'w_cycle_a', 'target_10000']);
+    assert.deepStrictEqual(scaling.favorShardFields('cycle_b', 20000), ['era', 'w_cycle_b', 'target_20000']);
 });
 
-test('favor fold keeps history and does not restore a closed window', () => {
-    const shard = scaling.planFavorShard(null, 'cycle_a', 10000);
-    const open = scaling.planFavorFold([shard], null, {
-        favorActive: true, currentCycleId: 'cycle_a', eraHashes: 40, totalHashes: 9,
-    });
-    assert.strictEqual(open.eraHashes, 41);
-    assert.strictEqual(open.totalHashes, 10);
-    assert.strictEqual(open.writeTotal, true);
-    assert.strictEqual(open.targetDeltas.target_10000, 1);
-    const closed = scaling.planFavorFold([shard], open.rollup, {
-        favorActive: false, currentCycleId: 'cycle_a', eraHashes: 41, totalHashes: 0,
-    });
-    assert.strictEqual(closed.writeTotal, false);
-    assert.strictEqual(closed.totalHashes, 0);
-    assert.strictEqual(closed.eraHashes, 41);
-    assert.deepStrictEqual(closed.targetDeltas, {});
-    const reopened = scaling.planFavorFold([shard], closed.rollup, {
-        favorActive: true, currentCycleId: 'cycle_b', eraHashes: 41, totalHashes: 0,
-    });
-    assert.strictEqual(reopened.totalHashes, 0);
-    assert.strictEqual(reopened.eraHashes, 41);
+test('favor fold adds only new shard growth and ignores a closed window', () => {
+    const shard = { era: 3, w_cycle_a: 3, target_10000: 3 };
+    const open = scaling.planFavorDeltas([shard], null, 'cycle_a');
+    assert.strictEqual(open.eraDelta, 3);
+    assert.strictEqual(open.windowDelta, 3);
+    assert.strictEqual(open.targetDeltas.target_10000, 3);
+    const again = scaling.planFavorDeltas([shard], open.nextApplied, 'cycle_a');
+    assert.strictEqual(again.eraDelta, 0);
+    assert.strictEqual(again.windowDelta, 0);
+    assert.deepStrictEqual(again.targetDeltas, {});
+    const next = scaling.planFavorDeltas([Object.assign({}, shard, { era: 4, w_cycle_b: 1, target_20000: 1 })], again.nextApplied, 'cycle_b');
+    assert.strictEqual(next.eraDelta, 1);
+    assert.strictEqual(next.windowDelta, 1);
+    assert.strictEqual(next.targetDeltas.target_20000, 1);
+    assert.strictEqual(next.targetDeltas.target_10000, undefined);
 });
 
 test('the client does not list presence or listen to stats/global', () => {
@@ -162,19 +139,24 @@ test('the client does not list presence or listen to stats/global', () => {
     assert.ok(!messaging.includes('isOnline:'));
     assert.ok(messaging.includes("collection('presence').doc(uid).set"));
     assert.ok(messaging.includes("collection('stats').doc('online')"));
+    assert.ok(messaging.includes('function _onlineAllowed()'));
     assert.ok(messaging.includes('visibilityState'));
-    assert.ok(messaging.includes('function startUnreadPolling() {}'));
-    assert.ok(messaging.includes('function checkUnreadCount() {}'));
+    assert.ok(!messaging.includes('function startUnreadPolling'));
+    assert.ok(!messaging.includes('data.seen'));
     assert.ok(!chat.includes(".where('lastSeen'"));
     assert.ok(!chat.includes("chatMessages: firebase.firestore.FieldValue.increment(1)"));
     assert.ok(chat.includes('TYPING_REFRESH_MS'));
-    assert.ok(chat.includes("entry['typing.' + uid]"));
+    assert.ok(chat.includes("collection('typers')"));
+    assert.ok(!chat.includes("entry['typing.' + uid]"));
+    assert.ok(chat.includes('function refreshClosedChatBadge()'));
     assert.ok(chat.includes('function _gcStopTyping()'));
     assert.ok(!features.includes("_communityStatsUnsub = db.collection('stats').doc('global').onSnapshot"));
     assert.ok(features.includes("doc('global').get()"));
     assert.ok(features.includes('visibilityState'));
     assert.ok(!favor.includes('totalHashes: admin.firestore.FieldValue.increment(1)'));
-    assert.ok(favor.includes('planFavorShard'));
+    assert.ok(favor.includes('favorShardFields'));
+    assert.ok(!favor.includes('planFavorShard'));
+    assert.ok(!favor.includes('runTransaction(async function (t) {\n      const shardSnap'));
     assert.ok(index.includes('exports.aggregateOnlinePresence'));
     assert.ok(index.includes('exports.foldChatCounter'));
     assert.ok(index.includes('foldFavorCounters'));
@@ -185,10 +167,16 @@ test('DM badge sums unread counters from the listener and does not poll', () => 
     const notes = read('notifications.js');
     const start = notes.indexOf('function startDMListener');
     const body = notes.slice(start, notes.indexOf('function checkUnreadDMsOnce'));
+    assert.ok(body.includes("orderBy('lastMessageTime', 'desc')"));
+    assert.ok(body.includes('.limit(50)'));
+    assert.ok(!body.includes('86400000'));
+    assert.ok(!body.includes('_dmRefreshTimer'));
     assert.ok(body.includes("unread += Number(d['unread_' + uid]) || 0"));
-    assert.ok(!body.includes('lastRead_'));
-    const messaging = read('messaging.js');
-    assert.ok(!messaging.includes('unreadPollInterval)'));
+    const rules = read('firestore.rules');
+    const presence = rules.slice(rules.indexOf('match /presence/{userId}'), rules.indexOf('GLOBAL CHAT META'));
+    assert.ok(presence.includes('allow get: if true'));
+    assert.ok(presence.includes('allow list: if false'));
+    assert.ok(rules.includes('match /typers/{uid}'));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

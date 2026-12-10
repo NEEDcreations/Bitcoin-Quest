@@ -972,27 +972,35 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     const scaling = require('./scalingCounters');
     const shardId = scaling.shardIndex(String(hashDoc.id || uid));
     const shardRef = db.collection('counter_shards').doc('favor_' + shardId);
-    await db.runTransaction(async function (t) {
-      const shardSnap = await t.get(shardRef);
-      const nextShard = scaling.planFavorShard(
-        shardSnap.exists ? shardSnap.data() : null,
-        stateData.currentCycleId || '',
-        LIVE_TARGET
-      );
-      t.set(shardRef, nextShard);
+    const inc = admin.firestore.FieldValue.increment(1);
+    const shardPatch = {};
+    scaling.favorShardFields(stateData.currentCycleId || '', LIVE_TARGET).forEach(function (field) {
+      shardPatch[field] = inc;
     });
+    // merge + increment. No transaction, so a retry cannot drop the count
+    // and a set() cannot replace the shard.
+    await shardRef.set(shardPatch, { merge: true });
   } catch (e) {
     console.warn('[FAVOR] hash shard failed:', e.message);
   }
 
   try {
-    const currentDoc = await stateRef.get();
-    const currentLowest = currentDoc.exists ? (currentDoc.data().lowestHashThisWindow || Infinity) : Infinity;
-    if (value < currentLowest) {
-      await stateRef.update({
-        lowestHashThisWindow: value,
-        lowestHashThisWindowUid: uid,
-        lowestHashThisWindowUsername: username || null,
+    const knownLow = stateData.lowestHashThisWindow;
+    const knownNumber = typeof knownLow === 'number' && isFinite(knownLow);
+    if (!knownNumber || value < knownLow) {
+      await db.runTransaction(async function (t) {
+        const snap = await t.get(stateRef);
+        const data = snap.exists ? (snap.data() || {}) : {};
+        const lowest = typeof data.lowestHashThisWindow === 'number' && isFinite(data.lowestHashThisWindow)
+          ? data.lowestHashThisWindow
+          : Infinity;
+        if (value < lowest) {
+          t.update(stateRef, {
+            lowestHashThisWindow: value,
+            lowestHashThisWindowUid: uid,
+            lowestHashThisWindowUsername: username || null,
+          });
+        }
       });
     }
   } catch (e) {

@@ -4,15 +4,12 @@
 // satoshiFavor.js perform the writes. Clients must not scan presence, and
 // hash/chat increments must not land on the documents every open tab listens to.
 //
-// Windows match the client:
-//   online count  — lastSeen within 3 minutes (the old presence poll)
-//   away / last seen — lastSeen within 15 minutes (messaging.js awayThreshold)
-// A hidden tab stops heartbeats, so it ages out of the count on that same window.
+// The online count is lastSeen within 3 minutes, same window as the old poll.
+// A hidden tab stops heartbeats, so it ages out on that window. The count doc
+// stores only the number. Profile and leaderboard dots read presence/{uid}.
 
 const SHARD_COUNT = 20;
 const ONLINE_MS = 3 * 60 * 1000;
-const SEEN_MS = 15 * 60 * 1000;
-const SEEN_CAP = 2000;
 const PRESENCE_WRITE_MS = 60 * 1000;
 const PRESENCE_LEADER_STALE_MS = 90 * 1000;
 const ONLINE_KEEPALIVE_MS = 4 * 60 * 1000;
@@ -22,6 +19,8 @@ const COMMUNITY_STATS_MS = 3 * 60 * 1000;
 const FUTURE_SKEW_MS = 60 * 1000;
 const UID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
+// Sum of character codes modulo SHARD_COUNT. Pass a high-entropy id (a
+// message id or a hash id). A constant or short key sticks to one shard.
 function shardIndex(key) {
     const s = String(key || '');
     let n = 0;
@@ -40,43 +39,26 @@ function millisOf(value) {
     return 0;
 }
 
-function summarizePresence(rows, nowMs) {
+function countOnline(rows, nowMs) {
     const now = Number(nowMs) || 0;
     const onlineCut = now - ONLINE_MS;
-    const seenCut = now - SEEN_MS;
-    const fresh = [];
     let count = 0;
     (rows || []).forEach(function (row) {
         if (!row || !UID_RE.test(String(row.id || ''))) return;
         const ms = Number(row.lastSeenMs) || 0;
         if (!ms || ms > now + FUTURE_SKEW_MS) return;
-        if (ms <= seenCut) return;
-        fresh.push({ id: String(row.id), ms: ms });
         if (ms > onlineCut) count++;
     });
-    fresh.sort(function (a, b) { return b.ms - a.ms; });
-    const seen = {};
-    const cap = Math.min(fresh.length, SEEN_CAP);
-    for (let i = 0; i < cap; i++) seen[fresh[i].id] = fresh[i].ms;
-    return { count: count, seen: seen, capped: fresh.length > SEEN_CAP };
+    return count;
 }
 
-function seenEqual(a, b) {
-    const left = a && typeof a === 'object' ? a : {};
-    const right = b && typeof b === 'object' ? b : {};
-    const keys = Object.keys(left);
-    if (keys.length !== Object.keys(right).length) return false;
-    for (let i = 0; i < keys.length; i++) {
-        if (left[keys[i]] !== right[keys[i]]) return false;
-    }
-    return true;
-}
-
-function shouldWriteOnline(prev, next, prevAt, now) {
-    if (!next) return false;
-    if (!prev) return true;
-    if ((Number(prev.count) || 0) !== next.count) return true;
-    if (!seenEqual(prev.seen, next.seen)) return true;
+// Rewrite the count doc when the number changes, when a previous fat `seen`
+// map is still attached, or on the keepalive. Heartbeat timestamps do not
+// belong on this doc: every open tab would re-read them.
+function shouldWriteOnline(prevCount, nextCount, prevAt, now, hadSeen) {
+    if (prevCount == null) return true;
+    if (hadSeen) return true;
+    if ((Number(prevCount) || 0) !== (Number(nextCount) || 0)) return true;
     const at = Number(prevAt) || 0;
     if (!at || (Number(now) || 0) - at > ONLINE_KEEPALIVE_MS) return true;
     return false;
@@ -135,76 +117,58 @@ function planChatFold(counts, applied) {
     return { delta: delta, applied: next };
 }
 
-function planFavorShard(prev, cycleId, target) {
-    const cycle = String(cycleId || '');
-    const prevDoc = prev && typeof prev === 'object' ? prev : {};
-    const same = !!(cycle && prevDoc.windowId === cycle);
-    const next = {
-        era: (Number(prevDoc.era) || 0) + 1,
-        windowId: cycle,
-        window: same ? (Number(prevDoc.window) || 0) + 1 : 1,
-    };
-    const targetKey = target == null || String(target) === '' ? '' : ('target_' + String(target));
-    Object.keys(prevDoc).forEach(function (key) {
-        if (key.indexOf('target_') === 0 && key !== targetKey) next[key] = Number(prevDoc[key]) || 0;
-    });
-    if (targetKey) next[targetKey] = (Number(prevDoc[targetKey]) || 0) + 1;
-    return next;
+function favorCycleKey(cycleId) {
+    return String(cycleId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
 }
 
-function planFavorFold(shards, rollup, state) {
-    const current = state && typeof state === 'object' ? state : {};
-    const cycle = current.currentCycleId ? String(current.currentCycleId) : '';
-    const stored = rollup && typeof rollup === 'object' ? rollup : null;
-    const first = !stored || typeof stored.eraBase !== 'number';
-    const eraBase = first ? (Number(current.eraHashes) || 0) : stored.eraBase;
-    let windowBase = 0;
-    if (first) {
-        windowBase = current.favorActive ? (Number(current.totalHashes) || 0) : 0;
-    } else if (stored.windowBaseCycle === cycle) {
-        windowBase = Number(stored.windowBase) || 0;
-    }
-    let eraAdd = 0;
-    let windowAdd = 0;
-    const targetTotals = {};
+function favorTargetKey(target) {
+    if (target == null || String(target) === '') return '';
+    const key = 'target_' + String(target).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40);
+    return key === 'target_' ? '' : key;
+}
+
+// Field names to increment. No read of the shard. A new cycle is a new
+// field, so the fold can ignore older windows without resetting the doc.
+function favorShardFields(cycleId, target) {
+    const fields = ['era'];
+    const cycle = favorCycleKey(cycleId);
+    if (cycle) fields.push('w_' + cycle);
+    const targetKey = favorTargetKey(target);
+    if (targetKey) fields.push(targetKey);
+    return fields;
+}
+
+function planFavorDeltas(shards, applied, cycleId) {
+    const cycle = favorCycleKey(cycleId);
+    const windowField = cycle ? ('w_' + cycle) : '';
+    let era = 0;
+    let windowSum = 0;
+    const targets = {};
     (shards || []).forEach(function (shard) {
         if (!shard) return;
-        eraAdd += Number(shard.era) || 0;
-        if (cycle && shard.windowId === cycle) windowAdd += Number(shard.window) || 0;
+        era += Number(shard.era) || 0;
+        if (windowField) windowSum += Number(shard[windowField]) || 0;
         Object.keys(shard).forEach(function (key) {
             if (key.indexOf('target_') !== 0) return;
-            targetTotals[key] = (targetTotals[key] || 0) + (Number(shard[key]) || 0);
+            targets[key] = (targets[key] || 0) + (Number(shard[key]) || 0);
         });
     });
-    const applied = stored && stored.appliedTargets && typeof stored.appliedTargets === 'object'
-        ? stored.appliedTargets
-        : {};
+    const prev = applied && typeof applied === 'object' ? applied : {};
+    const prevTargets = prev.targets && typeof prev.targets === 'object' ? prev.targets : {};
+    const prevWindows = prev.windows && typeof prev.windows === 'object' ? prev.windows : {};
     const targetDeltas = {};
-    Object.keys(targetTotals).forEach(function (key) {
-        const delta = targetTotals[key] - (Number(applied[key]) || 0);
+    Object.keys(targets).forEach(function (key) {
+        const delta = targets[key] - (Number(prevTargets[key]) || 0);
         if (delta > 0) targetDeltas[key] = delta;
     });
-    const favorActive = current.favorActive === true;
+    const nextWindows = Object.assign({}, prevWindows);
+    if (cycle) nextWindows[cycle] = windowSum;
     return {
-        eraHashes: eraBase + eraAdd,
-        totalHashes: favorActive ? (windowBase + windowAdd) : (Number(current.totalHashes) || 0),
-        writeTotal: favorActive,
+        eraDelta: Math.max(0, era - (Number(prev.era) || 0)),
+        windowDelta: cycle ? Math.max(0, windowSum - (Number(prevWindows[cycle]) || 0)) : 0,
         targetDeltas: targetDeltas,
-        rollup: {
-            eraBase: eraBase,
-            windowBase: windowBase,
-            windowBaseCycle: cycle,
-            appliedTargets: Object.assign({}, applied, targetTotals),
-        },
+        nextApplied: { era: era, windows: nextWindows, targets: targets },
     };
-}
-
-function favorCurrentPatch(state, plan) {
-    if (!state || !plan) return null;
-    const patch = {};
-    if ((Number(state.eraHashes) || 0) !== plan.eraHashes) patch.eraHashes = plan.eraHashes;
-    if (plan.writeTotal && (Number(state.totalHashes) || 0) !== plan.totalHashes) patch.totalHashes = plan.totalHashes;
-    return Object.keys(patch).length ? patch : null;
 }
 
 function emptyCounts() {
@@ -256,44 +220,50 @@ async function foldFavorCounters(db, admin) {
         const shards = snaps.map(function (snap) { return snap.exists ? (snap.data() || {}) : {}; });
         const rollup = rollupSnap.exists ? (rollupSnap.data() || {}) : null;
         const state = stateSnap.data() || {};
-        const plan = planFavorFold(shards, rollup, state);
-        const patch = favorCurrentPatch(state, plan);
-        if (patch) t.update(stateRef, patch);
+        const plan = planFavorDeltas(shards, rollup, state.currentCycleId || '');
+        const inc = admin.firestore.FieldValue.increment;
+        const patch = {};
+        if (plan.eraDelta > 0) patch.eraHashes = inc(plan.eraDelta);
+        if (state.favorActive === true && plan.windowDelta > 0) patch.totalHashes = inc(plan.windowDelta);
+        if (Object.keys(patch).length) t.update(stateRef, patch);
         const deltaKeys = Object.keys(plan.targetDeltas);
         if (deltaKeys.length) {
             const diffPatch = {};
             deltaKeys.forEach(function (key) {
-                diffPatch[key] = admin.firestore.FieldValue.increment(plan.targetDeltas[key]);
+                diffPatch[key] = inc(plan.targetDeltas[key]);
             });
             t.set(diffRef, diffPatch, { merge: true });
         }
-        t.set(rollupRef, plan.rollup, { merge: true });
-        return { folded: true, patched: !!patch, targets: deltaKeys.length };
+        t.set(rollupRef, plan.nextApplied, { merge: true });
+        return { folded: true, patched: Object.keys(patch).length > 0, targets: deltaKeys.length };
     });
 }
 
 async function aggregateOnlinePresence(db, admin, nowMs) {
     const now = Number(nowMs) || Date.now();
-    const cutoff = admin.firestore.Timestamp.fromMillis(now - SEEN_MS);
-    const snap = await db.collection('presence').where('lastSeen', '>', cutoff).get();
-    const rows = [];
-    snap.forEach(function (doc) {
-        const data = doc.data() || {};
-        rows.push({ id: doc.id, lastSeenMs: millisOf(data.lastSeen) });
-    });
-    const summary = summarizePresence(rows, now);
+    const cutoff = admin.firestore.Timestamp.fromMillis(now - ONLINE_MS);
+    const futureEnd = admin.firestore.Timestamp.fromMillis(now + FUTURE_SKEW_MS);
+    // count() bills about one read per 1,000 matches, not one read per doc.
+    const agg = await db.collection('presence')
+        .where('lastSeen', '>', cutoff)
+        .where('lastSeen', '<=', futureEnd)
+        .count()
+        .get();
+    const count = agg.data().count;
     const ref = db.collection('stats').doc('online');
     const existing = await ref.get();
     const prev = existing.exists ? (existing.data() || {}) : null;
     const prevAt = prev ? (millisOf(prev.updatedAt) || Number(prev.updatedAtMs) || 0) : 0;
+    const prevCount = prev ? prev.count : null;
     let wrote = false;
-    if (shouldWriteOnline(prev, summary, prevAt, now)) {
-        await ref.set({
-            count: summary.count,
-            seen: summary.seen,
+    if (shouldWriteOnline(prevCount, count, prevAt, now, !!(prev && prev.seen))) {
+        const payload = {
+            count: count,
             updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             updatedAtMs: now,
-        });
+        };
+        if (prev && prev.seen) payload.seen = admin.firestore.FieldValue.delete();
+        await ref.set(payload, { merge: true });
         wrote = true;
     }
     try {
@@ -311,14 +281,12 @@ async function aggregateOnlinePresence(db, admin, nowMs) {
     } catch (err) {
         console.warn('[presence] stale cleanup skipped', err && err.message);
     }
-    return { wrote: wrote, count: summary.count, seen: Object.keys(summary.seen).length };
+    return { wrote: wrote, count: count };
 }
 
 module.exports = {
     SHARD_COUNT: SHARD_COUNT,
     ONLINE_MS: ONLINE_MS,
-    SEEN_MS: SEEN_MS,
-    SEEN_CAP: SEEN_CAP,
     PRESENCE_WRITE_MS: PRESENCE_WRITE_MS,
     PRESENCE_LEADER_STALE_MS: PRESENCE_LEADER_STALE_MS,
     ONLINE_KEEPALIVE_MS: ONLINE_KEEPALIVE_MS,
@@ -327,17 +295,16 @@ module.exports = {
     COMMUNITY_STATS_MS: COMMUNITY_STATS_MS,
     shardIndex: shardIndex,
     millisOf: millisOf,
-    summarizePresence: summarizePresence,
-    seenEqual: seenEqual,
+    countOnline: countOnline,
     shouldWriteOnline: shouldWriteOnline,
     claimPresenceLeader: claimPresenceLeader,
     presenceWritePlan: presenceWritePlan,
     typingDecision: typingDecision,
     shouldReadCommunityStats: shouldReadCommunityStats,
     planChatFold: planChatFold,
-    planFavorShard: planFavorShard,
-    planFavorFold: planFavorFold,
-    favorCurrentPatch: favorCurrentPatch,
+    favorCycleKey: favorCycleKey,
+    favorShardFields: favorShardFields,
+    planFavorDeltas: planFavorDeltas,
     foldChatCounter: foldChatCounter,
     foldFavorCounters: foldFavorCounters,
     aggregateOnlinePresence: aggregateOnlinePresence,

@@ -7004,7 +7004,7 @@ exports.aggregateOnlinePresence = onSchedule({
 }, async () => {
     try {
         const result = await require('./src/scalingCounters').aggregateOnlinePresence(db, admin, Date.now());
-        console.log('[presence] count=' + result.count + ' seen=' + result.seen + ' wrote=' + result.wrote);
+        console.log('[presence] count=' + result.count + ' wrote=' + result.wrote);
     } catch (e) {
         console.error('[presence] aggregate failed:', e && e.message);
     }
