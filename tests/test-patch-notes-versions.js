@@ -252,8 +252,12 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
     const hook = html.match(/<script type="application\/json" id="pnUpcomingList">([\s\S]*?)<\/script>/);
     assert.ok(hook);
     assert.deepStrictEqual(JSON.parse(hook[1]), [
-        'Premium checkout, Premium perks and Epoch Passes arrive January 3, 2027.',
-        'Faction chats and group DMs, the Manna energy bar, a public Roadmap, and a Members-only Bitcoin market research page are on the way.'
+        "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.",
+        "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.",
+        "Guilds come to Factions: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
+        "A Genesis Day whitepaper theme for January 3, if it passes its final preview.",
+        "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.",
+        "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."
     ]);
     assert.ok(/id="comingSoonPatch"[^>]*hidden/.test(html) || html.includes('id="comingSoonPatch" hidden'));
     assert.ok(html.includes('class="coming-soon-title">Coming soon</h2>'));
