@@ -2399,8 +2399,10 @@
       function chatHidden() {
         var chat = document.getElementById('chatOverlayBtn');
         if (!chat) return true;
-        var cs = window.getComputedStyle(chat);
-        return cs.display === 'none' || cs.visibility === 'hidden';
+        // Only a real hide (display:none) counts. kb-open, fab-hold and other holds use
+        // visibility and hide the ⋯ toggle themselves; latching them here left the toggle
+        // display:none until the next chat button change, so it blinked out and back.
+        return window.getComputedStyle(chat).display === 'none';
       }
       // A tool is offered unless experience mode or an important inline hide removed it.
       // The collapsed stylesheet rule is display:none !important with no inline style, so
