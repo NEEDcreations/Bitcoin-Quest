@@ -656,6 +656,10 @@
         #fabExpandBtn { position:fixed; right:calc(16px + 48px + 10px); bottom:calc(10px + (48px - 44px) / 2); z-index:200003; width:44px; height:44px; min-width:44px; min-height:44px; padding:0; border-radius:50%; border:1px solid rgba(247,147,26,0.45); background:rgba(15,23,42,0.92); color:#fff; font-size:1.35rem; font-family:inherit; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; -webkit-transform:translateZ(0); transform:translateZ(0); -webkit-tap-highlight-color:transparent; touch-action:manipulation; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); transition:background 0.15s, color 0.15s; box-shadow:0 4px 16px rgba(0,0,0,0.35); }
         #fabExpandBtn:hover, #fabExpandBtn[aria-expanded="true"] { background:rgba(247,147,26,0.28); color:#fff; }
         #fabExpandBtn:focus-visible { outline:2px solid #f7931a; outline-offset:2px; }
+        /* The Daily Spin wheel is a modal: the floating row stays hidden under it. */
+        body:has(#spinModal) .fab-btn,
+        body:has(#spinModal) #fabMinimizeBtn,
+        body:has(#spinModal) #fabExpandBtn { visibility:hidden !important; pointer-events:none !important; }
 
         /* Phones and tablets: the row clears the real bottom nav.
            --bnav-h is the nav height above the safe-area inset (measured).

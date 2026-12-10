@@ -4747,6 +4747,22 @@ window._nookActivateDoubleXP = function(btnEl) {
     });
 };
 
+// Use can be tapped in Inventory or the Quest Hub, which may sit far above the
+// wheel's 110000 (450000 from Settings, 480000+ over a gift screen). Lift the
+// wheel over whichever is open; the screen under it is still there on close.
+function _raiseSpinOverOpenLayers() {
+    var modal = document.getElementById('spinModal');
+    if (!modal) return;
+    var top = 110000;
+    ['questHubOverlay', 'inventorySheetOverlay', 'postSpinGiftOverlay'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        if (z >= top) top = z + 2;
+    });
+    modal.style.zIndex = String(top);
+}
+
 window._nookUseBonusSpin = function(btnEl) {
     if (!btnEl) return;
     btnEl.disabled = true;
@@ -4765,6 +4781,7 @@ window._nookUseBonusSpin = function(btnEl) {
                 if (typeof showSpinWheel === 'function') {
                     window._bonusSpinActive = true;
                     showSpinWheel();
+                    _raiseSpinOverOpenLayers();
                 }
             }, 400);
         }
