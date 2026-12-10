@@ -204,6 +204,8 @@ service cloud.firestore {
         'pendingLeaderboardReward',
         'experienceMode', 'pvpAlertsMuted', 'pvpPushEnabled', 'pvpPushShard',
         'shareCardsShown',
+        // Second-quest nudge arm (shown or hidden). Owner log only. Not a public profile field.
+        'secondQuestNudge',
         // Which earned tag shows next to the name. Value shape checked in
         // profileShapeOk; syncPublicProfile mirrors it only while it is held.
         'shownTag'
@@ -535,6 +537,13 @@ service cloud.firestore {
             || request.resource.data.beatsShowUncensored == true
             || request.resource.data.beatsShowUncensored == false)
           && (!changed.hasAny(['lightning', 'lightningAddress', 'lnAddress']) || (true && lightningLockOk()))
+          && (!changed.hasAny(['secondQuestNudge'])
+            || (
+              (request.resource.data.secondQuestNudge == 'shown'
+                || request.resource.data.secondQuestNudge == 'hidden')
+              && (!('secondQuestNudge' in resource.data)
+                || resource.data.secondQuestNudge == request.resource.data.secondQuestNudge)
+            ))
           && (!changed.hasAny(['shareCardsShown']) || shareCardsShownOk())
           && (!changed.hasAny(['notificationPrefs']) || notificationPrefsOk())
           && (!changed.hasAny(['notifPrompt']) || notifPromptOk())

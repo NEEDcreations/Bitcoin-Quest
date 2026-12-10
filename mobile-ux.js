@@ -248,23 +248,104 @@ document.addEventListener('touchend', function(e) {
 }, { passive: false });
 
 // ---- #10: Daily Streak Banner ----
+// In-app only. Players with a 3+ day streak who have not played today see
+// this on open. "Played today" is lastVisit, the same field the scheduled
+// streak reminder compares to the 5 AM UTC game day. This is the only streak
+// banner; do not add a second one.
+var _streakPrevAtLoad = '';
+var _streakPrevExistedAtLoad = false;
+try {
+    _streakPrevAtLoad = sessionStorage.getItem('btc_push_prev_visit') || '';
+    _streakPrevExistedAtLoad = _streakPrevAtLoad !== '';
+} catch (eStreakLoad) {}
+
+function streakGameDay(nowMs) {
+    var RESET_HOUR_UTC = 5;
+    var ms = typeof nowMs === 'number' ? nowMs : Date.now();
+    return new Date(ms - RESET_HOUR_UTC * 3600000).toISOString().split('T')[0];
+}
+
+function streakVisitDay(lastVisit) {
+    var m = /^(\d{4}-\d{2}-\d{2})/.exec(lastVisit == null ? '' : String(lastVisit));
+    return m ? m[1] : '';
+}
+
+function streakAtRiskCopy(streak) {
+    return 'Keep your ' + Math.floor(Number(streak) || 0) + '-day streak going. One quest does it.';
+}
+
+// env.prevNow is the session snapshot of lastVisit taken before this open's
+// check-in overwrites it. env.prevExistedAtLoad means an earlier page in this
+// tab already took that snapshot, so this load uses the stored lastVisit.
+function streakPlayedToday(user, todayKey, env) {
+    env = env || {};
+    var today = todayKey || streakGameDay(env.now);
+    var last = streakVisitDay(env.lastVisit != null ? env.lastVisit : (user && user.lastVisit));
+    var openVisit = streakVisitDay(env.openVisit);
+    if (openVisit && openVisit !== today) return false;
+    if (env.prevExistedAtLoad) return last === today;
+    var prevNow = streakVisitDay(env.prevNow);
+    if (prevNow) return prevNow === today;
+    if (openVisit) return openVisit === today;
+    return last === today;
+}
+
+function streakHasVisit(user, env) {
+    env = env || {};
+    return !!(streakVisitDay(env.lastVisit != null ? env.lastVisit : (user && user.lastVisit)) ||
+        streakVisitDay(env.openVisit) || streakVisitDay(env.prevNow) || streakVisitDay(env.prevAtLoad));
+}
+
+function streakAtRisk(streak, user, todayKey, env) {
+    var n = Math.floor(Number(streak) || 0);
+    if (n < 3) return false;
+    if (!streakHasVisit(user, env)) return false;
+    return !streakPlayedToday(user, todayKey, env);
+}
+
+function rememberStreakOpenVisit() {
+    if (window._streakOpenVisit) return;
+    try {
+        if (typeof currentUser !== 'undefined' && currentUser && currentUser.lastVisit) {
+            window._streakOpenVisit = String(currentUser.lastVisit);
+        }
+    } catch (eRemember) {}
+}
+
 function showStreakBanner() {
     var streakMode = 'advanced';
     try {
         streakMode = (typeof window.getExperienceMode === 'function' && window.getExperienceMode()) || localStorage.getItem('btc_experience_mode') || 'advanced';
     } catch (eStreak) {}
     if (streakMode === 'lite') return;
-    var streak = 0;
-    if (typeof currentUser !== 'undefined' && currentUser) streak = currentUser.streak || 0;
-    if (streak < 2) return; // Only show for 2+ days
+    rememberStreakOpenVisit();
+    if (typeof currentUser === 'undefined' || !currentUser) {
+        if (!window._streakBannerWait) {
+            window._streakBannerWait = true;
+            setTimeout(showStreakBanner, 2000);
+        }
+        return;
+    }
+    var streak = Math.floor(Number(currentUser.streak) || 0);
+    var prevNow = '';
+    try { prevNow = sessionStorage.getItem('btc_push_prev_visit') || ''; } catch (ePrev) {}
+    var env = {
+        lastVisit: currentUser.lastVisit,
+        openVisit: window._streakOpenVisit || '',
+        prevNow: prevNow,
+        prevAtLoad: _streakPrevAtLoad,
+        prevExistedAtLoad: _streakPrevExistedAtLoad
+    };
+    if (!streakAtRisk(streak, currentUser, streakGameDay(), env)) return;
 
     var existing = document.getElementById('streakBanner');
     if (existing) return; // Already shown this session
 
     var banner = document.createElement('div');
     banner.id = 'streakBanner';
+    banner.setAttribute('role', 'status');
     banner.style.cssText = 'position:fixed;top:32px;left:0;right:0;z-index:300;background:linear-gradient(135deg,#f7931a,#ea580c);color:#fff;padding:10px 16px;text-align:center;font-size:0.85rem;font-weight:700;cursor:pointer;animation:slideInUp 0.3s;';
-    banner.innerHTML = '🔥 Day ' + streak + ' streak! Keep it alive! <span style="opacity:0.7;font-size:0.75rem;margin-left:8px;">tap to dismiss</span>';
+    banner.textContent = streakAtRiskCopy(streak);
     banner.onclick = function() { banner.style.transition = '0.3s'; banner.style.transform = 'translateY(-100%)'; setTimeout(function() { banner.remove(); }, 300); };
     document.body.appendChild(banner);
 
@@ -1737,8 +1818,16 @@ function initMobileUX() {
     initScrollNav();
     initComposerKeyboard();
 
+    // Remember lastVisit before recordDailyVisit overwrites it, then show the banner.
+    rememberStreakOpenVisit();
+    var rememberTimer = setInterval(function () {
+        rememberStreakOpenVisit();
+        if (window._streakOpenVisit) clearInterval(rememberTimer);
+    }, 200);
     // Wait for user data to load
     setTimeout(function() {
+        clearInterval(rememberTimer);
+        rememberStreakOpenVisit();
         showStreakBanner();
         showWelcomeBack();
         renderDailyChallenge();
