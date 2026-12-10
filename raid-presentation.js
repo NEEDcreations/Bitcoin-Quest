@@ -260,13 +260,56 @@
         style.id = 'raidAttackCss';
         style.textContent = '' +
             '@keyframes raidNachoLunge{0%{transform:translateX(0) rotate(-8deg)}38%{transform:translateX(34px) rotate(10deg)}62%{transform:translateX(8px) rotate(-2deg)}100%{transform:translateX(0) rotate(0)}}' +
+            '@keyframes raidNachoBurstCore{0%,28%{transform:scale(.15);opacity:0}38%{transform:scale(1);opacity:1}62%{transform:scale(1.85);opacity:0}100%{opacity:0}}' +
+            '@keyframes raidNachoBurstRing{0%,28%{transform:scale(.2);opacity:0}40%{opacity:.95}72%{transform:scale(3.4);opacity:0}100%{opacity:0}}' +
+            '@keyframes raidNachoSpark{0%,26%{transform:translate(0,0) scale(.35);opacity:0}36%{opacity:1}68%{transform:translate(var(--dx),var(--dy)) scale(.7);opacity:0}100%{opacity:0}}' +
             '.raid-nacho-hit-nacho{animation:raidNachoLunge .9s ease-in-out 2;transform-origin:70% 70%;}' +
-            '.raid-nacho-hit.is-still .raid-nacho-hit-nacho,.raid-nacho-hit.is-still .raid-nacho-hit-fill{animation:none;transition:none;}' +
+            '.raid-nacho-hit-boss-wrap{position:relative;width:72px;height:72px;flex-shrink:0;}' +
+            '.raid-nacho-hit-burst{position:absolute;left:28%;top:48%;width:0;height:0;z-index:2;pointer-events:none;}' +
+            '.raid-nacho-hit-burst-core,.raid-nacho-hit-burst-ring,.raid-nacho-hit-spark{position:absolute;left:0;top:0;border-radius:50%;pointer-events:none;}' +
+            '.raid-nacho-hit-burst-core{width:18px;height:18px;margin:-9px 0 0 -9px;background:radial-gradient(circle,#fff 0%,#ffe08a 28%,#f7931a 62%,rgba(247,147,26,0) 72%);animation:raidNachoBurstCore .9s ease-out 2;}' +
+            '.raid-nacho-hit-burst-ring{width:14px;height:14px;margin:-9px 0 0 -9px;border:2px solid rgba(255,196,70,.95);animation:raidNachoBurstRing .9s ease-out 2;}' +
+            '.raid-nacho-hit-spark{width:10px;height:10px;margin:-5px 0 0 -5px;background:#ffb020;box-shadow:0 0 8px #f7931a;animation:raidNachoSpark .9s ease-out 2;}' +
+            '.raid-nacho-hit-spark:nth-child(odd){background:#fff3c4;box-shadow:0 0 5px #ffd36a;}' +
+            '.raid-nacho-hit.is-still .raid-nacho-hit-nacho,.raid-nacho-hit.is-still .raid-nacho-hit-fill,.raid-nacho-hit.is-still .raid-nacho-hit-burst{animation:none;transition:none;}' +
+            '.raid-nacho-hit.is-still .raid-nacho-hit-burst{display:none;}' +
             '@media (prefers-reduced-motion: reduce){' +
             '.raid-boss-attack-video{display:none !important;}' +
-            '.raid-nacho-hit-nacho,.raid-nacho-hit-fill{animation:none !important;transition:none !important;}' +
+            '.raid-nacho-hit-nacho,.raid-nacho-hit-fill,.raid-nacho-hit-burst-core,.raid-nacho-hit-burst-ring,.raid-nacho-hit-spark{animation:none !important;transition:none !important;}' +
+            '.raid-nacho-hit-burst{display:none !important;}' +
             '}';
         doc.head.appendChild(style);
+    }
+
+    function raidNachoBurst(doc) {
+        var burst = doc.createElement('span');
+        burst.className = 'raid-nacho-hit-burst';
+        if (burst.setAttribute) {
+            burst.setAttribute('data-raid-burst', '1');
+            burst.setAttribute('aria-hidden', 'true');
+        }
+        var core = doc.createElement('span');
+        core.className = 'raid-nacho-hit-burst-core';
+        var ring = doc.createElement('span');
+        ring.className = 'raid-nacho-hit-burst-ring';
+        burst.appendChild(core);
+        burst.appendChild(ring);
+        // Sparks leave the point where Nacho meets the boss portrait.
+        var rays = [[-36, -22], [34, -30], [40, 8], [-16, 36], [12, 38], [-38, 8], [6, -38], [32, 28]];
+        for (var i = 0; i < rays.length; i++) {
+            var spark = doc.createElement('span');
+            spark.className = 'raid-nacho-hit-spark';
+            var dx = rays[i][0] + 'px';
+            var dy = rays[i][1] + 'px';
+            if (spark.style && spark.style.setProperty) {
+                spark.style.setProperty('--dx', dx);
+                spark.style.setProperty('--dy', dy);
+            } else if (spark.style) {
+                spark.style.cssText = '--dx:' + dx + ';--dy:' + dy + ';';
+            }
+            burst.appendChild(spark);
+        }
+        return burst;
     }
 
     function raidNachoHitReset() {
@@ -321,9 +364,13 @@
             bossImg.src = poster;
             if (bossImg.setAttribute) bossImg.setAttribute('src', poster);
         }
-        bossImg.style.cssText = 'width:72px;height:72px;border-radius:12px;object-fit:cover;border:1px solid rgba(139,92,246,0.45);flex-shrink:0;';
+        bossImg.style.cssText = 'width:72px;height:72px;border-radius:12px;object-fit:cover;border:1px solid rgba(139,92,246,0.45);display:block;';
+        var bossWrap = doc.createElement('div');
+        bossWrap.className = 'raid-nacho-hit-boss-wrap';
+        bossWrap.appendChild(bossImg);
+        if (!reduced) bossWrap.appendChild(raidNachoBurst(doc));
         row.appendChild(nacho);
-        row.appendChild(bossImg);
+        row.appendChild(bossWrap);
         var title = doc.createElement('div');
         title.style.cssText = 'font-size:0.78rem;font-weight:800;color:#f7931a;text-align:center;margin-bottom:6px;';
         title.textContent = 'Nacho hits ' + ((input.boss && input.boss.name) || 'the raid boss');

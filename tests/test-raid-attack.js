@@ -343,6 +343,7 @@ test('the hit bar uses the live before and after HP', function () {
     assert.strictEqual(out.reducedMotion, true);
     var node = doc.getElementById('raidNachoHit');
     assert.ok(node.className.indexOf('is-still') !== -1);
+    assert.strictEqual(node.querySelector('[data-raid-burst="1"]'), null);
     assert.strictEqual(node.getAttribute('data-hp-before'), '723');
     assert.strictEqual(node.getAttribute('data-hp-after'), '709');
     assert.strictEqual(node.getAttribute('data-hp-max'), '860');
@@ -376,7 +377,42 @@ test('the hit bar uses the live before and after HP', function () {
     assert.strictEqual(raid.raidNachoHitHp({ name: 'Cipher-Cracker' }, { damage: 5 }), null);
 });
 
-test('clips are muted 3-5s files and the service worker is v2842', function () {
+test('the lunge keeps a silent impact burst, and reduced motion leaves it off', function () {
+    raid.raidNachoHitReset();
+    var doc = makeDoc();
+    var boss = { name: 'Cipher-Cracker', image: poster, current: 280, target: 1000 };
+    var out = raid.raidNachoOnDamage({
+        doc: doc,
+        boss: boss,
+        result: hit(400, 1000, 120),
+        poster: poster,
+        now: 20000,
+        reducedMotion: false,
+        storage: { getItem: function () { return null; } },
+        location: { pathname: '/', hash: '' },
+        schedule: function () {}
+    });
+    assert.strictEqual(out.shown, true);
+    assert.strictEqual(out.hp.before.remaining, 720);
+    assert.strictEqual(out.hp.after.remaining, 600);
+    var burst = doc.getElementById('raidNachoHit').querySelector('[data-raid-burst="1"]');
+    assert.ok(burst);
+    assert.ok(burst.querySelector('.raid-nacho-hit-burst-core'));
+    assert.ok(burst.querySelector('.raid-nacho-hit-burst-ring'));
+    assert.strictEqual(burst.querySelectorAll('.raid-nacho-hit-spark').length, 8);
+    var bossWrap = doc.getElementById('raidNachoHit').querySelector('.raid-nacho-hit-boss-wrap');
+    assert.ok(bossWrap);
+    assert.strictEqual(bossWrap.querySelector('.raid-nacho-hit-boss').getAttribute('src'), poster);
+    var css = doc.getElementById('raidAttackCss').textContent;
+    assert.ok(css.indexOf('raidNachoLunge') !== -1);
+    assert.ok(css.indexOf('raidNachoBurstCore') !== -1);
+    assert.ok(css.indexOf('raidNachoSpark') !== -1);
+    assert.ok(css.indexOf('.raid-nacho-hit-burst{display:none !important;}') !== -1);
+    assert.strictEqual(css.indexOf('AudioContext'), -1);
+    raid.raidNachoHitReset();
+});
+
+test('clips are muted 3-5s files and the service worker is v2855', function () {
     ['cipher-cracker-attack.webm', 'cipher-cracker-attack.mp4'].forEach(function (name) {
         var file = path.join(root, 'raid-bosses', name);
         var stat = fs.statSync(file);
@@ -388,12 +424,13 @@ test('clips are muted 3-5s files and the service worker is v2842', function () {
         assert.strictEqual(audio.trim(), '');
     });
     var sw = read('sw.js');
-    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2842'") !== -1);
+    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2855'") !== -1);
+    assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2850'"), -1);
     assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2830'"), -1);
     var quests = read('quests.js');
-    assert.ok(quests.indexOf('/raid-presentation.js?v=20261210_v2842') !== -1);
+    assert.ok(quests.indexOf('/raid-presentation.js?v=20261210_v2855') !== -1);
     assert.ok(quests.indexOf('raidNachoOnDamage') !== -1);
-    assert.ok(read('index.html').indexOf('quests.js?v=20261210_v2842') !== -1);
+    assert.ok(read('index.html').indexOf('quests.js?v=20261210_v2855') !== -1);
     var pres = read('raid-presentation.js');
     assert.ok(pres.indexOf('prefers-reduced-motion: reduce') !== -1);
     assert.strictEqual(pres.indexOf('AudioContext'), -1);
