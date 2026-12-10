@@ -9349,6 +9349,8 @@ function _chessCss() {
         '.cf-dest::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:rgba(22,101,52,.5);pointer-events:none;}' +
         '.cf-cap::after{content:"";position:absolute;inset:4%;border-radius:50%;border:4px solid rgba(22,101,52,.55);box-sizing:border-box;pointer-events:none;}' +
         '.cf-hint{box-shadow:inset 0 0 0 4px #22c55e;}' +
+        '.cf-own{touch-action:none;}' +
+        '.cf-pc.cf-drag{position:relative;z-index:5;transition:none;}' +
         '.cf-pc{font-size:min(8vw,36px);pointer-events:none;font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Noto Sans Symbols","DejaVu Sans","Arial Unicode MS",serif;font-variant-emoji:text;}' +
         '.cf-w{color:#fff;-webkit-text-stroke:1px #222;text-shadow:0 1px 2px rgba(0,0,0,.6);}' +
         '.cf-b{color:#151515;}' +
@@ -9440,6 +9442,7 @@ function _chessRender(id) {
             if (st.hint === sq) cls += ' cf-hint';
             if (checkSq === sq) cls += ' cf-check';
             if (dests[sq]) cls += piece ? ' cf-cap' : ' cf-dest';
+            if (piece && piece[0] === turn && !st.solved) cls += ' cf-own';
             html += '<button type="button" class="' + cls + '" data-sq="' + sq + '" aria-label="' + _chessSqLabel(sq, piece) + '"' + (st.solved ? ' disabled' : '') + '>';
             if (c === 0) html += '<span class="cf-co cf-rk">' + (y + 1) + '</span>';
             if (r === 7) html += '<span class="cf-co cf-fl">' + 'abcdefgh'[x] + '</span>';
@@ -9508,27 +9511,69 @@ function _chessWireBoard(id) {
         if (board._chessDragged) { board._chessDragged = false; return; }
         _chessSelect(id, sqAt(e.target));
     });
-    // Drag: press on your piece, release on a target square. Taps still work,
-    // and the page can still scroll (touch-action: manipulation; touches are never cancelled).
-    var downSq = null;
+    // Drag: the piece follows the pointer (mouse or touch), snaps to a legal
+    // square on release and slides back otherwise. Taps still work. Only your
+    // own pieces take the touch (touch-action:none), so the page still scrolls
+    // from empty squares and the other side's pieces.
+    var drag = null;
+    function pieceEl(sq) {
+        return board.querySelector('[data-sq="' + sq + '"] .cf-pc');
+    }
+    function dropDrag() {
+        if (drag && drag.el) { drag.el.classList.remove('cf-drag'); drag.el.style.transform = ''; }
+        drag = null;
+    }
     board.addEventListener('pointerdown', function (e) {
         var st = _chessState(id);
         var sq = sqAt(e.target);
-        downSq = (st && sq && st.pieces[sq] && st.pieces[sq][0] === st.puzzle.turn) ? sq : null;
+        drag = null;
+        if (!st || st.solved || st.busy || !sq || !st.pieces[sq] || st.pieces[sq][0] !== st.puzzle.turn) return;
+        drag = { sq: sq, x: e.clientX, y: e.clientY, el: null };
+        try { board.setPointerCapture(e.pointerId); } catch (err) {}
     });
-    board.addEventListener('pointercancel', function () { downSq = null; });
+    board.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.el) {
+            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            var st = _chessState(id);
+            if (st && st.selected !== drag.sq) _chessSelect(id, drag.sq);
+            drag.el = pieceEl(drag.sq);
+            if (!drag.el) { drag = null; return; }
+            drag.el.classList.add('cf-drag');
+        }
+        drag.el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    board.addEventListener('pointercancel', dropDrag);
     board.addEventListener('pointerup', function (e) {
-        if (!downSq) return;
-        var el = document.elementFromPoint(e.clientX, e.clientY);
-        var upSq = el && board.contains(el) ? sqAt(el) : null;
-        var from = downSq;
-        downSq = null;
-        if (!upSq || upSq === from) return;
+        if (!drag) return;
+        var from = drag.sq, moved = !!drag.el, el = drag.el;
+        drag = null;
+        var hit = document.elementFromPoint(e.clientX, e.clientY);
+        var upSq = hit && board.contains(hit) ? sqAt(hit) : null;
+        if (!upSq || upSq === from) {
+            if (moved) {
+                board._chessDragged = true;
+                setTimeout(function () { board._chessDragged = false; }, 0);
+                el.classList.remove('cf-drag');
+                el.style.transition = 'transform .15s ease';
+                el.style.transform = '';
+            }
+            return;
+        }
         var st = _chessState(id);
         if (!st) return;
         board._chessDragged = true;
         setTimeout(function () { board._chessDragged = false; }, 0);
         if (st.selected !== from) _chessSelect(id, from);
+        var legal = st.legal.some(function (mv) { return mv.to === upSq; });
+        if (!legal && el && el.isConnected) {
+            // Illegal square: slide back and keep the piece selected.
+            el.classList.remove('cf-drag');
+            el.style.transition = 'transform .15s ease';
+            el.style.transform = '';
+            return;
+        }
         _chessSelect(id, upSq);
     });
     if (promo) {
