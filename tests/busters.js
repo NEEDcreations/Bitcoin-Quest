@@ -1,3 +1,4 @@
+// Cache-buster pin. Bitcoin Today on As Featured On: SW btc-archive-v2844 (v2842 and v2843 are reserved by other drafts; v2844 was free on every remote branch). index.html and 404.html add the logo. ranking.js stays 20261209_v2830. Other files keep their pins.
 // Cache-buster pin. 2FA remembered-device fix: SW btc-archive-v2830 (live was v2829). ranking.js is 20261209_v2830. tctv-watch.js stays 20261209_v2829. Other files keep their pins.
 // Cache-buster pin. authenticator session prompt: SW btc-archive-v2808 (v2807 is reserved by the desktop-rails draft; live gh-pages was v2806). ranking.js and bundle.min.js are 20261209_v2808. Other files keep their pins. ads.js stays 20261209_v2806.
 // Cache-buster pin. feat/admin-ads-holdout-bypass-1207: SW btc-archive-v2806 (above live v2805). ads.js is 20261209_v2806; every other file keeps its prior pin.
@@ -57,9 +58,12 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
     assert.ok(!html.includes('features.registry.js?v=20261109_v2538'));
 });
 
-test('service worker cache is v2830', () => {
+test('service worker cache is v2844', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2830'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2844'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2843'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2842'"))
+    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2830'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2806'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2805'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2804'"))
@@ -774,7 +778,10 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2830');
+    assert.ok(swVersion && swVersion[1] === 'v2844');
+    assert.notStrictEqual(swVersion[1], 'v2843');
+    assert.notStrictEqual(swVersion[1], 'v2842');
+    assert.notStrictEqual(swVersion[1], 'v2830');
     assert.notStrictEqual(swVersion[1], 'v2806');
     assert.notStrictEqual(swVersion[1], 'v2748');
     assert.notStrictEqual(swVersion[1], 'v2746');
@@ -1069,7 +1076,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2830'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2844'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
@@ -1122,6 +1129,27 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(html.includes('patches.js?v=20261209_v2804'));
     assert.ok(!html.includes('patches.js?v=20261126_v2702'));
     assert.ok(!html.includes('bundle.min.js?v=20261119_v2682b'));
+});
+
+test('As Featured On shows Bitcoin Today centered under the existing logos', () => {
+    const html = read('index.html');
+    assert.strictEqual(html, read('404.html'));
+    const featured = html.split('id="featuredOnSection"')[1].split('id="featuredOnMini"')[0];
+    const iPU = featured.indexOf('alt="Pleb Underground"');
+    const iSM = featured.indexOf('alt="Stackchain Magazine"');
+    const iBT = featured.indexOf('alt="Bitcoin Today"');
+    assert.ok(iPU !== -1 && iSM !== -1 && iBT !== -1, 'missing featured alt text');
+    assert.ok(iPU < iSM && iSM < iBT, 'Bitcoin Today should sit after Pleb Underground and Stackchain Magazine');
+    assert.ok(featured.includes('src="/bitcoin-today-logo.webp"'));
+    assert.ok(featured.includes('flex-direction:column'));
+    assert.ok(featured.includes('justify-content:center'));
+    assert.ok(featured.includes('height:clamp(80px,16vw,140px)'));
+    assert.ok(featured.includes("localStorage.setItem('btc_featured_on_collapsed','1')"));
+    assert.ok(html.includes("localStorage.removeItem('btc_featured_on_collapsed')"));
+    assert.ok(fs.existsSync(path.join(root, 'bitcoin-today-logo.webp')));
+    const topics = read('hot-topics.js');
+    assert.ok(topics.includes('More high-signal news: Citadel Wire by Odell'));
+    assert.ok(!topics.includes('Citadel Wire: More high-signal News'));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
