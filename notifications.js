@@ -660,6 +660,7 @@ window.markAllNotifsRead = async function() {
 window.sendNotification = async function(recipientId, type, message, targetType, targetId) {
     if (!recipientId || !auth || !auth.currentUser) return;
     if (recipientId === auth.currentUser.uid) return; // don't notify yourself
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([message])) return;
     try {
         var safeTarget = notifSafeTarget(targetType, targetId);
         await db.collection('notifications').add({

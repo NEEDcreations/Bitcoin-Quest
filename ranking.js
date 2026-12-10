@@ -441,6 +441,7 @@ function mfaClearDevice(uid) {
 var APP_CHECK_CALLABLES = {
     ackBadgeBackfillToast: 1,
     ackCipherShare: 1,
+    adminAccountLocks: 1,
     adminFreezeFavorEpoch: 1,
     adminGetSitewideCaps: 1,
     adminResetSecondFactor: 1,
@@ -3981,7 +3982,7 @@ function settleAdminClaim() {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261209_v2804';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261209_v2824';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
@@ -11621,7 +11622,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261209_v2804';
+            s.src = 'notifications.js?v=20261209_v2836';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -12263,6 +12264,11 @@ async function saveProfile() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([bio])) {
+        if (status) status.textContent = '';
+        return;
+    }
+
     try {
         if (status) status.innerHTML = '<span style="color:var(--accent);">Saving...</span>';
         await db.collection('users').doc(uid).update(updateData);
@@ -12372,9 +12378,15 @@ window.saveArtistProfile = function() {
     var btn = document.getElementById('artistSaveBtn');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
 
+    var artistBioText = (document.getElementById('artistBio').value || '').trim().substring(0, 500);
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([artistBioText])) {
+        if (btn) { btn.disabled = false; btn.textContent = '💾 Save Artist Profile'; }
+        return;
+    }
+
     var profile = {
         stageName: (document.getElementById('artistStageName').value || '').trim().substring(0, 40),
-        bio: (document.getElementById('artistBio').value || '').trim().substring(0, 500),
+        bio: artistBioText,
         genres: (document.getElementById('artistGenres').value || '').trim().substring(0, 100),
         website: (function(v) { v = (v || '').trim().substring(0, 200); v = _normalizeUrl(v) === '#' ? '' : _normalizeUrl(v); return v; })(document.getElementById('artistLinkWebsite').value),
         x: (document.getElementById('artistLinkX').value || '').trim().substring(0, 50),
@@ -13857,7 +13869,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261209_v2804';
+    s.src = 'notifications.js?v=20261209_v2836';
     s.onload = run;
     document.body.appendChild(s);
 };

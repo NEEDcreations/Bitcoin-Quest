@@ -1218,7 +1218,7 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
                 var bubbleBorder = isNacho ? '1px solid rgba(34,197,94,0.25)' : 'none';
                 var bubbleColor = isNacho ? 'var(--text)' : isMe ? '#fff' : 'var(--text)';
                 var nachoLabel = isNacho ? '<div style="font-size:0.65rem;color:#22c55e;font-weight:700;margin-bottom:3px;">🦌 Nacho</div>' : '';
-                var msgText = linkifyText(escapeHtml(m.text)).replace(/\n/g, '<br>');
+                var msgText = linkifyText(escapeHtml(typeof window.bqSeedMask === 'function' ? window.bqSeedMask(m.text) : m.text)).replace(/\n/g, '<br>');
                 // Image support
                 var imgHtml = '';
                 if (m.imageUrl) {
@@ -1563,6 +1563,8 @@ window.sendDM = function(convoId, recipientUid, recipientName) {
     if (!inp) return;
     var text = sanitizeMessage(inp.value);
     if (!text) return;
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
     if (text.length > MSG_CONFIG.maxMsgLength) {
         if (typeof showToast === 'function') showToast('Message too long (max ' + MSG_CONFIG.maxMsgLength + ' chars)');
         return;
@@ -1770,6 +1772,7 @@ window._inboxRowHtml = function(c, myUid) {
     var otherName = c.participantNames ? (c.participantNames[otherUid] || 'User') : 'User';
     var unread = c['unread_' + myUid] || 0;
     var lastMsg = c.lastMessage || '';
+    if (typeof window.bqSeedMask === 'function') lastMsg = window.bqSeedMask(lastMsg);
     if (lastMsg.length > 50) lastMsg = lastMsg.substring(0, 50) + '...';
     var lastTime = c.lastMessageTime ? (typeof timeAgo === 'function' ? timeAgo(c.lastMessageTime) : '') : '';
     var isFromMe = c.lastSenderUid === myUid;
