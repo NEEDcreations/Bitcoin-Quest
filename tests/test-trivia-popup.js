@@ -24,11 +24,11 @@ add('index.html and 404.html share the trivia bundle pin', function() {
     const index = read('index.html');
     const html404 = read('404.html');
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2858'"));
-    assert.ok(index.includes('bundle.min.js?v=20261210_v2858'));
-    assert.strictEqual((index.match(/bundle\.min\.js\?v=20261210_v2858/g) || []).length, 2);
-    assert.ok(html404.includes('bundle.min.js?v=20261210_v2858'));
-    assert.strictEqual((html404.match(/bundle\.min\.js\?v=20261210_v2858/g) || []).length, 2);
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2855'"));
+    assert.ok(index.includes('bundle.min.js?v=20261210_v2848'));
+    assert.strictEqual((index.match(/bundle\.min\.js\?v=20261210_v2848/g) || []).length, 2);
+    assert.ok(html404.includes('bundle.min.js?v=20261210_v2848'));
+    assert.strictEqual((html404.match(/bundle\.min\.js\?v=20261210_v2848/g) || []).length, 2);
 });
 
 add('the trivia bubble can expand and answer buttons are tappable', function() {

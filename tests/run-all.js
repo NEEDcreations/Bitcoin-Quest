@@ -154,6 +154,7 @@ const TESTS = [
     { name: 'Chat posted day', file: 'test-chat-posted-day.js' },
     { name: 'Flex day goal', file: 'test-flex-day.js' },
     { name: 'Raid HP remaining', file: 'test-raid-hp.js' },
+    { name: 'Raid attack clip and Nacho hit', file: 'test-raid-attack.js' },
     { name: 'LNURL resolve', file: 'test-lnurl-resolve.js' },
     { name: 'Lightning address reset', file: 'test-reset-lightning.js' },
     { name: 'Choose faction', file: 'test-choose-faction.js' },
