@@ -1176,7 +1176,10 @@ test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () =>
     assert.ok(iPU !== -1 && iSM !== -1 && iBT !== -1 && iCR !== -1, 'missing featured alt text');
     assert.ok(iPU < iSM && iSM < iBT && iBT < iCR, 'The Crucible should sit after Bitcoin Today');
     assert.ok(featured.indexOf('src="/bitcoin-today-logo.webp"') < featured.indexOf('src="/crucible-logo.jpg"'));
-    assert.ok(featured.includes('src="https://www.plebunderground.com/logo-wordmark-dark-v3.png"'));
+    assert.ok(featured.includes('src="/pleb-underground-logo.webp"'));
+    assert.ok(!featured.includes('plebunderground.com'));
+    assert.ok(html.includes('#featuredOnGrid .fo-wordmark { width:100%; aspect-ratio:16 / 9;'));
+    assert.ok(html.includes('filter:invert(1) brightness(0.9)'));
     assert.ok(featured.includes('src="/stackchain-magazine-logo.jpg"'));
     assert.ok(featured.includes('id="featuredOnGrid"'));
     assert.ok(html.includes('#featuredOnGrid { display:grid; grid-template-columns:1fr 1fr;'));
@@ -1187,6 +1190,7 @@ test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () =>
     assert.ok(html.includes("localStorage.removeItem('btc_featured_on_collapsed')"));
     assert.ok(fs.existsSync(path.join(root, 'bitcoin-today-logo.webp')));
     assert.ok(fs.existsSync(path.join(root, 'crucible-logo.jpg')));
+    assert.ok(fs.existsSync(path.join(root, 'pleb-underground-logo.webp')));
     const topics = read('hot-topics.js');
     assert.ok(topics.includes('More high-signal news: Citadel Wire by Odell'));
     assert.ok(!topics.includes('Citadel Wire: More high-signal News'));
