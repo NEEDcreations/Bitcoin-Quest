@@ -133,14 +133,14 @@ test('I opens Inventory and comma opens Settings, including inside the help', fu
     assert.ok(!app.includes("kbRow('I','Settings')"));
 });
 
-test('bag buttons and the rail entry are wired, and the service worker is v2848', function() {
+test('bag buttons and the rail entry are wired, and the service worker is v2850', function() {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     assert.ok(html.includes('id="inventoryBagBtn"'));
     assert.ok(html.includes('id="inventoryBagBtnDesktop"'));
     assert.ok(html.includes('data-inv-badge'));
     assert.ok(html.includes('min-width:44px; min-height:44px'));
-    assert.ok(html.includes('gifting.js?v=20261210_v2848'));
+    assert.ok(html.includes('gifting.js?v=20261210_v2850'));
     assert.ok(html.includes('desktop-rails.js?v=20261210_v2848'));
     assert.ok(html.includes('today-card.js?v=20261210_v2848'));
     assert.ok(html.includes('bundle.min.js?v=20261210_v2848'));
@@ -150,7 +150,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2848'
     assert.ok(rails.includes("k === 'inventory'"));
     assert.ok(!rails.includes('MIN_VIEWPORT = 1279'));
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2848'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2850'"));
     assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
     const card = read('today-card.js');
     assert.ok(card.includes("tab === 'nook' && !sub"));
