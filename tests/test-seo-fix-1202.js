@@ -289,6 +289,7 @@ test('SW is v2804 (stack) and ranking.js carries the matching buster in both she
     assert.ok(html.includes('src="/ranking.js?v=20261209_v2824"'));
     assert.ok(read('patch-notes.html').includes('data-sw-cache="v2804"'));
     assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">v2804<'));
+test('SW is v2829 and ranking.js carries the matching buster in both shells', () => {
 });
 
 // ---- Worker: real 404s ----

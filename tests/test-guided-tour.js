@@ -1051,6 +1051,7 @@ test('the tour touches no rules, functions, secrets, or account fields', () => {
     assert.ok(!/firebase\.functions|httpsCallable|\.collection\(|\.doc\(|firestore/i.test(SRC), 'guided-tour.js is client-only and local');
     assert.ok(!/AIza|secret|token|password/i.test(SRC));
     assert.ok(/const CACHE_NAME = 'btc-archive-v2824'/.test(read('sw.js')), 'SW is the release v2806, above v2805');
+    assert.ok(/const CACHE_NAME = 'btc-archive-v2829'/.test(read('sw.js')), 'SW is v2829, above live v2808');
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

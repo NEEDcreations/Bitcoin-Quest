@@ -1,4 +1,6 @@
 // Cache-buster pin. sec/seed-phrase-block-1207: SW btc-archive-v2824 (reserved after the v2807-v2823 after-reset queue). global-chat.js, ranking.js, bundle.min.js and admin-panel.js (HOME_ADMIN_PANEL_SRC) are 20261209_v2824; every other file keeps its prior pin.
+// Cache-buster pin. TCTV watch-timer hotfix: SW btc-archive-v2829 (v2808 was live before it). tctv-watch.js is 20261209_v2829. Other files keep their pins.
+// Cache-buster pin. authenticator session prompt: SW btc-archive-v2808 (v2807 is reserved by the desktop-rails draft; live gh-pages was v2806). ranking.js and bundle.min.js are 20261209_v2808. Other files keep their pins. ads.js stays 20261209_v2806.
 // Cache-buster pin. feat/admin-ads-holdout-bypass-1207: SW btc-archive-v2806 (above live v2805). ads.js is 20261209_v2806; every other file keeps its prior pin.
 // Cache-buster pin. fix/cipher-cracker-art: SW btc-archive-v2805 (above live v2804). quests.js is 20261209_v2805; every other file keeps its prior pin.
 // Cache-buster pin. feat/seasonal-xmas-tree-1206: SW btc-archive-v2804 (above live v2803). quests.js, global-chat.js and bundle.min.js are 20261209_v2804.
@@ -677,7 +679,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes("fetch('/sw.js'"));
     assert.ok(!html.includes("const CACHE_NAME = 'btc-archive-v2279'"));
     var swVersion = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
-    assert.ok(html.includes('tctv-watch.js?v=20261209_v2804'));
+    assert.ok(html.includes('tctv-watch.js?v=20261209_v2829'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
     assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
@@ -774,6 +776,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
     assert.ok(swVersion && swVersion[1] === 'v2824');
+    assert.notStrictEqual(swVersion[1], 'v2806');
     assert.notStrictEqual(swVersion[1], 'v2748');
     assert.notStrictEqual(swVersion[1], 'v2746');
     assert.notStrictEqual(swVersion[1], 'v2719');
