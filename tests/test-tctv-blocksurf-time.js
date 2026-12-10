@@ -33,7 +33,7 @@ test('a time chip sits next to the block height chip', function () {
     assert.ok(src.includes('time unavailable'));
     assert.ok(src.includes('https://mempool.space/api/v1/blocks/'));
     assert.ok(src.includes('t.block.timestamp||t.block.time'));
-    assert.ok(src.includes('Q=!0,z=!1'), 'muted autoplay for every browser');
+    assert.ok(!src.includes('Q=!0,z=!1'), 'desktop autoplay is not forced muted');
 });
 
 test('tctvFormatBlockTime labels a known UTC instant in ET', function () {
