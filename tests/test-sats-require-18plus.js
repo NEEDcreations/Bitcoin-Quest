@@ -514,12 +514,12 @@ test('client wiring: all four sats entry points check first and handle the serve
 test('service worker is v2746 and the changed files carry the new cache buster', function () {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2844'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2845'"));
     assert.ok(html.includes('src="/age-confirm.js?v=20261128_v2746"'));
     assert.ok(html.includes('src="/ranking.js?v=20261209_v2830"'));
     assert.ok(html.includes("'quests.js?v=20261209_v2805'"));
     assert.ok(html.includes("'gifting.js?v=20261128_v2746'"));
-    assert.ok(html.includes("'global-chat.js?v=20261209_v2804'"));
+    assert.ok(html.includes("'global-chat.js?v=20261209_v2845'"));
     assert.ok(read('global-chat.js').includes("s.src = 'quests.js?v=20261209_v2805'"));
     assert.ok(read('patch-notes.html').includes('data-sw-cache="v2746"'));
 });

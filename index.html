@@ -1084,6 +1084,14 @@
         #todayMoreToggle { width: 100%; margin-top: 10px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 800; font-size: 0.85rem; }
         #todayMorePanel { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
         #todayMorePanel[hidden] { display: none !important; }
+        /* Wide screens only. The list lives in the 650px center column, so three
+           columns squeeze "Nook/Inventory" plus its cadence label. Two columns
+           (three rows) keep every label on one line. Phones and the narrow
+           layout (max-width: 900px) stay the single column below. */
+        @media (min-width: 901px) {
+            #todayMorePanel > [role="group"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+            #todayMorePanel .today-more-item { min-width: 0; }
+        }
         .today-more-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 700; font-size: 0.85rem; }
         .today-more-item .today-more-name { flex: 1; min-width: 0; }
         .today-more-cadence { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); }
@@ -2589,7 +2597,8 @@
     <script src="/patches.js?v=20261209_v2804" defer></script>
     <script src="/onboarding.js?v=20261209_v2804" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
-    <script src="/ads.js?v=20261209_v2806" defer></script>
+    <script src="/ads.js?v=20261209_v2845" defer></script>
+    <script src="/desktop-rails.js?v=20261209_v2845" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -2599,7 +2608,7 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261209_v2804',
+            'global-chat.js?v=20261209_v2845',
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
@@ -2868,10 +2877,10 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2804'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2804'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2804'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2804'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261128_v2744'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
