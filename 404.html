@@ -118,7 +118,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261209_v2804" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261209_v2808" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -2021,6 +2021,7 @@
                 <div id="featuredOnFull" style="position:relative;width:100%;padding:16px 20px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:16px;box-sizing:border-box;">
                   <button onclick="document.getElementById('featuredOnFull').style.display='none';document.getElementById('featuredOnMini').style.display='flex';localStorage.setItem('btc_featured_on_collapsed','1')" style="position:absolute;top:8px;right:10px;background:rgba(0,0,0,0.55);border:none;color:rgba(255,255,255,0.75);font-size:0.7rem;font-weight:700;cursor:pointer;padding:5px 9px;border-radius:8px;font-family:inherit;letter-spacing:0.3px;line-height:1;touch-action:manipulation;" title="Hide section">▲ hide</button>
                   <span style="font-size:0.7rem;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:var(--text-faint,#475569);">As Featured On</span>
+                  <div style="display:flex;flex-direction:column;align-items:center;gap:16px;width:100%;">
                   <div style="display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;">
                     <div style="opacity:0.8;display:flex;align-items:center;">
                       <img src="https://www.plebunderground.com/logo-wordmark-dark-v3.png" alt="Pleb Underground" loading="lazy" style="height:clamp(60px,12vw,90px);width:auto;max-width:min(220px,42vw);object-fit:contain;filter:invert(1) brightness(0.9);" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Pleb Underground</span>
@@ -2029,6 +2030,10 @@
                     <div style="opacity:0.8;display:flex;align-items:center;">
                       <img src="/stackchain-magazine-logo.jpg" alt="Stackchain Magazine" loading="lazy" style="height:clamp(160px,32vw,260px);width:auto;max-width:min(480px,90vw);object-fit:contain;border-radius:6px;" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1.1rem;font-weight:800;">Stackchain Magazine</span>
                     </div>
+                  </div>
+                  <div style="opacity:0.8;display:flex;align-items:center;justify-content:center;">
+                    <img src="/bitcoin-today-logo.webp" alt="Bitcoin Today" loading="lazy" style="height:clamp(80px,16vw,140px);width:auto;max-width:min(420px,90vw);object-fit:contain;border-radius:6px;" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Bitcoin Today</span>
+                  </div>
                   </div>
                 </div>
                 <div id="featuredOnMini" style="display:none;align-items:center;gap:10px;padding:8px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;cursor:pointer;" onclick="document.getElementById('featuredOnFull').style.display='';document.getElementById('featuredOnMini').style.display='none';localStorage.removeItem('btc_featured_on_collapsed')">
@@ -2560,8 +2565,8 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261209_v2804" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261209_v2804" defer fetchpriority="high"></script>
+    <script src="/ranking.js?v=20261209_v2830" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/bundle.min.js?v=20261209_v2808" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
     <script src="/features.registry.js?v=20261209_v2804" defer></script>
@@ -2569,7 +2574,7 @@
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
     <script src="/tctv-chrome.js?v=20261128_v2744" defer></script>
-    <script src="/tctv-watch.js?v=20261209_v2804" defer></script>
+    <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
     <script src="/tctv-drip.js?v=20261128_v2744" defer></script>
 
     <script src="/today-card.js?v=20261209_v2804" defer></script>
@@ -2584,8 +2589,8 @@
     <script src="/patches.js?v=20261209_v2804" defer></script>
     <script src="/onboarding.js?v=20261209_v2804" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
-    <script src="/ads.js?v=20261209_v2807" defer></script>
-    <script src="/desktop-rails.js?v=20261209_v2807" defer></script>
+    <script src="/ads.js?v=20261209_v2845" defer></script>
+    <script src="/desktop-rails.js?v=20261209_v2845" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -2595,7 +2600,7 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261209_v2807',
+            'global-chat.js?v=20261209_v2845',
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
@@ -2864,10 +2869,10 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2807'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2807'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2807'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2807'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2845'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2845'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261128_v2744'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
