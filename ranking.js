@@ -467,6 +467,7 @@ var APP_CHECK_CALLABLES = {
     confirmAgeUnder18: 1,
     deleteAccount: 1,
     deleteTopicComment: 1,
+    exploreTopicTimer: 1,
     gradeQuest: 1,
     gradeScholarExam: 1,
     issueCertificate: 1,

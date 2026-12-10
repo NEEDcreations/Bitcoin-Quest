@@ -4327,8 +4327,23 @@ function startUnreadTracker() {
             });
             _unreadChatCount = count;
             updateChatUnreadBadge();
+            // Desktop side rail: share this existing 10-message listener for the
+            // chat preview instead of opening a second one.
+            try {
+                var _pv = [];
+                snapshot.forEach(function(doc) {
+                    var pd = doc.data() || {};
+                    pd._id = doc.id;
+                    if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+                    if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+                    _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+                });
+                window._bqChatPreview = _pv.slice(0, 5).reverse();
+                document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+            } catch (ePv) {}
         }, function() {});
 }
+window.startUnreadTracker = startUnreadTracker;
 
 window.markChatAsRead = function() {
     _lastSeenChatTs = Date.now();

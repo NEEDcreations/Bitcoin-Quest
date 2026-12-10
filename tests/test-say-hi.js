@@ -399,7 +399,7 @@ test('client names a message id and does not render user text or hold a secret',
     assert.strictEqual(html, fs.readFileSync(path.join(root, '404.html'), 'utf8'));
     assert.ok(html.includes('id="sayHiBtn"'));
     assert.ok(html.includes('openSayHi()'));
-    assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(6, minmax(0, 1fr)); }'));
+    assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.ok(html.includes('@media (max-width: 480px)') && html.includes('#em-quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }'));
     assert.ok(html.includes("const CACHE_NAME = 'btc-archive-v2301'") === false);
     assert.ok(html.includes("const CACHE_NAME = 'btc-archive-v2295'") === false);
@@ -503,7 +503,7 @@ test('client names a message id and does not render user text or hold a secret',
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2271'") === false);
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2268'") === false);
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2266'") === false);
-    assert.ok(html.includes('ranking.js?v=20261209_v2836'));
+    assert.ok(html.includes('ranking.js?v=20261209_v2846'));
     assert.ok(!html.includes('ranking.js?v=20261029_v2431'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2378'));
