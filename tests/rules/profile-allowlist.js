@@ -42,6 +42,7 @@ function valueFor(field) {
     if (field === 'country') return 'Japan';
     if (field === 'displayBadge' || field === 'equippedBadge') return 'first_channel';
     if (field === 'inviteCard') return 'open';
+    if (field === 'secondQuestNudge') return 'shown';
     if (field === 'beatsShowUncensored' || field === 'ghostMode' || field === 'isOnline' || field === 'newsletterOptIn' || field === 'nachoStoryComplete' || field === 'pvpAlertsMuted' || field === 'pvpPushEnabled') return true;
     if (field === 'experienceMode') return 'beginner';
     if (field === 'pvpPushShard') return 0;
@@ -160,6 +161,18 @@ function valueFor(field) {
         await expect('deny pvp shard float', function () {
             return updateDoc(ref, { pvpPushShard: 1.5 });
         }, false);
+        await expect('second quest nudge same value', function () {
+            return updateDoc(ref, { secondQuestNudge: 'shown' });
+        }, true);
+        await expect('deny second quest nudge flip', function () {
+            return updateDoc(ref, { secondQuestNudge: 'hidden' });
+        }, false);
+        await expect('deny second quest nudge other', function () {
+            return updateDoc(ref, { secondQuestNudge: 'yes' });
+        }, false);
+        await expect('second quest nudge hidden on a fresh profile', function () {
+            return updateDoc(fresh, { secondQuestNudge: 'hidden' });
+        }, true);
         await expect('delete pvp shard', function () {
             return updateDoc(ref, { pvpPushShard: deleteField() });
         }, true);

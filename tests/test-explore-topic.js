@@ -330,8 +330,8 @@ test('Today card: seventh tile, same look, n/7 counter, timer script loaded', ()
     assert.ok(block.includes('<span id="todayExploreSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">1 min</span>'));
     assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.ok(html.includes('#em-quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }'));
-    // Pins follow the branch's service worker version (v2846 on this branch).
-    const sw = /const CACHE_NAME = 'btc-archive-(v\d+)'/.exec(read('sw.js'))[1];
+    // explore-topic.js and today-card.js are unchanged since v2846, so their pins stay there.
+    const sw = 'v2846';
     assert.ok(html.includes('explore-topic.js?v=20261209_' + sw), 'explore-topic.js pinned to ' + sw);
     assert.ok(html.indexOf('today-card.js?v=20261209_' + sw) > 0);
     assert.ok(html.indexOf('today-card.js?v=20261209_' + sw) < html.indexOf('explore-topic.js?v=20261209_' + sw));
