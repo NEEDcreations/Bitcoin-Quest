@@ -185,6 +185,29 @@
     function stripIgnorable(text) {
         return String(text == null ? "" : text).replace(IGNORABLE_RE, "");
     }
+
+    // A second reading where each stripped character is a space. A blank-looking
+    // ignorable (a Hangul filler) placed between words then still separates them.
+    function ignorableToSpace(text) {
+        return String(text == null ? "" : text).replace(IGNORABLE_RE, " ");
+    }
+
+    function betterScan(a, b) { return (b.hit && !a.hit) || b.wordCount > a.wordCount ? b : a; }
+
+    function countListWords(stream) {
+        var n = 0;
+        for (var i = 0; i < stream.length; i++) if (stream[i].c !== 0) n++;
+        return n;
+    }
+
+    // True when the text holds a character stripIgnorable removes.
+    function hasIgnorable(text) {
+        var v = String(text == null ? "" : text);
+        IGNORABLE_RE.lastIndex = 0;
+        var found = IGNORABLE_RE.test(v);
+        IGNORABLE_RE.lastIndex = 0;
+        return found;
+    }
     var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
     // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
     var HOMO = {
@@ -202,11 +225,11 @@
     // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
     // hex and other encodings are not.
 
-    function normalize(text) {
+    function normalize(text, spaced) {
         var v = String(text == null ? "" : text);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
         try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
-        v = stripIgnorable(v).toLowerCase();
+        v = (spaced ? ignorableToSpace(v) : stripIgnorable(v)).toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
         try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
@@ -270,7 +293,14 @@
     // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
     // Letter-spaced words ("a b a n d o n") are joined back together.
     function tokenStream(text) {
-        var norm = normalize(text);
+        var a = tokenStreamOf(text, false);
+        if (!hasIgnorable(text)) return a;
+        var b = tokenStreamOf(text, true);
+        return countListWords(b) > countListWords(a) ? b : a;
+    }
+
+    function tokenStreamOf(text, spaced) {
+        var norm = normalize(text, spaced);
         var raw = norm.split(/[^a-z0-9]+/);
         var toks = [];
         for (var k = 0; k < raw.length; k++) {
@@ -368,7 +398,13 @@
     // Returns { hit, wordCount }. wordCount is the longest flagged run length.
     // Never returns or stores the words themselves.
     function scan(text) {
-        var stream = tokenStream(text);
+        var a = scanOf(text, false);
+        if (!hasIgnorable(text)) return a;
+        return betterScan(a, scanOf(text, true));
+    }
+
+    function scanOf(text, spaced) {
+        var stream = tokenStreamOf(text, spaced);
         var seeds = 0;
         for (var e = 0; e < stream.length; e++) if (stream[e].c !== 0) seeds++;
         var best = 0;
@@ -379,7 +415,7 @@
             for (var b = 0; b < found.length && b < 8; b++) {
                 var decoded = b64Decode(found[b]);
                 if (!decoded || decoded.length < 36 || !/[a-z]{3,}\s+[a-z]{3,}/i.test(decoded)) continue;
-                var r = bestRun(tokenStream(decoded));
+                var r = bestRun(tokenStreamOf(decoded, spaced));
                 if (r > best) best = r;
             }
         }
@@ -535,6 +571,7 @@
         scan: scan,
         hasSeedPhrase: hasSeedPhrase,
         stripIgnorable: stripIgnorable,
+        ignorableToSpace: ignorableToSpace,
         anyField: anyField,
     };
 });
