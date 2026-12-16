@@ -344,7 +344,7 @@
         window._lbSnapFetch('xpAll').then(paintTop, function () {});
     }
 
-    // ---- paint: chat preview from the existing unread-tracker listener ----
+    // ---- paint: chat preview from window._bqChatPreview (refreshHomeChatPreview) ----
     function paintChat() {
         var box = $('bqRailChat');
         if (!box) return;
@@ -353,10 +353,15 @@
             return;
         }
         var msgs = window._bqChatPreview;
-        if (!msgs || !msgs.length) {
-            var used = false;
-            try { used = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
-            box.innerHTML = '<div class="bq-rail-empty">' + (used ? 'Waiting for messages…' : 'Say hi to the community.') + '</div>';
+        // Phil (Dec 16): everyone sees recent messages. "Say hi" is only the
+        // empty state after a read found no messages; before any read lands,
+        // show "Waiting for messages…" for every signed-in player.
+        if (!msgs) {
+            box.innerHTML = '<div class="bq-rail-empty">Waiting for messages…</div>';
+            return;
+        }
+        if (!msgs.length) {
+            box.innerHTML = '<div class="bq-rail-empty">Say hi to the community.</div>';
             return;
         }
         var last = msgs.slice(-3);

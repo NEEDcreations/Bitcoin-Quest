@@ -198,6 +198,40 @@ test('leaving compact width shows the preview and triggers the read', () => {
     } finally { r.restore(); }
 });
 
+// Phil (Dec 16): show recent messages to everyone, including players who never opened chat.
+function firePreview(r) { (r.listeners['bq:chat-preview'] || []).forEach((f) => f({ type: 'bq:chat-preview' })); }
+
+test('never-opened-chat player sees recent messages, not "Say hi"', () => {
+    const r = runRails({});
+    try {
+        const before = r.els.bqRailChat.innerHTML;
+        assert.ok(!/Say hi/.test(before), 'no "Say hi" while the read is pending: ' + before);
+        assert.ok(/Waiting for messages/.test(before));
+        assert.strictEqual(r.calls.preview, 1, 'one bounded read, no listener');
+        r.win._bqChatPreview = [{ name: 'Ada', text: 'hello everyone' }, { name: 'Bob', text: 'gm' }];
+        firePreview(r);
+        const after = r.els.bqRailChat.innerHTML;
+        assert.ok(/bq-rail-chat-preview/.test(after) && /hello everyone/.test(after) && /gm/.test(after), after);
+        assert.ok(!/Say hi/.test(after));
+    } finally { r.restore(); }
+});
+
+test('"Say hi" stays only as the empty state once a read found no messages', () => {
+    for (const usedChat of [false, true]) {
+        const r = runRails({ usedChat });
+        try {
+            r.win._bqChatPreview = [];
+            firePreview(r);
+            assert.ok(/Say hi to the community/.test(r.els.bqRailChat.innerHTML), 'usedChat=' + usedChat);
+        } finally { r.restore(); }
+    }
+});
+
+test('paintChat no longer picks the placeholder from hasUsedChat', () => {
+    const paint = slice(rails, 'function paintChat()', 'function chatPreviewVisible');
+    assert.ok(!paint.includes('hasUsedChat'));
+});
+
 Promise.all(pending).then(() => {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
