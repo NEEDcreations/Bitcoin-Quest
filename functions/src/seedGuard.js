@@ -174,6 +174,17 @@
      "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
 
     var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    // Every default-ignorable, format (Cf) and control (Cc) character, except
+    // the whitespace controls (tab, line breaks) that separate words. Older
+    // engines without Unicode property escapes fall back to ZW_RE.
+    var IGNORABLE_RE = ZW_RE;
+    try {
+        IGNORABLE_RE = new RegExp("[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u0084\\u0086-\\u009F]", "gu");
+    } catch (e) { /* old engines */ }
+
+    function stripIgnorable(text) {
+        return String(text == null ? "" : text).replace(IGNORABLE_RE, "");
+    }
     var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
     // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
     var HOMO = {
@@ -195,7 +206,7 @@
         var v = String(text == null ? "" : text);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
         try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
-        v = v.replace(ZW_RE, "").toLowerCase();
+        v = stripIgnorable(v).toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
         try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
@@ -523,6 +534,7 @@
         WINDOW_MS: WINDOW_MS,
         scan: scan,
         hasSeedPhrase: hasSeedPhrase,
+        stripIgnorable: stripIgnorable,
         anyField: anyField,
     };
 });

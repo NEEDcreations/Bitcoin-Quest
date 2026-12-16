@@ -78,6 +78,9 @@ const WINDOW_FIELDS = Object.freeze({
     bio: ['bio'],
     artist_bio: ['bio'],
 });
+// One split window per sender across these channels: a phrase started in
+// global chat and finished in a GGs post is one run.
+const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat' });
 // DM uses LOCK_DM_RECIPIENT. Marketplace seller lock is LOCK_MARKET_SELLER.
 const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
@@ -220,6 +223,10 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.rejected) {
+        return '\uD83D\uDEA8 Possible seed phrase refused in ' + (SURFACE_LABEL[inc.channel] || 'chat') + ' at ' + inc.whenEt +
+            '. Sender ' + (inc.senderMask || 'unknown') + '. ' + inc.wordCount + ' words. Nothing was posted and no account was locked.';
+    }
     if (inc.retryDropped) {
         // #452 N12: text only. No message, user or path is named.
         return '\uD83D\uDEA8 The seed phrase guard gave up on one ' + (inc.label || 'chat') + ' event after ' +
@@ -399,7 +406,7 @@ function makeSeedGuardServer(deps) {
         });
         const shape = seedGuard.seedTokens(mine);
         const entry = { path: ref.path, at: t, s: seedGuard.encodeShape(shape.slice(-64)) };
-        const winRef = db.collection(WINDOWS).doc((channel + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
+        const winRef = db.collection(WINDOWS).doc(((WINDOW_GROUP[channel] || channel) + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
         return db.runTransaction(async function (tx) {
             const snap = await tx.get(winRef);
             const prev = snap.exists && Array.isArray((snap.data() || {}).entries) ? snap.data().entries : [];
@@ -981,7 +988,18 @@ function makeSeedGuardServer(deps) {
         return alertAdmins({ id: id, channel: 'retry_dropped', retryDropped: true, label: lab, wordCount: 0 });
     }
 
-    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop };
+    // A server check refused the text before anything was stored (nachoAnnounce).
+    // Admins still hear about it; nothing is locked because nothing was posted.
+    async function alertRejected(channel, senderUid, wordCount) {
+        const name = await usernameOf(senderUid);
+        return alertAdmins({
+            id: incidentId(channel, ['rejected', String(now())]),
+            channel: channel, rejected: true, wordCount: wordCount || 0,
+            whenEt: etStamp(now()), senderMask: maskName(name),
+        });
+    }
+
+    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop, alertRejected: alertRejected };
 }
 
 // #452 N7: a guard trigger has retry: true so a failed window check or
@@ -1207,7 +1225,7 @@ function makeAdminAccountLocks(deps) {
             });
             tx.delete(lockRef);
             // The sender's cross-message window records (shape codes only).
-            ['global_chat', 'announcements', 'dm', 'forum_post', 'forum_reply', 'marketplace', 'marketplace_message', 'notification', 'bio', 'artist_bio'].forEach(function (ch) {
+            ['global_chat', 'dm', 'forum_post', 'forum_reply', 'marketplace', 'marketplace_message', 'notification', 'bio', 'artist_bio'].forEach(function (ch) {
                 tx.delete(db.collection(WINDOWS).doc((ch + '_' + uid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300)));
             });
             return true;

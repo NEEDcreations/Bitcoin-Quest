@@ -9818,7 +9818,10 @@ exports.nachoAnnounce = functionsV1.https.onCall(async (data, context) => {
         throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid text');
     }
     const announceSeedGuard = require('./src/seedGuard');
-    if (announceSeedGuard.hasSeedPhrase(text)) {
+    const announceScan = announceSeedGuard.scan(text);
+    if (announceScan.hit) {
+        try { await seedGuardServer.alertRejected('announcements', uid, announceScan.wordCount); }
+        catch (e) { console.warn('[seedGuard] refused GGs alert failed'); }
         throw new functionsV1.https.HttpsError('invalid-argument', announceSeedGuard.WARNING);
     }
 

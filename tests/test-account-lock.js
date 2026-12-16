@@ -379,6 +379,36 @@ function noSeedAnywhere(store) {
         w12.forEach(function (word) { assert.ok(JSON.stringify(win).indexOf(word) === -1, 'word stored: ' + word); });
     });
 
+    await test('split phrase across global chat and a GGs post: one window, both removed, sender locked', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 21, 50);
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'announcements/a1': { uid: 'bobUid0002', postedByUid: 'bobUid0002', name: 'Nacho', text: w12.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        await w.server.handleMessage({ channel: 'announcements', ref: w.db.collection('announcements').doc('a1'), data: w.db.store['announcements/a1'], senderUid: 'bobUid0002', ids: ['a1'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store['global_chat/c1']);
+        assert.ok(!w.db.store['announcements/a1']);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        assert.ok(!w.db.store['seed_guard_windows/announcements_bobUid0002']);
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('every GGs hit alerts admins; a refused GGs post alerts without a lock', async function () {
+        const w = world({ seed: { 'announcements/g1': { uid: 'nacho-bot', postedByUid: 'badge-gg', name: 'Nacho', text: V24 } } });
+        await w.server.handleMessage({ channel: 'announcements', ref: w.db.collection('announcements').doc('g1'), data: w.db.store['announcements/g1'], senderUid: 'badge-gg', ids: ['g1'] });
+        assert.ok(!w.db.store['announcements/g1']);
+        const notes = function () { return Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; }); };
+        assert.strictEqual(notes().length, 1);
+        assert.ok(notes()[0].indexOf('a GGs post') !== -1);
+        await w.server.alertRejected('announcements', 'bobUid0002', 12);
+        assert.strictEqual(notes().length, 2);
+        assert.ok(notes().some(function (n) { return /refused in a GGs post/.test(n) && /no account was locked/.test(n); }));
+        assert.ok(!w.db.store['account_locks/bobUid0002']);
+        noSeedAnywhere(w.db.store);
+    });
+
     await test('split phrase outside 2 minutes: nothing hidden', async function () {
         const w12 = V12.split(' ');
         const t0 = Date.UTC(2026, 11, 7, 21, 50);

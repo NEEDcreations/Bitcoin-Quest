@@ -382,6 +382,9 @@ async function handleTelegramWebhook(request, env) {
 
   // Content
   var text = msg.text || msg.caption || '';
+  // A likely seed phrase from Telegram is not copied into the app (checked
+  // before any media upload, and again below with the reply quote).
+  if (seedGuard.hasSeedPhrase(senderName + ' ' + text)) return new Response('OK');
   var imageUrl = null;
   var gifUrl = null;
 
@@ -506,6 +509,12 @@ async function handleTelegramWebhook(request, env) {
     firestoreDoc.fields.replyToText = { stringValue: replyText.substring(0, 100) };
   }
 
+  // A likely seed phrase from Telegram is not copied into the app.
+  var replyIn = firestoreDoc.fields.replyToText ? firestoreDoc.fields.replyToText.stringValue : '';
+  if (seedGuard.hasSeedPhrase([senderName, replyIn, text || ''].join(' '))) {
+    return new Response('OK');
+  }
+
   await writeToFirestore(env, firestoreDoc);
   return new Response('OK');
 }
@@ -575,11 +584,6 @@ async function handleFirestoreWebhook(request, env) {
     return corsResponse({ ok: true, skipped: 'from_telegram' });
   }
 
-  // Never relay a likely seed phrase, in any text field that reaches Telegram.
-  if (seedGuard.anyField(data, ['user', 'text', 'replyToName', 'replyToText'])) {
-    return corsResponse({ ok: false, skipped: 'seed' });
-  }
-
   var username = data.user || 'Anonymous';
   var text = data.text || '';
   var imageUrl = data.imageUrl || null;
@@ -591,6 +595,13 @@ async function handleFirestoreWebhook(request, env) {
 
   if (data.replyToName) {
     tgText = '[🌐 ' + username + ']\n↩️ ' + data.replyToName + ': ' + (data.replyToText || '').substring(0, 60) + '\n\n' + text;
+  }
+
+  // Never relay a likely seed phrase: check all fields joined, and the text
+  // exactly as Telegram would show it.
+  if (seedGuard.hasSeedPhrase(tgText) || seedGuard.hasSeedPhrase(caption)
+      || seedGuard.hasSeedPhrase([username, data.replyToName || '', data.replyToText || '', text].join(' '))) {
+    return corsResponse({ ok: false, skipped: 'seed' });
   }
 
   var result;

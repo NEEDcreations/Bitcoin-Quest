@@ -43,10 +43,10 @@ const USER_GAP_MS = 3 * 1000;
 const USER_MAX_PER_MINUTE = 10;
 const RETAIN_MS = 7 * 24 * 60 * 60 * 1000;
 const BODY_LIMIT = 1000;
-// Player lines wait out the seed guard's split-message window (plus margin
-// for the guard trigger) before they can be sent. A split phrase is deleted
-// in that time, and the send-time check then drops it.
-const USER_HOLD_MS = seedGuard.WINDOW_MS + 30 * 1000;
+// Player lines wait out the seed guard's split-message window plus 4 minutes
+// of margin for the guard trigger before they can be sent. A split phrase is
+// deleted in that time, and the send-time check then drops it.
+const USER_HOLD_MS = seedGuard.WINDOW_MS + 4 * 60 * 1000;
 const SEED_FIELDS = ['text', 'caption', 'replyToText'];
 
 const SOURCE_TAG = {
@@ -128,15 +128,11 @@ function attachmentNote(data) {
     return '[image]';
 }
 
-// RLO and the other bidi controls would show \u202Ekcuf as the reversed word.
-function stripBidi(text) {
-    return String(text || '').replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '');
-}
-
-// Invisible characters can split an email, IP or uid so the contact and uid
-// passes miss it. Drop them first, then run those passes.
+// Bidi controls (\u202Ekcuf shows as the reversed word) and every other
+// invisible character can split a word, email, IP or uid so a filter misses
+// it. Same stripping as the seed detector.
 function stripInvisible(text) {
-    return stripBidi(text).replace(/[\u00AD\u034F\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200D\u2060-\u2064\u3164\uFEFF\uFFA0]|[\u{E0000}-\u{E0FFF}]/gu, '');
+    return seedGuard.stripIgnorable(text);
 }
 
 // One chat message is one Telegram line. A line break inside a message would
@@ -157,7 +153,7 @@ function visibleBody(data, note) {
     text = text.replace(/(\p{L})\[[^\]]{1,3}\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)(?=\p{L})/giu, '$1');
     text = text.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)/gi, '$1');
     text = text.replace(/[`]/g, '');
-    text = stripBidi(text);
+    text = stripInvisible(text);
     if (note && note !== '[image]' && collapseSpace(text) === note) text = '';
     if (note === '[image]' && /^https?:\/\//i.test(collapseSpace(text))) text = '';
     if (note === '[image]' && text.length > 80 && text.indexOf(' ') === -1) text = '';
@@ -397,6 +393,9 @@ function planBatch(items, sentAtMs, nowMs) {
         if (!line) continue;
         const add = line.length + (picked.length ? 1 : 0);
         if (picked.length && (len + add > MAX_BATCH_CHARS || picked.length >= MAX_BATCH_ITEMS)) break;
+        // A player line is always its own Telegram message, so it keeps a
+        // message id and a later delete or hide can retract it.
+        if (picked.length && (rateLimitedUid(due[i].uid) || rateLimitedUid(picked[0].uid))) break;
         picked.push(Object.assign({}, due[i], { line: line }));
         len += add;
     }
@@ -722,6 +721,17 @@ async function claimSending(db, plan, nowMs) {
     return outcome;
 }
 
+// A locked sender, or one with a seed guard incident from around the time of
+// this line (a split phrase whose other parts were removed), is not relayed.
+async function senderFlagged(db, item) {
+    const uid = String((item && item.uid) || '');
+    if (!rateLimitedUid(uid) || /^tg_/.test(uid)) return false;
+    if (await accountLock.isLocked(db, uid)) return true;
+    const since = (Number(item.createdAtMs) || 0) - seedGuard.WINDOW_MS;
+    const snap = await db.collection('security_incidents').where('senderUid', '==', uid).get();
+    return rowsOf(snap).some(function (row) { return (Number(row.data.createdAtMs) || 0) >= since; });
+}
+
 async function dropBlocked(db, plan, nowMs) {
     const keep = [];
     const drop = [];
@@ -746,7 +756,7 @@ async function dropBlocked(db, plan, nowMs) {
             user: user,
             nowMs: nowMs,
         });
-        if (!decision.forward) drop.push(item);
+        if (!decision.forward || await senderFlagged(db, item)) drop.push(item);
         else keep.push(Object.assign({}, item, { line: clipLine(decision.line) }));
     }
     if (drop.length) {
@@ -969,8 +979,9 @@ async function flushTelegramMirror(db, nowMs, options) {
     let last = null;
     for (let n = 0; n < MAX_SENDS_PER_MINUTE; n++) {
         last = await sendOneBatch(db, at + n, Object.assign({}, options, { recover: true }));
-        if (!last || !last.sent) break;
-        sent += last.sent;
+        // A batch that was all dropped spent no send, so keep going.
+        if (!last || (!last.sent && last.reason !== 'blocked')) break;
+        sent += last.sent || 0;
     }
     return { sent: sent, reason: last && last.reason ? last.reason : '', waitUntil: last && last.waitUntil ? last.waitUntil : 0 };
 }
