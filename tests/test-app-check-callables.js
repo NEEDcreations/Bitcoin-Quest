@@ -95,7 +95,7 @@ async function main() {
     assert.ok(scanned.indexOf('claimCipherWin') !== -1, 'claimCipherWin enforces App Check');
     assert.ok(scanned.indexOf('setPrivacyShareOptOut') !== -1, 'setPrivacyShareOptOut enforces App Check');
     ['confirmAge18', 'confirmAgeUnder18', 'adminUnconfirmAge18', 'adminResetAge18',
-     'adminGetSitewideCaps', 'adminSetSitewideCaps', 'submitSurvey', 'sparkCitizenTeaser'].forEach(function (name) {
+     'adminGetSitewideCaps', 'adminSetSitewideCaps', 'submitSurvey', 'sparkCitizenTeaser', 'adminAccountLocks'].forEach(function (name) {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
     assert.ok(scanned.indexOf('exploreTopicTimer') !== -1, 'exploreTopicTimer enforces App Check');
