@@ -3255,6 +3255,12 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "seed_guard_windows",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "public_profiles",
       "fieldPath": "username_lower",
       "indexes": [
