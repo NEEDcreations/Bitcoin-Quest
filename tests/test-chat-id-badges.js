@@ -180,5 +180,114 @@ test('rank chips keep their labels and gold / silver / bronze fills', () => {
     assert.ok(/background:#facc15/.test(top10.style), 'gold fill');
 });
 
-console.log('\n' + passed + ' passed, ' + failed + ' failed');
-if (failed) process.exit(1);
+// Name tag change repaints chat rows in place (settings -> chat, no reload).
+function slotNode(uid) {
+    return {
+        innerHTML: '',
+        getAttribute: function (k) { return k === 'data-id-badges-uid' ? uid : null; }
+    };
+}
+function fixtureDoc(nodes) {
+    return {
+        getElementById: function () { return null; },
+        querySelectorAll: function (sel) {
+            const m = String(sel).match(/data-id-badges-uid="([^"]*)"/);
+            if (m) return nodes.filter(function (n) { return n.getAttribute('data-id-badges-uid') === m[1]; });
+            if (sel === '[data-id-badges-uid]') return nodes.slice();
+            return [];
+        }
+    };
+}
+function loadLive(opts) {
+    const src = read('utils.js');
+    const a = src.indexOf('// ---- ID badges');
+    const b = src.indexOf('// ---- end ID badges ----');
+    const writes = [];
+    const publicDoc = opts.publicDoc;
+    const ctx = {
+        Date: Date, Object: Object, Array: Array, String: String, isFinite: isFinite, Promise: Promise,
+        window: { _idBadgeCache: Object.create(null), _idBadgeInflight: Object.create(null) },
+        document: fixtureDoc(opts.nodes),
+        auth: { currentUser: { uid: 'me', isAnonymous: false } },
+        currentUser: opts.user,
+        showToast: function () {},
+        firebase: { firestore: { FieldValue: { delete: function () { return '__delete__'; } } } },
+        db: {
+            collection: function (name) {
+                return {
+                    doc: function (id) {
+                        return {
+                            update: function (patch) { writes.push({ name: name, id: id, patch: patch }); return Promise.resolve(); },
+                            get: function () {
+                                return Promise.resolve({ exists: true, data: function () { return Object.assign({}, publicDoc); } });
+                            }
+                        };
+                    }
+                };
+            }
+        },
+        writes: writes
+    };
+    vm.runInNewContext(src.slice(a, b), ctx);
+    return ctx;
+}
+const tick = function () { return new Promise(function (r) { setTimeout(r, 0); }); };
+
+(async function liveRepaint() {
+    async function atest(name, fn) {
+        try { await fn(); console.log('\u2705 ' + name); passed++; } catch (e) { console.log('\u274C ' + name + ': ' + e.message); failed++; }
+    }
+    await atest('setShownTag repaints existing chat rows in place, and a stale public mirror does not undo it', async () => {
+        const nodes = [slotNode('me'), slotNode('me'), slotNode('other')];
+        // Public mirror still has the old state (no pick = show everything held).
+        const ctx = loadLive({ nodes: nodes, user: { role: 'artist', rankTag: 'top10' }, publicDoc: { role: 'artist', rankTag: 'top10' } });
+        ctx.window._idBadgeFill(ctx.document);
+        await tick(); await tick();
+        assert.ok(nodes[0].innerHTML.indexOf('TOP 10') !== -1 && nodes[0].innerHTML.indexOf('ARTIST') !== -1, 'starts with both tags');
+
+        await ctx.window.setShownTag('none');
+        await tick(); await tick();
+        assert.strictEqual(nodes[0].innerHTML, '', 'first row cleared');
+        assert.strictEqual(nodes[1].innerHTML, '', 'second row cleared');
+        assert.strictEqual(ctx.writes[0].patch.shownTag, 'none');
+
+        // A later fill (new message render) reads the stale mirror again.
+        delete ctx.window._idBadgeCache.me._fromPublic;
+        ctx.window._idBadgeFill(ctx.document);
+        await tick(); await tick();
+        assert.strictEqual(nodes[0].innerHTML, '', 'stale mirror does not bring the old tag back');
+
+        await ctx.window.setShownTag('rank');
+        await tick(); await tick();
+        assert.ok(nodes[0].innerHTML.indexOf('TOP 10') !== -1, 'rank pick shows TOP 10');
+        assert.ok(nodes[0].innerHTML.indexOf('ARTIST') === -1, 'rank pick hides ARTIST');
+        assert.strictEqual(nodes[0].innerHTML, nodes[1].innerHTML, 'every row for the uid matches');
+    });
+
+    await atest('a second fill does not leave stale chip HTML, and other players still follow their mirror', async () => {
+        const nodes = [slotNode('me'), slotNode('other')];
+        const ctx = loadLive({ nodes: nodes, user: { rankTag: 'top10', shownTag: 'none' }, publicDoc: { rankTag: 'top25' } });
+        ctx.window._idBadgeFill(ctx.document);
+        await tick(); await tick();
+        ctx.window._idBadgeFill(ctx.document);
+        await tick(); await tick();
+        assert.strictEqual(nodes[0].innerHTML, '', 'own none pick wins over the mirror');
+        assert.ok(nodes[1].innerHTML.indexOf('TOP 25') !== -1, 'other uid painted from public_profiles');
+        assert.strictEqual((nodes[1].innerHTML.match(/TOP 25/g) || []).length, 1, 'one chip, not doubled');
+    });
+
+    await atest('choosing Everything I have earned clears the pick everywhere', async () => {
+        const nodes = [slotNode('me')];
+        const ctx = loadLive({ nodes: nodes, user: { role: 'artist', rankTag: 'top10', shownTag: 'none' }, publicDoc: { role: 'artist', rankTag: 'top10', shownTag: 'none' } });
+        ctx.window._idBadgeFill(ctx.document);
+        await tick(); await tick();
+        assert.strictEqual(nodes[0].innerHTML, '');
+        await ctx.window.setShownTag('all');
+        await tick(); await tick();
+        assert.ok(nodes[0].innerHTML.indexOf('TOP 10') !== -1 && nodes[0].innerHTML.indexOf('ARTIST') !== -1, nodes[0].innerHTML);
+        assert.strictEqual(ctx.writes[0].patch.shownTag, '__delete__');
+    });
+
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    if (failed) process.exit(1);
+})();

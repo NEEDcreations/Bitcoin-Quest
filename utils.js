@@ -150,7 +150,10 @@ function usernameTagHtml(name, uid, opts) {
     if (!resolved) return safeName;
     var safeUid = _usernameTagEscape(resolved);
     var title = opts.alreadyEscaped ? (opts.title || 'View profile') : _usernameTagEscape(opts.title || 'View profile');
-    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + '" title="' + title + '">' + safeName + '</a>';
+    // opts.style is a caller constant (e.g. 'color:inherit;' inside a faction-styled name) appended
+    // after the base so it wins. Quotes and angle brackets are dropped so it cannot leave the attribute.
+    var extraStyle = opts.style ? String(opts.style).replace(/["'<>&]/g, '') : '';
+    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + extraStyle + '" title="' + title + '">' + safeName + '</a>';
 }
 
 if (typeof window !== 'undefined') {
@@ -507,6 +510,19 @@ window._idBadgeSeedSelf = function(uid) {
     return picked;
 };
 
+// The signed-in player's own shownTag pick is the truth on this device. The public_profiles
+// mirror is written later by syncPublicProfile, and a cache-first read can still hold the old
+// pick, so a public fetch must not repaint the previous tag over a fresh choice.
+window._idBadgeApplySelfPick = function(uid, entry) {
+    try {
+        if (!entry || typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.uid !== uid) return entry;
+        if (typeof currentUser === 'undefined' || !currentUser) return entry;
+        if (currentUser.shownTag == null || currentUser.shownTag === '') delete entry.shownTag;
+        else entry.shownTag = currentUser.shownTag;
+    } catch (e) {}
+    return entry;
+};
+
 window._idBadgeSlotHtml = function(uid, extras) {
     var id = String(uid || '');
     if (!id || id === 'nacho-bot' || id === 'system') return '';
@@ -577,6 +593,7 @@ window._idBadgeFill = function(root) {
                 shownTag: (doc && doc.exists) ? data.shownTag : prev.shownTag,
                 _fromPublic: true
             };
+            window._idBadgeApplySelfPick(uid, window._idBadgeCache[uid]);
             var scopeNow = document;
             window._idBadgePaint(scopeNow, uid, window._idBadgeCache[uid], {});
         }).catch(function() {
@@ -641,7 +658,10 @@ window.setShownTag = function(value) {
     var before = currentUser.shownTag;
     if (value === 'all') delete currentUser.shownTag; else currentUser.shownTag = value;
     function repaint() {
-        delete window._idBadgeCache[uid];
+        // Keep the public fields we already have (rankTag, role) and apply the new pick now,
+        // so every chat, DM, and profile slot for this uid repaints without a reload.
+        var next = Object.assign({}, window._idBadgeCache[uid] || {}, _idBadgePickProfile(currentUser));
+        window._idBadgeCache[uid] = window._idBadgeApplySelfPick(uid, next);
         var card = document.getElementById('shownTagCard');
         if (card) card.outerHTML = window._shownTagSettingsHtml(currentUser);
         if (typeof window._idBadgeFill === 'function') window._idBadgeFill(document);
