@@ -68,6 +68,23 @@ function extend(f) {
         return c;
     }
     db.collection = function (name) { return wrapColl(baseRef.call(db, name), name); };
+    // Transaction.create: fails if the doc already exists (like Firestore).
+    const baseTx = db.runTransaction;
+    db.runTransaction = function (fn) {
+        return baseTx.call(db, async function (t) {
+            const before = Object.assign({}, db.store);
+            const creates = [];
+            t.create = function (r, data) {
+                if (Object.prototype.hasOwnProperty.call(before, r.path) || creates.indexOf(r.path) !== -1) {
+                    const e = new Error('Document already exists: ' + r.path); e.code = 6; throw e;
+                }
+                creates.push(r.path);
+                t.set(r, JSON.parse(JSON.stringify(data)));
+                return t;
+            };
+            return fn(t);
+        });
+    };
     db.getAll = async function () { return Array.prototype.slice.call(arguments).map(function (r) {
         const has = Object.prototype.hasOwnProperty.call(db.store, r.path);
         const v = has ? JSON.parse(JSON.stringify(db.store[r.path])) : undefined;
@@ -307,9 +324,11 @@ test('faction approve: idempotent, a second approve creates no duplicate rows an
     assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status, 'paid');
 });
 
-test('faction approve: (hidden) client call signature matched the handler', function () {
+test('R1: the client no longer calls adminApproveFactionPayout, and the pending note stays', function () {
     const c = read('faction-race-prizes.js');
-    assert.ok(/call\('adminApproveFactionPayout', \{ raceId: d\.raceId, confirm: 'APPROVE ' \+ d\.raceId \}\)/.test(c));
+    assert.ok(!/adminApproveFactionPayout/.test(c.replace(/\/\/[^\n]*/g, '')), 'no client call');
+    assert.ok(!/frpApprove'\)/.test(c) && !/id="frpApprove"/.test(c), 'no approve button or handler');
+    assert.ok(/Payout approval pending security step-up\./.test(c));
 });
 
 test('claimCipherWin reserves faction rows against the monthly cap (source check)', function () {
@@ -373,6 +392,42 @@ test('F8: retry does not mark an existing cipher_wins row blocked when the recip
     assert.strictEqual(fake.db.store['faction_race_results/' + RACE + '/payouts/frace_race1_winners_winuser1'].status, 'already_approved');
     assert.strictEqual(res2.failed, 0);
     assert.strictEqual(fake.db.store['faction_race_results/' + RACE].payoutStatus, 'approved');
+});
+
+test('R2: cipher_wins rows and the audit row commit in one transaction; a failed audit write leaves no rows', async function () {
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const fn = factionFn();
+    const commitsBefore = fake.db.commits();
+    await fn.run(APPROVE, ADMIN);
+    assert.ok(fake.db.store['cipher_wins/frace_race1_winners_winuser1']);
+    assert.ok(fake.db.store['admin_audit_log/faction_payout_approved_' + RACE]);
+    const jobs = read('functions/src/factionRaceJobs.js');
+    const body = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'), jobs.indexOf('return { onFactionTotalsWritten'));
+    assert.strictEqual((body.match(/db\.runTransaction\(/g) || []).length, 1, 'one transaction');
+    assert.ok(/t\.create\(auditRef/.test(body) && /t\.create\(db\.collection\('cipher_wins'\)/.test(body), 'both creates inside the transaction');
+    assert.ok(!/winRef\.create|admin_audit_log'\)\.doc\([^)]*\)\.create/.test(body), 'no create outside the transaction');
+    // Audit row pre-exists but is unreadable as missing? Simulate failure: make the audit create throw.
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const orig = fake.db.runTransaction;
+    fake.db.runTransaction = function (f) {
+        return orig.call(fake.db, async function (t) {
+            const c = t.create;
+            t.create = function (r, data) {
+                if (r.path.indexOf('admin_audit_log/') === 0) throw new Error('audit write failed');
+                return c.call(t, r, data);
+            };
+            return f(t);
+        });
+    };
+    let err = null;
+    try { await fn.run(APPROVE, ADMIN); } catch (e) { err = e; }
+    fake.db.runTransaction = orig;
+    assert.ok(err, 'approval fails when the audit write fails');
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 0, 'no cipher_wins rows without the audit row');
+    // Retry after the failure creates rows and the audit row together.
+    await fn.run(APPROVE, ADMIN);
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 2);
+    assert.ok(fake.db.store['admin_audit_log/faction_payout_approved_' + RACE]);
 });
 
 (async function () {

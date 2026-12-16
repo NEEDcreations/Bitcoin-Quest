@@ -214,6 +214,7 @@ function factory(deps) {
         const cfg = P.readConfig(r.config || {});
         const now = Date.now();
         const results = [];
+        const plans = [];
         for (const side of ['winners', 'losers']) {
             const bd = (await resRef.collection('breakdown').doc(side).get()).data() || {};
             const list = bd.recipients || [];
@@ -222,60 +223,71 @@ function factory(deps) {
             fresh.forEach(function (c) { byUid[c.uid] = c; });
             for (const rec of list) {
                 const id = P.winId(raceId, side, rec.uid);
-                const payRef = resRef.collection('payouts').doc(id);
-                const winRef = db.collection('cipher_wins').doc(id);
                 const c = byUid[rec.uid];
                 const reason = c ? P.exclusionReason(Object.assign({}, c, { contribution: rec.contribution }), cfg, now) : 'no longer a contributor';
+                plans.push({ id: id, side: side, rec: rec, reason: reason });
+            }
+        }
+        // One transaction: each new cipher_wins row and the create-only audit
+        // row commit together, or not at all. Reads run before any write.
+        const auditRef = db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId);
+        const outs = await db.runTransaction(async function (t) {
+            const auditSnap = await t.get(auditRef);
+            const snaps = [];
+            for (const p of plans) snaps.push(await t.get(db.collection('cipher_wins').doc(p.id)));
+            const res = [];
+            plans.forEach(function (p, i) {
+                const rec = p.rec;
+                let out;
                 // A row created by an earlier approval stays created, even if the
                 // recipient became ineligible since. Never report it as blocked.
-                const existing = await winRef.get();
-                let out;
-                if (existing.exists) {
+                if (snaps[i].exists) {
                     out = { ok: true, status: 'already_approved' };
-                } else if (reason) {
-                    out = { ok: false, status: 'blocked', error: reason };
+                } else if (p.reason) {
+                    out = { ok: false, status: 'blocked', error: p.reason };
                 } else if (!(rec.sats > 0)) {
                     out = { ok: false, status: 'skipped', error: 'zero sats' };
                 } else {
-                    try {
-                        await winRef.create({
-                            uid: rec.uid, username: rec.username, amount: rec.sats, status: 'claimable',
-                            source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
-                            raceId: raceId, side: side, cipherLabel: 'Faction race pot of sats',
-                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                        });
-                        out = { ok: true, status: 'claimable' };
-                    } catch (e) {
-                        if (e && (e.code === 6 || /already exists/i.test(e.message || ''))) out = { ok: true, status: 'already_approved' };
-                        else out = { ok: false, status: 'error', error: 'write failed' };
-                    }
+                    t.create(db.collection('cipher_wins').doc(p.id), {
+                        uid: rec.uid, username: rec.username, amount: rec.sats, status: 'claimable',
+                        source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
+                        raceId: raceId, side: p.side, cipherLabel: 'Faction race pot of sats',
+                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                    out = { ok: true, status: 'claimable' };
                 }
-                await payRef.set(Object.assign({ uidShort: rec.uidShort, username: rec.username, sats: rec.sats, side: side, at: now }, out));
-                results.push(Object.assign({ id: id, uidShort: rec.uidShort, username: rec.username, sats: rec.sats, side: side }, out));
+                res.push(out);
+            });
+            const failedN = res.filter(function (x) { return !x.ok; }).length;
+            // Audit trail, create-only: the first approval's record is kept on retries.
+            if (!auditSnap.exists) {
+                const created = res.filter(function (x) { return x.status === 'claimable'; });
+                const sats = function (x, i) { return Math.floor(Number(plans[i].rec.sats) || 0); };
+                t.create(auditRef, {
+                    action: 'approveFactionPayout',
+                    raceId: raceId,
+                    adminUid: context.auth.uid,
+                    recipients: res.length,
+                    created: created.length,
+                    alreadyApproved: res.filter(function (x) { return x.status === 'already_approved'; }).length,
+                    failed: failedN,
+                    totalSats: res.reduce(function (n, x, i) { return n + (x.ok ? sats(x, i) : 0); }, 0),
+                    createdSats: res.reduce(function (n, x, i) { return n + (x.status === 'claimable' ? sats(x, i) : 0); }, 0),
+                    ts: admin.firestore.FieldValue.serverTimestamp(),
+                });
             }
+            return res;
+        });
+        plans.forEach(function (p, i) {
+            results.push(Object.assign({ id: p.id, uidShort: p.rec.uidShort, username: p.rec.username, sats: p.rec.sats, side: p.side }, outs[i]));
+        });
+        for (const x of results) {
+            const pay = Object.assign({}, x);
+            delete pay.id;
+            await resRef.collection('payouts').doc(x.id).set(Object.assign({ at: now }, pay));
         }
         const failed = results.filter(function (x) { return !x.ok; }).length;
         await resRef.update({ payoutStatus: failed ? 'approved_with_failures' : 'approved', approvedAt: now, approvedBy: context.auth.uid });
-        // Audit trail, create-only: the first approval's record is kept on retries.
-        const created = results.filter(function (x) { return x.status === 'claimable'; });
-        try {
-            await db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId).create({
-                action: 'approveFactionPayout',
-                raceId: raceId,
-                adminUid: context.auth.uid,
-                recipients: results.length,
-                created: created.length,
-                alreadyApproved: results.filter(function (x) { return x.status === 'already_approved'; }).length,
-                failed: failed,
-                totalSats: results.filter(function (x) { return x.ok; }).reduce(function (n, x) { return n + (Math.floor(Number(x.sats) || 0)); }, 0),
-                createdSats: created.reduce(function (n, x) { return n + (Math.floor(Number(x.sats) || 0)); }, 0),
-                ts: admin.firestore.FieldValue.serverTimestamp(),
-            });
-        } catch (e) {
-            if (!(e && (e.code === 6 || /already exists/i.test(e.message || '')))) {
-                console.warn('[adminApproveFactionPayout] audit write failed:', e && e.message);
-            }
-        }
         return { raceId: raceId, results: results, failed: failed };
     });
 

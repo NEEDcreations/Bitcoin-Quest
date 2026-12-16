@@ -151,7 +151,7 @@ test('approve callable is admin-only and needs typed confirmation', () => {
     const j = fs.readFileSync(path.join(root, 'functions/src/factionRaceJobs.js'), 'utf8');
     assert.ok(/token\.admin !== true/.test(j));
     assert.ok(/data\.confirm !== 'APPROVE ' \+ raceId/.test(j));
-    assert.ok(/\.create\(\{/.test(j));
+    assert.ok(/t\.create\(db\.collection\('cipher_wins'\)\.doc\(p\.id\), {/.test(j), 'cipher_wins rows are create-only, inside the transaction');
 });
 function assertFirestoreValue(data, path) {
     if (data === undefined) throw new Error('Firestore rejects undefined at ' + path);

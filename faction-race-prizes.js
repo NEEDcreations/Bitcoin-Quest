@@ -109,15 +109,5 @@
         }
         h += '</div>';
         el.innerHTML = h;
-        var btn = document.getElementById('frpApprove');
-        if (btn) btn.onclick = async function () {
-            if (!confirm('Approve the pot of sats for ' + d.raceId + '?')) return;
-            btn.disabled = true; btn.textContent = 'Approving…';
-            try {
-                var res = (await call('adminApproveFactionPayout', { raceId: d.raceId, confirm: 'APPROVE ' + d.raceId })).data;
-                if (typeof showToast === 'function') showToast(res.failed ? res.failed + ' failed. Tap Retry.' : 'Approved. Players can claim now.');
-            } catch (e) { if (typeof showToast === 'function') showToast('Approve failed.'); }
-            window.renderFactionPrizeAdmin(el);
-        };
     };
 })();
