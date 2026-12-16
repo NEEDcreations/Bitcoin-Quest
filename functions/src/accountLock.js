@@ -167,6 +167,24 @@ function scanFields(data, fields) {
             }
         }
     }
+    // One chat message: a phrase split across the quoted reply and the text
+    // (either order). Marked on both fields, so a genuine quote alone never
+    // makes this hit count as quoted-only.
+    if (data && list.indexOf('replyToText') !== -1 && list.indexOf('text') !== -1) {
+        const quote = data.replyToText;
+        const text = data.text;
+        if (typeof quote === 'string' && quote && quote !== BLOCKED_TEXT
+            && typeof text === 'string' && text && text !== BLOCKED_TEXT
+            && hits.indexOf('replyToText') === -1 && hits.indexOf('text') === -1) {
+            const joined = seedGuard.scan(quote + ' ' + text);
+            const joinedRev = joined.hit ? joined : seedGuard.scan(text + ' ' + quote);
+            if (joinedRev.hit) {
+                hits.push('replyToText');
+                hits.push('text');
+                if (joinedRev.wordCount > wordCount) wordCount = joinedRev.wordCount;
+            }
+        }
+    }
     return { hits: hits, wordCount: wordCount };
 }
 

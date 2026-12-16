@@ -205,6 +205,33 @@
         return String(text == null ? "" : text).replace(IGNORABLE_RE, " ");
     }
 
+    // Same markdown handling as the Telegram mirror (visibleBody): a short
+    // label spliced into a word is dropped, other links keep their label,
+    // and backticks are removed. Read on a copy, so the guard sees what the
+    // mirror would relay.
+    function unspliceMarkdown(text) {
+        var v = String(text == null ? "" : text);
+        if (v.indexOf("[") === -1 && v.indexOf("`") === -1) return v;
+        try { v = v.replace(/(\p{L})\[[^\]]{1,3}\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)(?=\p{L})/giu, "$1"); } catch (e) { /* old engines */ }
+        return v.replace(/\[([^\]]+)\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)/gi, "$1").replace(/`/g, "");
+    }
+
+    // Blanks removed before NFKC, so NBSP and the Unicode spaces (which NFKC
+    // turns into a plain space) are removed too when placed inside a word.
+    function stripBlanksRaw(text) {
+        return String(text == null ? "" : text).replace(BLANK_RE, "");
+    }
+
+    // True when the text holds a blank-looking character (see BLANK_RE) or a
+    // markdown link or backtick that unspliceMarkdown changes.
+    function hasBlankOrSplice(text) {
+        var v = String(text == null ? "" : text);
+        BLANK_RE.lastIndex = 0;
+        var found = BLANK_RE.test(v);
+        BLANK_RE.lastIndex = 0;
+        return found || unspliceMarkdown(v) !== v;
+    }
+
     function betterScan(a, b) { return (b.hit && !a.hit) || b.wordCount > a.wordCount ? b : a; }
 
     function countListWords(stream) {
@@ -238,11 +265,19 @@
     // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
     // hex and other encodings are not.
 
+    // mode: false = classified, true = every ignorable a space, "all" = every
+    // ignorable and blank removed, "zws" = blanks removed and every other
+    // ignorable a space, "mdall" = every ignorable and blank removed (the
+    // markdown is unspliced in every mode).
     function normalize(text, mode) {
-        var v = String(text == null ? "" : text);
+        var v = unspliceMarkdown(text);
+        if (mode === "all" || mode === "zws" || mode === "mdall") v = stripBlanksRaw(v);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
         try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
-        v = (mode === true ? ignorableToSpace(v) : mode === "all" ? stripAllIgnorable(v) : stripIgnorable(v)).toLowerCase();
+        if (mode === true || mode === "zws") v = ignorableToSpace(v);
+        else if (mode === "all" || mode === "mdall") v = v.replace(IGNORABLE_RE, "");
+        else v = stripIgnorable(v);
+        v = v.toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
         try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
@@ -277,6 +312,7 @@
         return 0;
     }
 
+    var CONCAT_MIN_LEN = 36; // 12 list words of 3+ letters
     var BREAK_SKIP = 2; // up to 2 non-list words or numbers inside a run
     var MAX_RUN = 64;
 
@@ -305,13 +341,21 @@
 
     // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
     // Letter-spaced words ("a b a n d o n") are joined back together.
+    // Every reading to try, in order. The first three are the earlier ones;
+    // the rest run only when the text has a blank or a markdown splice.
+    function readingModes(text) {
+        if (!hasIgnorable(text) && !hasBlankOrSplice(text)) return [false];
+        return [false, true, "all", "zws"];
+    }
+
     function tokenStream(text) {
-        var a = tokenStreamOf(text, false);
-        if (!hasIgnorable(text)) return a;
-        var b = tokenStreamOf(text, true);
-        if (countListWords(b) > countListWords(a)) a = b;
-        var c = tokenStreamOf(text, "all");
-        return countListWords(c) > countListWords(a) ? c : a;
+        var modes = readingModes(text);
+        var a = tokenStreamOf(text, modes[0]);
+        for (var i = 1; i < modes.length; i++) {
+            var b = tokenStreamOf(text, modes[i]);
+            if (countListWords(b) > countListWords(a)) a = b;
+        }
+        return a;
     }
 
     function tokenStreamOf(text, spaced) {
@@ -353,6 +397,22 @@
             }
             out.push(toks[k2]);
             k2++;
+        }
+        // Seed words run together with no separator (separators removed as
+        // invisibles): a long letter token that splits wholly into 12 or more
+        // list words, at least 9 different, is read as those words.
+        for (var c2 = 0; c2 < out.length; c2++) {
+            var lt = out[c2];
+            if (lt.c !== -1 || lt.w.length < CONCAT_MIN_LEN || SET[lt.w]) continue;
+            var parts = segmentLetters(lt.w);
+            if (!parts || parts.length < MIN_RUN) continue;
+            var uniq = Object.create(null), nd = 0;
+            for (var p2 = 0; p2 < parts.length; p2++) if (!uniq[parts[p2]]) { uniq[parts[p2]] = true; nd++; }
+            if (nd < 9) continue;
+            var rep2 = [];
+            for (var p3 = 0; p3 < parts.length; p3++) rep2.push({ c: 2, w: parts[p3] });
+            out.splice.apply(out, [c2, 1].concat(rep2));
+            c2 += rep2.length - 1;
         }
         for (var q = 0; q < out.length; q++) {
             if (out[q].c === -1) out[q].c = classify(out[q].w);
@@ -413,10 +473,10 @@
     // Returns { hit, wordCount }. wordCount is the longest flagged run length.
     // Never returns or stores the words themselves.
     function scan(text) {
-        var a = scanOf(text, false);
-        if (!hasIgnorable(text)) return a;
-        a = betterScan(a, scanOf(text, true));
-        return betterScan(a, scanOf(text, "all"));
+        var modes = readingModes(text);
+        var a = scanOf(text, modes[0]);
+        for (var i = 1; i < modes.length && !a.hit; i++) a = betterScan(a, scanOf(text, modes[i]));
+        return a;
     }
 
     function scanOf(text, spaced) {
