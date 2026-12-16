@@ -499,19 +499,19 @@ test('the existing streak banner shows the new rule and not a second banner', fu
     assert.ok(functionsIndex.includes("title: 'Your ' + streak + '-day streak is about to expire'"));
 });
 
-test('service worker v2847 pins the changed bundle and leaves quests.js at v2836', function () {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2847'"));
+test('service worker stays at the base v2860 pins until Rufus names a fresh version', function () {
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2860'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2846'"));
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2836'"));
     const index = read('index.html');
     const missing = read('404.html');
     assert.strictEqual(index, missing);
-    assert.ok(index.includes('bundle.min.js?v=20261209_v2847'));
-    assert.ok(index.includes('quests.js?v=20261209_v2836'));
-    assert.ok(index.includes('ranking.js?v=20261209_v2846'));
+    assert.ok(index.includes('bundle.min.js?v=20261210_v2860'));
+    assert.ok(index.includes('quests.js?v=20261210_v2860'));
+    assert.ok(index.includes('ranking.js?v=20261210_v2860'));
     const notes = read('patch-notes.html');
-    assert.ok(notes.includes('data-sw-cache="v2847"'));
-    assert.ok(notes.includes('id="pnAppVersionNum">v2847<'));
+    assert.ok(notes.includes('data-sw-cache="v2860"'));
+    assert.ok(notes.includes('id="pnAppVersionNum">v2860<'));
     const bundle = read('bundle.min.js');
     assert.ok(bundle.includes('Keep your '));
     assert.ok(bundle.includes('-day streak going. One quest does it.'));

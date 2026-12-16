@@ -879,6 +879,16 @@ window.forumSubmitPost = async function() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, body])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+    if (window.bqSeedGuard && window.bqSeedGuard.hasSeedPhrase((title + ' ' + body).trim())
+        && typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([(title + ' ' + body).trim()])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -972,6 +982,12 @@ window.forumSubmitReply = async function(postId) {
     if (!isCleanText(body)) {
         if (status) status.innerHTML = '<span style="color:#ef4444;">Reply contains inappropriate language</span>';
         window._forumReplySubmitting = false; return;
+    }
+
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([body])) {
+        if (status) status.innerHTML = '';
+        window._forumReplySubmitting = false;
+        return;
     }
 
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
@@ -1335,7 +1351,7 @@ async function loadArticles() {
                 
                 // Meta
                 var authorNameHtml = (typeof usernameTagHtml === 'function')
-                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
                     : forumText(a.authorName || 'Anon');
                 html += '<div style="display:flex;align-items:center;gap:8px;font-size:0.75rem;color:var(--text-faint);">' +
                     '<span ' + (a.authorFaction ? 'style="' + window._factionNameStyle(a.authorFaction) + '"' : '') + ' onclick="event.stopPropagation()">' + lv.emoji + ' ' + authorNameHtml + '</span>' +
@@ -1811,7 +1827,7 @@ window.articleView = async function(articleId) {
         var viewPic = articleImgUrl(a.authorPic);
         if (viewPic) html += '<img src="' + viewPic + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid var(--border);">';
         var viewAuthorHtml = (typeof usernameTagHtml === 'function')
-            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
             : forumText(a.authorName || 'Anon');
         var viewAuthorClick = (typeof usernameTagHtml !== 'function' && ARTICLE_UID_RE.test(String(a.authorId || '')))
             ? ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + String(a.authorId).replace(/[^A-Za-z0-9_:-]/g, '') + '\')"'
