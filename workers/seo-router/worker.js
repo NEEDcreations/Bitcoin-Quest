@@ -390,21 +390,21 @@ function renderChannelPage(id, channel, origin, ref) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title} — Bitcoin Education Archive</title>
+    <title>${title} — Bitcoin Quest</title>
     <meta name="description" content="${desc}">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="${url}">
     <meta property="og:type" content="article">
     <meta property="og:url" content="${ogUrl}">
-    <meta property="og:title" content="${title} — Bitcoin Education Archive">
+    <meta property="og:title" content="${title} — Bitcoin Quest">
     <meta property="og:description" content="${desc}">
     <meta property="og:image" content="${ogImg}">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${title} — Bitcoin Education Archive">
+    <meta name="twitter:title" content="${title} — Bitcoin Quest">
     <meta name="twitter:description" content="${desc}">
     <meta name="twitter:image" content="${ogImg}">
     <script type="application/ld+json">
-    {"@context":"https://schema.org","@type":"Article","name":"${title}","description":"${desc}","url":"${url}","publisher":{"@type":"Organization","name":"603BTC LLC","url":"https://603btc.com"},"isPartOf":{"@type":"WebSite","name":"Bitcoin Education Archive","url":"${origin}"}}
+    {"@context":"https://schema.org","@type":"Article","name":"${title}","description":"${desc}","url":"${url}","publisher":{"@type":"Organization","name":"603BTC LLC","url":"https://603btc.com"},"isPartOf":{"@type":"WebSite","name":"Bitcoin Quest","url":"${origin}"}}
     </script>
     <meta http-equiv="refresh" content="0;url=${origin}/#${id}">
 </head>
@@ -412,7 +412,7 @@ function renderChannelPage(id, channel, origin, ref) {
     <h1>${title}</h1>
     <p>Category: ${cat}</p>
     <p>${desc}</p>
-    <p><a href="${origin}/#${id}">Open in Bitcoin Education Archive →</a></p>
+    <p><a href="${origin}/#${id}">Open in Bitcoin Quest →</a></p>
     <p><a href="${origin}">← Back to all channels</a></p>
 </body>
 </html>`;
@@ -431,11 +431,11 @@ function renderAppPage(page, origin, ref) {
         'bitcoin-dashboard': { title: 'Bitcoin Dashboard', desc: 'Live Bitcoin price, block height, mempool, hashrate, fees, and network stats.' },
         'lightning':      { title: 'Lightning Wallet', desc: 'Connect your Lightning wallet for instant Bitcoin payments and tips.' },
         'first-purchase': { title: 'How to Buy Bitcoin', desc: 'Step-by-step guide to buying your first Bitcoin safely and securely.' },
-        'dms':            { title: 'Direct Messages', desc: 'Private messaging between Bitcoiners on the Bitcoin Education Archive.' },
+        'dms':            { title: 'Direct Messages', desc: 'Private messaging between Bitcoiners on Bitcoin Quest.' },
         'timechain-tv':   { title: 'Timechain TV — 24/7 Bitcoin Streaming', desc: '21 channels of 24/7 Bitcoin content. 1,400+ videos curated for maximum orange pill exposure. ⚡📺', image: '/tctv-preview.png' },
         'tv':             { title: 'Timechain TV — 24/7 Bitcoin Streaming', desc: '21 channels of 24/7 Bitcoin content.', image: '/tctv-preview.png' },
     };
-    const info  = pages[page] || { title: page, desc: 'Bitcoin Education Archive' };
+    const info  = pages[page] || { title: page, desc: 'Bitcoin Quest' };
     const title = escapeHtml(info.title);
     const desc  = escapeHtml(info.desc);
     const url   = origin + '/app/' + page;
@@ -447,17 +447,17 @@ function renderAppPage(page, origin, ref) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${title} — Bitcoin Education Archive</title>
+    <title>${title} — Bitcoin Quest</title>
     <meta name="description" content="${desc}">
     <meta name="robots" content="index, follow">
     <link rel="canonical" href="${url}">
     <meta property="og:type" content="website">
     <meta property="og:url" content="${ogUrl}">
-    <meta property="og:title" content="${title} — Bitcoin Education Archive">
+    <meta property="og:title" content="${title} — Bitcoin Quest">
     <meta property="og:description" content="${desc}">
     <meta property="og:image" content="${ogImg}">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="${title} — Bitcoin Education Archive">
+    <meta name="twitter:title" content="${title} — Bitcoin Quest">
     <meta name="twitter:description" content="${desc}">
     <meta name="twitter:image" content="${ogImg}">
     <meta http-equiv="refresh" content="0;url=${origin}/#${page}">
@@ -466,7 +466,7 @@ function renderAppPage(page, origin, ref) {
     <h1>${title}</h1>
     <p>${desc}</p>
     <p><a href="${origin}/#${page}">Open ${title} →</a></p>
-    <p><a href="${origin}">← Back to Bitcoin Education Archive</a></p>
+    <p><a href="${origin}">← Back to Bitcoin Quest</a></p>
 </body>
 </html>`;
 }
@@ -657,6 +657,68 @@ async function servePremium(request, url, nonce, ref) {
     return new Response(out.body, { status: out.status, statusText: out.statusText, headers });
 }
 
+// ─── Real 404s (SEO) ─────────────────────────────────────────────────────────
+// The origin's 404.html is the full app shell on purpose (it must stay identical
+// to index.html, tests enforce that). So every unknown URL answered 404 with the
+// whole app in the body, and crawlers saw a duplicate "Bitcoin Quest" page for
+// /about, /llms.txt and the like. Unknown paths now get a short noindex 404 page.
+// Paths the app routes from location.pathname keep the shell (see APP_SHELL_PATHS).
+// Only a GET or HEAD that the origin already answered 404 is touched. Real
+// pages, /, /?ref=, /app/*, /channels/*, the aliases, /premium and assetlinks
+// are handled earlier or come back 200 from the origin.
+const APP_SHELL_PATHS = new Set(['/meetup-builder']);
+
+const NOT_FOUND_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Page not found | Bitcoin Quest</title>
+<meta name="robots" content="noindex, follow">
+<meta name="description" content="This page does not exist. Bitcoin Quest is a free game to learn Bitcoin.">
+<link rel="icon" type="image/svg+xml" href="/nacho-deer.svg">
+<style>
+body{margin:0;background:#0d0d14;color:#e2e8f0;font:16px/1.55 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;text-align:center;padding:12vh 20px}
+h1{font-size:1.6rem;margin:0 0 10px}p{color:#94a3b8;max-width:34rem;margin:8px auto}a{color:#f7931a}
+</style>
+</head>
+<body>
+<h1>Page not found</h1>
+<p>That page does not exist on Bitcoin Quest (bitcoineducation.quest), a free game to learn Bitcoin.</p>
+<p><a href="/">Go to the Bitcoin Quest home page</a></p>
+<p><a href="/learn-bitcoin-game">Learn Bitcoin with a free game</a> · <a href="/bitcoin-for-beginners-app">Bitcoin for beginners</a> · <a href="/terms.html">Terms</a></p>
+</body>
+</html>`;
+
+function isAppShellPath(path) {
+    return APP_SHELL_PATHS.has(path);
+}
+
+// A trailing slash used to land on the shell, where an inline script stripped it.
+// Do that on the server instead, once, and only when the origin had nothing there.
+function trailingSlashTarget(url) {
+    const path = url.pathname;
+    if (path.length < 2 || path.charAt(path.length - 1) !== '/') return '';
+    const stripped = path.replace(/\/+$/, '');
+    if (!stripped) return '';
+    return url.origin + stripped + url.search;
+}
+
+function hasFileExtension(path) {
+    const last = path.split('/').pop() || '';
+    return /\.[A-Za-z0-9]{1,8}$/.test(last) && !/\.html?$/i.test(last);
+}
+
+function notFoundResponse(path, nonce, method) {
+    const extra = { 'X-Robots-Tag': 'noindex', 'Cache-Control': 'public, max-age=60' };
+    if (hasFileExtension(path)) {
+        const headers = botPageHeaders(nonce, Object.assign({ 'Content-Type': 'text/plain;charset=UTF-8' }, extra));
+        return new Response(method === 'HEAD' ? null : '404 Not Found\n', { status: 404, headers });
+    }
+    const headers = botPageHeaders(nonce, extra);
+    return new Response(method === 'HEAD' ? null : NOT_FOUND_HTML, { status: 404, headers });
+}
+
 // ─── Main Handler ─────────────────────────────────────────────────────────────
 
 export default {
@@ -822,6 +884,11 @@ export default {
 
         // Pass-through: fetch from Cloudflare Pages, inject security headers + nonce into HTML
         const resp = await fetchOrigin(request, url);
+        if (resp.status === 404 && (request.method === 'GET' || request.method === 'HEAD') && !isAppShellPath(path)) {
+            const slashTarget = trailingSlashTarget(url);
+            if (slashTarget) return Response.redirect(slashTarget, 301);
+            return notFoundResponse(path, nonce, request.method);
+        }
         const ct   = resp.headers.get('content-type') || '';
         if (ct.includes('text/html')) {
             return applySecurityHeaders(resp, nonce, ref, { allowSubstackSubscribe: isWaitlistPath(path) });

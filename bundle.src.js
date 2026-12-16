@@ -1,3 +1,669 @@
+/* seed-guard.js: shared seed phrase detector (browser + Cloud Functions).
+ * The browser copy (root seed-guard.js, bundled by build.sh) and the server
+ * copy (functions/src/seedGuard.js) must stay byte-identical; the test
+ * tests/test-seed-guard.js checks that and the BIP39 list hash.
+ * Word list: official BIP39 English list (2048 words), vendored, never fetched.
+ * Rule: block when 12 or more wordlist words appear in a row (numbering,
+ * commas, newlines, case and spacing ignored). Up to two near-miss typos per 12 words
+ * are tolerated. The checksum is NOT required: a partial or mistyped seed is
+ * still dangerous. Never log the text this module is given.
+ */
+(function (root, factory) {
+    var api = factory();
+    if (typeof module === "object" && module && module.exports) module.exports = api;
+    if (root) root.bqSeedGuard = api;
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+    var WORDS = (
+        'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse ' +
+        'achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust ' +
+        'admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport ' +
+        'aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always ' +
+        'amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce ' +
+        'annual another answer antenna antique anxiety any apart apology appear apple approve april arch ' +
+        'arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist ' +
+        'artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract ' +
+        'auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful ' +
+        'awkward axis baby bachelor bacon badge bag balance balcony ball bamboo banana banner bar barely ' +
+        'bargain barrel base basic basket battle beach bean beauty because become beef before begin behave ' +
+        'behind believe below belt bench benefit best betray better between beyond bicycle bid bike bind ' +
+        'biology bird birth bitter black blade blame blanket blast bleak bless blind blood blossom blouse ' +
+        'blue blur blush board boat body boil bomb bone bonus book boost border boring borrow boss bottom ' +
+        'bounce box boy bracket brain brand brass brave bread breeze brick bridge brief bright bring brisk ' +
+        'broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb bulk bullet ' +
+        'bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable cactus ' +
+        'cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable capital ' +
+        'captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog catch ' +
+        'category cattle caught cause caution cave ceiling celery cement census century cereal certain chair ' +
+        'chalk champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken ' +
+        'chief child chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city ' +
+        'civil claim clap clarify claw clay clean clerk clever click client cliff climb clinic clip clock ' +
+        'clog close cloth cloud clown club clump cluster clutch coach coast coconut code coffee coil coin ' +
+        'collect color column combine come comfort comic common company concert conduct confirm congress ' +
+        'connect consider control convince cook cool copper copy coral core corn correct cost cotton couch ' +
+        'country couple course cousin cover coyote crack cradle craft cram crane crash crater crawl crazy ' +
+        'cream credit creek crew cricket crime crisp critic crop cross crouch crowd crucial cruel cruise ' +
+        'crumble crunch crush cry crystal cube culture cup cupboard curious current curtain curve cushion ' +
+        'custom cute cycle dad damage damp dance danger daring dash daughter dawn day deal debate debris ' +
+        'decade december decide decline decorate decrease deer defense define defy degree delay deliver ' +
+        'demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design ' +
+        'desk despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet ' +
+        'differ digital dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss ' +
+        'disorder display distance divert divide divorce dizzy doctor document dog doll dolphin domain donate ' +
+        'donkey donor door dose double dove draft dragon drama drastic draw dream dress drift drill drink ' +
+        'drip drive drop drum dry duck dumb dune during dust dutch duty dwarf dynamic eager eagle early earn ' +
+        'earth easily east easy echo ecology economy edge edit educate effort egg eight either elbow elder ' +
+        'electric elegant element elephant elevator elite else embark embody embrace emerge emotion employ ' +
+        'empower empty enable enact end endless endorse enemy energy enforce engage engine enhance enjoy ' +
+        'enlist enough enrich enroll ensure enter entire entry envelope episode equal equip era erase erode ' +
+        'erosion error erupt escape essay essence estate eternal ethics evidence evil evoke evolve exact ' +
+        'example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit ' +
+        'exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade ' +
+        'faint faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue ' +
+        'fault favorite feature february federal fee feed feel female fence festival fetch fever few fiber ' +
+        'fiction field figure file film filter final find fine finger finish fire firm first fiscal fish fit ' +
+        'fitness fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly ' +
+        'foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil ' +
+        'foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel ' +
+        'fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic ' +
+        'garment gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift ' +
+        'giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow ' +
+        'glue goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape ' +
+        'grass gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar ' +
+        'gun gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard ' +
+        'head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip hire ' +
+        'history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital host ' +
+        'hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband hybrid ' +
+        'ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose ' +
+        'improve impulse inch include income increase index indicate indoor industry infant inflict inform ' +
+        'inhale inherit initial inject injury inmate inner innocent input inquiry insane insect inside ' +
+        'inspire install intact interest into invest invite involve iron island isolate issue item ivory ' +
+        'jacket jaguar jar jazz jealous jeans jelly jewel job join joke journey joy judge juice jump jungle ' +
+        'junior junk just kangaroo keen keep ketchup key kick kid kidney kind kingdom kiss kit kitchen kite ' +
+        'kitten kiwi knee knife knock know lab label labor ladder lady lake lamp language laptop large later ' +
+        'latin laugh laundry lava law lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal ' +
+        'legend leisure lemon lend length lens leopard lesson letter level liar liberty library license life ' +
+        'lift light like limb limit link lion liquid list little live lizard load loan lobster local lock ' +
+        'logic lonely long loop lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics ' +
+        'machine mad magic magnet maid mail main major make mammal man manage mandate mango mansion manual ' +
+        'maple marble march margin marine market marriage mask mass master match material math matrix matter ' +
+        'maximum maze meadow mean measure meat mechanic medal media melody melt member memory mention menu ' +
+        'mercy merge merit merry mesh message metal method middle midnight milk million mimic mind minimum ' +
+        'minor minute miracle mirror misery miss mistake mix mixed mixture mobile model modify mom moment ' +
+        'monitor monkey monster month moon moral more morning mosquito mother motion motor mountain mouse ' +
+        'move movie much muffin mule multiply muscle museum mushroom music must mutual myself mystery myth ' +
+        'naive name napkin narrow nasty nation nature near neck need negative neglect neither nephew nerve ' +
+        'nest net network neutral never news next nice night noble noise nominee noodle normal north nose ' +
+        'notable note nothing notice novel now nuclear number nurse nut oak obey object oblige obscure ' +
+        'observe obtain obvious occur ocean october odor off offer office often oil okay old olive olympic ' +
+        'omit once one onion online only open opera opinion oppose option orange orbit orchard order ordinary ' +
+        'organ orient original orphan ostrich other outdoor outer output outside oval oven over own owner ' +
+        'oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper parade parent ' +
+        'park parrot party pass patch path patient patrol pattern pause pave payment peace peanut pear ' +
+        'peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase ' +
+        'physical piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place ' +
+        'planet plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond ' +
+        'pony pool popular portion position possible post potato pottery poverty powder power practice praise ' +
+        'predict prefer prepare present pretty prevent price pride primary print priority prison private ' +
+        'prize problem process produce profit program project promote proof property prosper protect proud ' +
+        'provide public pudding pull pulp pulse pumpkin punch pupil puppy purchase purity purpose purse push ' +
+        'put puzzle pyramid quality quantum quarter question quick quit quiz quote rabbit raccoon race rack ' +
+        'radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw razor ' +
+        'ready real reason rebel rebuild recall receive recipe record recycle reduce reflect reform refuse ' +
+        'region regret regular reject relax release relief rely remain remember remind remove render renew ' +
+        'rent reopen repair repeat replace report require rescue resemble resist resource response result ' +
+        'retire retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle ' +
+        'right rigid ring riot ripple risk ritual rival river road roast robot robust rocket romance roof ' +
+        'rookie room rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle ' +
+        'sadness safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save ' +
+        'say scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script ' +
+        'scrub sea search season seat second secret section security seed seek segment select sell seminar ' +
+        'senior sense sentence series service session settle setup seven shadow shaft shallow share shed ' +
+        'shell sheriff shield shift shine ship shiver shock shoe shoot shop short shoulder shove shrimp shrug ' +
+        'shuffle shy sibling sick side siege sight sign silent silk silly silver similar simple since sing ' +
+        'siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slender slice ' +
+        'slide slight slim slogan slot slow slush small smart smile smoke smooth snack snake snap sniff snow ' +
+        'soap soccer social sock soda soft solar soldier solid solution solve someone song soon sorry sort ' +
+        'soul sound soup source south space spare spatial spawn speak special speed spell spend sphere spice ' +
+        'spider spike spin spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze ' +
+        'squirrel stable stadium staff stage stairs stamp stand start state stay steak steel stem step stereo ' +
+        'stick still sting stock stomach stone stool story stove strategy street strike strong struggle ' +
+        'student stuff stumble style subject submit subway success such sudden suffer sugar suggest suit ' +
+        'summer sun sunny sunset super supply supreme sure surface surge surprise surround survey suspect ' +
+        'sustain swallow swamp swap swarm swear sweet swift swim swing switch sword symbol symptom syrup ' +
+        'system table tackle tag tail talent talk tank tape target task taste tattoo taxi teach team tell ten ' +
+        'tenant tennis tent term test text thank that theme then theory there they thing this thought three ' +
+        'thrive throw thumb thunder ticket tide tiger tilt timber time tiny tip tired tissue title toast ' +
+        'tobacco today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top ' +
+        'topic topple torch tornado tortoise toss total tourist toward tower town toy track trade traffic ' +
+        'tragic train transfer trap trash travel tray treat tree trend trial tribe trick trigger trim trip ' +
+        'trophy trouble truck true truly trumpet trust truth try tube tuition tumble tuna tunnel turkey turn ' +
+        'turtle twelve twenty twice twin twist two type typical ugly umbrella unable unaware uncle uncover ' +
+        'under undo unfair unfold unhappy uniform unique unit universe unknown unlock until unusual unveil ' +
+        'update upgrade uphold upon upper upset urban urge usage use used useful useless usual utility vacant ' +
+        'vacuum vague valid valley valve van vanish vapor various vast vault vehicle velvet vendor venture ' +
+        'venue verb verify version very vessel veteran viable vibrant vicious victory video view village ' +
+        'vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote ' +
+        'voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave way ' +
+        'wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat wheel ' +
+        'when where whip whisper wide width wife wild will win window wine wing wink winner winter wire ' +
+        'wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle ' +
+        'wrist write wrong yard year yellow you young youth zebra zero zone zoo'
+    ).split(" ");
+    var MIN_RUN = 12;
+    var BLOCKED_TEXT = "[blocked: possible seed phrase]";
+    var WARNING = "Never share your seed phrase with anyone. Bitcoin Quest staff will never ask for it. This message was not sent.";
+    var LOCKED_TEXT = "Your account is locked for your safety. Contact support at info.603btc@gmail.com.";
+    var SET = Object.create(null);
+    var PREFIX_COUNT = Object.create(null);
+    var PREFIX_WORD = Object.create(null);
+    var i;
+    for (i = 0; i < WORDS.length; i++) {
+        SET[WORDS[i]] = true;
+        if (WORDS[i].length >= 4) {
+            var p = WORDS[i].slice(0, 4);
+            PREFIX_COUNT[p] = (PREFIX_COUNT[p] || 0) + 1;
+            PREFIX_WORD[p] = WORDS[i];
+        }
+    }
+    // Common English words that must never count as a typo of a seed word.
+    var STOP = Object.create(null);
+    ("the and that this with have from your what when they them then than there their were been being " +
+     "will would could should about just like into over some more most very much also only even well " +
+     "here where which while because these those does done dont cant wont isnt want know think make " +
+     "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
+
+    var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
+    // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
+    var HOMO = {
+        "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+        "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m", "\u0442": "t",
+        "\u043d": "h", "\u0432": "b", "\u0454": "e", "\u0473": "f", "\u0501": "d", "\u0433": "r", "\u043f": "n",
+        "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03bd": "v",
+        "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y", "\u03b2": "b", "\u03c9": "w",
+        "\u0585": "o", "\u0578": "n", "\u057d": "u", "\u0563": "q", "\u0570": "h", "\u056c": "l", "\u0581": "g",
+        "\u0575": "j", "\u057c": "n", "\u057a": "w",
+        "\u0131": "i", "\u0261": "g", "\u1d00": "a", "\u1d07": "e", "\u026a": "i", "\u1d0f": "o", "\u1d1c": "u"
+    };
+    // Known gap: only the English BIP39 list is checked. A seed written from
+    // another BIP39 word list (Spanish, French, Italian, Czech, Portuguese,
+    // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
+    // hex and other encodings are not.
+
+    function normalize(text) {
+        var v = String(text == null ? "" : text);
+        try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
+        try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
+        v = v.replace(ZW_RE, "").toLowerCase();
+        var out = "";
+        for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
+        try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
+        return out;
+    }
+
+    function within1(a, b) {
+        var la = a.length, lb = b.length;
+        if (la - lb > 1 || lb - la > 1) return false;
+        if (la === lb) { // one swapped pair of neighbours ("mountian")
+            var d = -1, diffs = 0;
+            for (var q = 0; q < la; q++) if (a.charCodeAt(q) !== b.charCodeAt(q)) { if (d < 0) d = q; diffs++; }
+            if (diffs === 2 && d + 1 < la && a.charAt(d) === b.charAt(d + 1) && a.charAt(d + 1) === b.charAt(d)) return true;
+        }
+        var x = 0, y = 0, edits = 0;
+        while (x < la && y < lb) {
+            if (a.charCodeAt(x) === b.charCodeAt(y)) { x++; y++; continue; }
+            if (++edits > 1) return false;
+            if (la > lb) x++; else if (lb > la) y++; else { x++; y++; }
+        }
+        return edits + (la - x) + (lb - y) <= 1;
+    }
+
+    // 2 = wordlist word (or a unique 4-letter abbreviation), 1 = one-letter typo or swapped pair, 0 = break
+    function classify(token) {
+        if (SET[token]) return 2;
+        if (token.length === 4 && PREFIX_COUNT[token] === 1 && !STOP[token]) return 2;
+        if (token.length < 4 || token.length > 9 || STOP[token]) return 0;
+        for (var k = 0; k < WORDS.length; k++) {
+            if (within1(token, WORDS[k])) return 1;
+        }
+        return 0;
+    }
+
+    var BREAK_SKIP = 2; // up to 2 non-list words or numbers inside a run
+    var MAX_RUN = 64;
+
+    // Split a letter string into BIP39 words (longest match first, bounded
+    // backtracking). Returns null unless the whole string splits into >= 2
+    // list words.
+    function segmentLetters(str) {
+        var memo = Object.create(null);
+        function go(pos, depth) {
+            if (pos === str.length) return [];
+            if (depth > 40) return null;
+            var key = pos;
+            if (memo[key] === false) return null;
+            for (var len = Math.min(8, str.length - pos); len >= 3; len--) {
+                var piece = str.substr(pos, len);
+                if (!SET[piece]) continue;
+                var rest = go(pos + len, depth + 1);
+                if (rest) return [piece].concat(rest);
+            }
+            memo[key] = false;
+            return null;
+        }
+        var res = go(0, 0);
+        return res && res.length >= 2 ? res : null;
+    }
+
+    // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
+    // Letter-spaced words ("a b a n d o n") are joined back together.
+    function tokenStream(text) {
+        var norm = normalize(text);
+        var raw = norm.split(/[^a-z0-9]+/);
+        var toks = [];
+        for (var k = 0; k < raw.length; k++) {
+            var tok = raw[k];
+            if (!tok) continue;
+            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
+            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
+            if (m) tok = m[1];
+            if (/^[0-9]+$/.test(tok)) { toks.push({ c: 0, w: "#" }); continue; } // longer numbers: a break
+            toks.push(/^[a-z]+$/.test(tok) ? { c: -1, w: tok } : { c: 0, w: "?" });
+        }
+        // Join runs of 3+ single letters when the joined letters are a list word.
+        var out = [];
+        var k2 = 0;
+        while (k2 < toks.length) {
+            if (toks[k2].c === -1 && toks[k2].w.length === 1) {
+                var j = k2;
+                var joined = "";
+                while (j < toks.length && toks[j].c === -1 && toks[j].w.length === 1) { joined += toks[j].w; j++; }
+                if (j - k2 >= 3 && SET[joined]) {
+                    out.push({ c: 2, w: joined });
+                    k2 = j;
+                    continue;
+                }
+                // Several list words spelled letter by letter with single spaces
+                // ("s c h e m e s p o t ..."): split the letters into list words.
+                if (j - k2 >= 8) {
+                    var seg = segmentLetters(joined);
+                    if (seg) {
+                        for (var z = 0; z < seg.length; z++) out.push({ c: 2, w: seg[z] });
+                        k2 = j;
+                        continue;
+                    }
+                }
+            }
+            out.push(toks[k2]);
+            k2++;
+        }
+        for (var q = 0; q < out.length; q++) {
+            if (out[q].c === -1) out[q].c = classify(out[q].w);
+        }
+        return out;
+    }
+
+    // A window from i to j is a seed run when it holds >= 12 list-like tokens
+    // with <= 2 typos, <= BREAK_SKIP other tokens, and >= 9 distinct tokens.
+    function bestRun(stream) {
+        var best = 0;
+        for (var i = 0; i < stream.length; i++) {
+            if (stream[i].c === 0) continue; // a run starts on a list-like token
+            var seeds = 0, typos = 0, breaks = 0, exact = 0;
+            var seen = Object.create(null);
+            var distinct = 0;
+            for (var j = i; j < stream.length && j - i < MAX_RUN; j++) {
+                var t = stream[j];
+                if (t.c === 0) {
+                    // Leading/trailing breaks never count; only breaks between list words.
+                    var later = false;
+                    for (var n = j + 1; n < stream.length; n++) { if (stream[n].c !== 0) { later = true; break; } }
+                    if (!later) break;
+                    breaks++;
+                    if (breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                seeds++;
+                if (t.c === 1) typos++; else exact++;
+                if (!seen[t.w]) { seen[t.w] = true; distinct++; }
+                // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
+                // A run that needed skipped breaks must be all exact list words,
+                // so ordinary prose with many near-miss words is not flagged.
+                var exactOk = breaks === 0 || (typos === 0 && exact >= MIN_RUN);
+                if (seeds >= MIN_RUN && typos <= 2 && distinct >= 9 && exactOk && seeds > best) best = seeds;
+            }
+        }
+        return best;
+    }
+
+    // Encoded copies: base64 / base64url runs that decode to a seed phrase.
+    var B64_RE = /[A-Za-z0-9+\/_-]{48,}={0,2}/g;
+    function b64Decode(s) {
+        try {
+            var t = s.replace(/-/g, "+").replace(/_/g, "/");
+            while (t.length % 4) t += "=";
+            if (typeof Buffer !== "undefined") return Buffer.from(t, "base64").toString("utf8");
+            if (typeof atob === "function") {
+                var bin = atob(t);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(bytes) : bin;
+            }
+        } catch (e) { /* not base64 */ }
+        return "";
+    }
+
+    // Returns { hit, wordCount }. wordCount is the longest flagged run length.
+    // Never returns or stores the words themselves.
+    function scan(text) {
+        var stream = tokenStream(text);
+        var seeds = 0;
+        for (var e = 0; e < stream.length; e++) if (stream[e].c !== 0) seeds++;
+        var best = 0;
+        // Cheap precheck: most chat lines stop here without the window search.
+        if (seeds >= MIN_RUN - 2) best = bestRun(stream);
+        if (best < MIN_RUN) {
+            var found = String(text == null ? "" : text).match(B64_RE) || [];
+            for (var b = 0; b < found.length && b < 8; b++) {
+                var decoded = b64Decode(found[b]);
+                if (!decoded || decoded.length < 36 || !/[a-z]{3,}\s+[a-z]{3,}/i.test(decoded)) continue;
+                var r = bestRun(tokenStream(decoded));
+                if (r > best) best = r;
+            }
+        }
+        return { hit: best >= MIN_RUN, wordCount: best };
+    }
+
+    // ---- Cross-message window. A phrase split over a sender's last few
+    // messages is caught when one run of exact list words carries on across
+    // the message boundaries: the end of one message, then the start of the
+    // next (whole middle messages in between), with at most BREAK_SKIP other
+    // words in the whole run. Plain words between the halves end the run, so
+    // ordinary chat does not add up.
+    // A window stream holds shape codes only, never words or word hashes:
+    // 2 = exact list word, 3 = exact list word already used earlier in the
+    // same message, 1 = near-miss typo of a list word, 0 = anything else
+    // (other word, number). The codes cannot be turned back into words; code 1
+    // only says "this position was a near miss". A run may hold one near-miss
+    // (a 12-word phrase with one typo, split over messages, is still caught).
+    var WINDOW_MSGS = 4;
+    var WINDOW_MS = 2 * 60 * 1000;
+    var SEED_TOKENS = 12;
+    var WINDOW_TYPOS = 1; // near-miss words allowed in one window run (2 raised false positives past QA's bar)
+
+    function seedTokens(stream) {
+        var out = [];
+        var seen = Object.create(null);
+        for (var i = 0; i < (stream || []).length; i++) {
+            var t = stream[i];
+            if (t && t.c === 2) {
+                out.push({ c: seen[t.w] ? 3 : 2 });
+                seen[t.w] = true;
+            } else if (t && t.c === 1) {
+                out.push({ c: 1 });
+            } else {
+                out.push({ c: 0 });
+            }
+        }
+        return out;
+    }
+
+    // Compact string form for a server-only window record: "2203...".
+    function encodeShape(tokens) {
+        var s = "";
+        for (var i = 0; i < (tokens || []).length; i++) {
+            var c = tokens[i] && tokens[i].c;
+            s += (c === 1 || c === 2 || c === 3) ? String(c) : "0";
+        }
+        return s;
+    }
+    function decodeShape(str) {
+        var out = [];
+        var v = typeof str === "string" ? str : "";
+        for (var i = 0; i < v.length; i++) {
+            var ch = v.charAt(i);
+            out.push({ c: ch === "1" ? 1 : (ch === "2" ? 2 : (ch === "3" ? 3 : 0)) });
+        }
+        return out;
+    }
+
+    // Recent messages: [{ at, stream: seedTokens(...) }] oldest first, newest
+    // last. A hit is a run of >= 12 exact list words (>= 9 not repeated within
+    // their message) that starts in an earlier message and ends in the newest
+    // one, all inside the 2-minute window, with <= BREAK_SKIP other tokens in
+    // the run. Returns { hit, wordCount, msgs } where msgs are the indexes (into
+    // the given list) of the messages the run covers.
+    function windowHit(recent) {
+        var all = recent || [];
+        var offset = Math.max(0, all.length - WINDOW_MSGS);
+        var list = all.slice(offset);
+        var none = { hit: false, wordCount: 0, msgs: [] };
+        if (list.length < 2) return none;
+        var last = list.length - 1;
+        var newestAt = list[last].at || 0;
+        var first = 0;
+        while (first < last && newestAt - (list[first].at || 0) > WINDOW_MS) first++;
+        if (first >= last) return none;
+        var joined = [];
+        for (var k = first; k < list.length; k++) {
+            var st = list[k].stream || [];
+            for (var q = 0; q < st.length; q++) {
+                var c = st[q] && st[q].c;
+                joined.push({ c: (c === 1 || c === 2 || c === 3) ? c : 0, m: k });
+            }
+        }
+        var best = 0, from = -1;
+        for (var i = 0; i < joined.length; i++) {
+            if (joined[i].c === 0 || joined[i].m === last) continue;
+            if (i > 0 && (joined[i - 1].c === 2 || joined[i - 1].c === 3)) continue; // only from the start of a run of exact words (a typo may start one, #452 N14)
+            var seeds = 0, distinct = 0, breaks = 0, typos = 0;
+            for (var j = i; j < joined.length && j - i < MAX_RUN; j++) {
+                var t = joined[j];
+                if (t.c === 0) {
+                    if (++breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                if (t.c === 1 && ++typos > WINDOW_TYPOS) break;
+                seeds++;
+                if (t.c === 2) distinct++;
+                if (t.m === last && seeds >= SEED_TOKENS && distinct >= 9 && seeds > best) { best = seeds; from = joined[i].m; }
+            }
+        }
+        if (best < SEED_TOKENS) return none;
+        var msgs = [];
+        for (var n = from; n <= last; n++) msgs.push(n + offset);
+        return { hit: true, wordCount: best, msgs: msgs };
+    }
+
+    // Longest run of exact list words (<= BREAK_SKIP other words inside) in
+    // one message. Used to keep likely halves of a phrase out of push previews.
+    function listRun(text) {
+        var st = seedTokens(tokenStream(text));
+        for (var x = 0; x < st.length; x++) if (st[x].c === 1) st[x] = { c: 0 }; // exact words only
+        var best = 0;
+        for (var i = 0; i < st.length; i++) {
+            if (st[i].c === 0 || (i > 0 && st[i - 1].c !== 0)) continue;
+            var seeds = 0, breaks = 0;
+            for (var j = i; j < st.length && j - i < MAX_RUN; j++) {
+                if (st[j].c === 0) { if (++breaks > BREAK_SKIP) break; continue; }
+                seeds++;
+                if (seeds > best) best = seeds;
+            }
+        }
+        return best;
+    }
+
+    function hasSeedPhrase(text) { return scan(text).hit; }
+
+    // Any of the given string fields looks like a seed phrase.
+    function anyField(obj, fields) {
+        if (!obj) return false;
+        for (var k = 0; k < fields.length; k++) {
+            var v = obj[fields[k]];
+            if (typeof v === "string" && hasSeedPhrase(v)) return true;
+        }
+        return false;
+    }
+
+    return {
+        WORD_COUNT: WORDS.length,
+        MIN_RUN: MIN_RUN,
+        BLOCKED_TEXT: BLOCKED_TEXT,
+        WARNING: WARNING,
+        LOCKED_TEXT: LOCKED_TEXT,
+        words: function () { return WORDS.slice(); },
+        tokenStream: tokenStream,
+        seedTokens: seedTokens,
+        encodeShape: encodeShape,
+        decodeShape: decodeShape,
+        windowHit: windowHit,
+        listRun: listRun,
+        WINDOW_MSGS: WINDOW_MSGS,
+        WINDOW_MS: WINDOW_MS,
+        scan: scan,
+        hasSeedPhrase: hasSeedPhrase,
+        anyField: anyField,
+    };
+});
+// © 2024-2026 603BTC LLC. All rights reserved.
+// Browser side of the seed phrase guard (seed-guard.js holds the detector).
+// - bqSeedCheckOutgoing(texts): true when a send must be stopped (seed phrase
+//   or locked account); it shows the warning itself.
+// - bqSeedMask(text): what to render for a message body.
+// - Reads account_locks/{uid} once per sign-in so a locked account sees why.
+(function () {
+    'use strict';
+    if (typeof window === 'undefined') return;
+    var G = window.bqSeedGuard || null;
+    window._bqAccountLocked = window._bqAccountLocked === true;
+
+    function closeNotice() {
+        var old = document.getElementById('bqSeedNotice');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+    }
+
+    function notice(title, body) {
+        closeNotice();
+        var root = document.createElement('div');
+        root.id = 'bqSeedNotice';
+        root.setAttribute('role', 'alertdialog');
+        root.setAttribute('aria-modal', 'true');
+        root.setAttribute('aria-labelledby', 'bqSeedNoticeTitle');
+        root.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;';
+        var card = document.createElement('div');
+        card.style.cssText = 'max-width:380px;width:100%;background:var(--bg-card,#1a1a1a);color:var(--text,#fff);border:2px solid #ef4444;border-radius:14px;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,0.5);font-family:inherit;';
+        var h = document.createElement('div');
+        h.id = 'bqSeedNoticeTitle';
+        h.style.cssText = 'font-weight:800;font-size:1.05rem;margin-bottom:8px;color:#ef4444;';
+        h.textContent = '\uD83D\uDD12 ' + title;
+        var p = document.createElement('div');
+        p.style.cssText = 'font-size:0.9rem;line-height:1.5;';
+        p.textContent = body;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = 'OK';
+        b.style.cssText = 'margin-top:14px;width:100%;padding:10px;border:none;border-radius:10px;background:#ef4444;color:#fff;font-weight:700;font-size:0.95rem;cursor:pointer;';
+        b.addEventListener('click', closeNotice);
+        root.addEventListener('click', function (ev) { if (ev.target === root) closeNotice(); });
+        card.appendChild(h); card.appendChild(p); card.appendChild(b);
+        root.appendChild(card);
+        (document.body || document.documentElement).appendChild(root);
+        try { b.focus(); } catch (e) { /* focus is optional */ }
+    }
+
+    // The sender's own recent messages, in memory only, as shape codes (which
+    // positions were list words, never the words). Catches a phrase split over
+    // messages.
+    var recentSent = [];
+    function windowHitFor(list, nowMs) {
+        if (!G || typeof G.windowHit !== 'function') return false;
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        var recent = recentSent.filter(function (e) { return nowMs - e.at <= G.WINDOW_MS; });
+        recent = recent.concat([{ at: nowMs, stream: stream }]);
+        return G.windowHit(recent.slice(-G.WINDOW_MSGS)).hit;
+    }
+    function rememberSent(list, nowMs) {
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        recentSent.push({ at: nowMs, stream: stream });
+        recentSent = recentSent.slice(-G.WINDOW_MSGS);
+    }
+
+    window.bqSeedCheckOutgoing = function (texts) {
+        G = G || window.bqSeedGuard || null;
+        if (window._bqAccountLocked === true) {
+            notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            return true;
+        }
+        if (!G) return false;
+        var list = Array.isArray(texts) ? texts : [texts];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] === 'string' && G.hasSeedPhrase(list[i])) {
+                notice('Message not sent', G.WARNING);
+                return true;
+            }
+        }
+        var nowMs = Date.now();
+        if (windowHitFor(list, nowMs)) {
+            notice('Message not sent', G.WARNING);
+            return true;
+        }
+        rememberSent(list, nowMs);
+        return false;
+    };
+
+    window.bqSeedMask = function (text) {
+        G = G || window.bqSeedGuard || null;
+        if (!G || typeof text !== 'string' || text === G.BLOCKED_TEXT) return text;
+        return G.hasSeedPhrase(text) ? G.BLOCKED_TEXT : text;
+    };
+
+    // A callable refused with code account_locked also flips the flag.
+    window.bqNoteAccountLockedError = function (err) {
+        var d = err && err.details;
+        if (d && d.code === 'account_locked') {
+            window._bqAccountLocked = true;
+            return true;
+        }
+        return false;
+    };
+
+    var checkedUid = '';
+    function checkLock(user) {
+        if (!user || user.isAnonymous) { window._bqAccountLocked = false; checkedUid = ''; return; }
+        if (user.uid === checkedUid) return;
+        checkedUid = user.uid;
+        try {
+            firebase.firestore().collection('account_locks').doc(user.uid).get().then(function (snap) {
+                var locked = !!(snap && snap.exists && (snap.data() || {}).locked === true);
+                window._bqAccountLocked = locked;
+                if (locked) notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            }).catch(function () { /* no read access yet: stay quiet */ });
+        } catch (e) { /* firestore not ready */ }
+    }
+
+    var tries = 0;
+    function arm() {
+        try {
+            if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length && firebase.auth) {
+                firebase.auth().onAuthStateChanged(checkLock);
+                return;
+            }
+        } catch (e) { /* retry below */ }
+        if (++tries < 40) setTimeout(arm, 1500);
+    }
+    arm();
+})();
 var CHANNELS = {"decentralized":{"cat":"Properties Layer 1","title":"👪decentralized-censorship-resistant-ungovernable-incorruptible-trustless-unconfiscatable-updatable","desc":"Why no single person, company, or government controls Bitcoin — and why that's the most important feature.","file":"data/D_decentralized.json"},"dominant":{"cat":"Properties Layer 1","title":"🏆dominant-recognizable-brand-legitimate-limitless-infinite-exponential-transformative-revolutionary","desc":"Bitcoin's brand recognition, network effects, and why it has maintained the #1 position since 2009.","file":"data/D_dominant.json"},"money":{"cat":"Properties Layer 1","title":"💰money-deflationary-salable-durable-anti-fragile-divisible-portable-transmittable-verifiable-fair","desc":"What money actually is, how it works, and why Bitcoin satisfies every property of sound money better than anything before it.","file":"data/D_money.json"},"organic":{"cat":"Properties Layer 1","title":"🌳organic-empowering-elegant-freedom-centric-irrefutable-unseizable-irreversible-unbreakable","desc":"How Bitcoin grew from an idea worth nothing to a trillion-dollar network — without marketing, without a company, without a leader.","file":"data/D_organic.json"},"peaceful":{"cat":"Properties Layer 1","title":"☮peaceful-neutral-voluntary-open-universal-permissionless-borderless-global-inevitable-unstoppable","desc":"Bitcoin is voluntary, permissionless, borderless, and unstoppable. No one forces you to use it — and no one can stop you.","file":"data/D_peaceful.json"},"programmable":{"cat":"Properties Layer 1","title":"🤖programable-interoperable-deflationary-pseudonymous-opt-in-resilient-adiabatic-egalitarian","desc":"Bitcoin as programmable money — interoperable, pseudonymous, resilient, and thermodynamically sound.","file":"data/D_programmable.json"},"scarce":{"cat":"Properties Layer 1","title":"🍀scarce-unforgeable-hedge-scalable-p2p-instant-open-source-auditable-inaliable","desc":"Only 21 million will ever exist. Explore what makes Bitcoin the scarcest asset humanity has ever created.","file":"data/D_scarce.json"},"secure":{"cat":"Properties Layer 1","title":"™secure-fungible-immutable-incorruptible-immalleable-infallible-reliable-predictable-irreplicable","desc":"How Bitcoin's network security makes it virtually impossible to hack — protected by more computing power than anything on Earth.","file":"data/D_secure.json"},"supranational":{"cat":"Properties Layer 1","title":"🕊supranational-lindy-inviolate-dilution-proof-frictionless-freely-accessible-settlement-finality","desc":"Bitcoin transcends nations and governments. Explore the Lindy Effect, settlement finality, and dilution-proof money.","file":"data/D_supranational.json"},"use-cases":{"cat":"Properties Layer 1","title":"✔use-cases","desc":"Real-world uses for Bitcoin: savings, payments, remittances, store of value, and more.","file":"data/D_use-cases.json"},"whitepaper":{"cat":"Properties Layer 1","title":"📄whitepaper","desc":"The 9-page document that started it all. Published October 31, 2008 by Satoshi Nakamoto — the foundation of Bitcoin.","file":"data/D_whitepaper.json"},"bitvm":{"cat":"Experienced Topics","title":"🖥bitvm","desc":"BitVM: computation on Bitcoin without changing the protocol. A new frontier for Bitcoin programmability.","file":"data/E_bitvm.json"},"blockchain-timechain":{"cat":"Experienced Topics","title":"⛓blockchain-timechain-transactions-addresses","desc":"How the Bitcoin blockchain (timechain) works — blocks, transactions, timestamps, and the immutable ledger.","file":"data/E_blockchain-timechain.json"},"chaumian-mints":{"cat":"Experienced Topics","title":"💸layer-2-chaumian-mints-ecash","desc":"Chaumian ecash, Cashu, and blinded signatures — the cutting edge of Bitcoin privacy technology.","file":"data/E_chaumian-mints.json"},"consensus":{"cat":"Additional Info","title":"🤝Consensus","desc":"How Bitcoin achieves consensus without a central authority — Nakamoto Consensus and beyond.","file":"data/H_consensus.json"},"core-source-code":{"cat":"Experienced Topics","title":"💾core-source-code-forks-testnet-future-potential-upgrades","desc":"Bitcoin Core's source code, forks, testnet, and the open-source development process.","file":"data/E_core-source-code.json"},"cryptography":{"cat":"Experienced Topics","title":"🔒cryptography-cypherpunks","desc":"The cryptographic foundations of Bitcoin — SHA-256, elliptic curves, digital signatures, and the cypherpunk legacy.","file":"data/E_cryptography.json"},"ctv-covenants":{"cat":"Experienced Topics","title":"📜ctv-bip119-covenants","desc":"BIP-119, CTV, and Bitcoin covenants — proposed upgrades and the debates around them.","file":"data/E_ctv-covenants.json"},"developers":{"cat":"Experienced Topics","title":"🖥developers","desc":"Building on Bitcoin — resources, guides, and paths for developers who want to contribute.","file":"data/E_developers.json"},"difficulty-adjustment":{"cat":"Experienced Topics","title":"😤difficulty-adjustment","desc":"The most elegant part of Bitcoin's design — how the network self-adjusts every 2,016 blocks.","file":"data/E_difficulty-adjustment.json"},"energy":{"cat":"Experienced Topics","title":"💡energy","desc":"The truth about Bitcoin's energy use: 0.1% of global energy, renewable mining, methane capture, and grid stabilization.","file":"data/E_energy.json"},"evidence-against-alts":{"cat":"Experienced Topics","title":"⚠evidence-against-ethereum-other-alt-coins-crypto-defi-nfts-web3-monero-bsv-bch-cbdcs-other-projects","desc":"Why every altcoin fails against Bitcoin — premines, centralization, broken promises, and the evidence.","file":"data/E_evidence-against-alts.json"},"extension-blocks":{"cat":"Experienced Topics","title":"🚧extension-blocks-and-other-proposed-scaling-solutions","desc":"Extension blocks and other proposed scaling solutions for Bitcoin.","file":"data/E_extension-blocks.json"},"fedi-ark":{"cat":"Experienced Topics","title":"🛡layer-2-fedi-ark","desc":"Fedimints, Ark, and Bitcoin's privacy/scaling layers — community custody with enhanced privacy.","file":"data/E_fedi-ark.json"},"investment-strategy":{"cat":"Experienced Topics","title":"🤑investment-strategy-taxes-retirement-inheritance-loans-donate-gift-consulting-remittance","desc":"DCA, HODL, lump sum strategies, taxes, retirement planning, and thinking long-term with Bitcoin.","file":"data/E_investment-strategy.json"},"layer-2-lightning":{"cat":"Experienced Topics","title":"⚡layer-2-lightning","desc":"The Lightning Network: instant, nearly-free Bitcoin payments. How Bitcoin scales without sacrificing decentralization.","file":"data/E_layer-2-lightning.json"},"layer-3-sidechains":{"cat":"Experienced Topics","title":"📱layer-3-sidechain-applications","desc":"Sidechains, Liquid Network, and layer-3 applications built on top of Bitcoin.","file":"data/E_layer-3-sidechains.json"},"maximalism":{"cat":"Experienced Topics","title":"💯maximalism","desc":"Why people who study Bitcoin the most become maximalists. The case for Bitcoin-only.","file":"data/E_maximalism.json"},"mining":{"cat":"Experienced Topics","title":"🌋mining","desc":"How Bitcoin mining actually works — nonces, SHA-256 hashing, difficulty adjustment, and the brute-force lottery.","file":"data/E_mining.json"},"nodes":{"cat":"Experienced Topics","title":"💻nodes","desc":"Run your own Bitcoin node. Don't trust, verify. Full nodes keep the network decentralized.","file":"data/E_nodes.json"},"op-codes":{"cat":"Experienced Topics","title":"👨‍💻op-codes-simplicity","desc":"OP_CAT, Simplicity, and Bitcoin's scripting language — the building blocks of smart functionality.","file":"data/E_op-codes.json"},"pow-vs-pos":{"cat":"Experienced Topics","title":"💪proof-of-work-vs-proof-of-stake","desc":"Why Proof of Work is fundamentally superior to Proof of Stake — energy, security, fairness, and decentralization.","file":"data/E_pow-vs-pos.json"},"privacy-nonkyc":{"cat":"Experienced Topics","title":"🤫privacy-nonkyc-stacking-self-sovereignty","desc":"Financial privacy as a human right. KYC, non-KYC stacking, and protecting your sovereignty.","file":"data/E_privacy-nonkyc.json"},"problems-of-money":{"cat":"Experienced Topics","title":"📉the-problems-of-todays-money-and-freedom","desc":"The broken fiat system: inflation, money printing, the Cantillon Effect, and why today's money is failing everyone.","file":"data/E_problems-of-money.json"},"regulation":{"cat":"Experienced Topics","title":"🏛regulation-policy-legal","desc":"Bitcoin and government: bans, adoption, legal tender, ETFs, and why regulation can't stop decentralization.","file":"data/E_regulation.json"},"self-custody":{"cat":"Experienced Topics","title":"🔑personal-storage-self-custody-security","desc":"Not your keys, not your coins. Learn how to truly own your Bitcoin with wallets, seed phrases, and security.","file":"data/E_self-custody.json"},"smart-contracts":{"cat":"Experienced Topics","title":"📱smart-contracts","desc":"Smart contracts on Bitcoin — what's possible, what's coming, and why Bitcoin's approach is different.","file":"data/E_smart-contracts.json"},"stablecoins":{"cat":"Additional Info","title":"🪙Stablecoins","desc":"The role of stablecoins in the Bitcoin economy — and why they're not a threat to Bitcoin.","file":"data/H_stablecoins.json"},"0_mining__hashing":{"cat":"Additional Info","title":"0⃣Mining (Hashing)","desc":"Deep dive into Bitcoin mining and hashing — how SHA-256 works at the bit level.","file":"data/H_0_mining__hashing.json"},"100_sats":{"cat":"Additional Info","title":"💯100 sats","desc":"What can you do with just 100 satoshis? More than you think.","file":"data/H_100_sats.json"},"1_first_principles":{"cat":"Additional Info","title":"1⃣First Principles","desc":"First principles thinking applied to Bitcoin — reasoning from fundamentals, not analogies.","file":"data/H_1_first_principles.json"},"2__solved_technical_problems":{"cat":"Additional Info","title":"2⃣ Solved Technical Problems","desc":"The technical problems Bitcoin solved — digital scarcity, double-spending, and Byzantine fault tolerance.","file":"data/H_2__solved_technical_problems.json"},"analogies":{"cat":"Additional Info","title":"🔋Analogies","desc":"The best analogies for explaining Bitcoin to anyone — from trees to brains to hearts.","file":"data/H_analogies.json"},"austrian_school_of_economics":{"cat":"Additional Info","title":"🇦🇹Austrian School of Economics","desc":"Austrian Economics and Bitcoin: Mises, Hayek, sound money theory, and the intellectual foundation.","file":"data/H_austrian_school_of_economics.json"},"bip119":{"cat":"Additional Info","title":"🚧BIP119","desc":"BIP-119 (CheckTemplateVerify) — what it is, why it's controversial, and the community debate.","file":"data/H_bip119.json"},"bitcoin_exam":{"cat":"Additional Info","title":"🎓Bitcoin Exam","desc":"Test questions for a Bitcoin exam — study material and self-assessment.","file":"data/H_bitcoin_exam.json"},"bitcoin_vs_real_estate":{"cat":"Additional Info","title":"Bitcoin vs Real Estate","desc":"Bitcoin vs. real estate as an investment — comparing the two hardest assets.","file":"data/H_bitcoin_vs_real_estate.json"},"block_time-block-size":{"cat":"Additional Info","title":"⏰Block Time-Block-Size","desc":"Why Bitcoin uses 10-minute blocks and how block size affects the network.","file":"data/H_block_time-block-size.json"},"burn_bitcoin":{"cat":"Additional Info","title":"Burn bitcoin","desc":"How Bitcoin can be burned (made permanently unspendable) and why people do it.","file":"data/H_burn_bitcoin.json"},"byzantine_generals__problem":{"cat":"Additional Info","title":"⚔Byzantine Generals’ Problem","desc":"The Byzantine Generals' Problem — the computer science challenge Satoshi solved.","file":"data/H_byzantine_generals__problem.json"},"chaumian_e-cash_and_blind_signatures":{"cat":"Additional Info","title":"💲Chaumian E-cash and Blind Signatures","desc":"David Chaum's ecash, blind signatures, and the cryptographic foundations of digital privacy.","file":"data/H_chaumian_e-cash_and_blind_signatures.json"},"coin_mixing_coinjoin_coin_control_utxo":{"cat":"Additional Info","title":"🌀Coin Mixing/Coinjoin/Coin Control/UTXO Management","desc":"CoinJoin, coin mixing, UTXO management — advanced Bitcoin privacy techniques.","file":"data/H_coin_mixing_coinjoin_coin_control_utxo.json"},"cyles":{"cat":"Additional Info","title":"🚲Cyles","desc":"Bitcoin's 4-year cycles, Gartner Hype Cycles, and whether the pattern continues.","file":"data/H_cyles.json"},"derivation_path":{"cat":"Additional Info","title":"↕Derivation Path","desc":"HD wallet derivation paths — how your seed phrase generates all your addresses.","file":"data/H_derivation_path.json"},"discrete_log_contracts__dlcs":{"cat":"Additional Info","title":"📝Discrete Log Contracts (DLCs)?","desc":"DLCs (Discrete Log Contracts) — smart contracts on Bitcoin using oracle signatures.","file":"data/H_discrete_log_contracts__dlcs.json"},"dollar-bitcoin_milkshake_theory":{"cat":"Additional Info","title":"🥤Dollar-Bitcoin Milkshake Theory","desc":"The Dollar-Bitcoin Milkshake Theory — how global dollar demand and Bitcoin intersect.","file":"data/H_dollar-bitcoin_milkshake_theory.json"},"dust":{"cat":"Additional Info","title":"⏳Dust","desc":"Dust UTXOs: what they are, why they're a problem, and how to manage them.","file":"data/H_dust.json"},"elevator_pitches":{"cat":"Additional Info","title":"↕Elevator Pitches","desc":"Quick 20-30 second explanations of why Bitcoin matters — for every audience.","file":"data/H_elevator_pitches.json"},"environment___energy":{"cat":"Additional Info","title":"🌳Environment & Energy","desc":"Bitcoin and the environment: energy usage facts, renewable mining, and debunking the FUD.","file":"data/H_environment___energy.json"},"faith___religion":{"cat":"Additional Info","title":"🙏Faith & Religion","desc":"Bitcoin and faith — how sound money relates to religious and spiritual values.","file":"data/H_faith___religion.json"},"fedimints":{"cat":"Additional Info","title":"💚Fedimints","desc":"Fedimints: community custody with enhanced privacy using federated Chaumian mints.","file":"data/H_fedimints.json"},"feedback_loops":{"cat":"Additional Info","title":"➰Feedback Loops","desc":"Bitcoin's feedback loops — the self-reinforcing cycles that drive adoption and security.","file":"data/H_feedback_loops.json"},"free_and_open_source_software__foss":{"cat":"Additional Info","title":"💿Free and Open Source Software (FOSS)","desc":"Free and open source software (FOSS) projects connected to Bitcoin.","file":"data/H_free_and_open_source_software__foss.json"},"game_theory":{"cat":"Additional Info","title":"🏈Game Theory","desc":"Game theory and Bitcoin: Nash equilibrium, prisoner's dilemma, and strategic incentives.","file":"data/H_game_theory.json"},"geopolitics___macroeconomics":{"cat":"Additional Info","title":"💰Geopolitics & Macroeconomics","desc":"Bitcoin's role in geopolitics: nation-state adoption, reserve currencies, and macro trends.","file":"data/H_geopolitics___macroeconomics.json"},"governance":{"cat":"Additional Info","title":"🏛Governance","desc":"How Bitcoin is governed — consensus mechanisms, BIPs, and decentralized decision-making.","file":"data/H_governance.json"},"ham_radio":{"cat":"Additional Info","title":"Ham Radio","desc":"Using Bitcoin without internet — ham radio, mesh networks, and offline transactions.","file":"data/H_ham_radio.json"},"human_rights__social_justice_and_freedo":{"cat":"Additional Info","title":"🗽Human Rights, Social Justice and Freedom","desc":"Bitcoin as a tool for human rights, social justice, and financial freedom worldwide.","file":"data/H_human_rights__social_justice_and_freedo.json"},"improved_incentive_structure":{"cat":"Additional Info","title":"✅Improved Incentive Structure","desc":"How Bitcoin's incentive structure improves civilization — aligning individual and collective interests.","file":"data/H_improved_incentive_structure.json"},"laws_of_thermodynamics":{"cat":"Additional Info","title":"🔥Laws of Thermodynamics","desc":"How Bitcoin follows the laws of thermodynamics — energy, entropy, and proof of work.","file":"data/H_laws_of_thermodynamics.json"},"lightning_node":{"cat":"Additional Info","title":"⚡ Lightning Node","desc":"Running a Lightning Network node — setup guides, routing, and earning sats.","file":"data/H_lightning_node.json"},"lindy_effect":{"cat":"Additional Info","title":"👴Lindy Effect","desc":"The Lindy Effect: the longer Bitcoin survives, the longer it will survive.","file":"data/H_lindy_effect.json"},"market_cap":{"cat":"Additional Info","title":"🧢Market Cap","desc":"Bitcoin's market cap potential — can it reach millions per coin? The math says yes.","file":"data/H_market_cap.json"},"math":{"cat":"Additional Info","title":"➕Math","desc":"The mathematics of Bitcoin — from SHA-256 to elliptic curves to probability.","file":"data/H_math.json"},"mathematics":{"cat":"Additional Info","title":"➕Mathematics","desc":"Advanced mathematical concepts underlying Bitcoin's protocol and security.","file":"data/H_mathematics.json"},"mev":{"cat":"Additional Info","title":"⛏MEV","desc":"MEV (Miner Extractable Value) in Bitcoin — what it is and its implications.","file":"data/H_mev.json"},"network_effects":{"cat":"Additional Info","title":"🌐Network Effects","desc":"Bitcoin's network effects — why the most adopted network wins and keeps winning.","file":"data/H_network_effects.json"},"open_source":{"cat":"Additional Info","title":"⭕Open Source","desc":"What free and open source really means — and why it matters for Bitcoin.","file":"data/H_open_source.json"},"oracle":{"cat":"Additional Info","title":"🔮Oracle","desc":"Oracles in Bitcoin — how external data connects to the blockchain.","file":"data/H_oracle.json"},"orange-pilling":{"cat":"Additional Info","title":"🟠Orange-Pilling","desc":"The art of orange-pilling — strategies for explaining Bitcoin to different audiences.","file":"data/H_orange-pilling.json"},"ordinals":{"cat":"Additional Info","title":"Ordinals","desc":"Bitcoin Ordinals and inscriptions — NFTs on the world's most secure blockchain.","file":"data/H_ordinals.json"},"ordinals__nfts_on_bitcoin__and_block_spa":{"cat":"Additional Info","title":"Ordinals, NFTs on Bitcoin, and Block Space","desc":"The Ordinals debate: NFTs on Bitcoin, block space economics, and community perspectives.","file":"data/H_ordinals__nfts_on_bitcoin__and_block_spa.json"},"peace_and_anti-war":{"cat":"Additional Info","title":"☮Peace and Anti-War","desc":"Can a Bitcoin Standard end wars? The case for Bitcoin as a force for peace.","file":"data/H_peace_and_anti-war.json"},"philosophy":{"cat":"Additional Info","title":"🍎Philosophy","desc":"The philosophy of Bitcoin — from first principles to existential implications.","file":"data/H_philosophy.json"},"politics":{"cat":"Additional Info","title":"🏛Politics","desc":"Bitcoin and politics — how Bitcoin intersects with government policy and elections.","file":"data/H_politics.json"},"predictions":{"cat":"Additional Info","title":"🔮Predictions","desc":"Bitcoin predictions timestamped by the community — bold calls and their outcomes.","file":"data/H_predictions.json"},"public_key_vs_private_key":{"cat":"Additional Info","title":"🗝Public Key vs Private Key","desc":"Public keys vs. private keys — the cryptographic foundation of Bitcoin ownership.","file":"data/H_public_key_vs_private_key.json"},"rbf":{"cat":"Additional Info","title":"↔RBF","desc":"Replace-By-Fee (RBF) — how to speed up stuck Bitcoin transactions.","file":"data/H_rbf.json"},"referral-links":{"cat":"Referral Links","title":"🔗free-btc-referral-links","desc":"Curated Bitcoin referral links — earn free sats with trusted platforms like River, Fold, and Strike.","file":"data/H_referral-links.json"},"risks__threats__attack_vectors__weaknes":{"cat":"Additional Info","title":"⚔Risks, Threats, Attack Vectors, Weaknesses, Issues","desc":"Bitcoin's risks, threats, and attack vectors — what could go wrong and why it probably won't.","file":"data/H_risks__threats__attack_vectors__weaknes.json"},"rollups":{"cat":"Additional Info","title":"🥐Rollups","desc":"Rollups on Bitcoin — scaling and privacy solutions using off-chain computation.","file":"data/H_rollups.json"},"sats__or__bits":{"cat":"Additional Info","title":"\"Sats\" or \"Bits\"?","desc":"The sats vs. bits debate — which denomination should Bitcoin use?","file":"data/H_sats__or__bits.json"},"scalability":{"cat":"Additional Info","title":"🌐Scalability","desc":"Can Bitcoin scale to serve the world? Layers, Lightning, and the path forward.","file":"data/H_scalability.json"},"sidechains":{"cat":"Additional Info","title":"♻Sidechains","desc":"Bitcoin sidechains like Liquid — benefits, tradeoffs, and use cases.","file":"data/H_sidechains.json"},"simplified_payment_verification__spv":{"cat":"Additional Info","title":"✔Simplified Payment Verification (SPV)","desc":"SPV (Simplified Payment Verification) — lightweight Bitcoin verification without a full node.","file":"data/H_simplified_payment_verification__spv.json"},"soft_vs_hard_forks":{"cat":"Additional Info","title":"🍴Soft vs Hard Forks","desc":"Soft forks vs. hard forks — how Bitcoin upgrades while maintaining consensus.","file":"data/H_soft_vs_hard_forks.json"},"softwar":{"cat":"Additional Info","title":"Softwar","desc":"Jason Lowery's Softwar thesis — Bitcoin as a non-lethal alternative to physical warfare.","file":"data/H_softwar.json"},"stratum_v2":{"cat":"Additional Info","title":"🟩Stratum V2","desc":"Stratum V2 — the next-generation mining protocol for better decentralization and efficiency.","file":"data/H_stratum_v2.json"},"submarine_swap":{"cat":"Additional Info","title":"⛵Submarine Swap","desc":"Submarine swaps — trustlessly moving Bitcoin between on-chain and Lightning.","file":"data/H_submarine_swap.json"},"swaps":{"cat":"Additional Info","title":"↔Swaps","desc":"How to swap between on-chain Bitcoin and Lightning — tools, techniques, and protocols.","file":"data/H_swaps.json"},"ta_tips":{"cat":"Additional Info","title":"📈TA Tips","desc":"Technical analysis tips for Bitcoin — chart patterns, indicators, and trading education.","file":"data/H_ta_tips.json"},"tail_emission":{"cat":"Additional Info","title":"🐈Tail Emission","desc":"The tail emission debate — should Bitcoin ever have perpetual block rewards?","file":"data/H_tail_emission.json"},"taproot":{"cat":"Additional Info","title":"🧰Taproot","desc":"Taproot: Bitcoin's latest major upgrade — Schnorr signatures, script improvements, and privacy.","file":"data/H_taproot.json"},"taro":{"cat":"Additional Info","title":"🥕Taproot Assets","desc":"Taproot Assets (formerly Taro) — issuing assets on Bitcoin that can move over Lightning.","file":"data/H_taro.json"},"the_future":{"cat":"Additional Info","title":"🔮The Future","desc":"How Bitcoin could change the future — hyperbitcoinization, global adoption, and beyond.","file":"data/H_the_future.json"},"time":{"cat":"Additional Info","title":"⏰Time","desc":"How Bitcoin keeps time — block time, timestamps, and the decentralized clock.","file":"data/H_time.json"},"time_preference":{"cat":"Additional Info","title":"🕑Time Preference","desc":"Time preference: how sound money encourages long-term thinking and civilization building.","file":"data/H_time_preference.json"},"toxicity":{"cat":"Additional Info","title":"☣ Toxicity","desc":"Is Bitcoin community toxicity real? Or is it integrity? The debate and its meaning.","file":"data/H_toxicity.json"},"transaction_fees":{"cat":"Additional Info","title":"💲Transaction Fees","desc":"Bitcoin transaction fees — how they work, fee markets, and long-term sustainability.","file":"data/H_transaction_fees.json"},"unpopular_opinions":{"cat":"Additional Info","title":"💀Unpopular Opinions","desc":"Unpopular opinions in the Bitcoin space — controversial takes and honest debates.","file":"data/H_unpopular_opinions.json"},"utxos":{"cat":"Additional Info","title":"🕳UTXOs","desc":"UTXOs (Unspent Transaction Outputs) — the fundamental building block of Bitcoin transactions.","file":"data/H_utxos.json"},"vbyte":{"cat":"Additional Info","title":"🏋vByte","desc":"Virtual bytes (vBytes) — how Bitcoin measures transaction weight for fee calculation.","file":"data/H_vbyte.json"},"apps-tools":{"cat":"Resources","title":"🍎apps-tools-services-models","desc":"Bitcoin apps, tools, services, and platforms — everything you need to use Bitcoin daily.","file":"data/R_apps-tools.json"},"art-inspiration":{"cat":"Resources","title":"🤩art-inspiration-motivation","desc":"Bitcoin art, inspiration, and motivational content from the community.","file":"data/R_art-inspiration.json"},"articles-threads":{"cat":"Resources","title":"📃articles-threads","desc":"The best Bitcoin articles and Twitter threads — curated deep dives into every aspect of Bitcoin.","file":"data/R_articles-threads.json"},"books":{"cat":"Resources","title":"📚books","desc":"The essential Bitcoin reading list: The Bitcoin Standard, 21 Lessons, Mastering Bitcoin, and more.","file":"data/R_books.json"},"charts":{"cat":"Resources","title":"📊charts","desc":"Bitcoin price charts, on-chain analytics, stock-to-flow, and data visualizations.","file":"data/R_charts.json"},"curriculum":{"cat":"Resources","title":"🎓curriculum-presentations","desc":"Bitcoin education curriculum and presentations for teachers and students.","file":"data/R_curriculum.json"},"faq-glossary":{"cat":"Resources","title":"❓faq-glossary-search-ai-calendar","desc":"Bitcoin FAQ, glossary of terms, and quick answers to common questions.","file":"data/R_faq-glossary.json"},"fun-facts":{"cat":"Resources","title":"🎉fun-facts","desc":"Mind-blowing Bitcoin trivia: Pizza Day, Satoshi's birthday code, lost coins, and 200+ amazing facts.","file":"data/R_fun-facts.json"},"games":{"cat":"Resources","title":"🎮games","desc":"Bitcoin-themed games and gamified learning experiences.","file":"data/R_games.json"},"giga-chad":{"cat":"Resources","title":"👑giga-chad","desc":"Michael Saylor, MicroStrategy, and the corporate Bitcoin movement.","file":"data/R_giga-chad.json"},"graphics":{"cat":"Resources","title":"🎨graphics","desc":"Bitcoin infographics, charts, diagrams, and visual explanations.","file":"data/R_graphics.json"},"hardware":{"cat":"Resources","title":"💻hardware","desc":"Bitcoin hardware: mining rigs, hardware wallets, nodes, and open-source projects like Bitaxe.","file":"data/R_hardware.json"},"health":{"cat":"Resources","title":"🥩health","desc":"Bitcoin and health: low time preference living, breaking free from the system.","file":"data/R_health.json"},"history":{"cat":"Resources","title":"📆history","desc":"The complete history of Bitcoin — from the cypherpunks to today.","file":"data/R_history.json"},"informational-sites":{"cat":"Resources","title":"📃informational-sites-courses-workshops-newsletters-projects-communities-meetups-conferences","desc":"Bitcoin dashboards, tools, courses, newsletters, communities, and educational websites.","file":"data/R_informational-sites.json"},"international":{"cat":"Resources","title":"🌍international","desc":"Bitcoin resources in multiple languages and global adoption stories.","file":"data/R_international.json"},"jobs-earn":{"cat":"Resources","title":"👷job-postings-employer-info-entrepreneurship-earn-bitcoin-stack-sats","desc":"Bitcoin job boards, entrepreneurship resources, and ways to earn sats.","file":"data/R_jobs-earn.json"},"memes-funny":{"cat":"Resources","title":"😂memes-funny","desc":"The best Bitcoin memes, jokes, and humor from the community. Laugh while you learn.","file":"data/R_memes-funny.json"},"misconceptions-fud":{"cat":"Resources","title":"🤡common-misconceptions-fud-debunked","desc":"Every Bitcoin myth debunked: too volatile, wastes energy, used by criminals, no intrinsic value — all wrong.","file":"data/R_misconceptions-fud.json"},"movies-tv":{"cat":"Resources","title":"🎬movies-tv-documentaries","desc":"Bitcoin documentaries, films, and TV appearances. From The Big Short to Bitcoin-specific docs.","file":"data/R_movies-tv.json"},"music":{"cat":"Resources","title":"🎵music","desc":"Bitcoin-inspired music, songs, and audio content from the community.","file":"data/R_music.json"},"news-adoption":{"cat":"Resources","title":"📰news-adoption","desc":"Latest Bitcoin news, adoption milestones, and real-world usage stories.","file":"data/R_news-adoption.json"},"nostr":{"cat":"Resources","title":"💜nostr","desc":"Nostr: the decentralized social protocol Bitcoiners are building on. Social media you can't be censored from.","file":"data/R_nostr.json"},"one-stop-shop":{"cat":"Resources","title":"🛑one-stop-shop","desc":"The best resources to understand Bitcoin's value as fast as possible. Start here if you're new.","file":"data/R_one-stop-shop.json"},"podcasts":{"cat":"Resources","title":"🔊podcasts","desc":"Top Bitcoin podcasts: Bitcoin Audible, What Bitcoin Did, Stephan Livera, and more.","file":"data/R_podcasts.json"},"poems-stories":{"cat":"Resources","title":"📒poems-stories-jokes","desc":"Bitcoin poetry, short stories, jokes, and creative writing from the community.","file":"data/R_poems-stories.json"},"projects-diy":{"cat":"Resources","title":"🔧projects-diy","desc":"DIY Bitcoin projects: build your own node, Lightning ATM, and more.","file":"data/R_projects-diy.json"},"research-theses":{"cat":"Resources","title":"✍research-theses","desc":"Academic research papers and theses on Bitcoin, monetary policy, and cryptographic systems.","file":"data/R_research-theses.json"},"satoshi-nakamoto":{"cat":"Resources","title":"🦸satoshi-nakamoto","desc":"The mystery of Bitcoin's creator: who was Satoshi Nakamoto? The evidence, theories, and legacy.","file":"data/R_satoshi-nakamoto.json"},"social-media":{"cat":"Resources","title":"👍social-media-proponents","desc":"Bitcoin Twitter/X accounts, influencers, and social media communities to follow.","file":"data/R_social-media.json"},"swag-merch":{"cat":"Resources","title":"👕swag-merch-businesses-spend","desc":"Bitcoin merchandise, clothing, and businesses where you can spend your sats.","file":"data/R_swag-merch.json"},"videos":{"cat":"Resources","title":"📺videos","desc":"Must-watch Bitcoin lectures, talks, and presentations from Andreas Antonopoulos, Michael Saylor, and others.","file":"data/R_videos.json"},"web5":{"cat":"Resources","title":"5⃣web5","desc":"Web5 and decentralized web technologies built on Bitcoin.","file":"data/R_web5.json"}};// ============================================================
 // Bitcoin Education Archive — Shared Utilities
 // [AUDIT FIX] Extracted from duplicate definitions across files.
@@ -150,7 +816,10 @@ function usernameTagHtml(name, uid, opts) {
     if (!resolved) return safeName;
     var safeUid = _usernameTagEscape(resolved);
     var title = opts.alreadyEscaped ? (opts.title || 'View profile') : _usernameTagEscape(opts.title || 'View profile');
-    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + '" title="' + title + '">' + safeName + '</a>';
+    // opts.style is a caller constant (e.g. 'color:inherit;' inside a faction-styled name) appended
+    // after the base so it wins. Quotes and angle brackets are dropped so it cannot leave the attribute.
+    var extraStyle = opts.style ? String(opts.style).replace(/["'<>&]/g, '') : '';
+    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + extraStyle + '" title="' + title + '">' + safeName + '</a>';
 }
 
 if (typeof window !== 'undefined') {
@@ -367,6 +1036,314 @@ function censorText(text) {
         try { _log.apply(console, arguments); } catch (e) {}
     };
 })();
+
+// ---- ID badges (server-set role chips for chat and profiles) ----
+// Source of truth: users.role / users.isAdmin / users.admin / users.coreContributorUntil.
+// Those fields are not client-writable (firestore.rules profileUpdateBlocked /
+// userProfileServerOnlyKeys). Chat and other-user views read the public_profiles
+// mirror (Admin SDK only). Never trust displayBadge, equippedBadge, artistProfile,
+// activeTitle, or client-set message fields. hasCoreContributor on a global_chat
+// message is an allowed fallback because create rules re-check coreContributorUntil.
+var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;';
+var ID_BADGE_ROLE_MAP = {
+    admin: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
+    administrator: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
+    support: { id: 'support', label: 'SUPPORT', title: 'Support', style: 'background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.4);color:#38bdf8;' },
+    staff: { id: 'staff', label: 'STAFF', title: 'Staff', style: 'background:rgba(129,140,248,0.16);border:1px solid rgba(129,140,248,0.4);color:#818cf8;' },
+    moderator: { id: 'mod', label: 'MOD', title: 'Moderator', style: 'background:rgba(45,212,191,0.16);border:1px solid rgba(45,212,191,0.4);color:#2dd4bf;' },
+    mod: { id: 'mod', label: 'MOD', title: 'Moderator', style: 'background:rgba(45,212,191,0.16);border:1px solid rgba(45,212,191,0.4);color:#2dd4bf;' },
+    artist: { id: 'artist', label: 'ARTIST', title: 'Artist', style: 'background:rgba(232,121,249,0.16);border:1px solid rgba(232,121,249,0.4);color:#e879f9;' },
+    core_contributor: { id: 'core', label: '🔧 Core Contributor', title: 'Core Contributor — BIP Breakthrough', style: 'background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;' },
+    'core contributor': { id: 'core', label: '🔧 Core Contributor', title: 'Core Contributor — BIP Breakthrough', style: 'background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;' }
+};
+var ID_BADGE_CORE = ID_BADGE_ROLE_MAP.core_contributor;
+var ID_BADGE_ADMIN = ID_BADGE_ROLE_MAP.admin;
+var ID_BADGE_ORDER = ['admin', 'support', 'staff', 'mod', 'artist', 'core', 'rank10', 'rank25', 'rank50'];
+// Leaderboard rank tags. users.rankTag is server-set from the all-time XP snapshot
+// (refreshXpAllPvpRaidBoards), mirrored to public_profiles. Never read from a client field.
+// Rank chips use a solid metal fill with dark ink so the label clears 4.5:1 on dark, OLED, and light surfaces.
+var ID_BADGE_RANK_MAP = {
+    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#facc15;border:1px solid #ca8a04;color:#1c1917;' },
+    top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:#cbd5e1;border:1px solid #94a3b8;color:#0f172a;' },
+    top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:#cd7f32;border:1px solid #a16207;color:#1c1007;' }
+};
+var SHOWN_TAG_VALUES = ['id', 'rank', 'core', 'none'];
+
+function _idBadgeEsc(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _idBadgeUntilMs(until) {
+    if (until == null || until === false) return 0;
+    if (typeof until === 'number' && isFinite(until)) return until < 1e12 ? until * 1000 : until;
+    if (typeof until.toMillis === 'function') {
+        try { return until.toMillis(); } catch (e) { return 0; }
+    }
+    if (typeof until.seconds === 'number') return until.seconds * 1000;
+    var n = Date.parse(until);
+    return isNaN(n) ? 0 : n;
+}
+
+function _idBadgeRoleKeys(role) {
+    var keys = [];
+    if (role == null || role === '') return keys;
+    var list = Array.isArray(role) ? role : String(role).split(/[,|]/);
+    for (var i = 0; i < list.length; i++) {
+        var key = String(list[i] || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+        if (key === 'corecontributor') key = 'core_contributor';
+        if (key && keys.indexOf(key) === -1) keys.push(key);
+    }
+    return keys;
+}
+
+function _idBadgePickProfile(src) {
+    var out = {};
+    if (!src || typeof src !== 'object') return out;
+    if (src.role != null) out.role = src.role;
+    if (src.isAdmin != null) out.isAdmin = src.isAdmin;
+    if (src.admin != null) out.admin = src.admin;
+    if (src.coreContributorUntil != null) out.coreContributorUntil = src.coreContributorUntil;
+    if (src.rankTag != null) out.rankTag = src.rankTag;
+    if (src.shownTag != null) out.shownTag = src.shownTag;
+    return out;
+}
+
+window._idBadgesFromProfile = function(profile, extras) {
+    var src = profile || {};
+    var extra = extras || {};
+    var seen = {};
+    var badges = [];
+    function add(def) {
+        if (!def || seen[def.id]) return;
+        seen[def.id] = true;
+        badges.push(def);
+    }
+    var adminFlag = src.isAdmin === true || src.admin === true || extra.isAdminClaim === true;
+    if (adminFlag) add(ID_BADGE_ADMIN);
+    var keys = _idBadgeRoleKeys(src.role);
+    for (var i = 0; i < keys.length; i++) {
+        var def = Object.prototype.hasOwnProperty.call(ID_BADGE_ROLE_MAP, keys[i]) ? ID_BADGE_ROLE_MAP[keys[i]] : (Object.prototype.hasOwnProperty.call(ID_BADGE_ROLE_MAP, keys[i].replace(/_/g, ' ')) ? ID_BADGE_ROLE_MAP[keys[i].replace(/_/g, ' ')] : null);
+        if (def) add(def);
+    }
+    var now = typeof extra.now === 'number' ? extra.now : Date.now();
+    if (_idBadgeUntilMs(src.coreContributorUntil) > now || extra.hasCoreContributor === true) add(ID_BADGE_CORE);
+    var rank = Object.prototype.hasOwnProperty.call(ID_BADGE_RANK_MAP, src.rankTag) ? ID_BADGE_RANK_MAP[src.rankTag] : null;
+    if (rank) add(rank);
+    badges.sort(function(a, b) {
+        return ID_BADGE_ORDER.indexOf(a.id) - ID_BADGE_ORDER.indexOf(b.id);
+    });
+    return window._idBadgesApplyShown(badges, src.shownTag);
+};
+
+// shownTag is the player's pick among the tags they hold. Missing = show all they hold.
+// none hides every tag. id = role badges only. rank = the Top N tag. core = Core Contributor.
+window._idBadgesApplyShown = function(badges, shownTag) {
+    var pick = shownTag;
+    if (pick == null || pick === '') return badges;
+    if (SHOWN_TAG_VALUES.indexOf(pick) === -1 || pick === 'none') return [];
+    return badges.filter(function(b) {
+        if (pick === 'rank') return b.kind === 'rank';
+        if (pick === 'core') return b.id === 'core';
+        return b.kind !== 'rank' && b.id !== 'core';
+    });
+};
+
+window._idBadgeChipsHtml = function(badges) {
+    var list = badges || [];
+    if (!list.length) return '';
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+        var b = list[i];
+        html += '<span title="' + _idBadgeEsc(b.title || b.label) + '" style="' + ID_BADGE_CHIP_BASE + b.style + '">' + _idBadgeEsc(b.label) + '</span>';
+    }
+    return html;
+};
+
+window._idBadgeCache = window._idBadgeCache || Object.create(null);
+window._idBadgeInflight = window._idBadgeInflight || Object.create(null);
+
+window._idBadgeSeedSelf = function(uid) {
+    var picked = {};
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid === uid && typeof currentUser !== 'undefined' && currentUser) {
+            picked = _idBadgePickProfile(currentUser);
+        }
+        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid === uid && window._isAdminClaim) {
+            picked.isAdmin = true;
+        }
+    } catch (e) {}
+    return picked;
+};
+
+// The signed-in player's own shownTag pick is the truth on this device. The public_profiles
+// mirror is written later by syncPublicProfile, and a cache-first read can still hold the old
+// pick, so a public fetch must not repaint the previous tag over a fresh choice.
+window._idBadgeApplySelfPick = function(uid, entry) {
+    try {
+        if (!entry || typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.uid !== uid) return entry;
+        if (typeof currentUser === 'undefined' || !currentUser) return entry;
+        if (currentUser.shownTag == null || currentUser.shownTag === '') delete entry.shownTag;
+        else entry.shownTag = currentUser.shownTag;
+    } catch (e) {}
+    return entry;
+};
+
+window._idBadgeSlotHtml = function(uid, extras) {
+    var id = String(uid || '');
+    if (!id || id === 'nacho-bot' || id === 'system') return '';
+    var extra = extras || {};
+    var profile = window._idBadgeCache[id] || window._idBadgeSeedSelf(id);
+    if (profile && (profile.role || profile.isAdmin || profile.admin || profile.coreContributorUntil || profile.rankTag || profile.shownTag) && !window._idBadgeCache[id]) {
+        window._idBadgeCache[id] = profile;
+    }
+    var chips = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extra));
+    var coreAttr = extra.hasCoreContributor ? ' data-id-badges-core="1"' : '';
+    return ' <span class="bq-id-badges" data-id-badges-uid="' + _idBadgeEsc(id) + '"' + coreAttr + ' style="display:inline-flex;flex-wrap:wrap;align-items:center;max-width:100%;vertical-align:middle;">' + chips + '</span>';
+};
+
+window._idBadgePaint = function(root, uid, profile, extras) {
+    if (!root || !root.querySelectorAll || !uid) return;
+    var html = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extras));
+    var nodes = root.querySelectorAll('[data-id-badges-uid="' + String(uid).replace(/"/g, '') + '"]');
+    for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var localExtra = Object.assign({}, extras || {});
+        if (el.getAttribute('data-id-badges-core') === '1') localExtra.hasCoreContributor = true;
+        nodes[i].innerHTML = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, localExtra));
+    }
+    return html;
+};
+
+window._idBadgeFill = function(root) {
+    if (typeof document === 'undefined') return;
+    var scope = (root && root.querySelectorAll) ? root : document;
+    var nodes = scope.querySelectorAll('[data-id-badges-uid]');
+    if (!nodes.length) return;
+    var need = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < nodes.length; i++) {
+        var uid = nodes[i].getAttribute('data-id-badges-uid') || '';
+        if (!uid || uid === 'nacho-bot' || uid === 'system' || seen[uid]) continue;
+        seen[uid] = true;
+        var cached = window._idBadgeCache[uid] || window._idBadgeSeedSelf(uid);
+        if (cached && (cached === window._idBadgeCache[uid] || cached.role || cached.isAdmin || cached.admin || cached.coreContributorUntil || cached.rankTag || cached.shownTag || window._isAdminClaim)) {
+            if (!window._idBadgeCache[uid]) window._idBadgeCache[uid] = cached;
+            window._idBadgePaint(scope, uid, window._idBadgeCache[uid], {});
+            // Still refresh from public_profiles when we only have a self-seed? Skip if cached from a fetch (marked).
+            if (window._idBadgeCache[uid] && window._idBadgeCache[uid]._fromPublic) continue;
+        }
+        need.push(uid);
+    }
+    if (!need.length || typeof db === 'undefined' || !db) return;
+    need.forEach(function(uid) {
+        if (window._idBadgeInflight[uid]) return;
+        window._idBadgeInflight[uid] = true;
+        var go = function() {
+            return db.collection('public_profiles').doc(uid).get({ source: 'cache' })
+                .then(function(doc) { return (doc && doc.exists) ? doc : db.collection('public_profiles').doc(uid).get(); })
+                .catch(function() { return db.collection('public_profiles').doc(uid).get(); });
+        };
+        go().then(function(doc) {
+            window._idBadgeInflight[uid] = false;
+            var data = _idBadgePickProfile((doc && doc.exists) ? doc.data() : {});
+            data._fromPublic = true;
+            var prev = window._idBadgeCache[uid] || {};
+            window._idBadgeCache[uid] = {
+                role: data.role != null ? data.role : prev.role,
+                isAdmin: data.isAdmin === true || data.admin === true || prev.isAdmin === true || prev.admin === true,
+                admin: data.admin === true || prev.admin === true,
+                coreContributorUntil: data.coreContributorUntil != null ? data.coreContributorUntil : prev.coreContributorUntil,
+                // rankTag and shownTag come straight from the public mirror: a lost tag must clear.
+                rankTag: (doc && doc.exists) ? data.rankTag : prev.rankTag,
+                shownTag: (doc && doc.exists) ? data.shownTag : prev.shownTag,
+                _fromPublic: true
+            };
+            window._idBadgeApplySelfPick(uid, window._idBadgeCache[uid]);
+            var scopeNow = document;
+            window._idBadgePaint(scopeNow, uid, window._idBadgeCache[uid], {});
+        }).catch(function() {
+            window._idBadgeInflight[uid] = false;
+        });
+    });
+};
+
+// ---- Tag picker (profile settings) ----
+// The player picks which earned tag shows next to their name. Options list only the
+// tags they hold. The pick is stored as users.shownTag (rules check the value shape;
+// syncPublicProfile mirrors it only while the tag is still held).
+window._shownTagOptions = function(profile, extras) {
+    var src = Object.assign({}, profile || {});
+    delete src.shownTag;
+    var held = window._idBadgesFromProfile(src, extras);
+    var ids = held.filter(function(b) { return b.kind !== 'rank' && b.id !== 'core'; });
+    var rank = held.filter(function(b) { return b.kind === 'rank'; })[0];
+    var core = held.filter(function(b) { return b.id === 'core'; })[0];
+    var out = [];
+    if (ids.length) out.push({ value: 'id', label: ids.map(function(b) { return b.label; }).join(' + '), hint: 'ID badge', badges: ids });
+    if (rank) out.push({ value: 'rank', label: rank.label, hint: 'Leaderboard rank', badges: [rank] });
+    if (core) out.push({ value: 'core', label: core.label, hint: 'Core Contributor', badges: [core] });
+    return out;
+};
+
+window._shownTagSettingsHtml = function(user) {
+    var u = user || {};
+    var opts = window._shownTagOptions(u, { isAdminClaim: window._isAdminClaim === true });
+    var cur = SHOWN_TAG_VALUES.indexOf(u.shownTag) !== -1 ? u.shownTag : 'all';
+    var wrap = 'id="shownTagCard" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;max-width:100%;box-sizing:border-box;"';
+    var head = '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">🏷️ Name Tag</div>';
+    if (!opts.length) {
+        return '<div ' + wrap + '>' + head + '<div style="color:var(--text-muted);font-size:0.8rem;line-height:1.45;">Earn a tag to show next to your name. Reach the Top 50 on the all-time XP leaderboard for a rank tag.</div></div>';
+    }
+    function btn(value, inner, sub) {
+        var on = cur === value;
+        return '<button type="button" data-shown-tag="' + value + '" aria-pressed="' + (on ? 'true' : 'false') + '" onclick="window.setShownTag(\'' + value + '\')" style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:8px 12px;box-sizing:border-box;text-align:left;font-family:inherit;font-size:0.85rem;color:var(--text);cursor:pointer;border-radius:10px;background:' + (on ? 'rgba(247,147,26,0.12)' : 'rgba(255,255,255,0.02)') + ';border:1px solid ' + (on ? 'var(--accent)' : 'var(--border)') + ';">' +
+            '<span style="display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-width:0;">' + inner + (sub ? '<span style="color:var(--text-muted);font-size:0.72rem;">' + _idBadgeEsc(sub) + '</span>' : '') + '</span>' +
+            '<span style="flex-shrink:0;color:var(--accent);font-weight:800;">' + (on ? '✓' : '') + '</span></button>';
+    }
+    var html = '<div ' + wrap + '>' + head +
+        '<div style="color:var(--text-muted);font-size:0.8rem;margin-bottom:10px;line-height:1.45;">Pick which tag shows next to your name in chat and on your profile.</div>' +
+        '<div style="display:flex;flex-direction:column;gap:8px;">';
+    html += btn('all', '<span>Everything I have earned</span>', '');
+    opts.forEach(function(o) {
+        html += btn(o.value, window._idBadgeChipsHtml(o.badges).replace(/margin-left:4px;/g, ''), o.hint);
+    });
+    html += btn('none', '<span>No tag</span>', '');
+    html += '</div></div>';
+    return html;
+};
+
+window.setShownTag = function(value) {
+    var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+    if (!uid || auth.currentUser.isAnonymous || typeof currentUser === 'undefined' || !currentUser) return Promise.resolve(false);
+    var allowed = value === 'all' || value === 'none' || window._shownTagOptions(currentUser, { isAdminClaim: window._isAdminClaim === true }).some(function(o) { return o.value === value; });
+    if (!allowed) return Promise.resolve(false);
+    var patch = {};
+    if (value === 'all') patch.shownTag = firebase.firestore.FieldValue.delete();
+    else patch.shownTag = value;
+    var before = currentUser.shownTag;
+    if (value === 'all') delete currentUser.shownTag; else currentUser.shownTag = value;
+    function repaint() {
+        // Keep the public fields we already have (rankTag, role) and apply the new pick now,
+        // so every chat, DM, and profile slot for this uid repaints without a reload.
+        var next = Object.assign({}, window._idBadgeCache[uid] || {}, _idBadgePickProfile(currentUser));
+        window._idBadgeCache[uid] = window._idBadgeApplySelfPick(uid, next);
+        var card = document.getElementById('shownTagCard');
+        if (card) card.outerHTML = window._shownTagSettingsHtml(currentUser);
+        if (typeof window._idBadgeFill === 'function') window._idBadgeFill(document);
+    }
+    repaint();
+    return db.collection('users').doc(uid).update(patch).then(function() {
+        if (typeof showToast === 'function') showToast(value === 'none' ? 'Tag hidden' : 'Name tag updated');
+        return true;
+    }).catch(function() {
+        if (before == null) delete currentUser.shownTag; else currentUser.shownTag = before;
+        repaint();
+        if (typeof showToast === 'function') showToast('Could not save your tag. Try again.');
+        return false;
+    });
+};
+// ---- end ID badges ----
 // One display formula for raid boss health.
 // Server docs store damage dealt in `current` and max HP in `target`.
 // Every remaining-HP label and health bar uses this helper.
@@ -442,11 +1419,13 @@ if (typeof module !== 'undefined' && module.exports) {
         raidHomePillText: raidHomePillText
     };
 }
-window.BADGE_CATALOG={"first_channel":{"name":"First Steps","emoji":"👶","desc":"Opened your first channel","xp":10,"category":"","hidden":false,"serverAward":true},"explorer_10":{"name":"Explorer","emoji":"🧭","desc":"Visited 10 topics","xp":10,"category":"","hidden":false,"serverAward":true},"explorer_25":{"name":"Trailblazer","emoji":"🗺️","desc":"Visited 25 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_50":{"name":"Pathfinder","emoji":"🏕️","desc":"Visited 50 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_100":{"name":"Cartographer","emoji":"🌍","desc":"Visited 100 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_all":{"name":"Completionist","emoji":"🗝️","desc":"Visited every single topic","xp":150,"category":"","hidden":false,"serverAward":true},"global_citizen":{"name":"Global Citizen","emoji":"🌍","desc":"Added your country to your profile — representing Bitcoin worldwide","xp":10,"category":"","hidden":false,"serverAward":true},"quest_1":{"name":"Quester","emoji":"⚔️","desc":"Completed your first Quest","xp":10,"category":"","hidden":false,"serverAward":true},"quest_3":{"name":"Quest Seeker","emoji":"📜","desc":"Completed 3 Quests","xp":50,"category":"","hidden":false,"serverAward":true},"quest_5":{"name":"Quest Champion","emoji":"🏆","desc":"Completed 5 Quests","xp":50,"category":"","hidden":false,"serverAward":true},"quest_10":{"name":"Quest Veteran","emoji":"🗡️","desc":"Completed 10 Quests","xp":150,"category":"","hidden":false,"serverAward":true},"quest_25":{"name":"Quest Crusader","emoji":"⚜️","desc":"Completed 25 Quests","xp":150,"category":"","hidden":false,"serverAward":true},"quest_50":{"name":"Quest Master","emoji":"👑","desc":"Completed 50 Quests","xp":500,"category":"","hidden":false,"serverAward":true},"quest_100":{"name":"Quest Legend","emoji":"🏰","desc":"Completed 100 Quests","xp":500,"category":"","hidden":false,"serverAward":true},"cert_scholar":{"name":"Bitcoin Scholar","emoji":"🎓","desc":"Passed the Bitcoin Scholar Certification","xp":0,"category":"","hidden":false,"serverAward":false},"cert_tech":{"name":"Protocol Expert","emoji":"🛠️","desc":"Passed the Technical Protocol Expert Certification","xp":0,"category":"","hidden":false,"serverAward":false},"cert_double":{"name":"Double Scholar","emoji":"🏛️","desc":"Earned both Scholar AND Protocol Expert certifications","xp":0,"category":"","hidden":false,"serverAward":false},"all_certs":{"name":"Grand Scholar","emoji":"🎓","desc":"Earned all three Bitcoin certifications (Scholar, Protocol Expert, and all Trails)","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_tuned_in":{"name":"Tuned In","emoji":"📺","desc":"Watched 10 min of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_couch_potato":{"name":"Couch Potato","emoji":"🛋️","desc":"Watched 60 min of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_binge_watcher":{"name":"Binge Watcher","emoji":"🍿","desc":"Watched 5 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_couch_king":{"name":"Couch King","emoji":"🛌","desc":"Watched 24 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_satellite":{"name":"Satellite","emoji":"🛰️","desc":"Watched 100 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_channel_hopper":{"name":"Channel Hopper","emoji":"📡","desc":"Switched TCTV channel for the first time","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_remote_warrior":{"name":"Remote Warrior","emoji":"🕹️","desc":"Switched TCTV channels 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_dial_spinner":{"name":"Dial Spinner","emoji":"🌀","desc":"Switched TCTV channels 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_signal_seeker":{"name":"Signal Seeker","emoji":"📶","desc":"Switched TCTV channels 25 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_antenna_wizard":{"name":"Antenna Wizard","emoji":"🧙","desc":"Switched TCTV channels 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_timechain_surfer":{"name":"Timechain Surfer","emoji":"🏄","desc":"Switched TCTV channels 100 times — a true Timechain TV veteran","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_chatterbox":{"name":"Nacho Chatterbox","emoji":"🦌","desc":"Interacted with Nacho 50+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_bestie":{"name":"Nacho's Bestie","emoji":"🧡","desc":"Interacted with Nacho 250+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_asked_10":{"name":"Curious","emoji":"🤔","desc":"Asked Nacho 10 questions","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_asked_100":{"name":"Nacho Scholar","emoji":"🦌","desc":"Asked Nacho 100 questions","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_whisper":{"name":"Nacho's Confidant","emoji":"🤫","desc":"Interacted with Nacho 500+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_eli5":{"name":"ELI5 Mode","emoji":"👶","desc":"Used Explain it Like I'm 5 mode with Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"chat_first":{"name":"First Words","emoji":"💦","desc":"Sent your first message in Global Chat","xp":10,"category":"","hidden":false,"serverAward":true},"chat_10":{"name":"Chatty","emoji":"🗣️","desc":"Sent 10 messages in Global Chat","xp":10,"category":"","hidden":false,"serverAward":true},"chat_50":{"name":"Conversationalist","emoji":"💬","desc":"Sent 50 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_100":{"name":"Town Crier","emoji":"📢","desc":"Sent 100 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_500":{"name":"Chat Legend","emoji":"📯","desc":"Sent 500 messages in Global Chat","xp":150,"category":"","hidden":false,"serverAward":true},"chat_streak_3":{"name":"Regular","emoji":"📅","desc":"Chatted 3 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"chat_streak_7":{"name":"Devoted Chatter","emoji":"💪","desc":"Chatted 7 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"chat_streak_30":{"name":"Chat Addict","emoji":"💠","desc":"Chatted 30 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"dj_first":{"name":"First Set","emoji":"🎧","desc":"DJed for the first time in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_5":{"name":"Resident DJ","emoji":"🎛️","desc":"DJed 5 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_25":{"name":"Club Legend","emoji":"🎶","desc":"DJed 25 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_10":{"name":"Playlist Pro","emoji":"📻","desc":"Broadcast 10 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_50":{"name":"Jukebox Hero","emoji":"🎵","desc":"Broadcast 50 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_100":{"name":"Vinyl Master","emoji":"🎼","desc":"Broadcast 100 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener":{"name":"Good Listener","emoji":"🔊","desc":"Tuned in to 10 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener_50":{"name":"Groupie","emoji":"🤘","desc":"Tuned in to 50 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"producer_1":{"name":"Producer","emoji":"🎤","desc":"Uploaded your first song to Bitcoin Beats","xp":50,"category":"","hidden":false,"serverAward":true},"producer_10":{"name":"Discographer","emoji":"💿","desc":"Uploaded 10 songs to Bitcoin Beats","xp":500,"category":"","hidden":false,"serverAward":true},"beats_first_listen":{"name":"First Listen","emoji":"🎵","desc":"Listened to your first track on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_50_plays":{"name":"Audiophile","emoji":"🎧","desc":"Played 50 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_liked_10":{"name":"Music Fan","emoji":"🩷","desc":"Liked 10 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":false},"beats_liked_50":{"name":"Taste Maker","emoji":"🎼","desc":"Liked 50 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":false},"dm_first":{"name":"DM Starter","emoji":"✉️","desc":"Sent your first direct message","xp":10,"category":"","hidden":false,"serverAward":true},"dm_10":{"name":"Inbox Zero","emoji":"📥","desc":"Sent 10 direct messages","xp":10,"category":"","hidden":false,"serverAward":true},"dm_buddy":{"name":"Buddy Up","emoji":"🫂","desc":"Matched with a Bitcoin learning buddy","xp":10,"category":"","hidden":false,"serverAward":true},"react_5":{"name":"Reactor","emoji":"⚡","desc":"Reacted to 5 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_50":{"name":"Reaction King","emoji":"❤️","desc":"Reacted to 50 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_200":{"name":"Emoji Sensei","emoji":"🧘","desc":"Reacted to 200 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_first":{"name":"First Blood","emoji":"🩸","desc":"Won your first PVP battle","xp":10,"category":"","hidden":false,"serverAward":true},"pvp_5":{"name":"Contender","emoji":"🥊","desc":"Won 5 PVP battles","xp":50,"category":"","hidden":false,"serverAward":true},"pvp_25":{"name":"Gladiator","emoji":"🏟️","desc":"Won 25 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_50":{"name":"Champion","emoji":"🏆","desc":"Won 50 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_100":{"name":"PVP Legend","emoji":"🥇","desc":"Won 100 PVP battles","xp":500,"category":"","hidden":false,"serverAward":true},"referral_1":{"name":"Meetup Regular","emoji":"🍻","desc":"1 friend you invited reached Maxi rank","xp":10,"category":"","hidden":false,"serverAward":true},"referral_5":{"name":"Connector","emoji":"🤝","desc":"Earlier badge for 5 paid referrals. No longer awarded.","xp":0,"category":"","hidden":false,"serverAward":false},"referral_10":{"name":"Meetup Organizer","emoji":"📋","desc":"10 friends you invited reached Maxi rank","xp":50,"category":"","hidden":false,"serverAward":true},"referral_25":{"name":"Conference Speaker","emoji":"🎤","desc":"25 friends you invited reached Maxi rank","xp":150,"category":"","hidden":false,"serverAward":true},"referral_50":{"name":"Conference Host","emoji":"🏟️","desc":"50 friends you invited reached Maxi rank","xp":500,"category":"","hidden":false,"serverAward":true},"referral_100":{"name":"Keynote Legend","emoji":"🏆","desc":"100 friends you invited reached Maxi rank","xp":2000,"category":"","hidden":false,"serverAward":true},"referred":{"name":"Referred Friend","emoji":"🫂","desc":"Joined Bitcoin Education Archive via a referral link","xp":10,"category":"","hidden":false,"serverAward":true},"sf_first_hash":{"name":"First Hash","emoji":"⛏️","desc":"Generated your first hash during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_10_hashes":{"name":"Pickaxe Swinger","emoji":"💥","desc":"Generated 10 hashes during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_50_hashes":{"name":"Mine Foreman","emoji":"🪨","desc":"Generated 50 hashes during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_100_hashes":{"name":"Hash Machine","emoji":"🔩","desc":"Generated 100 hashes during Satoshi's Favor","xp":50,"category":"","hidden":false,"serverAward":true},"sf_500_hashes":{"name":"ASIC Mode","emoji":"🖥️","desc":"Generated 500 hashes during Satoshi's Favor","xp":150,"category":"","hidden":false,"serverAward":true},"sf_1000_hashes":{"name":"Mining Rig","emoji":"🏭","desc":"Generated 1,000 hashes during Satoshi's Favor","xp":150,"category":"","hidden":false,"serverAward":true},"sf_10000_hashes":{"name":"Hash Lord","emoji":"☄️","desc":"Generated 10,000 hashes during Satoshi's Favor","xp":2000,"category":"","hidden":false,"serverAward":true},"sf_low_hash":{"name":"Lucky Strike","emoji":"⭐","desc":"Mined a hash under 1,000,000","xp":0,"category":"","hidden":false,"serverAward":false},"sf_ultra_low":{"name":"Golden Nonce","emoji":"✨","desc":"Mined a hash under 100,000","xp":0,"category":"","hidden":false,"serverAward":false},"sf_block_solver":{"name":"Block Solver","emoji":"🌞","desc":"Solved a block! Hash under the difficulty target","xp":500,"category":"","hidden":false,"serverAward":true},"sf_contributor":{"name":"Community Miner","emoji":"🤝","desc":"Contributed to activating Satoshi's Favor 3 times","xp":10,"category":"","hidden":false,"serverAward":true},"sf_contributor_10":{"name":"Favor Champion","emoji":"🏅","desc":"Contributed to activating Satoshi's Favor 10 times","xp":150,"category":"","hidden":false,"serverAward":true},"raid_first":{"name":"Raid Recruit","emoji":"🛡️","desc":"Dealt damage to your first Raid Boss","xp":10,"category":"","hidden":false,"serverAward":true},"raid_5":{"name":"Raid Warrior","emoji":"🗡️","desc":"Dealt 5 total raid damage","xp":50,"category":"","hidden":false,"serverAward":true},"raid_10":{"name":"Raid Veteran","emoji":"⚙️","desc":"Dealt 10 total raid damage","xp":50,"category":"","hidden":false,"serverAward":true},"raid_25":{"name":"Raid Commander","emoji":"⚜️","desc":"Dealt 25 total raid damage","xp":150,"category":"","hidden":false,"serverAward":true},"raid_50":{"name":"Raid Legend","emoji":"👑","desc":"Dealt 50 total raid damage","xp":150,"category":"","hidden":false,"serverAward":true},"raid_100":{"name":"Raid Warlord","emoji":"🔱","desc":"Dealt 100 total raid damage","xp":500,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer":{"name":"Boss Slayer","emoji":"💀","desc":"Participated in defeating a Raid Boss","xp":50,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer_5":{"name":"Boss Hunter","emoji":"🐉","desc":"Participated in defeating 5 Raid Bosses","xp":500,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer_10":{"name":"Dragon Slayer","emoji":"🐲","desc":"Participated in defeating 10 Raid Bosses","xp":500,"category":"","hidden":false,"serverAward":true},"raid_winner":{"name":"Raid Champion","emoji":"🎖️","desc":"Won the sats lottery after a Raid Boss defeat","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_first":{"name":"Quiz Curious","emoji":"🧠","desc":"Answered your first daily trivia question","xp":10,"category":"","hidden":false,"serverAward":true},"trivia_correct_1":{"name":"Trivia Warm-Up","emoji":"✅","desc":"Got your first trivia question correct","xp":10,"category":"","hidden":false,"serverAward":true},"trivia_correct_10":{"name":"Fact Checker","emoji":"🔎","desc":"Got 10 trivia questions correct","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_correct_30":{"name":"Big Brain","emoji":"🦾","desc":"Got 30 trivia questions correct","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_correct_100":{"name":"Trivia Titan","emoji":"🏅","desc":"Got 100 trivia questions correct — absolute Bitcoin scholar","xp":500,"category":"","hidden":false,"serverAward":true},"trivia_streak_7":{"name":"Daily Habit","emoji":"📆","desc":"Answered trivia 7 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_streak_30":{"name":"Trivia Devotee","emoji":"🔱","desc":"Answered trivia 30 days in a row","xp":500,"category":"","hidden":false,"serverAward":true},"poll_first":{"name":"Opinionated","emoji":"🗳️","desc":"Cast your first vote in the daily poll","xp":10,"category":"","hidden":false,"serverAward":true},"poll_10":{"name":"Regular Voter","emoji":"🗓️","desc":"Voted in 10 daily polls","xp":150,"category":"","hidden":false,"serverAward":true},"poll_50":{"name":"Civic Plebian","emoji":"🏛️","desc":"Voted in 50 daily polls","xp":500,"category":"","hidden":false,"serverAward":true},"poll_100":{"name":"Democracy Maxi","emoji":"⚖️","desc":"Voted in 100 daily polls — never missed an opinion","xp":10,"category":"","hidden":false,"serverAward":true},"daily_triple_1":{"name":"Triple Play","emoji":"🎯","desc":"Completed quiz, trivia AND poll in one day","xp":10,"category":"","hidden":false,"serverAward":true},"daily_triple_7":{"name":"Consistent Stacker","emoji":"📚","desc":"Completed the Daily Trifecta 7 times","xp":50,"category":"","hidden":false,"serverAward":true},"daily_triple_30":{"name":"Unstoppable","emoji":"🚂","desc":"Completed the Daily Trifecta 30 times","xp":150,"category":"","hidden":false,"serverAward":true},"market_browse":{"name":"Window Shopper","emoji":"🛍️","desc":"Visited the Lightning Marketplace","xp":0,"category":"","hidden":false,"serverAward":false},"market_listed_1":{"name":"Vendor","emoji":"🏪","desc":"Listed your first item in the Marketplace","xp":10,"category":"","hidden":false,"serverAward":true},"market_listed_5":{"name":"Merchant","emoji":"💼","desc":"Listed 5 items in the Marketplace","xp":50,"category":"","hidden":false,"serverAward":true},"market_saved_5":{"name":"Wishlist","emoji":"❤️‍🔥","desc":"Saved 5 items in the Marketplace","xp":0,"category":"","hidden":false,"serverAward":false},"market_message":{"name":"Dealmaker","emoji":"🤜","desc":"Sent your first Marketplace message to a seller","xp":10,"category":"","hidden":false,"serverAward":true},"bookmarks_1":{"name":"Earmarked","emoji":"🔖","desc":"Bookmarked your first article","xp":0,"category":"","hidden":false,"serverAward":false},"bookmarks_10":{"name":"Archivist","emoji":"🗄️","desc":"Bookmarked 10 articles","xp":0,"category":"","hidden":false,"serverAward":false},"favs_10":{"name":"Curator","emoji":"🧹","desc":"Saved 10 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"favs_25":{"name":"Collection","emoji":"🗂️","desc":"Saved 25 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"tip_first":{"name":"First Tip","emoji":"💸","desc":"Sent your first Lightning tip","xp":10,"category":"","hidden":false,"serverAward":true},"tip_10":{"name":"Generous Pleb","emoji":"💛","desc":"Tipped 10 times","xp":500,"category":"","hidden":false,"serverAward":true},"tip_magnet":{"name":"Tip Magnet","emoji":"🧲","desc":"Received 10 tips from others","xp":500,"category":"","hidden":false,"serverAward":true},"tip_whale":{"name":"Whale Tipper","emoji":"🐳","desc":"Tipped 1,000+ sats total","xp":50,"category":"","hidden":false,"serverAward":true},"tip_received_1":{"name":"Tip Received","emoji":"🎁","desc":"Received your first tip from another user","xp":50,"category":"","hidden":false,"serverAward":true},"tip_received_50":{"name":"Community Darling","emoji":"🌟","desc":"Received 50 tips from others","xp":2000,"category":"","hidden":false,"serverAward":true},"tip_sats_10k":{"name":"Sat Slinger","emoji":"💰","desc":"Tipped 10,000+ sats total","xp":500,"category":"","hidden":false,"serverAward":true},"predict_1":{"name":"Oracle","emoji":"🎱","desc":"Made your first price prediction","xp":10,"category":"","hidden":false,"serverAward":true},"predict_10":{"name":"Market Watcher","emoji":"📊","desc":"Made 10 price predictions","xp":150,"category":"","hidden":false,"serverAward":true},"predict_50":{"name":"Chartist","emoji":"📈","desc":"Made 50 price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_correct_5":{"name":"Crystal Ball","emoji":"🏐","desc":"5 correct predictions","xp":150,"category":"","hidden":false,"serverAward":true},"predict_correct_25":{"name":"Pattern Reader","emoji":"🌊","desc":"25 correct price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_correct_100":{"name":"Time Traveler","emoji":"⏳","desc":"100 correct price predictions — you can see the future","xp":2000,"category":"","hidden":false,"serverAward":true},"predict_streak_3":{"name":"Oracle Streak","emoji":"🎯","desc":"3 correct predictions in a row","xp":150,"category":"","hidden":false,"serverAward":true},"predict_streak_10":{"name":"Nostradamus","emoji":"🔮","desc":"10 correct predictions in a row","xp":150,"category":"","hidden":false,"serverAward":true},"irl_attend_1":{"name":"Show Up","emoji":"📍","desc":"RSVPed to your first IRL event","xp":0,"category":"","hidden":false,"serverAward":false},"irl_attend_5":{"name":"Scene Regular","emoji":"🗺️","desc":"Attended 5 IRL Bitcoin events","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host":{"name":"Event Host","emoji":"🎪","desc":"Hosted your first IRL event","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host_5":{"name":"Community Builder","emoji":"🏗️","desc":"Hosted 5 IRL events","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host_10":{"name":"Regional Leader","emoji":"🌆","desc":"Hosted 10 IRL Bitcoin events","xp":0,"category":"","hidden":false,"serverAward":false},"spin_30":{"name":"Lucky Spinner","emoji":"🎰","desc":"Spun the wheel 30 days total","xp":150,"category":"","hidden":false,"serverAward":true},"spin_streak_7":{"name":"Spin Streak","emoji":"🎡","desc":"Spun 7 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"spin_jackpot":{"name":"Jackpot Winner","emoji":"🌟","desc":"Hit the RARE drop on the spin wheel","xp":150,"category":"","hidden":false,"serverAward":true},"lightning_setup":{"name":"Lightning Rod","emoji":"⚡","desc":"Set up a Lightning wallet or added a Lightning address","xp":10,"category":"","hidden":false,"serverAward":true},"forum_5":{"name":"Voice of the People","emoji":"📣","desc":"Made 5 forum posts","xp":50,"category":"","hidden":false,"serverAward":true},"forum_25":{"name":"Thought Leader","emoji":"🧠","desc":"Made 25 forum posts","xp":150,"category":"","hidden":false,"serverAward":true},"article_1":{"name":"Author","emoji":"✍️","desc":"Published your first article","xp":50,"category":"","hidden":false,"serverAward":true},"first_purchase":{"name":"First Purchase","emoji":"🛒","desc":"Made your first purchase in Nacho's Nook","xp":10,"category":"","hidden":false,"serverAward":true},"sats_first":{"name":"First Sats","emoji":"🪙","desc":"Claimed your first sats from the faucet","xp":10,"category":"","hidden":false,"serverAward":true},"sats_1k":{"name":"Stacker","emoji":"📦","desc":"Claimed 1,000 sats total","xp":0,"category":"","hidden":false,"serverAward":false},"sats_5k":{"name":"Sat Whale","emoji":"🧊","desc":"Claimed 5,000 sats total","xp":0,"category":"","hidden":false,"serverAward":false},"sats_10k":{"name":"Sat Hoarder","emoji":"🏦","desc":"Claimed 10,000 sats total from the faucet","xp":0,"category":"","hidden":false,"serverAward":false},"sats_21k":{"name":"21 Million Dreams","emoji":"₿","desc":"Claimed 21,000 sats — because 21 million is the magic number","xp":0,"category":"","hidden":false,"serverAward":false},"streak_7":{"name":"Week Warrior","emoji":"🔥","desc":"7-day visit streak","xp":150,"category":"","hidden":false,"serverAward":true},"streak_14":{"name":"Two Weeks Strong","emoji":"📅","desc":"14-day visit streak","xp":150,"category":"","hidden":false,"serverAward":true},"streak_30":{"name":"Monthly Maxi","emoji":"🦾","desc":"30-day visit streak","xp":500,"category":"","hidden":false,"serverAward":true},"streak_60":{"name":"Two Month Maxi","emoji":"🗓️","desc":"60-day visit streak","xp":500,"category":"","hidden":false,"serverAward":true},"streak_100":{"name":"Diamond Hands","emoji":"💎","desc":"100-day visit streak","xp":2000,"category":"","hidden":false,"serverAward":true},"streak_200":{"name":"Sovereign Individual","emoji":"🗽","desc":"200-day visit streak — this is dedication","xp":2000,"category":"","hidden":false,"serverAward":true},"streak_365":{"name":"HODLer Supreme","emoji":"🪩","desc":"365-day visit streak","xp":2000,"category":"","hidden":false,"serverAward":true},"story_begun":{"name":"Story Begun","emoji":"📖","desc":"Read Chapter 1 of Nacho's Story — the Genesis Block","xp":0,"category":"","hidden":false,"serverAward":false},"story_halfway":{"name":"Halfway There","emoji":"🎙️","desc":"Read 4 chapters of Nacho's Story","xp":0,"category":"","hidden":false,"serverAward":false},"story_complete":{"name":"Story Master","emoji":"🦧📚","desc":"Completed all 7 chapters of Nacho's Story","xp":0,"category":"","hidden":false,"serverAward":false},"trail_meadow":{"name":"Meadow Walker","emoji":"🌿","desc":"Completed The Meadow trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_mountain":{"name":"Mountain Climber","emoji":"⛰️","desc":"Completed The Mountain trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_summit":{"name":"Summit Conqueror","emoji":"🏔️","desc":"Completed The Summit trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_all":{"name":"Trail Master","emoji":"🏁","desc":"Completed all three Nacho's Trails","xp":0,"category":"","hidden":false,"serverAward":false},"lq_what_is_bitcoin":{"name":"🟠 Bitcoin Basics","emoji":"🟠","desc":"Passed the What is Bitcoin? Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_mining":{"name":"⛏️ Hash Slinger","emoji":"⛏️","desc":"Passed the Mining & Proof of Work Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_nodes":{"name":"🖥️ Node Runner","emoji":"🖥️","desc":"Passed the Nodes & Decentralization Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_self_custody":{"name":"🔑 Sovereign Stacker","emoji":"🔑","desc":"Passed the Self-Custody & Keys Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_lightning":{"name":"⚡ Lightning Pleb","emoji":"⚡","desc":"Passed the Lightning Network Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_scarcity":{"name":"💎 21M Believer","emoji":"💎","desc":"Passed the Fixed Supply Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_bitcoin_only":{"name":"🛡️ Bitcoin Maximalist","emoji":"🛡️","desc":"Passed the Why Bitcoin, Not Crypto Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_privacy":{"name":"🕵️ Cypherpunk","emoji":"🕵️","desc":"Passed the Privacy & Sovereignty Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_graduate":{"name":"📖 Learning Quest Graduate","emoji":"📖","desc":"Completed ALL 8 Learning Quests — true Bitcoin scholar","xp":150,"category":"","hidden":false,"serverAward":true},"flex_rookie":{"name":"Healthy Start","emoji":"🌱","desc":"Completed 10 Flex actions total","xp":50,"category":"","hidden":false,"serverAward":true},"flex_committed":{"name":"Committed","emoji":"💪","desc":"Completed 50 Flex actions total","xp":150,"category":"","hidden":false,"serverAward":true},"flex_athlete":{"name":"Bitcoin Athlete","emoji":"🏅","desc":"Completed 200 Flex actions total","xp":500,"category":"","hidden":false,"serverAward":true},"flex_legend":{"name":"Flex Legend","emoji":"🦁","desc":"Completed 1,000 Flex actions total","xp":2000,"category":"","hidden":false,"serverAward":true},"flex_all_once":{"name":"Full Stack Human","emoji":"🧬","desc":"Completed every Flex action at least once","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_1":{"name":"flex_steak_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_steak_5":{"name":"flex_steak_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_steak_50":{"name":"flex_steak_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_500":{"name":"flex_steak_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sunlight_1":{"name":"flex_sunlight_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sunlight_5":{"name":"flex_sunlight_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sunlight_50":{"name":"flex_sunlight_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sunlight_500":{"name":"flex_sunlight_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_dca_1":{"name":"flex_dca_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_dca_5":{"name":"flex_dca_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_dca_50":{"name":"flex_dca_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_dca_500":{"name":"flex_dca_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_custody_1":{"name":"flex_custody_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_custody_5":{"name":"flex_custody_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_custody_50":{"name":"flex_custody_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_custody_500":{"name":"flex_custody_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lift_1":{"name":"flex_lift_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lift_5":{"name":"flex_lift_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lift_50":{"name":"flex_lift_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lift_500":{"name":"flex_lift_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meetup_1":{"name":"flex_meetup_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meetup_5":{"name":"flex_meetup_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meetup_50":{"name":"flex_meetup_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meetup_500":{"name":"flex_meetup_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lightning_1":{"name":"flex_lightning_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lightning_5":{"name":"flex_lightning_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lightning_50":{"name":"flex_lightning_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lightning_500":{"name":"flex_lightning_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_read_1":{"name":"flex_read_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_read_5":{"name":"flex_read_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_read_50":{"name":"flex_read_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_read_500":{"name":"flex_read_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sleep_1":{"name":"flex_sleep_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sleep_5":{"name":"flex_sleep_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sleep_50":{"name":"flex_sleep_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sleep_500":{"name":"flex_sleep_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_nokyc_1":{"name":"flex_nokyc_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_nokyc_5":{"name":"flex_nokyc_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_nokyc_50":{"name":"flex_nokyc_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_nokyc_500":{"name":"flex_nokyc_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_node_1":{"name":"flex_node_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_node_5":{"name":"flex_node_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_node_50":{"name":"flex_node_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_node_500":{"name":"flex_node_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_cold_1":{"name":"flex_cold_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_cold_5":{"name":"flex_cold_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_cold_50":{"name":"flex_cold_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_cold_500":{"name":"flex_cold_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_fast_1":{"name":"flex_fast_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_fast_5":{"name":"flex_fast_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_fast_50":{"name":"flex_fast_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_fast_500":{"name":"flex_fast_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_walk_1":{"name":"flex_walk_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_walk_5":{"name":"flex_walk_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_walk_50":{"name":"flex_walk_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_walk_500":{"name":"flex_walk_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_journal_1":{"name":"flex_journal_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_journal_5":{"name":"flex_journal_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_journal_50":{"name":"flex_journal_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_journal_500":{"name":"flex_journal_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meditate_1":{"name":"flex_meditate_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meditate_5":{"name":"flex_meditate_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meditate_50":{"name":"flex_meditate_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meditate_500":{"name":"flex_meditate_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_teach_1":{"name":"flex_teach_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_teach_5":{"name":"flex_teach_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_teach_50":{"name":"flex_teach_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_teach_500":{"name":"flex_teach_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_water_1":{"name":"flex_water_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_water_5":{"name":"flex_water_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_water_50":{"name":"flex_water_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_water_500":{"name":"flex_water_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gratitude_1":{"name":"flex_gratitude_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gratitude_5":{"name":"flex_gratitude_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gratitude_50":{"name":"flex_gratitude_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gratitude_500":{"name":"flex_gratitude_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_verify_1":{"name":"flex_verify_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_verify_5":{"name":"flex_verify_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_verify_50":{"name":"flex_verify_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_verify_500":{"name":"flex_verify_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_focus_1":{"name":"flex_focus_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_focus_5":{"name":"flex_focus_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_focus_50":{"name":"flex_focus_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_focus_500":{"name":"flex_focus_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_risk_1":{"name":"flex_risk_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_risk_5":{"name":"flex_risk_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_risk_50":{"name":"flex_risk_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_risk_500":{"name":"flex_risk_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pattern_1":{"name":"flex_pattern_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pattern_5":{"name":"flex_pattern_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pattern_50":{"name":"flex_pattern_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pattern_500":{"name":"flex_pattern_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_findq_1":{"name":"flex_findq_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_findq_5":{"name":"flex_findq_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_findq_50":{"name":"flex_findq_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_findq_500":{"name":"flex_findq_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_noleverage_1":{"name":"flex_noleverage_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_noleverage_5":{"name":"flex_noleverage_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_noleverage_50":{"name":"flex_noleverage_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_noleverage_500":{"name":"flex_noleverage_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gunrange_1":{"name":"flex_gunrange_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gunrange_5":{"name":"flex_gunrange_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gunrange_50":{"name":"flex_gunrange_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gunrange_500":{"name":"flex_gunrange_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_1":{"name":"flex_sellchairs_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_5":{"name":"flex_sellchairs_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_50":{"name":"flex_sellchairs_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_500":{"name":"flex_sellchairs_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_starebtc_1":{"name":"flex_starebtc_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_starebtc_5":{"name":"flex_starebtc_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_starebtc_50":{"name":"flex_starebtc_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_starebtc_500":{"name":"flex_starebtc_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_1":{"name":"flex_itoldyou_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_5":{"name":"flex_itoldyou_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_50":{"name":"flex_itoldyou_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_500":{"name":"flex_itoldyou_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_1":{"name":"flex_pumpndump_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_5":{"name":"flex_pumpndump_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_50":{"name":"flex_pumpndump_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_500":{"name":"flex_pumpndump_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_all_1":{"name":"Full Stack Bitcoiner","emoji":"💪","desc":"Completed 5 Flex actions in one day","xp":10,"category":"","hidden":false,"serverAward":true},"flex_all_5":{"name":"Consistent Stacker","emoji":"🔥","desc":"Hit the daily Flex goal 5 days","xp":50,"category":"","hidden":false,"serverAward":true},"flex_all_50":{"name":"Sovereign Individual","emoji":"🔑","desc":"Hit the daily Flex goal 50 days","xp":500,"category":"","hidden":false,"serverAward":true},"flex_all_500":{"name":"Proof of Discipline","emoji":"🏆","desc":"Hit the daily Flex goal 500 days","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_100":{"name":"Giving Pleb","emoji":"🫷","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"donor_500":{"name":"Stack Sharer","emoji":"💛","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"donor_1000":{"name":"Community Builder","emoji":"🧡","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"donor_5000":{"name":"Archive Patron","emoji":"❤️","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"donor_10000":{"name":"Sats Saint","emoji":"🔥","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"donor_25000":{"name":"Lightning Philanthropist","emoji":"⚡","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_50000":{"name":"Satoshi's Steward","emoji":"🏆","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_100000":{"name":"Legend of the Archive","emoji":"👑","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"pow_first_step":{"name":"First Step","emoji":"👟","desc":"Synced your first walk via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_marathoner":{"name":"Marathoner","emoji":"🏃‍♂️","desc":"Hit the 42km daily cap in Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_3":{"name":"3-Day Streak","emoji":"🔥","desc":"Synced walks 3 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_7":{"name":"7-Day Streak","emoji":"🔥","desc":"Synced walks 7 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_30":{"name":"30-Day Streak","emoji":"💎","desc":"Synced walks 30 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_10":{"name":"10 km Club","emoji":"🥾","desc":"Walked 10 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_50":{"name":"50 km Club","emoji":"🚶","desc":"Walked 50 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_100":{"name":"Century Walker","emoji":"🏅","desc":"Walked 100 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_500":{"name":"500 km Legend","emoji":"🏔️","desc":"Walked 500 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_1000":{"name":"1,000 km Titan","emoji":"🌍","desc":"Walked 1,000 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_5000":{"name":"To the Moon","emoji":"🌕","desc":"Walked 5,000 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"hall_of_fame":{"name":"Chancellor on Brink","emoji":"📰","desc":"Earned 50 distinct badges — Chancellor on brink of second bailout for banks","xp":500,"category":"","hidden":false,"serverAward":true},"the_archive":{"name":"The Archivist","emoji":"🏛️","desc":"Earned 100 distinct badges — you don't just use the Archive, you are it","xp":500,"category":"","hidden":false,"serverAward":true},"genesis_block":{"name":"Hall of Fame","emoji":"🏆","desc":"Earned 150 distinct badges — a true legend of the Archive","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_ghost":{"name":"Satoshi's Revenge","emoji":"⚔️","desc":"Earned 200 distinct badges — the network never forgets","xp":2000,"category":"","hidden":false,"serverAward":true},"block_250":{"name":"Satoshi's Vendetta","emoji":"🗡️","desc":"Earned 250 distinct badges — deeper than most will ever go","xp":2000,"category":"","hidden":false,"serverAward":true},"the_hodler":{"name":"Satoshi's Ghost","emoji":"👻","desc":"Earned 300 distinct badges — so rare, nobody knows if it has ever been done","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_covenant":{"name":"Satoshi's Covenant","emoji":"📜","desc":"Earned 350 distinct badges — bound to the protocol, forever","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_cipher":{"name":"Satoshi's Cipher","emoji":"🔐","desc":"Earned 400 distinct badges — you have cracked something most never will","xp":2000,"category":"","hidden":false,"serverAward":true},"daily_1":{"name":"First Mission","emoji":"🎯","desc":"Complete 1 daily challenge","xp":0,"category":"","hidden":false,"serverAward":false},"daily_5":{"name":"Challenge Accepted","emoji":"🔥","desc":"Complete 5 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_10":{"name":"Daily Grinder","emoji":"💪","desc":"Complete 10 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_25":{"name":"Consistent Warrior","emoji":"🏅","desc":"Complete 25 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_50":{"name":"Discipline Protocol","emoji":"🔑","desc":"Complete 50 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_100":{"name":"Centurion","emoji":"👑","desc":"Complete 100 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"combo_trio":{"name":"Trio Combo","emoji":"🔥","desc":"Hit a 3-feature combo in one session","xp":50,"category":"","hidden":false,"serverAward":false},"combo_mega":{"name":"Mega Combo","emoji":"💥","desc":"Hit a 5-feature combo in one session","xp":150,"category":"","hidden":false,"serverAward":false},"combo_legend":{"name":"Legend Mode","emoji":"🏆","desc":"Hit all 8 features in one session","xp":500,"category":"","hidden":true,"serverAward":false},"weekly_hero":{"name":"Community Hero","emoji":"⚡","desc":"Participated in a weekly community challenge","xp":500,"category":"","hidden":true,"serverAward":false},"set_miner_complete":{"name":"Master Miner","emoji":"🏆","desc":"Completed The Miner Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_scholar_complete":{"name":"Satoshi Scholar","emoji":"🎓","desc":"Completed The Scholar Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_social_complete":{"name":"Community Pillar","emoji":"🌐","desc":"Completed The Social Set","xp":150,"category":"","hidden":true,"serverAward":true},"set_streak_complete":{"name":"Diamond Hands","emoji":"💎","desc":"Completed The Streak Set","xp":2000,"category":"","hidden":true,"serverAward":true},"set_pvp_complete":{"name":"Arena Champion","emoji":"👑","desc":"Completed The Fighter Set","xp":500,"category":"","hidden":true,"serverAward":true},"set_builder_complete":{"name":"Archive Builder","emoji":"🔧","desc":"Completed The Builder Set","xp":500,"category":"","hidden":true,"serverAward":true},"set_explorer_complete":{"name":"World Traveler","emoji":"🗺️","desc":"Completed The Explorer Set","xp":150,"category":"","hidden":true,"serverAward":true},"set_fun_complete":{"name":"Bitcoin Calendar Hero","emoji":"🎊","desc":"Completed The Calendar Set","xp":0,"category":"","hidden":true,"serverAward":false},"first_save":{"name":"No Longer a Ghost","emoji":"✅","desc":"Saved your progress by signing in. Smart move.","xp":10,"category":"","hidden":false,"serverAward":true},"ghost_mode":{"name":"Ghost Mode","emoji":"👻","desc":"Exploring the Archive anonymously — your progress is at risk!","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_quester":{"name":"Nacho's Apprentice","emoji":"🦌","desc":"Completed the Nacho onboarding quest","xp":0,"category":"","hidden":false,"serverAward":false},"bio_author":{"name":"Got Something to Say","emoji":"✍️","desc":"Added a bio to your profile","xp":10,"category":"","hidden":false,"serverAward":true},"lightning_address_set":{"name":"Zap Me","emoji":"⚡","desc":"Added a Lightning Address to your profile","xp":10,"category":"","hidden":false,"serverAward":true},"profile_curious":{"name":"People Person","emoji":"👋","desc":"Opened Nacho's profile — you found the legend","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_5":{"name":"Profile Prowler","emoji":"🕵️","desc":"Viewed 5 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_10":{"name":"Social Butterfly","emoji":"🦋","desc":"Viewed 10 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_25":{"name":"Community Watcher","emoji":"🔭","desc":"Viewed 25 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_50":{"name":"The Networker","emoji":"🤝","desc":"Viewed 50 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_100":{"name":"Archive Archivist","emoji":"📚","desc":"Viewed 100 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_dressed":{"name":"Fashion Forward","emoji":"👗","desc":"Equipped a closet item on Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"explorer_5":{"name":"Curious Mind","emoji":"🔍","desc":"Visited 5 topics","xp":10,"category":"","hidden":false,"serverAward":true},"foundation_builder":{"name":"Foundation Builder","emoji":"🧱","desc":"Read all Layer 1 Properties (Orange)","xp":50,"category":"","hidden":false,"serverAward":true},"experienced_pro":{"name":"Deep Diver","emoji":"🤿","desc":"Read all Experienced Topics (Purple)","xp":50,"category":"","hidden":false,"serverAward":true},"librarian":{"name":"The Librarian","emoji":"📚","desc":"Read all Resource topics (Blue)","xp":50,"category":"","hidden":false,"serverAward":true},"bookworm":{"name":"Bookworm","emoji":"📖","desc":"Saved 5 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"early_bird":{"name":"Early Bird","emoji":"🐦","desc":"Browsing between 5am and 7am","xp":0,"category":"","hidden":false,"serverAward":false},"night_owl":{"name":"Night Owl","emoji":"🦉","desc":"Browsing between midnight and 5am","xp":0,"category":"","hidden":false,"serverAward":false},"chat_25":{"name":"Getting Chatty","emoji":"🗨️","desc":"Sent 25 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_200":{"name":"Chat Veteran","emoji":"🎖️","desc":"Sent 200 messages in Global Chat","xp":150,"category":"","hidden":false,"serverAward":true},"chat_1000":{"name":"Chat Immortal","emoji":"♾️","desc":"Sent 1,000 messages in Global Chat","xp":500,"category":"","hidden":false,"serverAward":true},"chat_lurker_5":{"name":"Chat Lurker","emoji":"💬","desc":"Opened the chat 5 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_10":{"name":"Social Butterfly","emoji":"🦋","desc":"Opened the chat 10 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_50":{"name":"Always Online","emoji":"🟢","desc":"Opened the chat 50 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_100":{"name":"Chat Addict","emoji":"🗣️","desc":"Opened the chat 100 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_500":{"name":"Global Chat Legend","emoji":"🌐","desc":"Opened the chat 500 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_5":{"name":"Leaderboard Lurker","emoji":"👀","desc":"Opened the leaderboard 5 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_10":{"name":"Rank Watcher","emoji":"📊","desc":"Opened the leaderboard 10 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_50":{"name":"Standing Obsession","emoji":"🔭","desc":"Opened the leaderboard 50 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_100":{"name":"Rank Addict","emoji":"🎯","desc":"Opened the leaderboard 100 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_500":{"name":"Leaderboard Legend","emoji":"🏆","desc":"Opened the leaderboard 500 times","xp":0,"category":"","hidden":true,"serverAward":false},"dj_50":{"name":"DJ Legend","emoji":"🎤","desc":"DJed 50 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener_100":{"name":"Super Fan","emoji":"🌟","desc":"Tuned in to 100 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"beats_100_plays":{"name":"Music Lover","emoji":"🎵","desc":"Played 100 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_200_plays":{"name":"Music Junkie","emoji":"🎶","desc":"Played 200 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_500_plays":{"name":"Audiophile","emoji":"🎧","desc":"Played 500 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_comment_1":{"name":"Reviewer","emoji":"⭐","desc":"Left a comment on a Bitcoin Beats track","xp":0,"category":"","hidden":false,"serverAward":false},"dm_25":{"name":"Power Networker","emoji":"📡","desc":"Sent 25 direct messages","xp":50,"category":"","hidden":false,"serverAward":true},"dm_100":{"name":"Inbox King","emoji":"👑","desc":"Sent 100 direct messages","xp":150,"category":"","hidden":false,"serverAward":true},"forum_first":{"name":"First Post","emoji":"📝","desc":"Made your first forum post","xp":10,"category":"","hidden":false,"serverAward":true},"forum_10":{"name":"Active Voice","emoji":"🗣️","desc":"Made 10 forum posts","xp":50,"category":"","hidden":false,"serverAward":true},"forum_50":{"name":"Prolific Poster","emoji":"✍️","desc":"Made 50 forum posts","xp":150,"category":"","hidden":false,"serverAward":true},"forum_100":{"name":"Forum Legend","emoji":"🏛️","desc":"Made 100 forum posts","xp":500,"category":"","hidden":false,"serverAward":true},"forum_reply_1":{"name":"Responder","emoji":"💬","desc":"Left your first forum reply","xp":10,"category":"","hidden":false,"serverAward":true},"forum_reply_10":{"name":"Commentator","emoji":"🗣️","desc":"Left 10 forum replies","xp":50,"category":"","hidden":false,"serverAward":true},"article_5":{"name":"Journalist","emoji":"📰","desc":"Published 5 articles","xp":150,"category":"","hidden":false,"serverAward":true},"article_10":{"name":"Staff Writer","emoji":"🗞️","desc":"Published 10 articles","xp":500,"category":"","hidden":false,"serverAward":true},"daily_triple_90":{"name":"Trifecta Legend","emoji":"🏆","desc":"Completed the Daily Trifecta 90 times","xp":500,"category":"","hidden":false,"serverAward":true},"daily_triple_365":{"name":"Satoshi's Disciple","emoji":"🟠","desc":"Completed the Daily Trifecta 365 times","xp":2000,"category":"","hidden":false,"serverAward":true},"react_10":{"name":"Reaction Habit","emoji":"👍","desc":"Reacted to 10 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_100":{"name":"Reactor","emoji":"⚡","desc":"Reacted to 100 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_500":{"name":"Reaction God","emoji":"🔮","desc":"Reacted to 500 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_played_1":{"name":"Challenger","emoji":"🥋","desc":"Played your first PVP battle","xp":10,"category":"","hidden":false,"serverAward":true},"pvp_played_10":{"name":"Battle Tested","emoji":"🪖","desc":"Played 10 PVP battles","xp":50,"category":"","hidden":false,"serverAward":true},"pvp_played_50":{"name":"Battle Hardened","emoji":"⚔️","desc":"Played 50 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_win_streak_3":{"name":"Hot Streak","emoji":"🔥","desc":"Won 3 PVP battles in a row","xp":75,"category":"","hidden":false,"serverAward":true},"pvp_win_streak_5":{"name":"Unstoppable","emoji":"💥","desc":"Won 5 PVP battles in a row","xp":150,"category":"","hidden":false,"serverAward":true},"streak_3":{"name":"Three's Company","emoji":"📆","desc":"3-day visit streak","xp":50,"category":"","hidden":false,"serverAward":true},"streak_21":{"name":"21 Days","emoji":"₿","desc":"21-day visit streak — the Bitcoin number","xp":500,"category":"","hidden":false,"serverAward":true},"trail_started":{"name":"On the Trail","emoji":"🌱","desc":"Attempted your first Nacho's Trail quiz","xp":0,"category":"","hidden":false,"serverAward":false},"trail_double":{"name":"Double Summit","emoji":"🏔️","desc":"Completed two Nacho's Trails","xp":0,"category":"","hidden":false,"serverAward":false},"trail_speed_3":{"name":"Speedrunner","emoji":"🏁","desc":"Completed all three trails","xp":0,"category":"","hidden":false,"serverAward":false},"trail_meadow_fast":{"name":"Speed Hiker","emoji":"⚡","desc":"Completed The Meadow trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_perfectionist":{"name":"No Shortcuts","emoji":"🧠","desc":"Completed The Summit trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_revisit":{"name":"Back for More","emoji":"🔁","desc":"Retook a trail you already passed","xp":0,"category":"","hidden":false,"serverAward":false},"spin_1":{"name":"First Spin","emoji":"🎰","desc":"Spun the wheel for the first time","xp":10,"category":"","hidden":false,"serverAward":true},"spin_7":{"name":"Spin Week","emoji":"🌀","desc":"Spun 7 days total","xp":50,"category":"","hidden":false,"serverAward":true},"spin_100":{"name":"Century Spinner","emoji":"🏅","desc":"Spun the wheel 100 days total","xp":500,"category":"","hidden":false,"serverAward":true},"spin_closet_1":{"name":"Dressed to Impress","emoji":"👔","desc":"Won your first closet item from the spin","xp":150,"category":"","hidden":false,"serverAward":true},"spin_closet_5":{"name":"Full Wardrobe","emoji":"🌈","desc":"Won 5 closet items from spins","xp":500,"category":"","hidden":false,"serverAward":true},"spin_streak_14":{"name":"Fortnight Spinner","emoji":"🔄","desc":"Spun 14 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"spin_streak_30":{"name":"Wheel Addict","emoji":"🎡","desc":"Spun 30 days in a row","xp":500,"category":"","hidden":false,"serverAward":true},"sf_lucky_1":{"name":"Lucky Roll","emoji":"🎰","desc":"Mined a lucky hash (under 1,000,000) 1 time","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_5":{"name":"Hot Streak","emoji":"🔥","desc":"Mined a lucky hash (under 1,000,000) 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_10":{"name":"Clover Nonce","emoji":"🍀","desc":"Mined a lucky hash (under 1,000,000) 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_50":{"name":"Fortune Miner","emoji":"🪄","desc":"Mined a lucky hash (under 1,000,000) 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_100":{"name":"Blessed Nonce","emoji":"✨","desc":"Mined a lucky hash (under 1,000,000) 100 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_1000":{"name":"Satoshi's Chosen","emoji":"💎","desc":"Mined a lucky hash (under 1,000,000) 1,000 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_1":{"name":"Off the Mark","emoji":"💨","desc":"Mined an unlucky hash (over 99,000,000) 1 time","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_5":{"name":"Cold Streak","emoji":"🧊","desc":"Mined an unlucky hash (over 99,000,000) 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_10":{"name":"Wrong Side of Zero","emoji":"🚫","desc":"Mined an unlucky hash (over 99,000,000) 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_50":{"name":"Perpetual Loser","emoji":"💔","desc":"Mined an unlucky hash (over 99,000,000) 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_100":{"name":"Cursed Miner","emoji":"⚰️","desc":"Mined an unlucky hash (over 99,000,000) 100 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_1000":{"name":"Proof of Pain","emoji":"🕱️","desc":"Mined an unlucky hash (over 99,000,000) 1,000 times","xp":0,"category":"","hidden":false,"serverAward":false},"market_listed_10":{"name":"Power Seller","emoji":"🏆","desc":"Listed 10 items in the Marketplace","xp":150,"category":"","hidden":false,"serverAward":true},"predict_correct_50":{"name":"Half-Oracle","emoji":"🌙","desc":"50 correct price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_accuracy_70":{"name":"Precision Forecaster","emoji":"🎯","desc":"Hit 70%+ accuracy across 20+ predictions","xp":150,"category":"","hidden":false,"serverAward":true},"fun_friday":{"name":"TGIF Pleb","emoji":"🍕","desc":"Visited on a Friday","xp":0,"category":"","hidden":false,"serverAward":false},"fun_weekend":{"name":"Weekend Warrior","emoji":"🏖️","desc":"Visited on a Saturday or Sunday","xp":0,"category":"","hidden":false,"serverAward":false},"fun_midnight":{"name":"Midnight Maxi","emoji":"🌕","desc":"Visited right at midnight (12:00 AM)","xp":0,"category":"","hidden":false,"serverAward":false},"fun_new_year":{"name":"New Year Stacker","emoji":"🎆","desc":"Visited on January 1st","xp":0,"category":"","hidden":false,"serverAward":false},"fun_bitcoin_birthday":{"name":"Bitcoin Birthday","emoji":"🎂","desc":"Visited on Jan 3 — Genesis Block Day","xp":0,"category":"","hidden":false,"serverAward":false},"fun_halving_day":{"name":"Halving Day","emoji":"✂️","desc":"Visited on April 20 — the spirit of the halving","xp":0,"category":"","hidden":false,"serverAward":false},"fun_pi_day":{"name":"Pi Day Pleb","emoji":"🥧","desc":"Visited on March 14 (3.14) — Bitcoiners appreciate irrational numbers too","xp":0,"category":"","hidden":false,"serverAward":false},"fun_whitepaper_day":{"name":"Whitepaper Day","emoji":"📜","desc":"Visited on Oct 31 — Bitcoin Whitepaper Anniversary","xp":0,"category":"","hidden":false,"serverAward":false},"set_beats_complete":{"name":"Beats Maestro","emoji":"🎤","desc":"Completed The Beats Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_daily_complete":{"name":"Challenge Master","emoji":"🏅","desc":"Completed The Daily Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_irl_complete":{"name":"Community Anchor","emoji":"🌍","desc":"Completed The IRL Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_lightning_complete":{"name":"Lightning Lord","emoji":"⚡","desc":"Completed The Lightning Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_pow_complete":{"name":"Distance Legend","emoji":"🌍","desc":"Completed The Proof of Walk Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_profile_complete":{"name":"Archive Legend","emoji":"🦌","desc":"Completed The Profile Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_spin_complete":{"name":"Wheel Master","emoji":"🎰","desc":"Completed The Wheel Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_tctv_complete":{"name":"Timechain Veteran","emoji":"🛸","desc":"Completed The Timechain TV Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_trails_complete":{"name":"Trail Blazer","emoji":"🏔️","desc":"Completed The Trails Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_trifecta_complete":{"name":"Trifecta God","emoji":"🌞","desc":"Completed The Trifecta Set","xp":2000,"category":"","hidden":true,"serverAward":true},"jack_of_all":{"name":"Jack of All Trades","emoji":"🃏","desc":"Earned at least one badge in every major category","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_10":{"name":"flex_steak_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_25":{"name":"flex_steak_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_100":{"name":"flex_steak_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_1000":{"name":"flex_steak_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sunlight_10":{"name":"flex_sunlight_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sunlight_25":{"name":"flex_sunlight_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sunlight_100":{"name":"flex_sunlight_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sunlight_1000":{"name":"flex_sunlight_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_dca_10":{"name":"flex_dca_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_dca_25":{"name":"flex_dca_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_dca_100":{"name":"flex_dca_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_dca_1000":{"name":"flex_dca_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_custody_10":{"name":"flex_custody_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_custody_25":{"name":"flex_custody_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_custody_100":{"name":"flex_custody_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_custody_1000":{"name":"flex_custody_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lift_10":{"name":"flex_lift_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lift_25":{"name":"flex_lift_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lift_100":{"name":"flex_lift_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lift_1000":{"name":"flex_lift_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meetup_10":{"name":"flex_meetup_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meetup_25":{"name":"flex_meetup_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meetup_100":{"name":"flex_meetup_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meetup_1000":{"name":"flex_meetup_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lightning_10":{"name":"flex_lightning_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lightning_25":{"name":"flex_lightning_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lightning_100":{"name":"flex_lightning_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lightning_1000":{"name":"flex_lightning_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_read_10":{"name":"flex_read_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_read_25":{"name":"flex_read_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_read_100":{"name":"flex_read_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_read_1000":{"name":"flex_read_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sleep_10":{"name":"flex_sleep_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sleep_25":{"name":"flex_sleep_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sleep_100":{"name":"flex_sleep_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sleep_1000":{"name":"flex_sleep_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_nokyc_10":{"name":"flex_nokyc_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_nokyc_25":{"name":"flex_nokyc_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_nokyc_100":{"name":"flex_nokyc_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_nokyc_1000":{"name":"flex_nokyc_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_node_10":{"name":"flex_node_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_node_25":{"name":"flex_node_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_node_100":{"name":"flex_node_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_node_1000":{"name":"flex_node_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_cold_10":{"name":"flex_cold_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_cold_25":{"name":"flex_cold_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_cold_100":{"name":"flex_cold_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_cold_1000":{"name":"flex_cold_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_fast_10":{"name":"flex_fast_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_fast_25":{"name":"flex_fast_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_fast_100":{"name":"flex_fast_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_fast_1000":{"name":"flex_fast_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_walk_10":{"name":"flex_walk_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_walk_25":{"name":"flex_walk_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_walk_100":{"name":"flex_walk_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_walk_1000":{"name":"flex_walk_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_journal_10":{"name":"flex_journal_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_journal_25":{"name":"flex_journal_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_journal_100":{"name":"flex_journal_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_journal_1000":{"name":"flex_journal_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meditate_10":{"name":"flex_meditate_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meditate_25":{"name":"flex_meditate_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meditate_100":{"name":"flex_meditate_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meditate_1000":{"name":"flex_meditate_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_teach_10":{"name":"flex_teach_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_teach_25":{"name":"flex_teach_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_teach_100":{"name":"flex_teach_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_teach_1000":{"name":"flex_teach_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_water_10":{"name":"flex_water_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_water_25":{"name":"flex_water_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_water_100":{"name":"flex_water_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_water_1000":{"name":"flex_water_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gratitude_10":{"name":"flex_gratitude_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gratitude_25":{"name":"flex_gratitude_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gratitude_100":{"name":"flex_gratitude_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gratitude_1000":{"name":"flex_gratitude_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_verify_10":{"name":"flex_verify_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_verify_25":{"name":"flex_verify_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_verify_100":{"name":"flex_verify_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_verify_1000":{"name":"flex_verify_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_focus_10":{"name":"flex_focus_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_focus_25":{"name":"flex_focus_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_focus_100":{"name":"flex_focus_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_focus_1000":{"name":"flex_focus_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_risk_10":{"name":"flex_risk_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_risk_25":{"name":"flex_risk_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_risk_100":{"name":"flex_risk_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_risk_1000":{"name":"flex_risk_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pattern_10":{"name":"flex_pattern_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pattern_25":{"name":"flex_pattern_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pattern_100":{"name":"flex_pattern_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pattern_1000":{"name":"flex_pattern_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_findq_10":{"name":"flex_findq_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_findq_25":{"name":"flex_findq_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_findq_100":{"name":"flex_findq_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_findq_1000":{"name":"flex_findq_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_noleverage_10":{"name":"flex_noleverage_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_noleverage_25":{"name":"flex_noleverage_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_noleverage_100":{"name":"flex_noleverage_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_noleverage_1000":{"name":"flex_noleverage_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gunrange_10":{"name":"flex_gunrange_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gunrange_25":{"name":"flex_gunrange_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gunrange_100":{"name":"flex_gunrange_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gunrange_1000":{"name":"flex_gunrange_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_10":{"name":"flex_sellchairs_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_25":{"name":"flex_sellchairs_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_100":{"name":"flex_sellchairs_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_1000":{"name":"flex_sellchairs_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_starebtc_10":{"name":"flex_starebtc_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_starebtc_25":{"name":"flex_starebtc_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_starebtc_100":{"name":"flex_starebtc_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_starebtc_1000":{"name":"flex_starebtc_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_10":{"name":"flex_itoldyou_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_25":{"name":"flex_itoldyou_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_100":{"name":"flex_itoldyou_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_1000":{"name":"flex_itoldyou_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_10":{"name":"flex_pumpndump_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_25":{"name":"flex_pumpndump_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_100":{"name":"flex_pumpndump_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_1000":{"name":"flex_pumpndump_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"profile_complete":{"name":"Filled In","emoji":"🪪","desc":"Added a username, bio, and country","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"first_peer":{"name":"First Peer","emoji":"🧡","desc":"Connected with your first peer on the Bitcoin Education Archive","xp":10,"category":"","hidden":false,"serverAward":true},"peer_network_10":{"name":"Node Runner","emoji":"🕸️","desc":"Built a peer network of 10 people","xp":10,"category":"","hidden":false,"serverAward":true},"peer_network_50":{"name":"Signal Booster","emoji":"📡","desc":"Connected with 50 peers — spreading the signal","xp":2000,"category":"","hidden":false,"serverAward":true},"peer_network_100":{"name":"Hub Node","emoji":"🌐","desc":"Connected with 100 peers — you are a hub on the network","xp":2000,"category":"","hidden":false,"serverAward":true},"peer_network_250":{"name":"Network Sovereign","emoji":"👑","desc":"Connected with 250 peers — sovereign node of the Archive","xp":2000,"category":"","hidden":false,"serverAward":true},"bip_360":{"name":"BIP-360 P2MR","emoji":"🛡️","desc":"Merged BIP-360: Pay-to-Merkle-Root (quantum-resistant script path)","xp":75,"category":"","hidden":false,"serverAward":true},"bip_119":{"name":"BIP-119 CTV","emoji":"📋","desc":"Merged BIP-119: OP_CHECKTEMPLATEVERIFY covenants","xp":75,"category":"","hidden":false,"serverAward":true},"bip_347":{"name":"BIP-347 OP_CAT","emoji":"🐱","desc":"Merged BIP-347: OP_CAT for covenants and contracts","xp":75,"category":"","hidden":false,"serverAward":true},"bip_118":{"name":"BIP-118 ANYPREVOUT","emoji":"🔗","desc":"Merged BIP-118: SIGHASH_ANYPREVOUT for eltoo","xp":75,"category":"","hidden":false,"serverAward":true},"bip_352":{"name":"BIP-352 Silent Payments","emoji":"🤫","desc":"Merged BIP-352: Silent Payments","xp":75,"category":"","hidden":false,"serverAward":true},"bip_348":{"name":"BIP-348 CSFS","emoji":"✍️","desc":"Merged BIP-348: OP_CHECKSIGFROMSTACK","xp":75,"category":"","hidden":false,"serverAward":true},"bip_349":{"name":"BIP-349 INTERNALKEY","emoji":"🔑","desc":"Merged BIP-349: OP_INTERNALKEY","xp":75,"category":"","hidden":false,"serverAward":true},"bip_443":{"name":"BIP-443 CCV","emoji":"📦","desc":"Merged BIP-443: OP_CHECKCONTRACTVERIFY","xp":75,"category":"","hidden":false,"serverAward":true},"bip_353":{"name":"BIP-353 DNS Payments","emoji":"🌐","desc":"Merged BIP-353: DNS Payment Instructions","xp":75,"category":"","hidden":false,"serverAward":true},"bip_324":{"name":"BIP-324 P2Pv2","emoji":"🔐","desc":"Merged BIP-324: encrypted P2P transport","xp":75,"category":"","hidden":false,"serverAward":true},"bip_85":{"name":"BIP-85 Entropy","emoji":"🌱","desc":"Merged BIP-85: deterministic entropy from BIP32","xp":75,"category":"","hidden":false,"serverAward":true},"race_10k_finisher":{"name":"Ran the Race","emoji":"🏁","desc":"Contributed to a faction in a race to 10,000","xp":50,"category":"","hidden":false,"serverAward":true},"race_champion_hornets":{"name":"Hive Mind Champion","emoji":"🐝","desc":"Cyber Hornets won the race to 10,000 and you helped","xp":150,"category":"","hidden":false,"serverAward":true},"race_champion_badgers":{"name":"Honey Badger Don't Care Champion","emoji":"🦡","desc":"Honey Badgers won the race to 10,000 and you helped","xp":150,"category":"","hidden":false,"serverAward":true},"race_still_buzzing":{"name":"Still Buzzing","emoji":"🐝","desc":"Cyber Hornets fought to the finish in a race to 10,000. Still buzzing.","xp":75,"category":"","hidden":false,"serverAward":true},"race_badger_dont_quit":{"name":"Badger Don't Quit","emoji":"🦡","desc":"Honey Badgers fought to the finish in a race to 10,000. Badger don't quit.","xp":75,"category":"","hidden":false,"serverAward":true},"bip_86":{"name":"BIP-86 P2TR Keys","emoji":"🪙","desc":"Merged BIP-86: single-key P2TR derivation","xp":75,"category":"","hidden":false,"serverAward":true},"sf_100000_hashes":{"name":"Hundred Thousand Hashes","emoji":"⛏️","desc":"Contributed 100,000 Satoshi's Favor hashes","xp":2000,"category":"Favor","hidden":false,"serverAward":true},"gift_open_1":{"name":"Unwrapped","emoji":"🎁","desc":"Opened your first gift","xp":10,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_25":{"name":"Ribbon Cutter","emoji":"🎀","desc":"Opened 25 gifts","xp":50,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_100":{"name":"Present Pro","emoji":"🎁","desc":"Opened 100 gifts","xp":150,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_500":{"name":"Gift Hoarder","emoji":"📦","desc":"Opened 500 gifts","xp":500,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_1500":{"name":"Endless Wrapping","emoji":"♾️","desc":"Opened 1,500 gifts","xp":2000,"category":"Open Hand","hidden":false,"serverAward":true},"gift_lucky_shoutout":{"name":"Nacho's Pick","emoji":"📣","desc":"A gift's Nacho shoutout was posted","xp":50,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_1":{"name":"Gift Giver","emoji":"🎁","desc":"A peer used a key you sent","xp":10,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_10":{"name":"Generous","emoji":"🎁","desc":"Peers used 10 keys you sent","xp":150,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_50":{"name":"Santa Sats","emoji":"🎅","desc":"Peers used 50 keys you sent","xp":500,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_200":{"name":"Key Philanthropist","emoji":"🗝️","desc":"Peers used 200 keys you sent","xp":2000,"category":"Open Hand","hidden":false,"serverAward":true},"key_peers_5":{"name":"Keymaster","emoji":"🔑","desc":"5 different peers used a key you sent","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"key_peers_21":{"name":"Web of Trust","emoji":"🕸️","desc":"21 different peers used a key you sent","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"cipher_peer_key_1":{"name":"Borrowed Key","emoji":"🔐","desc":"Opened a cipher with a peer's key","xp":10,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_peer_key_25":{"name":"Trusted Circle","emoji":"🔐","desc":"Opened 25 ciphers with peers' keys","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_peer_key_100":{"name":"Shared Secrets","emoji":"🔐","desc":"Opened 100 ciphers with peers' keys","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_full_ring":{"name":"Full Keyring","emoji":"💍","desc":"Opened 21 ciphers in one day","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_1":{"name":"Cracked the Vault","emoji":"⚡","desc":"Received your first paid cipher sats win","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_5":{"name":"Vault Regular","emoji":"⚡","desc":"Received 5 paid cipher sats wins","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_10k":{"name":"Whale Cipher","emoji":"🐳","desc":"A paid cipher win of 10,000 sats or more","xp":2000,"category":"Codebreaker","hidden":false,"serverAward":true},"peer_level_2":{"name":"Channel Opened","emoji":"🟨","desc":"A peer pair reached Opening Channel","xp":10,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_3":{"name":"Routing Nodes","emoji":"🟧","desc":"A peer pair reached Routing Nodes","xp":50,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_4":{"name":"Adjusted Fees","emoji":"🟦","desc":"A peer pair reached Adjusted Fees","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_5":{"name":"Balanced Liquidity","emoji":"🟪","desc":"A peer pair reached Balanced Liquidity","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_6":{"name":"Wumbo Channel","emoji":"⚡","desc":"A peer pair reached Wumbo Channel","xp":2000,"category":"Peer Network","hidden":false,"serverAward":true},"peer_hub_5":{"name":"Lightning Hub","emoji":"🌐","desc":"5 peers at Routing Nodes or higher","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"topic_comment_1":{"name":"Chimed In","emoji":"💬","desc":"A counted comment on a topic","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_10":{"name":"Discussion Regular","emoji":"💬","desc":"10 counted topic comments","xp":50,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_50":{"name":"Thread Weaver","emoji":"🧵","desc":"50 counted topic comments","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_250":{"name":"Town Crier","emoji":"📢","desc":"250 counted topic comments","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"topic_channels_10":{"name":"Well-Rounded","emoji":"📚","desc":"Counted comments in 10 different topics","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"shop_10":{"name":"Regular Customer","emoji":"🛒","desc":"Made 10 purchases in Nacho's Nook","xp":50,"category":"Nook","hidden":false,"serverAward":true},"shop_50":{"name":"Nook VIP","emoji":"🛒","desc":"Made 50 purchases in Nacho's Nook","xp":150,"category":"Nook","hidden":false,"serverAward":true},"raffle_entered":{"name":"Feeling Lucky","emoji":"🎟️","desc":"Bought a raffle ticket with orange tickets","xp":10,"category":"Raffle","hidden":false,"serverAward":true},"raffle_10":{"name":"Ticket Stacker","emoji":"🎟️","desc":"Bought 10 raffle tickets with orange tickets","xp":50,"category":"Raffle","hidden":false,"serverAward":true},"raffle_50":{"name":"Regular Drawer","emoji":"🎲","desc":"Bought 50 raffle tickets with orange tickets","xp":150,"category":"Raffle","hidden":false,"serverAward":true},"raffle_250":{"name":"High Roller","emoji":"🎰","desc":"Bought 250 raffle tickets with orange tickets","xp":500,"category":"Raffle","hidden":false,"serverAward":true},"raffle_1000":{"name":"House Favorite","emoji":"🏆","desc":"Bought 1,000 raffle tickets with orange tickets","xp":2000,"category":"Raffle","hidden":false,"serverAward":true},"raffle_winner":{"name":"Raffle Champion","emoji":"🏆","desc":"Won the monthly orange-ticket raffle","xp":500,"category":"Raffle","hidden":false,"serverAward":true},"predict_top_week":{"name":"Weekly Oracle","emoji":"🔮","desc":"Paid as a weekly Top Predictor","xp":150,"category":"Oracle","hidden":false,"serverAward":true},"predict_top_week_5":{"name":"Seasoned Oracle","emoji":"🔮","desc":"Paid as a weekly Top Predictor 5 times","xp":500,"category":"Oracle","hidden":false,"serverAward":true},"predict_top_month":{"name":"Monthly Oracle","emoji":"🌕","desc":"Paid as a monthly Top Predictor","xp":500,"category":"Oracle","hidden":false,"serverAward":true},"totp_enabled":{"name":"Fort Knox","emoji":"🔒","desc":"Turned on an authenticator","xp":50,"category":"Sovereign Setup","hidden":false,"serverAward":true},"faction_chosen":{"name":"Pledged","emoji":"🏴","desc":"Chose a faction","xp":10,"category":"Sovereign Setup","hidden":false,"serverAward":true},"onboarding_complete":{"name":"Welcome Aboard","emoji":"🧭","desc":"Finished onboarding","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"push_enabled":{"name":"Ring the Bell","emoji":"🔔","desc":"Turned on push notifications","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"the_completionist":{"name":"the_completionist","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"quest_legend":{"name":"quest_legend","emoji":"⚔️","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"hash_lord":{"name":"hash_lord","emoji":"☄️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hash_god":{"name":"hash_god","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_chosen":{"name":"satoshis_chosen","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"block_solver":{"name":"block_solver","emoji":"🌞","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hodler_supreme":{"name":"hodler_supreme","emoji":"🪩","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sovereign_individual":{"name":"sovereign_individual","emoji":"🗽","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_satellite":{"name":"the_satellite","emoji":"🛰️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"timechain_surfer":{"name":"timechain_surfer","emoji":"🏄","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chat_legend":{"name":"chat_legend","emoji":"📯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_devoted":{"name":"the_devoted","emoji":"💠","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_legend":{"name":"pvp_legend","emoji":"🥇","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"raid_warlord":{"name":"raid_warlord","emoji":"🔱","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"dragon_slayer":{"name":"dragon_slayer","emoji":"🐲","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_viral_plebian":{"name":"the_viral_plebian","emoji":"👑","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_disciple":{"name":"satoshis_disciple","emoji":"🟠","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trifecta_legend":{"name":"trifecta_legend","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"double_scholar":{"name":"double_scholar","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trivia_titan":{"name":"trivia_titan","emoji":"🏅","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"the_devotee":{"name":"the_devotee","emoji":"🔱","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"vinyl_master":{"name":"vinyl_master","emoji":"🎼","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nachos_confidant":{"name":"nachos_confidant","emoji":"🤫","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"regional_leader":{"name":"regional_leader","emoji":"🌆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"twenty_one_million":{"name":"twenty_one_million","emoji":"₿","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"proof_of_pain":{"name":"proof_of_pain","emoji":"🕱️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trail_master":{"name":"trail_master","emoji":"🏁","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"to_the_moon":{"name":"to_the_moon","emoji":"🌕","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"democracy_maxi":{"name":"democracy_maxi","emoji":"⚖️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sat_slinger":{"name":"sat_slinger","emoji":"💰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_darling":{"name":"community_darling","emoji":"🌟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"time_traveler":{"name":"time_traveler","emoji":"⏳","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_long_walker":{"name":"the_long_walker","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chancellor":{"name":"chancellor","emoji":"📰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_archivist_t":{"name":"the_archivist_t","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hall_of_fame_t":{"name":"hall_of_fame_t","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_revenge_t":{"name":"satoshis_revenge_t","emoji":"⚔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_vendetta_t":{"name":"satoshis_vendetta_t","emoji":"🗡️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_ghost_t":{"name":"satoshis_ghost_t","emoji":"👻","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_covenant_t":{"name":"satoshis_covenant_t","emoji":"📜","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_cipher_t":{"name":"satoshis_cipher_t","emoji":"🔐","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"grand_scholar":{"name":"grand_scholar","emoji":"🎓","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"jack_of_all_t":{"name":"jack_of_all_t","emoji":"🃏","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"master_miner_t":{"name":"master_miner_t","emoji":"⛏️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshi_scholar_t":{"name":"satoshi_scholar_t","emoji":"🎓","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_pillar_t":{"name":"community_pillar_t","emoji":"🌐","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"diamond_hands_set_t":{"name":"diamond_hands_set_t","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"arena_champion_t":{"name":"arena_champion_t","emoji":"👑","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"archive_builder_t":{"name":"archive_builder_t","emoji":"🔧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"world_traveler_t":{"name":"world_traveler_t","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"bitcoin_cal_hero_t":{"name":"bitcoin_cal_hero_t","emoji":"🎊","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"challenge_master_t":{"name":"challenge_master_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"timechain_veteran_t":{"name":"timechain_veteran_t","emoji":"🛸","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"lightning_lord_t":{"name":"lightning_lord_t","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trail_blazer_t":{"name":"trail_blazer_t","emoji":"🏔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"beats_maestro_t":{"name":"beats_maestro_t","emoji":"🎤","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trifecta_god_t":{"name":"trifecta_god_t","emoji":"🌞","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"irl_set_t":{"name":"irl_set_t","emoji":"🏟️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"spin_set_t":{"name":"spin_set_t","emoji":"🎰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hive_mind_champion":{"name":"hive_mind_champion","emoji":"🐝","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"honey_badger_champion":{"name":"Core Contributor","emoji":"🦡","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"still_buzzing":{"name":"Core Contributor","emoji":"🐝","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"badger_dont_quit":{"name":"Core Contributor","emoji":"🦡","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"core_contributor":{"name":"Core Contributor","emoji":"🔧","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"pow_set_t":{"name":"pow_set_t","emoji":"👟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chat_immortal_t":{"name":"chat_immortal_t","emoji":"♾️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"reaction_god_t":{"name":"reaction_god_t","emoji":"🔮","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"dj_legend_t":{"name":"dj_legend_t","emoji":"🎛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"super_fan_t":{"name":"super_fan_t","emoji":"🌟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"audiophile_t":{"name":"audiophile_t","emoji":"🎧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"forum_legend_t":{"name":"forum_legend_t","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"staff_writer_t":{"name":"staff_writer_t","emoji":"🗞️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"unstoppable_pvp_t":{"name":"unstoppable_pvp_t","emoji":"💥","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"diamond_hands_100_t":{"name":"diamond_hands_100_t","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"wheel_addict_t":{"name":"wheel_addict_t","emoji":"🎡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"century_spinner_t":{"name":"century_spinner_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"precision_forecaster_t":{"name":"precision_forecaster_t","emoji":"🎯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nostradamus_t":{"name":"nostradamus_t","emoji":"🔮","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"flex_legend_t":{"name":"flex_legend_t","emoji":"🦁","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"full_stack_human_t":{"name":"full_stack_human_t","emoji":"🧬","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"legend_mode_t":{"name":"legend_mode_t","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nachos_bestie_t":{"name":"nachos_bestie_t","emoji":"🧡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"super_spreader_t":{"name":"super_spreader_t","emoji":"📡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sat_hoarder_t":{"name":"sat_hoarder_t","emoji":"🏦","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"favor_champion_t":{"name":"favor_champion_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"golden_nonce_t":{"name":"golden_nonce_t","emoji":"✨","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"asic_mode_t":{"name":"asic_mode_t","emoji":"🖥️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"summit_conqueror_t":{"name":"summit_conqueror_t","emoji":"🏔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"pow_titan_t":{"name":"pow_titan_t","emoji":"🌍","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"story_master_t":{"name":"story_master_t","emoji":"🦧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"scene_regular_t":{"name":"scene_regular_t","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"tip_magnet_t":{"name":"tip_magnet_t","emoji":"🧲","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_hero_t":{"name":"community_hero_t","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_beats":{"name":"The Beats Set","emoji":"🎵","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_builder":{"name":"The Builder Set","emoji":"🏗️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_fun":{"name":"The Calendar Set","emoji":"📅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_daily":{"name":"The Daily Set","emoji":"🎯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_explorer":{"name":"The Explorer Set","emoji":"🧭","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_pvp":{"name":"The Fighter Set","emoji":"⚔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_irl":{"name":"The IRL Set","emoji":"🤝","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_lightning":{"name":"The Lightning Set","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_miner":{"name":"The Miner Set","emoji":"⛏️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_pow":{"name":"The Proof of Walk Set","emoji":"🚶","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_scholar":{"name":"The Scholar Set","emoji":"📚","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_social":{"name":"The Social Set","emoji":"💬","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_streak":{"name":"The Streak Set","emoji":"🔥","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_tctv":{"name":"The Timechain TV Set","emoji":"📺","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_trails":{"name":"The Trails Set","emoji":"🥾","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_trifecta":{"name":"The Trifecta Set","emoji":"🔱","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_spin":{"name":"The Wheel Set","emoji":"🎡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_profile":{"name":"The Profile Set","emoji":"👤","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_daily_five":{"name":"Daily Five Set","emoji":"🖐️","desc":"Completed the Daily Five collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_voice":{"name":"Community Voice Set","emoji":"💬","desc":"Completed the Community Voice collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_tv":{"name":"Prime Time Set","emoji":"📺","desc":"Completed the Prime Time collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_trader":{"name":"Open for Business Set","emoji":"🏪","desc":"Completed the Open for Business collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_codebreaker":{"name":"Codebreaker Set","emoji":"🔐","desc":"Completed the Codebreaker collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_generous":{"name":"Open Hand Set","emoji":"🎁","desc":"Completed the Open Hand collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_network":{"name":"Peer Network Set","emoji":"🤝","desc":"Completed the Peer Network collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_gladiator":{"name":"Gladiator Set","emoji":"⚔️","desc":"Completed the Gladiator collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_scholar_daily":{"name":"Daily Scholar Set","emoji":"📚","desc":"Completed the Daily Scholar collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_newcomer":{"name":"Welcome Aboard Set","emoji":"🧭","desc":"Completed the Welcome Aboard collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_favor":{"name":"Favor of Satoshi Set","emoji":"🔱","desc":"Completed the Favor of Satoshi collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_oracle":{"name":"Oracle Set","emoji":"🔮","desc":"Completed the Oracle collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_sovereign":{"name":"Sovereign Setup Set","emoji":"🔒","desc":"Completed the Sovereign Setup collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_raffle":{"name":"Raffle Regular Set","emoji":"🎟️","desc":"Completed the Raffle Regular collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"nacho_friend":{"name":"Nacho's Friend","emoji":"🦌","desc":"Interact with Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"genesis":{"name":"Genesis Reader","emoji":"📜","desc":"Read the whitepaper channel","xp":10,"category":"","hidden":false,"serverAward":true},"nacho_curious":{"name":"Curious Deer","emoji":"❓","desc":"Ask Nacho your first question","xp":0,"category":"","hidden":false,"serverAward":false},"ticket_bronze":{"name":"Ticket Fish","emoji":"🐟","desc":"Earn 25 Orange Tickets","xp":150,"category":"","hidden":false,"serverAward":true},"ticket_silver":{"name":"Ticket Shark","emoji":"🦈","desc":"Earn 50 Orange Tickets","xp":150,"category":"","hidden":false,"serverAward":true},"ticket_gold":{"name":"Ticket Whale","emoji":"🐋","desc":"Earn 100 Orange Tickets","xp":500,"category":"","hidden":false,"serverAward":true},"nacho_10q":{"name":"Inquisitive Buck","emoji":"🔍","desc":"Ask Nacho 10 questions","xp":0,"category":"","hidden":false,"serverAward":false},"collector":{"name":"Collector","emoji":"💎","desc":"Save 10+ topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"first_post":{"name":"PlebTalk Voice","emoji":"📣","desc":"Make your first Pleb Talk post","xp":10,"category":"","hidden":false,"serverAward":true},"first_reply":{"name":"Conversationalist","emoji":"💬","desc":"Reply to a forum post","xp":10,"category":"","hidden":false,"serverAward":true},"market_seller":{"name":"Shopkeeper","emoji":"🏪","desc":"List an item on Lightning Mart","xp":10,"category":"","hidden":false,"serverAward":true},"market_buyer":{"name":"Shopper","emoji":"🛍️","desc":"Contact a seller on the marketplace","xp":10,"category":"","hidden":false,"serverAward":true},"speed_runner":{"name":"Speed Runner","emoji":"⚡","desc":"Visit 15+ channels in one session","xp":0,"category":"","hidden":true,"serverAward":false},"scholar":{"name":"Bitcoin Scholar","emoji":"🎓","desc":"Pass the Scholar Certification","xp":150,"category":"","hidden":true,"serverAward":true},"nacho_20q":{"name":"20 Questions","emoji":"🏅","desc":"Ask Nacho 20 questions","xp":0,"category":"","hidden":true,"serverAward":false},"marathon":{"name":"Marathon Reader","emoji":"🏃","desc":"Spent 30+ minutes reading in one session","xp":0,"category":"","hidden":true,"serverAward":false},"early_adopter":{"name":"Early Adopter","emoji":"🌅","desc":"Browsing between 5am and 7am","xp":0,"category":"","hidden":true,"serverAward":false},"weekend_warrior":{"name":"Weekend Warrior","emoji":"🎉","desc":"Learning Bitcoin on a weekend","xp":0,"category":"","hidden":true,"serverAward":false},"triple_threat":{"name":"Triple Threat","emoji":"🎯","desc":"Completed a quest, sent a chat message, and read a channel in one session","xp":0,"category":"","hidden":true,"serverAward":false},"nacho_50q":{"name":"Nacho Sage","emoji":"🧙","desc":"Ask Nacho 50 questions","xp":0,"category":"","hidden":true,"serverAward":false},"bookmark_collector":{"name":"Bookmark Hoarder","emoji":"📚","desc":"Bookmarked 20+ messages","xp":0,"category":"","hidden":true,"serverAward":false},"pvp_streak":{"name":"Undefeated","emoji":"🔱","desc":"Won 5 PVP battles in a row","xp":0,"category":"","hidden":true,"serverAward":false},"sats_maxed":{"name":"Faucet King","emoji":"👑","desc":"Claimed all 15,000 sats from the faucet","xp":2000,"category":"","hidden":true,"serverAward":true},"streak_freeze":{"name":"Ice Shield","emoji":"🧊","desc":"Used a streak freeze to save your streak","xp":50,"category":"","hidden":true,"serverAward":true},"nacho_closet_full":{"name":"Fashionista","emoji":"👗","desc":"Unlocked all Nacho closet items from the spin wheel","xp":0,"category":"","hidden":true,"serverAward":false},"ghost_reader":{"name":"Ghost Reader","emoji":"👻","desc":"Visited the archive every day for a week without earning any points","xp":150,"category":"","hidden":true,"serverAward":true},"whitepaper_pilgrim":{"name":"Whitepaper Pilgrim","emoji":"📜","desc":"Read the whitepaper channel 10 times in separate sessions","xp":0,"category":"","hidden":true,"serverAward":false},"insomniac":{"name":"Insomniac","emoji":"🌑","desc":"Visited the archive between 2am and 4am on 3 separate occasions","xp":0,"category":"","hidden":true,"serverAward":false},"contrarian":{"name":"The Contrarian","emoji":"🙃","desc":"Voted against the majority in 10 daily polls","xp":0,"category":"","hidden":true,"serverAward":false},"block_42":{"name":"Block 42","emoji":"🎱","desc":"Discovered something hidden in the archive","xp":0,"category":"","hidden":true,"serverAward":false},"rabbit_hole":{"name":"Rabbit Hole","emoji":"🕳️","desc":"Spent 3 hours straight learning in one session","xp":0,"category":"","hidden":true,"serverAward":false},"the_plebeian":{"name":"The Plebeian","emoji":"🫡","desc":"Reached the leaderboard top 100 without a single referral","xp":0,"category":"","hidden":true,"serverAward":false},"silent_donor":{"name":"Silent Donor","emoji":"🤫","desc":"Donated XP to charity without ever sharing your referral link","xp":150,"category":"","hidden":true,"serverAward":true},"dust_collector":{"name":"Dust Collector","emoji":"🧹","desc":"Claimed sats from the faucet 21 days in a row","xp":0,"category":"","hidden":true,"serverAward":false},"hash_obsessed":{"name":"Hash Obsessed","emoji":"⛏️","desc":"Contributed 25,000 hashes to Satoshi's Favor","xp":2000,"category":"","hidden":true,"serverAward":true},"search_sleuth":{"name":"Search Sleuth","emoji":"🔎","desc":"Used every search in the archive — topics, users, badges, forum, marketplace, beats, and GIFs","xp":0,"category":"","hidden":true,"serverAward":false},"q__":{"name":"q__","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"profile_frame":{"name":"Profile Frame","emoji":"🏅","desc":"Exclusive border on your profile card","xp":0,"category":"","hidden":false,"serverAward":false},"chat_flair":{"name":"Chat Flair","emoji":"🏅","desc":"Special badge next to your name in chat","xp":0,"category":"","hidden":false,"serverAward":false},"pinned_badge":{"name":"Pinned Badge","emoji":"🏅","desc":"Showcase a permanent achievement badge","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_skin_nook":{"name":"Exclusive Nacho Skin","emoji":"🏅","desc":"Rare Nacho avatar — Nook exclusive!","xp":0,"category":"","hidden":false,"serverAward":false},"steak":{"name":"Eat Steak","emoji":"🥩","desc":"Fuel up like a carnivore maxi","xp":0,"category":"","hidden":false,"serverAward":false},"sunlight":{"name":"Get Sunlight","emoji":"☀️","desc":"Touch grass. Outside. On purpose.","xp":0,"category":"","hidden":false,"serverAward":false},"dca":{"name":"DCA Bitcoin","emoji":"📈","desc":"Stack sats on schedule. No emotion.","xp":0,"category":"","hidden":false,"serverAward":false},"custody":{"name":"Self-Custody","emoji":"🔑","desc":"Not your keys, not your coins.","xp":0,"category":"","hidden":false,"serverAward":false},"lift":{"name":"Lift Weights","emoji":"🏋️","desc":"Proof of strength. Every rep counts.","xp":0,"category":"","hidden":false,"serverAward":false},"meetup":{"name":"Host a Meetup","emoji":"🤝","desc":"Orange-pill your city. IRL > URL.","xp":0,"category":"","hidden":false,"serverAward":false},"lightning":{"name":"Spend via Lightning","emoji":"⚡","desc":"Circular economy. Spend and re-stack.","xp":0,"category":"","hidden":false,"serverAward":false},"read":{"name":"Read Bitcoin","emoji":"📚","desc":"One page of Saifedean a day.","xp":0,"category":"","hidden":false,"serverAward":false},"sleep":{"name":"Sleep 8 Hours","emoji":"😴","desc":"Low time-preference recovery.","xp":0,"category":"","hidden":false,"serverAward":false},"nokyc":{"name":"Buy No-KYC","emoji":"🕵️","desc":"Preserve your privacy. Stay sovereign.","xp":0,"category":"","hidden":false,"serverAward":false},"node":{"name":"Run Your Node","emoji":"💻","desc":"Don't trust. Verify.","xp":0,"category":"","hidden":false,"serverAward":false},"cold":{"name":"Cold Plunge","emoji":"🧊","desc":"Hormetic stress. Bitcoin is similar.","xp":0,"category":"","hidden":false,"serverAward":false},"fast":{"name":"Intermittent Fast","emoji":"⏱️","desc":"Low glucose, high signal.","xp":0,"category":"","hidden":false,"serverAward":false},"walk":{"name":"Walk 10k Steps","emoji":"🚶","desc":"Proof of Walk. Calories are energy.","xp":0,"category":"","hidden":false,"serverAward":false},"journal":{"name":"Journal Today","emoji":"📝","desc":"Long-term thinking. Write it down.","xp":0,"category":"","hidden":false,"serverAward":false},"meditate":{"name":"Meditate","emoji":"🧘","desc":"Clear mind. Bitcoin is signal.","xp":0,"category":"","hidden":false,"serverAward":false},"teach":{"name":"Orange-Pill Someone","emoji":"🗣️","desc":"Share the truth. One person at a time.","xp":0,"category":"","hidden":false,"serverAward":false},"water":{"name":"Drink Water","emoji":"💧","desc":"Hydration is a low time preference act.","xp":0,"category":"","hidden":false,"serverAward":false},"gratitude":{"name":"Gratitude Practice","emoji":"🙏","desc":"Abundance mindset. Stack happiness.","xp":0,"category":"","hidden":false,"serverAward":false},"verify":{"name":"Verify a Transaction","emoji":"🔍","desc":"Trust no one. Not even Rufus.","xp":0,"category":"","hidden":false,"serverAward":false},"focus":{"name":"Focus Mode","emoji":"🐍","desc":"Clear your head. Guide the snake.","xp":0,"category":"","hidden":false,"serverAward":false},"risk":{"name":"Risk Assessment","emoji":"💣","desc":"Navigate uncertainty. Find the safe path.","xp":0,"category":"","hidden":false,"serverAward":false},"pattern":{"name":"Pattern Recognition","emoji":"🧩","desc":"Spot recurring patterns like a Bitcoiner.","xp":0,"category":"","hidden":false,"serverAward":false},"findq":{"name":"Spot the FED","emoji":"🏦","desc":"One impostor among the p's. Hunt it down.","xp":0,"category":"","hidden":false,"serverAward":false},"noleverage":{"name":"Avoid Leverage","emoji":"🧮","desc":"Stay humble. Do the math, not the margin.","xp":0,"category":"","hidden":false,"serverAward":false},"gunrange":{"name":"Gun Range","emoji":"🎯","desc":"Lock and load. Hit all three targets.","xp":0,"category":"","hidden":false,"serverAward":false},"sellchairs":{"name":"Sell Your Chairs","emoji":"🪑","desc":"Stack sats, not stuff. Color it in.","xp":0,"category":"","hidden":false,"serverAward":false},"starebtc":{"name":"Stare at the Price","emoji":"📈","desc":"Hold the candle. Zoom out. Never sell.","xp":0,"category":"","hidden":false,"serverAward":false},"itoldyou":{"name":"I Told You So","emoji":"🙏","desc":"Say it. They never listened.","xp":0,"category":"","hidden":false,"serverAward":false},"pumpndump":{"name":"Observe a Pump & Dump","emoji":"📉","desc":"Watch the rug pull happen in real time.","xp":0,"category":"","hidden":false,"serverAward":false},"p01":{"name":"p01","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p02":{"name":"p02","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p03":{"name":"p03","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p04":{"name":"p04","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p05":{"name":"p05","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p06":{"name":"p06","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p07":{"name":"p07","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p08":{"name":"p08","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p09":{"name":"p09","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p10":{"name":"p10","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p11":{"name":"p11","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p12":{"name":"p12","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p13":{"name":"p13","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p14":{"name":"p14","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p15":{"name":"p15","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p16":{"name":"p16","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p17":{"name":"p17","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p18":{"name":"p18","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p19":{"name":"p19","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p20":{"name":"p20","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p21":{"name":"p21","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p22":{"name":"p22","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p23":{"name":"p23","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p24":{"name":"p24","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p25":{"name":"p25","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p26":{"name":"p26","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p27":{"name":"p27","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p28":{"name":"p28","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p29":{"name":"p29","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p30":{"name":"p30","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p31":{"name":"p31","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p32":{"name":"p32","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p33":{"name":"p33","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p34":{"name":"p34","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p35":{"name":"p35","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p36":{"name":"p36","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p37":{"name":"p37","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p38":{"name":"p38","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p39":{"name":"p39","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p40":{"name":"p40","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p41":{"name":"p41","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p42":{"name":"p42","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p43":{"name":"p43","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p44":{"name":"p44","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p45":{"name":"p45","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p46":{"name":"p46","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p47":{"name":"p47","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p48":{"name":"p48","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p49":{"name":"p49","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p50":{"name":"p50","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p51":{"name":"p51","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p52":{"name":"p52","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p53":{"name":"p53","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p54":{"name":"p54","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p55":{"name":"p55","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p56":{"name":"p56","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p57":{"name":"p57","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p58":{"name":"p58","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p59":{"name":"p59","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p60":{"name":"p60","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p61":{"name":"p61","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p62":{"name":"p62","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p63":{"name":"p63","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p64":{"name":"p64","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p65":{"name":"p65","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p66":{"name":"p66","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p67":{"name":"p67","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p68":{"name":"p68","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p69":{"name":"p69","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p70":{"name":"p70","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p71":{"name":"p71","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p72":{"name":"p72","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p73":{"name":"p73","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p74":{"name":"p74","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p75":{"name":"p75","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p76":{"name":"p76","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p77":{"name":"p77","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p78":{"name":"p78","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p79":{"name":"p79","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p80":{"name":"p80","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"daily_five_1":{"name":"High Five","emoji":"🖐️","desc":"Finished all 5 daily challenges in one day","xp":10,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_7":{"name":"Five Alive","emoji":"🖐️","desc":"Finished the daily five on 7 days","xp":50,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_30":{"name":"Fivefold","emoji":"🖐️","desc":"Finished the daily five on 30 days","xp":150,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_100":{"name":"Perfect Hundred","emoji":"💯","desc":"Finished the daily five on 100 days","xp":500,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_streak_7":{"name":"Five-Day Fever","emoji":"🔥","desc":"Finished the daily five 7 days in a row","xp":150,"category":"Daily Five","hidden":false,"serverAward":true},"say_hi_1":{"name":"Hello World","emoji":"👋","desc":"Said hi in Global Chat","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_7":{"name":"Friendly Face","emoji":"👋","desc":"Said hi on 7 days","xp":50,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_30":{"name":"Town Greeter","emoji":"👋","desc":"Said hi on 30 days","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_100":{"name":"Mayor of Chat","emoji":"🎩","desc":"Said hi on 100 days","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"tctv_daily_1":{"name":"Tuned In Daily","emoji":"📺","desc":"Watched 10 minutes of Timechain TV in one day","xp":10,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_7":{"name":"Regular Viewer","emoji":"📺","desc":"Watched Timechain TV on 7 days","xp":50,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_30":{"name":"Prime Timer","emoji":"📺","desc":"Watched Timechain TV on 30 days","xp":150,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_100":{"name":"Network Exec","emoji":"📺","desc":"Watched Timechain TV on 100 days","xp":500,"category":"Prime Time","hidden":false,"serverAward":true},"reply_bonus_1":{"name":"Conversation Starter","emoji":"💬","desc":"Earned a reply bonus","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_25":{"name":"Good Listener","emoji":"💬","desc":"Earned 25 reply bonuses","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_100":{"name":"Thread Weaver","emoji":"🧵","desc":"Earned 100 reply bonuses","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_500":{"name":"Community Pillar","emoji":"🏛️","desc":"Earned 500 reply bonuses","xp":2000,"category":"Community Voice","hidden":false,"serverAward":true},"poll_days_7":{"name":"Voice of the People","emoji":"🗳️","desc":"Voted in the daily poll on 7 days","xp":50,"category":"Daily Scholar","hidden":false,"serverAward":true},"poll_days_30":{"name":"Poll Regular","emoji":"🗳️","desc":"Voted in the daily poll on 30 days","xp":150,"category":"Daily Scholar","hidden":false,"serverAward":true},"poll_days_100":{"name":"Poll Warden","emoji":"🗳️","desc":"Voted in the daily poll on 100 days","xp":500,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_7":{"name":"Quiz Regular","emoji":"📝","desc":"Finished a daily quiz on 7 days","xp":50,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_30":{"name":"Quiz Devotee","emoji":"📝","desc":"Finished a daily quiz on 30 days","xp":150,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_100":{"name":"Quiz Master","emoji":"📝","desc":"Finished a daily quiz on 100 days","xp":500,"category":"Daily Scholar","hidden":false,"serverAward":true},"sf_trifecta_10":{"name":"Favor Feeder","emoji":"🔱","desc":"Completed the daily trifecta 10 times","xp":150,"category":"Favor","hidden":false,"serverAward":true},"sf_trifecta_50":{"name":"Favor Regular","emoji":"🔱","desc":"Completed the daily trifecta 50 times","xp":500,"category":"Favor","hidden":false,"serverAward":true},"sf_trifecta_100":{"name":"Favor Keeper","emoji":"🔱","desc":"Completed the daily trifecta 100 times","xp":500,"category":"Favor","hidden":false,"serverAward":true},"peer_1":{"name":"First Peer","emoji":"🤝","desc":"Accepted your first peer","xp":50,"category":"Peer Network","hidden":false,"serverAward":true},"peer_3":{"name":"Small Circle","emoji":"🤝","desc":"Accepted 3 peers","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"peer_10":{"name":"Node Operator","emoji":"🕸️","desc":"Accepted 10 peers","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"peer_25":{"name":"Hub","emoji":"🌐","desc":"Accepted 25 peers","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"market_sold_1":{"name":"First Sale","emoji":"🏷️","desc":"Sold a listing that had a buyer message","xp":150,"category":"Open for Business","hidden":false,"serverAward":true},"market_sold_5":{"name":"Trusted Seller","emoji":"🏷️","desc":"Sold 5 listings that had a buyer message","xp":500,"category":"Open for Business","hidden":false,"serverAward":true},"cipher_1":{"name":"Decoder","emoji":"🔐","desc":"Opened your first cipher","xp":10,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_10":{"name":"Cryptographer","emoji":"🔐","desc":"Opened 10 ciphers","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_50":{"name":"Enigma","emoji":"🔐","desc":"Opened 50 ciphers","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_200":{"name":"Satoshi's Pen","emoji":"🖊️","desc":"Opened 200 ciphers","xp":2000,"category":"Codebreaker","hidden":false,"serverAward":true},"plebtalk_1":{"name":"First Words","emoji":"📣","desc":"Joined a PlebTalk session","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"plebtalk_10":{"name":"Regular Guest","emoji":"📣","desc":"Joined 10 PlebTalk sessions","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"plebtalk_50":{"name":"PlebTalk Host","emoji":"🎙️","desc":"Joined 50 PlebTalk sessions","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"col_learning_bonus":{"name":"Learning","emoji":"📚","desc":"Completed the Learning collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_daily_habits_bonus":{"name":"Daily Habits","emoji":"🎯","desc":"Completed the Daily Habits collection","xp":4150,"category":"Collections","hidden":true,"serverAward":false},"col_mining_bonus":{"name":"Mining","emoji":"⛏️","desc":"Completed the Mining collection","xp":500,"category":"Collections","hidden":true,"serverAward":false},"col_foresight_bonus":{"name":"Foresight and Luck","emoji":"🔮","desc":"Completed the Foresight and Luck collection","xp":1000,"category":"Collections","hidden":true,"serverAward":false},"col_arena_bonus":{"name":"Arena","emoji":"⚔️","desc":"Completed the Arena collection","xp":1150,"category":"Collections","hidden":true,"serverAward":false},"col_chat_forum_bonus":{"name":"Chat & Forum","emoji":"💬","desc":"Completed the Chat & Forum collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_peers_bonus":{"name":"Peers & Referrals","emoji":"🤝","desc":"Completed the Peers & Referrals collection","xp":500,"category":"Collections","hidden":true,"serverAward":false},"col_irl_bonus":{"name":"IRL Meetups","emoji":"🍻","desc":"Completed the IRL Meetups collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_lightning_bonus":{"name":"Lightning and Giving","emoji":"⚡","desc":"Completed the Lightning and Giving collection","xp":150,"category":"Collections","hidden":true,"serverAward":false},"col_builder_bonus":{"name":"Builder and Market","emoji":"🏗️","desc":"Completed the Builder and Market collection","xp":650,"category":"Collections","hidden":true,"serverAward":false},"col_tctv_bonus":{"name":"Timechain TV","emoji":"📺","desc":"Completed the Timechain TV collection","xp":150,"category":"Collections","hidden":true,"serverAward":false},"col_beats_bonus":{"name":"Beats & DJ","emoji":"🎵","desc":"Completed the Beats & DJ collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_profile_bonus":{"name":"Profile and Setup","emoji":"👤","desc":"Completed the Profile and Setup collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_fitness_bonus":{"name":"Fun and Fitness","emoji":"🚶","desc":"Completed the Fun and Fitness collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_bip_s1_bonus":{"name":"BIP Breakthroughs · Season 1","emoji":"📜","desc":"Completed the BIP Breakthroughs · Season 1 collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_proof_of_everything_bonus":{"name":"Proof of Everything","emoji":"🛡️","desc":"Completed the Proof of Everything collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_community_bonus":{"name":"Community","emoji":"💬","desc":"Completed the Community collection (retired)","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_entertainment_bonus":{"name":"Entertainment","emoji":"🎵","desc":"Completed the Entertainment collection (retired)","xp":0,"category":"Collections","hidden":true,"serverAward":false},"tctv_watch_t1":{"name":"Timechain TV Watcher · Bronze","emoji":"🟫","desc":"Watched 10 minutes of Timechain TV (server-verified, up to 3 hours a day)","xp":10,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t2":{"name":"Timechain TV Watcher · Silver","emoji":"⬜","desc":"Watched 5 hours of Timechain TV (server-verified, up to 3 hours a day)","xp":150,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t3":{"name":"Timechain TV Watcher · Gold","emoji":"🟨","desc":"Watched 100 hours of Timechain TV (server-verified, up to 3 hours a day)","xp":1000,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t4":{"name":"Timechain TV Watcher · Platinum","emoji":"🟪","desc":"Watched 500 hours of Timechain TV (server-verified, up to 3 hours a day) (+5 orange tickets)","xp":2500,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t5":{"name":"Timechain TV Watcher · Diamond","emoji":"💎","desc":"Watched 2,100 hours of Timechain TV (server-verified, up to 3 hours a day) (+21 orange tickets)","xp":5000,"category":"Prime Time","hidden":false,"serverAward":true},"spark_citizen_t1":{"name":"Spark Citizen · Bronze","emoji":"🟫","desc":"Watched the Citadel Spark teaser on 1 day (server-verified, once a day)","xp":10,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t2":{"name":"Spark Citizen · Silver","emoji":"⬜","desc":"Watched the Citadel Spark teaser on 3 days (server-verified, once a day)","xp":30,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t3":{"name":"Spark Citizen · Gold","emoji":"🟨","desc":"Watched the Citadel Spark teaser on 7 days (server-verified, once a day)","xp":100,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t4":{"name":"Spark Citizen · Platinum","emoji":"🟪","desc":"Watched the Citadel Spark teaser on 14 days (server-verified, once a day) (+5 orange tickets)","xp":250,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t5":{"name":"Spark Citizen · Diamond","emoji":"💎","desc":"Watched the Citadel Spark teaser on 28 days (server-verified, once a day) (+21 orange tickets)","xp":500,"category":"Citadel Spark","hidden":false,"serverAward":true},"tier_all_platinum":{"name":"All Platinum","emoji":"🟪","desc":"Reached Platinum in every tiered badge (+21 orange tickets)","xp":2500,"category":"Collections","hidden":false,"serverAward":true},"tier_all_diamond":{"name":"All Diamond","emoji":"💎","desc":"Reached Diamond in every tiered badge (+46 orange tickets)","xp":5000,"category":"Collections","hidden":false,"serverAward":true}};
+window.BADGE_CATALOG={"first_channel":{"name":"First Steps","emoji":"👶","desc":"Opened your first channel","xp":10,"category":"","hidden":false,"serverAward":true},"explorer_10":{"name":"Explorer","emoji":"🧭","desc":"Visited 10 topics","xp":10,"category":"","hidden":false,"serverAward":true},"explorer_25":{"name":"Trailblazer","emoji":"🗺️","desc":"Visited 25 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_50":{"name":"Pathfinder","emoji":"🏕️","desc":"Visited 50 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_100":{"name":"Cartographer","emoji":"🌍","desc":"Visited 100 topics","xp":50,"category":"","hidden":false,"serverAward":true},"explorer_all":{"name":"Completionist","emoji":"🗝️","desc":"Visited every single topic","xp":150,"category":"","hidden":false,"serverAward":true},"global_citizen":{"name":"Global Citizen","emoji":"🌍","desc":"Added your country to your profile — representing Bitcoin worldwide","xp":10,"category":"","hidden":false,"serverAward":true},"quest_1":{"name":"Quester","emoji":"⚔️","desc":"Completed your first Quest","xp":10,"category":"","hidden":false,"serverAward":true},"quest_3":{"name":"Quest Seeker","emoji":"📜","desc":"Completed 3 Quests","xp":50,"category":"","hidden":false,"serverAward":true},"quest_5":{"name":"Quest Champion","emoji":"🏆","desc":"Completed 5 Quests","xp":50,"category":"","hidden":false,"serverAward":true},"quest_10":{"name":"Quest Veteran","emoji":"🗡️","desc":"Completed 10 Quests","xp":150,"category":"","hidden":false,"serverAward":true},"quest_25":{"name":"Quest Crusader","emoji":"⚜️","desc":"Completed 25 Quests","xp":150,"category":"","hidden":false,"serverAward":true},"quest_50":{"name":"Quest Master","emoji":"👑","desc":"Completed 50 Quests","xp":500,"category":"","hidden":false,"serverAward":true},"quest_100":{"name":"Quest Legend","emoji":"🏰","desc":"Completed 100 Quests","xp":500,"category":"","hidden":false,"serverAward":true},"cert_scholar":{"name":"Bitcoin Scholar","emoji":"🎓","desc":"Passed the Bitcoin Scholar Certification","xp":0,"category":"","hidden":false,"serverAward":false},"cert_tech":{"name":"Protocol Expert","emoji":"🛠️","desc":"Passed the Technical Protocol Expert Certification","xp":0,"category":"","hidden":false,"serverAward":false},"cert_double":{"name":"Double Scholar","emoji":"🏛️","desc":"Earned both Scholar AND Protocol Expert certifications","xp":0,"category":"","hidden":false,"serverAward":false},"all_certs":{"name":"Grand Scholar","emoji":"🎓","desc":"Earned all three Bitcoin certifications (Scholar, Protocol Expert, and all Trails)","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_tuned_in":{"name":"Tuned In","emoji":"📺","desc":"Watched 10 min of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_couch_potato":{"name":"Couch Potato","emoji":"🛋️","desc":"Watched 60 min of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_binge_watcher":{"name":"Binge Watcher","emoji":"🍿","desc":"Watched 5 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_couch_king":{"name":"Couch King","emoji":"🛌","desc":"Watched 24 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_satellite":{"name":"Satellite","emoji":"🛰️","desc":"Watched 100 hours of Timechain TV","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_channel_hopper":{"name":"Channel Hopper","emoji":"📡","desc":"Switched TCTV channel for the first time","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_remote_warrior":{"name":"Remote Warrior","emoji":"🕹️","desc":"Switched TCTV channels 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_dial_spinner":{"name":"Dial Spinner","emoji":"🌀","desc":"Switched TCTV channels 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_signal_seeker":{"name":"Signal Seeker","emoji":"📶","desc":"Switched TCTV channels 25 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_antenna_wizard":{"name":"Antenna Wizard","emoji":"🧙","desc":"Switched TCTV channels 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"tctv_timechain_surfer":{"name":"Timechain Surfer","emoji":"🏄","desc":"Switched TCTV channels 100 times — a true Timechain TV veteran","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_chatterbox":{"name":"Nacho Chatterbox","emoji":"🦌","desc":"Interacted with Nacho 50+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_bestie":{"name":"Nacho's Bestie","emoji":"🧡","desc":"Interacted with Nacho 250+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_asked_10":{"name":"Curious","emoji":"🤔","desc":"Asked Nacho 10 questions","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_asked_100":{"name":"Nacho Scholar","emoji":"🦌","desc":"Asked Nacho 100 questions","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_whisper":{"name":"Nacho's Confidant","emoji":"🤫","desc":"Interacted with Nacho 500+ times","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_eli5":{"name":"ELI5 Mode","emoji":"👶","desc":"Used Explain it Like I'm 5 mode with Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"chat_first":{"name":"First Words","emoji":"💦","desc":"Sent your first message in Global Chat","xp":10,"category":"","hidden":false,"serverAward":true},"chat_10":{"name":"Chatty","emoji":"🗣️","desc":"Sent 10 messages in Global Chat","xp":10,"category":"","hidden":false,"serverAward":true},"chat_50":{"name":"Conversationalist","emoji":"💬","desc":"Sent 50 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_100":{"name":"Town Crier","emoji":"📢","desc":"Sent 100 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_500":{"name":"Chat Legend","emoji":"📯","desc":"Sent 500 messages in Global Chat","xp":150,"category":"","hidden":false,"serverAward":true},"chat_streak_3":{"name":"Regular","emoji":"📅","desc":"Chatted 3 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"chat_streak_7":{"name":"Devoted Chatter","emoji":"💪","desc":"Chatted 7 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"chat_streak_30":{"name":"Chat Addict","emoji":"💠","desc":"Chatted 30 days in a row","xp":0,"category":"","hidden":false,"serverAward":false},"dj_first":{"name":"First Set","emoji":"🎧","desc":"DJed for the first time in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_5":{"name":"Resident DJ","emoji":"🎛️","desc":"DJed 5 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_25":{"name":"Club Legend","emoji":"🎶","desc":"DJed 25 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_10":{"name":"Playlist Pro","emoji":"📻","desc":"Broadcast 10 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_50":{"name":"Jukebox Hero","emoji":"🎵","desc":"Broadcast 50 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_songs_100":{"name":"Vinyl Master","emoji":"🎼","desc":"Broadcast 100 songs as DJ","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener":{"name":"Good Listener","emoji":"🔊","desc":"Tuned in to 10 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener_50":{"name":"Groupie","emoji":"🤘","desc":"Tuned in to 50 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"producer_1":{"name":"Producer","emoji":"🎤","desc":"Uploaded your first song to Bitcoin Beats","xp":50,"category":"","hidden":false,"serverAward":true},"producer_10":{"name":"Discographer","emoji":"💿","desc":"Uploaded 10 songs to Bitcoin Beats","xp":500,"category":"","hidden":false,"serverAward":true},"beats_first_listen":{"name":"First Listen","emoji":"🎵","desc":"Listened to your first track on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_50_plays":{"name":"Audiophile","emoji":"🎧","desc":"Played 50 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_liked_10":{"name":"Music Fan","emoji":"🩷","desc":"Liked 10 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":false},"beats_liked_50":{"name":"Taste Maker","emoji":"🎼","desc":"Liked 50 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":false},"dm_first":{"name":"DM Starter","emoji":"✉️","desc":"Sent your first direct message","xp":10,"category":"","hidden":false,"serverAward":true},"dm_10":{"name":"Inbox Zero","emoji":"📥","desc":"Sent 10 direct messages","xp":10,"category":"","hidden":false,"serverAward":true},"dm_buddy":{"name":"Buddy Up","emoji":"🫂","desc":"Matched with a Bitcoin learning buddy","xp":10,"category":"","hidden":false,"serverAward":true},"react_5":{"name":"Reactor","emoji":"⚡","desc":"Reacted to 5 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_50":{"name":"Reaction King","emoji":"❤️","desc":"Reacted to 50 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_200":{"name":"Emoji Sensei","emoji":"🧘","desc":"Reacted to 200 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_first":{"name":"First Blood","emoji":"🩸","desc":"Won your first PVP battle","xp":10,"category":"","hidden":false,"serverAward":true},"pvp_5":{"name":"Contender","emoji":"🥊","desc":"Won 5 PVP battles","xp":50,"category":"","hidden":false,"serverAward":true},"pvp_25":{"name":"Gladiator","emoji":"🏟️","desc":"Won 25 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_50":{"name":"Champion","emoji":"🏆","desc":"Won 50 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_100":{"name":"PVP Legend","emoji":"🥇","desc":"Won 100 PVP battles","xp":500,"category":"","hidden":false,"serverAward":true},"referral_1":{"name":"Meetup Regular","emoji":"🍻","desc":"1 friend you invited reached Maxi rank","xp":10,"category":"","hidden":false,"serverAward":true},"referral_5":{"name":"Connector","emoji":"🤝","desc":"Earlier badge for 5 paid referrals. No longer awarded.","xp":0,"category":"","hidden":false,"serverAward":false},"referral_10":{"name":"Meetup Organizer","emoji":"📋","desc":"10 friends you invited reached Maxi rank","xp":50,"category":"","hidden":false,"serverAward":true},"referral_25":{"name":"Conference Speaker","emoji":"🎤","desc":"25 friends you invited reached Maxi rank","xp":150,"category":"","hidden":false,"serverAward":true},"referral_50":{"name":"Conference Host","emoji":"🏟️","desc":"50 friends you invited reached Maxi rank","xp":500,"category":"","hidden":false,"serverAward":true},"referral_100":{"name":"Keynote Legend","emoji":"🏆","desc":"100 friends you invited reached Maxi rank","xp":2000,"category":"","hidden":false,"serverAward":true},"referred":{"name":"Referred Friend","emoji":"🫂","desc":"Joined Bitcoin Education Archive via a referral link","xp":10,"category":"","hidden":false,"serverAward":true},"sf_first_hash":{"name":"First Hash","emoji":"⛏️","desc":"Generated your first hash during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_10_hashes":{"name":"Pickaxe Swinger","emoji":"💥","desc":"Generated 10 hashes during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_50_hashes":{"name":"Mine Foreman","emoji":"🪨","desc":"Generated 50 hashes during Satoshi's Favor","xp":10,"category":"","hidden":false,"serverAward":true},"sf_100_hashes":{"name":"Hash Machine","emoji":"🔩","desc":"Generated 100 hashes during Satoshi's Favor","xp":50,"category":"","hidden":false,"serverAward":true},"sf_500_hashes":{"name":"ASIC Mode","emoji":"🖥️","desc":"Generated 500 hashes during Satoshi's Favor","xp":150,"category":"","hidden":false,"serverAward":true},"sf_1000_hashes":{"name":"Mining Rig","emoji":"🏭","desc":"Generated 1,000 hashes during Satoshi's Favor","xp":150,"category":"","hidden":false,"serverAward":true},"sf_10000_hashes":{"name":"Hash Lord","emoji":"☄️","desc":"Generated 10,000 hashes during Satoshi's Favor","xp":2000,"category":"","hidden":false,"serverAward":true},"sf_low_hash":{"name":"Lucky Strike","emoji":"⭐","desc":"Mined a hash under 1,000,000","xp":0,"category":"","hidden":false,"serverAward":false},"sf_ultra_low":{"name":"Golden Nonce","emoji":"✨","desc":"Mined a hash under 100,000","xp":0,"category":"","hidden":false,"serverAward":false},"sf_block_solver":{"name":"Block Solver","emoji":"🌞","desc":"Solved a block! Hash under the difficulty target","xp":500,"category":"","hidden":false,"serverAward":true},"sf_contributor":{"name":"Community Miner","emoji":"🤝","desc":"Contributed to activating Satoshi's Favor 3 times","xp":10,"category":"","hidden":false,"serverAward":true},"sf_contributor_10":{"name":"Favor Champion","emoji":"🏅","desc":"Contributed to activating Satoshi's Favor 10 times","xp":150,"category":"","hidden":false,"serverAward":true},"raid_first":{"name":"Raid Recruit","emoji":"🛡️","desc":"Dealt damage to your first Raid Boss","xp":10,"category":"","hidden":false,"serverAward":true},"raid_5":{"name":"Raid Warrior","emoji":"🗡️","desc":"Dealt 5 total raid damage","xp":50,"category":"","hidden":false,"serverAward":true},"raid_10":{"name":"Raid Veteran","emoji":"⚙️","desc":"Dealt 10 total raid damage","xp":50,"category":"","hidden":false,"serverAward":true},"raid_25":{"name":"Raid Commander","emoji":"⚜️","desc":"Dealt 25 total raid damage","xp":150,"category":"","hidden":false,"serverAward":true},"raid_50":{"name":"Raid Legend","emoji":"👑","desc":"Dealt 50 total raid damage","xp":150,"category":"","hidden":false,"serverAward":true},"raid_100":{"name":"Raid Warlord","emoji":"🔱","desc":"Dealt 100 total raid damage","xp":500,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer":{"name":"Boss Slayer","emoji":"💀","desc":"Participated in defeating a Raid Boss","xp":50,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer_5":{"name":"Boss Hunter","emoji":"🐉","desc":"Participated in defeating 5 Raid Bosses","xp":500,"category":"","hidden":false,"serverAward":true},"raid_boss_slayer_10":{"name":"Dragon Slayer","emoji":"🐲","desc":"Participated in defeating 10 Raid Bosses","xp":500,"category":"","hidden":false,"serverAward":true},"raid_winner":{"name":"Raid Champion","emoji":"🎖️","desc":"Won the sats lottery after a Raid Boss defeat","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_first":{"name":"Quiz Curious","emoji":"🧠","desc":"Answered your first daily trivia question","xp":10,"category":"","hidden":false,"serverAward":true},"trivia_correct_1":{"name":"Trivia Warm-Up","emoji":"✅","desc":"Got your first trivia question correct","xp":10,"category":"","hidden":false,"serverAward":true},"trivia_correct_10":{"name":"Fact Checker","emoji":"🔎","desc":"Got 10 trivia questions correct","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_correct_30":{"name":"Big Brain","emoji":"🦾","desc":"Got 30 trivia questions correct","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_correct_100":{"name":"Trivia Titan","emoji":"🏅","desc":"Got 100 trivia questions correct — absolute Bitcoin scholar","xp":500,"category":"","hidden":false,"serverAward":true},"trivia_streak_7":{"name":"Daily Habit","emoji":"📆","desc":"Answered trivia 7 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"trivia_streak_30":{"name":"Trivia Devotee","emoji":"🔱","desc":"Answered trivia 30 days in a row","xp":500,"category":"","hidden":false,"serverAward":true},"poll_first":{"name":"Opinionated","emoji":"🗳️","desc":"Cast your first vote in the daily poll","xp":10,"category":"","hidden":false,"serverAward":true},"poll_10":{"name":"Regular Voter","emoji":"🗓️","desc":"Voted in 10 daily polls","xp":150,"category":"","hidden":false,"serverAward":true},"poll_50":{"name":"Civic Plebian","emoji":"🏛️","desc":"Voted in 50 daily polls","xp":500,"category":"","hidden":false,"serverAward":true},"poll_100":{"name":"Democracy Maxi","emoji":"⚖️","desc":"Voted in 100 daily polls — never missed an opinion","xp":10,"category":"","hidden":false,"serverAward":true},"daily_triple_1":{"name":"Triple Play","emoji":"🎯","desc":"Completed quiz, trivia AND poll in one day","xp":10,"category":"","hidden":false,"serverAward":true},"daily_triple_7":{"name":"Consistent Stacker","emoji":"📚","desc":"Completed the Daily Trifecta 7 times","xp":50,"category":"","hidden":false,"serverAward":true},"daily_triple_30":{"name":"Unstoppable","emoji":"🚂","desc":"Completed the Daily Trifecta 30 times","xp":150,"category":"","hidden":false,"serverAward":true},"market_browse":{"name":"Window Shopper","emoji":"🛍️","desc":"Visited the Lightning Marketplace","xp":0,"category":"","hidden":false,"serverAward":false},"market_listed_1":{"name":"Vendor","emoji":"🏪","desc":"Listed your first item in the Marketplace","xp":10,"category":"","hidden":false,"serverAward":true},"market_listed_5":{"name":"Merchant","emoji":"💼","desc":"Listed 5 items in the Marketplace","xp":50,"category":"","hidden":false,"serverAward":true},"market_saved_5":{"name":"Wishlist","emoji":"❤️‍🔥","desc":"Saved 5 items in the Marketplace","xp":0,"category":"","hidden":false,"serverAward":false},"market_message":{"name":"Dealmaker","emoji":"🤜","desc":"Sent your first Marketplace message to a seller","xp":10,"category":"","hidden":false,"serverAward":true},"bookmarks_1":{"name":"Earmarked","emoji":"🔖","desc":"Bookmarked your first article","xp":0,"category":"","hidden":false,"serverAward":false},"bookmarks_10":{"name":"Archivist","emoji":"🗄️","desc":"Bookmarked 10 articles","xp":0,"category":"","hidden":false,"serverAward":false},"favs_10":{"name":"Curator","emoji":"🧹","desc":"Saved 10 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"favs_25":{"name":"Collection","emoji":"🗂️","desc":"Saved 25 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"tip_first":{"name":"First Tip","emoji":"💸","desc":"Sent your first Lightning tip","xp":10,"category":"","hidden":false,"serverAward":true},"tip_10":{"name":"Generous Pleb","emoji":"💛","desc":"Tipped 10 times","xp":500,"category":"","hidden":false,"serverAward":true},"tip_magnet":{"name":"Tip Magnet","emoji":"🧲","desc":"Received 10 tips from others","xp":500,"category":"","hidden":false,"serverAward":true},"tip_whale":{"name":"Whale Tipper","emoji":"🐳","desc":"Tipped 1,000+ sats total","xp":50,"category":"","hidden":false,"serverAward":true},"tip_received_1":{"name":"Tip Received","emoji":"🎁","desc":"Received your first tip from another user","xp":50,"category":"","hidden":false,"serverAward":true},"tip_received_50":{"name":"Community Darling","emoji":"🌟","desc":"Received 50 tips from others","xp":2000,"category":"","hidden":false,"serverAward":true},"tip_sats_10k":{"name":"Sat Slinger","emoji":"💰","desc":"Tipped 10,000+ sats total","xp":500,"category":"","hidden":false,"serverAward":true},"predict_1":{"name":"Oracle","emoji":"🎱","desc":"Made your first price prediction","xp":10,"category":"","hidden":false,"serverAward":true},"predict_10":{"name":"Market Watcher","emoji":"📊","desc":"Made 10 price predictions","xp":150,"category":"","hidden":false,"serverAward":true},"predict_50":{"name":"Chartist","emoji":"📈","desc":"Made 50 price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_correct_5":{"name":"Crystal Ball","emoji":"🏐","desc":"5 correct predictions","xp":150,"category":"","hidden":false,"serverAward":true},"predict_correct_25":{"name":"Pattern Reader","emoji":"🌊","desc":"25 correct price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_correct_100":{"name":"Time Traveler","emoji":"⏳","desc":"100 correct price predictions — you can see the future","xp":2000,"category":"","hidden":false,"serverAward":true},"predict_streak_3":{"name":"Oracle Streak","emoji":"🎯","desc":"3 correct predictions in a row","xp":150,"category":"","hidden":false,"serverAward":true},"predict_streak_10":{"name":"Nostradamus","emoji":"🔮","desc":"10 correct predictions in a row","xp":150,"category":"","hidden":false,"serverAward":true},"irl_attend_1":{"name":"Show Up","emoji":"📍","desc":"RSVPed to your first IRL event","xp":0,"category":"","hidden":false,"serverAward":false},"irl_attend_5":{"name":"Scene Regular","emoji":"🗺️","desc":"Attended 5 IRL Bitcoin events","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host":{"name":"Event Host","emoji":"🎪","desc":"Hosted your first IRL event","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host_5":{"name":"Community Builder","emoji":"🏗️","desc":"Hosted 5 IRL events","xp":0,"category":"","hidden":false,"serverAward":false},"irl_host_10":{"name":"Regional Leader","emoji":"🌆","desc":"Hosted 10 IRL Bitcoin events","xp":0,"category":"","hidden":false,"serverAward":false},"spin_30":{"name":"Lucky Spinner","emoji":"🎰","desc":"Spun the wheel 30 days total","xp":150,"category":"","hidden":false,"serverAward":true},"spin_streak_7":{"name":"Spin Streak","emoji":"🎡","desc":"Spun 7 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"spin_jackpot":{"name":"Jackpot Winner","emoji":"🌟","desc":"Hit the RARE drop on the spin wheel","xp":150,"category":"","hidden":false,"serverAward":true},"lightning_setup":{"name":"Lightning Rod","emoji":"⚡","desc":"Set up a Lightning wallet or added a Lightning address","xp":10,"category":"","hidden":false,"serverAward":true},"forum_5":{"name":"Voice of the People","emoji":"📣","desc":"Made 5 forum posts","xp":50,"category":"","hidden":false,"serverAward":true},"forum_25":{"name":"Thought Leader","emoji":"🧠","desc":"Made 25 forum posts","xp":150,"category":"","hidden":false,"serverAward":true},"article_1":{"name":"Author","emoji":"✍️","desc":"Published your first article","xp":50,"category":"","hidden":false,"serverAward":true},"first_purchase":{"name":"First Purchase","emoji":"🛒","desc":"Made your first purchase in Nacho's Nook","xp":10,"category":"","hidden":false,"serverAward":true},"sats_first":{"name":"First Sats","emoji":"🪙","desc":"Claimed your first sats from the faucet","xp":10,"category":"","hidden":false,"serverAward":true},"sats_1k":{"name":"Stacker","emoji":"📦","desc":"Claimed 1,000 sats total","xp":0,"category":"","hidden":false,"serverAward":false},"sats_5k":{"name":"Sat Whale","emoji":"🧊","desc":"Claimed 5,000 sats total","xp":0,"category":"","hidden":false,"serverAward":false},"sats_10k":{"name":"Sat Hoarder","emoji":"🏦","desc":"Claimed 10,000 sats total from the faucet","xp":0,"category":"","hidden":false,"serverAward":false},"sats_21k":{"name":"21 Million Dreams","emoji":"₿","desc":"Claimed 21,000 sats — because 21 million is the magic number","xp":0,"category":"","hidden":false,"serverAward":false},"streak_7":{"name":"Week Warrior","emoji":"🔥","desc":"7-day visit streak","xp":150,"category":"","hidden":false,"serverAward":true},"streak_14":{"name":"Two Weeks Strong","emoji":"📅","desc":"14-day visit streak","xp":150,"category":"","hidden":false,"serverAward":true},"streak_30":{"name":"Monthly Maxi","emoji":"🦾","desc":"30-day visit streak","xp":500,"category":"","hidden":false,"serverAward":true},"streak_60":{"name":"Two Month Maxi","emoji":"🗓️","desc":"60-day visit streak","xp":500,"category":"","hidden":false,"serverAward":true},"streak_100":{"name":"Diamond Hands","emoji":"💎","desc":"100-day visit streak","xp":2000,"category":"","hidden":false,"serverAward":true},"streak_200":{"name":"Sovereign Individual","emoji":"🗽","desc":"200-day visit streak — this is dedication","xp":2000,"category":"","hidden":false,"serverAward":true},"streak_365":{"name":"HODLer Supreme","emoji":"🪩","desc":"365-day visit streak","xp":2000,"category":"","hidden":false,"serverAward":true},"story_begun":{"name":"Story Begun","emoji":"📖","desc":"Read Chapter 1 of Nacho's Story — the Genesis Block","xp":0,"category":"","hidden":false,"serverAward":false},"story_halfway":{"name":"Halfway There","emoji":"🎙️","desc":"Read 4 chapters of Nacho's Story","xp":0,"category":"","hidden":false,"serverAward":false},"story_complete":{"name":"Story Master","emoji":"🦧📚","desc":"Completed all 7 chapters of Nacho's Story","xp":0,"category":"","hidden":false,"serverAward":false},"trail_meadow":{"name":"Meadow Walker","emoji":"🌿","desc":"Completed The Meadow trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_mountain":{"name":"Mountain Climber","emoji":"⛰️","desc":"Completed The Mountain trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_summit":{"name":"Summit Conqueror","emoji":"🏔️","desc":"Completed The Summit trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_all":{"name":"Trail Master","emoji":"🏁","desc":"Completed all three Nacho's Trails","xp":0,"category":"","hidden":false,"serverAward":false},"lq_what_is_bitcoin":{"name":"🟠 Bitcoin Basics","emoji":"🟠","desc":"Passed the What is Bitcoin? Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_mining":{"name":"⛏️ Hash Slinger","emoji":"⛏️","desc":"Passed the Mining & Proof of Work Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_nodes":{"name":"🖥️ Node Runner","emoji":"🖥️","desc":"Passed the Nodes & Decentralization Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_self_custody":{"name":"🔑 Sovereign Stacker","emoji":"🔑","desc":"Passed the Self-Custody & Keys Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_lightning":{"name":"⚡ Lightning Pleb","emoji":"⚡","desc":"Passed the Lightning Network Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_scarcity":{"name":"💎 21M Believer","emoji":"💎","desc":"Passed the Fixed Supply Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_bitcoin_only":{"name":"🛡️ Bitcoin Maximalist","emoji":"🛡️","desc":"Passed the Why Bitcoin, Not Crypto Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_privacy":{"name":"🕵️ Cypherpunk","emoji":"🕵️","desc":"Passed the Privacy & Sovereignty Learning Quest","xp":50,"category":"","hidden":false,"serverAward":true},"lq_graduate":{"name":"📖 Learning Quest Graduate","emoji":"📖","desc":"Completed ALL 8 Learning Quests — true Bitcoin scholar","xp":150,"category":"","hidden":false,"serverAward":true},"flex_rookie":{"name":"Healthy Start","emoji":"🌱","desc":"Completed 10 Flex actions total","xp":50,"category":"","hidden":false,"serverAward":true},"flex_committed":{"name":"Committed","emoji":"💪","desc":"Completed 50 Flex actions total","xp":150,"category":"","hidden":false,"serverAward":true},"flex_athlete":{"name":"Bitcoin Athlete","emoji":"🏅","desc":"Completed 200 Flex actions total","xp":500,"category":"","hidden":false,"serverAward":true},"flex_legend":{"name":"Flex Legend","emoji":"🦁","desc":"Completed 1,000 Flex actions total","xp":2000,"category":"","hidden":false,"serverAward":true},"flex_all_once":{"name":"Full Stack Human","emoji":"🧬","desc":"Completed every Flex action at least once","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_1":{"name":"flex_steak_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_steak_5":{"name":"flex_steak_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_steak_50":{"name":"flex_steak_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_500":{"name":"flex_steak_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sunlight_1":{"name":"flex_sunlight_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sunlight_5":{"name":"flex_sunlight_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sunlight_50":{"name":"flex_sunlight_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sunlight_500":{"name":"flex_sunlight_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_dca_1":{"name":"flex_dca_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_dca_5":{"name":"flex_dca_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_dca_50":{"name":"flex_dca_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_dca_500":{"name":"flex_dca_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_custody_1":{"name":"flex_custody_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_custody_5":{"name":"flex_custody_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_custody_50":{"name":"flex_custody_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_custody_500":{"name":"flex_custody_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lift_1":{"name":"flex_lift_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lift_5":{"name":"flex_lift_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lift_50":{"name":"flex_lift_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lift_500":{"name":"flex_lift_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meetup_1":{"name":"flex_meetup_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meetup_5":{"name":"flex_meetup_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meetup_50":{"name":"flex_meetup_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meetup_500":{"name":"flex_meetup_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lightning_1":{"name":"flex_lightning_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lightning_5":{"name":"flex_lightning_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_lightning_50":{"name":"flex_lightning_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lightning_500":{"name":"flex_lightning_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_read_1":{"name":"flex_read_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_read_5":{"name":"flex_read_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_read_50":{"name":"flex_read_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_read_500":{"name":"flex_read_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sleep_1":{"name":"flex_sleep_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sleep_5":{"name":"flex_sleep_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sleep_50":{"name":"flex_sleep_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sleep_500":{"name":"flex_sleep_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_nokyc_1":{"name":"flex_nokyc_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_nokyc_5":{"name":"flex_nokyc_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_nokyc_50":{"name":"flex_nokyc_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_nokyc_500":{"name":"flex_nokyc_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_node_1":{"name":"flex_node_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_node_5":{"name":"flex_node_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_node_50":{"name":"flex_node_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_node_500":{"name":"flex_node_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_cold_1":{"name":"flex_cold_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_cold_5":{"name":"flex_cold_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_cold_50":{"name":"flex_cold_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_cold_500":{"name":"flex_cold_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_fast_1":{"name":"flex_fast_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_fast_5":{"name":"flex_fast_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_fast_50":{"name":"flex_fast_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_fast_500":{"name":"flex_fast_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_walk_1":{"name":"flex_walk_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_walk_5":{"name":"flex_walk_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_walk_50":{"name":"flex_walk_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_walk_500":{"name":"flex_walk_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_journal_1":{"name":"flex_journal_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_journal_5":{"name":"flex_journal_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_journal_50":{"name":"flex_journal_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_journal_500":{"name":"flex_journal_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meditate_1":{"name":"flex_meditate_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meditate_5":{"name":"flex_meditate_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_meditate_50":{"name":"flex_meditate_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meditate_500":{"name":"flex_meditate_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_teach_1":{"name":"flex_teach_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_teach_5":{"name":"flex_teach_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_teach_50":{"name":"flex_teach_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_teach_500":{"name":"flex_teach_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_water_1":{"name":"flex_water_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_water_5":{"name":"flex_water_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_water_50":{"name":"flex_water_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_water_500":{"name":"flex_water_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gratitude_1":{"name":"flex_gratitude_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gratitude_5":{"name":"flex_gratitude_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gratitude_50":{"name":"flex_gratitude_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gratitude_500":{"name":"flex_gratitude_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_verify_1":{"name":"flex_verify_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_verify_5":{"name":"flex_verify_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_verify_50":{"name":"flex_verify_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_verify_500":{"name":"flex_verify_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_focus_1":{"name":"flex_focus_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_focus_5":{"name":"flex_focus_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_focus_50":{"name":"flex_focus_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_focus_500":{"name":"flex_focus_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_risk_1":{"name":"flex_risk_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_risk_5":{"name":"flex_risk_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_risk_50":{"name":"flex_risk_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_risk_500":{"name":"flex_risk_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pattern_1":{"name":"flex_pattern_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pattern_5":{"name":"flex_pattern_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pattern_50":{"name":"flex_pattern_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pattern_500":{"name":"flex_pattern_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_findq_1":{"name":"flex_findq_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_findq_5":{"name":"flex_findq_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_findq_50":{"name":"flex_findq_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_findq_500":{"name":"flex_findq_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_noleverage_1":{"name":"flex_noleverage_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_noleverage_5":{"name":"flex_noleverage_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_noleverage_50":{"name":"flex_noleverage_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_noleverage_500":{"name":"flex_noleverage_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gunrange_1":{"name":"flex_gunrange_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gunrange_5":{"name":"flex_gunrange_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_gunrange_50":{"name":"flex_gunrange_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gunrange_500":{"name":"flex_gunrange_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_1":{"name":"flex_sellchairs_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_5":{"name":"flex_sellchairs_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_50":{"name":"flex_sellchairs_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_500":{"name":"flex_sellchairs_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_starebtc_1":{"name":"flex_starebtc_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_starebtc_5":{"name":"flex_starebtc_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_starebtc_50":{"name":"flex_starebtc_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_starebtc_500":{"name":"flex_starebtc_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_1":{"name":"flex_itoldyou_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_5":{"name":"flex_itoldyou_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_50":{"name":"flex_itoldyou_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_500":{"name":"flex_itoldyou_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_1":{"name":"flex_pumpndump_1","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_5":{"name":"flex_pumpndump_5","emoji":"🏅","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_50":{"name":"flex_pumpndump_50","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_500":{"name":"flex_pumpndump_500","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_all_1":{"name":"Full Stack Bitcoiner","emoji":"💪","desc":"Completed 5 Flex actions in one day","xp":10,"category":"","hidden":false,"serverAward":true},"flex_all_5":{"name":"Consistent Stacker","emoji":"🔥","desc":"Hit the daily Flex goal 5 days","xp":50,"category":"","hidden":false,"serverAward":true},"flex_all_50":{"name":"Sovereign Individual","emoji":"🔑","desc":"Hit the daily Flex goal 50 days","xp":500,"category":"","hidden":false,"serverAward":true},"flex_all_500":{"name":"Proof of Discipline","emoji":"🏆","desc":"Hit the daily Flex goal 500 days","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_100":{"name":"Giving Pleb","emoji":"🫷","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"donor_500":{"name":"Stack Sharer","emoji":"💛","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"donor_1000":{"name":"Community Builder","emoji":"🧡","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"donor_5000":{"name":"Archive Patron","emoji":"❤️","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"donor_10000":{"name":"Sats Saint","emoji":"🔥","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"donor_25000":{"name":"Lightning Philanthropist","emoji":"⚡","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_50000":{"name":"Satoshi's Steward","emoji":"🏆","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"donor_100000":{"name":"Legend of the Archive","emoji":"👑","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"pow_first_step":{"name":"First Step","emoji":"👟","desc":"Synced your first walk via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_marathoner":{"name":"Marathoner","emoji":"🏃‍♂️","desc":"Hit the 42km daily cap in Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_3":{"name":"3-Day Streak","emoji":"🔥","desc":"Synced walks 3 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_7":{"name":"7-Day Streak","emoji":"🔥","desc":"Synced walks 7 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_streak_30":{"name":"30-Day Streak","emoji":"💎","desc":"Synced walks 30 days in a row via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_10":{"name":"10 km Club","emoji":"🥾","desc":"Walked 10 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_50":{"name":"50 km Club","emoji":"🚶","desc":"Walked 50 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_100":{"name":"Century Walker","emoji":"🏅","desc":"Walked 100 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_500":{"name":"500 km Legend","emoji":"🏔️","desc":"Walked 500 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_1000":{"name":"1,000 km Titan","emoji":"🌍","desc":"Walked 1,000 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"pow_km_5000":{"name":"To the Moon","emoji":"🌕","desc":"Walked 5,000 km lifetime via Proof of Walk","xp":0,"category":"","hidden":false,"serverAward":true},"hall_of_fame":{"name":"Chancellor on Brink","emoji":"📰","desc":"Earned 50 distinct badges — Chancellor on brink of second bailout for banks","xp":500,"category":"","hidden":false,"serverAward":true},"the_archive":{"name":"The Archivist","emoji":"🏛️","desc":"Earned 100 distinct badges — you don't just use the Archive, you are it","xp":500,"category":"","hidden":false,"serverAward":true},"genesis_block":{"name":"Hall of Fame","emoji":"🏆","desc":"Earned 150 distinct badges — a true legend of the Archive","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_ghost":{"name":"Satoshi's Revenge","emoji":"⚔️","desc":"Earned 200 distinct badges — the network never forgets","xp":2000,"category":"","hidden":false,"serverAward":true},"block_250":{"name":"Satoshi's Vendetta","emoji":"🗡️","desc":"Earned 250 distinct badges — deeper than most will ever go","xp":2000,"category":"","hidden":false,"serverAward":true},"the_hodler":{"name":"Satoshi's Ghost","emoji":"👻","desc":"Earned 300 distinct badges — so rare, nobody knows if it has ever been done","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_covenant":{"name":"Satoshi's Covenant","emoji":"📜","desc":"Earned 350 distinct badges — bound to the protocol, forever","xp":2000,"category":"","hidden":false,"serverAward":true},"satoshis_cipher":{"name":"Satoshi's Cipher","emoji":"🔐","desc":"Earned 400 distinct badges — you have cracked something most never will","xp":2000,"category":"","hidden":false,"serverAward":true},"daily_1":{"name":"First Mission","emoji":"🎯","desc":"Complete 1 daily challenge","xp":0,"category":"","hidden":false,"serverAward":false},"daily_5":{"name":"Challenge Accepted","emoji":"🔥","desc":"Complete 5 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_10":{"name":"Daily Grinder","emoji":"💪","desc":"Complete 10 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_25":{"name":"Consistent Warrior","emoji":"🏅","desc":"Complete 25 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_50":{"name":"Discipline Protocol","emoji":"🔑","desc":"Complete 50 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"daily_100":{"name":"Centurion","emoji":"👑","desc":"Complete 100 daily challenges total","xp":0,"category":"","hidden":false,"serverAward":false},"combo_trio":{"name":"Trio Combo","emoji":"🔥","desc":"Hit a 3-feature combo in one session","xp":50,"category":"","hidden":false,"serverAward":false},"combo_mega":{"name":"Mega Combo","emoji":"💥","desc":"Hit a 5-feature combo in one session","xp":150,"category":"","hidden":false,"serverAward":false},"combo_legend":{"name":"Legend Mode","emoji":"🏆","desc":"Hit all 8 features in one session","xp":500,"category":"","hidden":true,"serverAward":false},"weekly_hero":{"name":"Community Hero","emoji":"⚡","desc":"Participated in a weekly community challenge","xp":500,"category":"","hidden":true,"serverAward":false},"set_miner_complete":{"name":"Master Miner","emoji":"🏆","desc":"Completed The Miner Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_scholar_complete":{"name":"Satoshi Scholar","emoji":"🎓","desc":"Completed The Scholar Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_social_complete":{"name":"Community Pillar","emoji":"🌐","desc":"Completed The Social Set","xp":150,"category":"","hidden":true,"serverAward":true},"set_streak_complete":{"name":"Diamond Hands","emoji":"💎","desc":"Completed The Streak Set","xp":2000,"category":"","hidden":true,"serverAward":true},"set_pvp_complete":{"name":"Arena Champion","emoji":"👑","desc":"Completed The Fighter Set","xp":500,"category":"","hidden":true,"serverAward":true},"set_builder_complete":{"name":"Archive Builder","emoji":"🔧","desc":"Completed The Builder Set","xp":500,"category":"","hidden":true,"serverAward":true},"set_explorer_complete":{"name":"World Traveler","emoji":"🗺️","desc":"Completed The Explorer Set","xp":150,"category":"","hidden":true,"serverAward":true},"set_fun_complete":{"name":"Bitcoin Calendar Hero","emoji":"🎊","desc":"Completed The Calendar Set","xp":0,"category":"","hidden":true,"serverAward":false},"first_save":{"name":"No Longer a Ghost","emoji":"✅","desc":"Saved your progress by signing in. Smart move.","xp":10,"category":"","hidden":false,"serverAward":true},"ghost_mode":{"name":"Ghost Mode","emoji":"👻","desc":"Exploring the Archive anonymously — your progress is at risk!","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_quester":{"name":"Nacho's Apprentice","emoji":"🦌","desc":"Completed the Nacho onboarding quest","xp":0,"category":"","hidden":false,"serverAward":false},"bio_author":{"name":"Got Something to Say","emoji":"✍️","desc":"Added a bio to your profile","xp":10,"category":"","hidden":false,"serverAward":true},"lightning_address_set":{"name":"Zap Me","emoji":"⚡","desc":"Added a Lightning Address to your profile","xp":10,"category":"","hidden":false,"serverAward":true},"profile_curious":{"name":"People Person","emoji":"👋","desc":"Opened Nacho's profile — you found the legend","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_5":{"name":"Profile Prowler","emoji":"🕵️","desc":"Viewed 5 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_10":{"name":"Social Butterfly","emoji":"🦋","desc":"Viewed 10 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_25":{"name":"Community Watcher","emoji":"🔭","desc":"Viewed 25 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_50":{"name":"The Networker","emoji":"🤝","desc":"Viewed 50 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"profile_explorer_100":{"name":"Archive Archivist","emoji":"📚","desc":"Viewed 100 user profiles","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_dressed":{"name":"Fashion Forward","emoji":"👗","desc":"Equipped a closet item on Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"explorer_5":{"name":"Curious Mind","emoji":"🔍","desc":"Visited 5 topics","xp":10,"category":"","hidden":false,"serverAward":true},"foundation_builder":{"name":"Foundation Builder","emoji":"🧱","desc":"Read all Layer 1 Properties (Orange)","xp":50,"category":"","hidden":false,"serverAward":true},"experienced_pro":{"name":"Deep Diver","emoji":"🤿","desc":"Read all Experienced Topics (Purple)","xp":50,"category":"","hidden":false,"serverAward":true},"librarian":{"name":"The Librarian","emoji":"📚","desc":"Read all Resource topics (Blue)","xp":50,"category":"","hidden":false,"serverAward":true},"bookworm":{"name":"Bookworm","emoji":"📖","desc":"Saved 5 topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"early_bird":{"name":"Early Bird","emoji":"🐦","desc":"Browsing between 5am and 7am","xp":0,"category":"","hidden":false,"serverAward":false},"night_owl":{"name":"Night Owl","emoji":"🦉","desc":"Browsing between midnight and 5am","xp":0,"category":"","hidden":false,"serverAward":false},"chat_25":{"name":"Getting Chatty","emoji":"🗨️","desc":"Sent 25 messages in Global Chat","xp":50,"category":"","hidden":false,"serverAward":true},"chat_200":{"name":"Chat Veteran","emoji":"🎖️","desc":"Sent 200 messages in Global Chat","xp":150,"category":"","hidden":false,"serverAward":true},"chat_1000":{"name":"Chat Immortal","emoji":"♾️","desc":"Sent 1,000 messages in Global Chat","xp":500,"category":"","hidden":false,"serverAward":true},"chat_lurker_5":{"name":"Chat Lurker","emoji":"💬","desc":"Opened the chat 5 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_10":{"name":"Social Butterfly","emoji":"🦋","desc":"Opened the chat 10 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_50":{"name":"Always Online","emoji":"🟢","desc":"Opened the chat 50 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_100":{"name":"Chat Addict","emoji":"🗣️","desc":"Opened the chat 100 times","xp":0,"category":"","hidden":true,"serverAward":false},"chat_lurker_500":{"name":"Global Chat Legend","emoji":"🌐","desc":"Opened the chat 500 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_5":{"name":"Leaderboard Lurker","emoji":"👀","desc":"Opened the leaderboard 5 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_10":{"name":"Rank Watcher","emoji":"📊","desc":"Opened the leaderboard 10 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_50":{"name":"Standing Obsession","emoji":"🔭","desc":"Opened the leaderboard 50 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_100":{"name":"Rank Addict","emoji":"🎯","desc":"Opened the leaderboard 100 times","xp":0,"category":"","hidden":true,"serverAward":false},"lb_lurker_500":{"name":"Leaderboard Legend","emoji":"🏆","desc":"Opened the leaderboard 500 times","xp":0,"category":"","hidden":true,"serverAward":false},"dj_50":{"name":"DJ Legend","emoji":"🎤","desc":"DJed 50 sets in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"dj_listener_100":{"name":"Super Fan","emoji":"🌟","desc":"Tuned in to 100 DJ sets","xp":0,"category":"","hidden":false,"serverAward":false},"beats_100_plays":{"name":"Music Lover","emoji":"🎵","desc":"Played 100 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_200_plays":{"name":"Music Junkie","emoji":"🎶","desc":"Played 200 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_500_plays":{"name":"Audiophile","emoji":"🎧","desc":"Played 500 tracks on Bitcoin Beats","xp":0,"category":"","hidden":false,"serverAward":true},"beats_comment_1":{"name":"Reviewer","emoji":"⭐","desc":"Left a comment on a Bitcoin Beats track","xp":0,"category":"","hidden":false,"serverAward":false},"dm_25":{"name":"Power Networker","emoji":"📡","desc":"Sent 25 direct messages","xp":50,"category":"","hidden":false,"serverAward":true},"dm_100":{"name":"Inbox King","emoji":"👑","desc":"Sent 100 direct messages","xp":150,"category":"","hidden":false,"serverAward":true},"forum_first":{"name":"First Post","emoji":"📝","desc":"Made your first forum post","xp":10,"category":"","hidden":false,"serverAward":true},"forum_10":{"name":"Active Voice","emoji":"🗣️","desc":"Made 10 forum posts","xp":50,"category":"","hidden":false,"serverAward":true},"forum_50":{"name":"Prolific Poster","emoji":"✍️","desc":"Made 50 forum posts","xp":150,"category":"","hidden":false,"serverAward":true},"forum_100":{"name":"Forum Legend","emoji":"🏛️","desc":"Made 100 forum posts","xp":500,"category":"","hidden":false,"serverAward":true},"forum_reply_1":{"name":"Responder","emoji":"💬","desc":"Left your first forum reply","xp":10,"category":"","hidden":false,"serverAward":true},"forum_reply_10":{"name":"Commentator","emoji":"🗣️","desc":"Left 10 forum replies","xp":50,"category":"","hidden":false,"serverAward":true},"article_5":{"name":"Journalist","emoji":"📰","desc":"Published 5 articles","xp":150,"category":"","hidden":false,"serverAward":true},"article_10":{"name":"Staff Writer","emoji":"🗞️","desc":"Published 10 articles","xp":500,"category":"","hidden":false,"serverAward":true},"daily_triple_90":{"name":"Trifecta Legend","emoji":"🏆","desc":"Completed the Daily Trifecta 90 times","xp":500,"category":"","hidden":false,"serverAward":true},"daily_triple_365":{"name":"Satoshi's Disciple","emoji":"🟠","desc":"Completed the Daily Trifecta 365 times","xp":2000,"category":"","hidden":false,"serverAward":true},"react_10":{"name":"Reaction Habit","emoji":"👍","desc":"Reacted to 10 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_100":{"name":"Reactor","emoji":"⚡","desc":"Reacted to 100 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"react_500":{"name":"Reaction God","emoji":"🔮","desc":"Reacted to 500 messages in Global Chat","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_played_1":{"name":"Challenger","emoji":"🥋","desc":"Played your first PVP battle","xp":10,"category":"","hidden":false,"serverAward":true},"pvp_played_10":{"name":"Battle Tested","emoji":"🪖","desc":"Played 10 PVP battles","xp":50,"category":"","hidden":false,"serverAward":true},"pvp_played_50":{"name":"Battle Hardened","emoji":"⚔️","desc":"Played 50 PVP battles","xp":150,"category":"","hidden":false,"serverAward":true},"pvp_win_streak_3":{"name":"Hot Streak","emoji":"🔥","desc":"Won 3 PVP battles in a row","xp":75,"category":"","hidden":false,"serverAward":true},"pvp_win_streak_5":{"name":"Unstoppable","emoji":"💥","desc":"Won 5 PVP battles in a row","xp":150,"category":"","hidden":false,"serverAward":true},"streak_3":{"name":"Three's Company","emoji":"📆","desc":"3-day visit streak","xp":50,"category":"","hidden":false,"serverAward":true},"streak_21":{"name":"21 Days","emoji":"₿","desc":"21-day visit streak — the Bitcoin number","xp":500,"category":"","hidden":false,"serverAward":true},"trail_started":{"name":"On the Trail","emoji":"🌱","desc":"Attempted your first Nacho's Trail quiz","xp":0,"category":"","hidden":false,"serverAward":false},"trail_double":{"name":"Double Summit","emoji":"🏔️","desc":"Completed two Nacho's Trails","xp":0,"category":"","hidden":false,"serverAward":false},"trail_speed_3":{"name":"Speedrunner","emoji":"🏁","desc":"Completed all three trails","xp":0,"category":"","hidden":false,"serverAward":false},"trail_meadow_fast":{"name":"Speed Hiker","emoji":"⚡","desc":"Completed The Meadow trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_perfectionist":{"name":"No Shortcuts","emoji":"🧠","desc":"Completed The Summit trail","xp":0,"category":"","hidden":false,"serverAward":false},"trail_revisit":{"name":"Back for More","emoji":"🔁","desc":"Retook a trail you already passed","xp":0,"category":"","hidden":false,"serverAward":false},"spin_1":{"name":"First Spin","emoji":"🎰","desc":"Spun the wheel for the first time","xp":10,"category":"","hidden":false,"serverAward":true},"spin_7":{"name":"Spin Week","emoji":"🌀","desc":"Spun 7 days total","xp":50,"category":"","hidden":false,"serverAward":true},"spin_100":{"name":"Century Spinner","emoji":"🏅","desc":"Spun the wheel 100 days total","xp":500,"category":"","hidden":false,"serverAward":true},"spin_closet_1":{"name":"Dressed to Impress","emoji":"👔","desc":"Won your first closet item from the spin","xp":150,"category":"","hidden":false,"serverAward":true},"spin_closet_5":{"name":"Full Wardrobe","emoji":"🌈","desc":"Won 5 closet items from spins","xp":500,"category":"","hidden":false,"serverAward":true},"spin_streak_14":{"name":"Fortnight Spinner","emoji":"🔄","desc":"Spun 14 days in a row","xp":150,"category":"","hidden":false,"serverAward":true},"spin_streak_30":{"name":"Wheel Addict","emoji":"🎡","desc":"Spun 30 days in a row","xp":500,"category":"","hidden":false,"serverAward":true},"sf_lucky_1":{"name":"Lucky Roll","emoji":"🎰","desc":"Mined a lucky hash (under 1,000,000) 1 time","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_5":{"name":"Hot Streak","emoji":"🔥","desc":"Mined a lucky hash (under 1,000,000) 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_10":{"name":"Clover Nonce","emoji":"🍀","desc":"Mined a lucky hash (under 1,000,000) 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_50":{"name":"Fortune Miner","emoji":"🪄","desc":"Mined a lucky hash (under 1,000,000) 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_100":{"name":"Blessed Nonce","emoji":"✨","desc":"Mined a lucky hash (under 1,000,000) 100 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_lucky_1000":{"name":"Satoshi's Chosen","emoji":"💎","desc":"Mined a lucky hash (under 1,000,000) 1,000 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_1":{"name":"Off the Mark","emoji":"💨","desc":"Mined an unlucky hash (over 99,000,000) 1 time","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_5":{"name":"Cold Streak","emoji":"🧊","desc":"Mined an unlucky hash (over 99,000,000) 5 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_10":{"name":"Wrong Side of Zero","emoji":"🚫","desc":"Mined an unlucky hash (over 99,000,000) 10 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_50":{"name":"Perpetual Loser","emoji":"💔","desc":"Mined an unlucky hash (over 99,000,000) 50 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_100":{"name":"Cursed Miner","emoji":"⚰️","desc":"Mined an unlucky hash (over 99,000,000) 100 times","xp":0,"category":"","hidden":false,"serverAward":false},"sf_unlucky_1000":{"name":"Proof of Pain","emoji":"🕱️","desc":"Mined an unlucky hash (over 99,000,000) 1,000 times","xp":0,"category":"","hidden":false,"serverAward":false},"market_listed_10":{"name":"Power Seller","emoji":"🏆","desc":"Listed 10 items in the Marketplace","xp":150,"category":"","hidden":false,"serverAward":true},"predict_correct_50":{"name":"Half-Oracle","emoji":"🌙","desc":"50 correct price predictions","xp":500,"category":"","hidden":false,"serverAward":true},"predict_accuracy_70":{"name":"Precision Forecaster","emoji":"🎯","desc":"Hit 70%+ accuracy across 20+ predictions","xp":150,"category":"","hidden":false,"serverAward":true},"fun_friday":{"name":"TGIF Pleb","emoji":"🍕","desc":"Visited on a Friday","xp":0,"category":"","hidden":false,"serverAward":false},"fun_weekend":{"name":"Weekend Warrior","emoji":"🏖️","desc":"Visited on a Saturday or Sunday","xp":0,"category":"","hidden":false,"serverAward":false},"fun_midnight":{"name":"Midnight Maxi","emoji":"🌕","desc":"Visited right at midnight (12:00 AM)","xp":0,"category":"","hidden":false,"serverAward":false},"fun_new_year":{"name":"New Year Stacker","emoji":"🎆","desc":"Visited on January 1st","xp":0,"category":"","hidden":false,"serverAward":false},"fun_bitcoin_birthday":{"name":"Bitcoin Birthday","emoji":"🎂","desc":"Visited on Jan 3 — Genesis Block Day","xp":0,"category":"","hidden":false,"serverAward":false},"fun_halving_day":{"name":"Halving Day","emoji":"✂️","desc":"Visited on April 20 — the spirit of the halving","xp":0,"category":"","hidden":false,"serverAward":false},"fun_pi_day":{"name":"Pi Day Pleb","emoji":"🥧","desc":"Visited on March 14 (3.14) — Bitcoiners appreciate irrational numbers too","xp":0,"category":"","hidden":false,"serverAward":false},"fun_whitepaper_day":{"name":"Whitepaper Day","emoji":"📜","desc":"Visited on Oct 31 — Bitcoin Whitepaper Anniversary","xp":0,"category":"","hidden":false,"serverAward":false},"set_beats_complete":{"name":"Beats Maestro","emoji":"🎤","desc":"Completed The Beats Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_daily_complete":{"name":"Challenge Master","emoji":"🏅","desc":"Completed The Daily Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_irl_complete":{"name":"Community Anchor","emoji":"🌍","desc":"Completed The IRL Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_lightning_complete":{"name":"Lightning Lord","emoji":"⚡","desc":"Completed The Lightning Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_pow_complete":{"name":"Distance Legend","emoji":"🌍","desc":"Completed The Proof of Walk Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_profile_complete":{"name":"Archive Legend","emoji":"🦌","desc":"Completed The Profile Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_spin_complete":{"name":"Wheel Master","emoji":"🎰","desc":"Completed The Wheel Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_tctv_complete":{"name":"Timechain Veteran","emoji":"🛸","desc":"Completed The Timechain TV Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_trails_complete":{"name":"Trail Blazer","emoji":"🏔️","desc":"Completed The Trails Set","xp":0,"category":"","hidden":true,"serverAward":false},"set_trifecta_complete":{"name":"Trifecta God","emoji":"🌞","desc":"Completed The Trifecta Set","xp":2000,"category":"","hidden":true,"serverAward":true},"jack_of_all":{"name":"Jack of All Trades","emoji":"🃏","desc":"Earned at least one badge in every major category","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_10":{"name":"flex_steak_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_25":{"name":"flex_steak_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_steak_100":{"name":"flex_steak_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_steak_1000":{"name":"flex_steak_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sunlight_10":{"name":"flex_sunlight_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sunlight_25":{"name":"flex_sunlight_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sunlight_100":{"name":"flex_sunlight_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sunlight_1000":{"name":"flex_sunlight_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_dca_10":{"name":"flex_dca_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_dca_25":{"name":"flex_dca_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_dca_100":{"name":"flex_dca_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_dca_1000":{"name":"flex_dca_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_custody_10":{"name":"flex_custody_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_custody_25":{"name":"flex_custody_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_custody_100":{"name":"flex_custody_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_custody_1000":{"name":"flex_custody_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lift_10":{"name":"flex_lift_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lift_25":{"name":"flex_lift_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lift_100":{"name":"flex_lift_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lift_1000":{"name":"flex_lift_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meetup_10":{"name":"flex_meetup_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meetup_25":{"name":"flex_meetup_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meetup_100":{"name":"flex_meetup_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meetup_1000":{"name":"flex_meetup_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_lightning_10":{"name":"flex_lightning_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lightning_25":{"name":"flex_lightning_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_lightning_100":{"name":"flex_lightning_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_lightning_1000":{"name":"flex_lightning_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_read_10":{"name":"flex_read_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_read_25":{"name":"flex_read_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_read_100":{"name":"flex_read_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_read_1000":{"name":"flex_read_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sleep_10":{"name":"flex_sleep_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sleep_25":{"name":"flex_sleep_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sleep_100":{"name":"flex_sleep_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sleep_1000":{"name":"flex_sleep_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_nokyc_10":{"name":"flex_nokyc_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_nokyc_25":{"name":"flex_nokyc_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_nokyc_100":{"name":"flex_nokyc_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_nokyc_1000":{"name":"flex_nokyc_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_node_10":{"name":"flex_node_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_node_25":{"name":"flex_node_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_node_100":{"name":"flex_node_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_node_1000":{"name":"flex_node_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_cold_10":{"name":"flex_cold_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_cold_25":{"name":"flex_cold_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_cold_100":{"name":"flex_cold_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_cold_1000":{"name":"flex_cold_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_fast_10":{"name":"flex_fast_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_fast_25":{"name":"flex_fast_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_fast_100":{"name":"flex_fast_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_fast_1000":{"name":"flex_fast_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_walk_10":{"name":"flex_walk_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_walk_25":{"name":"flex_walk_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_walk_100":{"name":"flex_walk_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_walk_1000":{"name":"flex_walk_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_journal_10":{"name":"flex_journal_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_journal_25":{"name":"flex_journal_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_journal_100":{"name":"flex_journal_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_journal_1000":{"name":"flex_journal_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_meditate_10":{"name":"flex_meditate_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meditate_25":{"name":"flex_meditate_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_meditate_100":{"name":"flex_meditate_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_meditate_1000":{"name":"flex_meditate_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_teach_10":{"name":"flex_teach_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_teach_25":{"name":"flex_teach_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_teach_100":{"name":"flex_teach_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_teach_1000":{"name":"flex_teach_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_water_10":{"name":"flex_water_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_water_25":{"name":"flex_water_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_water_100":{"name":"flex_water_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_water_1000":{"name":"flex_water_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gratitude_10":{"name":"flex_gratitude_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gratitude_25":{"name":"flex_gratitude_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gratitude_100":{"name":"flex_gratitude_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gratitude_1000":{"name":"flex_gratitude_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_verify_10":{"name":"flex_verify_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_verify_25":{"name":"flex_verify_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_verify_100":{"name":"flex_verify_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_verify_1000":{"name":"flex_verify_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_focus_10":{"name":"flex_focus_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_focus_25":{"name":"flex_focus_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_focus_100":{"name":"flex_focus_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_focus_1000":{"name":"flex_focus_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_risk_10":{"name":"flex_risk_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_risk_25":{"name":"flex_risk_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_risk_100":{"name":"flex_risk_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_risk_1000":{"name":"flex_risk_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pattern_10":{"name":"flex_pattern_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pattern_25":{"name":"flex_pattern_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pattern_100":{"name":"flex_pattern_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pattern_1000":{"name":"flex_pattern_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_findq_10":{"name":"flex_findq_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_findq_25":{"name":"flex_findq_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_findq_100":{"name":"flex_findq_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_findq_1000":{"name":"flex_findq_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_noleverage_10":{"name":"flex_noleverage_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_noleverage_25":{"name":"flex_noleverage_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_noleverage_100":{"name":"flex_noleverage_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_noleverage_1000":{"name":"flex_noleverage_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_gunrange_10":{"name":"flex_gunrange_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gunrange_25":{"name":"flex_gunrange_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_gunrange_100":{"name":"flex_gunrange_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_gunrange_1000":{"name":"flex_gunrange_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_10":{"name":"flex_sellchairs_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_25":{"name":"flex_sellchairs_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_100":{"name":"flex_sellchairs_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_sellchairs_1000":{"name":"flex_sellchairs_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_starebtc_10":{"name":"flex_starebtc_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_starebtc_25":{"name":"flex_starebtc_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_starebtc_100":{"name":"flex_starebtc_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_starebtc_1000":{"name":"flex_starebtc_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_10":{"name":"flex_itoldyou_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_25":{"name":"flex_itoldyou_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_100":{"name":"flex_itoldyou_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_itoldyou_1000":{"name":"flex_itoldyou_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_10":{"name":"flex_pumpndump_10","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_25":{"name":"flex_pumpndump_25","emoji":"🏅","desc":"","xp":50,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_100":{"name":"flex_pumpndump_100","emoji":"🏅","desc":"","xp":150,"category":"","hidden":false,"serverAward":true},"flex_pumpndump_1000":{"name":"flex_pumpndump_1000","emoji":"🏅","desc":"","xp":500,"category":"","hidden":false,"serverAward":true},"profile_complete":{"name":"Filled In","emoji":"🪪","desc":"Added a username, bio, and country","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"first_peer":{"name":"First Peer","emoji":"🧡","desc":"Connected with your first peer on the Bitcoin Education Archive","xp":10,"category":"","hidden":false,"serverAward":true},"peer_network_10":{"name":"Node Runner","emoji":"🕸️","desc":"Built a peer network of 10 people","xp":10,"category":"","hidden":false,"serverAward":true},"peer_network_50":{"name":"Signal Booster","emoji":"📡","desc":"Connected with 50 peers — spreading the signal","xp":2000,"category":"","hidden":false,"serverAward":true},"peer_network_100":{"name":"Hub Node","emoji":"🌐","desc":"Connected with 100 peers — you are a hub on the network","xp":2000,"category":"","hidden":false,"serverAward":true},"peer_network_250":{"name":"Network Sovereign","emoji":"👑","desc":"Connected with 250 peers — sovereign node of the Archive","xp":2000,"category":"","hidden":false,"serverAward":true},"bip_360":{"name":"BIP-360 P2MR","emoji":"🛡️","desc":"Merged BIP-360: Pay-to-Merkle-Root (quantum-resistant script path)","xp":75,"category":"","hidden":false,"serverAward":true},"bip_119":{"name":"BIP-119 CTV","emoji":"📋","desc":"Merged BIP-119: OP_CHECKTEMPLATEVERIFY covenants","xp":75,"category":"","hidden":false,"serverAward":true},"bip_347":{"name":"BIP-347 OP_CAT","emoji":"🐱","desc":"Merged BIP-347: OP_CAT for covenants and contracts","xp":75,"category":"","hidden":false,"serverAward":true},"bip_118":{"name":"BIP-118 ANYPREVOUT","emoji":"🔗","desc":"Merged BIP-118: SIGHASH_ANYPREVOUT for eltoo","xp":75,"category":"","hidden":false,"serverAward":true},"bip_352":{"name":"BIP-352 Silent Payments","emoji":"🤫","desc":"Merged BIP-352: Silent Payments","xp":75,"category":"","hidden":false,"serverAward":true},"bip_348":{"name":"BIP-348 CSFS","emoji":"✍️","desc":"Merged BIP-348: OP_CHECKSIGFROMSTACK","xp":75,"category":"","hidden":false,"serverAward":true},"bip_349":{"name":"BIP-349 INTERNALKEY","emoji":"🔑","desc":"Merged BIP-349: OP_INTERNALKEY","xp":75,"category":"","hidden":false,"serverAward":true},"bip_443":{"name":"BIP-443 CCV","emoji":"📦","desc":"Merged BIP-443: OP_CHECKCONTRACTVERIFY","xp":75,"category":"","hidden":false,"serverAward":true},"bip_353":{"name":"BIP-353 DNS Payments","emoji":"🌐","desc":"Merged BIP-353: DNS Payment Instructions","xp":75,"category":"","hidden":false,"serverAward":true},"bip_324":{"name":"BIP-324 P2Pv2","emoji":"🔐","desc":"Merged BIP-324: encrypted P2P transport","xp":75,"category":"","hidden":false,"serverAward":true},"bip_85":{"name":"BIP-85 Entropy","emoji":"🌱","desc":"Merged BIP-85: deterministic entropy from BIP32","xp":75,"category":"","hidden":false,"serverAward":true},"race_10k_finisher":{"name":"Ran the Race","emoji":"🏁","desc":"Contributed to a faction in a race to 10,000","xp":50,"category":"","hidden":false,"serverAward":true},"race_champion_hornets":{"name":"Hive Mind Champion","emoji":"🐝","desc":"Cyber Hornets won the race to 10,000 and you helped","xp":150,"category":"","hidden":false,"serverAward":true},"race_champion_badgers":{"name":"Honey Badger Don't Care Champion","emoji":"🦡","desc":"Honey Badgers won the race to 10,000 and you helped","xp":150,"category":"","hidden":false,"serverAward":true},"race_still_buzzing":{"name":"Still Buzzing","emoji":"🐝","desc":"Cyber Hornets fought to the finish in a race to 10,000. Still buzzing.","xp":75,"category":"","hidden":false,"serverAward":true},"race_badger_dont_quit":{"name":"Badger Don't Quit","emoji":"🦡","desc":"Honey Badgers fought to the finish in a race to 10,000. Badger don't quit.","xp":75,"category":"","hidden":false,"serverAward":true},"bip_86":{"name":"BIP-86 P2TR Keys","emoji":"🪙","desc":"Merged BIP-86: single-key P2TR derivation","xp":75,"category":"","hidden":false,"serverAward":true},"sf_100000_hashes":{"name":"Hundred Thousand Hashes","emoji":"⛏️","desc":"Contributed 100,000 Satoshi's Favor hashes","xp":2000,"category":"Favor","hidden":false,"serverAward":true},"gift_open_1":{"name":"Unwrapped","emoji":"🎁","desc":"Opened your first gift","xp":10,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_25":{"name":"Ribbon Cutter","emoji":"🎀","desc":"Opened 25 gifts","xp":50,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_100":{"name":"Present Pro","emoji":"🎁","desc":"Opened 100 gifts","xp":150,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_500":{"name":"Gift Hoarder","emoji":"📦","desc":"Opened 500 gifts","xp":500,"category":"Open Hand","hidden":false,"serverAward":true},"gift_open_1500":{"name":"Endless Wrapping","emoji":"♾️","desc":"Opened 1,500 gifts","xp":2000,"category":"Open Hand","hidden":false,"serverAward":true},"gift_lucky_shoutout":{"name":"Nacho's Pick","emoji":"📣","desc":"A gift's Nacho shoutout was posted","xp":50,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_1":{"name":"Gift Giver","emoji":"🎁","desc":"A peer used a key you sent","xp":10,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_10":{"name":"Generous","emoji":"🎁","desc":"Peers used 10 keys you sent","xp":150,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_50":{"name":"Santa Sats","emoji":"🎅","desc":"Peers used 50 keys you sent","xp":500,"category":"Open Hand","hidden":false,"serverAward":true},"gift_sent_200":{"name":"Key Philanthropist","emoji":"🗝️","desc":"Peers used 200 keys you sent","xp":2000,"category":"Open Hand","hidden":false,"serverAward":true},"key_peers_5":{"name":"Keymaster","emoji":"🔑","desc":"5 different peers used a key you sent","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"key_peers_21":{"name":"Web of Trust","emoji":"🕸️","desc":"21 different peers used a key you sent","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"cipher_peer_key_1":{"name":"Borrowed Key","emoji":"🔐","desc":"Opened a cipher with a peer's key","xp":10,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_peer_key_25":{"name":"Trusted Circle","emoji":"🔐","desc":"Opened 25 ciphers with peers' keys","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_peer_key_100":{"name":"Shared Secrets","emoji":"🔐","desc":"Opened 100 ciphers with peers' keys","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_full_ring":{"name":"Full Keyring","emoji":"💍","desc":"Opened 21 ciphers in one day","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_1":{"name":"Cracked the Vault","emoji":"⚡","desc":"Received your first paid cipher sats win","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_5":{"name":"Vault Regular","emoji":"⚡","desc":"Received 5 paid cipher sats wins","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_sats_10k":{"name":"Whale Cipher","emoji":"🐳","desc":"A paid cipher win of 10,000 sats or more","xp":2000,"category":"Codebreaker","hidden":false,"serverAward":true},"peer_level_2":{"name":"Channel Opened","emoji":"🟨","desc":"A peer pair reached Opening Channel","xp":10,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_3":{"name":"Routing Nodes","emoji":"🟧","desc":"A peer pair reached Routing Nodes","xp":50,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_4":{"name":"Adjusted Fees","emoji":"🟦","desc":"A peer pair reached Adjusted Fees","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_5":{"name":"Balanced Liquidity","emoji":"🟪","desc":"A peer pair reached Balanced Liquidity","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"peer_level_6":{"name":"Wumbo Channel","emoji":"⚡","desc":"A peer pair reached Wumbo Channel","xp":2000,"category":"Peer Network","hidden":false,"serverAward":true},"peer_hub_5":{"name":"Lightning Hub","emoji":"🌐","desc":"5 peers at Routing Nodes or higher","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"topic_comment_1":{"name":"Chimed In","emoji":"💬","desc":"A counted comment on a topic","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_10":{"name":"Discussion Regular","emoji":"💬","desc":"10 counted topic comments","xp":50,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_50":{"name":"Thread Weaver","emoji":"🧵","desc":"50 counted topic comments","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"topic_comment_250":{"name":"Town Crier","emoji":"📢","desc":"250 counted topic comments","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"topic_channels_10":{"name":"Well-Rounded","emoji":"📚","desc":"Counted comments in 10 different topics","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"shop_10":{"name":"Regular Customer","emoji":"🛒","desc":"Made 10 purchases in Nacho's Nook","xp":50,"category":"Nook","hidden":false,"serverAward":true},"shop_50":{"name":"Nook VIP","emoji":"🛒","desc":"Made 50 purchases in Nacho's Nook","xp":150,"category":"Nook","hidden":false,"serverAward":true},"raffle_entered":{"name":"Feeling Lucky","emoji":"🎟️","desc":"Bought a raffle ticket with orange tickets","xp":10,"category":"Raffle","hidden":false,"serverAward":true},"raffle_10":{"name":"Ticket Stacker","emoji":"🎟️","desc":"Bought 10 raffle tickets with orange tickets","xp":50,"category":"Raffle","hidden":false,"serverAward":true},"raffle_50":{"name":"Regular Drawer","emoji":"🎲","desc":"Bought 50 raffle tickets with orange tickets","xp":150,"category":"Raffle","hidden":false,"serverAward":true},"raffle_250":{"name":"High Roller","emoji":"🎰","desc":"Bought 250 raffle tickets with orange tickets","xp":500,"category":"Raffle","hidden":false,"serverAward":true},"raffle_1000":{"name":"House Favorite","emoji":"🏆","desc":"Bought 1,000 raffle tickets with orange tickets","xp":2000,"category":"Raffle","hidden":false,"serverAward":true},"raffle_winner":{"name":"Raffle Champion","emoji":"🏆","desc":"Won the monthly orange-ticket raffle","xp":500,"category":"Raffle","hidden":false,"serverAward":true},"predict_top_week":{"name":"Weekly Oracle","emoji":"🔮","desc":"Paid as a weekly Top Predictor","xp":150,"category":"Oracle","hidden":false,"serverAward":true},"predict_top_week_5":{"name":"Seasoned Oracle","emoji":"🔮","desc":"Paid as a weekly Top Predictor 5 times","xp":500,"category":"Oracle","hidden":false,"serverAward":true},"predict_top_month":{"name":"Monthly Oracle","emoji":"🌕","desc":"Paid as a monthly Top Predictor","xp":500,"category":"Oracle","hidden":false,"serverAward":true},"totp_enabled":{"name":"Fort Knox","emoji":"🔒","desc":"Turned on an authenticator","xp":50,"category":"Sovereign Setup","hidden":false,"serverAward":true},"faction_chosen":{"name":"Pledged","emoji":"🏴","desc":"Chose a faction","xp":10,"category":"Sovereign Setup","hidden":false,"serverAward":true},"onboarding_complete":{"name":"Welcome Aboard","emoji":"🧭","desc":"Finished onboarding","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"push_enabled":{"name":"Ring the Bell","emoji":"🔔","desc":"Turned on push notifications","xp":10,"category":"Welcome Aboard","hidden":false,"serverAward":true},"the_completionist":{"name":"the_completionist","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"quest_legend":{"name":"quest_legend","emoji":"⚔️","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"hash_lord":{"name":"hash_lord","emoji":"☄️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hash_god":{"name":"hash_god","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_chosen":{"name":"satoshis_chosen","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"block_solver":{"name":"block_solver","emoji":"🌞","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hodler_supreme":{"name":"hodler_supreme","emoji":"🪩","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sovereign_individual":{"name":"sovereign_individual","emoji":"🗽","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_satellite":{"name":"the_satellite","emoji":"🛰️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"timechain_surfer":{"name":"timechain_surfer","emoji":"🏄","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chat_legend":{"name":"chat_legend","emoji":"📯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_devoted":{"name":"the_devoted","emoji":"💠","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"pvp_legend":{"name":"pvp_legend","emoji":"🥇","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"raid_warlord":{"name":"raid_warlord","emoji":"🔱","desc":"","xp":10,"category":"","hidden":false,"serverAward":true},"dragon_slayer":{"name":"dragon_slayer","emoji":"🐲","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_viral_plebian":{"name":"the_viral_plebian","emoji":"👑","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_disciple":{"name":"satoshis_disciple","emoji":"🟠","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trifecta_legend":{"name":"trifecta_legend","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"double_scholar":{"name":"double_scholar","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trivia_titan":{"name":"trivia_titan","emoji":"🏅","desc":"","xp":2000,"category":"","hidden":false,"serverAward":true},"the_devotee":{"name":"the_devotee","emoji":"🔱","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"vinyl_master":{"name":"vinyl_master","emoji":"🎼","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nachos_confidant":{"name":"nachos_confidant","emoji":"🤫","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"regional_leader":{"name":"regional_leader","emoji":"🌆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"twenty_one_million":{"name":"twenty_one_million","emoji":"₿","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"proof_of_pain":{"name":"proof_of_pain","emoji":"🕱️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trail_master":{"name":"trail_master","emoji":"🏁","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"to_the_moon":{"name":"to_the_moon","emoji":"🌕","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"democracy_maxi":{"name":"democracy_maxi","emoji":"⚖️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sat_slinger":{"name":"sat_slinger","emoji":"💰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_darling":{"name":"community_darling","emoji":"🌟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"time_traveler":{"name":"time_traveler","emoji":"⏳","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_long_walker":{"name":"the_long_walker","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chancellor":{"name":"chancellor","emoji":"📰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"the_archivist_t":{"name":"the_archivist_t","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hall_of_fame_t":{"name":"hall_of_fame_t","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_revenge_t":{"name":"satoshis_revenge_t","emoji":"⚔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_vendetta_t":{"name":"satoshis_vendetta_t","emoji":"🗡️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_ghost_t":{"name":"satoshis_ghost_t","emoji":"👻","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_covenant_t":{"name":"satoshis_covenant_t","emoji":"📜","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshis_cipher_t":{"name":"satoshis_cipher_t","emoji":"🔐","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"grand_scholar":{"name":"grand_scholar","emoji":"🎓","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"jack_of_all_t":{"name":"jack_of_all_t","emoji":"🃏","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"master_miner_t":{"name":"master_miner_t","emoji":"⛏️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"satoshi_scholar_t":{"name":"satoshi_scholar_t","emoji":"🎓","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_pillar_t":{"name":"community_pillar_t","emoji":"🌐","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"diamond_hands_set_t":{"name":"diamond_hands_set_t","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"arena_champion_t":{"name":"arena_champion_t","emoji":"👑","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"archive_builder_t":{"name":"archive_builder_t","emoji":"🔧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"world_traveler_t":{"name":"world_traveler_t","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"bitcoin_cal_hero_t":{"name":"bitcoin_cal_hero_t","emoji":"🎊","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"challenge_master_t":{"name":"challenge_master_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"timechain_veteran_t":{"name":"timechain_veteran_t","emoji":"🛸","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"lightning_lord_t":{"name":"lightning_lord_t","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trail_blazer_t":{"name":"trail_blazer_t","emoji":"🏔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"beats_maestro_t":{"name":"beats_maestro_t","emoji":"🎤","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"trifecta_god_t":{"name":"trifecta_god_t","emoji":"🌞","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"irl_set_t":{"name":"irl_set_t","emoji":"🏟️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"spin_set_t":{"name":"spin_set_t","emoji":"🎰","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"hive_mind_champion":{"name":"hive_mind_champion","emoji":"🐝","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"honey_badger_champion":{"name":"Core Contributor","emoji":"🦡","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"still_buzzing":{"name":"Core Contributor","emoji":"🐝","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"badger_dont_quit":{"name":"Core Contributor","emoji":"🦡","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"core_contributor":{"name":"Core Contributor","emoji":"🔧","desc":"Merged this week's BIP after 7 daily spins","xp":0,"category":"","hidden":false,"serverAward":false},"pow_set_t":{"name":"pow_set_t","emoji":"👟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"chat_immortal_t":{"name":"chat_immortal_t","emoji":"♾️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"reaction_god_t":{"name":"reaction_god_t","emoji":"🔮","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"dj_legend_t":{"name":"dj_legend_t","emoji":"🎛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"super_fan_t":{"name":"super_fan_t","emoji":"🌟","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"audiophile_t":{"name":"audiophile_t","emoji":"🎧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"forum_legend_t":{"name":"forum_legend_t","emoji":"🏛️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"staff_writer_t":{"name":"staff_writer_t","emoji":"🗞️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"unstoppable_pvp_t":{"name":"unstoppable_pvp_t","emoji":"💥","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"diamond_hands_100_t":{"name":"diamond_hands_100_t","emoji":"💎","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"wheel_addict_t":{"name":"wheel_addict_t","emoji":"🎡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"century_spinner_t":{"name":"century_spinner_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"precision_forecaster_t":{"name":"precision_forecaster_t","emoji":"🎯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nostradamus_t":{"name":"nostradamus_t","emoji":"🔮","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"flex_legend_t":{"name":"flex_legend_t","emoji":"🦁","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"full_stack_human_t":{"name":"full_stack_human_t","emoji":"🧬","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"legend_mode_t":{"name":"legend_mode_t","emoji":"🏆","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"nachos_bestie_t":{"name":"nachos_bestie_t","emoji":"🧡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"super_spreader_t":{"name":"super_spreader_t","emoji":"📡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"sat_hoarder_t":{"name":"sat_hoarder_t","emoji":"🏦","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"favor_champion_t":{"name":"favor_champion_t","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"golden_nonce_t":{"name":"golden_nonce_t","emoji":"✨","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"asic_mode_t":{"name":"asic_mode_t","emoji":"🖥️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"summit_conqueror_t":{"name":"summit_conqueror_t","emoji":"🏔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"pow_titan_t":{"name":"pow_titan_t","emoji":"🌍","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"story_master_t":{"name":"story_master_t","emoji":"🦧","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"scene_regular_t":{"name":"scene_regular_t","emoji":"🗺️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"tip_magnet_t":{"name":"tip_magnet_t","emoji":"🧲","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"community_hero_t":{"name":"community_hero_t","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_beats":{"name":"The Beats Set","emoji":"🎵","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_builder":{"name":"The Builder Set","emoji":"🏗️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_fun":{"name":"The Calendar Set","emoji":"📅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_daily":{"name":"The Daily Set","emoji":"🎯","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_explorer":{"name":"The Explorer Set","emoji":"🧭","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_pvp":{"name":"The Fighter Set","emoji":"⚔️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_irl":{"name":"The IRL Set","emoji":"🤝","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_lightning":{"name":"The Lightning Set","emoji":"⚡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_miner":{"name":"The Miner Set","emoji":"⛏️","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_pow":{"name":"The Proof of Walk Set","emoji":"🚶","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_scholar":{"name":"The Scholar Set","emoji":"📚","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_social":{"name":"The Social Set","emoji":"💬","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_streak":{"name":"The Streak Set","emoji":"🔥","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_tctv":{"name":"The Timechain TV Set","emoji":"📺","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_trails":{"name":"The Trails Set","emoji":"🥾","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_trifecta":{"name":"The Trifecta Set","emoji":"🔱","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_spin":{"name":"The Wheel Set","emoji":"🎡","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_profile":{"name":"The Profile Set","emoji":"👤","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"set_daily_five":{"name":"Daily Five Set","emoji":"🖐️","desc":"Completed the Daily Five collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_voice":{"name":"Community Voice Set","emoji":"💬","desc":"Completed the Community Voice collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_tv":{"name":"Prime Time Set","emoji":"📺","desc":"Completed the Prime Time collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_trader":{"name":"Open for Business Set","emoji":"🏪","desc":"Completed the Open for Business collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_codebreaker":{"name":"Codebreaker Set","emoji":"🔐","desc":"Completed the Codebreaker collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_generous":{"name":"Open Hand Set","emoji":"🎁","desc":"Completed the Open Hand collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_network":{"name":"Peer Network Set","emoji":"🤝","desc":"Completed the Peer Network collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_gladiator":{"name":"Gladiator Set","emoji":"⚔️","desc":"Completed the Gladiator collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_scholar_daily":{"name":"Daily Scholar Set","emoji":"📚","desc":"Completed the Daily Scholar collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_newcomer":{"name":"Welcome Aboard Set","emoji":"🧭","desc":"Completed the Welcome Aboard collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_favor":{"name":"Favor of Satoshi Set","emoji":"🔱","desc":"Completed the Favor of Satoshi collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_oracle":{"name":"Oracle Set","emoji":"🔮","desc":"Completed the Oracle collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"set_sovereign":{"name":"Sovereign Setup Set","emoji":"🔒","desc":"Completed the Sovereign Setup collection","xp":150,"category":"Collections","hidden":false,"serverAward":true},"set_raffle":{"name":"Raffle Regular Set","emoji":"🎟️","desc":"Completed the Raffle Regular collection","xp":500,"category":"Collections","hidden":false,"serverAward":true},"nacho_friend":{"name":"Nacho's Friend","emoji":"🦌","desc":"Interact with Nacho","xp":0,"category":"","hidden":false,"serverAward":false},"genesis":{"name":"Genesis Reader","emoji":"📜","desc":"Read the whitepaper channel","xp":10,"category":"","hidden":false,"serverAward":true},"nacho_curious":{"name":"Curious Deer","emoji":"❓","desc":"Ask Nacho your first question","xp":0,"category":"","hidden":false,"serverAward":false},"ticket_bronze":{"name":"Ticket Fish","emoji":"🐟","desc":"Earn 25 Orange Tickets","xp":150,"category":"","hidden":false,"serverAward":true},"ticket_silver":{"name":"Ticket Shark","emoji":"🦈","desc":"Earn 50 Orange Tickets","xp":150,"category":"","hidden":false,"serverAward":true},"ticket_gold":{"name":"Ticket Whale","emoji":"🐋","desc":"Earn 100 Orange Tickets","xp":500,"category":"","hidden":false,"serverAward":true},"nacho_10q":{"name":"Inquisitive Buck","emoji":"🔍","desc":"Ask Nacho 10 questions","xp":0,"category":"","hidden":false,"serverAward":false},"collector":{"name":"Collector","emoji":"💎","desc":"Save 10+ topics to favorites","xp":0,"category":"","hidden":false,"serverAward":false},"first_post":{"name":"PlebTalk Voice","emoji":"📣","desc":"Make your first Pleb Talk post","xp":10,"category":"","hidden":false,"serverAward":true},"first_reply":{"name":"Conversationalist","emoji":"💬","desc":"Reply to a forum post","xp":10,"category":"","hidden":false,"serverAward":true},"market_seller":{"name":"Shopkeeper","emoji":"🏪","desc":"List an item on Lightning Mart","xp":10,"category":"","hidden":false,"serverAward":true},"market_buyer":{"name":"Shopper","emoji":"🛍️","desc":"Contact a seller on the marketplace","xp":10,"category":"","hidden":false,"serverAward":true},"speed_runner":{"name":"Speed Runner","emoji":"⚡","desc":"Visit 15+ channels in one session","xp":0,"category":"","hidden":true,"serverAward":false},"scholar":{"name":"Bitcoin Scholar","emoji":"🎓","desc":"Pass the Scholar Certification","xp":150,"category":"","hidden":true,"serverAward":true},"nacho_20q":{"name":"20 Questions","emoji":"🏅","desc":"Ask Nacho 20 questions","xp":0,"category":"","hidden":true,"serverAward":false},"marathon":{"name":"Marathon Reader","emoji":"🏃","desc":"Spent 30+ minutes reading in one session","xp":0,"category":"","hidden":true,"serverAward":false},"early_adopter":{"name":"Early Adopter","emoji":"🌅","desc":"Browsing between 5am and 7am","xp":0,"category":"","hidden":true,"serverAward":false},"weekend_warrior":{"name":"Weekend Warrior","emoji":"🎉","desc":"Learning Bitcoin on a weekend","xp":0,"category":"","hidden":true,"serverAward":false},"triple_threat":{"name":"Triple Threat","emoji":"🎯","desc":"Completed a quest, sent a chat message, and read a channel in one session","xp":0,"category":"","hidden":true,"serverAward":false},"nacho_50q":{"name":"Nacho Sage","emoji":"🧙","desc":"Ask Nacho 50 questions","xp":0,"category":"","hidden":true,"serverAward":false},"bookmark_collector":{"name":"Bookmark Hoarder","emoji":"📚","desc":"Bookmarked 20+ messages","xp":0,"category":"","hidden":true,"serverAward":false},"pvp_streak":{"name":"Undefeated","emoji":"🔱","desc":"Won 5 PVP battles in a row","xp":0,"category":"","hidden":true,"serverAward":false},"sats_maxed":{"name":"Faucet King","emoji":"👑","desc":"Claimed all 15,000 sats from the faucet","xp":2000,"category":"","hidden":true,"serverAward":true},"streak_freeze":{"name":"Ice Shield","emoji":"🧊","desc":"Used a streak freeze to save your streak","xp":50,"category":"","hidden":true,"serverAward":true},"nacho_closet_full":{"name":"Fashionista","emoji":"👗","desc":"Unlocked all Nacho closet items from the spin wheel","xp":0,"category":"","hidden":true,"serverAward":false},"ghost_reader":{"name":"Ghost Reader","emoji":"👻","desc":"Visited the archive every day for a week without earning any points","xp":150,"category":"","hidden":true,"serverAward":true},"whitepaper_pilgrim":{"name":"Whitepaper Pilgrim","emoji":"📜","desc":"Read the whitepaper channel 10 times in separate sessions","xp":0,"category":"","hidden":true,"serverAward":false},"insomniac":{"name":"Insomniac","emoji":"🌑","desc":"Visited the archive between 2am and 4am on 3 separate occasions","xp":0,"category":"","hidden":true,"serverAward":false},"contrarian":{"name":"The Contrarian","emoji":"🙃","desc":"Voted against the majority in 10 daily polls","xp":0,"category":"","hidden":true,"serverAward":false},"block_42":{"name":"Block 42","emoji":"🎱","desc":"Discovered something hidden in the archive","xp":0,"category":"","hidden":true,"serverAward":false},"rabbit_hole":{"name":"Rabbit Hole","emoji":"🕳️","desc":"Spent 3 hours straight learning in one session","xp":0,"category":"","hidden":true,"serverAward":false},"the_plebeian":{"name":"The Plebeian","emoji":"🫡","desc":"Reached the leaderboard top 100 without a single referral","xp":0,"category":"","hidden":true,"serverAward":false},"silent_donor":{"name":"Silent Donor","emoji":"🤫","desc":"Donated XP to charity without ever sharing your referral link","xp":150,"category":"","hidden":true,"serverAward":true},"dust_collector":{"name":"Dust Collector","emoji":"🧹","desc":"Claimed sats from the faucet 21 days in a row","xp":0,"category":"","hidden":true,"serverAward":false},"hash_obsessed":{"name":"Hash Obsessed","emoji":"⛏️","desc":"Contributed 25,000 hashes to Satoshi's Favor","xp":2000,"category":"","hidden":true,"serverAward":true},"search_sleuth":{"name":"Search Sleuth","emoji":"🔎","desc":"Used every search in the archive — topics, users, badges, forum, marketplace, beats, and GIFs","xp":0,"category":"","hidden":true,"serverAward":false},"q__":{"name":"q__","emoji":"🏅","desc":"","xp":0,"category":"","hidden":false,"serverAward":false},"profile_frame":{"name":"Profile Frame","emoji":"🏅","desc":"Exclusive border on your profile card","xp":0,"category":"","hidden":false,"serverAward":false},"chat_flair":{"name":"Chat Flair","emoji":"🏅","desc":"Special badge next to your name in chat","xp":0,"category":"","hidden":false,"serverAward":false},"pinned_badge":{"name":"Pinned Badge","emoji":"🏅","desc":"Showcase a permanent achievement badge","xp":0,"category":"","hidden":false,"serverAward":false},"nacho_skin_nook":{"name":"Exclusive Nacho Skin","emoji":"🏅","desc":"Rare Nacho avatar — Nook exclusive!","xp":0,"category":"","hidden":false,"serverAward":false},"steak":{"name":"Eat Steak","emoji":"🥩","desc":"Fuel up like a carnivore maxi","xp":0,"category":"","hidden":false,"serverAward":false},"sunlight":{"name":"Get Sunlight","emoji":"☀️","desc":"Touch grass. Outside. On purpose.","xp":0,"category":"","hidden":false,"serverAward":false},"dca":{"name":"DCA Bitcoin","emoji":"📈","desc":"Stack sats on schedule. No emotion.","xp":0,"category":"","hidden":false,"serverAward":false},"custody":{"name":"Self-Custody","emoji":"🔑","desc":"Not your keys, not your coins.","xp":0,"category":"","hidden":false,"serverAward":false},"lift":{"name":"Lift Weights","emoji":"🏋️","desc":"Proof of strength. Every rep counts.","xp":0,"category":"","hidden":false,"serverAward":false},"meetup":{"name":"Host a Meetup","emoji":"🤝","desc":"Orange-pill your city. IRL > URL.","xp":0,"category":"","hidden":false,"serverAward":false},"lightning":{"name":"Spend via Lightning","emoji":"⚡","desc":"Circular economy. Spend and re-stack.","xp":0,"category":"","hidden":false,"serverAward":false},"read":{"name":"Read Bitcoin","emoji":"📚","desc":"One page of Saifedean a day.","xp":0,"category":"","hidden":false,"serverAward":false},"sleep":{"name":"Sleep 8 Hours","emoji":"😴","desc":"Low time-preference recovery.","xp":0,"category":"","hidden":false,"serverAward":false},"nokyc":{"name":"Buy No-KYC","emoji":"🕵️","desc":"Preserve your privacy. Stay sovereign.","xp":0,"category":"","hidden":false,"serverAward":false},"node":{"name":"Run Your Node","emoji":"💻","desc":"Don't trust. Verify.","xp":0,"category":"","hidden":false,"serverAward":false},"cold":{"name":"Cold Plunge","emoji":"🧊","desc":"Hormetic stress. Bitcoin is similar.","xp":0,"category":"","hidden":false,"serverAward":false},"fast":{"name":"Intermittent Fast","emoji":"⏱️","desc":"Low glucose, high signal.","xp":0,"category":"","hidden":false,"serverAward":false},"walk":{"name":"Walk 10k Steps","emoji":"🚶","desc":"Proof of Walk. Calories are energy.","xp":0,"category":"","hidden":false,"serverAward":false},"journal":{"name":"Journal Today","emoji":"📝","desc":"Long-term thinking. Write it down.","xp":0,"category":"","hidden":false,"serverAward":false},"meditate":{"name":"Meditate","emoji":"🧘","desc":"Clear mind. Bitcoin is signal.","xp":0,"category":"","hidden":false,"serverAward":false},"teach":{"name":"Orange-Pill Someone","emoji":"🗣️","desc":"Share the truth. One person at a time.","xp":0,"category":"","hidden":false,"serverAward":false},"water":{"name":"Drink Water","emoji":"💧","desc":"Hydration is a low time preference act.","xp":0,"category":"","hidden":false,"serverAward":false},"gratitude":{"name":"Gratitude Practice","emoji":"🙏","desc":"Abundance mindset. Stack happiness.","xp":0,"category":"","hidden":false,"serverAward":false},"verify":{"name":"Verify a Transaction","emoji":"🔍","desc":"Trust no one. Not even Rufus.","xp":0,"category":"","hidden":false,"serverAward":false},"focus":{"name":"Focus Mode","emoji":"🐍","desc":"Clear your head. Guide the snake.","xp":0,"category":"","hidden":false,"serverAward":false},"risk":{"name":"Risk Assessment","emoji":"💣","desc":"Navigate uncertainty. Find the safe path.","xp":0,"category":"","hidden":false,"serverAward":false},"pattern":{"name":"Pattern Recognition","emoji":"🧩","desc":"Spot recurring patterns like a Bitcoiner.","xp":0,"category":"","hidden":false,"serverAward":false},"findq":{"name":"Spot the FED","emoji":"🏦","desc":"One impostor among the p's. Hunt it down.","xp":0,"category":"","hidden":false,"serverAward":false},"noleverage":{"name":"Avoid Leverage","emoji":"🧮","desc":"Stay humble. Do the math, not the margin.","xp":0,"category":"","hidden":false,"serverAward":false},"gunrange":{"name":"Gun Range","emoji":"🎯","desc":"Lock and load. Hit all three targets.","xp":0,"category":"","hidden":false,"serverAward":false},"sellchairs":{"name":"Sell Your Chairs","emoji":"🪑","desc":"Stack sats, not stuff. Color it in.","xp":0,"category":"","hidden":false,"serverAward":false},"starebtc":{"name":"Stare at the Price","emoji":"📈","desc":"Hold the candle. Zoom out. Never sell.","xp":0,"category":"","hidden":false,"serverAward":false},"itoldyou":{"name":"I Told You So","emoji":"🙏","desc":"Say it. They never listened.","xp":0,"category":"","hidden":false,"serverAward":false},"pumpndump":{"name":"Observe a Pump & Dump","emoji":"📉","desc":"Watch the rug pull happen in real time.","xp":0,"category":"","hidden":false,"serverAward":false},"p01":{"name":"p01","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p02":{"name":"p02","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p03":{"name":"p03","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p04":{"name":"p04","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p05":{"name":"p05","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p06":{"name":"p06","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p07":{"name":"p07","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p08":{"name":"p08","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p09":{"name":"p09","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p10":{"name":"p10","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p11":{"name":"p11","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p12":{"name":"p12","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p13":{"name":"p13","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p14":{"name":"p14","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p15":{"name":"p15","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p16":{"name":"p16","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p17":{"name":"p17","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p18":{"name":"p18","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p19":{"name":"p19","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p20":{"name":"p20","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p21":{"name":"p21","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p22":{"name":"p22","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p23":{"name":"p23","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p24":{"name":"p24","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p25":{"name":"p25","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p26":{"name":"p26","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p27":{"name":"p27","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p28":{"name":"p28","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p29":{"name":"p29","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p30":{"name":"p30","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p31":{"name":"p31","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p32":{"name":"p32","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p33":{"name":"p33","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p34":{"name":"p34","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p35":{"name":"p35","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p36":{"name":"p36","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p37":{"name":"p37","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p38":{"name":"p38","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p39":{"name":"p39","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p40":{"name":"p40","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p41":{"name":"p41","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p42":{"name":"p42","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p43":{"name":"p43","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p44":{"name":"p44","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p45":{"name":"p45","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p46":{"name":"p46","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p47":{"name":"p47","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p48":{"name":"p48","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p49":{"name":"p49","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p50":{"name":"p50","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p51":{"name":"p51","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p52":{"name":"p52","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p53":{"name":"p53","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p54":{"name":"p54","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p55":{"name":"p55","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p56":{"name":"p56","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p57":{"name":"p57","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p58":{"name":"p58","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p59":{"name":"p59","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p60":{"name":"p60","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p61":{"name":"p61","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p62":{"name":"p62","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p63":{"name":"p63","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p64":{"name":"p64","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p65":{"name":"p65","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p66":{"name":"p66","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p67":{"name":"p67","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p68":{"name":"p68","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p69":{"name":"p69","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p70":{"name":"p70","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p71":{"name":"p71","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p72":{"name":"p72","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p73":{"name":"p73","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p74":{"name":"p74","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p75":{"name":"p75","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p76":{"name":"p76","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p77":{"name":"p77","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p78":{"name":"p78","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p79":{"name":"p79","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"p80":{"name":"p80","emoji":"🏅","desc":"Find checkmate","xp":0,"category":"","hidden":false,"serverAward":false},"daily_five_1":{"name":"High Five","emoji":"🖐️","desc":"Finished all 5 daily challenges in one day","xp":10,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_7":{"name":"Five Alive","emoji":"🖐️","desc":"Finished the daily five on 7 days","xp":50,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_30":{"name":"Fivefold","emoji":"🖐️","desc":"Finished the daily five on 30 days","xp":150,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_100":{"name":"Perfect Hundred","emoji":"💯","desc":"Finished the daily five on 100 days","xp":500,"category":"Daily Five","hidden":false,"serverAward":true},"daily_five_streak_7":{"name":"Five-Day Fever","emoji":"🔥","desc":"Finished the daily five 7 days in a row","xp":150,"category":"Daily Five","hidden":false,"serverAward":true},"say_hi_1":{"name":"Hello World","emoji":"👋","desc":"Said hi in Global Chat","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_7":{"name":"Friendly Face","emoji":"👋","desc":"Said hi on 7 days","xp":50,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_30":{"name":"Town Greeter","emoji":"👋","desc":"Said hi on 30 days","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"say_hi_100":{"name":"Mayor of Chat","emoji":"🎩","desc":"Said hi on 100 days","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"tctv_daily_1":{"name":"Tuned In Daily","emoji":"📺","desc":"Watched 10 minutes of Timechain TV in one day","xp":10,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_7":{"name":"Regular Viewer","emoji":"📺","desc":"Watched Timechain TV on 7 days","xp":50,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_30":{"name":"Prime Timer","emoji":"📺","desc":"Watched Timechain TV on 30 days","xp":150,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_daily_100":{"name":"Network Exec","emoji":"📺","desc":"Watched Timechain TV on 100 days","xp":500,"category":"Prime Time","hidden":false,"serverAward":true},"reply_bonus_1":{"name":"Conversation Starter","emoji":"💬","desc":"Earned a reply bonus","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_25":{"name":"Good Listener","emoji":"💬","desc":"Earned 25 reply bonuses","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_100":{"name":"Thread Weaver","emoji":"🧵","desc":"Earned 100 reply bonuses","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"reply_bonus_500":{"name":"Community Pillar","emoji":"🏛️","desc":"Earned 500 reply bonuses","xp":2000,"category":"Community Voice","hidden":false,"serverAward":true},"poll_days_7":{"name":"Voice of the People","emoji":"🗳️","desc":"Voted in the daily poll on 7 days","xp":50,"category":"Daily Scholar","hidden":false,"serverAward":true},"poll_days_30":{"name":"Poll Regular","emoji":"🗳️","desc":"Voted in the daily poll on 30 days","xp":150,"category":"Daily Scholar","hidden":false,"serverAward":true},"poll_days_100":{"name":"Poll Warden","emoji":"🗳️","desc":"Voted in the daily poll on 100 days","xp":500,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_7":{"name":"Quiz Regular","emoji":"📝","desc":"Finished a daily quiz on 7 days","xp":50,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_30":{"name":"Quiz Devotee","emoji":"📝","desc":"Finished a daily quiz on 30 days","xp":150,"category":"Daily Scholar","hidden":false,"serverAward":true},"quest_days_100":{"name":"Quiz Master","emoji":"📝","desc":"Finished a daily quiz on 100 days","xp":500,"category":"Daily Scholar","hidden":false,"serverAward":true},"sf_trifecta_10":{"name":"Favor Feeder","emoji":"🔱","desc":"Completed the daily trifecta 10 times","xp":150,"category":"Favor","hidden":false,"serverAward":true},"sf_trifecta_50":{"name":"Favor Regular","emoji":"🔱","desc":"Completed the daily trifecta 50 times","xp":500,"category":"Favor","hidden":false,"serverAward":true},"sf_trifecta_100":{"name":"Favor Keeper","emoji":"🔱","desc":"Completed the daily trifecta 100 times","xp":500,"category":"Favor","hidden":false,"serverAward":true},"peer_1":{"name":"First Peer","emoji":"🤝","desc":"Accepted your first peer","xp":50,"category":"Peer Network","hidden":false,"serverAward":true},"peer_3":{"name":"Small Circle","emoji":"🤝","desc":"Accepted 3 peers","xp":150,"category":"Peer Network","hidden":false,"serverAward":true},"peer_10":{"name":"Node Operator","emoji":"🕸️","desc":"Accepted 10 peers","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"peer_25":{"name":"Hub","emoji":"🌐","desc":"Accepted 25 peers","xp":500,"category":"Peer Network","hidden":false,"serverAward":true},"market_sold_1":{"name":"First Sale","emoji":"🏷️","desc":"Sold a listing that had a buyer message","xp":150,"category":"Open for Business","hidden":false,"serverAward":true},"market_sold_5":{"name":"Trusted Seller","emoji":"🏷️","desc":"Sold 5 listings that had a buyer message","xp":500,"category":"Open for Business","hidden":false,"serverAward":true},"cipher_1":{"name":"Decoder","emoji":"🔐","desc":"Opened your first cipher","xp":10,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_10":{"name":"Cryptographer","emoji":"🔐","desc":"Opened 10 ciphers","xp":150,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_50":{"name":"Enigma","emoji":"🔐","desc":"Opened 50 ciphers","xp":500,"category":"Codebreaker","hidden":false,"serverAward":true},"cipher_200":{"name":"Satoshi's Pen","emoji":"🖊️","desc":"Opened 200 ciphers","xp":2000,"category":"Codebreaker","hidden":false,"serverAward":true},"plebtalk_1":{"name":"First Words","emoji":"📣","desc":"Joined a PlebTalk session","xp":10,"category":"Community Voice","hidden":false,"serverAward":true},"plebtalk_10":{"name":"Regular Guest","emoji":"📣","desc":"Joined 10 PlebTalk sessions","xp":150,"category":"Community Voice","hidden":false,"serverAward":true},"plebtalk_50":{"name":"PlebTalk Host","emoji":"🎙️","desc":"Joined 50 PlebTalk sessions","xp":500,"category":"Community Voice","hidden":false,"serverAward":true},"col_learning_bonus":{"name":"Learning","emoji":"📚","desc":"Completed the Learning collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_daily_habits_bonus":{"name":"Daily Habits","emoji":"🎯","desc":"Completed the Daily Habits collection","xp":4150,"category":"Collections","hidden":true,"serverAward":false},"col_mining_bonus":{"name":"Mining","emoji":"⛏️","desc":"Completed the Mining collection","xp":500,"category":"Collections","hidden":true,"serverAward":false},"col_foresight_bonus":{"name":"Foresight and Luck","emoji":"🔮","desc":"Completed the Foresight and Luck collection","xp":1000,"category":"Collections","hidden":true,"serverAward":false},"col_arena_bonus":{"name":"Arena","emoji":"⚔️","desc":"Completed the Arena collection","xp":1150,"category":"Collections","hidden":true,"serverAward":false},"col_chat_forum_bonus":{"name":"Chat & Forum","emoji":"💬","desc":"Completed the Chat & Forum collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_peers_bonus":{"name":"Peers & Referrals","emoji":"🤝","desc":"Completed the Peers & Referrals collection","xp":500,"category":"Collections","hidden":true,"serverAward":false},"col_irl_bonus":{"name":"IRL Meetups","emoji":"🍻","desc":"Completed the IRL Meetups collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_lightning_bonus":{"name":"Lightning and Giving","emoji":"⚡","desc":"Completed the Lightning and Giving collection","xp":150,"category":"Collections","hidden":true,"serverAward":false},"col_builder_bonus":{"name":"Builder and Market","emoji":"🏗️","desc":"Completed the Builder and Market collection","xp":650,"category":"Collections","hidden":true,"serverAward":false},"col_tctv_bonus":{"name":"Timechain TV","emoji":"📺","desc":"Completed the Timechain TV collection","xp":150,"category":"Collections","hidden":true,"serverAward":false},"col_beats_bonus":{"name":"Beats & DJ","emoji":"🎵","desc":"Completed the Beats & DJ collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_profile_bonus":{"name":"Profile and Setup","emoji":"👤","desc":"Completed the Profile and Setup collection","xp":300,"category":"Collections","hidden":true,"serverAward":false},"col_fitness_bonus":{"name":"Fun and Fitness","emoji":"🚶","desc":"Completed the Fun and Fitness collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_bip_s1_bonus":{"name":"BIP Breakthroughs · Season 1","emoji":"📜","desc":"Completed the BIP Breakthroughs · Season 1 collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_proof_of_everything_bonus":{"name":"Proof of Everything","emoji":"🛡️","desc":"Completed the Proof of Everything collection","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_community_bonus":{"name":"Community","emoji":"💬","desc":"Completed the Community collection (retired)","xp":0,"category":"Collections","hidden":true,"serverAward":false},"col_entertainment_bonus":{"name":"Entertainment","emoji":"🎵","desc":"Completed the Entertainment collection (retired)","xp":0,"category":"Collections","hidden":true,"serverAward":false},"tctv_watch_t1":{"name":"Timechain TV Watcher · Bronze","emoji":"🟫","desc":"Watched 10 minutes of Timechain TV (server-verified, up to 3 hours a day)","xp":10,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t2":{"name":"Timechain TV Watcher · Silver","emoji":"⬜","desc":"Watched 5 hours of Timechain TV (server-verified, up to 3 hours a day)","xp":150,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t3":{"name":"Timechain TV Watcher · Gold","emoji":"🟨","desc":"Watched 100 hours of Timechain TV (server-verified, up to 3 hours a day)","xp":1000,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t4":{"name":"Timechain TV Watcher · Platinum","emoji":"🟪","desc":"Watched 500 hours of Timechain TV (server-verified, up to 3 hours a day) (+5 orange tickets)","xp":2500,"category":"Prime Time","hidden":false,"serverAward":true},"tctv_watch_t5":{"name":"Timechain TV Watcher · Diamond","emoji":"💎","desc":"Watched 2,100 hours of Timechain TV (server-verified, up to 3 hours a day) (+21 orange tickets)","xp":5000,"category":"Prime Time","hidden":false,"serverAward":true},"spark_citizen_t1":{"name":"Spark Citizen · Bronze","emoji":"🟫","desc":"Watched the Citadel Spark teaser on 1 day (server-verified, once a day)","xp":10,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t2":{"name":"Spark Citizen · Silver","emoji":"⬜","desc":"Watched the Citadel Spark teaser on 3 days (server-verified, once a day)","xp":30,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t3":{"name":"Spark Citizen · Gold","emoji":"🟨","desc":"Watched the Citadel Spark teaser on 7 days (server-verified, once a day)","xp":100,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t4":{"name":"Spark Citizen · Platinum","emoji":"🟪","desc":"Watched the Citadel Spark teaser on 14 days (server-verified, once a day) (+5 orange tickets)","xp":250,"category":"Citadel Spark","hidden":false,"serverAward":true},"spark_citizen_t5":{"name":"Spark Citizen · Diamond","emoji":"💎","desc":"Watched the Citadel Spark teaser on 28 days (server-verified, once a day) (+21 orange tickets)","xp":500,"category":"Citadel Spark","hidden":false,"serverAward":true},"chess_mate_t1":{"name":"Checkmate · Bronze","emoji":"🟫","desc":"Solve the daily Chess Flex on 1 day (server-verified, once a day)","xp":10,"category":"Arena","hidden":false,"serverAward":true},"chess_mate_t2":{"name":"Checkmate · Silver","emoji":"⬜","desc":"Solve the daily Chess Flex on 5 days (server-verified, once a day)","xp":50,"category":"Arena","hidden":false,"serverAward":true},"chess_mate_t3":{"name":"Checkmate · Gold","emoji":"🟨","desc":"Solve the daily Chess Flex on 20 days (server-verified, once a day)","xp":150,"category":"Arena","hidden":false,"serverAward":true},"chess_mate_t4":{"name":"Checkmate · Platinum","emoji":"🟪","desc":"Solve the daily Chess Flex on 60 days (server-verified, once a day) (+5 orange tickets)","xp":400,"category":"Arena","hidden":false,"serverAward":true},"chess_mate_t5":{"name":"Checkmate · Diamond","emoji":"💎","desc":"Solve the daily Chess Flex on 250 days (server-verified, once a day) (+21 orange tickets)","xp":1500,"category":"Arena","hidden":false,"serverAward":true},"tier_all_platinum":{"name":"All Platinum","emoji":"🟪","desc":"Reached Platinum in every tiered badge (+21 orange tickets)","xp":2500,"category":"Collections","hidden":false,"serverAward":true},"tier_all_diamond":{"name":"All Diamond","emoji":"💎","desc":"Reached Diamond in every tiered badge (+46 orange tickets)","xp":5000,"category":"Collections","hidden":false,"serverAward":true}};
 window.BADGE_CATALOG_VERSION=1;
 window.BADGE_COLLECTION_PAY={"col_learning":{"bonusPts":300,"legacy":[{"id":"set_scholar_complete","pts":0},{"id":"set_scholar_daily","pts":150},{"id":"set_explorer_complete","pts":150},{"id":"set_trails_complete","pts":0}]},"col_daily_habits":{"bonusPts":4150,"legacy":[{"id":"set_daily_complete","pts":0},{"id":"set_daily_five","pts":150},{"id":"set_trifecta_complete","pts":2000},{"id":"set_streak_complete","pts":2000},{"id":"set_spin_complete","pts":0}]},"col_mining":{"bonusPts":500,"legacy":[{"id":"set_miner_complete","pts":0},{"id":"set_favor","pts":500}]},"col_foresight":{"bonusPts":1000,"legacy":[{"id":"set_oracle","pts":500},{"id":"set_raffle","pts":500}]},"col_arena":{"bonusPts":1150,"legacy":[{"id":"set_pvp_complete","pts":500},{"id":"set_gladiator","pts":150},{"id":"set_codebreaker","pts":500}]},"col_chat_forum":{"bonusPts":300,"legacy":[{"id":"set_social_complete","pts":150},{"id":"set_voice","pts":150}]},"col_peers":{"bonusPts":500,"legacy":[{"id":"set_network","pts":500}]},"col_irl":{"bonusPts":0,"legacy":[{"id":"set_irl_complete","pts":0}]},"col_lightning":{"bonusPts":150,"legacy":[{"id":"set_lightning_complete","pts":0},{"id":"set_generous","pts":150}]},"col_builder":{"bonusPts":650,"legacy":[{"id":"set_builder_complete","pts":500},{"id":"set_trader","pts":150}]},"col_tctv":{"bonusPts":150,"legacy":[{"id":"set_tctv_complete","pts":0},{"id":"set_tv","pts":150}]},"col_beats":{"bonusPts":0,"legacy":[{"id":"set_beats_complete","pts":0}]},"col_profile":{"bonusPts":300,"legacy":[{"id":"set_profile_complete","pts":0},{"id":"set_newcomer","pts":150},{"id":"set_sovereign","pts":150}]},"col_fitness":{"bonusPts":0,"legacy":[{"id":"set_fun_complete","pts":0},{"id":"set_pow_complete","pts":0}]},"col_bip_s1":{"bonusPts":0,"legacy":[]},"col_proof_of_everything":{"bonusPts":0,"legacy":[]}};
 window.BADGE_COLLECTION_DEFS=[{"id":"col_learning","name":"Learning","emoji":"📚","color":"#3b82f6","kind":"core","optional":false,"badgeIds":["first_channel","explorer_5","explorer_25","explorer_all","trivia_correct_1","trivia_correct_10","trivia_correct_30","trivia_streak_7","quest_days_7","quest_days_30","cert_scholar","cert_tech","cert_double","trail_started","trail_summit"],"bonusId":"col_learning_bonus","title":{"id":"col_title_learning","title":"Satoshi Scholar","emoji":"🎓","flavor":"Finished the Learning collection"},"flair":"🎓"},{"id":"col_daily_habits","name":"Daily Habits","emoji":"🎯","color":"#f7931a","kind":"core","optional":false,"badgeIds":["streak_3","streak_7","streak_14","streak_30","daily_triple_1","daily_triple_7","daily_triple_30","spin_1","spin_7","spin_streak_7","daily_five_1","daily_five_7","say_hi_1","poll_days_7","poll_days_30"],"bonusId":"col_daily_habits_bonus","title":{"id":"col_title_daily_habits","title":"Diamond Hands","emoji":"🙌","flavor":"Finished the Daily Habits collection"},"flair":"🙌"},{"id":"col_mining","name":"Mining","emoji":"⛏️","color":"#f7931a","kind":"core","optional":false,"badgeIds":["sf_first_hash","sf_10_hashes","sf_50_hashes","sf_100_hashes","sf_1000_hashes","sf_low_hash","sf_block_solver","sf_lucky_1","sf_lucky_5","sf_lucky_10","sf_unlucky_1","sf_unlucky_5","sf_unlucky_10","sf_trifecta_10","sf_contributor_10"],"bonusId":"col_mining_bonus","title":{"id":"col_title_mining","title":"Master Miner","emoji":"⚒️","flavor":"Finished the Mining collection"},"flair":"⚒️"},{"id":"col_foresight","name":"Foresight and Luck","emoji":"🔮","color":"#a78bfa","kind":"core","optional":false,"badgeIds":["predict_1","predict_top_week","predict_top_week_5","predict_top_month","raffle_entered","raffle_10","raffle_50"],"bonusId":"col_foresight_bonus","title":{"id":"col_title_foresight","title":"The Oracle","emoji":"🔮","flavor":"Finished the Foresight and Luck collection"},"flair":"🔮"},{"id":"col_arena","name":"Arena","emoji":"⚔️","color":"#ec4899","kind":"core","optional":false,"badgeIds":["pvp_played_1","pvp_played_10","pvp_played_50","pvp_first","pvp_5","pvp_25","pvp_50","cipher_1","cipher_10","cipher_peer_key_1","cipher_full_ring","cipher_sats_1"],"bonusId":"col_arena_bonus","title":{"id":"col_title_arena","title":"Arena Champion","emoji":"⚔️","flavor":"Finished the Arena collection"},"flair":"⚔️"},{"id":"col_chat_forum","name":"Chat & Forum","emoji":"💬","color":"#8b5cf6","kind":"core","optional":false,"badgeIds":["chat_first","chat_10","chat_50","chat_100","chat_200","dm_first","dm_10","say_hi_7","reply_bonus_25","forum_reply_10","topic_comment_1","topic_channels_10"],"bonusId":"col_chat_forum_bonus","title":{"id":"col_title_chat_forum","title":"Town Crier","emoji":"📣","flavor":"Finished the Chat & Forum collection"},"flair":"📣"},{"id":"col_peers","name":"Peers & Referrals","emoji":"🤝","color":"#06b6d4","kind":"core","optional":false,"badgeIds":["peer_1","peer_3","peer_10","referral_1","referral_10","key_peers_5","key_peers_21","peer_level_2","peer_level_3","peer_level_4","peer_level_5","peer_hub_5"],"bonusId":"col_peers_bonus","title":{"id":"col_title_peers","title":"Community Pillar","emoji":"🏛️","flavor":"Finished the Peers & Referrals collection"},"flair":"🏛️"},{"id":"col_irl","name":"IRL Meetups","emoji":"🍻","color":"#f59e0b","kind":"core","optional":true,"badgeIds":["irl_host","irl_host_5","irl_host_10","irl_attend_1","irl_attend_5"],"bonusId":"col_irl_bonus","title":{"id":"col_title_irl","title":"Meetup Legend","emoji":"🍻","flavor":"Finished the optional IRL Meetups set"},"flair":"🍻"},{"id":"col_lightning","name":"Lightning and Giving","emoji":"⚡","color":"#eab308","kind":"core","optional":false,"badgeIds":["tip_first","tip_10","tip_received_1","tip_magnet","tip_received_50","sats_first","sats_1k","sats_5k","sats_10k","gift_sent_1","gift_sent_10","gift_open_1","donor_1000"],"bonusId":"col_lightning_bonus","title":{"id":"col_title_lightning","title":"Lightning Lord","emoji":"⚡","flavor":"Finished the Lightning and Giving collection"},"flair":"⚡"},{"id":"col_builder","name":"Builder and Market","emoji":"🏗️","color":"#22c55e","kind":"core","optional":false,"badgeIds":["producer_1","producer_10","forum_first","forum_10","market_listed_1","market_listed_5","market_message","first_purchase"],"bonusId":"col_builder_bonus","title":{"id":"col_title_builder","title":"Archive Builder","emoji":"🏗️","flavor":"Finished the Builder and Market collection"},"flair":"🏗️"},{"id":"col_tctv","name":"Timechain TV","emoji":"📺","color":"#a855f7","kind":"core","optional":false,"badgeIds":["tctv_tuned_in","tctv_couch_potato","tctv_binge_watcher","tctv_couch_king","tctv_channel_hopper","tctv_remote_warrior","tctv_dial_spinner","tctv_signal_seeker","tctv_antenna_wizard","tctv_timechain_surfer","tctv_daily_1","tctv_daily_7","tctv_daily_30"],"bonusId":"col_tctv_bonus","title":{"id":"col_title_tctv","title":"Timechain Veteran","emoji":"📺","flavor":"Finished the Timechain TV collection"},"flair":"📺"},{"id":"col_beats","name":"Beats & DJ","emoji":"🎵","color":"#f472b6","kind":"core","optional":false,"badgeIds":["beats_first_listen","beats_50_plays","beats_100_plays","beats_200_plays","beats_liked_10","beats_liked_50","beats_comment_1","dj_first","dj_5","dj_25","dj_songs_10","dj_songs_50"],"bonusId":"col_beats_bonus","title":{"id":"col_title_beats","title":"Beats Maestro","emoji":"🎧","flavor":"Finished the Beats & DJ collection"},"flair":"🎧"},{"id":"col_profile","name":"Profile and Setup","emoji":"👤","color":"#6366f1","kind":"core","optional":false,"badgeIds":["onboarding_complete","push_enabled","profile_complete","global_citizen","bio_author","profile_curious","profile_explorer_5","profile_explorer_10","profile_explorer_25","lightning_address_set","totp_enabled","faction_chosen"],"bonusId":"col_profile_bonus","title":{"id":"col_title_profile","title":"Sovereign Individual","emoji":"🔐","flavor":"Finished the Profile and Setup collection"},"flair":"🔐"},{"id":"col_fitness","name":"Fun and Fitness","emoji":"🚶","color":"#84cc16","kind":"core","optional":false,"badgeIds":["pow_first_step","pow_km_10","pow_km_50","pow_km_100","pow_streak_3","pow_streak_7","pow_streak_30","pow_marathoner","fun_weekend","fun_friday","fun_midnight"],"bonusId":"col_fitness_bonus","title":{"id":"col_title_fitness","title":"Distance Legend","emoji":"🚶","flavor":"Finished the Fun and Fitness collection"},"flair":"🚶"},{"id":"col_bip_s1","name":"BIP Breakthroughs · Season 1","emoji":"📜","color":"#f7931a","kind":"bip","optional":true,"badgeIds":["bip_360","bip_119","bip_347","bip_118","bip_352","bip_348","bip_349","bip_443","bip_353","bip_324","bip_85","bip_86"],"bonusId":"col_bip_s1_bonus","title":{"id":"col_title_bip_s1","title":"BIP Merger","emoji":"📜","flavor":"Merged all 12 BIPs of Season 1"},"flair":"📜"},{"id":"col_proof_of_everything","name":"Proof of Everything","emoji":"🛡️","color":"#fbbf24","kind":"meta","optional":false,"badgeIds":["col_learning_bonus","col_daily_habits_bonus","col_mining_bonus","col_foresight_bonus","col_arena_bonus","col_chat_forum_bonus","col_peers_bonus","col_lightning_bonus","col_builder_bonus","col_tctv_bonus","col_beats_bonus","col_profile_bonus","col_fitness_bonus"],"bonusId":"col_proof_of_everything_bonus","title":{"id":"col_title_proof_of_everything","title":"Unconfiscatable","emoji":"🛡️","flavor":"Completed every collection. Nothing can take it away."},"flair":"⚡🛡️"}];
 window.BADGE_LEGEND_IDS=["trivia_correct_100","trivia_streak_30","explorer_10","explorer_50","explorer_100","trail_meadow","trail_mountain","trail_all","trail_double","trail_perfectionist","trail_speed_3","trail_meadow_fast","streak_60","streak_100","streak_200","streak_365","daily_triple_90","daily_triple_365","spin_30","spin_100","spin_streak_14","spin_streak_30","spin_jackpot","spin_closet_1","spin_closet_5","sf_lucky_50","sf_lucky_100","sf_lucky_1000","sf_unlucky_50","sf_unlucky_100","sf_unlucky_1000","raffle_250","raffle_1000","raffle_winner","pvp_100","cipher_50","gift_sent_200","sats_21k","tip_sats_10k","tip_whale","market_sold_1","beats_500_plays","dj_songs_100","tctv_satellite","profile_explorer_50","profile_explorer_100","pow_km_500","pow_km_1000","pow_km_5000","fun_bitcoin_birthday","fun_whitepaper_day","fun_new_year","fun_halving_day","fun_pi_day"];
+// GENERATED by scripts/build-badge-tier-data.js from functions/src/badgeTierFamilies.js. Do not edit.
+window.BADGE_TIER_DATA={"v":1,"phase":0,"targetDays":[1,7,30,90,365],"tiers":[{"n":1,"key":"bronze","name":"Bronze","color":"#cd7f32","glow":"rgba(205,127,50,0.35)","icon":"assets/badge-tiers/bronze.svg"},{"n":2,"key":"silver","name":"Silver","color":"#c0c7d1","glow":"rgba(192,199,209,0.35)","icon":"assets/badge-tiers/silver.svg"},{"n":3,"key":"gold","name":"Gold","color":"#facc15","glow":"rgba(250,204,21,0.35)","icon":"assets/badge-tiers/gold.svg"},{"n":4,"key":"platinum","name":"Platinum","color":"#a78bfa","glow":"rgba(167,139,250,0.4)","icon":"assets/badge-tiers/platinum.svg"},{"n":5,"key":"diamond","name":"Diamond","color":"#67e8f9","glow":"rgba(103,232,249,0.45)","icon":"assets/badge-tiers/diamond.svg"}],"families":[{"id":"explorer","label":"Explorer","emoji":"🧭","cat":"🧭 Discovery","kind":"server","field":"channelsVisited","unit":"topics visited","how":"Open different topic channels in the archive.","tiers":[1,7,30,90,145],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"first_channel":1,"explorer_5":1,"explorer_10":2,"explorer_25":2,"explorer_50":3,"explorer_100":4,"explorer_all":5},"cap":145,"fieldUnit":1,"active":false},{"id":"quest","label":"Quester","emoji":"⚔️","cat":"🧠 Knowledge","kind":"server","field":"questsPassed","unit":"quiz quests passed","how":"Pass different Quiz Quests (5/5 on a topic quiz counts).","tiers":[1,4,15,50,120],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"quest_1":1,"quest_3":1,"quest_5":2,"quest_10":2,"quest_25":3,"quest_50":4,"quest_100":4,"quest_legend":4},"cap":120,"fieldUnit":1,"active":false},{"id":"quest_days","label":"Quiz Regular","emoji":"📅","cat":"💪 Daily Quest Hub","kind":"server","field":"questDays","unit":"days with a quiz","how":"Pass a quiz on different days.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"quest_days_7":2,"quest_days_30":3,"quest_days_100":4},"fieldUnit":1,"active":false},{"id":"chat","label":"Chatter","emoji":"💬","cat":"💬 Global Chat","kind":"server","field":"chatCount","unit":"chat messages","how":"Send messages in Global Chat.","tiers":[1,75,300,900,3500],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"chat_first":1,"chat_10":1,"chat_25":1,"chat_50":1,"chat_100":2,"chat_200":2,"chat_500":3,"chat_1000":4},"fieldUnit":1,"active":false},{"id":"say_hi","label":"Friendly Face","emoji":"👋","cat":"💬 Global Chat","kind":"server","field":"sayHiDays","unit":"days you said hi","how":"Say hi in Global Chat on different days.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"say_hi_1":1,"say_hi_7":2,"say_hi_30":3,"say_hi_100":4},"fieldUnit":1,"active":false},{"id":"streak","label":"Streak","emoji":"🔥","cat":"🔥 Streaks","kind":"server","field":"bestStreak","unit":"day streak","how":"Visit on consecutive days. Your best streak counts.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"streak_3":1,"streak_7":2,"streak_14":2,"streak_21":2,"streak_30":3,"streak_60":3,"streak_100":4,"streak_200":4,"streak_365":5},"fieldUnit":1,"active":false},{"id":"dm","label":"Messenger","emoji":"✉️","cat":"💬 Social","kind":"server","field":"dmCount","unit":"DMs sent","how":"Send direct messages.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"dm_first":1,"dm_buddy":1,"dm_10":1,"dm_25":2,"dm_100":3},"fieldUnit":1,"active":false},{"id":"peer_network","label":"Peer Network","emoji":"🌐","cat":"💬 Social","kind":"server","field":"peerCount","unit":"peers","how":"Add peers.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"first_peer":1,"peer_1":1,"peer_3":1,"peer_10":2,"peer_network_10":2,"peer_25":3,"peer_network_50":4,"peer_network_100":4,"peer_network_250":5},"fieldUnit":1,"active":false},{"id":"key_peers","label":"Keymaster","emoji":"🗝️","cat":"🤝 Peers","kind":"server","field":"keyPeersDistinct","unit":"peers you shared keys with","how":"Share cipher keys with different peers.","tiers":[1,2,3,10,40],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"key_peers_5":3,"key_peers_21":4},"fieldUnit":1,"active":false},{"id":"forum","label":"Forum Poster","emoji":"🖊️","cat":"📝 Forum","kind":"server","field":"forumPosts","unit":"forum posts","how":"Start forum threads.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"forum_first":1,"first_post":1,"forum_5":2,"forum_10":3,"forum_25":4,"forum_50":4,"forum_100":5},"fieldUnit":1,"active":false},{"id":"forum_reply","label":"Forum Replier","emoji":"↩️","cat":"📝 Forum","kind":"server","field":"forumReplies","unit":"forum replies","how":"Reply to forum threads.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"forum_reply_1":1,"first_reply":1,"forum_reply_10":2},"fieldUnit":1,"active":false},{"id":"article","label":"Writer","emoji":"🗞️","cat":"📝 Forum","kind":"server","field":"articlesPublished","unit":"articles published","how":"Publish articles.","tiers":[1,2,3,5,20],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"article_1":1,"article_5":4,"article_10":4},"fieldUnit":1,"active":false},{"id":"topic_comment","label":"Topic Commenter","emoji":"💭","cat":"💬 Topics","kind":"server","field":"topicComments","unit":"topic comments","how":"Comment in topic discussions.","tiers":[1,7,30,90,350],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"topic_comment_1":1,"topic_comment_10":2,"topic_comment_50":3,"topic_comment_250":4},"fieldUnit":1,"active":false},{"id":"producer","label":"Producer","emoji":"🎹","cat":"🎵 Music","kind":"server","field":"beatsUploads","unit":"tracks uploaded","how":"Upload tracks to Bitcoin Beats.","tiers":[1,2,3,5,20],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"producer_1":1,"producer_10":4},"fieldUnit":1,"active":false},{"id":"pvp","label":"PvP Victor","emoji":"🤺","cat":"⚔️ PVP","kind":"server","field":"pvpWins","unit":"PvP wins","how":"Win PvP battles.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"pvp_first":1,"pvp_5":1,"pvp_25":2,"pvp_50":2,"pvp_100":3},"fieldUnit":1,"active":false},{"id":"pvp_played","label":"PvP Fighter","emoji":"🥊","cat":"⚔️ PVP","kind":"server","field":"pvpPlayed","unit":"PvP battles","how":"Play PvP battles.","tiers":[1,30,120,350,1500],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"pvp_played_1":1,"pvp_played_10":1,"pvp_played_50":2},"fieldUnit":1,"active":false},{"id":"pvp_win_streak","label":"Win Streak","emoji":"🏹","cat":"⚔️ PVP","kind":"server","field":"pvpBestStreak","unit":"wins in a row","how":"Win PvP battles in a row.","tiers":[2,3,5,7,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"pvp_win_streak_3":2,"pvp_win_streak_5":3},"skill":true,"fieldUnit":1,"active":false},{"id":"predict","label":"Predictor","emoji":"🔮","cat":"🔮 Predictions","kind":"server","field":"predTotal","unit":"predictions","how":"Make price predictions.","tiers":[1,7,30,90,350],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"predict_1":1,"predict_10":2,"predict_50":3},"fieldUnit":1,"active":false},{"id":"predict_correct","label":"Oracle","emoji":"✅","cat":"🔮 Predictions","kind":"server","field":"predCorrect","unit":"correct predictions","how":"Get predictions right.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"predict_correct_5":2,"predict_correct_25":3,"predict_correct_50":4,"predict_correct_100":4},"fieldUnit":1,"active":false},{"id":"predict_streak","label":"Hot Hand","emoji":"♨️","cat":"🔮 Predictions","kind":"server","field":"predBestStreak","unit":"correct in a row","how":"Get predictions right in a row.","tiers":[2,3,5,7,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"predict_streak_3":2,"predict_streak_10":5},"skill":true,"fieldUnit":1,"active":false},{"id":"predict_top","label":"Weekly Champ","emoji":"👑","cat":"🔮 Predictions","kind":"server","field":"predTopWeeks","unit":"weekly #1 finishes","how":"Finish #1 on the weekly prediction board.","tiers":[1,2,3,5,12],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"predict_top_week":1,"predict_top_week_5":4},"skill":true,"fieldUnit":1,"active":false},{"id":"trivia_correct","label":"Trivia Brain","emoji":"🧠","cat":"💪 Daily Quest Hub","kind":"server","field":"triviaCorrect","unit":"trivia answers right","how":"Answer trivia correctly.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"trivia_first":1,"trivia_correct_1":1,"trivia_correct_10":1,"trivia_correct_30":2,"trivia_correct_100":3,"trivia_titan":5},"fieldUnit":1,"active":false},{"id":"trivia_streak","label":"Trivia Streak","emoji":"📆","cat":"💪 Daily Quest Hub","kind":"server","field":"triviaStreak","unit":"day trivia streak","how":"Get daily trivia right on consecutive days.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"trivia_streak_7":2,"trivia_streak_30":3},"fieldUnit":1,"active":false},{"id":"poll","label":"Voice of the People","emoji":"🗳️","cat":"💪 Daily Quest Hub","kind":"server","field":"pollDays","unit":"days you voted","how":"Vote in the daily poll.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"poll_first":1,"poll_days_7":2,"poll_10":2,"poll_days_30":3,"poll_50":3,"poll_100":4,"poll_days_100":4},"fieldUnit":1,"active":false},{"id":"daily_triple","label":"Trifecta","emoji":"🔱","cat":"💪 Daily Quest Hub","kind":"server","field":"trifectaDays","unit":"trifecta days","how":"Finish the daily trivia, poll and Flex on the same day.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"daily_triple_1":1,"daily_triple_7":2,"sf_trifecta_10":2,"daily_triple_30":3,"sf_trifecta_50":4,"daily_triple_90":4,"sf_trifecta_100":4,"daily_triple_365":5},"fieldUnit":1,"active":false},{"id":"daily_five","label":"Five Alive","emoji":"🖐️","cat":"💪 Daily Quest Hub","kind":"server","field":"dailyFiveDays","unit":"Daily Five days","how":"Finish the Daily Five.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"daily_five_1":1,"daily_five_7":2,"daily_five_30":3,"daily_five_100":4},"fieldUnit":1,"active":false},{"id":"flex_all","label":"Consistent Stacker","emoji":"💪","cat":"💪 Daily Quest Hub","kind":"server","field":"flexAllDays","unit":"all-Flex days","how":"Claim every Flex action on the same day.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_all_1":1,"flex_all_5":2,"flex_all_50":4,"flex_all_500":5},"fieldUnit":1,"active":false},{"id":"spin","label":"Spinner","emoji":"🎡","cat":"🎡 Spin Wheel","kind":"server","field":"spinDays","unit":"days spun","how":"Spin the daily wheel.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"spin_1":1,"spin_7":2,"spin_30":3,"spin_100":4},"fieldUnit":1,"active":false},{"id":"spin_streak","label":"Spin Streak","emoji":"🌀","cat":"🎡 Spin Wheel","kind":"server","field":"spinStreak","unit":"day spin streak","how":"Spin on consecutive days.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"spin_streak_7":2,"spin_streak_14":2,"spin_streak_30":3},"fieldUnit":1,"active":false},{"id":"spin_closet","label":"Wardrobe","emoji":"👕","cat":"🎡 Spin Wheel","kind":"server","field":"spinClosetAwards","unit":"closet items won","how":"Win Nacho closet items on the wheel (luck).","tiers":[1,2,3,5,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"spin_closet_1":1,"spin_closet_5":4},"skill":true,"fieldUnit":1,"active":false},{"id":"sf","label":"Hasher","emoji":"⛏️","cat":"⛏️ Satoshi's Favor","kind":"server","field":"sfHashes","unit":"hashes","how":"Hash for Satoshi's Favor.","tiers":[1,750,3000,9000,35000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"sf_first_hash":1,"sf_10_hashes":1,"sf_50_hashes":1,"sf_100_hashes":1,"sf_500_hashes":1,"sf_1000_hashes":2,"sf_10000_hashes":4,"hash_obsessed":4,"sf_100000_hashes":5},"fieldUnit":1,"active":false},{"id":"sf_contributor","label":"Favor Contributor","emoji":"🧱","cat":"⛏️ Satoshi's Favor","kind":"server","field":"sfContributions","unit":"contributions","how":"Contribute to Satoshi's Favor blocks.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"sf_contributor":1,"sf_contributor_10":2},"fieldUnit":1,"active":false},{"id":"raid","label":"Raider","emoji":"🐲","cat":"🐲 Raid Boss","kind":"server","field":"raidDamageAllTime","unit":"raid hits","how":"Hit the raid boss.","tiers":[1,7,30,90,350],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"raid_first":1,"raid_5":1,"raid_10":2,"raid_25":2,"raid_50":3,"raid_100":4,"raid_warlord":4},"fieldUnit":1,"active":false},{"id":"raid_boss","label":"Boss Slayer","emoji":"🗡️","cat":"🐲 Raid Boss","kind":"server","field":"raidBossesDefeated","unit":"bosses defeated","how":"Be in on raid boss kills.","tiers":[1,2,5,15,50],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"raid_boss_slayer":1,"raid_boss_slayer_5":3,"raid_boss_slayer_10":3},"fieldUnit":1,"active":false},{"id":"cipher","label":"Codebreaker","emoji":"🔐","cat":"🔐 Ciphers","kind":"server","field":"ciphersSolved","unit":"ciphers opened","how":"Open ciphers.","tiers":[1,7,30,90,350],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"cipher_1":1,"cipher_10":2,"cipher_50":3,"cipher_200":4},"fieldUnit":1,"active":false},{"id":"cipher_peer_key","label":"Key Sharer","emoji":"🔓","cat":"🔐 Ciphers","kind":"server","field":"peerKeyCiphers","unit":"ciphers opened with a peer key","how":"Open ciphers with keys from peers.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"cipher_peer_key_1":1,"cipher_peer_key_25":4,"cipher_peer_key_100":5},"fieldUnit":1,"active":false},{"id":"cipher_sats","label":"Cipher Winner","emoji":"💰","cat":"🔐 Ciphers","kind":"server","field":"cipherSatsPaid","unit":"paid cipher wins","how":"Win sats from ciphers.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"cipher_sats_1":1,"cipher_sats_5":2},"fieldUnit":1,"active":false},{"id":"gift_open","label":"Gift Opener","emoji":"🎁","cat":"🎁 Gifts","kind":"server","field":"giftsOpened","unit":"gifts opened","how":"Open gifts.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"gift_open_1":1,"gift_open_25":2,"gift_open_100":3,"gift_open_500":4,"gift_open_1500":5},"fieldUnit":1,"active":false},{"id":"gift_sent","label":"Gift Giver","emoji":"💝","cat":"🎁 Gifts","kind":"server","field":"giftsSent","unit":"gifts sent","how":"Send gifts to other players.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"gift_sent_1":1,"gift_sent_10":2,"gift_sent_50":4,"gift_sent_200":5},"fieldUnit":1,"active":false},{"id":"market_listed","label":"Seller","emoji":"🏷️","cat":"🛒 Marketplace","kind":"server","field":"marketListings","unit":"listings","how":"List items on Lightning Mart.","tiers":[1,2,3,5,20],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"market_listed_1":1,"market_seller":1,"market_listed_5":4,"market_listed_10":4},"fieldUnit":1,"active":false},{"id":"market_sold","label":"Merchant","emoji":"🧾","cat":"🛒 Marketplace","kind":"server","field":"marketSold","unit":"sales","how":"Sell items on Lightning Mart.","tiers":[1,2,3,4,7],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"market_sold_1":1,"market_sold_5":4},"fieldUnit":1,"active":false},{"id":"raffle","label":"Raffle Regular","emoji":"🎟️","cat":"🎟️ Raffle & Nook","kind":"server","field":"raffleTicketsBought","unit":"raffle tickets","how":"Enter raffles.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"raffle_entered":1,"raffle_10":1,"raffle_50":2,"raffle_250":4,"raffle_1000":5},"fieldUnit":1,"active":false},{"id":"shop","label":"Nook Shopper","emoji":"🛍️","cat":"🎟️ Raffle & Nook","kind":"server","field":"shopPurchases","unit":"Nook purchases","how":"Buy items in the Nook.","tiers":[1,2,3,10,40],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"first_purchase":1,"shop_10":4,"shop_50":5},"fieldUnit":1,"active":false},{"id":"tip","label":"Tipper","emoji":"💸","cat":"⚡ Sats & Lightning","kind":"server","field":"tipsVerified","unit":"tips sent","how":"Send Lightning tips.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"tip_first":1,"tip_10":3},"fieldUnit":1,"active":false},{"id":"tip_sats","label":"Big Tipper","emoji":"🐳","cat":"⚡ Sats & Lightning","kind":"server","field":"tipsSentSats","unit":"sats tipped","how":"Tip sats to other players.","tiers":[21,200,900,2500,10000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"tip_whale":3,"tip_sats_10k":5},"fieldUnit":1,"active":false},{"id":"tip_received","label":"Tip Magnet","emoji":"🧲","cat":"⚡ Sats & Lightning","kind":"server","field":"tipsReceived","unit":"tips received","how":"Receive Lightning tips.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"tip_received_1":1,"tip_magnet":3,"tip_received_50":4},"fieldUnit":1,"active":false},{"id":"sats","label":"Stacker","emoji":"📦","cat":"⚡ Sats & Lightning","kind":"server","field":"satsWithdrawn","unit":"sats claimed","how":"Claim sats you earned (lifetime limit 15,000).","tiers":[1,300,1200,3500,15000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"sats_first":1,"sats_1k":2,"sats_5k":4,"sats_10k":4,"sats_maxed":5},"cap":15000,"fieldUnit":1,"active":false},{"id":"donor","label":"Donor","emoji":"🧡","cat":"🤝 Community","kind":"server","field":"pointsDonated","unit":"XP donated","how":"Donate XP to the community pool.","tiers":[100,350,1500,5000,17500],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"donor_100":1,"donor_500":2,"donor_1000":2,"donor_5000":4,"donor_10000":4,"donor_25000":5,"donor_50000":5,"donor_100000":5},"fieldUnit":1,"active":false},{"id":"tctv_daily","label":"Regular Viewer","emoji":"📼","cat":"📺 Timechain TV","kind":"server","field":"tctvWatchDays","unit":"days watched","how":"Watch Timechain TV on different days.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"tctv_daily_1":1,"tctv_daily_7":2,"tctv_daily_30":3,"tctv_daily_100":4},"fieldUnit":1,"active":false},{"id":"topic_channels","label":"Topic Hopper","emoji":"🗂️","cat":"💬 Topics","kind":"server","field":"topicChannelsCommented","unit":"different topics commented in","how":"Comment in different topic discussions.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"topic_channels_10":3},"cap":145,"array":true,"fieldUnit":1,"active":false},{"id":"peer_hub","label":"Routing Hub","emoji":"🛰️","cat":"🤝 Peers","kind":"server","field":"peersAtL3","unit":"peers at Routing Node or higher","how":"Help your peers reach Routing Node level.","tiers":[1,2,3,5,20],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"peer_hub_5":4},"fieldUnit":1,"active":false},{"id":"daily_five_streak","label":"Five in a Row","emoji":"🔗","cat":"💪 Daily Quest Hub","kind":"server","field":"dailyFiveStreak","unit":"day Daily Five streak","how":"Finish the Daily Five on consecutive days.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"daily_five_streak_7":2},"fieldUnit":1,"active":false},{"id":"predict_top_month","label":"Monthly Top Predictor","emoji":"🏅","cat":"🔮 Predictions","kind":"server","field":"predTopMonths","unit":"monthly Top Predictor payouts","how":"Get paid as a monthly Top Predictor.","tiers":[1,2,3,6,12],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"predict_top_month":1},"skill":true,"fieldUnit":1,"active":false},{"id":"raffle_wins","label":"Raffle Winner","emoji":"🏆","cat":"🎟️ Raffle & Nook","kind":"server","field":"raffleWins","unit":"raffle wins","how":"Win the monthly Orange Ticket raffle (luck).","tiers":[1,2,3,5,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"raffle_winner":1},"skill":true,"fieldUnit":1,"active":false},{"id":"raid_wins","label":"Raid Lottery Winner","emoji":"🎰","cat":"🐲 Raid Boss","kind":"server","field":"raidWins","unit":"raid lottery wins","how":"Win the sats lottery after a raid boss falls (luck).","tiers":[1,2,3,5,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"raid_winner":1},"skill":true,"fieldUnit":1,"active":false},{"id":"market_buyer","label":"Buyer","emoji":"🛒","cat":"🛒 Marketplace","kind":"server","field":"marketMessages","unit":"seller messages","how":"Message sellers on Lightning Mart.","tiers":[1,2,3,10,40],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"market_message":1,"market_buyer":1},"fieldUnit":1,"active":false},{"id":"lq","label":"Learning Quester","emoji":"📖","cat":"📖 Learning Quests","kind":"server","field":"lqPassed","unit":"Learning Quests passed","how":"Pass the Learning Quests (the single quest badges stay too).","tiers":[1,2,4,6,8],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"cap":8,"array":true,"fieldUnit":1,"active":false},{"id":"bip","label":"BIP Breakthrough","emoji":"📜","cat":"📜 BIP Breakthrough","kind":"server","field":"bipBadges","unit":"BIP Breakthrough badges","how":"Earn weekly BIP Breakthrough badges (one BIP a week; the single BIP badges stay too).","tiers":[1,2,4,8,12],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"cap":12,"array":true,"fieldUnit":1,"active":false},{"id":"badge_collector","label":"Badge Collector","emoji":"🎖️","cat":"🏆 Milestones","kind":"server","field":"payingBadgeCount","unit":"badges and tiers earned","how":"Earn badges and badge tiers that pay XP.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"jack_of_all":3,"hall_of_fame":3,"the_archive":4,"genesis_block":4,"satoshis_ghost":4,"block_250":5,"the_hodler":5,"satoshis_covenant":5,"satoshis_cipher":5},"awards":true,"fieldUnit":1,"active":false},{"id":"tctv_watch","label":"Timechain TV Watcher","emoji":"📺","cat":"📺 Timechain TV","kind":"live","field":"tctvLifetimeSeconds","unit":"min watched","how":"Watch Timechain TV while signed in. Verified by the server, up to 3 hours a day.","tiers":[10,300,6000,30000,126000],"xp":[10,150,1000,2500,5000],"ot":[0,0,0,5,21],"legacy":{"tctv_tuned_in":1,"tctv_couch_potato":1,"tctv_binge_watcher":2,"tctv_couch_king":2,"tctv_satellite":3},"fieldUnit":60,"active":true},{"id":"spark_citizen","label":"Spark Citizen","emoji":"🏰","cat":"🏰 Citadel Spark","kind":"live","field":"sparkCitizenCount","unit":"days","how":"Watch the in-app Citadel Spark teaser while signed in. The server credits one watch per day.","tiers":[1,3,7,14,28],"xp":[10,30,100,250,500],"ot":[0,0,0,5,21],"legacy":{},"fieldUnit":1,"collection":"col_builder","active":true},{"id":"pow_km","label":"Proof of Walk","emoji":"🥾","cat":"🚶 Proof of Walk","kind":"verified","unit":"km walked (Strava)","how":"Walk with Strava connected. Synced walks count, up to 42 km a day.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"pow_km_10":1,"pow_km_50":2,"pow_km_100":3,"pow_km_500":4,"pow_km_1000":5,"pow_km_5000":5},"fieldUnit":1,"active":false},{"id":"reply_bonus","label":"Good Listener","emoji":"👂","cat":"💬 Global Chat","kind":"waiting","field":"replyBonusCount","unit":"reply bonuses","how":"Get reply bonuses in chat.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"reply_bonus_1":1,"reply_bonus_25":3,"reply_bonus_100":4,"reply_bonus_500":5},"fieldUnit":1,"active":false},{"id":"plebtalk","label":"Pleb Talk Guest","emoji":"🎙️","cat":"💬 Global Chat","kind":"waiting","field":"plebTalkSessions","unit":"Pleb Talk sessions","how":"Join Pleb Talk sessions.","tiers":[1,2,3,10,40],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"plebtalk_1":1,"plebtalk_10":4,"plebtalk_50":5},"fieldUnit":1,"active":false},{"id":"beats","label":"Beats Listener","emoji":"🎵","cat":"🎵 Music","kind":"device","unit":"tracks played","how":"Play tracks on Bitcoin Beats.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"beats_first_listen":1,"beats_50_plays":2,"beats_100_plays":3,"beats_200_plays":3,"beats_500_plays":4},"fieldUnit":1,"active":false},{"id":"beats_liked","label":"Beats Fan","emoji":"❤️","cat":"🎵 Music","kind":"device","unit":"tracks liked","how":"Like tracks on Bitcoin Beats.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"beats_liked_10":2,"beats_liked_50":4},"fieldUnit":1,"active":false},{"id":"dj","label":"DJ","emoji":"🎧","cat":"🎧 DJ Mode","kind":"device","unit":"DJ sets","how":"DJ in Global Chat.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"dj_first":1,"dj_5":2,"dj_25":4,"dj_50":4},"fieldUnit":1,"active":false},{"id":"dj_songs","label":"Playlist Pro","emoji":"💿","cat":"🎧 DJ Mode","kind":"device","unit":"songs played as DJ","how":"Play songs during your DJ sets.","tiers":[10,40,150,500,1750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"dj_songs_10":1,"dj_songs_50":2,"dj_songs_100":2},"fieldUnit":1,"active":false},{"id":"dj_listener","label":"Groupie","emoji":"🔊","cat":"🎧 DJ Mode","kind":"device","unit":"DJ sets heard","how":"Tune in to DJ sets.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"dj_listener":1,"dj_listener_50":2,"dj_listener_100":3},"fieldUnit":1,"active":false},{"id":"chat_streak","label":"Devoted Chatter","emoji":"🗓️","cat":"💬 Global Chat","kind":"device","unit":"day chat streak","how":"Chat on consecutive days.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"chat_streak_3":1,"chat_streak_7":2,"chat_streak_30":3},"fieldUnit":1,"active":false},{"id":"react","label":"Reactor","emoji":"😂","cat":"💬 Social","kind":"device","unit":"reactions","how":"React to messages.","tiers":[1,40,150,500,1750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"react_5":1,"react_10":1,"react_50":2,"react_100":2,"react_200":3,"react_500":4},"fieldUnit":1,"active":false},{"id":"chat_lurker","label":"Social Butterfly","emoji":"🦋","cat":"💬 Global Chat","kind":"device","unit":"chat opens","how":"Open Global Chat.","tiers":[1,20,90,250,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"chat_lurker_5":1,"chat_lurker_10":1,"chat_lurker_50":2,"chat_lurker_100":3,"chat_lurker_500":4},"fieldUnit":1,"active":false},{"id":"lb_lurker","label":"Rank Watcher","emoji":"📊","cat":"🏆 Milestones","kind":"device","unit":"leaderboard checks","how":"Check the leaderboard.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"lb_lurker_5":1,"lb_lurker_10":1,"lb_lurker_50":2,"lb_lurker_100":3,"lb_lurker_500":4},"fieldUnit":1,"active":false},{"id":"profile_explorer","label":"People Watcher","emoji":"👀","cat":"👤 Profile","kind":"device","unit":"profiles viewed","how":"View other players' profiles.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"profile_explorer_5":1,"profile_explorer_10":1,"profile_explorer_25":2,"profile_explorer_50":2,"profile_explorer_100":3},"fieldUnit":1,"active":false},{"id":"nacho_asked","label":"Curious","emoji":"🤔","cat":"🦌 Nacho","kind":"device","unit":"questions asked","how":"Ask Nacho questions.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"nacho_asked_10":1,"nacho_10q":1,"nacho_20q":2,"nacho_50q":2,"nacho_asked_100":3},"fieldUnit":1,"active":false},{"id":"bookmarks","label":"Archivist","emoji":"🔖","cat":"🛒 Marketplace","kind":"device","unit":"bookmarks","how":"Bookmark resources.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"bookmarks_1":1,"bookmarks_10":3},"fieldUnit":1,"active":false},{"id":"favs","label":"Curator","emoji":"⭐","cat":"🛒 Marketplace","kind":"device","unit":"favorite topics","how":"Favorite topics.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"favs_10":3,"favs_25":4},"cap":145,"fieldUnit":1,"active":false},{"id":"daily","label":"Daily Grinder","emoji":"📋","cat":"💪 Daily Quest Hub","kind":"device","unit":"daily challenges","how":"Finish daily challenges.","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"daily_1":1,"daily_5":2,"daily_10":2,"daily_25":3,"daily_50":3,"daily_100":4},"fieldUnit":1,"active":false},{"id":"irl_attend","label":"Scene Regular","emoji":"🎉","cat":"🤝 Community","kind":"device","unit":"meetups attended","how":"Attend IRL meetups.","tiers":[1,2,3,4,10],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"irl_attend_1":1,"irl_attend_5":4},"fieldUnit":1,"active":false},{"id":"irl_host","label":"Event Host","emoji":"🎪","cat":"🤝 Community","kind":"device","unit":"meetups hosted","how":"Host IRL meetups.","tiers":[1,2,3,4,5],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"irl_host":1,"irl_host_5":5,"irl_host_10":5},"fieldUnit":1,"active":false},{"id":"pow_streak","label":"Walk Streak","emoji":"👟","cat":"🚶 Proof of Walk","kind":"device","unit":"day walk streak","how":"Walk with Strava on consecutive days.","tiers":[3,7,30,90,365],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"pow_streak_3":1,"pow_streak_7":2,"pow_streak_30":3},"fieldUnit":1,"active":false},{"id":"tctv_switch","label":"Channel Surfer","emoji":"📡","cat":"📺 Timechain TV","kind":"device","unit":"channel switches","how":"Switch Timechain TV channels.","tiers":[1,15,60,175,750],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"tctv_channel_hopper":1,"tctv_remote_warrior":1,"tctv_dial_spinner":1,"tctv_signal_seeker":2,"tctv_antenna_wizard":2,"tctv_timechain_surfer":3},"fieldUnit":1,"active":false},{"id":"sf_lucky","label":"Clover Nonce","emoji":"🍀","cat":"⛏️ Satoshi's Favor","kind":"device","unit":"lucky hashes","how":"Roll lucky hashes (luck).","tiers":[1,10,50,100,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"sf_lucky_1":1,"sf_lucky_5":1,"sf_lucky_10":2,"sf_lucky_50":3,"sf_lucky_100":4,"sf_lucky_1000":5},"skill":true,"fieldUnit":1,"active":false},{"id":"sf_unlucky","label":"Unlucky Nonce","emoji":"🐈‍⬛","cat":"⛏️ Satoshi's Favor","kind":"device","unit":"unlucky hashes","how":"Roll unlucky hashes (luck).","tiers":[1,10,50,100,1000],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"sf_unlucky_1":1,"sf_unlucky_5":1,"sf_unlucky_10":2,"sf_unlucky_50":3,"sf_unlucky_100":4,"sf_unlucky_1000":5},"skill":true,"fieldUnit":1,"active":false},{"id":"beats_comment","label":"Reviewer","emoji":"🗨️","cat":"🎵 Music","kind":"device","unit":"track comments","how":"Comment on Bitcoin Beats tracks.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"beats_comment_1":1},"fieldUnit":1,"active":false},{"id":"market_saved","label":"Wishlist","emoji":"❤️‍🔥","cat":"🛒 Marketplace","kind":"device","unit":"items saved","how":"Save items on Lightning Mart.","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"market_saved_5":2},"fieldUnit":1,"active":false},{"id":"combo","label":"Combo","emoji":"💥","cat":"🏆 Milestones","kind":"device","unit":"features in one session","how":"Use several features in one session.","tiers":[3,4,5,6,8],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"combo_trio":1,"combo_mega":3,"combo_legend":5},"skill":true,"fieldUnit":1,"active":false},{"id":"chess","label":"Checkmate Hunter","emoji":"♟️","cat":"🏆 Milestones","kind":"device","unit":"chess puzzles solved","how":"Solve the chess puzzles (find checkmate).","tiers":[1,5,20,60,80],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"cap":80,"fieldUnit":1,"active":false},{"id":"tctv_pot","label":"TCTV Pot Regular","emoji":"🍯","cat":"📺 Timechain TV","kind":"new","field":"tctvPotDaysQualified","unit":"days qualified for the pot","how":"Qualify for the Timechain TV sats pot on different days.","tiers":[1,4,15,50,175],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"fieldUnit":1,"collection":"col_foresight","active":false},{"id":"flashcards","label":"Flashcard Scholar","emoji":"🃏","cat":"🧠 Knowledge","kind":"new","field":"flashcardDecksDone","unit":"unique decks finished","how":"Finish different flashcard decks.","tiers":[1,3,7,12,17],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"cap":17,"fieldUnit":1,"collection":"col_fitness","active":false},{"id":"community_challenge","label":"Community Challenger","emoji":"🏟️","cat":"💪 Daily Quest Hub","kind":"new","field":"communityChallengeWeeks","unit":"challenge weeks joined","how":"Contribute to the weekly community challenge.","tiers":[1,2,4,12,52],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"weekly_hero":1},"fieldUnit":1,"collection":"col_irl","active":false},{"id":"sats_vs_bits","label":"Sats vs Bits Voter","emoji":"⚖️","cat":"🏆 Milestones","kind":"new","field":"satsVsBitsDays","unit":"days voted","how":"Vote in Sats vs Bits (once a day counts).","tiers":[1,5,20,60,250],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"fieldUnit":1,"collection":"col_foresight","active":false},{"id":"nook_use","label":"Tool User","emoji":"🧰","cat":"🎟️ Raffle & Nook","kind":"new","field":"nookItemsUsed","unit":"Nook items used","how":"Use Nook items (boosters, hints, Double XP).","tiers":[1,2,7,20,75],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"fieldUnit":1,"collection":"col_builder","active":false},{"id":"buddy","label":"Bitcoin Buddy","emoji":"🫂","cat":"💬 Social","kind":"new","field":"buddySessions","unit":"buddy sessions","how":"Meet with your Bitcoin Buddy (the first match is Bronze).","tiers":[1,2,3,10,40],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{},"fieldUnit":1,"collection":"col_irl","active":false},{"id":"flex_steak","label":"Flex: Eat Steak","emoji":"🥩","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Eat Steak\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_steak_1":1,"flex_steak_5":2,"flex_steak_10":3,"flex_steak_25":4,"flex_steak_50":4,"flex_steak_100":5,"flex_steak_500":5,"flex_steak_1000":5},"fieldUnit":1,"active":false},{"id":"flex_sunlight","label":"Flex: Get Sunlight","emoji":"☀️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Get Sunlight\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_sunlight_1":1,"flex_sunlight_5":2,"flex_sunlight_10":3,"flex_sunlight_25":4,"flex_sunlight_50":4,"flex_sunlight_100":5,"flex_sunlight_500":5,"flex_sunlight_1000":5},"fieldUnit":1,"active":false},{"id":"flex_dca","label":"Flex: DCA Bitcoin","emoji":"📈","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"DCA Bitcoin\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_dca_1":1,"flex_dca_5":2,"flex_dca_10":3,"flex_dca_25":4,"flex_dca_50":4,"flex_dca_100":5,"flex_dca_500":5,"flex_dca_1000":5},"fieldUnit":1,"active":false},{"id":"flex_custody","label":"Flex: Self-Custody","emoji":"🔑","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Self-Custody\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_custody_1":1,"flex_custody_5":2,"flex_custody_10":3,"flex_custody_25":4,"flex_custody_50":4,"flex_custody_100":5,"flex_custody_500":5,"flex_custody_1000":5},"fieldUnit":1,"active":false},{"id":"flex_lift","label":"Flex: Lift Weights","emoji":"🏋️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Lift Weights\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_lift_1":1,"flex_lift_5":2,"flex_lift_10":3,"flex_lift_25":4,"flex_lift_50":4,"flex_lift_100":5,"flex_lift_500":5,"flex_lift_1000":5},"fieldUnit":1,"active":false},{"id":"flex_meetup","label":"Flex: Host a Meetup","emoji":"🤝","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Host a Meetup\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_meetup_1":1,"flex_meetup_5":2,"flex_meetup_10":3,"flex_meetup_25":4,"flex_meetup_50":4,"flex_meetup_100":5,"flex_meetup_500":5,"flex_meetup_1000":5},"fieldUnit":1,"active":false},{"id":"flex_lightning","label":"Flex: Spend via Lightning","emoji":"⚡","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Spend via Lightning\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_lightning_1":1,"flex_lightning_5":2,"flex_lightning_10":3,"flex_lightning_25":4,"flex_lightning_50":4,"flex_lightning_100":5,"flex_lightning_500":5,"flex_lightning_1000":5},"fieldUnit":1,"active":false},{"id":"flex_read","label":"Flex: Read Bitcoin","emoji":"📚","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Read Bitcoin\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_read_1":1,"flex_read_5":2,"flex_read_10":3,"flex_read_25":4,"flex_read_50":4,"flex_read_100":5,"flex_read_500":5,"flex_read_1000":5},"fieldUnit":1,"active":false},{"id":"flex_sleep","label":"Flex: Sleep 8 Hours","emoji":"😴","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Sleep 8 Hours\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_sleep_1":1,"flex_sleep_5":2,"flex_sleep_10":3,"flex_sleep_25":4,"flex_sleep_50":4,"flex_sleep_100":5,"flex_sleep_500":5,"flex_sleep_1000":5},"fieldUnit":1,"active":false},{"id":"flex_nokyc","label":"Flex: Buy No-KYC","emoji":"🕵️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Buy No-KYC\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_nokyc_1":1,"flex_nokyc_5":2,"flex_nokyc_10":3,"flex_nokyc_25":4,"flex_nokyc_50":4,"flex_nokyc_100":5,"flex_nokyc_500":5,"flex_nokyc_1000":5},"fieldUnit":1,"active":false},{"id":"flex_node","label":"Flex: Run Your Node","emoji":"💻","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Run Your Node\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_node_1":1,"flex_node_5":2,"flex_node_10":3,"flex_node_25":4,"flex_node_50":4,"flex_node_100":5,"flex_node_500":5,"flex_node_1000":5},"fieldUnit":1,"active":false},{"id":"flex_cold","label":"Flex: Cold Plunge","emoji":"🧊","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Cold Plunge\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_cold_1":1,"flex_cold_5":2,"flex_cold_10":3,"flex_cold_25":4,"flex_cold_50":4,"flex_cold_100":5,"flex_cold_500":5,"flex_cold_1000":5},"fieldUnit":1,"active":false},{"id":"flex_fast","label":"Flex: Intermittent Fast","emoji":"⏱️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Intermittent Fast\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_fast_1":1,"flex_fast_5":2,"flex_fast_10":3,"flex_fast_25":4,"flex_fast_50":4,"flex_fast_100":5,"flex_fast_500":5,"flex_fast_1000":5},"fieldUnit":1,"active":false},{"id":"flex_walk","label":"Flex: Walk 10k Steps","emoji":"🚶","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Walk 10k Steps\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_walk_1":1,"flex_walk_5":2,"flex_walk_10":3,"flex_walk_25":4,"flex_walk_50":4,"flex_walk_100":5,"flex_walk_500":5,"flex_walk_1000":5},"fieldUnit":1,"active":false},{"id":"flex_journal","label":"Flex: Journal Today","emoji":"📝","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Journal Today\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_journal_1":1,"flex_journal_5":2,"flex_journal_10":3,"flex_journal_25":4,"flex_journal_50":4,"flex_journal_100":5,"flex_journal_500":5,"flex_journal_1000":5},"fieldUnit":1,"active":false},{"id":"flex_meditate","label":"Flex: Meditate","emoji":"🧘","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Meditate\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_meditate_1":1,"flex_meditate_5":2,"flex_meditate_10":3,"flex_meditate_25":4,"flex_meditate_50":4,"flex_meditate_100":5,"flex_meditate_500":5,"flex_meditate_1000":5},"fieldUnit":1,"active":false},{"id":"flex_teach","label":"Flex: Orange-Pill Someone","emoji":"🗣️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Orange-Pill Someone\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_teach_1":1,"flex_teach_5":2,"flex_teach_10":3,"flex_teach_25":4,"flex_teach_50":4,"flex_teach_100":5,"flex_teach_500":5,"flex_teach_1000":5},"fieldUnit":1,"active":false},{"id":"flex_water","label":"Flex: Drink Water","emoji":"💧","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Drink Water\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_water_1":1,"flex_water_5":2,"flex_water_10":3,"flex_water_25":4,"flex_water_50":4,"flex_water_100":5,"flex_water_500":5,"flex_water_1000":5},"fieldUnit":1,"active":false},{"id":"flex_gratitude","label":"Flex: Gratitude Practice","emoji":"🙏","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Gratitude Practice\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_gratitude_1":1,"flex_gratitude_5":2,"flex_gratitude_10":3,"flex_gratitude_25":4,"flex_gratitude_50":4,"flex_gratitude_100":5,"flex_gratitude_500":5,"flex_gratitude_1000":5},"fieldUnit":1,"active":false},{"id":"flex_verify","label":"Flex: Verify a Transaction","emoji":"🔍","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Verify a Transaction\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_verify_1":1,"flex_verify_5":2,"flex_verify_10":3,"flex_verify_25":4,"flex_verify_50":4,"flex_verify_100":5,"flex_verify_500":5,"flex_verify_1000":5},"fieldUnit":1,"active":false},{"id":"flex_focus","label":"Flex: Focus Mode","emoji":"🐍","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Focus Mode\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_focus_1":1,"flex_focus_5":2,"flex_focus_10":3,"flex_focus_25":4,"flex_focus_50":4,"flex_focus_100":5,"flex_focus_500":5,"flex_focus_1000":5},"fieldUnit":1,"active":false},{"id":"flex_risk","label":"Flex: Risk Assessment","emoji":"💣","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Risk Assessment\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_risk_1":1,"flex_risk_5":2,"flex_risk_10":3,"flex_risk_25":4,"flex_risk_50":4,"flex_risk_100":5,"flex_risk_500":5,"flex_risk_1000":5},"fieldUnit":1,"active":false},{"id":"flex_pattern","label":"Flex: Pattern Recognition","emoji":"🧩","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Pattern Recognition\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_pattern_1":1,"flex_pattern_5":2,"flex_pattern_10":3,"flex_pattern_25":4,"flex_pattern_50":4,"flex_pattern_100":5,"flex_pattern_500":5,"flex_pattern_1000":5},"fieldUnit":1,"active":false},{"id":"flex_findq","label":"Flex: Spot the FED","emoji":"🏦","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Spot the FED\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_findq_1":1,"flex_findq_5":2,"flex_findq_10":3,"flex_findq_25":4,"flex_findq_50":4,"flex_findq_100":5,"flex_findq_500":5,"flex_findq_1000":5},"fieldUnit":1,"active":false},{"id":"flex_noleverage","label":"Flex: Avoid Leverage","emoji":"🧮","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Avoid Leverage\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_noleverage_1":1,"flex_noleverage_5":2,"flex_noleverage_10":3,"flex_noleverage_25":4,"flex_noleverage_50":4,"flex_noleverage_100":5,"flex_noleverage_500":5,"flex_noleverage_1000":5},"fieldUnit":1,"active":false},{"id":"flex_gunrange","label":"Flex: Gun Range","emoji":"🎯","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Gun Range\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_gunrange_1":1,"flex_gunrange_5":2,"flex_gunrange_10":3,"flex_gunrange_25":4,"flex_gunrange_50":4,"flex_gunrange_100":5,"flex_gunrange_500":5,"flex_gunrange_1000":5},"fieldUnit":1,"active":false},{"id":"flex_sellchairs","label":"Flex: Sell Your Chairs","emoji":"🪑","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Sell Your Chairs\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_sellchairs_1":1,"flex_sellchairs_5":2,"flex_sellchairs_10":3,"flex_sellchairs_25":4,"flex_sellchairs_50":4,"flex_sellchairs_100":5,"flex_sellchairs_500":5,"flex_sellchairs_1000":5},"fieldUnit":1,"active":false},{"id":"flex_starebtc","label":"Flex: Stare at the Price","emoji":"🕯️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Stare at the Price\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_starebtc_1":1,"flex_starebtc_5":2,"flex_starebtc_10":3,"flex_starebtc_25":4,"flex_starebtc_50":4,"flex_starebtc_100":5,"flex_starebtc_500":5,"flex_starebtc_1000":5},"fieldUnit":1,"active":false},{"id":"flex_itoldyou","label":"Flex: I Told You So","emoji":"🗯️","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"I Told You So\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_itoldyou_1":1,"flex_itoldyou_5":2,"flex_itoldyou_10":3,"flex_itoldyou_25":4,"flex_itoldyou_50":4,"flex_itoldyou_100":5,"flex_itoldyou_500":5,"flex_itoldyou_1000":5},"fieldUnit":1,"active":false},{"id":"flex_pumpndump","label":"Flex: Observe a Pump & Dump","emoji":"📉","cat":"💪 Flex Per-Action","kind":"flex","unit":"times claimed","how":"Claim \"Observe a Pump & Dump\" in the Daily Quest Hub Flex tab.","tiers":[1,2,10,25,100],"xp":[10,50,150,500,2000],"ot":[0,0,0,5,21],"legacy":{"flex_pumpndump_1":1,"flex_pumpndump_5":2,"flex_pumpndump_10":3,"flex_pumpndump_25":4,"flex_pumpndump_50":4,"flex_pumpndump_100":5,"flex_pumpndump_500":5,"flex_pumpndump_1000":5},"fieldUnit":1,"active":false}],"oneOff":{"🏆 Milestones":["all_certs","arena_champion_t","asic_mode_t","audiophile_t","badger_dont_quit","bitcoin_cal_hero_t","block_solver","century_spinner_t","challenge_master_t","chancellor","cold","collector","community_darling","community_hero_t","community_pillar_t","core_contributor","custody","dca","democracy_maxi","diamond_hands_100_t","diamond_hands_set_t","double_scholar","dragon_slayer","early_bird","fast","favor_champion_t","findq","first_save","focus","full_stack_human_t","fun_bitcoin_birthday","fun_friday","fun_halving_day","fun_midnight","fun_new_year","fun_pi_day","fun_weekend","fun_whitepaper_day","genesis","ghost_mode","golden_nonce_t","grand_scholar","gratitude","gunrange","hall_of_fame_t","hash_god","hash_lord","hive_mind_champion","hodler_supreme","honey_badger_champion","itoldyou","jack_of_all_t","journal","legend_mode_t","lift","lightning","lightning_lord_t","master_miner_t","meditate","meetup","nachos_bestie_t","nachos_confidant","night_owl","node","nokyc","noleverage","nostradamus_t","pattern","pinned_badge","precision_forecaster_t","proof_of_pain","pumpndump","q__","race_10k_finisher","race_badger_dont_quit","race_champion_badgers","race_champion_hornets","race_still_buzzing","reaction_god_t","read","regional_leader","risk","sat_hoarder_t","sat_slinger","satoshi_scholar_t","satoshis_chosen","satoshis_cipher_t","satoshis_covenant_t","satoshis_disciple","satoshis_ghost_t","satoshis_revenge_t","satoshis_vendetta_t","scene_regular_t","sellchairs","sleep","sovereign_individual","staff_writer_t","starebtc","steak","still_buzzing","summit_conqueror_t","sunlight","super_fan_t","super_spreader_t","teach","the_archivist_t","the_completionist","the_devoted","the_devotee","the_long_walker","the_satellite","the_viral_plebian","time_traveler","timechain_surfer","timechain_veteran_t","to_the_moon","trifecta_god_t","trifecta_legend","twenty_one_million","unstoppable_pvp_t","verify","vinyl_master","walk","water","wheel_addict_t","world_traveler_t"],"🧠 Knowledge":["archive_builder_t","cert_double","cert_scholar","cert_tech","experienced_pro","foundation_builder","librarian","nacho_quester","set_builder"],"🎵 Music":["beats_maestro_t"],"👤 Profile":["bio_author","lightning_address_set","profile_complete","profile_curious","profile_frame"],"📜 BIP Breakthrough":["bip_118","bip_119","bip_324","bip_347","bip_348","bip_349","bip_352","bip_353","bip_360","bip_443","bip_85","bip_86"],"🧭 Discovery":["bookworm","set_explorer"],"💬 Global Chat":["chat_flair","chat_immortal_t","chat_legend"],"🔐 Ciphers":["cipher_full_ring","cipher_sats_10k"],"🎧 DJ Mode":["dj_legend_t"],"🔒 Setup":["faction_chosen","onboarding_complete","push_enabled","totp_enabled"],"💪 Daily Quest Hub":["flex_all_once","flex_athlete","flex_committed","flex_legend","flex_legend_t","flex_rookie"],"📝 Forum":["forum_legend_t"],"🎁 Gifts":["gift_lucky_shoutout"],"🤝 Community":["global_citizen","irl_set_t","referral_1","referral_10","referral_100","referral_25","referral_5","referral_50","referred"],"⚡ Sats & Lightning":["lightning_setup","sats_21k","tip_magnet_t"],"📖 Learning Quests":["lq_bitcoin_only","lq_graduate","lq_lightning","lq_mining","lq_nodes","lq_privacy","lq_scarcity","lq_self_custody","lq_what_is_bitcoin"],"🛒 Marketplace":["market_browse"],"🦌 Nacho":["nacho_bestie","nacho_chatterbox","nacho_curious","nacho_dressed","nacho_eli5","nacho_friend","nacho_skin_nook","nacho_whisper","story_begun","story_complete","story_halfway","story_master_t"],"🤝 Peers":["peer_level_2","peer_level_3","peer_level_4","peer_level_5","peer_level_6"],"🚶 Proof of Walk":["pow_first_step","pow_marathoner","pow_set_t","pow_titan_t"],"🔮 Predictions":["predict_accuracy_70"],"⚔️ PVP":["pvp_legend"],"🏅 Collections":["set_beats","set_codebreaker","set_daily","set_daily_five","set_favor","set_fun","set_generous","set_gladiator","set_irl","set_lightning","set_miner","set_network","set_newcomer","set_oracle","set_pow","set_profile","set_pvp","set_raffle","set_scholar","set_scholar_daily","set_social","set_sovereign","set_spin","set_streak","set_tctv","set_trader","set_trails","set_trifecta","set_tv","set_voice","tier_all_diamond","tier_all_platinum"],"⛏️ Satoshi's Favor":["sf_block_solver","sf_low_hash","sf_ultra_low"],"🎡 Spin Wheel":["spin_jackpot","spin_set_t"],"🎟️ Raffle & Nook":["ticket_bronze","ticket_gold","ticket_silver"],"🦌 Trails":["trail_all","trail_blazer_t","trail_double","trail_master","trail_meadow","trail_meadow_fast","trail_mountain","trail_perfectionist","trail_revisit","trail_speed_3","trail_started","trail_summit"]},"chessPuzzles":80};
 /* Badge search. Names, ids, descriptions, categories, and collection names.
    Normalization is accent-insensitive and treats _, -, and spaces as the same.
    Results are drawn with textContent. */
@@ -787,6 +1766,18 @@ function _predBadgeCounts() {
     };
 }
 
+// Server-confirmed received tips only (users.tipsReceived, incremented in
+// tipService after a paid tip is credited). Do not read localStorage: that
+// counter used to increment on type=tip notifications, which can be client-
+// written invoices or attempts, and can fire again on unread backlog.
+function tipsReceivedCount() {
+    var u = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!u || u.tipsReceived == null || u.tipsReceived === '') return 0;
+    var n = parseInt(u.tipsReceived, 10);
+    return (isFinite(n) && n > 0) ? n : 0;
+}
+window.tipsReceivedCount = tipsReceivedCount;
+
 const BADGE_DEFS = [
     // ---- Ghost Mode & Onboarding Badges ----
     { id: 'ghost_mode', name: 'Ghost Mode', emoji: '👻', desc: 'Exploring the Archive anonymously — your progress is at risk!', check: () => (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.isAnonymous), pts: 0, hidden: false },
@@ -944,7 +1935,7 @@ const BADGE_DEFS = [
     { id: 'tip_first', name: 'First Tip', emoji: '💸', desc: 'Sent your first Lightning tip', check: () => parseInt(localStorage.getItem('btc_tips_sent') || '0') >= 1, pts: 25 },
     { id: 'tip_10', name: 'Generous Pleb', emoji: '💛', desc: 'Tipped 10 times', check: () => parseInt(localStorage.getItem('btc_tips_sent') || '0') >= 10, pts: 75 },
     { id: 'tip_whale', name: 'Whale Tipper', emoji: '🐳', desc: 'Tipped 1,000+ sats total', check: () => parseInt(localStorage.getItem('btc_tips_total_sats') || '0') >= 1000, pts: 150 },
-    { id: 'tip_magnet', name: 'Tip Magnet', emoji: '🧲', desc: 'Received 10 tips from others', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 10, pts: 100 },
+    { id: 'tip_magnet', name: 'Tip Magnet', emoji: '🧲', desc: 'Received 10 tips from others', check: () => tipsReceivedCount() >= 10, pts: 100 },
 
     // ---- Referral Badges ----
     { id: 'referral_1',   name: 'Meetup Regular',    emoji: '🍻', desc: '1 friend you invited reached Maxi rank',   check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 1,   pts: 10 },
@@ -1080,8 +2071,8 @@ const BADGE_DEFS = [
     { id: 'react_5', name: 'Reactor', emoji: '⚡', desc: 'Reacted to 5 messages in Global Chat', check: () => parseInt(localStorage.getItem('btc_chat_reactions') || '0') >= 5, pts: 10 },
     { id: 'react_200', name: 'Emoji Sensei', emoji: '🧘', desc: 'Reacted to 200 messages in Global Chat', check: () => parseInt(localStorage.getItem('btc_chat_reactions') || '0') >= 200, pts: 150 },
     { id: 'tip_sats_10k', name: 'Sat Slinger', emoji: '💰', desc: 'Tipped 10,000+ sats total', check: () => parseInt(localStorage.getItem('btc_tips_total_sats') || '0') >= 10000, pts: 300 },
-    { id: 'tip_received_1', name: 'Tip Received', emoji: '🎁', desc: 'Received your first tip from another user', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 1, pts: 20 },
-    { id: 'tip_received_50', name: 'Community Darling', emoji: '🌟', desc: 'Received 50 tips from others', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 50, pts: 500 },
+    { id: 'tip_received_1', name: 'Tip Received', emoji: '🎁', desc: 'Received your first tip from another user', check: () => tipsReceivedCount() >= 1, pts: 20 },
+    { id: 'tip_received_50', name: 'Community Darling', emoji: '🌟', desc: 'Received 50 tips from others', check: () => tipsReceivedCount() >= 50, pts: 500 },
 
     // ---- Price Predictions ----
     { id: 'predict_10', name: 'Market Watcher', emoji: '📊', desc: 'Made 10 price predictions', check: () => _predBadgeCounts().total >= 10, pts: 25 },
@@ -2014,28 +3005,11 @@ function getBadgeHTML() {
         '🏆 Milestones': _cat(BADGE_DEFS, b => !_used[b.id])
     };
 
-    // Active 5-tier families live in the catalog, not BADGE_DEFS. List each
-    // family under its catalog category (Prime Time, Citadel Spark, …) so the
-    // badge screen can open showBadgeTiers the same way for every family.
-    var _tierFams = (typeof window !== 'undefined' && window.BADGE_TIER_FAMILIES)
-        || (typeof BADGE_TIER_FAMILIES !== 'undefined' ? BADGE_TIER_FAMILIES : null);
-    if (typeof window !== 'undefined' && window.BADGE_CATALOG && _tierFams) {
-        Object.keys(_tierFams).forEach(function(famKey) {
-            var fam = _tierFams[famKey];
-            var list = [];
-            for (var ti = 1; ti <= 5; ti++) {
-                var tid = famKey + '_t' + ti;
-                if (_used[tid]) continue;
-                var c = window.BADGE_CATALOG[tid];
-                if (!c) continue;
-                list.push({ id: tid, name: c.name, desc: c.desc, emoji: c.emoji, pts: c.xp, category: c.category });
-                _used[tid] = true;
-            }
-            if (!list.length) return;
-            var catLabel = (fam.emoji ? fam.emoji + ' ' : '') + (list[0].category || fam.label);
-            if (categories[catLabel]) categories[catLabel] = categories[catLabel].concat(list);
-            else categories[catLabel] = list;
-        });
+    // Fold counted badges into one card per 5-tier family, in collection order.
+    // Family records come from badge-tiers.data.js when it is loaded, else the
+    // three live families (Watcher, Spark Citizen, Checkmate).
+    if (typeof window._foldBadgesToTierFamilies === 'function') {
+        window._foldBadgesToTierFamilies(categories, earnedBadges, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null, _used);
     }
 
     // Sort ALL categories strictly alphabetically by label (strip emoji for sort key)
@@ -2099,7 +3073,7 @@ function getBadgeHTML() {
         if (badgeList.length === 0) continue;
         _bcIdx++;
         var _bcId = 'bc_' + _bcIdx;
-        const catEarned = badgeList.filter(b => earnedBadges.has(b.id)).length;
+        const catEarned = badgeList.filter(function(b) { return b && b._tierFamily ? b._tierHighest > 0 : earnedBadges.has(b.id); }).length;
         const allEarned = catEarned === badgeList.length;
         var _sec = '';
         _sec += '<div style="margin-bottom:6px;border:1px solid ' + (allEarned ? 'rgba(34,197,94,0.3)' : 'var(--border)') + ';border-radius:10px;overflow:visible;">';
@@ -2110,6 +3084,10 @@ function getBadgeHTML() {
         _sec += '</button>';
         _sec += '<div id="' + _bcId + '" class="badges-grid" style="display:none;">';
         for (const badge of badgeList) {
+            if (badge._tierFamily && typeof window._badgeFamilyCardHtml === 'function') {
+                _sec += window._badgeFamilyCardHtml(badge, catName);
+                continue;
+            }
             const earned = earnedBadges.has(badge.id);
             const shownPts = badgeShownXp(badge);
             const safeName = escapeHtml(badge.name);
@@ -2129,7 +3107,7 @@ function getBadgeHTML() {
     }
 
     // Dynamic FLEX Per-Action badges — 20 actions × 8 milestones = 160
-    if (typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined') {
+    if (!window.BADGE_TIER_DATA && typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined') {
         _bcIdx++;
         var _flexCatId = 'bc_' + _bcIdx;
         var _flexCatName = '💪 Flex Per-Action';
@@ -3059,37 +4037,51 @@ window._hideBadgeSetTip = function() {
 // ---- Single floating tooltip for badge taps ----
 window._showBadgeTip = function(e, el) {
     e.stopPropagation();
-    var _tierFam = window._badgeTierFamilyOf && window._badgeTierFamilyOf(el && el.getAttribute('data-badge-id'));
-    if (_tierFam) { window.showBadgeTiers(_tierFam); return; }
     var tip = document.getElementById('badgeFloatTip');
     if (!tip) return;
+    var isHover = e.type === 'mouseover' || e.type === 'mouseenter' || e.type === 'focusin' || e.type === 'focus';
 
-    // Read tooltip content from the hidden .badge-tooltip child
-    var inner = el.querySelector('.badge-tooltip');
-    var content = inner ? inner.innerHTML : (el.getAttribute('title') || '');
+    var content = '';
+    var titleId = el && el.getAttribute('data-title-id');
+    var _tierFam = (titleId && window._badgeTitleFamilyOf) ? window._badgeTitleFamilyOf(titleId) : (window._badgeTierFamilyOf && window._badgeTierFamilyOf(el && (el.getAttribute('data-tier-family') || el.getAttribute('data-badge-id'))));
+    if (_tierFam && typeof window._badgeTierTooltipHtml === 'function') {
+        var _titleDef = null;
+        if (titleId && typeof TITLE_DEFS !== 'undefined') {
+            _titleDef = TITLE_DEFS.find(function(td) { return td.id === titleId; }) || null;
+        }
+        content = window._badgeTierTooltipHtml(_tierFam, { title: _titleDef });
+    }
+    if (!content) {
+        var inner = el.querySelector && el.querySelector('.badge-tooltip');
+        content = inner ? inner.innerHTML : (el.getAttribute('title') || '');
+    }
     if (!content) return;
 
-    // Append category chip if available
-    var cat = el.getAttribute('data-badge-cat') || (window._badgeCatMap && window._badgeCatMap[el.getAttribute('data-badge-id')]);
-    if (cat) {
-        content += '<div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
-            '<span style="font-size:0.65rem;color:var(--text-faint);">Category</span>' +
-            '<span style="font-size:0.7rem;padding:2px 8px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.25);border-radius:12px;color:var(--accent);font-weight:700;">' + escapeHtml(cat) + '</span>' +
-        '</div>';
+    // Category chip only on older single-badge tips (tier tooltips already name the family).
+    if (!_tierFam) {
+        var cat = el.getAttribute('data-badge-cat') || (window._badgeCatMap && window._badgeCatMap[el.getAttribute('data-badge-id')]);
+        if (cat) {
+            content += '<div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
+                '<span style="font-size:0.65rem;color:var(--text-faint);">Category</span>' +
+                '<span style="font-size:0.7rem;padding:2px 8px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.25);border-radius:12px;color:var(--accent);font-weight:700;">' + escapeHtml(cat) + '</span>' +
+            '</div>';
+        }
     }
 
-    // If same badge tapped again — dismiss
+    // Same target: hover keeps the tip open; a second press dismisses it.
     if (tip.style.display === 'block' && tip._srcEl === el) {
+        if (isHover) return;
         tip.style.display = 'none';
         tip._srcEl = null;
+        tip._pinned = false;
         el.classList.remove('tapped');
         return;
     }
 
-    // Clear previous tapped state
-    document.querySelectorAll('.badge-item.tapped').forEach(function(b) { b.classList.remove('tapped'); });
+    document.querySelectorAll('.badge-item.tapped, .bq-title-tip.tapped').forEach(function(b) { b.classList.remove('tapped'); });
     el.classList.add('tapped');
     tip._srcEl = el;
+    tip._pinned = !isHover;
     tip.innerHTML = content;
     tip.style.display = 'block';
 
@@ -3220,32 +4212,300 @@ setTimeout(initBadges, 2000);
 // decides awards; this only shows thresholds, rewards and progress. Kept in sync
 // by tests/test-badge-tier-ladder.js.
 var BADGE_TIER_NAMES = [
-    { name: 'Bronze', color: '#cd7f32', glow: 'rgba(205,127,50,0.35)', icon: '🥉' },
-    { name: 'Silver', color: '#c0c7d1', glow: 'rgba(192,199,209,0.35)', icon: '🥈' },
-    { name: 'Gold', color: '#facc15', glow: 'rgba(250,204,21,0.35)', icon: '🥇' },
-    { name: 'Platinum', color: '#a78bfa', glow: 'rgba(167,139,250,0.4)', icon: '🟪' },
-    { name: 'Diamond', color: '#67e8f9', glow: 'rgba(103,232,249,0.45)', icon: '💎' }
+    { name: 'Bronze', color: '#cd7f32', glow: 'rgba(205,127,50,0.35)', icon: 'assets/badge-tiers/bronze.svg' },
+    { name: 'Silver', color: '#c0c7d1', glow: 'rgba(192,199,209,0.35)', icon: 'assets/badge-tiers/silver.svg' },
+    { name: 'Gold', color: '#facc15', glow: 'rgba(250,204,21,0.35)', icon: 'assets/badge-tiers/gold.svg' },
+    { name: 'Platinum', color: '#a78bfa', glow: 'rgba(167,139,250,0.4)', icon: 'assets/badge-tiers/platinum.svg' },
+    { name: 'Diamond', color: '#67e8f9', glow: 'rgba(103,232,249,0.45)', icon: 'assets/badge-tiers/diamond.svg' }
 ];
 var BADGE_TIER_TICKETS = { 1: 0, 2: 0, 3: 0, 4: 5, 5: 21 };
 var BADGE_TIER_FAMILIES = {
     tctv_watch: {
-        label: 'Timechain TV Watcher', emoji: '📺', field: 'tctvLifetimeSeconds', unit: 60, unitLabel: 'min watched',
+        label: 'Timechain TV Watcher', emoji: '📺', cat: '📺 Prime Time', field: 'tctvLifetimeSeconds', unit: 60, unitLabel: 'min watched',
         how: 'Watch Timechain TV while signed in. Watch time is verified by the server, up to 3 hours a day.',
         tiers: [[10, 10], [300, 150], [6000, 1000], [30000, 2500], [126000, 5000]]
     },
     spark_citizen: {
-        label: 'Spark Citizen', emoji: '🏰', field: 'sparkCitizenCount', unit: 1, unitLabel: 'days',
+        label: 'Spark Citizen', emoji: '🏰', cat: '🏰 Citadel Spark', field: 'sparkCitizenCount', unit: 1, unitLabel: 'days',
         how: 'Watch the in-app Citadel Spark teaser while signed in. The server credits one watch per day.',
         tiers: [[1, 10], [3, 30], [7, 100], [14, 250], [28, 500]]
+    },
+    chess_mate: {
+        label: 'Checkmate', emoji: '♟️', cat: '⚔️ Arena', field: 'badgeCounters.chessMates', unit: 1, unitLabel: 'days',
+        how: 'Solve the daily Chess Flex while signed in. The server checks your move is a legal checkmate on that day\'s puzzle and counts one day toward this badge.',
+        tiers: [[1, 10], [5, 50], [20, 150], [60, 400], [250, 1500]]
     }
 };
 window.BADGE_TIER_FAMILIES = BADGE_TIER_FAMILIES;
+
+// Counter value for a tier family; the field may be a map path like 'badgeCounters.chessMates'.
+function _tierFieldValue(user, field) {
+    var parts = String(field || '').split('.'), cur = user;
+    for (var i = 0; i < parts.length; i++) {
+        if (!cur || typeof cur !== 'object') return undefined;
+        cur = cur[parts[i]];
+    }
+    return cur;
+}
 window.BADGE_TIER_TICKETS = BADGE_TIER_TICKETS;
 
+// Merge the generated catalog after the live-family mirror so
+// tests/test-nov4-batch.js can still slice the three ACTIVE families.
+var _BTD = (typeof window !== 'undefined' && window.BADGE_TIER_DATA) || null;
+if (_BTD && _BTD.tiers) {
+    BADGE_TIER_NAMES = _BTD.tiers.map(function(tier) { return { name: tier.name, color: tier.color, glow: tier.glow, icon: tier.icon }; });
+}
+var BADGE_TIER_LEGACY = {};
+if (_BTD && _BTD.families) {
+    _BTD.families.forEach(function(f) {
+        BADGE_TIER_FAMILIES[f.id] = {
+            label: f.label, emoji: f.emoji, cat: f.cat, field: f.field, unit: f.fieldUnit || 1, unitLabel: f.unit,
+            kind: f.kind, active: !!f.active, array: !!f.array, skill: !!f.skill, how: f.how,
+            tiers: f.tiers.map(function(need, i) { return [need, f.xp[i]]; }), ot: f.ot, legacy: f.legacy || {}
+        };
+        Object.keys(f.legacy || {}).forEach(function(oldId) { BADGE_TIER_LEGACY[oldId] = { family: f.id, n: f.legacy[oldId] }; });
+    });
+}
+window.BADGE_TIER_LEGACY = BADGE_TIER_LEGACY;
+window.BADGE_TIER_NAMES = BADGE_TIER_NAMES;
+
+// Family for a tier id (chat_t3), a family id (chat), or an older one-off id (chat_100).
 window._badgeTierFamilyOf = function(id) {
-    var m = /^([a-z_]+)_t([1-5])$/.exec(String(id || ''));
-    return (m && Object.prototype.hasOwnProperty.call(BADGE_TIER_FAMILIES, m[1])) ? m[1] : null;
+    id = String(id || '');
+    if (Object.prototype.hasOwnProperty.call(BADGE_TIER_FAMILIES, id)) return id;
+    var m = /^([a-z_]+)_t([1-5])$/.exec(id);
+    if (m && Object.prototype.hasOwnProperty.call(BADGE_TIER_FAMILIES, m[1])) return m[1];
+    var hit = BADGE_TIER_LEGACY[id];
+    return hit ? hit.family : null;
 };
+
+window._badgeTitleFamilyOf = function(titleId) {
+    var defs = (typeof TITLE_DEFS !== 'undefined' && TITLE_DEFS) || (typeof window !== 'undefined' && window.TITLE_DEFS) || [];
+    var def = null;
+    for (var i = 0; i < defs.length; i++) if (defs[i] && defs[i].id === titleId) { def = defs[i]; break; }
+    if (!def || !def.requiredBadge) return null;
+    return window._badgeTierFamilyOf(def.requiredBadge);
+};
+
+window._badgeTierHighest = function(family, earnedSet, user) {
+    var fam = BADGE_TIER_FAMILIES[family];
+    if (!fam) return { highest: 0, have: null };
+    var highest = 0;
+    var has = function(id) { try { return !!(earnedSet && earnedSet.has && earnedSet.has(id)); } catch (e) { return false; } };
+    for (var i = 1; i <= 5; i++) if (has(family + '_t' + i)) highest = i;
+    Object.keys(fam.legacy || {}).forEach(function(oldId) { var n = fam.legacy[oldId]; if (n > highest && has(oldId)) highest = n; });
+    var have = null;
+    if (user && fam.field) {
+        var v = (typeof _tierFieldValue === 'function') ? _tierFieldValue(user, fam.field) : user[fam.field];
+        if (fam.array && Array.isArray(v)) have = v.length;
+        else if (typeof v === 'number' && isFinite(v)) have = Math.max(0, Math.floor(v / (fam.unit || 1)));
+    }
+    if (have !== null && fam.tiers) for (var j = 0; j < 5; j++) if (have >= fam.tiers[j][0] && j + 1 > highest) highest = j + 1;
+    return { highest: highest, have: have };
+};
+
+function _tierIconImg(n, size, locked) {
+    var t = BADGE_TIER_NAMES[(n || 1) - 1];
+    if (!t) return '';
+    var src = t.icon || '';
+    if (src.indexOf('assets/') === 0) {
+        return '<img src="' + src + '" alt="' + t.name + ' tier" width="' + size + '" height="' + size + '" loading="lazy" decoding="async" style="width:' + size + 'px;height:' + size + 'px;display:block;' + (locked ? 'filter:grayscale(1) opacity(0.35);' : '') + '">';
+    }
+    return '<span aria-hidden="true" style="font-size:' + size + 'px;line-height:1;' + (locked ? 'opacity:0.35;filter:grayscale(1);' : '') + '">' + src + '</span>';
+}
+
+function _badgeEsc(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Collection display order (A–Z, Proof of Everything last), then member index.
+window._badgeFamilyCollectionOrder = function() {
+    var defs = (typeof window !== 'undefined' && Array.isArray(window.BADGE_COLLECTION_DEFS)) ? window.BADGE_COLLECTION_DEFS.slice() : [];
+    if (typeof _sortBadgeCollections === 'function') defs = _sortBadgeCollections(defs);
+    var order = {};
+    defs.forEach(function(col, ci) {
+        (col.badgeIds || []).forEach(function(id, mi) {
+            var fam = window._badgeTierFamilyOf(id);
+            if (!fam || order[fam]) return;
+            order[fam] = { colIndex: ci, memberIndex: mi };
+        });
+    });
+    return order;
+};
+
+window._badgeFamilyEntry = function(famId, earnedSet, user) {
+    var f = BADGE_TIER_FAMILIES[famId];
+    if (!f) return null;
+    var hv = window._badgeTierHighest(famId, earnedSet, user);
+    return { id: famId, _tierFamily: famId, _tierHighest: hv.highest, _tierHave: hv.have, name: f.label, emoji: f.emoji, desc: f.how || '' };
+};
+
+window._foldBadgesToTierFamilies = function(categories, earnedSet, user, used) {
+    var fams = (typeof window !== 'undefined' && window.BADGE_TIER_FAMILIES) || BADGE_TIER_FAMILIES;
+    if (!fams) return categories;
+    var catalog = (typeof window !== 'undefined' && window.BADGE_CATALOG) || {};
+    used = used || {};
+    Object.keys(fams).forEach(function(famKey) {
+        var fam = fams[famKey];
+        var catFrom;
+        for (var ti = 1; ti <= 5; ti++) {
+            var tid = famKey + '_t' + ti;
+            used[tid] = true;
+            if (!catFrom && catalog[tid] && catalog[tid].category) catFrom = catalog[tid].category;
+        }
+        Object.keys(fam.legacy || {}).forEach(function(oldId) { used[oldId] = true; });
+        var catLabel = fam.cat || ((fam.emoji ? fam.emoji + ' ' : '') + (catFrom || fam.label));
+        if (catFrom && (!fam.cat || fam.cat.indexOf(catFrom) === -1)) {
+            catLabel = (fam.emoji ? fam.emoji + ' ' : '') + catFrom;
+        }
+        if (!categories[catLabel]) categories[catLabel] = [];
+    });
+    var emitted = {};
+    var order = window._badgeFamilyCollectionOrder();
+    Object.keys(categories).forEach(function(catName) {
+        var out = [];
+        (categories[catName] || []).forEach(function(b) {
+            if (!b) return;
+            var fam = window._badgeTierFamilyOf(b.id) || (b._tierFamily || null);
+            if (!fam) { out.push(b); return; }
+            if (emitted[fam]) return;
+            emitted[fam] = true;
+            var entry = window._badgeFamilyEntry(fam, earnedSet, user);
+            if (entry) out.push(entry);
+        });
+        categories[catName] = out;
+    });
+    Object.keys(fams).forEach(function(famId) {
+        if (emitted[famId]) return;
+        var fam = fams[famId];
+        var cat = fam.cat || '🏆 Milestones';
+        var catFrom, catalog = (typeof window !== 'undefined' && window.BADGE_CATALOG) || {};
+        var t1 = catalog[famId + '_t1'];
+        if (t1 && t1.category) cat = (fam.emoji ? fam.emoji + ' ' : '') + t1.category;
+        emitted[famId] = true;
+        (categories[cat] = categories[cat] || []).push(window._badgeFamilyEntry(famId, earnedSet, user));
+    });
+    Object.keys(categories).forEach(function(catName) {
+        var list = categories[catName] || [];
+        var families = [];
+        var rest = [];
+        list.forEach(function(b) { if (b && b._tierFamily) families.push(b); else rest.push(b); });
+        families.sort(function(a, b) {
+            var oa = order[a._tierFamily] || { colIndex: 9999, memberIndex: 9999 };
+            var ob = order[b._tierFamily] || { colIndex: 9999, memberIndex: 9999 };
+            if (oa.colIndex !== ob.colIndex) return oa.colIndex - ob.colIndex;
+            if (oa.memberIndex !== ob.memberIndex) return oa.memberIndex - ob.memberIndex;
+            return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        categories[catName] = families.concat(rest);
+    });
+    return categories;
+};
+
+window._badgeFamilyCardHtml = function(badge, catName) {
+    var fam = BADGE_TIER_FAMILIES[badge._tierFamily];
+    if (!fam) return '';
+    var th = badge._tierHighest || 0;
+    var tn = th ? BADGE_TIER_NAMES[th - 1] : null;
+    var next = (th < 5 && fam.tiers && fam.tiers[th]) ? fam.tiers[th] : null;
+    var have = badge._tierHave;
+    var prog = '';
+    if (next) {
+        var need = next[0];
+        var haveTxt = (have == null) ? '' : (_tierFmt(Math.min(have, need)) + ' / ' + _tierFmt(need) + ' ');
+        prog = '<div class="badge-tier-next" style="font-size:0.5rem;color:var(--text-muted);font-weight:600;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + haveTxt + 'to ' + _badgeEsc(BADGE_TIER_NAMES[th].name) + '</div>';
+    } else if (th >= 5) {
+        prog = '<div class="badge-tier-next" style="font-size:0.5rem;color:var(--text-muted);font-weight:600;margin-top:1px;">Max tier</div>';
+    }
+    return '<div class="badge-item badge-tier-card ' + (th ? 'earned' : 'locked') + '" data-badge-id="' + _badgeEsc(badge._tierFamily) + '" data-tier-family="' + _badgeEsc(badge._tierFamily) + '" data-badge-cat="' + _badgeEsc(catName) + '" onclick="window._showBadgeTip(event,this)" role="button" tabindex="0" style="position:relative;padding:10px 5px; background:var(--card-bg); border-radius:12px; border:1px solid ' + (tn ? tn.color + '88' : 'var(--border)') + '; overflow:visible;">' +
+        '<div class="badge-emoji" style="font-size:1.8rem; margin-bottom:4px;">' + (th ? _badgeEsc(badge.emoji) : '🔘') + '</div>' +
+        '<div style="position:absolute;top:4px;right:4px;">' + _tierIconImg(th || 1, 18, !th) + '</div>' +
+        '<div class="badge-name" style="font-size:0.6rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + _badgeEsc(badge.name) + '</div>' +
+        '<div class="badge-xp" style="font-size:0.55rem;color:' + (tn ? tn.color : 'var(--text-faint)') + ';font-weight:800;margin-top:1px;">' + (tn ? _badgeEsc(tn.name) : 'Locked') + ' · ' + th + '/5</div>' +
+        prog +
+    '</div>';
+};
+
+// Shared 5-tier tooltip used by the badge screen, chat tags, and player titles.
+window._badgeTierTooltipHtml = function(family, opts) {
+    opts = opts || {};
+    var fam = BADGE_TIER_FAMILIES[family];
+    if (!fam) return '';
+    var earnedSet;
+    try { earnedSet = opts.earnedSet || (window.getEarnedBadges ? window.getEarnedBadges() : earnedBadges); } catch (e) { earnedSet = new Set(); }
+    var user = opts.user;
+    if (!user && typeof currentUser !== 'undefined') user = currentUser;
+    var hv = window._badgeTierHighest(family, earnedSet, user || null);
+    var highest = hv.highest;
+    var have = hv.have;
+    var esc = _badgeEsc;
+    var title = opts.title;
+    var head = title ? (esc(title.emoji || '') + ' ' + esc(title.title || '') + ' · ' + esc(fam.label)) : (esc(fam.emoji || '') + ' ' + esc(fam.label));
+    var yours = highest ? ('Your tier: ' + esc(BADGE_TIER_NAMES[highest - 1].name) + ' (' + highest + '/5)') : 'Not earned yet';
+    var rows = '';
+    for (var k = 0; k < 5; k++) {
+        var t = BADGE_TIER_NAMES[k];
+        var need = fam.tiers[k][0];
+        var done = k + 1 <= highest;
+        var isHave = k + 1 === highest;
+        var isNext = k === highest;
+        var state = done ? (isHave ? 'You have this' : 'Earned') : (isNext ? 'Next' : 'Locked');
+        var req = _tierFmt(need) + ' ' + _tierUnitLabel(need, fam.unitLabel);
+        var extra = (isNext && have != null) ? (' · ' + _tierFmt(Math.min(have, need)) + ' / ' + _tierFmt(need)) : '';
+        rows += '<li class="bq-tier-tip-row' + (done ? ' is-done' : '') + (isHave ? ' is-have' : '') + (isNext ? ' is-next' : '') + '" style="display:flex;gap:6px;align-items:flex-start;margin:0 0 4px;color:' + (isHave ? t.color : (done ? 'var(--text)' : 'var(--text-muted,#aaa)')) + ';">' +
+            '<span style="flex:0 0 auto;">' + _tierIconImg(k + 1, 14, !done) + '</span>' +
+            '<span style="min-width:0;flex:1;"><strong>' + esc(t.name) + '</strong> — ' + req + extra + ' <em style="font-style:normal;font-weight:700;">' + state + '</em></span>' +
+        '</li>';
+    }
+    return '<div class="bq-tier-tip" data-family="' + esc(family) + '" style="max-width:min(336px, calc(100vw - 24px));box-sizing:border-box;text-align:left;">' +
+        '<div class="bq-tier-tip-h" style="font-weight:800;color:#f7931a;margin-bottom:4px;">' + head + '</div>' +
+        '<div class="bq-tier-tip-sub" style="font-size:0.72rem;margin-bottom:6px;">' + yours + '</div>' +
+        (fam.how ? '<div style="font-size:0.7rem;color:var(--text-muted,#bbb);margin-bottom:6px;">' + esc(fam.how) + '</div>' : '') +
+        '<ol class="bq-tier-tip-list" style="list-style:none;margin:0;padding:0;">' + rows + '</ol>' +
+    '</div>';
+};
+
+window._badgeFinePointer = function() {
+    try { return !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches); }
+    catch (e) { return false; }
+};
+
+window._bindBadgeTierTips = function() {
+    if (typeof window === 'undefined' || window._badgeTierTipsBound) return;
+    window._badgeTierTipsBound = true;
+    function tipTarget(e) {
+        var n = e.target;
+        if (n && n.nodeType !== 1 && n.parentElement) n = n.parentElement;
+        return n && n.closest ? n.closest('.badge-item, .bq-title-tip') : null;
+    }
+    document.addEventListener('mouseover', function(e) {
+        if (!window._badgeFinePointer()) return;
+        var el = tipTarget(e);
+        if (!el) return;
+        var from = e.relatedTarget;
+        if (from && el.contains && el.contains(from)) return;
+        window._showBadgeTip(e, el);
+    }, true);
+    document.addEventListener('mouseout', function(e) {
+        if (!window._badgeFinePointer()) return;
+        var el = tipTarget(e);
+        if (!el) return;
+        var next = e.relatedTarget;
+        if (next && el.contains && el.contains(next)) return;
+        var tip = document.getElementById('badgeFloatTip');
+        if (tip && tip._srcEl === el && !tip._pinned) {
+            tip.style.display = 'none';
+            tip._srcEl = null;
+            el.classList.remove('tapped');
+        }
+    }, true);
+};
+if (typeof document !== 'undefined' && document.addEventListener) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', window._bindBadgeTierTips);
+    else window._bindBadgeTierTips();
+}
+
 
 function _tierFmt(n) {
     n = Number(n) || 0;
@@ -3261,7 +4521,7 @@ function _tierUnitLabel(n, label) {
     return typeof escapeHtml === 'function' ? escapeHtml(label) : label;
 }
 
-window.showBadgeTiers = function(family) {
+window.showBadgeTiers = function(family, opts) {
     var fam = BADGE_TIER_FAMILIES[family];
     if (!fam) return;
     var old = document.getElementById('badgeTierModal');
@@ -3272,7 +4532,11 @@ window.showBadgeTiers = function(family) {
     var earnedSet;
     try { earnedSet = window.getEarnedBadges ? window.getEarnedBadges() : earnedBadges; } catch (e) { earnedSet = new Set(); }
     var cu = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
-    var raw = cu && typeof cu[fam.field] === 'number' && isFinite(cu[fam.field]) ? cu[fam.field] : null;
+    if (cu && Array.isArray(cu.visibleBadges) && earnedSet && earnedSet.add) {
+        cu.visibleBadges.forEach(function(id) { try { earnedSet.add(id); } catch (e2) {} });
+    }
+    var _fv = cu ? _tierFieldValue(cu, fam.field) : null;
+    var raw = typeof _fv === 'number' && isFinite(_fv) ? _fv : null;
     var have = raw === null ? null : Math.max(0, Math.floor(raw / (fam.unit || 1)));
     var highest = 0;
     for (var i = 1; i <= 5; i++) if (earnedSet && earnedSet.has && earnedSet.has(family + '_t' + i)) highest = i;
@@ -3302,6 +4566,7 @@ window.showBadgeTiers = function(family) {
 
     var ov = document.createElement('div');
     ov.id = 'badgeTierModal';
+    ov.setAttribute('data-family', family);
     ov.setAttribute('role', 'dialog');
     ov.setAttribute('aria-modal', 'true');
     ov.setAttribute('aria-labelledby', 'btmTitle');
@@ -3345,7 +4610,156 @@ window.showBadgeTiers = function(family) {
     document.addEventListener('keydown', onKey);
     document.body.appendChild(ov);
     try { ov.querySelector('.btm-x').focus(); } catch (e) {}
+    if (!(opts && opts.skipServerRefresh)) {
+        window.refreshOpenBadgeTiers(family);
+    }
 };
+
+// Generation token so an in-flight users/{uid} get cannot overwrite a newer paint.
+window._badgeTierGen = 0;
+var CHECKMATE_TIER_COUNTS = [1, 5, 20, 60, 250];
+
+// Union incoming badge ids and counters into client state. Never drop a
+// badge or counter the client already applied (a late/stale server get
+// must not wipe a just-awarded Bronze).
+window.mergeBadgeAwardState = function(incoming) {
+    incoming = incoming || {};
+    var ids = [];
+    if (Array.isArray(incoming.visibleBadges)) ids = ids.concat(incoming.visibleBadges);
+    if (Array.isArray(incoming.newBadges)) ids = ids.concat(incoming.newBadges);
+    if (typeof earnedBadges !== 'undefined' && earnedBadges && earnedBadges.add) {
+        ids.forEach(function(id) { if (id) try { earnedBadges.add(id); } catch (e) {} });
+    }
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        if (ids.length) {
+            var vis = Array.isArray(currentUser.visibleBadges) ? currentUser.visibleBadges.slice() : [];
+            ids.forEach(function(id) {
+                if (id && vis.indexOf(id) === -1) vis.push(id);
+            });
+            currentUser.visibleBadges = vis;
+        }
+        if (incoming.badgeCounters && typeof incoming.badgeCounters === 'object') {
+            currentUser.badgeCounters = Object.assign({}, currentUser.badgeCounters || {});
+            Object.keys(incoming.badgeCounters).forEach(function(k) {
+                var n = parseInt(incoming.badgeCounters[k], 10);
+                if (!isFinite(n)) return;
+                var cur = parseInt(currentUser.badgeCounters[k], 10) || 0;
+                currentUser.badgeCounters[k] = Math.max(cur, n);
+            });
+        }
+    }
+    return ids;
+};
+
+window.applyChessMateProgress = function() {
+    var cu = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    var mates = 0;
+    if (cu && cu.badgeCounters) mates = parseInt(cu.badgeCounters.chessMates, 10) || 0;
+    mates = mates + 1;
+    var ids = [];
+    for (var i = 0; i < CHECKMATE_TIER_COUNTS.length; i++) {
+        if (mates >= CHECKMATE_TIER_COUNTS[i]) ids.push('chess_mate_t' + (i + 1));
+    }
+    window.mergeBadgeAwardState({
+        newBadges: ids,
+        badgeCounters: { chessMates: mates }
+    });
+    return mates;
+};
+
+window._paintOpenBadgeTiers = function() {
+    var still = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+    var stillFam = still && still.getAttribute('data-family');
+    if (stillFam && typeof window.showBadgeTiers === 'function') {
+        window.showBadgeTiers(stillFam, { skipServerRefresh: true });
+    }
+};
+
+// Apply badge ids/counters from an awardPoints result (or a chess Flex
+// claim) and repaint an open tier modal. Increments the generation token
+// so a later stale get cannot undo this paint.
+window.applyBadgeAwardResult = function(data, opts) {
+    var gen = ++window._badgeTierGen;
+    data = data || {};
+    opts = opts || {};
+    var hasCounters = data.badgeCounters && typeof data.badgeCounters.chessMates === 'number';
+    var hasNew = Array.isArray(data.newBadges) && data.newBadges.length > 0;
+    window.mergeBadgeAwardState({
+        visibleBadges: data.visibleBadges,
+        newBadges: data.newBadges,
+        badgeCounters: data.badgeCounters
+    });
+    if (opts.chessMate && !hasCounters) window.applyChessMateProgress();
+    window._paintOpenBadgeTiers();
+    return gen;
+};
+
+// Backup: re-read users/{uid} and merge (union / max counters). Returns
+// the get promise so callers can wait, and logs errors instead of swallowing.
+window.refreshOpenBadgeTiers = function(family) {
+    var open = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+    var fam = family || (open && open.getAttribute('data-family'));
+    if (typeof db === 'undefined' || typeof auth === 'undefined' || !auth || !auth.currentUser) {
+        return Promise.resolve();
+    }
+    var gen = ++window._badgeTierGen;
+    return db.collection('users').doc(auth.currentUser.uid).get({ source: 'server' }).then(function(snap) {
+        if (gen !== window._badgeTierGen) return;
+        if (!snap.exists) return;
+        var data = snap.data() || {};
+        window.mergeBadgeAwardState({
+            visibleBadges: data.visibleBadges,
+            badgeCounters: data.badgeCounters
+        });
+        window._paintOpenBadgeTiers();
+    }).catch(function(err) {
+        console.warn('[refreshOpenBadgeTiers]', err && (err.message || err));
+    });
+};
+
+
+// Stack the 5-tier sheet above #leaderboard and darken the Silver label on
+// light cards. Kept as a trailing hook so it stays mergeable with #433.
+(function () {
+    function _bqSyncTierModalStack() {
+        var open = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+        if (!document.body) return;
+        if (open) {
+            open.style.zIndex = '310000';
+            document.body.classList.add('bq-tier-modal-open');
+            var light = document.body.getAttribute('data-theme') === 'light' || document.documentElement.getAttribute('data-theme') === 'light';
+            if (light) {
+                var names = open.querySelectorAll('.btm-name');
+                for (var i = 0; i < names.length; i++) {
+                    if (String(names[i].textContent || '').replace(/^\s+|\s+$/g, '') === 'Silver') {
+                        names[i].style.color = '#4b5563';
+                    }
+                }
+            }
+        } else {
+            document.body.classList.remove('bq-tier-modal-open');
+        }
+    }
+    window._bqSyncTierModalStack = _bqSyncTierModalStack;
+    function _bqWrapShowBadgeTiers() {
+        var orig = window.showBadgeTiers;
+        if (typeof orig !== 'function' || orig._bqStackWrapped) return;
+        var wrapped = function () {
+            var result = orig.apply(this, arguments);
+            setTimeout(_bqSyncTierModalStack, 0);
+            return result;
+        };
+        wrapped._bqStackWrapped = true;
+        window.showBadgeTiers = wrapped;
+    }
+    _bqWrapShowBadgeTiers();
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+        new MutationObserver(function () {
+            _bqWrapShowBadgeTiers();
+            _bqSyncTierModalStack();
+        }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+})();
 // © 2024-2026 603BTC LLC. All rights reserved.
 // This code is proprietary. See LICENSE file. Do not copy or redistribute.
 // =============================================
@@ -3381,9 +4795,17 @@ function getReferralCode() {
 }
 
 function getReferralLink() {
-    const code = getReferralCode();
-    if (!code) return '';
-    return window.location.origin + window.location.pathname + '?ref=' + code;
+    return inviteTaggedUrl('invite-card');
+}
+
+var INVITE_SHARE_TEXT = 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.';
+var INVITE_SRC_ALLOWED = { 'invite-card': 1, 'invite-settings': 1, 'invite-share': 1 };
+
+function inviteTaggedUrl(place, code) {
+    var src = INVITE_SRC_ALLOWED[place] ? place : 'invite-card';
+    var c = code == null ? liveRefCode() : String(code || '');
+    if (!/^[A-Za-z0-9]{6,28}$/.test(c)) return 'https://bitcoineducation.quest';
+    return 'https://bitcoineducation.quest/?ref=' + encodeURIComponent(c) + '&src=' + encodeURIComponent(src);
 }
 
 function liveRefCode() {
@@ -3516,7 +4938,7 @@ function inviteSharePayload(link) {
     var url = String(link || '').trim() || shareHomeUrl();
     return {
         title: 'Bitcoin Quest',
-        text: "Learn Bitcoin with me. When you reach 2,140 XP (Scholar exam points don't count), we both see it right away. 50 Orange Tickets unlock after your account is 7 days old and passes checks.",
+        text: 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.',
         url: url
     };
 }
@@ -3766,18 +5188,13 @@ function renderReferralSection() {
 
     return '<div id="inviteSettingsBlock" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;">' +
         '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Invite friends</div>' +
-        '<p id="inviteSettingsEarn" style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;margin:0 0 12px;">When a friend you invite reaches 2,140 XP (Scholar exam points don\'t count), both of you see it right away. Tickets unlock after their account is 7 days old and passes the usual checks.</p>' +
-        '<p id="inviteSettingsLink" style="margin:0 0 12px;padding:10px 12px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;font-family:monospace;word-break:break-all;"></p>' +
-        '<button type="button" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Invite friends</button>' +
-        '<div id="referralStats" style="color:var(--text-muted);font-size:0.8rem;margin-top:10px;"></div>' +
+        '<button type="button" id="inviteSettingsOpen" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Open Invite card</button>' +
         '</div>';
 }
 
 function copyReferralLink() {
-    var link = getReferralLink();
-    var el = document.getElementById('inviteSettingsLink');
-    if (el && el.textContent) link = el.textContent;
-    if (!link) return;
+    var link = inviteTaggedUrl('invite-card');
+    if (!link || link === 'https://bitcoineducation.quest') return;
     if (_copyTextNow(link) && typeof showToast === 'function') showToast('Referral link copied!');
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(link).catch(function() {});
@@ -3786,12 +5203,8 @@ function copyReferralLink() {
 
 // ---- Load and display referral stats async ----
 async function loadReferralStatsUI() {
-    var linkEl = document.getElementById('inviteSettingsLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
-    var el = document.getElementById('referralStats');
-    if (!el) return;
-    var stats = await getReferralStats();
-    el.textContent = _inviteCountLine(stats);
+    // Settings is a shortcut to the home Invite card only. Counts and the
+    // link live on that card.
 }
 
 // ---- Initialize tickets system ----
@@ -3993,10 +5406,11 @@ function _inviteCountLine(stats) {
         : (stats && typeof stats.maxiReached === 'number' ? stats.maxiReached : 0);
     var qualifies = stats && typeof stats.qualifies === 'number' ? stats.qualifies : 0;
     var joinedBefore = stats && typeof stats.joinedBefore === 'number' ? stats.joinedBefore : 0;
-    if (!invited && !reached && !qualifies && !joinedBefore) return 'No invites yet.';
-    var invitedLabel = invited === 1 ? '1 friend invited' : invited + ' friends invited';
-    var qualifyText = qualifies === 1 ? '1 qualifies' : qualifies + ' qualify';
-    var line = invitedLabel + ' · ' + (reached === 1 ? '1 reached' : reached + ' reached') + ' 2,140 XP, ' + qualifyText;
+    if (!invited && !reached && !qualifies && !joinedBefore) return 'No invites yet. Share your link to start.';
+    var invitedLabel = invited === 1 ? '1 friend joined' : invited + ' friends joined';
+    var reachedLabel = reached === 1 ? '1 reached 2,140 XP' : reached + ' reached 2,140 XP';
+    var ticketsLabel = qualifies === 1 ? '1 got tickets' : qualifies + ' got tickets';
+    var line = invitedLabel + ' · ' + reachedLabel + ' · ' + ticketsLabel;
     if (joinedBefore > 0) {
         line += ' (' + (joinedBefore === 1 ? '1 joined before using your code' : joinedBefore + ' joined before using your code') + ')';
     }
@@ -4005,7 +5419,7 @@ function _inviteCountLine(stats) {
 
 function _fillInviteCard() {
     var linkEl = document.getElementById('inviteLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
+    if (linkEl) linkEl.textContent = inviteTaggedUrl('invite-card');
     var share = document.getElementById('inviteShare');
     if (share) share.hidden = !navigator.share;
     var copyBtn = document.getElementById('inviteCopy');
@@ -4306,10 +5720,9 @@ function toggleInviteHow() {
 }
 
 function copyInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
     var btn = document.getElementById('inviteCopy');
-    var text = (linkEl && linkEl.textContent) || getReferralLink();
-    if (!text) return;
+    var text = inviteTaggedUrl('invite-card');
+    if (!text || text === 'https://bitcoineducation.quest') return;
     function mark() {
         if (!btn) return;
         btn.textContent = 'Copied!';
@@ -4330,8 +5743,7 @@ function copyInviteLink() {
 }
 
 function shareInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
-    var link = (linkEl && linkEl.textContent) || getReferralLink();
+    var link = inviteTaggedUrl('invite-share');
     if (!navigator.share) return;
     navigator.share(inviteSharePayload(link)).catch(function() {});
 }
@@ -4346,6 +5758,8 @@ function inviteGuestSignup() {
 
 if (typeof window !== 'undefined') {
     captureReferralCode();
+    window.inviteTaggedUrl = inviteTaggedUrl;
+    window.INVITE_SHARE_TEXT = INVITE_SHARE_TEXT;
     window.openInviteFriends = openInviteFriends;
     window.minimizeInviteCard = minimizeInviteCard;
     window.expandInviteCard = expandInviteCard;
@@ -5008,7 +6422,7 @@ const TIPS = [
     { pose: 'point', text: "💡 Tip: There are 9 rank levels from Normie to Satoshi. What level are you? Check Settings → Data!" },
     // Tickets & Rewards
     { pose: 'cheese', text: "💡 Tip: Earn Orange Tickets daily just by logging in and exploring! 🎫" },
-    { pose: 'point', text: "💡 Tip: Share your referral link (Settings → Tickets) and earn 50 tickets for each verified friend!" },
+    { pose: 'point', text: "💡 Tip: Tap Invite on the home screen to share your link with a friend." },
     { pose: 'celebrate', text: "💡 Tip: Each Orange Ticket also gives you 5 bonus XP! Tickets + points = double reward! 🎫⭐" },
     // Quests & Scholar
     { pose: 'brain', text: "💡 Tip: Hit 'Start a Quest' in the sidebar to test your Bitcoin knowledge and earn XP! ⚡" },
@@ -5284,10 +6698,10 @@ const WELCOME = [
     { pose: 'wave', text: "👋 Hey, {name}! I'm Nacho — a strong buck from New Hampshire! Click me anytime for Bitcoin tips and wisdom. 🦌💪" },
     { pose: 'wave', text: "👋 Welcome back, {name}! Your friendly NH buck missed you! Ready to tackle some Bitcoin knowledge today? 💪" },
     { pose: 'wave', text: "👋 Nacho here, {name}! The strongest buck in New Hampshire and your Bitcoin guide. Let's learn something! 🦌" },
-    { pose: 'wave', text: "Hey {name}! 🦌 Back for more? I've got 145 channels of Bitcoin knowledge waiting for you!" },
+    { pose: 'wave', text: "Hey {name}! 🦌 Back for more? I've got more Bitcoin knowledge waiting for you!" },
     { pose: 'cool', text: "Yo {name}! 😎 Nacho's in the house. What are we learning about today?" },
     { pose: 'fire', text: "🔥 {name}! Another day, another sat stacked. Let's make today count!" },
-    { pose: 'celebrate', text: "{name}! 🎉 Great to see you. Did you know this archive has over 8,800 Bitcoin messages? Dig in!" },
+    { pose: 'celebrate', text: "{name}! 🎉 Great to see you. Did you know this archive is full of Bitcoin messages? Dig in!" },
     { pose: 'brain', text: "Welcome, {name}! 🧠 Fun fact: the more you learn about Bitcoin, the more you realize there's always more to learn." },
     { pose: 'love', text: "🧡 {name}! Nacho here. I've been guarding this archive for you. Let's explore together!" },
     { pose: 'default', text: "Hey {name}! Tick tock, next block. What's on your mind today? 🦌⏰" },
@@ -5557,6 +6971,35 @@ function createNacho() {
         #nacho-bubble.show textarea,
         #nacho-bubble.show select,
         #nacho-bubble.show label { pointer-events: auto; }
+
+        /* Quick trivia: the bubble must receive taps and can grow so every answer is reachable. */
+        #nacho-bubble[data-trivia="1"] {
+            pointer-events: auto;
+            overflow-y: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        #nacho-bubble[data-trivia="1"] #nacho-text,
+        #nacho-bubble[data-trivia="1"] button { pointer-events: auto; }
+        #nacho-bubble[data-trivia="1"].trivia-expanded {
+            max-height: min(85vh, 640px);
+        }
+        #nachoTriviaOptions button {
+            display: block;
+            width: 100%;
+            min-height: 44px;
+            padding: 10px 12px;
+            margin-bottom: 6px;
+            box-sizing: border-box;
+            text-align: left;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.85rem;
+            pointer-events: auto;
+            touch-action: manipulation;
+        }
+        #nachoTriviaOptions:not(.is-expanded) button[data-trivia-opt].is-overflow { display: none; }
+        #nachoTriviaExpand { display: none; }
+        #nachoTriviaExpand.is-needed { display: block; }
 
         .nacho-header {
             display: flex;
@@ -5834,19 +7277,19 @@ function createNacho() {
             #nacho-avatar { width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 200060; }
             #nachoDragHandle { bottom: 2px !important; }
             #nacho-avatar .nacho-name { top: auto; bottom: calc(100% + 4px); }
-            /* Speech bubble shares the FAB baseline: nav + safe area + gap,
-               then the button height, then the same gap again (--above-fab). */
+            /* Speech bubble stays above Nacho. Phone floating buttons are gone, so
+               --above-fab only clears the nav and must not drop the bubble onto the avatar. */
             #nacho-bubble {
                 position: fixed !important;
                 left: 12px !important;
                 right: calc(12px + env(safe-area-inset-right, 0px)) !important;
-                bottom: var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) !important;
+                bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) !important;
                 margin: 0 !important;
                 max-width: none !important;
                 width: auto !important;
                 min-width: 0 !important;
                 /* Sit below the reserved hero + Experience bar + Sign up / Start Here stack so the card cannot cover either CTA. */
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
                 overflow-y: auto;
                 -webkit-overflow-scrolling: touch;
                 font-size: 0.8rem;
@@ -5856,6 +7299,9 @@ function createNacho() {
             }
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
+            #nacho-bubble[data-trivia="1"].trivia-expanded {
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
+            }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
         }
         @media (max-width: 480px) {
@@ -6173,7 +7619,7 @@ function createNacho() {
                 if (spinWelcome) {
                     forceShowBubble('<div style="line-height:1.6;">Hey there! I\'m <strong style="color:#f7931a;">Nacho</strong>, your Bitcoin education buddy! 🦌🧡<br><br>' +
                         'Here\'s what you can do here:<br>' +
-                        '📚 <strong>Read 145+ Bitcoin topics</strong> — tap any in the sidebar<br>' +
+                        '📚 <strong>Read Bitcoin topics</strong> — tap any in the sidebar<br>' +
                         '🎡 <strong>Spin daily</strong> for free tickets & rewards<br>' +
                         '⚡ <strong>Take quests</strong> to test your knowledge<br><br>' +
                         '<button onclick="hideBubble(true);showSpinWheel()" style="width:100%;padding:10px;background:#f7931a;color:#000;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-size:0.9rem;">🎡 Try the Daily Spin!</button>' +
@@ -8715,16 +10161,27 @@ function renderNachoTrivia(t) {
     window._btcNachoTriviaAnswered = false;
     if(typeof clearNachoBubbleTimeout==="function")clearNachoBubbleTimeout();
 
-    var html = '<div style="margin-bottom:8px;font-weight:700;color:var(--heading,#fff);font-size:0.9rem;">🧠 Quick Trivia! (+' + t.pts + ' pts)</div>' +
-        '<div style="color:var(--text,#eee);margin-bottom:10px;line-height:1.5;">' + t.q + '</div>';
+    var esc = (typeof escapeHtml === 'function') ? escapeHtml : function(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var qText = esc(t.q);
+    var html = '<div style="margin-bottom:8px;font-weight:700;color:var(--heading,#fff);font-size:0.9rem;">🧠 Quick Trivia! (+' + Number(t.pts || 0) + ' pts)</div>' +
+        '<div style="color:var(--text,#eee);margin-bottom:10px;line-height:1.5;">' + qText + '</div>';
 
+    html += '<div id="nachoTriviaOptions">';
     for (var i = 0; i < t.options.length; i++) {
-        html += '<button onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.15s;">' + String.fromCharCode(65 + i) + '. ' + t.options[i] + '</button>';
+        var optClass = i >= 2 ? ' is-overflow' : '';
+        html += '<button type="button" data-trivia-opt="' + i + '" class="' + optClass.replace(/^ /, '') + '" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);">' + String.fromCharCode(65 + i) + '. ' + esc(t.options[i]) + '</button>';
+    }
+    html += '</div>';
+    if (t.options.length > 2) {
+        html += '<button type="button" id="nachoTriviaExpand" class="is-needed" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();if(window.expandNachoTrivia)window.expandNachoTrivia()" style="display:block;width:100%;min-height:44px;margin:4px 0 0;padding:8px 12px;background:transparent;border:1px solid var(--border,#333);border-radius:8px;color:var(--accent,#f7931a);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">Show all answers</button>';
     }
     html += '<button type="button" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();if(window.btcDismissNachoTrivia)window.btcDismissNachoTrivia(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 12px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
 
     textEl.innerHTML = html;
     bubble.classList.add('show');
+    bubble.classList.remove('trivia-expanded');
     if(typeof clearNachoBubbleTimeout==="function")clearNachoBubbleTimeout();
     if (!window._btcTriviaHistory && typeof history !== 'undefined' && history && typeof history.pushState === 'function') {
         try {
@@ -8734,6 +10191,18 @@ function renderNachoTrivia(t) {
     }
     return true;
 }
+
+window.expandNachoTrivia = function() {
+    var bubble = document.getElementById('nacho-bubble');
+    if (bubble) bubble.classList.add('trivia-expanded');
+    var opts = document.getElementById('nachoTriviaOptions');
+    if (opts) opts.classList.add('is-expanded');
+    var btn = document.getElementById('nachoTriviaExpand');
+    if (btn) {
+        btn.classList.remove('is-needed');
+        btn.hidden = true;
+    }
+};
 
 window.showNachoTrivia = function() {
     // ---- ANTI-INTERRUPTION SHIELD ----
@@ -8759,7 +10228,9 @@ window._replayNachoTrivia = function(pending) {
 
 window.nachoTriviaAnswer = function(selected, correct, pts, btn) {
     window._btcNachoTriviaAnswered = true;
-    var buttons = btn.parentElement.querySelectorAll('button');
+    var box = btn.parentElement;
+    var buttons = box.querySelectorAll('button[data-trivia-opt]');
+    if (!buttons.length) buttons = box.querySelectorAll('button');
     for (var i = 0; i < buttons.length; i++) {
         buttons[i].disabled = true;
         buttons[i].style.cursor = 'default';
@@ -9991,6 +11462,16 @@ window.forumSubmitPost = async function() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, body])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+    if (window.bqSeedGuard && window.bqSeedGuard.hasSeedPhrase((title + ' ' + body).trim())
+        && typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([(title + ' ' + body).trim()])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -10084,6 +11565,12 @@ window.forumSubmitReply = async function(postId) {
     if (!isCleanText(body)) {
         if (status) status.innerHTML = '<span style="color:#ef4444;">Reply contains inappropriate language</span>';
         window._forumReplySubmitting = false; return;
+    }
+
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([body])) {
+        if (status) status.innerHTML = '';
+        window._forumReplySubmitting = false;
+        return;
     }
 
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
@@ -10447,7 +11934,7 @@ async function loadArticles() {
                 
                 // Meta
                 var authorNameHtml = (typeof usernameTagHtml === 'function')
-                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
                     : forumText(a.authorName || 'Anon');
                 html += '<div style="display:flex;align-items:center;gap:8px;font-size:0.75rem;color:var(--text-faint);">' +
                     '<span ' + (a.authorFaction ? 'style="' + window._factionNameStyle(a.authorFaction) + '"' : '') + ' onclick="event.stopPropagation()">' + lv.emoji + ' ' + authorNameHtml + '</span>' +
@@ -10923,7 +12410,7 @@ window.articleView = async function(articleId) {
         var viewPic = articleImgUrl(a.authorPic);
         if (viewPic) html += '<img src="' + viewPic + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid var(--border);">';
         var viewAuthorHtml = (typeof usernameTagHtml === 'function')
-            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
             : forumText(a.authorName || 'Anon');
         var viewAuthorClick = (typeof usernameTagHtml !== 'function' && ARTICLE_UID_RE.test(String(a.authorId || '')))
             ? ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + String(a.authorId).replace(/[^A-Za-z0-9_:-]/g, '') + '\')"'
@@ -12757,6 +14244,7 @@ window.submitListing = function() {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     if (!auth || !auth.currentUser) {
         if (typeof showToast === 'function') showToast('🔒 Sign in to create a listing!');
@@ -12890,7 +14378,7 @@ window.contactSeller = function(listingId, sellerName) {
     var html = '<div id="contactSellerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
         '<div style="background:var(--bg-side);border:2px solid var(--accent);border-radius:20px;padding:24px;max-width:400px;width:100%;">' +
         '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);margin-bottom:12px;">💬 Message ' + escapeHtml(sellerName) + '</div>' +
-        '<textarea id="mktMessage" rows="4" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
+        '<textarea id="mktMessage" rows="4" maxlength="1000" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
         '<button data-mkt-action="message" data-listing-id="' + escapeHtml(listingId) + '" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;">Send Message ⚡</button>' +
         '</div></div>';
     var div = document.createElement('div');
@@ -12901,6 +14389,11 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (msg.length > 1000) {
+        showToast('Messages can be up to 1000 characters');
+        msg = msg.substring(0, 1000);
+    }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';
 
@@ -13118,6 +14611,7 @@ window.updateExistingListing = function(listingId) {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     var updateData = {
         title: title.substring(0, 80),
@@ -13757,56 +15251,204 @@ function restoreBlockedList() {
 }
 
 // ---- ONLINE PRESENCE ----
+// One writer, on presence/{uid} only. users/{uid} is not touched: that doc is
+// live-listened by the Today card and other panels. A hidden tab does not
+// write and does not listen. The minute job publishes stats/online { count }
+// only. Last-seen dots read presence/{uid} when a profile or board is open.
+// Thresholds match functions/src/scalingCounters.js.
+var PRESENCE_WRITE_MS = 60 * 1000;
+var PRESENCE_LEADER_STALE_MS = 90 * 1000;
+var ONLINE_FRESH_MS = 8 * 60 * 1000;
 var _presenceTimer = null;
+var _presenceCleared = false;
+var _presenceVisBound = false;
+var _onlineUnsub = null;
+var _presenceTabId = (function() {
+    try {
+        var existing = sessionStorage.getItem('bq_presence_tab');
+        if (existing) return existing;
+        var created = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem('bq_presence_tab', created);
+        return created;
+    } catch (e) {
+        return Math.random().toString(36).slice(2);
+    }
+})();
+
+function _presenceStatusOn() {
+    try { return localStorage.getItem('btc_online_status') !== 'false'; } catch (e) { return true; }
+}
+
+function _presenceHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function _presenceLeader() {
+    var now = Date.now();
+    var existing = null;
+    try { existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null'); } catch (e) {}
+    var mine = !existing || existing.tab === _presenceTabId || !existing.at || (now - existing.at) > PRESENCE_LEADER_STALE_MS;
+    if (!mine) return false;
+    try { localStorage.setItem('bq_presence_leader', JSON.stringify({ tab: _presenceTabId, at: now })); } catch (e) {}
+    return true;
+}
+
+function _presenceRelease() {
+    try {
+        var existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null');
+        if (existing && existing.tab === _presenceTabId) localStorage.removeItem('bq_presence_leader');
+    } catch (e) {}
+}
+
+function _paintOnlineCount(count) {
+    var n = Number(count) || 0;
+    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
+    if (chatLabel) {
+        chatLabel.innerHTML = 'Chat' + (n > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + n + '</span>' : '');
+    }
+    var chatBtn = document.getElementById('chatOverlayBtn');
+    if (chatBtn) {
+        var badge = document.getElementById('chatOnlineBadge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'chatOnlineBadge';
+            badge.style.cssText = 'position:absolute;top:-4px;left:-4px;background:#22c55e;color:#fff;font-size:0.5rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;';
+            chatBtn.appendChild(badge);
+        }
+        if (n > 0) {
+            badge.textContent = n;
+            badge.style.display = 'block';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+    var globalTab = document.getElementById('chatTabGlobal');
+    if (globalTab) {
+        globalTab.innerHTML = '🌍 Global' + (n > 0 ? ' <span style="font-size:0.65rem;color:#22c55e;font-weight:400;">● ' + n + '</span>' : '');
+    }
+}
+
+function _applyOnlineSnap(snap) {
+    if (!snap || !snap.exists) return;
+    var data = snap.data() || {};
+    var ms = data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : (typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0);
+    var age = Date.now() - ms;
+    var fresh = !!ms && age < ONLINE_FRESH_MS && age > -120000;
+    window._bqOnlineAgg = {
+        fresh: fresh,
+        count: Number(data.count) || 0,
+        at: ms
+    };
+    if (!fresh) return;
+    if (typeof updateOnlineCount === 'function') updateOnlineCount(window._bqOnlineAgg.count);
+    else _paintOnlineCount(window._bqOnlineAgg.count);
+}
+
+function _onlineStop() {
+    if (_onlineUnsub) { _onlineUnsub(); _onlineUnsub = null; }
+}
+
+function _onlineAllowed() {
+    return !!(auth && auth.currentUser && !auth.currentUser.isAnonymous);
+}
+
+function _onlineListen() {
+    // Guests and signed-out visitors do not subscribe. They were the likely
+    // source of a large listener fan-out on the count doc.
+    if (!_onlineAllowed() || _presenceHidden()) { _onlineStop(); return; }
+    if (_onlineUnsub || typeof db === 'undefined' || !db) return;
+    _onlineUnsub = db.collection('stats').doc('online').onSnapshot(_applyOnlineSnap, function() {});
+}
+
+window.bqResolveLastSeen = function(uid, fallback) {
+    return fallback;
+};
+
+function _paintPresenceNode(node, lastSeen) {
+    if (!node) return;
+    var s = getOnlineStatus(lastSeen);
+    if (s.status === 'offline') { node.innerHTML = ''; return; }
+    node.innerHTML = '<span title="' + s.label + '" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';margin-left:4px;vertical-align:middle;' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '"></span>';
+}
+
+window.bqRefreshPresenceDots = function(root) {
+    if (!root || typeof db === 'undefined' || !db) return;
+    var nodes = root.querySelectorAll('[data-presence-uid]');
+    for (var i = 0; i < nodes.length; i++) {
+        (function(node) {
+            var uid = node.getAttribute('data-presence-uid');
+            if (!uid) return;
+            db.collection('presence').doc(uid).get().then(function(snap) {
+                var seen = snap.exists ? (snap.data() || {}).lastSeen : null;
+                if (node.isConnected) _paintPresenceNode(node, seen);
+            }).catch(function() {});
+        })(nodes[i]);
+    }
+};
+
+window.bqLoadPresence = function(uid, callback) {
+    if (!uid || typeof db === 'undefined' || !db) { if (callback) callback(null); return; }
+    db.collection('presence').doc(uid).get().then(function(snap) {
+        if (callback) callback(snap.exists ? (snap.data() || {}).lastSeen : null);
+    }).catch(function() { if (callback) callback(null); });
+};
+
+function bqWritePresence() {
+    if (_presenceHidden()) return;
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || typeof db === 'undefined' || !db) return;
+    var uid = auth.currentUser.uid;
+    if (!_presenceStatusOn()) {
+        if (_presenceCleared) return;
+        _presenceCleared = true;
+        db.collection('presence').doc(uid).delete().catch(function() {});
+        return;
+    }
+    _presenceCleared = false;
+    if (!_presenceLeader()) return;
+    var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
+    db.collection('presence').doc(uid).set({
+        uid: uid,
+        name: username || 'Anon',
+        lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(function() {});
+}
+window.bqWritePresence = bqWritePresence;
+
+function bqStartPresence() {
+    if (!_presenceVisBound && typeof document !== 'undefined') {
+        _presenceVisBound = true;
+        document.addEventListener('visibilitychange', function() {
+            if (_presenceHidden()) {
+                _presenceRelease();
+                _onlineStop();
+                return;
+            }
+            bqWritePresence();
+            _onlineListen();
+        });
+    }
+    if (_onlineAllowed()) _onlineListen();
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+    if (_presenceTimer) return;
+    bqWritePresence();
+    _presenceTimer = setInterval(bqWritePresence, PRESENCE_WRITE_MS);
+}
+window.bqStartPresence = bqStartPresence;
 
 function updatePresence() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
-    if (!db) return;
-    // Respect user's online status toggle
-    var statusOn = localStorage.getItem('btc_online_status') !== 'false';
-    try {
-        if (statusOn) {
-            db.collection('users').doc(auth.currentUser.uid).update({
-                lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                isOnline: true,
-            }).catch(function() {});
-        } else {
-            // Clear online status so user appears offline
-            db.collection('users').doc(auth.currentUser.uid).update({
-                isOnline: false,
-                lastSeen: null,
-            }).catch(function() {});
-        }
-    } catch(e) {}
+    bqWritePresence();
 }
 
 // Called when user toggles online status in settings
 window.toggleOnlineStatus = function() {
-    updatePresence();
+    _presenceCleared = false;
+    bqWritePresence();
 };
 
 function startPresenceTracking() {
-    updatePresence();
-    if (_presenceTimer) clearInterval(_presenceTimer);
-    _presenceTimer = setInterval(updatePresence, MSG_CONFIG.presenceInterval);
-
-    // Mark offline on page close
-    window.addEventListener('beforeunload', function() {
-        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && db) {
-            // Use sendBeacon pattern - update via navigator if available
-            try {
-                db.collection('users').doc(auth.currentUser.uid).update({
-                    isOnline: false,
-                    lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                });
-            } catch(e) {}
-        }
-    });
-
-    // Also update on visibility change (tab focus)
-    document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'visible') updatePresence();
-    });
+    bqStartPresence();
 }
 
 window.getOnlineStatus = function(lastSeen) {
@@ -14129,19 +15771,20 @@ window.showUserProfile = function(uid) {
             '<div style="text-align:center;margin-bottom:16px;">' +
                 avatarHtml +
                 '<div style="color:var(--heading);font-weight:800;font-size:1.2rem;">' + escapeHtml(uName || 'Bitcoiner') +
-                    '<span title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
+                    '<span id="profilePresenceDot" title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
+                    (typeof window._idBadgeChipsHtml === 'function' ? window._idBadgeChipsHtml(window._idBadgesFromProfile((typeof window._idBadgeSeedSelf === 'function' && auth && auth.currentUser && auth.currentUser.uid === uid) ? Object.assign({}, u, window._idBadgeSeedSelf(uid)) : u)) : '') +
                 '</div>' +
                 // Active title pill
                 (function(){
                     var _tid = u.activeTitle || '';
                     var _tDef = (typeof TITLE_DEFS !== 'undefined' && _tid) ? TITLE_DEFS.find(function(t){return t.id===_tid;}) : null;
                     if (!_tDef) return '';
-                    return '<div style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.25);border-radius:20px;padding:3px 10px;font-size:0.75rem;font-weight:700;color:#f97316;margin-top:6px;">' + _tDef.emoji + ' ' + escapeHtml(_tDef.title) + '</div>' +
+                    return '<div class="bq-title-tip" data-title-id="' + escapeHtml(_tid) + '" role="button" tabindex="0" onclick="window._showBadgeTip(event,this)" style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.25);border-radius:20px;padding:3px 10px;font-size:0.75rem;font-weight:700;color:#f97316;margin-top:6px;cursor:pointer;">' + _tDef.emoji + ' ' + escapeHtml(_tDef.title) + '</div>' +
                            '<div style="color:var(--text-faint);font-size:0.7rem;margin-top:3px;font-style:italic;">' + escapeHtml(_tDef.flavor) + '</div>';
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
-                '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
+                '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
@@ -14231,6 +15874,19 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        window.bqLoadPresence(uid, function(seen) {
+            var s = getOnlineStatus(seen);
+            var dot = document.getElementById('profilePresenceDot');
+            var label = document.getElementById('profilePresenceLabel');
+            if (dot) {
+                dot.title = s.label;
+                dot.style.background = s.color;
+                dot.style.boxShadow = s.status === 'online' ? ('0 0 8px ' + s.color) : '';
+                if (s.status === 'offline') dot.style.display = 'none';
+                else dot.style.display = 'inline-block';
+            }
+            if (label) label.textContent = s.label;
+        });
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -14439,8 +16095,8 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         '<div style="background:var(--bg-side);border:1px solid var(--border);border-radius:20px 20px 0 0;max-width:500px;width:100%;height:80vh;max-height:600px;display:flex;flex-direction:column;overflow:hidden;">' +
         // Header
         '<div style="padding:16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;">' +
-            '<div data-dm-action="profile" style="display:flex;align-items:center;gap:10px;cursor:pointer;">' +
-                '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);">💬 ' + escapeHtml(otherName) + '</div>' +
+            '<div data-dm-action="profile" style="display:flex;align-items:center;gap:10px;cursor:pointer;min-width:0;flex:1;">' +
+                '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);display:flex;flex-wrap:wrap;align-items:center;gap:2px;min-width:0;max-width:100%;">💬 ' + escapeHtml(otherName) + (typeof window._idBadgeSlotHtml === 'function' ? window._idBadgeSlotHtml(otherUid) : '') + '</div>' +
                 '<div id="dmStatusDot"></div>' +
             '</div>' +
             '<div style="display:flex;gap:6px;align-items:center;">' +
@@ -14468,6 +16124,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
     var _dmWin = div.firstChild;
     document.body.appendChild(_dmWin);
     dmBindWindow(_dmWin, convoId, otherUid, otherName);
+    if (typeof window._idBadgeFill === 'function') window._idBadgeFill(_dmWin);
 
     // Focus input + wire up paste-to-send-image on the DM text input
     setTimeout(function() {
@@ -14515,14 +16172,12 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         }
     }).catch(function() {});
 
-    // Update other user's online status
-    db.collection('users').doc(otherUid).get().then(function(doc) {
-        if (doc.exists) {
-            var s = getOnlineStatus(doc.data().lastSeen);
-            var dot = document.getElementById('dmStatusDot');
-            if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
-        }
-    }).catch(function() {});
+    function _paintDmStatus(lastSeen) {
+        var s = getOnlineStatus(lastSeen);
+        var dot = document.getElementById('dmStatusDot');
+        if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
+    }
+    window.bqLoadPresence(otherUid, _paintDmStatus);
 }
 
 window.closeDM = function() {
@@ -14586,7 +16241,7 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
                 var bubbleBorder = isNacho ? '1px solid rgba(34,197,94,0.25)' : 'none';
                 var bubbleColor = isNacho ? 'var(--text)' : isMe ? '#fff' : 'var(--text)';
                 var nachoLabel = isNacho ? '<div style="font-size:0.65rem;color:#22c55e;font-weight:700;margin-bottom:3px;">🦌 Nacho</div>' : '';
-                var msgText = linkifyText(escapeHtml(m.text)).replace(/\n/g, '<br>');
+                var msgText = linkifyText(escapeHtml(typeof window.bqSeedMask === 'function' ? window.bqSeedMask(m.text) : m.text)).replace(/\n/g, '<br>');
                 // Image support
                 var imgHtml = '';
                 if (m.imageUrl) {
@@ -14931,6 +16586,8 @@ window.sendDM = function(convoId, recipientUid, recipientName) {
     if (!inp) return;
     var text = sanitizeMessage(inp.value);
     if (!text) return;
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
     if (text.length > MSG_CONFIG.maxMsgLength) {
         if (typeof showToast === 'function') showToast('Message too long (max ' + MSG_CONFIG.maxMsgLength + ' chars)');
         return;
@@ -15138,6 +16795,7 @@ window._inboxRowHtml = function(c, myUid) {
     var otherName = c.participantNames ? (c.participantNames[otherUid] || 'User') : 'User';
     var unread = c['unread_' + myUid] || 0;
     var lastMsg = c.lastMessage || '';
+    if (typeof window.bqSeedMask === 'function') lastMsg = window.bqSeedMask(lastMsg);
     if (lastMsg.length > 50) lastMsg = lastMsg.substring(0, 50) + '...';
     var lastTime = c.lastMessageTime ? (typeof timeAgo === 'function' ? timeAgo(c.lastMessageTime) : '') : '';
     var isFromMe = c.lastSenderUid === myUid;
@@ -15371,69 +17029,13 @@ window.showInbox = function() {
     if (inner && typeof _renderInboxInto === 'function') _renderInboxInto(inner);
 };
 
-// ---- UNREAD COUNT BADGE ----
-var _unreadCount = 0;
-var _unreadTimer = null;
-
-function checkUnreadCount() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || !db) return;
-    var myUid = auth.currentUser.uid;
-
-    if (typeof document !== 'undefined' && document.hidden) return;
-    db.collection('dm_conversations')
-        .where('participants', 'array-contains', myUid)
-        .orderBy('lastMessageTime', 'desc')
-        .limit(50)
-        .get()
-        .then(function(snap) {
-            var total = 0;
-            snap.forEach(function(doc) {
-                var c = doc.data();
-                total += (c['unread_' + myUid] || 0);
-            });
-            _unreadCount = total;
-            updateUnreadBadge();
-        }).catch(function() {});
-}
-
-function updateUnreadBadge() {
-    // Update inbox button badges
-    var badges = document.querySelectorAll('.dm-unread-badge');
-    badges.forEach(function(b) {
-        if (_unreadCount > 0) {
-            b.textContent = _unreadCount > 99 ? '99+' : _unreadCount;
-            b.style.display = 'inline-flex';
-        } else {
-            b.style.display = 'none';
-        }
-    });
-
-    // Update bottom nav badge
-    var navBadge = document.getElementById('bnavMsgBadge');
-    if (navBadge) {
-        if (_unreadCount > 0) {
-            navBadge.textContent = _unreadCount;
-            navBadge.style.display = 'block';
-        } else {
-            navBadge.style.display = 'none';
-        }
-    }
-}
-
-function startUnreadPolling() {
-    checkUnreadCount();
-    if (_unreadTimer) clearInterval(_unreadTimer);
-    _unreadTimer = setInterval(checkUnreadCount, MSG_CONFIG.unreadPollInterval);
-}
-
 // ---- INIT ----
 window.initMessaging = function() {
     // Start presence tracking
     startPresenceTracking();
     // Restore blocked users list from Firestore
     restoreBlockedList();
-    // Start unread polling (with delay to let auth settle)
-    setTimeout(startUnreadPolling, 5000);
+    // DM badge comes from the notifications listener. No second poll.
 };
 
 // Auto-init when auth is ready
@@ -16168,29 +17770,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {
@@ -16642,43 +18252,66 @@ window.showCelebration = function(opts) {
         { pct: 100, key: 'explore_100', emoji: '🗺️👑🏆', title: 'ARCHIVE COMPLETE!', msg: 'You\'ve explored EVERY SINGLE channel in the archive. You are a true Bitcoin scholar. Satoshi would be proud! 🧡', pts: 500, tickets: 100 }
     ];
 
+    // Show once per account, and only the highest newly reached milestone.
+    // users.explorationMilestone_{pct} is the source of truth (a new browser or cleared site data
+    // must not replay it); localStorage is only a display cache. XP comes from the server
+    // awardPoints callable, which pays each threshold once (scope 'once', evidence-checked), so
+    // calling it for every newly reached threshold keeps the amounts and a repeat pays 0.
     window._checkExplorationMilestones = function() {
         if (typeof CHANNELS === 'undefined') return;
         var visited = safeJSON('btc_visited_channels', []);
         var total = Object.keys(CHANNELS).length;
         var pct = Math.round((visited.length / total) * 100);
+        var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var fresh = [];
 
         MILESTONES.forEach(function(m) {
-            if (pct >= m.pct && localStorage.getItem('btc_' + m.key + '_celebrated') !== 'true') {
-                localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
-                // Award points
-                if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
-                // Award tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
-                } else {
-                    var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
-                }
-                // Show celebration
-                setTimeout(function() {
-                    showCelebration({
-                        emoji: m.emoji,
-                        title: m.title,
-                        message: m.msg,
-                        rewards: [
-                            { label: m.pts.toString(), sub: 'PTS', color: '#22c55e' },
-                            { label: m.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
-                        ]
-                    });
-                }, 800);
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    var upd = {}; upd['explorationMilestone_' + m.pct] = true;
-                    try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
-                }
+            if (pct < m.pct) return;
+            var cacheKey = 'btc_' + m.key + '_celebrated';
+            if (user && user['explorationMilestone_' + m.pct] === true) {
+                try { localStorage.setItem(cacheKey, 'true'); } catch (e) {}
+                return;
             }
+            if (localStorage.getItem(cacheKey) === 'true') return;
+            fresh.push(m);
         });
+        if (!fresh.length) return;
+
+        var signedIn = typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+        var upd = {};
+        fresh.forEach(function(m) {
+            localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
+            // Award points
+            if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
+            // Award tickets
+            if (typeof awardOrangeTickets === 'function') {
+                awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
+            } else {
+                var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
+                localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
+            }
+            upd['explorationMilestone_' + m.pct] = true;
+            if (user) user['explorationMilestone_' + m.pct] = true;
+        });
+
+        // One celebration: the highest milestone reached in this pass.
+        var top = fresh[fresh.length - 1];
+        setTimeout(function() {
+            showCelebration({
+                emoji: top.emoji,
+                title: top.title,
+                message: top.msg,
+                rewards: [
+                    { label: top.pts.toString(), sub: 'PTS', color: '#22c55e' },
+                    { label: top.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
+                ]
+            });
+        }, 800);
+
+        // Sync to Firebase (rules allow only these four boolean flags on the owner's doc)
+        if (signedIn) {
+            try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
+        }
     };
 
     // Check milestones when exploration map renders
@@ -16753,8 +18386,9 @@ function initBottomNav() {
     nav.innerHTML =
         '<div style="display:flex;justify-content:space-around;align-items:stretch;max-width:500px;margin:0 auto;">' +
             '<button onclick="goHome()" class="bnav-btn" id="bnavHome"><span class="bnav-icon">🏠</span><span class="bnav-label">Home</span></button>' +
-            '<button type="button" onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps" aria-expanded="false" aria-controls="appsMenu"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;font-size:0.55rem;">Explore<br>Apps</span></button>' +
+            '<button type="button" onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps" aria-expanded="false" aria-controls="appsMenu"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;">Explore<br>Apps</span></button>' +
             '<button type="button" onclick="toggleMobileLearnMenu()" class="bnav-btn" id="bnavLearn" aria-expanded="false" aria-controls="mobileLearnMenu" style="position:relative;"><span class="bnav-icon">🎓</span><span class="bnav-label">Learn</span></button>' +
+            '<button type="button" onclick="if(typeof toggleChatOverlay===\'function\')toggleChatOverlay();else{window._pendingChatOpen=true;if(typeof window._loadDeferred===\'function\')window._loadDeferred();}" class="bnav-btn" id="bnavChat" aria-label="Open Chat" style="position:relative;"><span class="bnav-icon">💬<span class="bnav-live-dot" id="bnavChatLive" aria-hidden="true"></span></span><span class="bnav-label">Chat</span></button>' +
             '<button onclick="if(typeof toggleNotifOverlay===\'function\')toggleNotifOverlay()" class="bnav-btn" id="bnavNotif" style="position:relative;"><span class="bnav-icon">🔔</span><span class="bnav-label">Alerts</span><span id="bnavNotifBadge" style="display:none;position:absolute;top:2px;right:4px;background:#ef4444;color:#fff;font-size:0.55rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;"></span></button>' +
             '<button onclick="if(typeof showSettings===\'function\')showSettings()" class="bnav-btn" id="bnavSettings" style="position:relative;"><span class="bnav-icon">⚙️</span><span class="bnav-label">Settings</span><span class="whats-new-dot" hidden></span></button>' +
         '</div>';
@@ -16763,8 +18397,19 @@ function initBottomNav() {
     var style = document.createElement('style');
     style.textContent =
         '.bnav-btn{background:none;border:none;color:var(--text-dim,#666);font-size:0.6rem;cursor:pointer;font-family:inherit;padding:6px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:0.2s;flex:1;min-width:0;min-height:44px;}' +
-        '.bnav-icon{font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
-        '.bnav-label{font-size:0.55rem;line-height:1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-icon{position:relative;font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
+        '.bnav-label{font-size:12px;line-height:1.1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-live-dot{position:absolute;top:-2px;right:-8px;width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 2px rgba(10,10,10,0.95);}' +
+        'body.chat-fab-hidden #bnavChat{display:none!important;}' +
+        'body.chat-panel-open #bnavChat{color:var(--accent);}' +
+        'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
+        'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '#exploreTools{margin:0 0 14px;}' +
+        '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;}' +
+        '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
         '@media(min-width:901px){#bottomNav{display:none!important;}}' +
@@ -17415,7 +19060,7 @@ window.renderProgressRings = function() {
     var el = document.getElementById('progressRings');
     if (!el) return;
 
-    var totalChannels = typeof CHANNELS !== 'undefined' ? Object.keys(CHANNELS).length : 145;
+    var totalChannels = typeof CHANNELS !== 'undefined' ? Object.keys(CHANNELS).length : 0;
     // Display only. getExploredCount uses the server-written visited list.
     var visited = window.getExploredCount ? window.getExploredCount() : safeJSON('btc_visited_channels', []).length;
     if (visited > totalChannels) visited = totalChannels;
@@ -17629,6 +19274,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -17715,8 +19361,8 @@ window.exploreAppsForMode = function(mode) {
 };
 
 function mobileSheetBox() {
-    // Bottom stays above the chat button and the bottom bar (--above-fab).
-    // The sheet grows up to 70vh so a short phone shows more than a fixed top gap allows.
+    // On phones --above-fab clears the bottom nav. The floating buttons are gone,
+    // so the sheet can sit just above the nav. It still grows up to 70vh.
     return 'position:fixed;left:8px;right:8px;' +
         'top:max(8px, calc(100dvh - var(--above-fab, 160px) - 70vh));' +
         'bottom:var(--above-fab, 160px);' +
@@ -18113,7 +19759,7 @@ window.renderMobileLearnMenu = function(menu, view) {
             var browse = document.createElement('button');
             browse.type = 'button';
             browse.setAttribute('data-learn-id', 'browse-topics');
-            browse.textContent = 'Browse all 145 topics';
+            browse.textContent = 'Browse all topics';
             browse.style.cssText = 'min-height:44px;margin:-2px 0 2px 28px;padding:8px 10px;background:none;border:none;color:var(--text-muted);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;text-align:left;text-decoration:underline;';
             browse.addEventListener('click', function(ev) {
                 ev.preventDefault();
@@ -18149,6 +19795,53 @@ window.toggleMobileLearnMenu = function() {
     if (learnBtn) learnBtn.setAttribute('aria-expanded', 'true');
 };
 
+var EXPLORE_TOOL_ICONS = {
+    ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
+    metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
+};
+
+function exploreToolButton(id, label, icon, open) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'explore-tool';
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
+    var name = btn.querySelector('.explore-tool-label');
+    if (name) name.textContent = label;
+    btn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMobileSheets();
+        open();
+    });
+    return btn;
+}
+
+function appendExploreTools(menu) {
+    var wrap = document.createElement('div');
+    wrap.id = 'exploreTools';
+    var kicker = document.createElement('div');
+    kicker.className = 'explore-kicker';
+    kicker.textContent = 'TOOLS';
+    var row = document.createElement('div');
+    row.className = 'explore-tools-row';
+    row.appendChild(exploreToolButton('exploreToolAi', 'AI Tools', EXPLORE_TOOL_ICONS.ai, function() {
+        if (typeof window.toggleAITools === 'function') window.toggleAITools();
+        else if (typeof showToast === 'function') showToast('AI Tools loading...');
+    }));
+    row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
+        if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+    }));
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+        if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    wrap.appendChild(kicker);
+    wrap.appendChild(row);
+    menu.appendChild(wrap);
+}
+
 window.openMobileExploreApps = function() {
     var existing = document.getElementById('appsMenu');
     if (existing) { dismissSheet(existing); return; }
@@ -18178,6 +19871,12 @@ window.openMobileExploreApps = function() {
     header.appendChild(title);
     header.appendChild(closeBtn);
     menu.appendChild(header);
+    appendExploreTools(menu);
+    var appsKicker = document.createElement('div');
+    appsKicker.id = 'exploreAppsKicker';
+    appsKicker.className = 'explore-kicker';
+    appsKicker.textContent = 'APPS';
+    menu.appendChild(appsKicker);
 
     var grid = document.createElement('div');
     grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;';
@@ -19998,18 +21697,48 @@ function _renderGold(goldPricePerOz, btcMktCapT, btcSupply) {
 }
 
 // ── Live Treasury Data (CoinGecko API + government estimates) ──
+// Last good company treasury from the snapshot. Shown with an "as of" line when the
+// live snapshot comes back without companies, so the card is not an empty error.
+var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';
+
+function _treasuryHasCompanies(t) {
+    return !!(t && Array.isArray(t.companies) && t.companies.length);
+}
+
+function _treasuryAsOfText(ms) {
+    var d = new Date(ms);
+    if (!isFinite(d.getTime())) return '';
+    var when = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return 'Company data as of ' + when + ' · live feed unavailable';
+}
+
 function _renderTreasuryFromSnapshot(treasury, btcPrice) {
     var container = document.getElementById('treasuryData');
     if (!container) return;
-    if (!treasury || !treasury.companies || !treasury.companies.length) {
-        container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
-        return;
+    var asOf = 0;
+    if (_treasuryHasCompanies(treasury)) {
+        var at = Number(treasury.asOf) || Date.now();
+        try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: treasury, at: at })); } catch (e) {}
+        if (treasury.stale) asOf = at;
+    } else {
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(TREASURY_LAST_GOOD_KEY) || 'null'); } catch (e) { saved = null; }
+        if (!saved || !_treasuryHasCompanies(saved.treasury)) {
+            container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
+            return;
+        }
+        treasury = saved.treasury;
+        asOf = Number(saved.at) || Number(treasury.asOf) || 0;
     }
     _renderTreasury(container, {
         companies: treasury.companies,
         total_holdings: treasury.totalHoldings,
         total_value_usd: treasury.totalValueUsd
     }, btcPrice);
+    var note = asOf ? _treasuryAsOfText(asOf) : '';
+    if (note) {
+        container.innerHTML += '<div class="treasury-asof" style="text-align:center;margin-top:6px;font-size:0.65rem;color:var(--text-faint);">' + note + '</div>';
+    }
 }
 
 // Government holdings (updated from bitcointreasuries.net — no free API, so semi-static)
@@ -21983,6 +23712,8 @@ document.addEventListener('btcProfileSaved', function() {
                     _closeSpinModal();
                     if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
                     if (typeof showToast === 'function') showToast('🎡 You already spun today! Come back tomorrow!');
+                } else if (msg.indexOf('Enter your authenticator code to keep earning rewards') !== -1) {
+                    // The shared callable wrapper already showed this.
                 } else if (typeof showToast === 'function') {
                     showToast((msg === 'timeout') ? '⏳ The wheel took too long — try again.' : '❌ Spin failed — try again.');
                 }
@@ -22015,11 +23746,19 @@ document.addEventListener('btcProfileSaved', function() {
             requestAnimationFrame(animate);
 
             var SPIN_SERVER_TIMEOUT_MS = 15000;
-            var spinTimeout = setTimeout(function() {
-                if (spinState.serverIndex < 0 && !spinState.error) {
-                    spinState.error = new Error('timeout');
-                }
-            }, SPIN_SERVER_TIMEOUT_MS);
+            var spinTimeout = null;
+            function armSpinServerTimeout() {
+                spinTimeout = setTimeout(function () {
+                    if (window._mfaPromptOpen) {
+                        armSpinServerTimeout();
+                        return;
+                    }
+                    if (spinState.serverIndex < 0 && !spinState.error) {
+                        spinState.error = new Error('timeout');
+                    }
+                }, SPIN_SERVER_TIMEOUT_MS);
+            }
+            armSpinServerTimeout();
 
             var giftsPromise = null;
             function startDailyGifts() {
@@ -22439,7 +24178,7 @@ document.addEventListener('btcProfileSaved', function() {
         var hero = document.getElementById('hero');
         var h1 = hero ? hero.querySelector('h1') : null;
         var title = (h1 && h1.textContent) ? h1.textContent : String(id || '');
-        var text = title + ' — Bitcoin Education Archive';
+        var text = title + ' — Bitcoin Quest';
         var base = 'https://bitcoineducation.quest/#' + id;
         var url = (typeof shareDeepUrl === 'function') ? shareDeepUrl(base) : base;
         return { text: text, url: url };
@@ -24327,7 +26066,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (_bnav) _bnav.classList.remove('nav-hidden');
 
         // Update SEO metrics
-        if (typeof _updateSEO === 'function') _updateSEO('home', 'Learn Bitcoin', 'A curated Bitcoin education archive with 145 topics, 8800+ messages, and community tools.');
+        if (typeof _updateSEO === 'function') _updateSEO('home');
         var fb = document.getElementById('floatingRandomBtn');
         if (fb) fb.style.display = 'none';
         // Reset leaderboard button position (may have been shifted up for chat)
@@ -24580,6 +26319,19 @@ window.nachoQuizAnswer = function(btn, correct) {
     };
 
     // Keyboard shortcuts (desktop) — MMORPG style!
+    // I opens Inventory. Comma opens Settings. Easy to revert: swap these two returns.
+    window.bqShortcutAction = function(e) {
+        if (!e) return null;
+        var target = e.target || null;
+        var tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return null;
+        if (e.ctrlKey || e.metaKey || e.altKey) return null;
+        var key = e.key;
+        if (key === 'i' || key === 'I') return 'inventory';
+        if (key === ',') return 'settings';
+        return null;
+    };
+    // END bqShortcutAction
     document.addEventListener('keydown', function(e) {
         // Don't fire in inputs
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
@@ -24643,8 +26395,21 @@ window.nachoQuizAnswer = function(btn, correct) {
         // === Info ===
         // ? = show keyboard shortcuts help
         if (key === '?' || (e.shiftKey && key === '/')) { showKeyboardHelp(); return; }
-        // I = open settings
-        if (key === 'i') { if (typeof showSettingsPage === 'function') showSettingsPage('account'); return; }
+        // I opens Inventory. Comma opens Settings. Phil has not confirmed this remap.
+        var shortcut = window.bqShortcutAction(e);
+        if (shortcut === 'inventory') {
+            e.preventDefault();
+            if (typeof window.openNookInventory === 'function') window.openNookInventory();
+            else {
+                window._pendingInventoryOpen = true;
+                if (typeof window._loadDeferred === 'function') window._loadDeferred();
+            }
+            return;
+        }
+        if (shortcut === 'settings') {
+            if (typeof showSettingsPage === 'function') showSettingsPage('account');
+            return;
+        }
         // B = back to previous channel
         if (key === 'b') { var lc = localStorage.getItem('btc_last_channel'); if (lc) go(lc); return; }
 
@@ -24697,6 +26462,10 @@ window.nachoQuizAnswer = function(btn, correct) {
         // === Escape = close modals ===
         if (key === 'escape') {
             e.preventDefault();
+            if (typeof window.bqHandleInventoryEscape === 'function' && window.bqHandleInventoryEscape()) {
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                return;
+            }
             // Close lightbox
             var lb = document.getElementById('lb');
             if (lb && lb.classList.contains('open')) { lb.classList.remove('open'); return; }
@@ -24803,7 +26572,7 @@ window.nachoQuizAnswer = function(btn, correct) {
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Actions</div>' +
                 kbRow('F','Favorite channel') + kbRow('A','Ask Nacho') + kbRow('N','Nacho Mode') +
                 kbRow('D','Dark / Light mode') + kbRow('L','Leaderboard') + kbRow('Q','Start quest') +
-                kbRow('V','Gallery view') + kbRow('X','PVP Battle') + kbRow('P','Donate') + kbRow('I','Settings') +
+                kbRow('V','Gallery view') + kbRow('X','PVP Battle') + kbRow('P','Donate') + kbRow('I','Inventory') + kbRow(',','Settings') +
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Scrolling</div>' +
                 kbRow('J','Scroll down') + kbRow('K','Scroll up') + kbRow('Space','Page down') + kbRow('Esc','Close modals') +
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Mobile Gestures</div>' +
@@ -25897,8 +27666,8 @@ window.nachoQuizAnswer = function(btn, correct) {
         { id: '_monthlylb', title: '📆 Monthly Leaderboard', desc: 'Monthly XP rankings — top players this month', keywords: 'monthly leaderboard rank compete xp monthly top players month mXP', action: 'toggleLeaderboard();setTimeout(function(){var btns=document.querySelectorAll(\'.lb-period-btn\');if(btns[1])btns[1].click();},300)' },
         { id: '_community', title: '🌍 Community Challenge', desc: 'Weekly community-wide challenge — complete goals together to unlock SF speed boost for everyone', keywords: 'community challenge weekly goal progress collective team together quiz completions unlock boost satoshi favor speed', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'community\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},100)' },
         { id: '_gifts', title: '🎁 Gifts', desc: 'Spin the daily wheel for gifts, then open them for keys, locked ciphers, tickets, or XP', keywords: 'gift gifts send receive earn inventory spin wheel peer partnership reward open gifting daily award gift bag give present surprise box orange tickets cipher ciphers key keys decrypt decryption label puzzle unlock', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
-        { id: '_ciphers', title: '🔒 Locked ciphers', desc: 'Open a locked cipher with a key that has the same label. If an accepted peer sent the key, you both get the same prize and they see a reveal of what you won. Smaller sats wins are added to your cipher sats balance. Claim that balance from Inventory or Settings.', keywords: 'cipher ciphers decrypt decryption key label unlock B2 3A 7F puzzle peer send receive daily locked open inventory animation signature hex sats balance claim', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)' },
-        { id: '_keys', title: '🔑 Keys', desc: 'Send up to 3 labeled keys a day to each accepted peer. If a peer opens a cipher with your key, you both win the same prize and you see a reveal of what you won.', keywords: 'key keys send peer label cipher unlock daily bundle inventory spin wheel gift B2 3A 7F matching label hex', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)' },
+        { id: '_ciphers', title: '🔒 Locked ciphers', desc: 'Open a locked cipher with a key that has the same label. If an accepted peer sent the key, you both get the same prize and they see a reveal of what you won. Smaller sats wins are added to your cipher sats balance. Claim that balance from Inventory or Settings.', keywords: 'cipher ciphers decrypt decryption key label unlock B2 3A 7F puzzle peer send receive daily locked open inventory animation signature hex sats balance claim', action: 'if(window.openNookInventory){window.openNookInventory();}else{showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)}' },
+        { id: '_keys', title: '🔑 Keys', desc: 'Send up to 3 labeled keys a day to each accepted peer. If a peer opens a cipher with your key, you both win the same prize and you see a reveal of what you won.', keywords: 'key keys send peer label cipher unlock daily bundle inventory spin wheel gift B2 3A 7F matching label hex', action: 'if(window.openNookInventory){window.openNookInventory();}else{showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)}' },
         { id: '_peers', title: '🧡 Peers', desc: 'Connect with other Bitcoiners, send them keys, and grow a partnership', keywords: 'peers peer connect partner partnership add friend request accept decline remove network community relationship channel open wumbo liquidity routing gifting exchange', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
         { id: '_partnership', title: '⚡ Partnership Levels', desc: 'Partnerships grow when you open a cipher with a key a peer sent you, from Opening Channel to Wumbo Channel', keywords: 'partnership level channel opening routing wumbo balanced liquidity adjusted fees peer xp reward unlock progress tier gifts exchanged level up earn', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
         { id: '_giftbag', title: '🎒 Gift Bag', desc: 'A shop keepsake in Nacho\'s Nook. Gifts are opened right away, and keys and ciphers live in Inventory', keywords: 'gift bag upgrade inventory cap slots nook shop orange tickets buy capacity expand more gifts storage', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},100)' },
@@ -27198,27 +28967,40 @@ window._tctvStopTracker = function() {
 // AUDIT FIX: SEO & Dynamic Metadata (Phil request 2026-04-13)
 // Updates canonical links, titles, and descriptions for better Google indexing.
 // =============================================
+window.HOME_SEO_TITLE = 'Bitcoin Quest: A Free Game to Learn Bitcoin';
+window.HOME_SEO_DESC = 'Free Bitcoin lessons, quizzes, and an AI tutor in your browser. Education stays free. Optional small Lightning sats are for adults 18+ only, with published caps.';
+window.HOME_SEO_SOCIAL = 'Bitcoin Quest is a free game-school in your browser, run by 603BTC LLC. Education stays free. Small Lightning sats are optional, for adults 18+ only, and capped.';
+
+window._setSeoMeta = function(attr, key, value) {
+    var el = document.querySelector('meta[' + attr + '="' + key + '"]');
+    if (el && value) el.setAttribute('content', value);
+};
+
 window._updateSEO = function(id, title, desc) {
     if (!id) return;
-    
-    // 1. Update Title
-    var baseTitle = 'Bitcoin Education Archive';
-    document.title = (title ? title + ' | ' : '') + baseTitle;
-    
+    var isHome = (id === 'home' || id === '/');
+
+    // 1. Update Title and (on home) restore the crawlable tags Google renders after JS.
+    if (isHome) {
+        document.title = window.HOME_SEO_TITLE;
+        window._setSeoMeta('name', 'description', window.HOME_SEO_DESC);
+        window._setSeoMeta('property', 'og:title', window.HOME_SEO_TITLE);
+        window._setSeoMeta('property', 'og:description', window.HOME_SEO_SOCIAL);
+        window._setSeoMeta('name', 'twitter:title', window.HOME_SEO_TITLE);
+        window._setSeoMeta('name', 'twitter:description', window.HOME_SEO_SOCIAL);
+    } else {
+        document.title = (title ? title + ' | ' : '') + 'Bitcoin Quest';
+        if (desc) window._setSeoMeta('name', 'description', String(desc).substring(0, 160));
+    }
+
     // 2. Update Canonical URL
     var canonical = document.querySelector('link[rel="canonical"]');
     if (canonical) {
-        var path = (id === 'home' || id === '/') ? '' : '/app/' + id;
+        var path = isHome ? '' : '/app/' + id;
         canonical.setAttribute('href', 'https://bitcoineducation.quest' + path);
     }
-    
-    // 3. Update Meta Description
-    var metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc && desc) {
-        metaDesc.setAttribute('content', desc.substring(0, 160));
-    }
-    
-    // 4. Update URL if not already correct (avoid loops)
+
+    // 3. Update URL if not already correct (avoid loops)
     var targetUrl = window._cleanUrl(id);
     if (!window.location.href.includes(targetUrl)) {
         history.replaceState({ channel: id }, '', targetUrl);

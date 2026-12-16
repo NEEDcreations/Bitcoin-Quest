@@ -111,6 +111,13 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     assert.strictEqual(linkCount(inviteOn.text + '\n' + inviteOn.url), 1);
     assert.strictEqual(inviteOn.url, 'https://bitcoineducation.quest/?ref=abc12345');
     assert.strictEqual('url' in inviteOn && inviteOn.text.includes('http'), false);
+    assert.strictEqual(inviteOn.title, 'Bitcoin Quest');
+    assert.strictEqual(inviteOn.text, 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.');
+    assert.strictEqual(inviteOff.title, 'Bitcoin Quest');
+    assert.strictEqual(inviteOff.text, inviteOn.text);
+    assert.ok(!inviteOn.text.includes('ticket'));
+    assert.ok(!inviteOn.text.includes('2,140'));
+    assert.ok(!inviteOn.text.includes('XP'));
 
     const badges = loadFns(read('badges.js'), ['badgeShareLink', 'badgeShareLead', 'badgeShareText', 'badgeShareCopy'], {
         shareHomeUrl: function () { return 'https://bitcoineducation.quest/?ref=abc12345'; }
@@ -135,7 +142,7 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     const nachoOff = app.nachoSharePayload('Blocks are scarce.', '');
     assert.strictEqual(linkCount(nachoOff.text), 1);
     assert.ok(nachoOff.text.endsWith('\nhttps://bitcoineducation.quest'));
-    const channelText = 'Mining — Bitcoin Education Archive';
+    const channelText = 'Mining — Bitcoin Quest';
     const channelOn = tickets.shareDeepUrl('https://bitcoineducation.quest/#mining', 'abc12345');
     assert.strictEqual(linkCount(channelText), 0);
     assert.strictEqual(linkCount(app.shareNote(channelText, channelOn)), 1);
@@ -221,7 +228,7 @@ test('Nacho quotes drop other links, channel shares read the ref at click, and P
     const after = channel.channelShareParts('mining');
     assert.strictEqual(before.url, 'https://bitcoineducation.quest/#mining');
     assert.strictEqual(after.url, 'https://bitcoineducation.quest/?ref=abc12345#mining');
-    assert.strictEqual(before.text, 'Mining — Bitcoin Education Archive');
+    assert.strictEqual(before.text, 'Mining — Bitcoin Quest');
     assert.strictEqual(linkCount(after.text + '\n' + after.url), 1);
     assert.ok(appSrc.includes('window.shareChannel = shareChannel'));
 

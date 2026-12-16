@@ -6,9 +6,8 @@ name: Update Signal ticker
 # GITHUB_TOKEN commits do not trigger deploy.yml, so this workflow
 # also deploys GitHub Pages when newsletter-data.json changes.
 # No secrets or API keys are required for the feed refresh.
+# Live ticker is refreshed by the Worker cron from KV; this workflow's schedule is disabled per Phil on Dec 7, 2026.
 on:
-  schedule:
-    - cron: "5 */4 * * *"
   workflow_dispatch:
 
 permissions:

@@ -149,10 +149,13 @@ window.initNotifications = function() {
             snap.docChanges().forEach(function(change) {
                 if (change.type !== 'added') return;
                 var nd = change.doc.data();
+                // type=tip notices can be written by a client when a tip is
+                // attempted or an invoice is created, and the unread backlog
+                // is replayed as "added" every time this listener starts.
+                // Badge and title progress uses users.tipsReceived only,
+                // which tipService increments after a paid tip is credited.
                 if (nd.type === 'tip') {
-                    var _tr = parseInt(localStorage.getItem('btc_tips_received') || '0'); localStorage.setItem('btc_tips_received', String(_tr + 1));
-                    // Coin pickup sound for tip received
-                    if (typeof window.playCoinSound === 'function') window.playCoinSound();
+                    // no local counter increment
                 }
                 // Partnership level-up popup — fires live when CF writes the notification
                 if (nd.type === 'peer_level_up') {
@@ -193,21 +196,21 @@ function startDMListener(uid) {
     if (window._dmUnsub) { window._dmUnsub(); window._dmUnsub = null; }
     if (!uid || typeof db === 'undefined') return;
     try {
-        window._dmUnsub = db.collection('dm_conversations')
-            .where('participants', 'array-contains', uid)
-            .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
-            .onSnapshot(function(snap) {
-                var unread = 0;
-                snap.forEach(function(doc) {
-                    var d = doc.data();
-                    var lastRead = d['lastRead_' + uid];
-                    if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                        unread++;
-                    }
-                });
-                window._dmUnreadCount = unread;
-                updateDMBadge();
-            }, function(err) {
+            window._dmUnsub = db.collection('dm_conversations')
+                .where('participants', 'array-contains', uid)
+                .orderBy('lastMessageTime', 'desc')
+                .limit(50)
+                .onSnapshot(function(snap) {
+                    // Same 50 newest threads the old poll read, including unread
+                    // older than a day. Sum the unread message counters.
+                    var unread = 0;
+                    snap.forEach(function(doc) {
+                        var d = doc.data() || {};
+                        unread += Number(d['unread_' + uid]) || 0;
+                    });
+                    window._dmUnreadCount = unread;
+                    updateDMBadge();
+                }, function(err) {
                 console.warn('[notif] DM listener error:', err);
                 // Fallback: one-time read, no retry loop
                 checkUnreadDMsOnce();
@@ -215,9 +218,6 @@ function startDMListener(uid) {
     } catch(e) {
         checkUnreadDMsOnce();
     }
-    // Refresh the 24h window every 30 min so stale conversations drop off
-    if (window._dmRefreshTimer) clearInterval(window._dmRefreshTimer);
-    window._dmRefreshTimer = setInterval(function() { startDMListener(uid); }, 1800000);
 }
 
 // One-time fallback (no interval) — used only if onSnapshot fails
@@ -226,15 +226,13 @@ function checkUnreadDMsOnce() {
     var uid = auth.currentUser.uid;
     db.collection('dm_conversations')
         .where('participants', 'array-contains', uid)
-        .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+        .orderBy('lastMessageTime', 'desc')
+        .limit(50)
         .get().then(function(snap) {
             var unread = 0;
             snap.forEach(function(doc) {
-                var d = doc.data();
-                var lastRead = d['lastRead_' + uid];
-                if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                    unread++;
-                }
+                var d = doc.data() || {};
+                unread += Number(d['unread_' + uid]) || 0;
             });
             window._dmUnreadCount = unread;
             updateDMBadge();
@@ -266,10 +264,17 @@ function updateNotifBadge() {
 
 // Update DM unread badge on bottom nav
 function updateDMBadge() {
+    var n = window._dmUnreadCount || 0;
+    var label = n > 99 ? '99+' : String(n);
+    var badges = document.querySelectorAll('.dm-unread-badge');
+    for (var i = 0; i < badges.length; i++) {
+        badges[i].textContent = label;
+        badges[i].style.display = n > 0 ? 'inline-flex' : 'none';
+    }
     var badge = document.getElementById('bnavMsgBadge');
     if (badge) {
-        if (window._dmUnreadCount > 0) {
-            badge.textContent = window._dmUnreadCount > 9 ? '9+' : window._dmUnreadCount;
+        if (n > 0) {
+            badge.textContent = label;
             badge.style.display = 'block';
         } else {
             badge.style.display = 'none';
@@ -657,6 +662,7 @@ window.markAllNotifsRead = async function() {
 window.sendNotification = async function(recipientId, type, message, targetType, targetId) {
     if (!recipientId || !auth || !auth.currentUser) return;
     if (recipientId === auth.currentUser.uid) return; // don't notify yourself
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([message])) return;
     try {
         var safeTarget = notifSafeTarget(targetType, targetId);
         await db.collection('notifications').add({
@@ -1920,8 +1926,25 @@ setInterval(_installClientAwardNotices, 2000);
             + '.push-settings .push-tip{min-height:28px;font-size:1rem;}'
             + '.push-tip-text{display:block;margin-top:6px;padding:8px 10px;background:var(--bg,rgba(0,0,0,.2));border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;line-height:1.4;}'
             + '.push-tip-text[hidden]{display:none;}'
-            + '#homePushHelp{margin:8px 0 0;font-size:0.88rem;line-height:1.4;color:var(--text-muted);}';
+            + '#homePushHelp{margin:8px 0 0;font-size:0.88rem;line-height:1.4;color:var(--text-muted);}'
+            + '#homePushCompact{display:none;align-items:center;gap:6px;margin:0 0 8px;padding:6px 10px;min-height:36px;border-radius:999px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-family:inherit;font-size:0.8rem;font-weight:700;cursor:pointer;touch-action:manipulation;}'
+            + '#homePush.is-compact #homePushCompact{display:inline-flex;}'
+            + '#homePush.is-compact:not(.is-open) .home-push-bar,#homePush.is-compact:not(.is-open) #homePushHelp,#homePush.is-compact:not(.is-open) #homePushPanel{display:none!important;}'
+            + '#homePush.is-compact{margin:8px auto 8px;}'
+            + '@media (max-width:900px){#homePush.is-compact{margin-top:8px;padding:0 4px;}}';
         document.head.appendChild(st);
+    }
+
+    function hasPushDecision(state) {
+        if (state === 'on') return true;
+        try {
+            if (localStorage.getItem('btc_home_push_decided') === '1') return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function markPushDecision() {
+        try { localStorage.setItem('btc_home_push_decided', '1'); } catch (e) {}
     }
 
     function homeState(map) {
@@ -1942,10 +1965,31 @@ setInterval(_installClientAwardNotices, 2000);
         ensureHomeStyles();
         var state = homeState(map);
         var panelOpen = !!(document.getElementById('homePushPanel') && !document.getElementById('homePushPanel').hidden);
+        var compactOpen = root.classList.contains('is-open');
         root.textContent = '';
         if (state === 'blocked' || state === 'unsupported' || state === 'install') panelOpen = false;
-        if (state === 'guest') { root.hidden = true; return; }
+        if (state === 'guest') { root.hidden = true; root.classList.remove('is-compact', 'is-open'); return; }
         root.hidden = false;
+        var compact = hasPushDecision(state);
+        if (compact) root.classList.add('is-compact');
+        else root.classList.remove('is-compact');
+        if (!compact) root.classList.remove('is-open');
+        else if (compactOpen) root.classList.add('is-open');
+        var compactBtn = el('button', '', '');
+        compactBtn.type = 'button';
+        compactBtn.id = 'homePushCompact';
+        compactBtn.setAttribute('aria-expanded', compact && compactOpen ? 'true' : 'false');
+        compactBtn.setAttribute('aria-controls', 'homePushPanel');
+        var compactCopy = homeCopy(state);
+        compactBtn.appendChild(el('span', '', compactCopy[0]));
+        compactBtn.appendChild(el('span', '', state === 'on' ? 'Notifications' : 'Notifications off'));
+        compactBtn.title = compactCopy[1] + '. ' + compactCopy[2];
+        compactBtn.setAttribute('aria-label', compactCopy[1] + '. Tap to open notification settings.');
+        compactBtn.addEventListener('click', function() {
+            root.classList.toggle('is-open');
+            compactBtn.setAttribute('aria-expanded', root.classList.contains('is-open') ? 'true' : 'false');
+        });
+        root.appendChild(compactBtn);
         var bar = el('div', 'home-push-bar');
         var copy = homeCopy(state);
         var tog = el('button', state === 'on' ? 'on' : '');
@@ -1982,10 +2026,12 @@ setInterval(_installClientAwardNotices, 2000);
             if (window._pushPreview) {
                 window._pushPreviewPrefs = window._pushPreviewPrefs || {};
                 window._pushPreviewPrefs.master = !(window._pushPreviewPrefs.master === true);
+                markPushDecision();
                 window.renderHomePush();
                 return;
             }
             tog.disabled = true;
+            markPushDecision();
             var job = state === 'on' ? disableThisDevice() : window.enablePushFromTap();
             Promise.resolve(job).catch(function() {}).then(function() {
                 if (state === 'on') toast('Notifications off for this device');
@@ -2042,6 +2088,7 @@ setInterval(_installClientAwardNotices, 2000);
         panel.appendChild(box);
         root.appendChild(panel);
         choose.addEventListener('click', function() {
+            markPushDecision();
             panel.hidden = !panel.hidden;
             choose.textContent = panel.hidden ? 'Choose' : 'Done';
             choose.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');

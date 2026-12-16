@@ -1,12 +1,13 @@
-// Daily challenge: watch 10 minutes of Bitcoin Quest Originals.
-// The button opens Timechain TV. Only Cloudflare Stream Originals count.
-// YouTube embeds stay playable and never credit the timer, bar, streak,
-// badge, or pot. While eligible Originals playback is in the foreground,
-// unmuted, at 1x, and a signed-in user is on TV, this sends
-// tctvWatchHeartbeat about every 60 seconds. The first heartbeat while the
-// server clock is not running is sent immediately so the clock can start.
-// Viewer counts stay on the existing tctv_presence heartbeat inside
-// timechain-tv.js. This file does not write presence, watch time, XP, or tickets.
+// Daily challenge: watch 10 minutes of Timechain TV.
+// The button opens Timechain TV. YouTube videos and Bitcoin Quest
+// Originals both count toward the timer, bar, streak, and badges. The
+// pot, when enabled, stays Originals-only. While eligible playback is in
+// the foreground, unmuted, at 1x, and a signed-in user is on TV, this
+// sends tctvWatchHeartbeat about every 60 seconds. The first heartbeat
+// while the server clock is not running is sent immediately so the clock
+// can start. Viewer counts stay on the existing tctv_presence heartbeat
+// inside timechain-tv.js. This file does not write presence, watch time,
+// XP, or tickets.
 //
 // The minute label and the chip bar are display-only. They advance once a
 // second from the last server total while the player is PLAYING, then snap
@@ -21,10 +22,14 @@
     var PENDING_CAP_SECONDS = 60;
     var GOAL_SECONDS = 600;
     var KICK_GAP_MS = 20000;
-    var TOAST_TEXT = '📺 +100 XP and +1 🎟️ orange ticket for watching Bitcoin Quest Originals!';
-    var TASK_CARD = 'Watch 10 minutes of Bitcoin Quest Originals today to earn 100 XP and 1 OrangeTix. Only Bitcoin Quest Original videos count; other videos on Timechain TV are just for watching.';
+    var INFLIGHT_MAX_MS = 40000;
+    var LISTEN_AFTER_MS = 4000;
+    var LISTEN_EVERY_MS = 3000;
+    var TOAST_TEXT = '📺 +100 XP and +1 🎟️ orange ticket for watching Timechain TV!';
+    var TASK_CARD = 'Watch 10 minutes of Timechain TV today to earn 100 XP and 1 OrangeTix. YouTube videos and Bitcoin Quest Originals both count.';
     var timer = null;
     var inflight = false;
+    var inflightAt = 0;
     var lifeCapped = false;
     var confirmedSeconds = 0;
     var creditAnchorMs = null;
@@ -92,9 +97,98 @@
         return etDayKey(Date.now());
     }
 
-    function taskEnabled() {
+    // The daily task is always on. YouTube can fulfill it even when the
+    // Originals library is empty. originals.dailyTaskEnabled() is pot-only.
+    function dailyTaskEnabled() {
+        return true;
+    }
+
+    function isYoutubeId(videoId) {
         var api = window._tctvOriginals;
-        return !!(api && typeof api.taskEnabled === 'function' && api.taskEnabled());
+        if (api && typeof api.isYoutubeVideoId === 'function') return !!api.isYoutubeVideoId(videoId);
+        return typeof videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(videoId);
+    }
+
+    // The YouTube embed reports its own playerState, muted flag and playback
+    // rate to this page by postMessage. The JS API object only exposes them
+    // once its handshake finishes, and the iframe fallback has no getters for
+    // muted or rate at all. Read the same values straight from the embed so
+    // real playback still counts in both cases. Only messages from the live
+    // player iframe on a YouTube origin are used, and the flags still go to
+    // the server, which applies its own pacing and presence checks.
+    var embed = { frame: null, state: null, muted: null, rate: null, videoId: '', at: 0, firstSeen: 0, listenAt: 0 };
+
+    function embedFrame() {
+        var el = document.getElementById('tctv-player');
+        if (el && el.tagName === 'IFRAME') return el;
+        var host = document.getElementById('tctv-video-container');
+        return host && host.querySelector ? host.querySelector('iframe') : null;
+    }
+
+    function youtubeOrigin(origin) {
+        return origin === 'https://www.youtube.com' || origin === 'https://youtube.com' ||
+            origin === 'https://www.youtube-nocookie.com';
+    }
+
+    function syncEmbedFrame() {
+        var frame = embedFrame();
+        if (frame !== embed.frame) {
+            embed.frame = frame;
+            embed.state = null;
+            embed.muted = null;
+            embed.rate = null;
+            embed.videoId = '';
+            embed.at = 0;
+            embed.firstSeen = frame ? Date.now() : 0;
+            embed.listenAt = 0;
+        }
+        return frame;
+    }
+
+    function onEmbedMessage(ev) {
+        try {
+            if (!ev || !youtubeOrigin(ev.origin)) return;
+            var frame = syncEmbedFrame();
+            if (!frame || ev.source !== frame.contentWindow) return;
+            var data = ev.data;
+            if (typeof data === 'string') {
+                if (data.charAt(0) !== '{') return;
+                data = JSON.parse(data);
+            }
+            if (!data || typeof data !== 'object') return;
+            var info = data.info;
+            if (data.event === 'onStateChange' && typeof info === 'number') embed.state = info;
+            if (info && typeof info === 'object') {
+                if (typeof info.playerState === 'number') embed.state = info.playerState;
+                if (typeof info.muted === 'boolean') embed.muted = info.muted;
+                if (typeof info.playbackRate === 'number') embed.rate = info.playbackRate;
+                if (info.videoData && typeof info.videoData.video_id === 'string') embed.videoId = info.videoData.video_id;
+            }
+            embed.at = Date.now();
+        } catch (e) {}
+    }
+    if (typeof window.addEventListener === 'function') window.addEventListener('message', onEmbedMessage);
+
+    // When the JS API player never finishes its handshake (its own messages
+    // fail with an origin error), the embed stays silent. Say "listening" to
+    // the iframe ourselves, the way the iframe fallback does. Skipped while the
+    // API player is working, so its own channel is never touched.
+    function apiReady(yt) {
+        return !!yt && typeof yt.getPlayerState === 'function' && typeof yt.isMuted === 'function';
+    }
+
+    function nudgeEmbed() {
+        var frame = syncEmbedFrame();
+        if (!frame || !frame.contentWindow) return;
+        var yt = window._tctvYtPlayer;
+        if (yt && yt._tctvIframeShim) return;
+        if (apiReady(yt) || embed.at) return;
+        var now = Date.now();
+        if (now - embed.firstSeen < LISTEN_AFTER_MS || now - embed.listenAt < LISTEN_EVERY_MS) return;
+        embed.listenAt = now;
+        try {
+            frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: frame.id || 'tctv-player', channel: 'widget' }), '*');
+        } catch (e) {}
     }
 
     function playbackFlags() {
@@ -105,14 +199,26 @@
             else if (window._tctvYtPlayer) source = 'youtube';
         }
         var videoId = typeof window._tctvCurrentVideoId === 'string' ? window._tctvCurrentVideoId : '';
+        if (source === 'youtube' && window._tctvYtPlayer) {
+            try {
+                var ytData = typeof window._tctvYtPlayer.getVideoData === 'function'
+                    ? window._tctvYtPlayer.getVideoData()
+                    : null;
+                if (ytData && typeof ytData.video_id === 'string' && ytData.video_id) {
+                    videoId = ytData.video_id;
+                }
+            } catch (e) {}
+        }
         var api = window._tctvOriginals;
         var originalOk = !!(api && typeof api.isOriginal === 'function' && source === 'stream' && api.isOriginal(videoId));
+        var youtubeOk = source === 'youtube' && isYoutubeId(videoId);
+        var creditOk = originalOk || youtubeOk;
         var paused = true;
         var muted = true;
         var rate = 0;
         var playing = false;
-        var player = window._tctvStreamPlayer;
-        if (player && source === 'stream') {
+        if (source === 'stream' && window._tctvStreamPlayer) {
+            var player = window._tctvStreamPlayer;
             try {
                 if (typeof player.paused === 'boolean') paused = player.paused;
                 else if (typeof player.isPaused === 'function') paused = !!player.isPaused();
@@ -128,11 +234,37 @@
             } catch (e) { rate = 0; }
             if (!isFinite(rate) || rate <= 0) rate = 0;
             playing = !paused;
+        } else if (source === 'youtube' && window._tctvYtPlayer) {
+            var yt = window._tctvYtPlayer;
+            var em = embed.at && syncEmbedFrame() === embed.frame ? embed : null;
+            var ytState = null;
+            try {
+                ytState = typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+            } catch (e) { ytState = null; }
+            if (typeof ytState !== 'number' && em && typeof em.state === 'number') ytState = em.state;
+            var playingState = (window.YT && window.YT.PlayerState) ? window.YT.PlayerState.PLAYING : 1;
+            playing = ytState === playingState;
+            paused = !playing;
+            var ytMuted = null;
+            try {
+                if (typeof yt.isMuted === 'function') ytMuted = !!yt.isMuted();
+            } catch (e) { ytMuted = null; }
+            if (ytMuted == null && em && typeof em.muted === 'boolean') ytMuted = em.muted;
+            muted = ytMuted == null ? true : ytMuted;
+            var ytRate = null;
+            try {
+                if (typeof yt.getPlaybackRate === 'function') ytRate = Number(yt.getPlaybackRate());
+            } catch (e) { ytRate = null; }
+            if ((ytRate == null || !isFinite(ytRate)) && em && typeof em.rate === 'number') ytRate = em.rate;
+            rate = ytRate == null ? 0 : ytRate;
+            if (!isFinite(rate) || rate <= 0) rate = 0;
         }
         return {
             source: source,
             videoId: videoId,
             originalOk: originalOk,
+            youtubeOk: youtubeOk,
+            creditOk: creditOk,
             visible: visible,
             muted: muted,
             paused: paused,
@@ -142,12 +274,24 @@
     }
 
     function isEligiblePlayback() {
-        if (!taskEnabled()) return false;
+        if (!dailyTaskEnabled()) return false;
         if (!onTv() || !watchUser()) return false;
         var f = playbackFlags();
-        if (!f.originalOk || !f.visible || f.muted || f.paused || !f.playing) return false;
+        if (!f.creditOk || !f.visible || f.muted || f.paused || !f.playing) return false;
         if (!(f.playbackRate > 0) || f.playbackRate > 1) return false;
         return true;
+    }
+
+    // Short reason the timer is not counting while a YouTube video is on the
+    // screen. Shown on the chip and logged once per change, so a muted or
+    // fast-forwarded player is not a silent 0/10.
+    function holdReason() {
+        if (!onTv() || !watchUser() || window._tctvWatchDoneToday === true) return '';
+        var f = playbackFlags();
+        if (!f.creditOk || !f.visible) return '';
+        if (f.playing && f.muted) return 'Unmute to count';
+        if (f.playing && f.playbackRate > 1) return 'Play at 1x to count';
+        return '';
     }
 
     function isPlaying() {
@@ -240,7 +384,7 @@
         if (label) label.textContent = 'Watch TV';
         if (sub) sub.textContent = subText;
         if (btn) {
-            if (!taskEnabled()) {
+            if (!dailyTaskEnabled()) {
                 btn.hidden = true;
                 btn.setAttribute('hidden', '');
                 btn.setAttribute('data-em-hidden', 'tctv-originals');
@@ -248,17 +392,26 @@
                 btn.hidden = false;
                 btn.removeAttribute('hidden');
                 btn.removeAttribute('data-em-hidden');
-                btn.setAttribute('aria-label', done ? 'Watch Bitcoin Quest Originals, completed' : TASK_CARD);
+                btn.setAttribute('aria-label', done ? 'Watch Timechain TV, completed' : TASK_CARD);
                 btn.setAttribute('title', TASK_CARD);
             }
         }
-        placeChip(seconds, done, subText);
+        var hold = done ? '' : holdReason();
+        placeChip(seconds, done, subText, hold);
+        noteHold(hold);
     }
 
-    function placeChip(seconds, done, subText) {
+    var heldFor = '';
+    function noteHold(reason) {
+        if (reason === heldFor) return;
+        heldFor = reason;
+        if (reason && typeof console !== 'undefined' && console.info) console.info('[TCTV] watch timer paused:', reason);
+    }
+
+    function placeChip(seconds, done, subText, hold) {
         var host = document.getElementById('tctv-video-container');
         var existing = document.getElementById('tctvWatchChip');
-        if (!host || !onTv() || !watchUser() || !taskEnabled()) {
+        if (!host || !onTv() || !watchUser() || !dailyTaskEnabled()) {
             if (existing) existing.remove();
             return;
         }
@@ -272,7 +425,7 @@
         existing.className = done ? 'tctv-watch-chip is-done' : 'tctv-watch-chip';
         var text = existing.querySelector('.tctv-watch-chip-text');
         var fill = existing.querySelector('.tctv-watch-chip-fill');
-        if (text) text.textContent = done ? 'Done ✓' : ('📺 ' + subText);
+        if (text) text.textContent = done ? 'Done ✓' : ('📺 ' + subText + (hold ? ' · ' + hold : ''));
         if (fill) fill.style.width = Math.min(100, Math.round((seconds / GOAL_SECONDS) * 100)) + '%';
         existing.setAttribute('aria-label', done ? (awardLabel || 'Done for today') : ('Watch progress, ' + subText));
     }
@@ -380,11 +533,18 @@
         }
     }
 
+    // A request that never settles must not block every later heartbeat.
+    function busy() {
+        if (inflight && inflightAt && Date.now() - inflightAt > INFLIGHT_MAX_MS) inflight = false;
+        return inflight;
+    }
+
     function sendHeartbeat() {
-        if (inflight || heartbeatsDone()) return;
+        if (busy() || heartbeatsDone()) return;
         if (!isEligiblePlayback()) return;
         if (typeof firebase === 'undefined' || !firebase.functions) return;
         inflight = true;
+        inflightAt = Date.now();
         try {
             function fail(err) {
                 var code = appCheckErrorCode(err);
@@ -419,7 +579,7 @@
     }
 
     function maybeKick() {
-        if (inflight || heartbeatsDone()) return;
+        if (busy() || heartbeatsDone()) return;
         if (clockFresh(Date.now())) return;
         var now = Date.now();
         if (kickAt && now - kickAt < KICK_GAP_MS) return;
@@ -444,6 +604,7 @@
         seenDay = day;
         observeRow();
         samplePlay();
+        if (onTv() && watchUser()) nudgeEmbed();
         if (heartbeatsDone() || document.visibilityState !== 'visible' || !watchUser() || !onTv()) {
             disarm();
             render();
@@ -493,13 +654,19 @@
     }
 
     function nudgePlay() {
-        if (!taskEnabled()) return;
+        if (!dailyTaskEnabled()) return;
         var tries = 0;
         var nudge = setInterval(function () {
             tries += 1;
-            var player = window._tctvStreamPlayer;
-            if (player && typeof player.play === 'function') {
-                try { player.play(); } catch (e) {}
+            var stream = window._tctvStreamPlayer;
+            if (stream && typeof stream.play === 'function') {
+                try { stream.play(); } catch (e) {}
+                clearInterval(nudge);
+                return;
+            }
+            var yt = window._tctvYtPlayer;
+            if (yt && typeof yt.playVideo === 'function') {
+                try { yt.playVideo(); } catch (e) {}
                 clearInterval(nudge);
                 return;
             }
@@ -509,8 +676,8 @@
 
     function startTctvDailyWatch() {
         window._tctvWatchAutostart = true;
-        if (taskEnabled() && !watchUser() && typeof window.showToast === 'function') {
-            window.showToast('Sign in to earn XP and orange tickets for watching Bitcoin Quest Originals.');
+        if (dailyTaskEnabled() && !watchUser() && typeof window.showToast === 'function') {
+            window.showToast('Sign in to earn XP and orange tickets for watching Timechain TV.');
         }
         if (typeof window.go === 'function') window.go('timechain-tv');
         else if (typeof location !== 'undefined') location.hash = '#timechain-tv';

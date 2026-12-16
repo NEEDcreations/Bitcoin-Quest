@@ -141,7 +141,7 @@ const SCHEDULE = [
         monthKey: '2026-12',
         name: 'Cipher-Cracker',
         emoji: '🔐',
-        image: '',
+        image: art('cipher-cracker'),
         metric: 'cipherPeerKey',
         typical: 40,
         goalFloor: 20,
