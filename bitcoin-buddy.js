@@ -666,11 +666,14 @@ function _checkBuddyNachoReply(convoId, recipientUid, recipientName) {
                     setTimeout(function() {
                         _db.collection('dm_conversations').doc(convoId).collection('messages').add(nachoMsg)
                             .then(function() {
-                                // Update conversation metadata
+                                // Update conversation metadata. The rules require lastSenderUid
+                                // to be the writer whenever lastMessage changes.
+                                var me = auth.currentUser;
+                                if (!me) return;
                                 _db.collection('dm_conversations').doc(convoId).set({
                                     lastMessage: answer.substring(0, 100),
                                     lastMessageTime: firebase.firestore.FieldValue.serverTimestamp(),
-                                    lastSenderUid: auth.currentUser ? auth.currentUser.uid : 'system'
+                                    lastSenderUid: me.uid
                                 }, { merge: true });
                                 console.log('[BUDDY] Nacho answered in buddy DM:', convoId);
                             }).catch(function(e) { console.error('[BUDDY] Nacho reply failed:', e); });
