@@ -1481,7 +1481,9 @@ function generateAndShowQuest(manual, targetChannelId, isRetake) {
     if (questLog.date !== today) {
         questLog = { date: today, count: 0 };
     }
-    if (questLog.count >= 1 && !isRetake) {
+    var secondQuestBypass = window._bqSecondQuestBypass === true;
+    window._bqSecondQuestBypass = false;
+    if (questLog.count >= 1 && !isRetake && !secondQuestBypass) {
         if (manual && typeof showToast === 'function') showToast('⏰ You\'ve completed your daily quiz! Go to Quiz Quests to retake it for a perfect score.');
         return;
     }
@@ -1910,6 +1912,205 @@ async function _gradeQuestOnServer(quest, answerIndexes, retry) {
     return gradeResult && gradeResult.data ? gradeResult.data : null;
 }
 
+// Second-quest nudge. After a player's first qualifying quest (3/5 or better),
+// 80% see one line and a button that opens the suggested next quest. 20% see
+// nothing. The arm is a hash of the player id, so it stays the same for that
+// player. The arm is written once on the owner's user doc (secondQuestNudge:
+// "shown" or "hidden"). That doc is already owner-only; the field is not
+// copied to public_profiles, and this path does not read a new collection.
+var SECOND_QUEST_NUDGE_COPY = 'Nice work. Your next quest takes about 5 minutes.';
+var SECOND_QUEST_NUDGE_BUTTON = 'Start the next quest';
+var SECOND_QUEST_NUDGE_PCT = 80;
+
+function secondQuestNudgeBucket(playerId) {
+    var h = 2166136261;
+    var str = 'second-quest-nudge:' + String(playerId || '');
+    for (var i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) % 100;
+}
+
+function secondQuestNudgeArm(playerId) {
+    return secondQuestNudgeBucket(playerId) < SECOND_QUEST_NUDGE_PCT ? 'shown' : 'hidden';
+}
+
+function isFirstQuestCompletion(priorCount, score) {
+    return (priorCount | 0) === 0 && score >= 3;
+}
+
+function secondQuestNudgePlayerId() {
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid) {
+            return String(auth.currentUser.uid);
+        }
+    } catch (e) {}
+    try {
+        var existing = localStorage.getItem('btc_second_quest_nudge_player');
+        if (existing) return existing;
+        var id = 'local-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+        localStorage.setItem('btc_second_quest_nudge_player', id);
+        return id;
+    } catch (e2) {}
+    return 'anonymous';
+}
+
+function _secondQuestNudgeIo() {
+    try {
+        if (typeof db === 'undefined' || !db || typeof db.collection !== 'function') return null;
+        if (typeof auth === 'undefined' || !auth || !auth.currentUser || !auth.currentUser.uid) return null;
+        var uid = auth.currentUser.uid;
+        return {
+            uid: uid,
+            update: function (patch) {
+                return db.collection('users').doc(uid).update(patch);
+            }
+        };
+    } catch (e) {
+        return null;
+    }
+}
+
+function logSecondQuestNudge(arm, io) {
+    if (arm !== 'shown' && arm !== 'hidden') return;
+    var sink = io || _secondQuestNudgeIo();
+    if (!sink || typeof sink.update !== 'function') return;
+    try {
+        var pending = sink.update({ secondQuestNudge: arm });
+        if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+    } catch (e) {}
+}
+
+function _storedSecondQuestNudgeArm() {
+    try {
+        var local = localStorage.getItem('btc_second_quest_nudge');
+        if (local === 'shown' || local === 'hidden') return local;
+    } catch (e) {}
+    try {
+        if (typeof currentUser !== 'undefined' && currentUser &&
+            (currentUser.secondQuestNudge === 'shown' || currentUser.secondQuestNudge === 'hidden')) {
+            return currentUser.secondQuestNudge;
+        }
+    } catch (e2) {}
+    return '';
+}
+
+function _priorQuestCompletionCount() {
+    var n = 0;
+    if (typeof questCount === 'number' && questCount > n) n = questCount;
+    if (typeof completedQuests !== 'undefined' && completedQuests && completedQuests.size > n) n = completedQuests.size;
+    try {
+        if (typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.completedQuests) && currentUser.completedQuests.length > n) {
+            n = currentUser.completedQuests.length;
+        }
+    } catch (e) {}
+    try {
+        var localN = parseInt(localStorage.getItem('btc_quests_completed_n') || '0', 10);
+        if (localN > n) n = localN;
+    } catch (e2) {}
+    return n;
+}
+
+function _currentQuestPickerKey() {
+    if (!currentQuest) return '';
+    if (currentQuest.topicKey && currentQuest.partNum) return currentQuest.topicKey + '||' + currentQuest.partNum;
+    if (currentQuest.topicKey) return currentQuest.topicKey + '||1';
+    return currentQuest.id || '';
+}
+
+function _questTopicEntries() {
+    var topics = [];
+    if (typeof STATIC_QUESTS === 'undefined' || !STATIC_QUESTS) return topics;
+    STATIC_QUESTS.forEach(function (sq) {
+        topics.push({
+            key: sq.topicKey + '||' + sq.partNum,
+            done: !!(typeof completedQuests !== 'undefined' && completedQuests && completedQuests.has(sq.id)),
+            label: sq.topicKey + ' ' + sq.partNum
+        });
+    });
+    topics.sort(function (a, b) {
+        if (a.done !== b.done) return a.done ? 1 : -1;
+        return String(a.label).localeCompare(String(b.label));
+    });
+    return topics;
+}
+
+function suggestNextQuestKey(topics, finishedKey, dailyKey) {
+    topics = topics || [];
+    var i, t;
+    if (dailyKey && dailyKey !== finishedKey) {
+        for (i = 0; i < topics.length; i++) {
+            t = topics[i];
+            if (t && t.key === dailyKey && !t.done) return dailyKey;
+        }
+    }
+    for (i = 0; i < topics.length; i++) {
+        t = topics[i];
+        if (t && !t.done && t.key !== finishedKey) return t.key;
+    }
+    for (i = 0; i < topics.length; i++) {
+        t = topics[i];
+        if (t && t.key && t.key !== finishedKey) return t.key;
+    }
+    return topics.length && topics[0] ? topics[0].key : null;
+}
+
+function suggestedNextQuestKey() {
+    var topics = _questTopicEntries();
+    var finished = (window._secondQuestNudge && window._secondQuestNudge.finishedKey) || _currentQuestPickerKey();
+    var daily = (typeof _getDailyRecommendedQuiz === 'function') ? _getDailyRecommendedQuiz(topics) : null;
+    return suggestNextQuestKey(topics, finished, daily && daily.key);
+}
+
+function maybeOfferSecondQuestNudge(priorCount, score) {
+    if (window._secondQuestNudge && window._secondQuestNudge.decided) {
+        window._secondQuestNudge.show = false;
+        return window._secondQuestNudge;
+    }
+    var stored = _storedSecondQuestNudgeArm();
+    if (stored) {
+        window._secondQuestNudge = { decided: true, arm: stored, show: false, finishedKey: '' };
+        return window._secondQuestNudge;
+    }
+    if (!isFirstQuestCompletion(priorCount, score)) {
+        return { decided: false, arm: null, show: false };
+    }
+    var arm = secondQuestNudgeArm(secondQuestNudgePlayerId());
+    try { localStorage.setItem('btc_second_quest_nudge', arm); } catch (e) {}
+    try {
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.secondQuestNudge = arm;
+    } catch (e2) {}
+    logSecondQuestNudge(arm);
+    window._secondQuestNudge = {
+        decided: true,
+        arm: arm,
+        show: arm === 'shown',
+        finishedKey: _currentQuestPickerKey()
+    };
+    return window._secondQuestNudge;
+}
+
+function secondQuestNudgeHtml() {
+    var state = window._secondQuestNudge;
+    if (!state || state.show !== true) return '';
+    return '<div id="secondQuestNudge" style="margin:16px auto 0;max-width:360px;padding:14px 16px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.35);border-radius:12px;text-align:center;">' +
+        '<div style="font-size:0.95rem;font-weight:700;color:var(--heading);margin-bottom:10px;">' + SECOND_QUEST_NUDGE_COPY + '</div>' +
+        '<button type="button" class="quest-done" onclick="openSuggestedNextQuest()">' + SECOND_QUEST_NUDGE_BUTTON + '</button>' +
+        '</div>';
+}
+
+function openSuggestedNextQuest() {
+    var key = suggestedNextQuestKey();
+    var modal = document.getElementById('questModal');
+    if (modal) modal.classList.remove('open');
+    currentQuest = null;
+    isRetry = false;
+    window._bqSecondQuestBypass = true;
+    if (typeof window._startQuestTopic === 'function') window._startQuestTopic(key);
+}
+window.openSuggestedNextQuest = openSuggestedNextQuest;
+
 async function submitQuest() {
     // Prevent double-submit
     if (window._questSubmitted) return;
@@ -1922,6 +2123,7 @@ async function submitQuest() {
         return;
     }
     window._questSubmitted = true;
+    var priorQuestCompletions = _priorQuestCompletionCount();
     var btn = document.getElementById('questSubmitBtn');
     if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; btn.textContent = 'Grading...'; }
 
@@ -2051,6 +2253,11 @@ async function submitQuest() {
     window._questMsg = msg;
     window._questPts = pts;
 
+    if (score >= 3) {
+        try { localStorage.setItem('btc_quests_completed_n', String(questCount)); } catch (eNudgeCount) {}
+    }
+    maybeOfferSecondQuestNudge(priorQuestCompletions, score);
+
     // Update header to show score summary + Review Your Answers prompt
     const header = document.querySelector('.quest-header');
     if (header) {
@@ -2059,6 +2266,7 @@ async function submitQuest() {
             '<div style="font-size:2.5rem;margin:12px 0;">' + (score === 5 ? '🏆' : score >= 3 ? '🎉' : '😅') + '</div>' +
             '<div style="font-size:1.5rem;font-weight:900;color:var(--heading);margin-bottom:4px;">' + score + ' / 5 Correct</div>' +
             '<div style="font-size:0.95rem;color:var(--text-muted);margin-bottom:16px;">Review your answers below - <span style="color:#22c55e;font-weight:700;">green</span> is correct, <span style="color:#ef4444;font-weight:700;">red</span> is wrong</div>' +
+            secondQuestNudgeHtml() +
             '<button class="quest-done" onclick="showQuestFinalResults()" style="margin-bottom:8px;">Show What You\'ve Earned! →</button>';
     }
 
@@ -2191,6 +2399,7 @@ function showQuestFinalResults() {
             '<div style="font-size:1.1rem;color:var(--text-muted);margin-bottom:20px;">' + msg + '</div>' +
             (pts > 0 ? '<div style="font-size:1.3rem;font-weight:800;color:var(--accent);margin-bottom:20px;">+' + pts + ' XP earned!</div>' : '') +
             recHtml +
+            secondQuestNudgeHtml() +
             (score < 5 ? '<button class="quest-retry" onclick="retryQuest()">🔄 Retake Quiz' + (isRetry ? '' : ' for 25 pts') + '</button>' : '') +
             '<button class="quest-done" onclick="closeQuest()">Continue Learning →</button>';
     }
