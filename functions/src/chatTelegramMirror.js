@@ -15,6 +15,8 @@
 const { toTelegramText, redactForLog } = require('./telegramBridge');
 const { moderationBlock } = require('./topicDiscussion');
 const { moderateText } = require('./moderateText');
+const accountLock = require('./accountLock');
+const seedGuard = require('./seedGuard');
 
 const QUEUE = 'telegram_mirror_queue';
 const CLAIMS = 'telegram_mirror_claims';
@@ -41,6 +43,11 @@ const USER_GAP_MS = 3 * 1000;
 const USER_MAX_PER_MINUTE = 10;
 const RETAIN_MS = 7 * 24 * 60 * 60 * 1000;
 const BODY_LIMIT = 1000;
+// Player lines wait out the seed guard's split-message window (plus margin
+// for the guard trigger) before they can be sent. A split phrase is deleted
+// in that time, and the send-time check then drops it.
+const USER_HOLD_MS = seedGuard.WINDOW_MS + 30 * 1000;
+const SEED_FIELDS = ['text', 'caption', 'replyToText'];
 
 const SOURCE_TAG = {
     global_chat: 'Global',
@@ -259,6 +266,7 @@ function messageSkipReason(data, collection) {
     if (src.moderationRejected === true || src.filterRejected === true || src.rejected === true) return 'moderated';
     if (src.shadowbanned === true || src.shadowBan === true || src.isShadowbanned === true || src.shadowBanned === true) return 'shadowbanned';
     if (src.seedBlocked === true) return 'seed_blocked';
+    if (accountLock.scanFields(src, SEED_FIELDS).hits.length) return 'seed';
     if (isPrivate(src)) return 'private';
     return '';
 }
@@ -284,6 +292,11 @@ function rateLimitedUid(uid) {
     const id = String(uid || '');
     if (!id || id === 'nacho-bot' || id === 'system' || id === 'deleted') return false;
     return true;
+}
+
+// Read from the export so a timing test can set it to 0.
+function holdMsFor(uid) {
+    return rateLimitedUid(uid) ? (Number(module.exports.USER_HOLD_MS) || 0) : 0;
 }
 
 function rateDocId(uid) {
@@ -337,6 +350,7 @@ function decideMirror(input) {
     // Filtered with its line breaks (fu\nck is one word) and without them
     // (send 0.01 btc\nto bc1q is one phrase), then sent as one line.
     const flatBody = collapseSpace(flattenLines(body));
+    if (seedGuard.hasSeedPhrase(body) || seedGuard.hasSeedPhrase(flatBody)) return { forward: false, reason: 'seed' };
     const contentReason = contentSkipReason(body) || contentSkipReason(flatBody);
     if (contentReason) return { forward: false, reason: contentReason };
     const name = publicMirrorName(data);
@@ -487,7 +501,7 @@ function queuePayload(collection, docId, line, nowMs, uid) {
         line: line,
         createdAtMs: nowMs,
         attempts: 0,
-        nextAttemptAt: nowMs,
+        nextAttemptAt: nowMs + holdMsFor(uid),
     }, retentionFields(nowMs));
 }
 
@@ -724,6 +738,8 @@ async function dropBlocked(db, plan, nowMs) {
         }
         const data = snap.data() || {};
         const user = await loadMirrorUser(db, data);
+        // Rebuilt from the current doc, so an edit is checked again
+        // (seed phrase, moderation, flags) right before the send.
         const decision = decideMirror({
             collection: item.collection,
             data: data,
@@ -1087,6 +1103,7 @@ module.exports = {
     USER_MAX_PER_MINUTE: USER_MAX_PER_MINUTE,
     RETAIN_MS: RETAIN_MS,
     DUE_LIMIT: DUE_LIMIT,
+    USER_HOLD_MS: USER_HOLD_MS,
     rateDocId: rateDocId,
     retractMirroredChat: retractMirroredChat,
     reactionCounterOnly: reactionCounterOnly,

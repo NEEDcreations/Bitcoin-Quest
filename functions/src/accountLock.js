@@ -53,6 +53,7 @@ const UNLOCK_RATE_WINDOW_MS = 60 * 60 * 1000;
 const NON_USER_UIDS = Object.freeze({ 'nacho-bot': true, 'nacho': true, 'system': true });
 const SCAN_FIELDS = Object.freeze({
     global_chat: ['text', 'caption', 'replyToText'],
+    announcements: ['text'],
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
     forum_post: ['title', 'body', 'link'],
@@ -67,6 +68,7 @@ const SCAN_FIELDS = Object.freeze({
 // someone else's text and is checked on its own by scanFields).
 const WINDOW_FIELDS = Object.freeze({
     global_chat: ['text', 'caption'],
+    announcements: ['text'],
     dm: ['text', 'caption'],
     forum_post: ['title', 'body'],
     forum_reply: ['body'],
@@ -81,6 +83,7 @@ const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
     dm: 'a DM',
     global_chat: 'global chat',
+    announcements: 'a GGs post',
     forum_post: 'a forum post',
     forum_reply: 'a forum reply',
     marketplace: 'a marketplace listing',
@@ -471,7 +474,7 @@ function makeSeedGuardServer(deps) {
     // so only that field is cleared. A DM preview is the conversation's last
     // line; the conversation stays and the line is replaced from memory.
     const DELETE_POST = Object.freeze({
-        global_chat: true, dm: true, forum_post: true, forum_reply: true,
+        global_chat: true, announcements: true, dm: true, forum_post: true, forum_reply: true,
         marketplace: true, marketplace_message: true, notification: true,
     });
 
@@ -1099,7 +1102,7 @@ function gateCallable(fn, opts) {
 function lockGatedNames(killSwitchGated) {
     const extra = ['claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'confirmTipSent',
         'resetLightningAddressOnce', 'resetLightningAddress', 'openGift', 'dailySpin', 'claimNachoChatTicket',
-        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice'];
+        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice', 'nachoAnnounce'];
     const all = (killSwitchGated || []).concat(extra);
     const seen = {};
     return all.filter(function (n) {
@@ -1204,7 +1207,7 @@ function makeAdminAccountLocks(deps) {
             });
             tx.delete(lockRef);
             // The sender's cross-message window records (shape codes only).
-            ['global_chat', 'dm', 'forum_post', 'forum_reply', 'marketplace', 'marketplace_message', 'notification', 'bio', 'artist_bio'].forEach(function (ch) {
+            ['global_chat', 'announcements', 'dm', 'forum_post', 'forum_reply', 'marketplace', 'marketplace_message', 'notification', 'bio', 'artist_bio'].forEach(function (ch) {
                 tx.delete(db.collection(WINDOWS).doc((ch + '_' + uid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300)));
             });
             return true;

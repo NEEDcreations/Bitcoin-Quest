@@ -3,6 +3,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const mirror = require('../functions/src/chatTelegramMirror');
+// These tests cover send timing. The player-line hold has its own tests in
+// tests/test-telegram-seed-relay.js.
+mirror.USER_HOLD_MS = 0;
 
 const root = path.join(__dirname, '..');
 let passed = 0;

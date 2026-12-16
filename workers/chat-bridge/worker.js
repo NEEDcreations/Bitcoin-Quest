@@ -15,6 +15,9 @@
 
 import beatsCensorMod from '../../beats-censor.js';
 var beatsCensor = (beatsCensorMod && beatsCensorMod.beatsCensor) || beatsCensorMod;
+// Same seed phrase detector as the app and Cloud Functions (CommonJS, bundled).
+import seedGuardMod from '../../seed-guard.js';
+var seedGuard = seedGuardMod;
 
 const TG_API = 'https://api.telegram.org/bot';
 const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write';
@@ -570,6 +573,11 @@ async function handleFirestoreWebhook(request, env) {
 
   if (data.source === 'telegram') {
     return corsResponse({ ok: true, skipped: 'from_telegram' });
+  }
+
+  // Never relay a likely seed phrase, in any text field that reaches Telegram.
+  if (seedGuard.anyField(data, ['user', 'text', 'replyToName', 'replyToText'])) {
+    return corsResponse({ ok: false, skipped: 'seed' });
   }
 
   var username = data.user || 'Anonymous';
