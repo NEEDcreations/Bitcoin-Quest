@@ -1043,14 +1043,58 @@ if (typeof window !== 'undefined') {
     }
     if (!window._invitePopupWatch && typeof MutationObserver === 'function') {
         window._invitePopupWatch = true;
-        new MutationObserver(function() {
+        // Only mutations that can change whether a popup is open matter here. The old
+        // callback refreshed on every body mutation (chat messages, timers, counters).
+        var popupSel = '[role="dialog"], [aria-modal="true"], [id*="Modal"], [id*="modal"], [id*="Overlay"], [id*="overlay"], [class*="modal"], [class*="overlay"], [class*="popup"], [class*="dialog"], [class*="lightbox"], [class*="leaderboard"], [open], [data-open]';
+        var popupHint = /modal|overlay|dialog|lightbox|leaderboard|popup/i;
+        function looksLikePopup(n) {
+            if (!n || n.nodeType !== 1) return false;
+            try {
+                if (n.matches && n.matches(popupSel)) return true;
+                if (n.querySelector && n.querySelector(popupSel)) return true;
+                var p = n.parentElement;
+                if (p && p.closest && p.closest(popupSel)) return true;
+            } catch (e) { return true; }
+            return false;
+        }
+        function inviteMutationMatters(m) {
+            if (m.type === 'attributes') {
+                var t = m.target;
+                if (!t || t.nodeType !== 1) return false;
+                if (t === document.body || t === document.documentElement) return true;
+                if (m.attributeName !== 'class') return true;
+                if (m.attributeName === 'class') {
+                    var cls = typeof t.className === 'string' ? t.className : '';
+                    var old = m.oldValue || '';
+                    if (!popupHint.test(cls + ' ' + old + ' ' + (t.id || ''))) {
+                        // class toggles such as "open"/"show" on a plain element still count
+                        var changed = (cls + ' ' + old).split(/\s+/);
+                        var flag = false;
+                        for (var c = 0; c < changed.length; c++) if (/^(open|show|visible|active|expanded)$/.test(changed[c])) flag = true;
+                        if (!flag) return false;
+                        return true;
+                    }
+                }
+                return looksLikePopup(t) || t === document.getElementById('home');
+            }
+            var lists = [m.addedNodes, m.removedNodes];
+            for (var l = 0; l < lists.length; l++) {
+                var ns = lists[l] || [];
+                for (var i = 0; i < ns.length; i++) if (looksLikePopup(ns[i])) return true;
+            }
+            return false;
+        }
+        new MutationObserver(function(records) {
             if (window._inviteRefreshQueued) return;
+            var matters = false;
+            for (var r = 0; r < records.length && !matters; r++) matters = inviteMutationMatters(records[r]);
+            if (!matters) return;
             window._inviteRefreshQueued = true;
             setTimeout(function() {
                 window._inviteRefreshQueued = false;
                 refreshInviteCard();
             }, 50);
-        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
     }
     refreshInviteCard();
 }
