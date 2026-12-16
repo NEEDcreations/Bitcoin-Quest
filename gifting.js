@@ -832,6 +832,68 @@ window.awardDailyGifts = async function(opts) {
     }
 };
 
+// Unopened gifts on any device. A notification tap or an explicit "open my gifts" runs the
+// same server-first query as Inventory and opens the same post-spin modal, which opens each
+// gift through the openGift callable. No new reward path: the client never names a reward.
+window.openUnopenedGifts = async function(opts) {
+    opts = opts || {};
+    if (!_isSignedIn() || typeof db === 'undefined') {
+        _toast('Sign in to open your gifts');
+        return false;
+    }
+    // An explicit open overrides the once-per-session pending check and an earlier close.
+    window._suppressPendingGifts = false;
+    window._pendingGiftsChecked = true;
+    var list;
+    try {
+        list = await _loadOpenableGifts();
+    } catch (e) {
+        _toast('Could not load your gifts. Try again.');
+        return false;
+    }
+    if (!list.length) {
+        _toast('No unopened gifts right now');
+        return false;
+    }
+    var want = typeof opts.giftId === 'string' ? opts.giftId : '';
+    var gifts = list.map(function(g) { return { id: g.id, rewardType: g.rewardType || '' }; });
+    if (want) {
+        gifts.sort(function(a, b) { return (a.id === want ? 0 : 1) - (b.id === want ? 0 : 1); });
+    }
+    window.showPostSpinGiftModal(gifts, { pending: true });
+    return true;
+};
+
+// notifications.js "Open gift" calls window.openGiftModal(giftId). Nothing defined it, so the
+// button only toasted "Loading gifts...".
+if (typeof window.openGiftModal !== 'function') {
+    window.openGiftModal = function(giftId) {
+        return window.openUnopenedGifts({ giftId: giftId });
+    };
+}
+
+// The pending check runs once per session. When the app comes back to the foreground (for
+// example after a spin on another device), check again unless the player closed the gift
+// popup this session. Throttled so tab switching does not re-query.
+var _giftRecheckAt = 0;
+var GIFT_RECHECK_MS = 5 * 60 * 1000;
+window._recheckPendingGifts = function(now) {
+    var t = typeof now === 'number' ? now : Date.now();
+    if (t - _giftRecheckAt < GIFT_RECHECK_MS) return false;
+    if (!_isSignedIn() || typeof db === 'undefined') return false;
+    _giftRecheckAt = t;
+    if (typeof window.refreshGiftBadges === 'function') { try { window.refreshGiftBadges(); } catch (e) {} }
+    if (window._suppressPendingGifts || document.getElementById('postSpinGiftOverlay')) return false;
+    window._pendingGiftsChecked = false;
+    window.checkPendingGifts();
+    return true;
+};
+if (document.addEventListener) {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') window._recheckPendingGifts();
+    });
+}
+
 function _resetGiftOpenState() {
     _giftQueue = [];
     _giftActiveCount = 0;

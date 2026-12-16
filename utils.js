@@ -150,7 +150,10 @@ function usernameTagHtml(name, uid, opts) {
     if (!resolved) return safeName;
     var safeUid = _usernameTagEscape(resolved);
     var title = opts.alreadyEscaped ? (opts.title || 'View profile') : _usernameTagEscape(opts.title || 'View profile');
-    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + '" title="' + title + '">' + safeName + '</a>';
+    // opts.style is a caller constant (e.g. 'color:inherit;' inside a faction-styled name) appended
+    // after the base so it wins. Quotes and angle brackets are dropped so it cannot leave the attribute.
+    var extraStyle = opts.style ? String(opts.style).replace(/["'<>&]/g, '') : '';
+    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + extraStyle + '" title="' + title + '">' + safeName + '</a>';
 }
 
 if (typeof window !== 'undefined') {
@@ -392,10 +395,11 @@ var ID_BADGE_ADMIN = ID_BADGE_ROLE_MAP.admin;
 var ID_BADGE_ORDER = ['admin', 'support', 'staff', 'mod', 'artist', 'core', 'rank10', 'rank25', 'rank50'];
 // Leaderboard rank tags. users.rankTag is server-set from the all-time XP snapshot
 // (refreshXpAllPvpRaidBoards), mirrored to public_profiles. Never read from a client field.
+// Rank chips use a solid metal fill with dark ink so the label clears 4.5:1 on dark, OLED, and light surfaces.
 var ID_BADGE_RANK_MAP = {
-    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:rgba(250,204,21,0.18);border:1px solid rgba(250,204,21,0.5);color:#facc15;' },
-    top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:rgba(203,213,225,0.16);border:1px solid rgba(203,213,225,0.45);color:#cbd5e1;' },
-    top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:rgba(205,127,50,0.18);border:1px solid rgba(205,127,50,0.45);color:#e0a060;' }
+    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#facc15;border:1px solid #ca8a04;color:#1c1917;' },
+    top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:#cbd5e1;border:1px solid #94a3b8;color:#0f172a;' },
+    top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:#cd7f32;border:1px solid #a16207;color:#1c1007;' }
 };
 var SHOWN_TAG_VALUES = ['id', 'rank', 'core', 'none'];
 
@@ -506,6 +510,19 @@ window._idBadgeSeedSelf = function(uid) {
     return picked;
 };
 
+// The signed-in player's own shownTag pick is the truth on this device. The public_profiles
+// mirror is written later by syncPublicProfile, and a cache-first read can still hold the old
+// pick, so a public fetch must not repaint the previous tag over a fresh choice.
+window._idBadgeApplySelfPick = function(uid, entry) {
+    try {
+        if (!entry || typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.uid !== uid) return entry;
+        if (typeof currentUser === 'undefined' || !currentUser) return entry;
+        if (currentUser.shownTag == null || currentUser.shownTag === '') delete entry.shownTag;
+        else entry.shownTag = currentUser.shownTag;
+    } catch (e) {}
+    return entry;
+};
+
 window._idBadgeSlotHtml = function(uid, extras) {
     var id = String(uid || '');
     if (!id || id === 'nacho-bot' || id === 'system') return '';
@@ -576,6 +593,7 @@ window._idBadgeFill = function(root) {
                 shownTag: (doc && doc.exists) ? data.shownTag : prev.shownTag,
                 _fromPublic: true
             };
+            window._idBadgeApplySelfPick(uid, window._idBadgeCache[uid]);
             var scopeNow = document;
             window._idBadgePaint(scopeNow, uid, window._idBadgeCache[uid], {});
         }).catch(function() {
@@ -640,7 +658,10 @@ window.setShownTag = function(value) {
     var before = currentUser.shownTag;
     if (value === 'all') delete currentUser.shownTag; else currentUser.shownTag = value;
     function repaint() {
-        delete window._idBadgeCache[uid];
+        // Keep the public fields we already have (rankTag, role) and apply the new pick now,
+        // so every chat, DM, and profile slot for this uid repaints without a reload.
+        var next = Object.assign({}, window._idBadgeCache[uid] || {}, _idBadgePickProfile(currentUser));
+        window._idBadgeCache[uid] = window._idBadgeApplySelfPick(uid, next);
         var card = document.getElementById('shownTagCard');
         if (card) card.outerHTML = window._shownTagSettingsHtml(currentUser);
         if (typeof window._idBadgeFill === 'function') window._idBadgeFill(document);

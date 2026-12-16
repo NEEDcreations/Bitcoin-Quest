@@ -242,6 +242,8 @@ function removedForTelegram(data) {
     if (src.hidden === true) return true;
     if (src.flagged === true || src.moderated === true || src.spam === true) return true;
     if (src.moderationRejected === true || src.filterRejected === true || src.rejected === true) return true;
+    // Seed phrase guard: a message the server hid is removed from Telegram too.
+    if (src.seedBlocked === true) return true;
     return false;
 }
 
@@ -256,6 +258,7 @@ function messageSkipReason(data, collection) {
     if (src.flagged === true || src.moderated === true || src.spam === true) return 'moderated';
     if (src.moderationRejected === true || src.filterRejected === true || src.rejected === true) return 'moderated';
     if (src.shadowbanned === true || src.shadowBan === true || src.isShadowbanned === true || src.shadowBanned === true) return 'shadowbanned';
+    if (src.seedBlocked === true) return 'seed_blocked';
     if (isPrivate(src)) return 'private';
     return '';
 }
