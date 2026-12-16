@@ -182,8 +182,21 @@
         IGNORABLE_RE = new RegExp("[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u0084\\u0086-\\u009F]", "gu");
     } catch (e) { /* old engines */ }
 
+    // Blank-looking characters read as a word break: Hangul fillers, braille
+    // blank, and the Unicode spaces. NFKC already turns NBSP and U+2000-200A
+    // into a space; they are listed so the rule holds without NFKC too.
+    var BLANK_RE = /[\u3164\u115F\u1160\uFFA0\u2800\u2000-\u200A\u00A0\u202F]/g;
+
+    // One classified reading: blank-looking characters become a space, every
+    // other default-ignorable, format or control character is removed.
     function stripIgnorable(text) {
-        return String(text == null ? "" : text).replace(IGNORABLE_RE, "");
+        return String(text == null ? "" : text).replace(BLANK_RE, " ").replace(IGNORABLE_RE, "");
+    }
+
+    // Fallback reading: blank-looking characters removed as well, for one
+    // placed inside a word.
+    function stripAllIgnorable(text) {
+        return String(text == null ? "" : text).replace(BLANK_RE, "").replace(IGNORABLE_RE, "");
     }
 
     // A second reading where each stripped character is a space. A blank-looking
@@ -225,11 +238,11 @@
     // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
     // hex and other encodings are not.
 
-    function normalize(text, spaced) {
+    function normalize(text, mode) {
         var v = String(text == null ? "" : text);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
         try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
-        v = (spaced ? ignorableToSpace(v) : stripIgnorable(v)).toLowerCase();
+        v = (mode === true ? ignorableToSpace(v) : mode === "all" ? stripAllIgnorable(v) : stripIgnorable(v)).toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
         try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
@@ -296,7 +309,9 @@
         var a = tokenStreamOf(text, false);
         if (!hasIgnorable(text)) return a;
         var b = tokenStreamOf(text, true);
-        return countListWords(b) > countListWords(a) ? b : a;
+        if (countListWords(b) > countListWords(a)) a = b;
+        var c = tokenStreamOf(text, "all");
+        return countListWords(c) > countListWords(a) ? c : a;
     }
 
     function tokenStreamOf(text, spaced) {
@@ -400,7 +415,8 @@
     function scan(text) {
         var a = scanOf(text, false);
         if (!hasIgnorable(text)) return a;
-        return betterScan(a, scanOf(text, true));
+        a = betterScan(a, scanOf(text, true));
+        return betterScan(a, scanOf(text, "all"));
     }
 
     function scanOf(text, spaced) {
@@ -572,6 +588,7 @@
         hasSeedPhrase: hasSeedPhrase,
         stripIgnorable: stripIgnorable,
         ignorableToSpace: ignorableToSpace,
+        stripAllIgnorable: stripAllIgnorable,
         anyField: anyField,
     };
 });

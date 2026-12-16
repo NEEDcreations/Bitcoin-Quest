@@ -132,7 +132,9 @@ function attachmentNote(data) {
 // invisible character can split a word, email, IP or uid so a filter misses
 // it. Same stripping as the seed detector.
 function stripInvisible(text) {
-    return seedGuard.stripIgnorable(text);
+    // Every invisible removed, blanks included, so a word split by one is
+    // still read as one word. The seed check reads the raw fields itself.
+    return seedGuard.stripAllIgnorable(text);
 }
 
 // One chat message is one Telegram line. A line break inside a message would
