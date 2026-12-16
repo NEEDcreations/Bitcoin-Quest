@@ -257,8 +257,8 @@ function raceSeed() {
     s['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [{ uid: 'loseuser1', username: 'l', sats: 210, contribution: 900 }] };
     s['satoshiFavor/current/contributors/winuser1'] = { uid: 'winuser1', faction: 'cyber_hornets', factionPoints: 5000 };
     s['satoshiFavor/current/contributors/loseuser1'] = { uid: 'loseuser1', faction: 'honey_badgers', factionPoints: 900 };
-    s['users/winuser1'] = { faction: 'cyber_hornets', over18: true };
-    s['users/loseuser1'] = { faction: 'honey_badgers', ageConfirmed18: true };
+    s['users/winuser1'] = { faction: 'cyber_hornets' };
+    s['users/loseuser1'] = { faction: 'honey_badgers' };
     return s;
 }
 const APPROVE = { raceId: RACE, confirm: 'APPROVE ' + RACE };
@@ -319,7 +319,7 @@ test('claimCipherWin reserves faction rows against the monthly cap (source check
     assert.ok(/monthlyBudget\.decideCipherWinBudget\(/.test(claim));
 });
 
-test('F6: approval skips seed-locked and under-18/kids/unconfirmed recipients', async function () {
+test('F6: approval skips seed-locked and confirmed under-18/kids recipients; unconfirmed 18+ still gets a row', async function () {
     const seed = Object.assign(raceSeed(), monthDoc(1000));
     seed['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [
         { uid: 'loseuser1', username: 'l', sats: 210, contribution: 900 },
@@ -334,7 +334,7 @@ test('F6: approval skips seed-locked and under-18/kids/unconfirmed recipients', 
     resetDb(seed);
     const res = await factionFn().run(APPROVE, ADMIN);
     const by = {}; res.results.forEach(function (r) { by[r.id.split('_').pop()] = r; });
-    assert.strictEqual(by.winuser1.status, 'claimable', JSON.stringify(res.results));
+    assert.strictEqual(by.winuser1.status, 'claimable', 'unconfirmed 18+ stays in: ' + JSON.stringify(res.results));
     assert.strictEqual(by.loseuser1.status, 'claimable');
     assert.strictEqual(by.locked1.status, 'blocked');
     assert.ok(/seed guard/.test(by.locked1.error));

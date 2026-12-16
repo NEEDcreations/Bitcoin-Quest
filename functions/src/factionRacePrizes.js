@@ -1,6 +1,6 @@
 'use strict';
 
-const age18Sats = require('./age18Sats');
+const kidsAccount = require('../kids-account');
 
 // Faction race end prizes. Server only.
 //
@@ -127,8 +127,10 @@ function exclusionReason(c, cfg, nowMs) {
     if (c.factionMismatch) return 'no longer on this faction';
     if (rewardBlocked(u, c.ledger)) return 'banned or sats disabled';
     if (c.seedLocked === true) return 'account locked (seed guard)';
-    const age18 = age18Sats.assess(u);
-    if (!age18.ok) return 'not confirmed 18+ (' + age18.reason + ')';
+    // Only confirmed under-18 / kids accounts. Unconfirmed 18+ stays in the
+    // split: claimCipherWin makes them confirm 18+ before they can claim.
+    if (u.ageUnder18 === true) return 'confirmed under 18';
+    if (kidsAccount.isKidsAccount(u)) return 'kids account';
     if (u.multiAccount === true) return 'flagged multi-account';
     if (num(u.satsHold) > nowMs) return 'sats on hold';
     if (c.contribution < cfg.minContribution) return 'below minimum contribution (' + cfg.minContribution + ')';
