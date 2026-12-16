@@ -5901,10 +5901,27 @@ window.nachoQuizAnswer = function(btn, correct) {
     // Daily featured channel
     (function() {
         const keys = Object.keys(CHANNELS);
-        // Use day of year as seed for deterministic daily rotation
-        const now = new Date();
-        const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-        const dailyKey = keys[dayOfYear % keys.length];
+        // Same server day (5 AM UTC offset) and rotation as explore-topic.js and
+        // functions/src/exploreTopic.js, so the card shows the channel that earns
+        // the Explore credit. The device's local date is not used.
+        // explore-topic.js loads after the bundle, so reuse its helper only when
+        // it is already there; otherwise compute the same way here.
+        let dailyKey = '';
+        if (typeof window._exploreTopicChannel === 'function') {
+            try { dailyKey = window._exploreTopicChannel() || ''; } catch (e) { dailyKey = ''; }
+        }
+        if (!dailyKey || keys.indexOf(dailyKey) === -1) {
+            let day = '';
+            try { if (typeof window.getDailyKey === 'function') day = window.getDailyKey(); } catch (e) {}
+            if (!day) day = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+            let n = 0;
+            if (m) {
+                const y = Number(m[1]);
+                n = Math.round((Date.UTC(y, Number(m[2]) - 1, Number(m[3])) - Date.UTC(y, 0, 0)) / 86400000);
+            }
+            dailyKey = (n && keys.length) ? keys[n % keys.length] : '';
+        }
         const ch = CHANNELS[dailyKey];
         window._channelOfTheDay = dailyKey;
         if (ch) {
