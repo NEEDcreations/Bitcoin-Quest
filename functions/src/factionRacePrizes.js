@@ -1,5 +1,7 @@
 'use strict';
 
+const age18Sats = require('./age18Sats');
+
 // Faction race end prizes. Server only.
 //
 // When a faction first reaches RACE_TARGET race points:
@@ -124,6 +126,9 @@ function exclusionReason(c, cfg, nowMs) {
     if (!u) return 'account deleted';
     if (c.factionMismatch) return 'no longer on this faction';
     if (rewardBlocked(u, c.ledger)) return 'banned or sats disabled';
+    if (c.seedLocked === true) return 'account locked (seed guard)';
+    const age18 = age18Sats.assess(u);
+    if (!age18.ok) return 'not confirmed 18+ (' + age18.reason + ')';
     if (u.multiAccount === true) return 'flagged multi-account';
     if (num(u.satsHold) > nowMs) return 'sats on hold';
     if (c.contribution < cfg.minContribution) return 'below minimum contribution (' + cfg.minContribution + ')';

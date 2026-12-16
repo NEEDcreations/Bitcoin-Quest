@@ -1696,7 +1696,11 @@ const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).ht
         // Counted against the current month (a December pot marked paid in
         // January lands in January). Pots larger than the monthly cap can
         // only be paid this way.
-        const reservedMonth = String(win.sharedBudgetMonth || '');
+        // A stamp only proves the win is counted if it is a real YYYY-MM that
+        // is not later than the current month. A malformed or future stamp
+        // (Admin SDK / console writes only) is treated as not counted.
+        const rawStamp = String(win.sharedBudgetMonth || '');
+        const reservedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawStamp) && rawStamp <= budgetPre.monthKey ? rawStamp : '';
         const countNow = !reservedMonth;
         const committedBefore = monthlyBudget.committedOf(budgetDoc, budgetPre.seedSats);
         let committedAfter = committedBefore;

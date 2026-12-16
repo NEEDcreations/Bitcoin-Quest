@@ -22,7 +22,7 @@ function test(name, fn) {
 }
 const NOW = Date.UTC(2026, 10, 5);
 function c(uid, contribution, extra) {
-    return Object.assign({ uid: uid, contribution: contribution, user: { username: 'p_' + uid }, ledger: {}, authKnown: true, ageDays: 30, emailVerified: true }, extra || {});
+    return Object.assign({ uid: uid, contribution: contribution, user: { username: 'p_' + uid, over18: true }, ledger: {}, authKnown: true, ageDays: 30, emailVerified: true }, extra || {});
 }
 
 test('no winner below 10,000', () => assert.strictEqual(P.decideWinner({ cyber_hornets: 9999.9, honey_badgers: 5 }), null));
@@ -67,6 +67,17 @@ test('exclusions: ban, multi-account, hold, min, age, email, moved faction, dele
     assert.strictEqual(pot.recipients[0].sats, 121000);
     assert.strictEqual(pot.excluded.length, 8);
     pot.excluded.forEach(x => assert.ok(x.reason));
+});
+test('exclusions (Red Team #486 F6): seed-guard locked, under-18, kids and unconfirmed accounts get no share', () => {
+    const cfg = P.readConfig({});
+    assert.strictEqual(P.exclusionReason(c('a', 50), cfg, NOW), '');
+    assert.strictEqual(P.exclusionReason(c('a', 50, { seedLocked: true }), cfg, NOW), 'account locked (seed guard)');
+    assert.ok(/under18/.test(P.exclusionReason(c('a', 50, { user: { ageUnder18: true, over18: true } }), cfg, NOW)));
+    assert.ok(/kids/.test(P.exclusionReason(c('a', 50, { user: { kids: true, over18: true } }), cfg, NOW)));
+    assert.ok(/unconfirmed/.test(P.exclusionReason(c('a', 50, { user: { username: 'x' } }), cfg, NOW)));
+    assert.ok(/blocked/.test(P.exclusionReason(c('a', 50, { user: { over18: true, ageConfirmBlocked: true } }), cfg, NOW)));
+    const pot = P.buildPot([c('ok1', 50), c('locked', 40, { seedLocked: true }), c('kid', 40, { user: { kids: true, over18: true } })], 121000, cfg, NOW, 0);
+    assert.deepStrictEqual(pot.recipients.map(r => r.uid), ['ok1']);
 });
 test('losers: only top 10 eligible split the small pot; rest listed as outside top 10', () => {
     const list = []; for (let i = 0; i < 15; i++) list.push(c('u' + String(i).padStart(2, '0'), 100 - i));

@@ -102,9 +102,9 @@
         h += potTable('Winners', d.winners, statusById, d.raceId, 'winners');
         h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers');
         if (!d.dryRun) {
-            var anyFail = Object.keys(statusById).some(function (k) { return !statusById[k].ok; });
-            h += '<button id="frpApprove" style="margin-top:10px;padding:10px 16px;border-radius:10px;border:none;background:#eab308;color:#1a1300;font-weight:900;cursor:pointer">' +
-                (d.payoutStatus === 'awaiting_admin_approval' ? '✅ Approve &amp; pay' : (anyFail ? '🔁 Retry failed' : '✔ Approved')) + '</button>' +
+            // Approve & pay is hidden: adminApproveFactionPayout is not exported
+            // until it requires a single-use admin step-up (Red Team #325, #486).
+            h += '<div id="frpApprovePending" style="margin-top:10px;font-size:.72rem;font-weight:700;color:#eab308">Payout approval pending security step-up.</div>' +
                 '<div style="font-size:.66rem;color:var(--text-muted);margin-top:4px">Each player then claims their sats to their own Lightning Address. Every sats safety check runs again at claim time.</div>';
         }
         h += '</div>';

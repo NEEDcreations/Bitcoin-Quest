@@ -199,18 +199,39 @@ test('non-admin and signed-out callers are refused and nothing is written', asyn
     assert.ok(!audit('w1'));
 });
 
-test('enforceAppCheck is set on adminMarkCipherWinPaid and adminApproveFactionPayout', function () {
+test('enforceAppCheck is set on adminMarkCipherWinPaid, and the client waits for the App Check token (F4)', function () {
     const g = read('functions/src/gifting.js');
     assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(g));
-    const j = read('functions/src/factionRaceJobs.js');
-    assert.ok(/const adminApproveFactionPayout = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(j));
+    const r = read('ranking.js');
+    const list = r.slice(r.indexOf('var APP_CHECK_CALLABLES = {'), r.indexOf('};', r.indexOf('var APP_CHECK_CALLABLES = {')));
+    assert.ok(/\badminMarkCipherWinPaid: 1,/.test(list), 'adminMarkCipherWinPaid in APP_CHECK_CALLABLES');
+    assert.ok(!/\badminApproveFactionPayout: 1,/.test(list), 'unexported function is not listed');
 });
 
-test('adminApproveFactionPayout is exported from index.js and stays kill-switch gated', function () {
+test('adminApproveFactionPayout stays UNEXPORTED, guards intact, no App Check runWith (Red Team #486 F1/F2)', function () {
     const idx = read('functions/index.js');
-    assert.ok(/^exports\.adminApproveFactionPayout = factionRace\.adminApproveFactionPayout;$/m.test(idx));
-    const ks = read('functions/src/killSwitch.js');
-    assert.ok(/'adminApproveFactionPayout'/.test(ks));
+    assert.ok(!/exports\.adminApproveFactionPayout\b/.test(idx));
+    assert.ok(/const NEVER_EXPORTED = Object\.freeze\(\['adminApproveFactionPayout'\]\);/.test(read('functions/src/killSwitch.js')));
+    assert.ok(/const NEVER_DEPLOY = \[\'adminApproveFactionPayout'\];/.test(read('functions/scripts/runtime-sa-plan.js')));
+    const j = read('functions/src/factionRaceJobs.js');
+    assert.ok(/const adminApproveFactionPayout = functionsV1\.https\.onCall\(/.test(j));
+});
+
+test('admin Approve & pay button is hidden, with the pending security step-up note', function () {
+    const c = read('faction-race-prizes.js');
+    assert.ok(!/id="frpApprove"/.test(c));
+    assert.ok(/Payout approval pending security step-up\./.test(c));
+});
+
+test('F5: malformed or future sharedBudgetMonth is counted and stamped with the current month', async function () {
+    const next = (function () { const p = MONTH.split('-').map(Number); const d = new Date(Date.UTC(p[0], p[1], 15)); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'); })();
+    for (const stamp of ['garbage', '2026-13', '2026-1', '2026/12', next]) {
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'unknown', sharedBudgetMonth: stamp } }));
+        await mark('w1');
+        assert.strictEqual(committed(), 1500, stamp);
+        assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, stamp);
+        assert.strictEqual(audit('w1').addedSats, 500, stamp);
+    }
 });
 
 // ---- faction approve ----
@@ -236,8 +257,8 @@ function raceSeed() {
     s['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [{ uid: 'loseuser1', username: 'l', sats: 210, contribution: 900 }] };
     s['satoshiFavor/current/contributors/winuser1'] = { uid: 'winuser1', faction: 'cyber_hornets', factionPoints: 5000 };
     s['satoshiFavor/current/contributors/loseuser1'] = { uid: 'loseuser1', faction: 'honey_badgers', factionPoints: 900 };
-    s['users/winuser1'] = { faction: 'cyber_hornets' };
-    s['users/loseuser1'] = { faction: 'honey_badgers' };
+    s['users/winuser1'] = { faction: 'cyber_hornets', over18: true };
+    s['users/loseuser1'] = { faction: 'honey_badgers', ageConfirmed18: true };
     return s;
 }
 const APPROVE = { raceId: RACE, confirm: 'APPROVE ' + RACE };
@@ -286,7 +307,7 @@ test('faction approve: idempotent, a second approve creates no duplicate rows an
     assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status, 'paid');
 });
 
-test('faction approve: client call signature matches the handler', function () {
+test('faction approve: (hidden) client call signature matched the handler', function () {
     const c = read('faction-race-prizes.js');
     assert.ok(/call\('adminApproveFactionPayout', \{ raceId: d\.raceId, confirm: 'APPROVE ' \+ d\.raceId \}\)/.test(c));
 });
@@ -296,6 +317,62 @@ test('claimCipherWin reserves faction rows against the monthly cap (source check
     const claim = g.slice(g.indexOf('const claimCipherWin = '), g.indexOf('function winForUser'));
     assert.ok(/win\.source === 'faction_race' && win\.adminApproved === true/.test(claim));
     assert.ok(/monthlyBudget\.decideCipherWinBudget\(/.test(claim));
+});
+
+test('F6: approval skips seed-locked and under-18/kids/unconfirmed recipients', async function () {
+    const seed = Object.assign(raceSeed(), monthDoc(1000));
+    seed['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [
+        { uid: 'loseuser1', username: 'l', sats: 210, contribution: 900 },
+        { uid: 'locked1', username: 'k', sats: 100, contribution: 800 },
+        { uid: 'kid1', username: 'm', sats: 100, contribution: 700 },
+    ] };
+    seed['satoshiFavor/current/contributors/locked1'] = { uid: 'locked1', faction: 'honey_badgers', factionPoints: 800 };
+    seed['satoshiFavor/current/contributors/kid1'] = { uid: 'kid1', faction: 'honey_badgers', factionPoints: 700 };
+    seed['users/locked1'] = { faction: 'honey_badgers', over18: true };
+    seed['account_locks/locked1'] = { locked: true };
+    seed['users/kid1'] = { faction: 'honey_badgers', over18: true, ageUnder18: true };
+    resetDb(seed);
+    const res = await factionFn().run(APPROVE, ADMIN);
+    const by = {}; res.results.forEach(function (r) { by[r.id.split('_').pop()] = r; });
+    assert.strictEqual(by.winuser1.status, 'claimable', JSON.stringify(res.results));
+    assert.strictEqual(by.loseuser1.status, 'claimable');
+    assert.strictEqual(by.locked1.status, 'blocked');
+    assert.ok(/seed guard/.test(by.locked1.error));
+    assert.strictEqual(by.kid1.status, 'blocked');
+    assert.ok(/18/.test(by.kid1.error));
+    assert.ok(!fake.db.store['cipher_wins/frace_race1_losers_locked1']);
+    assert.ok(!fake.db.store['cipher_wins/frace_race1_losers_kid1']);
+});
+
+test('F3: approval writes create-only admin_audit_log/faction_payout_approved_{raceId}; retry keeps the first record', async function () {
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const fn = factionFn();
+    await fn.run(APPROVE, ADMIN);
+    const key = 'admin_audit_log/faction_payout_approved_' + RACE;
+    const a = fake.db.store[key];
+    assert.ok(a, 'audit row exists');
+    assert.strictEqual(a.action, 'approveFactionPayout');
+    assert.strictEqual(a.adminUid, 'admin1');
+    assert.strictEqual(a.raceId, RACE);
+    assert.strictEqual(a.created, 2);
+    assert.strictEqual(a.totalSats, 121210);
+    assert.ok(a.ts, 'timestamp');
+    fake.db.store[key].adminUid = 'first-admin';
+    await fn.run(APPROVE, ADMIN);
+    assert.strictEqual(fake.db.store[key].adminUid, 'first-admin', 'retry does not overwrite');
+});
+
+test('F8: retry does not mark an existing cipher_wins row blocked when the recipient became ineligible', async function () {
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const fn = factionFn();
+    await fn.run(APPROVE, ADMIN);
+    fake.db.store['users/winuser1'].faction = 'honey_badgers';
+    fake.db.store['account_locks/loseuser1'] = { locked: true };
+    const res2 = await fn.run(APPROVE, ADMIN);
+    res2.results.forEach(function (r) { assert.strictEqual(r.status, 'already_approved', JSON.stringify(r)); });
+    assert.strictEqual(fake.db.store['faction_race_results/' + RACE + '/payouts/frace_race1_winners_winuser1'].status, 'already_approved');
+    assert.strictEqual(res2.failed, 0);
+    assert.strictEqual(fake.db.store['faction_race_results/' + RACE].payoutStatus, 'approved');
 });
 
 (async function () {

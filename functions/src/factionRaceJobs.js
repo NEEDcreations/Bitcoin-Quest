@@ -41,6 +41,7 @@ async function loadContributors(db, admin, faction, nowMs) {
     const uids = Object.keys(by);
     if (!uids.length) return [];
     const users = await getAllInChunks(db, uids.map(function (u) { return db.collection('users').doc(u); }));
+    const locks = await getAllInChunks(db, uids.map(function (u) { return db.collection('account_locks').doc(u); }));
     const ledgers = await getAllInChunks(db, uids.map(function (u) { return db.collection('faucet_ledger').doc(u); }));
     const auth = {};
     for (let i = 0; i < uids.length; i += 100) {
@@ -60,6 +61,8 @@ async function loadContributors(db, admin, faction, nowMs) {
             // The faction on the profile must still match (deleted or moved accounts drop out).
             user: user,
             factionMismatch: !!(user && user.faction !== faction),
+            // Seed-guard lock (account_locks/{uid}.locked). Approval skips these.
+            seedLocked: !!(locks[i] && locks[i].exists && (locks[i].data() || {}).locked === true),
             ledger: ledgers[i].exists ? (ledgers[i].data() || {}) : {},
             authKnown: ok,
             ageDays: ok ? Math.floor((nowMs - a.created) / 86400000) : 0,
@@ -198,8 +201,7 @@ function factory(deps) {
 
     // Admin: one tap. Creates claimable cipher_wins rows (create-only ids) after
     // re-checking each recipient. Retry = call again; existing rows are skipped.
-    // App Check is required, same as the other admin payout callables.
-    const adminApproveFactionPayout = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async function (data, context) {
+    const adminApproveFactionPayout = functionsV1.https.onCall(async function (data, context) {
         requireAdmin(functionsV1, context);
         const raceId = String((data && data.raceId) || '');
         if (!/^[A-Za-z0-9_-]{1,40}$/.test(raceId) || !data || data.confirm !== 'APPROVE ' + raceId) {
@@ -221,16 +223,22 @@ function factory(deps) {
             for (const rec of list) {
                 const id = P.winId(raceId, side, rec.uid);
                 const payRef = resRef.collection('payouts').doc(id);
+                const winRef = db.collection('cipher_wins').doc(id);
                 const c = byUid[rec.uid];
                 const reason = c ? P.exclusionReason(Object.assign({}, c, { contribution: rec.contribution }), cfg, now) : 'no longer a contributor';
+                // A row created by an earlier approval stays created, even if the
+                // recipient became ineligible since. Never report it as blocked.
+                const existing = await winRef.get();
                 let out;
-                if (reason) {
+                if (existing.exists) {
+                    out = { ok: true, status: 'already_approved' };
+                } else if (reason) {
                     out = { ok: false, status: 'blocked', error: reason };
                 } else if (!(rec.sats > 0)) {
                     out = { ok: false, status: 'skipped', error: 'zero sats' };
                 } else {
                     try {
-                        await db.collection('cipher_wins').doc(id).create({
+                        await winRef.create({
                             uid: rec.uid, username: rec.username, amount: rec.sats, status: 'claimable',
                             source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
                             raceId: raceId, side: side, cipherLabel: 'Faction race pot of sats',
@@ -248,6 +256,26 @@ function factory(deps) {
         }
         const failed = results.filter(function (x) { return !x.ok; }).length;
         await resRef.update({ payoutStatus: failed ? 'approved_with_failures' : 'approved', approvedAt: now, approvedBy: context.auth.uid });
+        // Audit trail, create-only: the first approval's record is kept on retries.
+        const created = results.filter(function (x) { return x.status === 'claimable'; });
+        try {
+            await db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId).create({
+                action: 'approveFactionPayout',
+                raceId: raceId,
+                adminUid: context.auth.uid,
+                recipients: results.length,
+                created: created.length,
+                alreadyApproved: results.filter(function (x) { return x.status === 'already_approved'; }).length,
+                failed: failed,
+                totalSats: results.filter(function (x) { return x.ok; }).reduce(function (n, x) { return n + (Math.floor(Number(x.sats) || 0)); }, 0),
+                createdSats: created.reduce(function (n, x) { return n + (Math.floor(Number(x.sats) || 0)); }, 0),
+                ts: admin.firestore.FieldValue.serverTimestamp(),
+            });
+        } catch (e) {
+            if (!(e && (e.code === 6 || /already exists/i.test(e.message || '')))) {
+                console.warn('[adminApproveFactionPayout] audit write failed:', e && e.message);
+            }
+        }
         return { raceId: raceId, results: results, failed: failed };
     });
 
