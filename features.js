@@ -726,29 +726,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {
@@ -1200,43 +1208,66 @@ window.showCelebration = function(opts) {
         { pct: 100, key: 'explore_100', emoji: '🗺️👑🏆', title: 'ARCHIVE COMPLETE!', msg: 'You\'ve explored EVERY SINGLE channel in the archive. You are a true Bitcoin scholar. Satoshi would be proud! 🧡', pts: 500, tickets: 100 }
     ];
 
+    // Show once per account, and only the highest newly reached milestone.
+    // users.explorationMilestone_{pct} is the source of truth (a new browser or cleared site data
+    // must not replay it); localStorage is only a display cache. XP comes from the server
+    // awardPoints callable, which pays each threshold once (scope 'once', evidence-checked), so
+    // calling it for every newly reached threshold keeps the amounts and a repeat pays 0.
     window._checkExplorationMilestones = function() {
         if (typeof CHANNELS === 'undefined') return;
         var visited = safeJSON('btc_visited_channels', []);
         var total = Object.keys(CHANNELS).length;
         var pct = Math.round((visited.length / total) * 100);
+        var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var fresh = [];
 
         MILESTONES.forEach(function(m) {
-            if (pct >= m.pct && localStorage.getItem('btc_' + m.key + '_celebrated') !== 'true') {
-                localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
-                // Award points
-                if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
-                // Award tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
-                } else {
-                    var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
-                }
-                // Show celebration
-                setTimeout(function() {
-                    showCelebration({
-                        emoji: m.emoji,
-                        title: m.title,
-                        message: m.msg,
-                        rewards: [
-                            { label: m.pts.toString(), sub: 'PTS', color: '#22c55e' },
-                            { label: m.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
-                        ]
-                    });
-                }, 800);
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    var upd = {}; upd['explorationMilestone_' + m.pct] = true;
-                    try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
-                }
+            if (pct < m.pct) return;
+            var cacheKey = 'btc_' + m.key + '_celebrated';
+            if (user && user['explorationMilestone_' + m.pct] === true) {
+                try { localStorage.setItem(cacheKey, 'true'); } catch (e) {}
+                return;
             }
+            if (localStorage.getItem(cacheKey) === 'true') return;
+            fresh.push(m);
         });
+        if (!fresh.length) return;
+
+        var signedIn = typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+        var upd = {};
+        fresh.forEach(function(m) {
+            localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
+            // Award points
+            if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
+            // Award tickets
+            if (typeof awardOrangeTickets === 'function') {
+                awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
+            } else {
+                var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
+                localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
+            }
+            upd['explorationMilestone_' + m.pct] = true;
+            if (user) user['explorationMilestone_' + m.pct] = true;
+        });
+
+        // One celebration: the highest milestone reached in this pass.
+        var top = fresh[fresh.length - 1];
+        setTimeout(function() {
+            showCelebration({
+                emoji: top.emoji,
+                title: top.title,
+                message: top.msg,
+                rewards: [
+                    { label: top.pts.toString(), sub: 'PTS', color: '#22c55e' },
+                    { label: top.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
+                ]
+            });
+        }, 800);
+
+        // Sync to Firebase (rules allow only these four boolean flags on the owner's doc)
+        if (signedIn) {
+            try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
+        }
     };
 
     // Check milestones when exploration map renders

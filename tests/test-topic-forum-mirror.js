@@ -193,18 +193,18 @@ test('rules and deploy list freeze mirror fields and keep one announcement path'
     assert.ok(!rules.includes('function forumPaceOk()'));
     assert.ok(!rules.includes('lastForumPostMs >= 30000'));
     assert.ok(rules.includes('function forumMirroredDoc()'));
-    assert.ok(rules.includes('function forumAuthorMayUpdate(maxBody)'));
+    assert.ok(rules.includes('function forumAuthorMayUpdate(maxBody, postEdit)'));
     assert.ok(rules.includes("affectedKeys().hasOnly(['body'])"));
     assert.ok(rules.includes('request.resource.data.authorId == resource.data.authorId'));
     const posts = rules.split('match /forum_posts/{postId}')[1].split('match /forum_replies/{replyId}')[0];
     assert.ok(posts.includes('forumMirrorFieldsAbsent()'));
     assert.ok(!posts.includes('forumPaceOk()'));
     assert.ok(posts.includes('forumMirrorFieldsFrozen()'));
-    assert.ok(posts.includes('forumAuthorMayUpdate(2000)'));
+    assert.ok(posts.includes('forumAuthorMayUpdate(2000, true)'));
     const replies = rules.split('match /forum_replies/{replyId}')[1].split('function marketImageValueOk')[0];
     assert.ok(replies.includes('forumMirrorFieldsAbsent()'));
     assert.ok(replies.includes('forumMirrorFieldsFrozen()'));
-    assert.ok(replies.includes('forumAuthorMayUpdate(1000)'));
+    assert.ok(replies.includes('forumAuthorMayUpdate(1000, false)'));
     assert.ok(!replies.includes('forumPaceOk()'));
     const index = read('functions/index.js');
     ['onForumReplyToTopic', 'onForumReplyMirrorSync', 'onForumReplyMirrorDelete', 'onForumPostMirrorDelete', 'onTopicPostMirrorSync'].forEach(function(name) {
@@ -835,6 +835,69 @@ test('rules and deploy list freeze mirror fields and keep one announcement path'
         });
         assert.strictEqual(paced.reason, 'rate');
         assert.strictEqual(db.read('topic_discussions/mining/posts/tdfrom_live1').text, 'Original visible reply.');
+    });
+
+    await testAsync('N19: a redacted forum reply clears its topic copy inside 30s and after a ban', async function() {
+        const db = createMemoryDb();
+        const now = Date.UTC(2026, 11, 9, 18, 0, 0);
+        const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+        const blocked = '[blocked: possible seed phrase]';
+        seedUser(db, 'ada', { username: 'Ada' });
+        db.seed('topic_discussions/mining/posts/tdfrom_seed1', {
+            channelId: 'mining', uid: 'ada', name: 'Ada', text: phrase, parentId: 'root1',
+            hidden: false, deleted: false,
+        });
+        db.seed('topic_discussion_limits/ada', { lastPostMs: now - 1000 });
+        const before = {
+            body: phrase, authorId: 'ada', hidden: false, deleted: false,
+            topicChannel: 'mining', topicPost: 'tdfrom_seed1',
+        };
+        const cleared = await mirror.syncForumReplyEdit({
+            db: db, before: before, nowMs: now,
+            after: Object.assign({}, before, { body: blocked, seedBlocked: true }),
+        });
+        assert.strictEqual(cleared.synced, true);
+        assert.strictEqual(cleared.reason, 'seed');
+        assert.strictEqual(db.read('topic_discussions/mining/posts/tdfrom_seed1').text, '');
+
+        seedUser(db, 'ban2', { username: 'Ban2', banned: true });
+        db.seed('topic_discussions/mining/posts/tdfrom_seed2', {
+            channelId: 'mining', uid: 'ban2', name: 'Ban2', text: phrase, parentId: 'root1',
+        });
+        db.seed('topic_discussion_limits/ban2', { lastPostMs: now - 1000 });
+        const banned = await mirror.syncForumReplyEdit({
+            db: db, nowMs: now,
+            before: { body: phrase, authorId: 'ban2', topicChannel: 'mining', topicPost: 'tdfrom_seed2' },
+            after: { body: blocked, seedBlocked: true, authorId: 'ban2', topicChannel: 'mining', topicPost: 'tdfrom_seed2' },
+        });
+        assert.strictEqual(banned.reason, 'seed');
+        assert.strictEqual(banned.synced, true);
+        assert.strictEqual(db.read('topic_discussions/mining/posts/tdfrom_seed2').text, '');
+
+        db.seed('forum_posts/tdforum_mining_root1', {
+            origin: 'topic', topicChannel: 'mining', topicPost: 'root1', authorId: 'ada',
+        });
+        const inbound = await mirror.mirrorForumReplyToTopic({
+            admin: SIGNED_IN_ADMIN, db: db, replyId: 'seedreply', nowMs: now,
+            data: { postId: 'tdforum_mining_root1', body: phrase, authorId: 'ada', authorName: 'Ada' },
+        });
+        assert.strictEqual(inbound.reason, 'seed');
+        assert.strictEqual(db.read('topic_discussions/mining/posts/tdfrom_seedreply'), null);
+
+        db.seed('forum_replies/tdreply_mining_out1', {
+            postId: 'tdforum_mining_root1', body: 'A safe reply stays.', authorId: 'ada', origin: 'topic',
+        });
+        db.seed('topic_discussions/mining/posts/out1', {
+            channelId: 'mining', uid: 'ada', name: 'Ada', text: phrase, parentId: 'root1',
+            forumReplyId: 'tdreply_mining_out1',
+        });
+        const outbound = await mirror.syncTopicToForum({
+            db: db, channelId: 'mining', postId: 'out1',
+            before: { text: 'A safe reply stays.', parentId: 'root1' },
+            after: db.read('topic_discussions/mining/posts/out1'),
+        });
+        assert.strictEqual(outbound.reason, 'seed');
+        assert.strictEqual(db.read('forum_replies/tdreply_mining_out1').body, 'A safe reply stays.');
     });
 
     await testAsync('summary patch does not recreate a deleted or hidden forum post', async function() {

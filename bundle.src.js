@@ -1,3 +1,669 @@
+/* seed-guard.js: shared seed phrase detector (browser + Cloud Functions).
+ * The browser copy (root seed-guard.js, bundled by build.sh) and the server
+ * copy (functions/src/seedGuard.js) must stay byte-identical; the test
+ * tests/test-seed-guard.js checks that and the BIP39 list hash.
+ * Word list: official BIP39 English list (2048 words), vendored, never fetched.
+ * Rule: block when 12 or more wordlist words appear in a row (numbering,
+ * commas, newlines, case and spacing ignored). Up to two near-miss typos per 12 words
+ * are tolerated. The checksum is NOT required: a partial or mistyped seed is
+ * still dangerous. Never log the text this module is given.
+ */
+(function (root, factory) {
+    var api = factory();
+    if (typeof module === "object" && module && module.exports) module.exports = api;
+    if (root) root.bqSeedGuard = api;
+})(typeof window !== "undefined" ? window : null, function () {
+    "use strict";
+    var WORDS = (
+        'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse ' +
+        'achieve acid acoustic acquire across act action actor actress actual adapt add addict address adjust ' +
+        'admit adult advance advice aerobic affair afford afraid again age agent agree ahead aim air airport ' +
+        'aisle alarm album alcohol alert alien all alley allow almost alone alpha already also alter always ' +
+        'amateur amazing among amount amused analyst anchor ancient anger angle angry animal ankle announce ' +
+        'annual another answer antenna antique anxiety any apart apology appear apple approve april arch ' +
+        'arctic area arena argue arm armed armor army around arrange arrest arrive arrow art artefact artist ' +
+        'artwork ask aspect assault asset assist assume asthma athlete atom attack attend attitude attract ' +
+        'auction audit august aunt author auto autumn average avocado avoid awake aware away awesome awful ' +
+        'awkward axis baby bachelor bacon badge bag balance balcony ball bamboo banana banner bar barely ' +
+        'bargain barrel base basic basket battle beach bean beauty because become beef before begin behave ' +
+        'behind believe below belt bench benefit best betray better between beyond bicycle bid bike bind ' +
+        'biology bird birth bitter black blade blame blanket blast bleak bless blind blood blossom blouse ' +
+        'blue blur blush board boat body boil bomb bone bonus book boost border boring borrow boss bottom ' +
+        'bounce box boy bracket brain brand brass brave bread breeze brick bridge brief bright bring brisk ' +
+        'broccoli broken bronze broom brother brown brush bubble buddy budget buffalo build bulb bulk bullet ' +
+        'bundle bunker burden burger burst bus business busy butter buyer buzz cabbage cabin cable cactus ' +
+        'cage cake call calm camera camp can canal cancel candy cannon canoe canvas canyon capable capital ' +
+        'captain car carbon card cargo carpet carry cart case cash casino castle casual cat catalog catch ' +
+        'category cattle caught cause caution cave ceiling celery cement census century cereal certain chair ' +
+        'chalk champion change chaos chapter charge chase chat cheap check cheese chef cherry chest chicken ' +
+        'chief child chimney choice choose chronic chuckle chunk churn cigar cinnamon circle citizen city ' +
+        'civil claim clap clarify claw clay clean clerk clever click client cliff climb clinic clip clock ' +
+        'clog close cloth cloud clown club clump cluster clutch coach coast coconut code coffee coil coin ' +
+        'collect color column combine come comfort comic common company concert conduct confirm congress ' +
+        'connect consider control convince cook cool copper copy coral core corn correct cost cotton couch ' +
+        'country couple course cousin cover coyote crack cradle craft cram crane crash crater crawl crazy ' +
+        'cream credit creek crew cricket crime crisp critic crop cross crouch crowd crucial cruel cruise ' +
+        'crumble crunch crush cry crystal cube culture cup cupboard curious current curtain curve cushion ' +
+        'custom cute cycle dad damage damp dance danger daring dash daughter dawn day deal debate debris ' +
+        'decade december decide decline decorate decrease deer defense define defy degree delay deliver ' +
+        'demand demise denial dentist deny depart depend deposit depth deputy derive describe desert design ' +
+        'desk despair destroy detail detect develop device devote diagram dial diamond diary dice diesel diet ' +
+        'differ digital dignity dilemma dinner dinosaur direct dirt disagree discover disease dish dismiss ' +
+        'disorder display distance divert divide divorce dizzy doctor document dog doll dolphin domain donate ' +
+        'donkey donor door dose double dove draft dragon drama drastic draw dream dress drift drill drink ' +
+        'drip drive drop drum dry duck dumb dune during dust dutch duty dwarf dynamic eager eagle early earn ' +
+        'earth easily east easy echo ecology economy edge edit educate effort egg eight either elbow elder ' +
+        'electric elegant element elephant elevator elite else embark embody embrace emerge emotion employ ' +
+        'empower empty enable enact end endless endorse enemy energy enforce engage engine enhance enjoy ' +
+        'enlist enough enrich enroll ensure enter entire entry envelope episode equal equip era erase erode ' +
+        'erosion error erupt escape essay essence estate eternal ethics evidence evil evoke evolve exact ' +
+        'example excess exchange excite exclude excuse execute exercise exhaust exhibit exile exist exit ' +
+        'exotic expand expect expire explain expose express extend extra eye eyebrow fabric face faculty fade ' +
+        'faint faith fall false fame family famous fan fancy fantasy farm fashion fat fatal father fatigue ' +
+        'fault favorite feature february federal fee feed feel female fence festival fetch fever few fiber ' +
+        'fiction field figure file film filter final find fine finger finish fire firm first fiscal fish fit ' +
+        'fitness fix flag flame flash flat flavor flee flight flip float flock floor flower fluid flush fly ' +
+        'foam focus fog foil fold follow food foot force forest forget fork fortune forum forward fossil ' +
+        'foster found fox fragile frame frequent fresh friend fringe frog front frost frown frozen fruit fuel ' +
+        'fun funny furnace fury future gadget gain galaxy gallery game gap garage garbage garden garlic ' +
+        'garment gas gasp gate gather gauge gaze general genius genre gentle genuine gesture ghost giant gift ' +
+        'giggle ginger giraffe girl give glad glance glare glass glide glimpse globe gloom glory glove glow ' +
+        'glue goat goddess gold good goose gorilla gospel gossip govern gown grab grace grain grant grape ' +
+        'grass gravity great green grid grief grit grocery group grow grunt guard guess guide guilt guitar ' +
+        'gun gym habit hair half hammer hamster hand happy harbor hard harsh harvest hat have hawk hazard ' +
+        'head health heart heavy hedgehog height hello helmet help hen hero hidden high hill hint hip hire ' +
+        'history hobby hockey hold hole holiday hollow home honey hood hope horn horror horse hospital host ' +
+        'hotel hour hover hub huge human humble humor hundred hungry hunt hurdle hurry hurt husband hybrid ' +
+        'ice icon idea identify idle ignore ill illegal illness image imitate immense immune impact impose ' +
+        'improve impulse inch include income increase index indicate indoor industry infant inflict inform ' +
+        'inhale inherit initial inject injury inmate inner innocent input inquiry insane insect inside ' +
+        'inspire install intact interest into invest invite involve iron island isolate issue item ivory ' +
+        'jacket jaguar jar jazz jealous jeans jelly jewel job join joke journey joy judge juice jump jungle ' +
+        'junior junk just kangaroo keen keep ketchup key kick kid kidney kind kingdom kiss kit kitchen kite ' +
+        'kitten kiwi knee knife knock know lab label labor ladder lady lake lamp language laptop large later ' +
+        'latin laugh laundry lava law lawn lawsuit layer lazy leader leaf learn leave lecture left leg legal ' +
+        'legend leisure lemon lend length lens leopard lesson letter level liar liberty library license life ' +
+        'lift light like limb limit link lion liquid list little live lizard load loan lobster local lock ' +
+        'logic lonely long loop lottery loud lounge love loyal lucky luggage lumber lunar lunch luxury lyrics ' +
+        'machine mad magic magnet maid mail main major make mammal man manage mandate mango mansion manual ' +
+        'maple marble march margin marine market marriage mask mass master match material math matrix matter ' +
+        'maximum maze meadow mean measure meat mechanic medal media melody melt member memory mention menu ' +
+        'mercy merge merit merry mesh message metal method middle midnight milk million mimic mind minimum ' +
+        'minor minute miracle mirror misery miss mistake mix mixed mixture mobile model modify mom moment ' +
+        'monitor monkey monster month moon moral more morning mosquito mother motion motor mountain mouse ' +
+        'move movie much muffin mule multiply muscle museum mushroom music must mutual myself mystery myth ' +
+        'naive name napkin narrow nasty nation nature near neck need negative neglect neither nephew nerve ' +
+        'nest net network neutral never news next nice night noble noise nominee noodle normal north nose ' +
+        'notable note nothing notice novel now nuclear number nurse nut oak obey object oblige obscure ' +
+        'observe obtain obvious occur ocean october odor off offer office often oil okay old olive olympic ' +
+        'omit once one onion online only open opera opinion oppose option orange orbit orchard order ordinary ' +
+        'organ orient original orphan ostrich other outdoor outer output outside oval oven over own owner ' +
+        'oxygen oyster ozone pact paddle page pair palace palm panda panel panic panther paper parade parent ' +
+        'park parrot party pass patch path patient patrol pattern pause pave payment peace peanut pear ' +
+        'peasant pelican pen penalty pencil people pepper perfect permit person pet phone photo phrase ' +
+        'physical piano picnic picture piece pig pigeon pill pilot pink pioneer pipe pistol pitch pizza place ' +
+        'planet plastic plate play please pledge pluck plug plunge poem poet point polar pole police pond ' +
+        'pony pool popular portion position possible post potato pottery poverty powder power practice praise ' +
+        'predict prefer prepare present pretty prevent price pride primary print priority prison private ' +
+        'prize problem process produce profit program project promote proof property prosper protect proud ' +
+        'provide public pudding pull pulp pulse pumpkin punch pupil puppy purchase purity purpose purse push ' +
+        'put puzzle pyramid quality quantum quarter question quick quit quiz quote rabbit raccoon race rack ' +
+        'radar radio rail rain raise rally ramp ranch random range rapid rare rate rather raven raw razor ' +
+        'ready real reason rebel rebuild recall receive recipe record recycle reduce reflect reform refuse ' +
+        'region regret regular reject relax release relief rely remain remember remind remove render renew ' +
+        'rent reopen repair repeat replace report require rescue resemble resist resource response result ' +
+        'retire retreat return reunion reveal review reward rhythm rib ribbon rice rich ride ridge rifle ' +
+        'right rigid ring riot ripple risk ritual rival river road roast robot robust rocket romance roof ' +
+        'rookie room rose rotate rough round route royal rubber rude rug rule run runway rural sad saddle ' +
+        'sadness safe sail salad salmon salon salt salute same sample sand satisfy satoshi sauce sausage save ' +
+        'say scale scan scare scatter scene scheme school science scissors scorpion scout scrap screen script ' +
+        'scrub sea search season seat second secret section security seed seek segment select sell seminar ' +
+        'senior sense sentence series service session settle setup seven shadow shaft shallow share shed ' +
+        'shell sheriff shield shift shine ship shiver shock shoe shoot shop short shoulder shove shrimp shrug ' +
+        'shuffle shy sibling sick side siege sight sign silent silk silly silver similar simple since sing ' +
+        'siren sister situate six size skate sketch ski skill skin skirt skull slab slam sleep slender slice ' +
+        'slide slight slim slogan slot slow slush small smart smile smoke smooth snack snake snap sniff snow ' +
+        'soap soccer social sock soda soft solar soldier solid solution solve someone song soon sorry sort ' +
+        'soul sound soup source south space spare spatial spawn speak special speed spell spend sphere spice ' +
+        'spider spike spin spirit split spoil sponsor spoon sport spot spray spread spring spy square squeeze ' +
+        'squirrel stable stadium staff stage stairs stamp stand start state stay steak steel stem step stereo ' +
+        'stick still sting stock stomach stone stool story stove strategy street strike strong struggle ' +
+        'student stuff stumble style subject submit subway success such sudden suffer sugar suggest suit ' +
+        'summer sun sunny sunset super supply supreme sure surface surge surprise surround survey suspect ' +
+        'sustain swallow swamp swap swarm swear sweet swift swim swing switch sword symbol symptom syrup ' +
+        'system table tackle tag tail talent talk tank tape target task taste tattoo taxi teach team tell ten ' +
+        'tenant tennis tent term test text thank that theme then theory there they thing this thought three ' +
+        'thrive throw thumb thunder ticket tide tiger tilt timber time tiny tip tired tissue title toast ' +
+        'tobacco today toddler toe together toilet token tomato tomorrow tone tongue tonight tool tooth top ' +
+        'topic topple torch tornado tortoise toss total tourist toward tower town toy track trade traffic ' +
+        'tragic train transfer trap trash travel tray treat tree trend trial tribe trick trigger trim trip ' +
+        'trophy trouble truck true truly trumpet trust truth try tube tuition tumble tuna tunnel turkey turn ' +
+        'turtle twelve twenty twice twin twist two type typical ugly umbrella unable unaware uncle uncover ' +
+        'under undo unfair unfold unhappy uniform unique unit universe unknown unlock until unusual unveil ' +
+        'update upgrade uphold upon upper upset urban urge usage use used useful useless usual utility vacant ' +
+        'vacuum vague valid valley valve van vanish vapor various vast vault vehicle velvet vendor venture ' +
+        'venue verb verify version very vessel veteran viable vibrant vicious victory video view village ' +
+        'vintage violin virtual virus visa visit visual vital vivid vocal voice void volcano volume vote ' +
+        'voyage wage wagon wait walk wall walnut want warfare warm warrior wash wasp waste water wave way ' +
+        'wealth weapon wear weasel weather web wedding weekend weird welcome west wet whale what wheat wheel ' +
+        'when where whip whisper wide width wife wild will win window wine wing wink winner winter wire ' +
+        'wisdom wise wish witness wolf woman wonder wood wool word work world worry worth wrap wreck wrestle ' +
+        'wrist write wrong yard year yellow you young youth zebra zero zone zoo'
+    ).split(" ");
+    var MIN_RUN = 12;
+    var BLOCKED_TEXT = "[blocked: possible seed phrase]";
+    var WARNING = "Never share your seed phrase with anyone. Bitcoin Quest staff will never ask for it. This message was not sent.";
+    var LOCKED_TEXT = "Your account is locked for your safety. Contact support at info.603btc@gmail.com.";
+    var SET = Object.create(null);
+    var PREFIX_COUNT = Object.create(null);
+    var PREFIX_WORD = Object.create(null);
+    var i;
+    for (i = 0; i < WORDS.length; i++) {
+        SET[WORDS[i]] = true;
+        if (WORDS[i].length >= 4) {
+            var p = WORDS[i].slice(0, 4);
+            PREFIX_COUNT[p] = (PREFIX_COUNT[p] || 0) + 1;
+            PREFIX_WORD[p] = WORDS[i];
+        }
+    }
+    // Common English words that must never count as a typo of a seed word.
+    var STOP = Object.create(null);
+    ("the and that this with have from your what when they them then than there their were been being " +
+     "will would could should about just like into over some more most very much also only even well " +
+     "here where which while because these those does done dont cant wont isnt want know think make " +
+     "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
+
+    var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
+    // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
+    var HOMO = {
+        "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+        "\u0456": "i", "\u0455": "s", "\u0458": "j", "\u04bb": "h", "\u043a": "k", "\u043c": "m", "\u0442": "t",
+        "\u043d": "h", "\u0432": "b", "\u0454": "e", "\u0473": "f", "\u0501": "d", "\u0433": "r", "\u043f": "n",
+        "\u03b1": "a", "\u03b5": "e", "\u03bf": "o", "\u03c1": "p", "\u03c4": "t", "\u03c5": "u", "\u03bd": "v",
+        "\u03ba": "k", "\u03b9": "i", "\u03b7": "n", "\u03c7": "x", "\u03b3": "y", "\u03b2": "b", "\u03c9": "w",
+        "\u0585": "o", "\u0578": "n", "\u057d": "u", "\u0563": "q", "\u0570": "h", "\u056c": "l", "\u0581": "g",
+        "\u0575": "j", "\u057c": "n", "\u057a": "w",
+        "\u0131": "i", "\u0261": "g", "\u1d00": "a", "\u1d07": "e", "\u026a": "i", "\u1d0f": "o", "\u1d1c": "u"
+    };
+    // Known gap: only the English BIP39 list is checked. A seed written from
+    // another BIP39 word list (Spanish, French, Italian, Czech, Portuguese,
+    // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
+    // hex and other encodings are not.
+
+    function normalize(text) {
+        var v = String(text == null ? "" : text);
+        try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
+        try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
+        v = v.replace(ZW_RE, "").toLowerCase();
+        var out = "";
+        for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
+        try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
+        return out;
+    }
+
+    function within1(a, b) {
+        var la = a.length, lb = b.length;
+        if (la - lb > 1 || lb - la > 1) return false;
+        if (la === lb) { // one swapped pair of neighbours ("mountian")
+            var d = -1, diffs = 0;
+            for (var q = 0; q < la; q++) if (a.charCodeAt(q) !== b.charCodeAt(q)) { if (d < 0) d = q; diffs++; }
+            if (diffs === 2 && d + 1 < la && a.charAt(d) === b.charAt(d + 1) && a.charAt(d + 1) === b.charAt(d)) return true;
+        }
+        var x = 0, y = 0, edits = 0;
+        while (x < la && y < lb) {
+            if (a.charCodeAt(x) === b.charCodeAt(y)) { x++; y++; continue; }
+            if (++edits > 1) return false;
+            if (la > lb) x++; else if (lb > la) y++; else { x++; y++; }
+        }
+        return edits + (la - x) + (lb - y) <= 1;
+    }
+
+    // 2 = wordlist word (or a unique 4-letter abbreviation), 1 = one-letter typo or swapped pair, 0 = break
+    function classify(token) {
+        if (SET[token]) return 2;
+        if (token.length === 4 && PREFIX_COUNT[token] === 1 && !STOP[token]) return 2;
+        if (token.length < 4 || token.length > 9 || STOP[token]) return 0;
+        for (var k = 0; k < WORDS.length; k++) {
+            if (within1(token, WORDS[k])) return 1;
+        }
+        return 0;
+    }
+
+    var BREAK_SKIP = 2; // up to 2 non-list words or numbers inside a run
+    var MAX_RUN = 64;
+
+    // Split a letter string into BIP39 words (longest match first, bounded
+    // backtracking). Returns null unless the whole string splits into >= 2
+    // list words.
+    function segmentLetters(str) {
+        var memo = Object.create(null);
+        function go(pos, depth) {
+            if (pos === str.length) return [];
+            if (depth > 40) return null;
+            var key = pos;
+            if (memo[key] === false) return null;
+            for (var len = Math.min(8, str.length - pos); len >= 3; len--) {
+                var piece = str.substr(pos, len);
+                if (!SET[piece]) continue;
+                var rest = go(pos + len, depth + 1);
+                if (rest) return [piece].concat(rest);
+            }
+            memo[key] = false;
+            return null;
+        }
+        var res = go(0, 0);
+        return res && res.length >= 2 ? res : null;
+    }
+
+    // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
+    // Letter-spaced words ("a b a n d o n") are joined back together.
+    function tokenStream(text) {
+        var norm = normalize(text);
+        var raw = norm.split(/[^a-z0-9]+/);
+        var toks = [];
+        for (var k = 0; k < raw.length; k++) {
+            var tok = raw[k];
+            if (!tok) continue;
+            if (/^[0-9]{1,2}$/.test(tok)) continue; // list numbering: "1." "2)" "#3"
+            var m = tok.match(/^[0-9]{1,2}([a-z]+)$/); // "1abandon"
+            if (m) tok = m[1];
+            if (/^[0-9]+$/.test(tok)) { toks.push({ c: 0, w: "#" }); continue; } // longer numbers: a break
+            toks.push(/^[a-z]+$/.test(tok) ? { c: -1, w: tok } : { c: 0, w: "?" });
+        }
+        // Join runs of 3+ single letters when the joined letters are a list word.
+        var out = [];
+        var k2 = 0;
+        while (k2 < toks.length) {
+            if (toks[k2].c === -1 && toks[k2].w.length === 1) {
+                var j = k2;
+                var joined = "";
+                while (j < toks.length && toks[j].c === -1 && toks[j].w.length === 1) { joined += toks[j].w; j++; }
+                if (j - k2 >= 3 && SET[joined]) {
+                    out.push({ c: 2, w: joined });
+                    k2 = j;
+                    continue;
+                }
+                // Several list words spelled letter by letter with single spaces
+                // ("s c h e m e s p o t ..."): split the letters into list words.
+                if (j - k2 >= 8) {
+                    var seg = segmentLetters(joined);
+                    if (seg) {
+                        for (var z = 0; z < seg.length; z++) out.push({ c: 2, w: seg[z] });
+                        k2 = j;
+                        continue;
+                    }
+                }
+            }
+            out.push(toks[k2]);
+            k2++;
+        }
+        for (var q = 0; q < out.length; q++) {
+            if (out[q].c === -1) out[q].c = classify(out[q].w);
+        }
+        return out;
+    }
+
+    // A window from i to j is a seed run when it holds >= 12 list-like tokens
+    // with <= 2 typos, <= BREAK_SKIP other tokens, and >= 9 distinct tokens.
+    function bestRun(stream) {
+        var best = 0;
+        for (var i = 0; i < stream.length; i++) {
+            if (stream[i].c === 0) continue; // a run starts on a list-like token
+            var seeds = 0, typos = 0, breaks = 0, exact = 0;
+            var seen = Object.create(null);
+            var distinct = 0;
+            for (var j = i; j < stream.length && j - i < MAX_RUN; j++) {
+                var t = stream[j];
+                if (t.c === 0) {
+                    // Leading/trailing breaks never count; only breaks between list words.
+                    var later = false;
+                    for (var n = j + 1; n < stream.length; n++) { if (stream[n].c !== 0) { later = true; break; } }
+                    if (!later) break;
+                    breaks++;
+                    if (breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                seeds++;
+                if (t.c === 1) typos++; else exact++;
+                if (!seen[t.w]) { seen[t.w] = true; distinct++; }
+                // Real seeds rarely repeat a word; "bacon bacon bacon..." is not a seed.
+                // A run that needed skipped breaks must be all exact list words,
+                // so ordinary prose with many near-miss words is not flagged.
+                var exactOk = breaks === 0 || (typos === 0 && exact >= MIN_RUN);
+                if (seeds >= MIN_RUN && typos <= 2 && distinct >= 9 && exactOk && seeds > best) best = seeds;
+            }
+        }
+        return best;
+    }
+
+    // Encoded copies: base64 / base64url runs that decode to a seed phrase.
+    var B64_RE = /[A-Za-z0-9+\/_-]{48,}={0,2}/g;
+    function b64Decode(s) {
+        try {
+            var t = s.replace(/-/g, "+").replace(/_/g, "/");
+            while (t.length % 4) t += "=";
+            if (typeof Buffer !== "undefined") return Buffer.from(t, "base64").toString("utf8");
+            if (typeof atob === "function") {
+                var bin = atob(t);
+                var bytes = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                return typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8").decode(bytes) : bin;
+            }
+        } catch (e) { /* not base64 */ }
+        return "";
+    }
+
+    // Returns { hit, wordCount }. wordCount is the longest flagged run length.
+    // Never returns or stores the words themselves.
+    function scan(text) {
+        var stream = tokenStream(text);
+        var seeds = 0;
+        for (var e = 0; e < stream.length; e++) if (stream[e].c !== 0) seeds++;
+        var best = 0;
+        // Cheap precheck: most chat lines stop here without the window search.
+        if (seeds >= MIN_RUN - 2) best = bestRun(stream);
+        if (best < MIN_RUN) {
+            var found = String(text == null ? "" : text).match(B64_RE) || [];
+            for (var b = 0; b < found.length && b < 8; b++) {
+                var decoded = b64Decode(found[b]);
+                if (!decoded || decoded.length < 36 || !/[a-z]{3,}\s+[a-z]{3,}/i.test(decoded)) continue;
+                var r = bestRun(tokenStream(decoded));
+                if (r > best) best = r;
+            }
+        }
+        return { hit: best >= MIN_RUN, wordCount: best };
+    }
+
+    // ---- Cross-message window. A phrase split over a sender's last few
+    // messages is caught when one run of exact list words carries on across
+    // the message boundaries: the end of one message, then the start of the
+    // next (whole middle messages in between), with at most BREAK_SKIP other
+    // words in the whole run. Plain words between the halves end the run, so
+    // ordinary chat does not add up.
+    // A window stream holds shape codes only, never words or word hashes:
+    // 2 = exact list word, 3 = exact list word already used earlier in the
+    // same message, 1 = near-miss typo of a list word, 0 = anything else
+    // (other word, number). The codes cannot be turned back into words; code 1
+    // only says "this position was a near miss". A run may hold one near-miss
+    // (a 12-word phrase with one typo, split over messages, is still caught).
+    var WINDOW_MSGS = 4;
+    var WINDOW_MS = 2 * 60 * 1000;
+    var SEED_TOKENS = 12;
+    var WINDOW_TYPOS = 1; // near-miss words allowed in one window run (2 raised false positives past QA's bar)
+
+    function seedTokens(stream) {
+        var out = [];
+        var seen = Object.create(null);
+        for (var i = 0; i < (stream || []).length; i++) {
+            var t = stream[i];
+            if (t && t.c === 2) {
+                out.push({ c: seen[t.w] ? 3 : 2 });
+                seen[t.w] = true;
+            } else if (t && t.c === 1) {
+                out.push({ c: 1 });
+            } else {
+                out.push({ c: 0 });
+            }
+        }
+        return out;
+    }
+
+    // Compact string form for a server-only window record: "2203...".
+    function encodeShape(tokens) {
+        var s = "";
+        for (var i = 0; i < (tokens || []).length; i++) {
+            var c = tokens[i] && tokens[i].c;
+            s += (c === 1 || c === 2 || c === 3) ? String(c) : "0";
+        }
+        return s;
+    }
+    function decodeShape(str) {
+        var out = [];
+        var v = typeof str === "string" ? str : "";
+        for (var i = 0; i < v.length; i++) {
+            var ch = v.charAt(i);
+            out.push({ c: ch === "1" ? 1 : (ch === "2" ? 2 : (ch === "3" ? 3 : 0)) });
+        }
+        return out;
+    }
+
+    // Recent messages: [{ at, stream: seedTokens(...) }] oldest first, newest
+    // last. A hit is a run of >= 12 exact list words (>= 9 not repeated within
+    // their message) that starts in an earlier message and ends in the newest
+    // one, all inside the 2-minute window, with <= BREAK_SKIP other tokens in
+    // the run. Returns { hit, wordCount, msgs } where msgs are the indexes (into
+    // the given list) of the messages the run covers.
+    function windowHit(recent) {
+        var all = recent || [];
+        var offset = Math.max(0, all.length - WINDOW_MSGS);
+        var list = all.slice(offset);
+        var none = { hit: false, wordCount: 0, msgs: [] };
+        if (list.length < 2) return none;
+        var last = list.length - 1;
+        var newestAt = list[last].at || 0;
+        var first = 0;
+        while (first < last && newestAt - (list[first].at || 0) > WINDOW_MS) first++;
+        if (first >= last) return none;
+        var joined = [];
+        for (var k = first; k < list.length; k++) {
+            var st = list[k].stream || [];
+            for (var q = 0; q < st.length; q++) {
+                var c = st[q] && st[q].c;
+                joined.push({ c: (c === 1 || c === 2 || c === 3) ? c : 0, m: k });
+            }
+        }
+        var best = 0, from = -1;
+        for (var i = 0; i < joined.length; i++) {
+            if (joined[i].c === 0 || joined[i].m === last) continue;
+            if (i > 0 && (joined[i - 1].c === 2 || joined[i - 1].c === 3)) continue; // only from the start of a run of exact words (a typo may start one, #452 N14)
+            var seeds = 0, distinct = 0, breaks = 0, typos = 0;
+            for (var j = i; j < joined.length && j - i < MAX_RUN; j++) {
+                var t = joined[j];
+                if (t.c === 0) {
+                    if (++breaks > BREAK_SKIP) break;
+                    continue;
+                }
+                if (t.c === 1 && ++typos > WINDOW_TYPOS) break;
+                seeds++;
+                if (t.c === 2) distinct++;
+                if (t.m === last && seeds >= SEED_TOKENS && distinct >= 9 && seeds > best) { best = seeds; from = joined[i].m; }
+            }
+        }
+        if (best < SEED_TOKENS) return none;
+        var msgs = [];
+        for (var n = from; n <= last; n++) msgs.push(n + offset);
+        return { hit: true, wordCount: best, msgs: msgs };
+    }
+
+    // Longest run of exact list words (<= BREAK_SKIP other words inside) in
+    // one message. Used to keep likely halves of a phrase out of push previews.
+    function listRun(text) {
+        var st = seedTokens(tokenStream(text));
+        for (var x = 0; x < st.length; x++) if (st[x].c === 1) st[x] = { c: 0 }; // exact words only
+        var best = 0;
+        for (var i = 0; i < st.length; i++) {
+            if (st[i].c === 0 || (i > 0 && st[i - 1].c !== 0)) continue;
+            var seeds = 0, breaks = 0;
+            for (var j = i; j < st.length && j - i < MAX_RUN; j++) {
+                if (st[j].c === 0) { if (++breaks > BREAK_SKIP) break; continue; }
+                seeds++;
+                if (seeds > best) best = seeds;
+            }
+        }
+        return best;
+    }
+
+    function hasSeedPhrase(text) { return scan(text).hit; }
+
+    // Any of the given string fields looks like a seed phrase.
+    function anyField(obj, fields) {
+        if (!obj) return false;
+        for (var k = 0; k < fields.length; k++) {
+            var v = obj[fields[k]];
+            if (typeof v === "string" && hasSeedPhrase(v)) return true;
+        }
+        return false;
+    }
+
+    return {
+        WORD_COUNT: WORDS.length,
+        MIN_RUN: MIN_RUN,
+        BLOCKED_TEXT: BLOCKED_TEXT,
+        WARNING: WARNING,
+        LOCKED_TEXT: LOCKED_TEXT,
+        words: function () { return WORDS.slice(); },
+        tokenStream: tokenStream,
+        seedTokens: seedTokens,
+        encodeShape: encodeShape,
+        decodeShape: decodeShape,
+        windowHit: windowHit,
+        listRun: listRun,
+        WINDOW_MSGS: WINDOW_MSGS,
+        WINDOW_MS: WINDOW_MS,
+        scan: scan,
+        hasSeedPhrase: hasSeedPhrase,
+        anyField: anyField,
+    };
+});
+// © 2024-2026 603BTC LLC. All rights reserved.
+// Browser side of the seed phrase guard (seed-guard.js holds the detector).
+// - bqSeedCheckOutgoing(texts): true when a send must be stopped (seed phrase
+//   or locked account); it shows the warning itself.
+// - bqSeedMask(text): what to render for a message body.
+// - Reads account_locks/{uid} once per sign-in so a locked account sees why.
+(function () {
+    'use strict';
+    if (typeof window === 'undefined') return;
+    var G = window.bqSeedGuard || null;
+    window._bqAccountLocked = window._bqAccountLocked === true;
+
+    function closeNotice() {
+        var old = document.getElementById('bqSeedNotice');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+    }
+
+    function notice(title, body) {
+        closeNotice();
+        var root = document.createElement('div');
+        root.id = 'bqSeedNotice';
+        root.setAttribute('role', 'alertdialog');
+        root.setAttribute('aria-modal', 'true');
+        root.setAttribute('aria-labelledby', 'bqSeedNoticeTitle');
+        root.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:16px;';
+        var card = document.createElement('div');
+        card.style.cssText = 'max-width:380px;width:100%;background:var(--bg-card,#1a1a1a);color:var(--text,#fff);border:2px solid #ef4444;border-radius:14px;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,0.5);font-family:inherit;';
+        var h = document.createElement('div');
+        h.id = 'bqSeedNoticeTitle';
+        h.style.cssText = 'font-weight:800;font-size:1.05rem;margin-bottom:8px;color:#ef4444;';
+        h.textContent = '\uD83D\uDD12 ' + title;
+        var p = document.createElement('div');
+        p.style.cssText = 'font-size:0.9rem;line-height:1.5;';
+        p.textContent = body;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = 'OK';
+        b.style.cssText = 'margin-top:14px;width:100%;padding:10px;border:none;border-radius:10px;background:#ef4444;color:#fff;font-weight:700;font-size:0.95rem;cursor:pointer;';
+        b.addEventListener('click', closeNotice);
+        root.addEventListener('click', function (ev) { if (ev.target === root) closeNotice(); });
+        card.appendChild(h); card.appendChild(p); card.appendChild(b);
+        root.appendChild(card);
+        (document.body || document.documentElement).appendChild(root);
+        try { b.focus(); } catch (e) { /* focus is optional */ }
+    }
+
+    // The sender's own recent messages, in memory only, as shape codes (which
+    // positions were list words, never the words). Catches a phrase split over
+    // messages.
+    var recentSent = [];
+    function windowHitFor(list, nowMs) {
+        if (!G || typeof G.windowHit !== 'function') return false;
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        var recent = recentSent.filter(function (e) { return nowMs - e.at <= G.WINDOW_MS; });
+        recent = recent.concat([{ at: nowMs, stream: stream }]);
+        return G.windowHit(recent.slice(-G.WINDOW_MSGS)).hit;
+    }
+    function rememberSent(list, nowMs) {
+        var stream = [];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] !== 'string') continue;
+            if (stream.length) stream.push({ c: 0 }); // text and caption never join into one run
+            stream = stream.concat(G.seedTokens(G.tokenStream(list[i])));
+        }
+        recentSent.push({ at: nowMs, stream: stream });
+        recentSent = recentSent.slice(-G.WINDOW_MSGS);
+    }
+
+    window.bqSeedCheckOutgoing = function (texts) {
+        G = G || window.bqSeedGuard || null;
+        if (window._bqAccountLocked === true) {
+            notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            return true;
+        }
+        if (!G) return false;
+        var list = Array.isArray(texts) ? texts : [texts];
+        for (var i = 0; i < list.length; i++) {
+            if (typeof list[i] === 'string' && G.hasSeedPhrase(list[i])) {
+                notice('Message not sent', G.WARNING);
+                return true;
+            }
+        }
+        var nowMs = Date.now();
+        if (windowHitFor(list, nowMs)) {
+            notice('Message not sent', G.WARNING);
+            return true;
+        }
+        rememberSent(list, nowMs);
+        return false;
+    };
+
+    window.bqSeedMask = function (text) {
+        G = G || window.bqSeedGuard || null;
+        if (!G || typeof text !== 'string' || text === G.BLOCKED_TEXT) return text;
+        return G.hasSeedPhrase(text) ? G.BLOCKED_TEXT : text;
+    };
+
+    // A callable refused with code account_locked also flips the flag.
+    window.bqNoteAccountLockedError = function (err) {
+        var d = err && err.details;
+        if (d && d.code === 'account_locked') {
+            window._bqAccountLocked = true;
+            return true;
+        }
+        return false;
+    };
+
+    var checkedUid = '';
+    function checkLock(user) {
+        if (!user || user.isAnonymous) { window._bqAccountLocked = false; checkedUid = ''; return; }
+        if (user.uid === checkedUid) return;
+        checkedUid = user.uid;
+        try {
+            firebase.firestore().collection('account_locks').doc(user.uid).get().then(function (snap) {
+                var locked = !!(snap && snap.exists && (snap.data() || {}).locked === true);
+                window._bqAccountLocked = locked;
+                if (locked) notice('Account locked', G ? G.LOCKED_TEXT : 'Your account is locked for your safety. Contact support at info.603btc@gmail.com.');
+            }).catch(function () { /* no read access yet: stay quiet */ });
+        } catch (e) { /* firestore not ready */ }
+    }
+
+    var tries = 0;
+    function arm() {
+        try {
+            if (typeof firebase !== 'undefined' && firebase.apps && firebase.apps.length && firebase.auth) {
+                firebase.auth().onAuthStateChanged(checkLock);
+                return;
+            }
+        } catch (e) { /* retry below */ }
+        if (++tries < 40) setTimeout(arm, 1500);
+    }
+    arm();
+})();
 var CHANNELS = {"decentralized":{"cat":"Properties Layer 1","title":"👪decentralized-censorship-resistant-ungovernable-incorruptible-trustless-unconfiscatable-updatable","desc":"Why no single person, company, or government controls Bitcoin — and why that's the most important feature.","file":"data/D_decentralized.json"},"dominant":{"cat":"Properties Layer 1","title":"🏆dominant-recognizable-brand-legitimate-limitless-infinite-exponential-transformative-revolutionary","desc":"Bitcoin's brand recognition, network effects, and why it has maintained the #1 position since 2009.","file":"data/D_dominant.json"},"money":{"cat":"Properties Layer 1","title":"💰money-deflationary-salable-durable-anti-fragile-divisible-portable-transmittable-verifiable-fair","desc":"What money actually is, how it works, and why Bitcoin satisfies every property of sound money better than anything before it.","file":"data/D_money.json"},"organic":{"cat":"Properties Layer 1","title":"🌳organic-empowering-elegant-freedom-centric-irrefutable-unseizable-irreversible-unbreakable","desc":"How Bitcoin grew from an idea worth nothing to a trillion-dollar network — without marketing, without a company, without a leader.","file":"data/D_organic.json"},"peaceful":{"cat":"Properties Layer 1","title":"☮peaceful-neutral-voluntary-open-universal-permissionless-borderless-global-inevitable-unstoppable","desc":"Bitcoin is voluntary, permissionless, borderless, and unstoppable. No one forces you to use it — and no one can stop you.","file":"data/D_peaceful.json"},"programmable":{"cat":"Properties Layer 1","title":"🤖programable-interoperable-deflationary-pseudonymous-opt-in-resilient-adiabatic-egalitarian","desc":"Bitcoin as programmable money — interoperable, pseudonymous, resilient, and thermodynamically sound.","file":"data/D_programmable.json"},"scarce":{"cat":"Properties Layer 1","title":"🍀scarce-unforgeable-hedge-scalable-p2p-instant-open-source-auditable-inaliable","desc":"Only 21 million will ever exist. Explore what makes Bitcoin the scarcest asset humanity has ever created.","file":"data/D_scarce.json"},"secure":{"cat":"Properties Layer 1","title":"™secure-fungible-immutable-incorruptible-immalleable-infallible-reliable-predictable-irreplicable","desc":"How Bitcoin's network security makes it virtually impossible to hack — protected by more computing power than anything on Earth.","file":"data/D_secure.json"},"supranational":{"cat":"Properties Layer 1","title":"🕊supranational-lindy-inviolate-dilution-proof-frictionless-freely-accessible-settlement-finality","desc":"Bitcoin transcends nations and governments. Explore the Lindy Effect, settlement finality, and dilution-proof money.","file":"data/D_supranational.json"},"use-cases":{"cat":"Properties Layer 1","title":"✔use-cases","desc":"Real-world uses for Bitcoin: savings, payments, remittances, store of value, and more.","file":"data/D_use-cases.json"},"whitepaper":{"cat":"Properties Layer 1","title":"📄whitepaper","desc":"The 9-page document that started it all. Published October 31, 2008 by Satoshi Nakamoto — the foundation of Bitcoin.","file":"data/D_whitepaper.json"},"bitvm":{"cat":"Experienced Topics","title":"🖥bitvm","desc":"BitVM: computation on Bitcoin without changing the protocol. A new frontier for Bitcoin programmability.","file":"data/E_bitvm.json"},"blockchain-timechain":{"cat":"Experienced Topics","title":"⛓blockchain-timechain-transactions-addresses","desc":"How the Bitcoin blockchain (timechain) works — blocks, transactions, timestamps, and the immutable ledger.","file":"data/E_blockchain-timechain.json"},"chaumian-mints":{"cat":"Experienced Topics","title":"💸layer-2-chaumian-mints-ecash","desc":"Chaumian ecash, Cashu, and blinded signatures — the cutting edge of Bitcoin privacy technology.","file":"data/E_chaumian-mints.json"},"consensus":{"cat":"Additional Info","title":"🤝Consensus","desc":"How Bitcoin achieves consensus without a central authority — Nakamoto Consensus and beyond.","file":"data/H_consensus.json"},"core-source-code":{"cat":"Experienced Topics","title":"💾core-source-code-forks-testnet-future-potential-upgrades","desc":"Bitcoin Core's source code, forks, testnet, and the open-source development process.","file":"data/E_core-source-code.json"},"cryptography":{"cat":"Experienced Topics","title":"🔒cryptography-cypherpunks","desc":"The cryptographic foundations of Bitcoin — SHA-256, elliptic curves, digital signatures, and the cypherpunk legacy.","file":"data/E_cryptography.json"},"ctv-covenants":{"cat":"Experienced Topics","title":"📜ctv-bip119-covenants","desc":"BIP-119, CTV, and Bitcoin covenants — proposed upgrades and the debates around them.","file":"data/E_ctv-covenants.json"},"developers":{"cat":"Experienced Topics","title":"🖥developers","desc":"Building on Bitcoin — resources, guides, and paths for developers who want to contribute.","file":"data/E_developers.json"},"difficulty-adjustment":{"cat":"Experienced Topics","title":"😤difficulty-adjustment","desc":"The most elegant part of Bitcoin's design — how the network self-adjusts every 2,016 blocks.","file":"data/E_difficulty-adjustment.json"},"energy":{"cat":"Experienced Topics","title":"💡energy","desc":"The truth about Bitcoin's energy use: 0.1% of global energy, renewable mining, methane capture, and grid stabilization.","file":"data/E_energy.json"},"evidence-against-alts":{"cat":"Experienced Topics","title":"⚠evidence-against-ethereum-other-alt-coins-crypto-defi-nfts-web3-monero-bsv-bch-cbdcs-other-projects","desc":"Why every altcoin fails against Bitcoin — premines, centralization, broken promises, and the evidence.","file":"data/E_evidence-against-alts.json"},"extension-blocks":{"cat":"Experienced Topics","title":"🚧extension-blocks-and-other-proposed-scaling-solutions","desc":"Extension blocks and other proposed scaling solutions for Bitcoin.","file":"data/E_extension-blocks.json"},"fedi-ark":{"cat":"Experienced Topics","title":"🛡layer-2-fedi-ark","desc":"Fedimints, Ark, and Bitcoin's privacy/scaling layers — community custody with enhanced privacy.","file":"data/E_fedi-ark.json"},"investment-strategy":{"cat":"Experienced Topics","title":"🤑investment-strategy-taxes-retirement-inheritance-loans-donate-gift-consulting-remittance","desc":"DCA, HODL, lump sum strategies, taxes, retirement planning, and thinking long-term with Bitcoin.","file":"data/E_investment-strategy.json"},"layer-2-lightning":{"cat":"Experienced Topics","title":"⚡layer-2-lightning","desc":"The Lightning Network: instant, nearly-free Bitcoin payments. How Bitcoin scales without sacrificing decentralization.","file":"data/E_layer-2-lightning.json"},"layer-3-sidechains":{"cat":"Experienced Topics","title":"📱layer-3-sidechain-applications","desc":"Sidechains, Liquid Network, and layer-3 applications built on top of Bitcoin.","file":"data/E_layer-3-sidechains.json"},"maximalism":{"cat":"Experienced Topics","title":"💯maximalism","desc":"Why people who study Bitcoin the most become maximalists. The case for Bitcoin-only.","file":"data/E_maximalism.json"},"mining":{"cat":"Experienced Topics","title":"🌋mining","desc":"How Bitcoin mining actually works — nonces, SHA-256 hashing, difficulty adjustment, and the brute-force lottery.","file":"data/E_mining.json"},"nodes":{"cat":"Experienced Topics","title":"💻nodes","desc":"Run your own Bitcoin node. Don't trust, verify. Full nodes keep the network decentralized.","file":"data/E_nodes.json"},"op-codes":{"cat":"Experienced Topics","title":"👨‍💻op-codes-simplicity","desc":"OP_CAT, Simplicity, and Bitcoin's scripting language — the building blocks of smart functionality.","file":"data/E_op-codes.json"},"pow-vs-pos":{"cat":"Experienced Topics","title":"💪proof-of-work-vs-proof-of-stake","desc":"Why Proof of Work is fundamentally superior to Proof of Stake — energy, security, fairness, and decentralization.","file":"data/E_pow-vs-pos.json"},"privacy-nonkyc":{"cat":"Experienced Topics","title":"🤫privacy-nonkyc-stacking-self-sovereignty","desc":"Financial privacy as a human right. KYC, non-KYC stacking, and protecting your sovereignty.","file":"data/E_privacy-nonkyc.json"},"problems-of-money":{"cat":"Experienced Topics","title":"📉the-problems-of-todays-money-and-freedom","desc":"The broken fiat system: inflation, money printing, the Cantillon Effect, and why today's money is failing everyone.","file":"data/E_problems-of-money.json"},"regulation":{"cat":"Experienced Topics","title":"🏛regulation-policy-legal","desc":"Bitcoin and government: bans, adoption, legal tender, ETFs, and why regulation can't stop decentralization.","file":"data/E_regulation.json"},"self-custody":{"cat":"Experienced Topics","title":"🔑personal-storage-self-custody-security","desc":"Not your keys, not your coins. Learn how to truly own your Bitcoin with wallets, seed phrases, and security.","file":"data/E_self-custody.json"},"smart-contracts":{"cat":"Experienced Topics","title":"📱smart-contracts","desc":"Smart contracts on Bitcoin — what's possible, what's coming, and why Bitcoin's approach is different.","file":"data/E_smart-contracts.json"},"stablecoins":{"cat":"Additional Info","title":"🪙Stablecoins","desc":"The role of stablecoins in the Bitcoin economy — and why they're not a threat to Bitcoin.","file":"data/H_stablecoins.json"},"0_mining__hashing":{"cat":"Additional Info","title":"0⃣Mining (Hashing)","desc":"Deep dive into Bitcoin mining and hashing — how SHA-256 works at the bit level.","file":"data/H_0_mining__hashing.json"},"100_sats":{"cat":"Additional Info","title":"💯100 sats","desc":"What can you do with just 100 satoshis? More than you think.","file":"data/H_100_sats.json"},"1_first_principles":{"cat":"Additional Info","title":"1⃣First Principles","desc":"First principles thinking applied to Bitcoin — reasoning from fundamentals, not analogies.","file":"data/H_1_first_principles.json"},"2__solved_technical_problems":{"cat":"Additional Info","title":"2⃣ Solved Technical Problems","desc":"The technical problems Bitcoin solved — digital scarcity, double-spending, and Byzantine fault tolerance.","file":"data/H_2__solved_technical_problems.json"},"analogies":{"cat":"Additional Info","title":"🔋Analogies","desc":"The best analogies for explaining Bitcoin to anyone — from trees to brains to hearts.","file":"data/H_analogies.json"},"austrian_school_of_economics":{"cat":"Additional Info","title":"🇦🇹Austrian School of Economics","desc":"Austrian Economics and Bitcoin: Mises, Hayek, sound money theory, and the intellectual foundation.","file":"data/H_austrian_school_of_economics.json"},"bip119":{"cat":"Additional Info","title":"🚧BIP119","desc":"BIP-119 (CheckTemplateVerify) — what it is, why it's controversial, and the community debate.","file":"data/H_bip119.json"},"bitcoin_exam":{"cat":"Additional Info","title":"🎓Bitcoin Exam","desc":"Test questions for a Bitcoin exam — study material and self-assessment.","file":"data/H_bitcoin_exam.json"},"bitcoin_vs_real_estate":{"cat":"Additional Info","title":"Bitcoin vs Real Estate","desc":"Bitcoin vs. real estate as an investment — comparing the two hardest assets.","file":"data/H_bitcoin_vs_real_estate.json"},"block_time-block-size":{"cat":"Additional Info","title":"⏰Block Time-Block-Size","desc":"Why Bitcoin uses 10-minute blocks and how block size affects the network.","file":"data/H_block_time-block-size.json"},"burn_bitcoin":{"cat":"Additional Info","title":"Burn bitcoin","desc":"How Bitcoin can be burned (made permanently unspendable) and why people do it.","file":"data/H_burn_bitcoin.json"},"byzantine_generals__problem":{"cat":"Additional Info","title":"⚔Byzantine Generals’ Problem","desc":"The Byzantine Generals' Problem — the computer science challenge Satoshi solved.","file":"data/H_byzantine_generals__problem.json"},"chaumian_e-cash_and_blind_signatures":{"cat":"Additional Info","title":"💲Chaumian E-cash and Blind Signatures","desc":"David Chaum's ecash, blind signatures, and the cryptographic foundations of digital privacy.","file":"data/H_chaumian_e-cash_and_blind_signatures.json"},"coin_mixing_coinjoin_coin_control_utxo":{"cat":"Additional Info","title":"🌀Coin Mixing/Coinjoin/Coin Control/UTXO Management","desc":"CoinJoin, coin mixing, UTXO management — advanced Bitcoin privacy techniques.","file":"data/H_coin_mixing_coinjoin_coin_control_utxo.json"},"cyles":{"cat":"Additional Info","title":"🚲Cyles","desc":"Bitcoin's 4-year cycles, Gartner Hype Cycles, and whether the pattern continues.","file":"data/H_cyles.json"},"derivation_path":{"cat":"Additional Info","title":"↕Derivation Path","desc":"HD wallet derivation paths — how your seed phrase generates all your addresses.","file":"data/H_derivation_path.json"},"discrete_log_contracts__dlcs":{"cat":"Additional Info","title":"📝Discrete Log Contracts (DLCs)?","desc":"DLCs (Discrete Log Contracts) — smart contracts on Bitcoin using oracle signatures.","file":"data/H_discrete_log_contracts__dlcs.json"},"dollar-bitcoin_milkshake_theory":{"cat":"Additional Info","title":"🥤Dollar-Bitcoin Milkshake Theory","desc":"The Dollar-Bitcoin Milkshake Theory — how global dollar demand and Bitcoin intersect.","file":"data/H_dollar-bitcoin_milkshake_theory.json"},"dust":{"cat":"Additional Info","title":"⏳Dust","desc":"Dust UTXOs: what they are, why they're a problem, and how to manage them.","file":"data/H_dust.json"},"elevator_pitches":{"cat":"Additional Info","title":"↕Elevator Pitches","desc":"Quick 20-30 second explanations of why Bitcoin matters — for every audience.","file":"data/H_elevator_pitches.json"},"environment___energy":{"cat":"Additional Info","title":"🌳Environment & Energy","desc":"Bitcoin and the environment: energy usage facts, renewable mining, and debunking the FUD.","file":"data/H_environment___energy.json"},"faith___religion":{"cat":"Additional Info","title":"🙏Faith & Religion","desc":"Bitcoin and faith — how sound money relates to religious and spiritual values.","file":"data/H_faith___religion.json"},"fedimints":{"cat":"Additional Info","title":"💚Fedimints","desc":"Fedimints: community custody with enhanced privacy using federated Chaumian mints.","file":"data/H_fedimints.json"},"feedback_loops":{"cat":"Additional Info","title":"➰Feedback Loops","desc":"Bitcoin's feedback loops — the self-reinforcing cycles that drive adoption and security.","file":"data/H_feedback_loops.json"},"free_and_open_source_software__foss":{"cat":"Additional Info","title":"💿Free and Open Source Software (FOSS)","desc":"Free and open source software (FOSS) projects connected to Bitcoin.","file":"data/H_free_and_open_source_software__foss.json"},"game_theory":{"cat":"Additional Info","title":"🏈Game Theory","desc":"Game theory and Bitcoin: Nash equilibrium, prisoner's dilemma, and strategic incentives.","file":"data/H_game_theory.json"},"geopolitics___macroeconomics":{"cat":"Additional Info","title":"💰Geopolitics & Macroeconomics","desc":"Bitcoin's role in geopolitics: nation-state adoption, reserve currencies, and macro trends.","file":"data/H_geopolitics___macroeconomics.json"},"governance":{"cat":"Additional Info","title":"🏛Governance","desc":"How Bitcoin is governed — consensus mechanisms, BIPs, and decentralized decision-making.","file":"data/H_governance.json"},"ham_radio":{"cat":"Additional Info","title":"Ham Radio","desc":"Using Bitcoin without internet — ham radio, mesh networks, and offline transactions.","file":"data/H_ham_radio.json"},"human_rights__social_justice_and_freedo":{"cat":"Additional Info","title":"🗽Human Rights, Social Justice and Freedom","desc":"Bitcoin as a tool for human rights, social justice, and financial freedom worldwide.","file":"data/H_human_rights__social_justice_and_freedo.json"},"improved_incentive_structure":{"cat":"Additional Info","title":"✅Improved Incentive Structure","desc":"How Bitcoin's incentive structure improves civilization — aligning individual and collective interests.","file":"data/H_improved_incentive_structure.json"},"laws_of_thermodynamics":{"cat":"Additional Info","title":"🔥Laws of Thermodynamics","desc":"How Bitcoin follows the laws of thermodynamics — energy, entropy, and proof of work.","file":"data/H_laws_of_thermodynamics.json"},"lightning_node":{"cat":"Additional Info","title":"⚡ Lightning Node","desc":"Running a Lightning Network node — setup guides, routing, and earning sats.","file":"data/H_lightning_node.json"},"lindy_effect":{"cat":"Additional Info","title":"👴Lindy Effect","desc":"The Lindy Effect: the longer Bitcoin survives, the longer it will survive.","file":"data/H_lindy_effect.json"},"market_cap":{"cat":"Additional Info","title":"🧢Market Cap","desc":"Bitcoin's market cap potential — can it reach millions per coin? The math says yes.","file":"data/H_market_cap.json"},"math":{"cat":"Additional Info","title":"➕Math","desc":"The mathematics of Bitcoin — from SHA-256 to elliptic curves to probability.","file":"data/H_math.json"},"mathematics":{"cat":"Additional Info","title":"➕Mathematics","desc":"Advanced mathematical concepts underlying Bitcoin's protocol and security.","file":"data/H_mathematics.json"},"mev":{"cat":"Additional Info","title":"⛏MEV","desc":"MEV (Miner Extractable Value) in Bitcoin — what it is and its implications.","file":"data/H_mev.json"},"network_effects":{"cat":"Additional Info","title":"🌐Network Effects","desc":"Bitcoin's network effects — why the most adopted network wins and keeps winning.","file":"data/H_network_effects.json"},"open_source":{"cat":"Additional Info","title":"⭕Open Source","desc":"What free and open source really means — and why it matters for Bitcoin.","file":"data/H_open_source.json"},"oracle":{"cat":"Additional Info","title":"🔮Oracle","desc":"Oracles in Bitcoin — how external data connects to the blockchain.","file":"data/H_oracle.json"},"orange-pilling":{"cat":"Additional Info","title":"🟠Orange-Pilling","desc":"The art of orange-pilling — strategies for explaining Bitcoin to different audiences.","file":"data/H_orange-pilling.json"},"ordinals":{"cat":"Additional Info","title":"Ordinals","desc":"Bitcoin Ordinals and inscriptions — NFTs on the world's most secure blockchain.","file":"data/H_ordinals.json"},"ordinals__nfts_on_bitcoin__and_block_spa":{"cat":"Additional Info","title":"Ordinals, NFTs on Bitcoin, and Block Space","desc":"The Ordinals debate: NFTs on Bitcoin, block space economics, and community perspectives.","file":"data/H_ordinals__nfts_on_bitcoin__and_block_spa.json"},"peace_and_anti-war":{"cat":"Additional Info","title":"☮Peace and Anti-War","desc":"Can a Bitcoin Standard end wars? The case for Bitcoin as a force for peace.","file":"data/H_peace_and_anti-war.json"},"philosophy":{"cat":"Additional Info","title":"🍎Philosophy","desc":"The philosophy of Bitcoin — from first principles to existential implications.","file":"data/H_philosophy.json"},"politics":{"cat":"Additional Info","title":"🏛Politics","desc":"Bitcoin and politics — how Bitcoin intersects with government policy and elections.","file":"data/H_politics.json"},"predictions":{"cat":"Additional Info","title":"🔮Predictions","desc":"Bitcoin predictions timestamped by the community — bold calls and their outcomes.","file":"data/H_predictions.json"},"public_key_vs_private_key":{"cat":"Additional Info","title":"🗝Public Key vs Private Key","desc":"Public keys vs. private keys — the cryptographic foundation of Bitcoin ownership.","file":"data/H_public_key_vs_private_key.json"},"rbf":{"cat":"Additional Info","title":"↔RBF","desc":"Replace-By-Fee (RBF) — how to speed up stuck Bitcoin transactions.","file":"data/H_rbf.json"},"referral-links":{"cat":"Referral Links","title":"🔗free-btc-referral-links","desc":"Curated Bitcoin referral links — earn free sats with trusted platforms like River, Fold, and Strike.","file":"data/H_referral-links.json"},"risks__threats__attack_vectors__weaknes":{"cat":"Additional Info","title":"⚔Risks, Threats, Attack Vectors, Weaknesses, Issues","desc":"Bitcoin's risks, threats, and attack vectors — what could go wrong and why it probably won't.","file":"data/H_risks__threats__attack_vectors__weaknes.json"},"rollups":{"cat":"Additional Info","title":"🥐Rollups","desc":"Rollups on Bitcoin — scaling and privacy solutions using off-chain computation.","file":"data/H_rollups.json"},"sats__or__bits":{"cat":"Additional Info","title":"\"Sats\" or \"Bits\"?","desc":"The sats vs. bits debate — which denomination should Bitcoin use?","file":"data/H_sats__or__bits.json"},"scalability":{"cat":"Additional Info","title":"🌐Scalability","desc":"Can Bitcoin scale to serve the world? Layers, Lightning, and the path forward.","file":"data/H_scalability.json"},"sidechains":{"cat":"Additional Info","title":"♻Sidechains","desc":"Bitcoin sidechains like Liquid — benefits, tradeoffs, and use cases.","file":"data/H_sidechains.json"},"simplified_payment_verification__spv":{"cat":"Additional Info","title":"✔Simplified Payment Verification (SPV)","desc":"SPV (Simplified Payment Verification) — lightweight Bitcoin verification without a full node.","file":"data/H_simplified_payment_verification__spv.json"},"soft_vs_hard_forks":{"cat":"Additional Info","title":"🍴Soft vs Hard Forks","desc":"Soft forks vs. hard forks — how Bitcoin upgrades while maintaining consensus.","file":"data/H_soft_vs_hard_forks.json"},"softwar":{"cat":"Additional Info","title":"Softwar","desc":"Jason Lowery's Softwar thesis — Bitcoin as a non-lethal alternative to physical warfare.","file":"data/H_softwar.json"},"stratum_v2":{"cat":"Additional Info","title":"🟩Stratum V2","desc":"Stratum V2 — the next-generation mining protocol for better decentralization and efficiency.","file":"data/H_stratum_v2.json"},"submarine_swap":{"cat":"Additional Info","title":"⛵Submarine Swap","desc":"Submarine swaps — trustlessly moving Bitcoin between on-chain and Lightning.","file":"data/H_submarine_swap.json"},"swaps":{"cat":"Additional Info","title":"↔Swaps","desc":"How to swap between on-chain Bitcoin and Lightning — tools, techniques, and protocols.","file":"data/H_swaps.json"},"ta_tips":{"cat":"Additional Info","title":"📈TA Tips","desc":"Technical analysis tips for Bitcoin — chart patterns, indicators, and trading education.","file":"data/H_ta_tips.json"},"tail_emission":{"cat":"Additional Info","title":"🐈Tail Emission","desc":"The tail emission debate — should Bitcoin ever have perpetual block rewards?","file":"data/H_tail_emission.json"},"taproot":{"cat":"Additional Info","title":"🧰Taproot","desc":"Taproot: Bitcoin's latest major upgrade — Schnorr signatures, script improvements, and privacy.","file":"data/H_taproot.json"},"taro":{"cat":"Additional Info","title":"🥕Taproot Assets","desc":"Taproot Assets (formerly Taro) — issuing assets on Bitcoin that can move over Lightning.","file":"data/H_taro.json"},"the_future":{"cat":"Additional Info","title":"🔮The Future","desc":"How Bitcoin could change the future — hyperbitcoinization, global adoption, and beyond.","file":"data/H_the_future.json"},"time":{"cat":"Additional Info","title":"⏰Time","desc":"How Bitcoin keeps time — block time, timestamps, and the decentralized clock.","file":"data/H_time.json"},"time_preference":{"cat":"Additional Info","title":"🕑Time Preference","desc":"Time preference: how sound money encourages long-term thinking and civilization building.","file":"data/H_time_preference.json"},"toxicity":{"cat":"Additional Info","title":"☣ Toxicity","desc":"Is Bitcoin community toxicity real? Or is it integrity? The debate and its meaning.","file":"data/H_toxicity.json"},"transaction_fees":{"cat":"Additional Info","title":"💲Transaction Fees","desc":"Bitcoin transaction fees — how they work, fee markets, and long-term sustainability.","file":"data/H_transaction_fees.json"},"unpopular_opinions":{"cat":"Additional Info","title":"💀Unpopular Opinions","desc":"Unpopular opinions in the Bitcoin space — controversial takes and honest debates.","file":"data/H_unpopular_opinions.json"},"utxos":{"cat":"Additional Info","title":"🕳UTXOs","desc":"UTXOs (Unspent Transaction Outputs) — the fundamental building block of Bitcoin transactions.","file":"data/H_utxos.json"},"vbyte":{"cat":"Additional Info","title":"🏋vByte","desc":"Virtual bytes (vBytes) — how Bitcoin measures transaction weight for fee calculation.","file":"data/H_vbyte.json"},"apps-tools":{"cat":"Resources","title":"🍎apps-tools-services-models","desc":"Bitcoin apps, tools, services, and platforms — everything you need to use Bitcoin daily.","file":"data/R_apps-tools.json"},"art-inspiration":{"cat":"Resources","title":"🤩art-inspiration-motivation","desc":"Bitcoin art, inspiration, and motivational content from the community.","file":"data/R_art-inspiration.json"},"articles-threads":{"cat":"Resources","title":"📃articles-threads","desc":"The best Bitcoin articles and Twitter threads — curated deep dives into every aspect of Bitcoin.","file":"data/R_articles-threads.json"},"books":{"cat":"Resources","title":"📚books","desc":"The essential Bitcoin reading list: The Bitcoin Standard, 21 Lessons, Mastering Bitcoin, and more.","file":"data/R_books.json"},"charts":{"cat":"Resources","title":"📊charts","desc":"Bitcoin price charts, on-chain analytics, stock-to-flow, and data visualizations.","file":"data/R_charts.json"},"curriculum":{"cat":"Resources","title":"🎓curriculum-presentations","desc":"Bitcoin education curriculum and presentations for teachers and students.","file":"data/R_curriculum.json"},"faq-glossary":{"cat":"Resources","title":"❓faq-glossary-search-ai-calendar","desc":"Bitcoin FAQ, glossary of terms, and quick answers to common questions.","file":"data/R_faq-glossary.json"},"fun-facts":{"cat":"Resources","title":"🎉fun-facts","desc":"Mind-blowing Bitcoin trivia: Pizza Day, Satoshi's birthday code, lost coins, and 200+ amazing facts.","file":"data/R_fun-facts.json"},"games":{"cat":"Resources","title":"🎮games","desc":"Bitcoin-themed games and gamified learning experiences.","file":"data/R_games.json"},"giga-chad":{"cat":"Resources","title":"👑giga-chad","desc":"Michael Saylor, MicroStrategy, and the corporate Bitcoin movement.","file":"data/R_giga-chad.json"},"graphics":{"cat":"Resources","title":"🎨graphics","desc":"Bitcoin infographics, charts, diagrams, and visual explanations.","file":"data/R_graphics.json"},"hardware":{"cat":"Resources","title":"💻hardware","desc":"Bitcoin hardware: mining rigs, hardware wallets, nodes, and open-source projects like Bitaxe.","file":"data/R_hardware.json"},"health":{"cat":"Resources","title":"🥩health","desc":"Bitcoin and health: low time preference living, breaking free from the system.","file":"data/R_health.json"},"history":{"cat":"Resources","title":"📆history","desc":"The complete history of Bitcoin — from the cypherpunks to today.","file":"data/R_history.json"},"informational-sites":{"cat":"Resources","title":"📃informational-sites-courses-workshops-newsletters-projects-communities-meetups-conferences","desc":"Bitcoin dashboards, tools, courses, newsletters, communities, and educational websites.","file":"data/R_informational-sites.json"},"international":{"cat":"Resources","title":"🌍international","desc":"Bitcoin resources in multiple languages and global adoption stories.","file":"data/R_international.json"},"jobs-earn":{"cat":"Resources","title":"👷job-postings-employer-info-entrepreneurship-earn-bitcoin-stack-sats","desc":"Bitcoin job boards, entrepreneurship resources, and ways to earn sats.","file":"data/R_jobs-earn.json"},"memes-funny":{"cat":"Resources","title":"😂memes-funny","desc":"The best Bitcoin memes, jokes, and humor from the community. Laugh while you learn.","file":"data/R_memes-funny.json"},"misconceptions-fud":{"cat":"Resources","title":"🤡common-misconceptions-fud-debunked","desc":"Every Bitcoin myth debunked: too volatile, wastes energy, used by criminals, no intrinsic value — all wrong.","file":"data/R_misconceptions-fud.json"},"movies-tv":{"cat":"Resources","title":"🎬movies-tv-documentaries","desc":"Bitcoin documentaries, films, and TV appearances. From The Big Short to Bitcoin-specific docs.","file":"data/R_movies-tv.json"},"music":{"cat":"Resources","title":"🎵music","desc":"Bitcoin-inspired music, songs, and audio content from the community.","file":"data/R_music.json"},"news-adoption":{"cat":"Resources","title":"📰news-adoption","desc":"Latest Bitcoin news, adoption milestones, and real-world usage stories.","file":"data/R_news-adoption.json"},"nostr":{"cat":"Resources","title":"💜nostr","desc":"Nostr: the decentralized social protocol Bitcoiners are building on. Social media you can't be censored from.","file":"data/R_nostr.json"},"one-stop-shop":{"cat":"Resources","title":"🛑one-stop-shop","desc":"The best resources to understand Bitcoin's value as fast as possible. Start here if you're new.","file":"data/R_one-stop-shop.json"},"podcasts":{"cat":"Resources","title":"🔊podcasts","desc":"Top Bitcoin podcasts: Bitcoin Audible, What Bitcoin Did, Stephan Livera, and more.","file":"data/R_podcasts.json"},"poems-stories":{"cat":"Resources","title":"📒poems-stories-jokes","desc":"Bitcoin poetry, short stories, jokes, and creative writing from the community.","file":"data/R_poems-stories.json"},"projects-diy":{"cat":"Resources","title":"🔧projects-diy","desc":"DIY Bitcoin projects: build your own node, Lightning ATM, and more.","file":"data/R_projects-diy.json"},"research-theses":{"cat":"Resources","title":"✍research-theses","desc":"Academic research papers and theses on Bitcoin, monetary policy, and cryptographic systems.","file":"data/R_research-theses.json"},"satoshi-nakamoto":{"cat":"Resources","title":"🦸satoshi-nakamoto","desc":"The mystery of Bitcoin's creator: who was Satoshi Nakamoto? The evidence, theories, and legacy.","file":"data/R_satoshi-nakamoto.json"},"social-media":{"cat":"Resources","title":"👍social-media-proponents","desc":"Bitcoin Twitter/X accounts, influencers, and social media communities to follow.","file":"data/R_social-media.json"},"swag-merch":{"cat":"Resources","title":"👕swag-merch-businesses-spend","desc":"Bitcoin merchandise, clothing, and businesses where you can spend your sats.","file":"data/R_swag-merch.json"},"videos":{"cat":"Resources","title":"📺videos","desc":"Must-watch Bitcoin lectures, talks, and presentations from Andreas Antonopoulos, Michael Saylor, and others.","file":"data/R_videos.json"},"web5":{"cat":"Resources","title":"5⃣web5","desc":"Web5 and decentralized web technologies built on Bitcoin.","file":"data/R_web5.json"}};// ============================================================
 // Bitcoin Education Archive — Shared Utilities
 // [AUDIT FIX] Extracted from duplicate definitions across files.
@@ -150,7 +816,10 @@ function usernameTagHtml(name, uid, opts) {
     if (!resolved) return safeName;
     var safeUid = _usernameTagEscape(resolved);
     var title = opts.alreadyEscaped ? (opts.title || 'View profile') : _usernameTagEscape(opts.title || 'View profile');
-    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + '" title="' + title + '">' + safeName + '</a>';
+    // opts.style is a caller constant (e.g. 'color:inherit;' inside a faction-styled name) appended
+    // after the base so it wins. Quotes and angle brackets are dropped so it cannot leave the attribute.
+    var extraStyle = opts.style ? String(opts.style).replace(/["'<>&]/g, '') : '';
+    return '<a href="#" data-profile-uid="' + safeUid + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);return false;" style="' + USERNAME_TAG_STYLE + extraStyle + '" title="' + title + '">' + safeName + '</a>';
 }
 
 if (typeof window !== 'undefined') {
@@ -392,10 +1061,11 @@ var ID_BADGE_ADMIN = ID_BADGE_ROLE_MAP.admin;
 var ID_BADGE_ORDER = ['admin', 'support', 'staff', 'mod', 'artist', 'core', 'rank10', 'rank25', 'rank50'];
 // Leaderboard rank tags. users.rankTag is server-set from the all-time XP snapshot
 // (refreshXpAllPvpRaidBoards), mirrored to public_profiles. Never read from a client field.
+// Rank chips use a solid metal fill with dark ink so the label clears 4.5:1 on dark, OLED, and light surfaces.
 var ID_BADGE_RANK_MAP = {
-    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:rgba(250,204,21,0.18);border:1px solid rgba(250,204,21,0.5);color:#facc15;' },
-    top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:rgba(203,213,225,0.16);border:1px solid rgba(203,213,225,0.45);color:#cbd5e1;' },
-    top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:rgba(205,127,50,0.18);border:1px solid rgba(205,127,50,0.45);color:#e0a060;' }
+    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#facc15;border:1px solid #ca8a04;color:#1c1917;' },
+    top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:#cbd5e1;border:1px solid #94a3b8;color:#0f172a;' },
+    top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:#cd7f32;border:1px solid #a16207;color:#1c1007;' }
 };
 var SHOWN_TAG_VALUES = ['id', 'rank', 'core', 'none'];
 
@@ -506,6 +1176,19 @@ window._idBadgeSeedSelf = function(uid) {
     return picked;
 };
 
+// The signed-in player's own shownTag pick is the truth on this device. The public_profiles
+// mirror is written later by syncPublicProfile, and a cache-first read can still hold the old
+// pick, so a public fetch must not repaint the previous tag over a fresh choice.
+window._idBadgeApplySelfPick = function(uid, entry) {
+    try {
+        if (!entry || typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.uid !== uid) return entry;
+        if (typeof currentUser === 'undefined' || !currentUser) return entry;
+        if (currentUser.shownTag == null || currentUser.shownTag === '') delete entry.shownTag;
+        else entry.shownTag = currentUser.shownTag;
+    } catch (e) {}
+    return entry;
+};
+
 window._idBadgeSlotHtml = function(uid, extras) {
     var id = String(uid || '');
     if (!id || id === 'nacho-bot' || id === 'system') return '';
@@ -576,6 +1259,7 @@ window._idBadgeFill = function(root) {
                 shownTag: (doc && doc.exists) ? data.shownTag : prev.shownTag,
                 _fromPublic: true
             };
+            window._idBadgeApplySelfPick(uid, window._idBadgeCache[uid]);
             var scopeNow = document;
             window._idBadgePaint(scopeNow, uid, window._idBadgeCache[uid], {});
         }).catch(function() {
@@ -640,7 +1324,10 @@ window.setShownTag = function(value) {
     var before = currentUser.shownTag;
     if (value === 'all') delete currentUser.shownTag; else currentUser.shownTag = value;
     function repaint() {
-        delete window._idBadgeCache[uid];
+        // Keep the public fields we already have (rankTag, role) and apply the new pick now,
+        // so every chat, DM, and profile slot for this uid repaints without a reload.
+        var next = Object.assign({}, window._idBadgeCache[uid] || {}, _idBadgePickProfile(currentUser));
+        window._idBadgeCache[uid] = window._idBadgeApplySelfPick(uid, next);
         var card = document.getElementById('shownTagCard');
         if (card) card.outerHTML = window._shownTagSettingsHtml(currentUser);
         if (typeof window._idBadgeFill === 'function') window._idBadgeFill(document);
@@ -6590,19 +7277,19 @@ function createNacho() {
             #nacho-avatar { width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 200060; }
             #nachoDragHandle { bottom: 2px !important; }
             #nacho-avatar .nacho-name { top: auto; bottom: calc(100% + 4px); }
-            /* Speech bubble shares the FAB baseline: nav + safe area + gap,
-               then the button height, then the same gap again (--above-fab). */
+            /* Speech bubble stays above Nacho. Phone floating buttons are gone, so
+               --above-fab only clears the nav and must not drop the bubble onto the avatar. */
             #nacho-bubble {
                 position: fixed !important;
                 left: 12px !important;
                 right: calc(12px + env(safe-area-inset-right, 0px)) !important;
-                bottom: var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) !important;
+                bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) !important;
                 margin: 0 !important;
                 max-width: none !important;
                 width: auto !important;
                 min-width: 0 !important;
                 /* Sit below the reserved hero + Experience bar + Sign up / Start Here stack so the card cannot cover either CTA. */
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 30px - var(--home-hero-min, 220px) - var(--home-guest-actions-min, 108px) - var(--home-mode-bar-h, 0px) - 16px);
                 overflow-y: auto;
                 -webkit-overflow-scrolling: touch;
                 font-size: 0.8rem;
@@ -6613,7 +7300,7 @@ function createNacho() {
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
             #nacho-bubble[data-trivia="1"].trivia-expanded {
-                max-height: calc(100dvh - var(--above-fab, calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + var(--fab-gap, 12px))) - env(safe-area-inset-top, 0px) - 24px);
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
         }
@@ -10775,6 +11462,16 @@ window.forumSubmitPost = async function() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, body])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+    if (window.bqSeedGuard && window.bqSeedGuard.hasSeedPhrase((title + ' ' + body).trim())
+        && typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([(title + ' ' + body).trim()])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -10868,6 +11565,12 @@ window.forumSubmitReply = async function(postId) {
     if (!isCleanText(body)) {
         if (status) status.innerHTML = '<span style="color:#ef4444;">Reply contains inappropriate language</span>';
         window._forumReplySubmitting = false; return;
+    }
+
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([body])) {
+        if (status) status.innerHTML = '';
+        window._forumReplySubmitting = false;
+        return;
     }
 
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
@@ -11231,7 +11934,7 @@ async function loadArticles() {
                 
                 // Meta
                 var authorNameHtml = (typeof usernameTagHtml === 'function')
-                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
                     : forumText(a.authorName || 'Anon');
                 html += '<div style="display:flex;align-items:center;gap:8px;font-size:0.75rem;color:var(--text-faint);">' +
                     '<span ' + (a.authorFaction ? 'style="' + window._factionNameStyle(a.authorFaction) + '"' : '') + ' onclick="event.stopPropagation()">' + lv.emoji + ' ' + authorNameHtml + '</span>' +
@@ -11707,7 +12410,7 @@ window.articleView = async function(articleId) {
         var viewPic = articleImgUrl(a.authorPic);
         if (viewPic) html += '<img src="' + viewPic + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid var(--border);">';
         var viewAuthorHtml = (typeof usernameTagHtml === 'function')
-            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
             : forumText(a.authorName || 'Anon');
         var viewAuthorClick = (typeof usernameTagHtml !== 'function' && ARTICLE_UID_RE.test(String(a.authorId || '')))
             ? ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + String(a.authorId).replace(/[^A-Za-z0-9_:-]/g, '') + '\')"'
@@ -13541,6 +14244,7 @@ window.submitListing = function() {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     if (!auth || !auth.currentUser) {
         if (typeof showToast === 'function') showToast('🔒 Sign in to create a listing!');
@@ -13674,7 +14378,7 @@ window.contactSeller = function(listingId, sellerName) {
     var html = '<div id="contactSellerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
         '<div style="background:var(--bg-side);border:2px solid var(--accent);border-radius:20px;padding:24px;max-width:400px;width:100%;">' +
         '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);margin-bottom:12px;">💬 Message ' + escapeHtml(sellerName) + '</div>' +
-        '<textarea id="mktMessage" rows="4" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
+        '<textarea id="mktMessage" rows="4" maxlength="1000" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
         '<button data-mkt-action="message" data-listing-id="' + escapeHtml(listingId) + '" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;">Send Message ⚡</button>' +
         '</div></div>';
     var div = document.createElement('div');
@@ -13685,6 +14389,11 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (msg.length > 1000) {
+        showToast('Messages can be up to 1000 characters');
+        msg = msg.substring(0, 1000);
+    }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';
 
@@ -13902,6 +14611,7 @@ window.updateExistingListing = function(listingId) {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     var updateData = {
         title: title.substring(0, 80),
@@ -14541,56 +15251,204 @@ function restoreBlockedList() {
 }
 
 // ---- ONLINE PRESENCE ----
+// One writer, on presence/{uid} only. users/{uid} is not touched: that doc is
+// live-listened by the Today card and other panels. A hidden tab does not
+// write and does not listen. The minute job publishes stats/online { count }
+// only. Last-seen dots read presence/{uid} when a profile or board is open.
+// Thresholds match functions/src/scalingCounters.js.
+var PRESENCE_WRITE_MS = 60 * 1000;
+var PRESENCE_LEADER_STALE_MS = 90 * 1000;
+var ONLINE_FRESH_MS = 8 * 60 * 1000;
 var _presenceTimer = null;
+var _presenceCleared = false;
+var _presenceVisBound = false;
+var _onlineUnsub = null;
+var _presenceTabId = (function() {
+    try {
+        var existing = sessionStorage.getItem('bq_presence_tab');
+        if (existing) return existing;
+        var created = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        sessionStorage.setItem('bq_presence_tab', created);
+        return created;
+    } catch (e) {
+        return Math.random().toString(36).slice(2);
+    }
+})();
+
+function _presenceStatusOn() {
+    try { return localStorage.getItem('btc_online_status') !== 'false'; } catch (e) { return true; }
+}
+
+function _presenceHidden() {
+    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function _presenceLeader() {
+    var now = Date.now();
+    var existing = null;
+    try { existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null'); } catch (e) {}
+    var mine = !existing || existing.tab === _presenceTabId || !existing.at || (now - existing.at) > PRESENCE_LEADER_STALE_MS;
+    if (!mine) return false;
+    try { localStorage.setItem('bq_presence_leader', JSON.stringify({ tab: _presenceTabId, at: now })); } catch (e) {}
+    return true;
+}
+
+function _presenceRelease() {
+    try {
+        var existing = JSON.parse(localStorage.getItem('bq_presence_leader') || 'null');
+        if (existing && existing.tab === _presenceTabId) localStorage.removeItem('bq_presence_leader');
+    } catch (e) {}
+}
+
+function _paintOnlineCount(count) {
+    var n = Number(count) || 0;
+    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
+    if (chatLabel) {
+        chatLabel.innerHTML = 'Chat' + (n > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + n + '</span>' : '');
+    }
+    var chatBtn = document.getElementById('chatOverlayBtn');
+    if (chatBtn) {
+        var badge = document.getElementById('chatOnlineBadge');
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'chatOnlineBadge';
+            badge.style.cssText = 'position:absolute;top:-4px;left:-4px;background:#22c55e;color:#fff;font-size:0.5rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;';
+            chatBtn.appendChild(badge);
+        }
+        if (n > 0) {
+            badge.textContent = n;
+            badge.style.display = 'block';
+        } else {
+            badge.style.display = 'none';
+        }
+    }
+    var globalTab = document.getElementById('chatTabGlobal');
+    if (globalTab) {
+        globalTab.innerHTML = '🌍 Global' + (n > 0 ? ' <span style="font-size:0.65rem;color:#22c55e;font-weight:400;">● ' + n + '</span>' : '');
+    }
+}
+
+function _applyOnlineSnap(snap) {
+    if (!snap || !snap.exists) return;
+    var data = snap.data() || {};
+    var ms = data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : (typeof data.updatedAtMs === 'number' ? data.updatedAtMs : 0);
+    var age = Date.now() - ms;
+    var fresh = !!ms && age < ONLINE_FRESH_MS && age > -120000;
+    window._bqOnlineAgg = {
+        fresh: fresh,
+        count: Number(data.count) || 0,
+        at: ms
+    };
+    if (!fresh) return;
+    if (typeof updateOnlineCount === 'function') updateOnlineCount(window._bqOnlineAgg.count);
+    else _paintOnlineCount(window._bqOnlineAgg.count);
+}
+
+function _onlineStop() {
+    if (_onlineUnsub) { _onlineUnsub(); _onlineUnsub = null; }
+}
+
+function _onlineAllowed() {
+    return !!(auth && auth.currentUser && !auth.currentUser.isAnonymous);
+}
+
+function _onlineListen() {
+    // Guests and signed-out visitors do not subscribe. They were the likely
+    // source of a large listener fan-out on the count doc.
+    if (!_onlineAllowed() || _presenceHidden()) { _onlineStop(); return; }
+    if (_onlineUnsub || typeof db === 'undefined' || !db) return;
+    _onlineUnsub = db.collection('stats').doc('online').onSnapshot(_applyOnlineSnap, function() {});
+}
+
+window.bqResolveLastSeen = function(uid, fallback) {
+    return fallback;
+};
+
+function _paintPresenceNode(node, lastSeen) {
+    if (!node) return;
+    var s = getOnlineStatus(lastSeen);
+    if (s.status === 'offline') { node.innerHTML = ''; return; }
+    node.innerHTML = '<span title="' + s.label + '" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';margin-left:4px;vertical-align:middle;' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '"></span>';
+}
+
+window.bqRefreshPresenceDots = function(root) {
+    if (!root || typeof db === 'undefined' || !db) return;
+    var nodes = root.querySelectorAll('[data-presence-uid]');
+    for (var i = 0; i < nodes.length; i++) {
+        (function(node) {
+            var uid = node.getAttribute('data-presence-uid');
+            if (!uid) return;
+            db.collection('presence').doc(uid).get().then(function(snap) {
+                var seen = snap.exists ? (snap.data() || {}).lastSeen : null;
+                if (node.isConnected) _paintPresenceNode(node, seen);
+            }).catch(function() {});
+        })(nodes[i]);
+    }
+};
+
+window.bqLoadPresence = function(uid, callback) {
+    if (!uid || typeof db === 'undefined' || !db) { if (callback) callback(null); return; }
+    db.collection('presence').doc(uid).get().then(function(snap) {
+        if (callback) callback(snap.exists ? (snap.data() || {}).lastSeen : null);
+    }).catch(function() { if (callback) callback(null); });
+};
+
+function bqWritePresence() {
+    if (_presenceHidden()) return;
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || typeof db === 'undefined' || !db) return;
+    var uid = auth.currentUser.uid;
+    if (!_presenceStatusOn()) {
+        if (_presenceCleared) return;
+        _presenceCleared = true;
+        db.collection('presence').doc(uid).delete().catch(function() {});
+        return;
+    }
+    _presenceCleared = false;
+    if (!_presenceLeader()) return;
+    var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
+    db.collection('presence').doc(uid).set({
+        uid: uid,
+        name: username || 'Anon',
+        lastSeen: firebase.firestore.FieldValue.serverTimestamp()
+    }, { merge: true }).catch(function() {});
+}
+window.bqWritePresence = bqWritePresence;
+
+function bqStartPresence() {
+    if (!_presenceVisBound && typeof document !== 'undefined') {
+        _presenceVisBound = true;
+        document.addEventListener('visibilitychange', function() {
+            if (_presenceHidden()) {
+                _presenceRelease();
+                _onlineStop();
+                return;
+            }
+            bqWritePresence();
+            _onlineListen();
+        });
+    }
+    if (_onlineAllowed()) _onlineListen();
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+    if (_presenceTimer) return;
+    bqWritePresence();
+    _presenceTimer = setInterval(bqWritePresence, PRESENCE_WRITE_MS);
+}
+window.bqStartPresence = bqStartPresence;
 
 function updatePresence() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
-    if (!db) return;
-    // Respect user's online status toggle
-    var statusOn = localStorage.getItem('btc_online_status') !== 'false';
-    try {
-        if (statusOn) {
-            db.collection('users').doc(auth.currentUser.uid).update({
-                lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                isOnline: true,
-            }).catch(function() {});
-        } else {
-            // Clear online status so user appears offline
-            db.collection('users').doc(auth.currentUser.uid).update({
-                isOnline: false,
-                lastSeen: null,
-            }).catch(function() {});
-        }
-    } catch(e) {}
+    bqWritePresence();
 }
 
 // Called when user toggles online status in settings
 window.toggleOnlineStatus = function() {
-    updatePresence();
+    _presenceCleared = false;
+    bqWritePresence();
 };
 
 function startPresenceTracking() {
-    updatePresence();
-    if (_presenceTimer) clearInterval(_presenceTimer);
-    _presenceTimer = setInterval(updatePresence, MSG_CONFIG.presenceInterval);
-
-    // Mark offline on page close
-    window.addEventListener('beforeunload', function() {
-        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && db) {
-            // Use sendBeacon pattern - update via navigator if available
-            try {
-                db.collection('users').doc(auth.currentUser.uid).update({
-                    isOnline: false,
-                    lastSeen: firebase.firestore.FieldValue.serverTimestamp(),
-                });
-            } catch(e) {}
-        }
-    });
-
-    // Also update on visibility change (tab focus)
-    document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'visible') updatePresence();
-    });
+    bqStartPresence();
 }
 
 window.getOnlineStatus = function(lastSeen) {
@@ -14913,7 +15771,7 @@ window.showUserProfile = function(uid) {
             '<div style="text-align:center;margin-bottom:16px;">' +
                 avatarHtml +
                 '<div style="color:var(--heading);font-weight:800;font-size:1.2rem;">' + escapeHtml(uName || 'Bitcoiner') +
-                    '<span title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
+                    '<span id="profilePresenceDot" title="' + status.label + '" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' + status.color + ';margin-left:6px;vertical-align:middle;' + (status.status === 'online' ? 'box-shadow:0 0 8px ' + status.color + ';' : '') + '"></span>' +
                     (typeof window._idBadgeChipsHtml === 'function' ? window._idBadgeChipsHtml(window._idBadgesFromProfile((typeof window._idBadgeSeedSelf === 'function' && auth && auth.currentUser && auth.currentUser.uid === uid) ? Object.assign({}, u, window._idBadgeSeedSelf(uid)) : u)) : '') +
                 '</div>' +
                 // Active title pill
@@ -14926,7 +15784,7 @@ window.showUserProfile = function(uid) {
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
-                '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
+                '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
@@ -15016,6 +15874,19 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        window.bqLoadPresence(uid, function(seen) {
+            var s = getOnlineStatus(seen);
+            var dot = document.getElementById('profilePresenceDot');
+            var label = document.getElementById('profilePresenceLabel');
+            if (dot) {
+                dot.title = s.label;
+                dot.style.background = s.color;
+                dot.style.boxShadow = s.status === 'online' ? ('0 0 8px ' + s.color) : '';
+                if (s.status === 'offline') dot.style.display = 'none';
+                else dot.style.display = 'inline-block';
+            }
+            if (label) label.textContent = s.label;
+        });
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -15301,14 +16172,12 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
         }
     }).catch(function() {});
 
-    // Update other user's online status
-    db.collection('users').doc(otherUid).get().then(function(doc) {
-        if (doc.exists) {
-            var s = getOnlineStatus(doc.data().lastSeen);
-            var dot = document.getElementById('dmStatusDot');
-            if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
-        }
-    }).catch(function() {});
+    function _paintDmStatus(lastSeen) {
+        var s = getOnlineStatus(lastSeen);
+        var dot = document.getElementById('dmStatusDot');
+        if (dot) dot.innerHTML = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';' + (s.status === 'online' ? 'box-shadow:0 0 6px ' + s.color + ';' : '') + '" title="' + s.label + '"></span>';
+    }
+    window.bqLoadPresence(otherUid, _paintDmStatus);
 }
 
 window.closeDM = function() {
@@ -15372,7 +16241,7 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
                 var bubbleBorder = isNacho ? '1px solid rgba(34,197,94,0.25)' : 'none';
                 var bubbleColor = isNacho ? 'var(--text)' : isMe ? '#fff' : 'var(--text)';
                 var nachoLabel = isNacho ? '<div style="font-size:0.65rem;color:#22c55e;font-weight:700;margin-bottom:3px;">🦌 Nacho</div>' : '';
-                var msgText = linkifyText(escapeHtml(m.text)).replace(/\n/g, '<br>');
+                var msgText = linkifyText(escapeHtml(typeof window.bqSeedMask === 'function' ? window.bqSeedMask(m.text) : m.text)).replace(/\n/g, '<br>');
                 // Image support
                 var imgHtml = '';
                 if (m.imageUrl) {
@@ -15717,6 +16586,8 @@ window.sendDM = function(convoId, recipientUid, recipientName) {
     if (!inp) return;
     var text = sanitizeMessage(inp.value);
     if (!text) return;
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
     if (text.length > MSG_CONFIG.maxMsgLength) {
         if (typeof showToast === 'function') showToast('Message too long (max ' + MSG_CONFIG.maxMsgLength + ' chars)');
         return;
@@ -15924,6 +16795,7 @@ window._inboxRowHtml = function(c, myUid) {
     var otherName = c.participantNames ? (c.participantNames[otherUid] || 'User') : 'User';
     var unread = c['unread_' + myUid] || 0;
     var lastMsg = c.lastMessage || '';
+    if (typeof window.bqSeedMask === 'function') lastMsg = window.bqSeedMask(lastMsg);
     if (lastMsg.length > 50) lastMsg = lastMsg.substring(0, 50) + '...';
     var lastTime = c.lastMessageTime ? (typeof timeAgo === 'function' ? timeAgo(c.lastMessageTime) : '') : '';
     var isFromMe = c.lastSenderUid === myUid;
@@ -16157,69 +17029,13 @@ window.showInbox = function() {
     if (inner && typeof _renderInboxInto === 'function') _renderInboxInto(inner);
 };
 
-// ---- UNREAD COUNT BADGE ----
-var _unreadCount = 0;
-var _unreadTimer = null;
-
-function checkUnreadCount() {
-    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous || !db) return;
-    var myUid = auth.currentUser.uid;
-
-    if (typeof document !== 'undefined' && document.hidden) return;
-    db.collection('dm_conversations')
-        .where('participants', 'array-contains', myUid)
-        .orderBy('lastMessageTime', 'desc')
-        .limit(50)
-        .get()
-        .then(function(snap) {
-            var total = 0;
-            snap.forEach(function(doc) {
-                var c = doc.data();
-                total += (c['unread_' + myUid] || 0);
-            });
-            _unreadCount = total;
-            updateUnreadBadge();
-        }).catch(function() {});
-}
-
-function updateUnreadBadge() {
-    // Update inbox button badges
-    var badges = document.querySelectorAll('.dm-unread-badge');
-    badges.forEach(function(b) {
-        if (_unreadCount > 0) {
-            b.textContent = _unreadCount > 99 ? '99+' : _unreadCount;
-            b.style.display = 'inline-flex';
-        } else {
-            b.style.display = 'none';
-        }
-    });
-
-    // Update bottom nav badge
-    var navBadge = document.getElementById('bnavMsgBadge');
-    if (navBadge) {
-        if (_unreadCount > 0) {
-            navBadge.textContent = _unreadCount;
-            navBadge.style.display = 'block';
-        } else {
-            navBadge.style.display = 'none';
-        }
-    }
-}
-
-function startUnreadPolling() {
-    checkUnreadCount();
-    if (_unreadTimer) clearInterval(_unreadTimer);
-    _unreadTimer = setInterval(checkUnreadCount, MSG_CONFIG.unreadPollInterval);
-}
-
 // ---- INIT ----
 window.initMessaging = function() {
     // Start presence tracking
     startPresenceTracking();
     // Restore blocked users list from Firestore
     restoreBlockedList();
-    // Start unread polling (with delay to let auth settle)
-    setTimeout(startUnreadPolling, 5000);
+    // DM badge comes from the notifications listener. No second poll.
 };
 
 // Auto-init when auth is ready
@@ -16954,29 +17770,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {
@@ -17428,43 +18252,66 @@ window.showCelebration = function(opts) {
         { pct: 100, key: 'explore_100', emoji: '🗺️👑🏆', title: 'ARCHIVE COMPLETE!', msg: 'You\'ve explored EVERY SINGLE channel in the archive. You are a true Bitcoin scholar. Satoshi would be proud! 🧡', pts: 500, tickets: 100 }
     ];
 
+    // Show once per account, and only the highest newly reached milestone.
+    // users.explorationMilestone_{pct} is the source of truth (a new browser or cleared site data
+    // must not replay it); localStorage is only a display cache. XP comes from the server
+    // awardPoints callable, which pays each threshold once (scope 'once', evidence-checked), so
+    // calling it for every newly reached threshold keeps the amounts and a repeat pays 0.
     window._checkExplorationMilestones = function() {
         if (typeof CHANNELS === 'undefined') return;
         var visited = safeJSON('btc_visited_channels', []);
         var total = Object.keys(CHANNELS).length;
         var pct = Math.round((visited.length / total) * 100);
+        var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var fresh = [];
 
         MILESTONES.forEach(function(m) {
-            if (pct >= m.pct && localStorage.getItem('btc_' + m.key + '_celebrated') !== 'true') {
-                localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
-                // Award points
-                if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
-                // Award tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
-                } else {
-                    var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
-                }
-                // Show celebration
-                setTimeout(function() {
-                    showCelebration({
-                        emoji: m.emoji,
-                        title: m.title,
-                        message: m.msg,
-                        rewards: [
-                            { label: m.pts.toString(), sub: 'PTS', color: '#22c55e' },
-                            { label: m.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
-                        ]
-                    });
-                }, 800);
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    var upd = {}; upd['explorationMilestone_' + m.pct] = true;
-                    try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
-                }
+            if (pct < m.pct) return;
+            var cacheKey = 'btc_' + m.key + '_celebrated';
+            if (user && user['explorationMilestone_' + m.pct] === true) {
+                try { localStorage.setItem(cacheKey, 'true'); } catch (e) {}
+                return;
             }
+            if (localStorage.getItem(cacheKey) === 'true') return;
+            fresh.push(m);
         });
+        if (!fresh.length) return;
+
+        var signedIn = typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+        var upd = {};
+        fresh.forEach(function(m) {
+            localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
+            // Award points
+            if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
+            // Award tickets
+            if (typeof awardOrangeTickets === 'function') {
+                awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
+            } else {
+                var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
+                localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
+            }
+            upd['explorationMilestone_' + m.pct] = true;
+            if (user) user['explorationMilestone_' + m.pct] = true;
+        });
+
+        // One celebration: the highest milestone reached in this pass.
+        var top = fresh[fresh.length - 1];
+        setTimeout(function() {
+            showCelebration({
+                emoji: top.emoji,
+                title: top.title,
+                message: top.msg,
+                rewards: [
+                    { label: top.pts.toString(), sub: 'PTS', color: '#22c55e' },
+                    { label: top.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
+                ]
+            });
+        }, 800);
+
+        // Sync to Firebase (rules allow only these four boolean flags on the owner's doc)
+        if (signedIn) {
+            try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
+        }
     };
 
     // Check milestones when exploration map renders
@@ -17541,6 +18388,7 @@ function initBottomNav() {
             '<button onclick="goHome()" class="bnav-btn" id="bnavHome"><span class="bnav-icon">🏠</span><span class="bnav-label">Home</span></button>' +
             '<button type="button" onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps" aria-expanded="false" aria-controls="appsMenu"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;">Explore<br>Apps</span></button>' +
             '<button type="button" onclick="toggleMobileLearnMenu()" class="bnav-btn" id="bnavLearn" aria-expanded="false" aria-controls="mobileLearnMenu" style="position:relative;"><span class="bnav-icon">🎓</span><span class="bnav-label">Learn</span></button>' +
+            '<button type="button" onclick="if(typeof toggleChatOverlay===\'function\')toggleChatOverlay();else{window._pendingChatOpen=true;if(typeof window._loadDeferred===\'function\')window._loadDeferred();}" class="bnav-btn" id="bnavChat" aria-label="Open Chat" style="position:relative;"><span class="bnav-icon">💬<span class="bnav-live-dot" id="bnavChatLive" aria-hidden="true"></span></span><span class="bnav-label">Chat</span></button>' +
             '<button onclick="if(typeof toggleNotifOverlay===\'function\')toggleNotifOverlay()" class="bnav-btn" id="bnavNotif" style="position:relative;"><span class="bnav-icon">🔔</span><span class="bnav-label">Alerts</span><span id="bnavNotifBadge" style="display:none;position:absolute;top:2px;right:4px;background:#ef4444;color:#fff;font-size:0.55rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;"></span></button>' +
             '<button onclick="if(typeof showSettings===\'function\')showSettings()" class="bnav-btn" id="bnavSettings" style="position:relative;"><span class="bnav-icon">⚙️</span><span class="bnav-label">Settings</span><span class="whats-new-dot" hidden></span></button>' +
         '</div>';
@@ -17549,8 +18397,19 @@ function initBottomNav() {
     var style = document.createElement('style');
     style.textContent =
         '.bnav-btn{background:none;border:none;color:var(--text-dim,#666);font-size:0.6rem;cursor:pointer;font-family:inherit;padding:6px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:0.2s;flex:1;min-width:0;min-height:44px;}' +
-        '.bnav-icon{font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
+        '.bnav-icon{position:relative;font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
         '.bnav-label{font-size:12px;line-height:1.1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-live-dot{position:absolute;top:-2px;right:-8px;width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 2px rgba(10,10,10,0.95);}' +
+        'body.chat-fab-hidden #bnavChat{display:none!important;}' +
+        'body.chat-panel-open #bnavChat{color:var(--accent);}' +
+        'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
+        'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '#exploreTools{margin:0 0 14px;}' +
+        '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;}' +
+        '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
         '@media(min-width:901px){#bottomNav{display:none!important;}}' +
@@ -18415,6 +19274,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -18501,8 +19361,8 @@ window.exploreAppsForMode = function(mode) {
 };
 
 function mobileSheetBox() {
-    // Bottom stays above the chat button and the bottom bar (--above-fab).
-    // The sheet grows up to 70vh so a short phone shows more than a fixed top gap allows.
+    // On phones --above-fab clears the bottom nav. The floating buttons are gone,
+    // so the sheet can sit just above the nav. It still grows up to 70vh.
     return 'position:fixed;left:8px;right:8px;' +
         'top:max(8px, calc(100dvh - var(--above-fab, 160px) - 70vh));' +
         'bottom:var(--above-fab, 160px);' +
@@ -18935,6 +19795,53 @@ window.toggleMobileLearnMenu = function() {
     if (learnBtn) learnBtn.setAttribute('aria-expanded', 'true');
 };
 
+var EXPLORE_TOOL_ICONS = {
+    ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
+    metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
+};
+
+function exploreToolButton(id, label, icon, open) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'explore-tool';
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
+    var name = btn.querySelector('.explore-tool-label');
+    if (name) name.textContent = label;
+    btn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMobileSheets();
+        open();
+    });
+    return btn;
+}
+
+function appendExploreTools(menu) {
+    var wrap = document.createElement('div');
+    wrap.id = 'exploreTools';
+    var kicker = document.createElement('div');
+    kicker.className = 'explore-kicker';
+    kicker.textContent = 'TOOLS';
+    var row = document.createElement('div');
+    row.className = 'explore-tools-row';
+    row.appendChild(exploreToolButton('exploreToolAi', 'AI Tools', EXPLORE_TOOL_ICONS.ai, function() {
+        if (typeof window.toggleAITools === 'function') window.toggleAITools();
+        else if (typeof showToast === 'function') showToast('AI Tools loading...');
+    }));
+    row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
+        if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+    }));
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+        if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    wrap.appendChild(kicker);
+    wrap.appendChild(row);
+    menu.appendChild(wrap);
+}
+
 window.openMobileExploreApps = function() {
     var existing = document.getElementById('appsMenu');
     if (existing) { dismissSheet(existing); return; }
@@ -18964,6 +19871,12 @@ window.openMobileExploreApps = function() {
     header.appendChild(title);
     header.appendChild(closeBtn);
     menu.appendChild(header);
+    appendExploreTools(menu);
+    var appsKicker = document.createElement('div');
+    appsKicker.id = 'exploreAppsKicker';
+    appsKicker.className = 'explore-kicker';
+    appsKicker.textContent = 'APPS';
+    menu.appendChild(appsKicker);
 
     var grid = document.createElement('div');
     grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;';
@@ -20784,18 +21697,48 @@ function _renderGold(goldPricePerOz, btcMktCapT, btcSupply) {
 }
 
 // ── Live Treasury Data (CoinGecko API + government estimates) ──
+// Last good company treasury from the snapshot. Shown with an "as of" line when the
+// live snapshot comes back without companies, so the card is not an empty error.
+var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';
+
+function _treasuryHasCompanies(t) {
+    return !!(t && Array.isArray(t.companies) && t.companies.length);
+}
+
+function _treasuryAsOfText(ms) {
+    var d = new Date(ms);
+    if (!isFinite(d.getTime())) return '';
+    var when = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return 'Company data as of ' + when + ' · live feed unavailable';
+}
+
 function _renderTreasuryFromSnapshot(treasury, btcPrice) {
     var container = document.getElementById('treasuryData');
     if (!container) return;
-    if (!treasury || !treasury.companies || !treasury.companies.length) {
-        container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
-        return;
+    var asOf = 0;
+    if (_treasuryHasCompanies(treasury)) {
+        var at = Number(treasury.asOf) || Date.now();
+        try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: treasury, at: at })); } catch (e) {}
+        if (treasury.stale) asOf = at;
+    } else {
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(TREASURY_LAST_GOOD_KEY) || 'null'); } catch (e) { saved = null; }
+        if (!saved || !_treasuryHasCompanies(saved.treasury)) {
+            container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
+            return;
+        }
+        treasury = saved.treasury;
+        asOf = Number(saved.at) || Number(treasury.asOf) || 0;
     }
     _renderTreasury(container, {
         companies: treasury.companies,
         total_holdings: treasury.totalHoldings,
         total_value_usd: treasury.totalValueUsd
     }, btcPrice);
+    var note = asOf ? _treasuryAsOfText(asOf) : '';
+    if (note) {
+        container.innerHTML += '<div class="treasury-asof" style="text-align:center;margin-top:6px;font-size:0.65rem;color:var(--text-faint);">' + note + '</div>';
+    }
 }
 
 // Government holdings (updated from bitcointreasuries.net — no free API, so semi-static)

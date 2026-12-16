@@ -11,6 +11,7 @@
 // doc. Mirrored copies award no XP, tickets, or badges.
 
 const topicXp = require('./topicConversationXp');
+const seedGuard = require('./seedGuard');
 
 const FORUM_DAILY_MAX = 5;
 const FORUM_RATE_MS = 30 * 1000;
@@ -167,6 +168,18 @@ function acceptSummary(raw, fallback) {
     if (ADVICE_RE.test(s) || INJECTION_RE.test(s)) return fallback;
     if (s.length > SUMMARY_MAX) s = s.slice(0, SUMMARY_MAX - 1).trim() + '…';
     return s;
+}
+
+function seedRedaction(doc) {
+    if (!doc || typeof doc !== 'object') return false;
+    if (doc.seedBlocked === true) return true;
+    const body = String(doc.body != null ? doc.body : (doc.text || ''));
+    return body === seedGuard.BLOCKED_TEXT;
+}
+
+function seedText(text, doc) {
+    if (seedRedaction(doc)) return true;
+    return seedGuard.hasSeedPhrase(String(text || ''));
 }
 
 function looksLikeSeedPhrase(text) {
@@ -362,6 +375,7 @@ async function mirrorTopicPost(opts) {
     const postId = cleanToken(o.postId, 128);
     if (!db || !channelId || !postId) return { mirrored: false, reason: 'bad_id' };
     if (post.origin === 'forum') return { mirrored: false, reason: 'origin' };
+    if (seedText(post.text, post)) return { mirrored: false, reason: 'seed' };
     if (!post.parentId) {
         const built = buildForumPostDoc({
             channelId: channelId,
@@ -451,6 +465,7 @@ async function mirrorForumReplyToTopic(opts) {
     if (data.origin === 'topic' || data.origin === 'forum' || data.mirrorOf) {
         return { mirrored: false, reason: 'origin' };
     }
+    if (seedText(data.body, data)) return { mirrored: false, reason: 'seed' };
     const forumPostId = cleanToken(data.postId, 256);
     if (!forumPostId) return { mirrored: false, reason: 'no_post' };
     const forumSnap = await db.collection('forum_posts').doc(forumPostId).get();
@@ -592,7 +607,9 @@ async function syncTopicToForum(opts) {
     if (!incomingRemoved) {
         const api = topicApi();
         const prepared = api.preparePostText(text);
-        if (!prepared.ok || looksLikeSeedPhrase(prepared.text)) return { synced: false, reason: 'filter' };
+        if (!prepared.ok || looksLikeSeedPhrase(prepared.text) || seedText(prepared.text, after)) {
+            return { synced: false, reason: seedText(text, after) ? 'seed' : 'filter' };
+        }
         visibleText = prepared.text;
     }
     if (source.parentId) {
@@ -668,10 +685,25 @@ async function syncForumReplyEdit(opts) {
     const channelId = cleanToken(after.topicChannel || before.topicChannel, 80);
     const topicPostId = cleanToken(after.topicPost || before.topicPost, 256);
     if (!o.db || !channelId || !topicPostId) return { synced: false, reason: 'not_topic' };
+    const topicRef = o.db.collection('topic_discussions').doc(channelId).collection('posts').doc(topicPostId);
+    if (seedRedaction(after)) {
+        // Clear the public topic copy before the 30s pace and the lock check.
+        const snap = await topicRef.get();
+        if (!snap.exists) return { synced: false, reason: 'missing' };
+        const current = snap.data() || {};
+        if ((current.text || '') === '') return { synced: false, reason: 'seed' };
+        const patch = {
+            text: '',
+            mirrorSync: mirrorSyncOf('', true, current.hidden === true || after.hidden === true),
+        };
+        if (after.deleted === true || current.deleted === true) patch.deleted = true;
+        if (after.hidden === true || current.hidden === true) patch.hidden = true;
+        await topicRef.set(patch, { merge: true });
+        return { synced: true, reason: 'seed', topicPostId: topicPostId };
+    }
     if (before.body === after.body && before.deleted === after.deleted && before.hidden === after.hidden) {
         return { synced: false, reason: 'unchanged' };
     }
-    const topicRef = o.db.collection('topic_discussions').doc(channelId).collection('posts').doc(topicPostId);
     const snap = await topicRef.get();
     if (!snap.exists) return { synced: false, reason: 'missing' };
     const current = snap.data() || {};
