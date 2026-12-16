@@ -198,7 +198,8 @@ function factory(deps) {
 
     // Admin: one tap. Creates claimable cipher_wins rows (create-only ids) after
     // re-checking each recipient. Retry = call again; existing rows are skipped.
-    const adminApproveFactionPayout = functionsV1.https.onCall(async function (data, context) {
+    // App Check is required, same as the other admin payout callables.
+    const adminApproveFactionPayout = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async function (data, context) {
         requireAdmin(functionsV1, context);
         const raceId = String((data && data.raceId) || '');
         if (!/^[A-Za-z0-9_-]{1,40}$/.test(raceId) || !data || data.confirm !== 'APPROVE ' + raceId) {

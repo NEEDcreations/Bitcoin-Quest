@@ -147,7 +147,9 @@ test('held payout and non-readers do not gain these secrets', function () {
     const jobs = read('src/factionRaceJobs.js');
     const payout = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'));
     assert.ok(payout.indexOf('secrets') === -1);
-    assert.ok(payout.indexOf('runWith') === -1);
+    // runWith is allowed only for App Check (Dec 16); still no secrets.
+    const runWiths = payout.match(/runWith\([^)]*\)/g) || [];
+    runWiths.forEach(function (r) { assert.strictEqual(r, 'runWith({ enforceAppCheck: true })'); });
     const index = read('index.js');
     const bridge = index.slice(index.indexOf('exports.bridgeToTelegram'), index.indexOf('exports.claimSats'));
     assert.ok(bridge.indexOf('secrets') === -1);

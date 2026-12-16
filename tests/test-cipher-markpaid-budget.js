@@ -1,0 +1,308 @@
+// adminMarkCipherWinPaid monthly counting + audit + App Check, and
+// adminApproveFactionPayout export. In-memory Firestore only; nothing here
+// touches live data.
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const Module = require('module');
+
+const root = path.join(__dirname, '..');
+const fnRoot = path.join(root, 'functions');
+const { makeDb } = require('./helpers-fake-firestore');
+const budget = require(path.join(fnRoot, 'src/monthlySatsBudget'));
+
+let passed = 0;
+let failed = 0;
+const queue = [];
+function test(name, fn) { queue.push({ name: name, fn: fn }); }
+function read(rel) { return fs.readFileSync(path.join(root, rel), 'utf8'); }
+
+const MONTH = budget.monthKeyOf(Date.now());
+const PREV = (function () {
+    const p = MONTH.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 2, 15));
+    return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+})();
+const BKEY = 'payout_budget_monthly/' + MONTH;
+
+// One fake Firestore shared by the mocked admin module.
+let fake = null;
+function extend(f) {
+    const db = f.db;
+    const baseRef = db.collection;
+    function wrapRef(r) {
+        r.update = async function (patch) {
+            if (!Object.prototype.hasOwnProperty.call(db.store, r.path)) throw new Error('NOT_FOUND ' + r.path);
+            return db.runTransaction(async function (t) { t.update(r, patch); });
+        };
+        r.set = async function (data, opts) {
+            const clean = JSON.parse(JSON.stringify(data));
+            return db.runTransaction(async function (t) { t.set(r, clean, opts); });
+        };
+        r.create = async function (data) {
+            if (Object.prototype.hasOwnProperty.call(db.store, r.path)) {
+                const e = new Error('Document already exists: ' + r.path); e.code = 6; throw e;
+            }
+            db.store[r.path] = JSON.parse(JSON.stringify(data));
+        };
+        const baseColl = r.collection;
+        r.collection = function (name) { return wrapColl(baseColl.call(r, name), r.path + '/' + name); };
+        return r;
+    }
+    function wrapColl(c, prefix) {
+        const baseDoc = c.doc;
+        c.doc = function (id) { return wrapRef(baseDoc.call(c, id)); };
+        c.add = async function (data) {
+            const id = 'auto_' + Math.random().toString(36).slice(2);
+            db.store[prefix + '/' + id] = JSON.parse(JSON.stringify(data));
+            return { id: id };
+        };
+        c.where = function () { return c; };
+        c.get = async function () {
+            const docs = Object.keys(db.store).filter(function (k) {
+                return k.indexOf(prefix + '/') === 0 && k.slice(prefix.length + 1).indexOf('/') === -1;
+            }).map(function (k) { const v = JSON.parse(JSON.stringify(db.store[k])); return { id: k.split('/').pop(), exists: true, data: function () { return v; } }; });
+            return { docs: docs, size: docs.length, empty: !docs.length, forEach: function (cb) { docs.forEach(cb); } };
+        };
+        return c;
+    }
+    db.collection = function (name) { return wrapColl(baseRef.call(db, name), name); };
+    db.getAll = async function () { return Array.prototype.slice.call(arguments).map(function (r) {
+        const has = Object.prototype.hasOwnProperty.call(db.store, r.path);
+        const v = has ? JSON.parse(JSON.stringify(db.store[r.path])) : undefined;
+        return { exists: has, id: r.id, data: function () { return v; } };
+    }); };
+    return f;
+}
+function resetDb(seed) {
+    if (!fake) { fake = extend(makeDb({})); }
+    Object.keys(fake.db.store).forEach(function (k) { delete fake.db.store[k]; });
+    Object.assign(fake.db.store, JSON.parse(JSON.stringify(seed || {})));
+    return fake;
+}
+resetDb();
+
+const fakeAdmin = { apps: [{}], initializeApp: function () {}, firestore: function () { return fake.db; }, auth: function () { return {}; } };
+fakeAdmin.firestore.FieldValue = {
+    serverTimestamp: function () { return { __op: 'ts' }; },
+    delete: function () { return { __op: 'del' }; },
+    increment: function (n) { return { __op: 'inc', n: n }; },
+    arrayUnion: function () { return { __op: 'union', v: [] }; },
+};
+const origLoad = Module._load;
+Module._load = function (req) {
+    if (req === 'firebase-admin') return fakeAdmin;
+    return origLoad.apply(this, arguments);
+};
+const gifting = require(path.join(fnRoot, 'src/gifting.js'));
+const factionJobs = require(path.join(fnRoot, 'src/factionRaceJobs.js'));
+Module._load = origLoad;
+
+const ADMIN = { auth: { uid: 'admin1', token: { admin: true, firebase: { sign_in_provider: 'password' } } }, app: {} };
+const PLAYER = { auth: { uid: 'p1', token: { firebase: { sign_in_provider: 'password' } } }, app: {} };
+
+function monthDoc(committed) { const o = {}; o[BKEY] = { committedSats: committed, otherSats: 0, cipherCaughtUp: true }; return o; }
+function committed() { return (fake.db.store[BKEY] || {}).committedSats; }
+function win(id) { return fake.db.store['cipher_wins/' + id]; }
+function audit(id) { return fake.db.store['admin_audit_log/cipher_win_paid_' + id]; }
+async function mark(id, ctx) { return gifting.adminMarkCipherWinPaid.run({ winId: id }, ctx || ADMIN); }
+async function rejects(p) { try { await p; return null; } catch (e) { return e; } }
+
+test('counted when not counted: claimable win with no sharedBudgetMonth adds its amount and stamps the month', async function () {
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    await mark('w1');
+    assert.strictEqual(committed(), 1500);
+    assert.strictEqual(win('w1').status, 'paid');
+    assert.strictEqual(win('w1').sharedBudgetMonth, MONTH);
+});
+
+test('G1: old paying / unknown wins with no sharedBudgetMonth are counted now', async function () {
+    for (const st of ['paying', 'unknown', 'pending', 'held_budget']) {
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 300, status: st } }));
+        await mark('w1');
+        assert.strictEqual(committed(), 1300, st);
+        assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, st);
+    }
+});
+
+test('not double-counted when already reserved this month (paying, unknown)', async function () {
+    for (const st of ['paying', 'unknown']) {
+        resetDb(Object.assign(monthDoc(1500), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: st, sharedBudgetMonth: MONTH } }));
+        await mark('w1');
+        assert.strictEqual(committed(), 1500, st);
+        assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, st);
+        assert.strictEqual(audit('w1').addedSats, 0, st);
+    }
+});
+
+test('reserved in an earlier month and never released: not re-added, old stamp kept', async function () {
+    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'unknown', sharedBudgetMonth: PREV } }));
+    await mark('w1');
+    assert.strictEqual(committed(), 200);
+    assert.strictEqual(win('w1').sharedBudgetMonth, PREV);
+    assert.strictEqual(audit('w1').countedMonth, PREV);
+    assert.strictEqual(audit('w1').addedSats, 0);
+});
+
+test('G2: claimable / held_budget with a stale earlier-month stamp is not re-added (release clears the stamp)', async function () {
+    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable', sharedBudgetMonth: PREV } }));
+    await mark('w1');
+    assert.strictEqual(committed(), 200);
+});
+
+test('adds past the cap (records a payment already made), no over-cap confirm', async function () {
+    resetDb(Object.assign(monthDoc(99000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 121000, status: 'claimable', source: 'faction_race' } }));
+    await mark('w1');
+    assert.strictEqual(committed(), 220000);
+});
+
+test('audit doc written in the same transaction with admin, amount, previous status, month, committed before/after', async function () {
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'pending' } }));
+    await mark('w1');
+    const a = audit('w1');
+    assert.ok(a, 'audit doc exists');
+    assert.strictEqual(a.action, 'markCipherWinPaid');
+    assert.strictEqual(a.winId, 'w1');
+    assert.strictEqual(a.adminUid, 'admin1');
+    assert.strictEqual(a.amount, 500);
+    assert.strictEqual(a.prevStatus, 'pending');
+    assert.strictEqual(a.month, MONTH);
+    assert.strictEqual(a.addedSats, 500);
+    assert.strictEqual(a.committedBefore, 1000);
+    assert.strictEqual(a.committedAfter, 1500);
+    assert.ok(a.ts && typeof a.ts.ms === 'number', 'server timestamp');
+});
+
+test('repeat call does not double-count: announced paid win is refused; unannounced paid win only re-announces', async function () {
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    await mark('w1');
+    assert.strictEqual(committed(), 1500);
+    const e = await rejects(mark('w1'));
+    assert.ok(e && e.code === 'already-exists', 'third state refused: ' + (e && e.code));
+    assert.strictEqual(committed(), 1500);
+    // Nacho failed earlier: paid but not announced.
+    fake.db.store['cipher_wins/w1'].announced = false;
+    await mark('w1');
+    assert.strictEqual(committed(), 1500);
+    assert.strictEqual(audit('w1').prevStatus, 'claimable', 'audit keeps the first mark');
+});
+
+test('non-admin and signed-out callers are refused and nothing is written', async function () {
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    const e1 = await rejects(mark('w1', PLAYER));
+    const e2 = await rejects(mark('w1', {}));
+    assert.strictEqual(e1 && e1.code, 'permission-denied');
+    assert.strictEqual(e2 && e2.code, 'unauthenticated');
+    assert.strictEqual(committed(), 1000);
+    assert.strictEqual(win('w1').status, 'claimable');
+    assert.ok(!audit('w1'));
+});
+
+test('enforceAppCheck is set on adminMarkCipherWinPaid and adminApproveFactionPayout', function () {
+    const g = read('functions/src/gifting.js');
+    assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(g));
+    const j = read('functions/src/factionRaceJobs.js');
+    assert.ok(/const adminApproveFactionPayout = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(j));
+});
+
+test('adminApproveFactionPayout is exported from index.js and stays kill-switch gated', function () {
+    const idx = read('functions/index.js');
+    assert.ok(/^exports\.adminApproveFactionPayout = factionRace\.adminApproveFactionPayout;$/m.test(idx));
+    const ks = read('functions/src/killSwitch.js');
+    assert.ok(/'adminApproveFactionPayout'/.test(ks));
+});
+
+// ---- faction approve ----
+const v1 = require(require.resolve('firebase-functions/v1', { paths: [fnRoot] }));
+const realAdmin = {
+    firestore: { FieldValue: fakeAdmin.firestore.FieldValue },
+    auth: function () {
+        return { getUsers: async function (ids) {
+            return { users: ids.map(function (x) {
+                return { uid: x.uid, email: x.uid + '@example.com', emailVerified: true, metadata: { creationTime: new Date(Date.UTC(2025, 0, 1)).toUTCString() } };
+            }) };
+        } };
+    },
+};
+function factionFn() {
+    return factionJobs.factory({ functionsV1: v1, admin: realAdmin, db: { collection: function () { return fake.db.collection.apply(fake.db, arguments); }, runTransaction: function () { return fake.db.runTransaction.apply(fake.db, arguments); }, getAll: function () { return fake.db.getAll.apply(fake.db, arguments); } }, onDocumentWritten: function () { return function () {}; } }).adminApproveFactionPayout;
+}
+const RACE = 'race1';
+function raceSeed() {
+    const s = {};
+    s['faction_race_results/' + RACE] = { breakdownDone: true, winner: 'cyber_hornets', loser: 'honey_badgers', payoutStatus: 'awaiting_admin_approval', config: {} };
+    s['faction_race_results/' + RACE + '/breakdown/winners'] = { recipients: [{ uid: 'winuser1', username: 'w', sats: 121000, contribution: 5000 }] };
+    s['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [{ uid: 'loseuser1', username: 'l', sats: 210, contribution: 900 }] };
+    s['satoshiFavor/current/contributors/winuser1'] = { uid: 'winuser1', faction: 'cyber_hornets', factionPoints: 5000 };
+    s['satoshiFavor/current/contributors/loseuser1'] = { uid: 'loseuser1', faction: 'honey_badgers', factionPoints: 900 };
+    s['users/winuser1'] = { faction: 'cyber_hornets' };
+    s['users/loseuser1'] = { faction: 'honey_badgers' };
+    return s;
+}
+const APPROVE = { raceId: RACE, confirm: 'APPROVE ' + RACE };
+
+test('faction approve: admin-gated and confirm text required', async function () {
+    resetDb(raceSeed());
+    const fn = factionFn();
+    const e1 = await rejects(fn.run(APPROVE, PLAYER));
+    const e2 = await rejects(fn.run(APPROVE, {}));
+    const e3 = await rejects(fn.run({ raceId: RACE, confirm: 'yes' }, ADMIN));
+    assert.strictEqual(e1 && e1.code, 'permission-denied');
+    assert.strictEqual(e2 && e2.code, 'unauthenticated');
+    assert.strictEqual(e3 && e3.code, 'invalid-argument');
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 0);
+});
+
+test('faction approve: creates claimable cipher_wins rows for claimCipherWin, pays nothing, touches no budget', async function () {
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const res = await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+    const rows = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; });
+    assert.strictEqual(rows.length, 2);
+    rows.forEach(function (k) {
+        const r = fake.db.store[k];
+        assert.strictEqual(r.status, 'claimable');
+        assert.strictEqual(r.source, 'faction_race');
+        assert.strictEqual(r.adminApproved, true);
+        assert.ok(!r.sharedBudgetMonth);
+    });
+    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].amount, 121000);
+    assert.strictEqual(committed(), 1000, 'approval does not change the monthly counter');
+    const jobs = read('functions/src/factionRaceJobs.js');
+    const body = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'), jobs.indexOf('return { onFactionTotalsWritten'));
+    assert.ok(!/payInvoice|nwc|addCommittedIn|reserveIn|payout_budget_monthly/.test(body), 'no payment or budget write in approve');
+});
+
+test('faction approve: idempotent, a second approve creates no duplicate rows and does not reset a claimed row', async function () {
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    const fn = factionFn();
+    await fn.run(APPROVE, ADMIN);
+    fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status = 'paid';
+    const res2 = await fn.run(APPROVE, ADMIN);
+    const rows = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; });
+    assert.strictEqual(rows.length, 2);
+    assert.ok(res2.results.every(function (r) { return r.status === 'already_approved'; }), JSON.stringify(res2.results));
+    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status, 'paid');
+});
+
+test('faction approve: client call signature matches the handler', function () {
+    const c = read('faction-race-prizes.js');
+    assert.ok(/call\('adminApproveFactionPayout', \{ raceId: d\.raceId, confirm: 'APPROVE ' \+ d\.raceId \}\)/.test(c));
+});
+
+test('claimCipherWin reserves faction rows against the monthly cap (source check)', function () {
+    const g = read('functions/src/gifting.js');
+    const claim = g.slice(g.indexOf('const claimCipherWin = '), g.indexOf('function winForUser'));
+    assert.ok(/win\.source === 'faction_race' && win\.adminApproved === true/.test(claim));
+    assert.ok(/monthlyBudget\.decideCipherWinBudget\(/.test(claim));
+});
+
+(async function () {
+    for (const t of queue) {
+        try { await t.fn(); passed++; console.log('✅ ' + t.name); }
+        catch (e) { failed++; console.log('❌ ' + t.name + ': ' + (e && e.stack || e)); }
+    }
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+})();

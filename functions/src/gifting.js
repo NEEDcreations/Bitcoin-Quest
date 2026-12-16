@@ -1638,7 +1638,8 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
     return { wins: wins };
 });
 
-const adminMarkCipherWinPaid = functionsV1.https.onCall(async (data, context) => {
+// App Check is required, same as adminResolveCipherSatsClaim and claimCipherWin.
+const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async (data, context) => {
     requireAdmin(context);
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
@@ -1679,21 +1680,52 @@ const adminMarkCipherWinPaid = functionsV1.https.onCall(async (data, context) =>
         }
         shouldAnnounce = true;
         newlyPaid = true;
-        // Paying / unknown wins that already reserved stay counted. Unreserved
-        // prizes (claimable, pending, held_budget) are added even if the
-        // month is over the cap, because this records a payment that already
-        // happened or is being paid out of band. Counted against the current
-        // month (a December pot marked paid in January lands in January).
-        // Pots larger than the monthly cap can only be paid this way.
-        if (!win.sharedBudgetMonth && (win.status === 'pending' || win.status === 'claimable' || win.status === monthlyBudget.FACTION_HOLD_STATUS)) {
-            monthlyBudget.addCommittedIn(t, db, budgetPre, budgetDoc, amount);
+        // Count this win against the monthly counter unless it is already
+        // counted. Decided by sharedBudgetMonth, not by status:
+        // - no sharedBudgetMonth: never reserved (or a definite failure gave
+        //   the reservation back and cleared the field). Add it.
+        // - sharedBudgetMonth is this month: reserved this month at claim
+        //   time. Already counted, do not add again.
+        // - sharedBudgetMonth is an earlier month: reserved then, and the
+        //   reservation was never released (release clears the field), so it
+        //   is still counted in that earlier month. Do not add it again here,
+        //   and keep the old stamp so the win still points at the month that
+        //   counted it.
+        // Added even if the month goes over the cap, because this records a
+        // payment that already happened or is being paid out of band.
+        // Counted against the current month (a December pot marked paid in
+        // January lands in January). Pots larger than the monthly cap can
+        // only be paid this way.
+        const reservedMonth = String(win.sharedBudgetMonth || '');
+        const countNow = !reservedMonth;
+        const committedBefore = monthlyBudget.committedOf(budgetDoc, budgetPre.seedSats);
+        let committedAfter = committedBefore;
+        if (countNow) {
+            committedAfter = monthlyBudget.addCommittedIn(t, db, budgetPre, budgetDoc, amount);
         }
-        t.update(winRef, {
+        const winPatch = {
             status: 'paid',
             paidAt: admin.firestore.FieldValue.serverTimestamp(),
             paidBy: context.auth.uid,
             announced: true,
             payingAt: admin.firestore.FieldValue.delete(),
+        };
+        if (countNow) winPatch.sharedBudgetMonth = budgetPre.monthKey;
+        t.update(winRef, winPatch);
+        // Audit trail, written in the same transaction as the paid mark.
+        t.set(db.collection('admin_audit_log').doc('cipher_win_paid_' + winId), {
+            action: 'markCipherWinPaid',
+            winId: winId,
+            adminUid: context.auth.uid,
+            amount: Math.max(0, Math.floor(Number(amount) || 0)),
+            prevStatus: String(win.status || ''),
+            month: budgetPre.monthKey,
+            reservedMonth: reservedMonth,
+            countedMonth: reservedMonth || budgetPre.monthKey,
+            addedSats: countNow ? Math.max(0, Math.floor(Number(amount) || 0)) : 0,
+            committedBefore: committedBefore,
+            committedAfter: committedAfter,
+            ts: admin.firestore.FieldValue.serverTimestamp(),
         });
     });
 

@@ -10223,9 +10223,12 @@ exports.tctvDripTick = tctvDrip.tctvDripTick;
 const factionRace = require('./src/factionRaceJobs').factory({ functionsV1, admin, db, onDocumentWritten });
 exports.onFactionTotalsWritten = factionRace.onFactionTotalsWritten;
 exports.adminFactionRaceBreakdown = factionRace.adminFactionRaceBreakdown;
-// adminApproveFactionPayout (and the old Favor approve step) are NOT
-// exported, so a deploy can never ship them (Red Team #311). The handler
-// code stays in factionRaceJobs.js for reference; it is never deployed.
+// adminApproveFactionPayout is exported again so the admin "Approve & pay"
+// button works. It only creates claimable cipher_wins rows; players claim
+// them through claimCipherWin, which reserves against the monthly cap.
+// (It was not exported after Red Team #311.) The old Favor approve step
+// stays unexported.
+exports.adminApproveFactionPayout = factionRace.adminApproveFactionPayout;
 
 // Sitewide daily caps (unlocks + faucet). Admin-only settings; logged like
 // the kill switch. Not gated: admins can still change the numbers offline.
