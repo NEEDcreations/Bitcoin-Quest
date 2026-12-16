@@ -189,6 +189,21 @@
         '}',
         '@media (max-width:360px){',
         '#' + COUNT_ID + '{font-size:0.66rem;padding:4px 8px;letter-spacing:0;}',
+        '}',
+        /* Small 603BTC mark. Phones only. Beside the tree in December, and in */
+        /* that same spot above Today when the tree is not on the page. */
+        '#bqPhoneLogo{display:none;}',
+        '@media (max-width:1279px){',
+        '#bqPhoneLogo{display:flex;justify-content:center;align-items:center;pointer-events:none;}',
+        '#bqPhoneLogo img{display:block;width:72px;height:72px;max-width:72px;object-fit:contain;}',
+        '.home-inner > #bqPhoneLogo{width:100%;margin:6px auto 12px;}',
+        '#' + SLOT_ID + '{flex-direction:row;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:10px;}',
+        '#' + SLOT_ID + ' > #bqPhoneLogo{flex:0 0 72px;width:72px;margin:0;}',
+        '#' + SLOT_ID + ' > #' + ROOT_ID + '{flex:0 1 auto;width:auto;}',
+        '#' + SLOT_ID + ' > #' + CONTROLS_ID + '{flex:1 0 100%;}',
+        '}',
+        '@media (min-width:1280px){',
+        '#bqPhoneLogo{display:none !important;}',
         '}'
     ].join('');
 
@@ -739,6 +754,35 @@
         homeObserver.observe(home, { attributes: true, attributeFilter: ['class'] });
     }
 
+    var PHONE_LOGO_ID = 'bqPhoneLogo';
+
+    function rescuePhoneLogo(doc) {
+        var logo = doc.getElementById ? doc.getElementById(PHONE_LOGO_ID) : null;
+        var today = doc.getElementById ? doc.getElementById('todayCard') : null;
+        if (!logo || !today || !today.parentNode) return;
+        if (logo.parentNode === today.parentNode) return;
+        if (logo.parentNode && logo.parentNode.removeChild) logo.parentNode.removeChild(logo);
+        today.parentNode.insertBefore(logo, today);
+    }
+
+    function ensurePhoneLogo(doc) {
+        var today = doc.getElementById ? doc.getElementById('todayCard') : null;
+        var logo = doc.getElementById ? doc.getElementById(PHONE_LOGO_ID) : null;
+        if (!logo || !today || !today.parentNode) return null;
+        if (logo.parentNode === today.parentNode) return logo;
+        if (logo.parentNode && logo.parentNode.removeChild) logo.parentNode.removeChild(logo);
+        today.parentNode.insertBefore(logo, today);
+        return logo;
+    }
+
+    function parkPhoneLogo(doc, slot) {
+        var logo = doc.getElementById ? doc.getElementById(PHONE_LOGO_ID) : null;
+        if (!logo || !slot || !slot.insertBefore) return;
+        if (logo.parentNode === slot) return;
+        if (logo.parentNode && logo.parentNode.removeChild) logo.parentNode.removeChild(logo);
+        slot.insertBefore(logo, slot.firstChild);
+    }
+
     function themeInsertAnchor(home, doc) {
         var today = doc.getElementById ? doc.getElementById('todayCard') : null;
         if (today && today.parentNode) return { parent: today.parentNode, before: today };
@@ -755,6 +799,7 @@
 
     function applyChristmasTree(home, doc) {
         doc = doc || document;
+        rescuePhoneLogo(doc);
         ensureStyles(doc);
         var staleIds = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
         var s, stale;
@@ -792,6 +837,8 @@
         bindHomeObserver(home, doc);
         startTick(doc);
         syncVisibility(doc);
+        ensurePhoneLogo(doc);
+        parkPhoneLogo(doc, slot);
         return root;
     }
 
@@ -804,6 +851,7 @@
             homeObserver.disconnect();
             homeObserver = null;
         }
+        rescuePhoneLogo(doc);
         var ids = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
         var i, el;
         for (i = 0; i < ids.length; i++) {
@@ -819,6 +867,8 @@
         var home = doc.getElementById('home');
         if (!home) return null;
         clearTheme(home, doc);
+        ensureStyles(doc);
+        ensurePhoneLogo(doc);
         var theme = activeTheme(date);
         if (!theme) return null;
         theme.apply(home, doc);

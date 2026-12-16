@@ -19,28 +19,39 @@ var _annUnsub = null; // announcements live listener
 var _typingUnsub = null;
 var _typingDebTimer = null;
 var _myTypingUid = null; // uid of the local user, set when they start typing
+var _typingOn = false;
+var _typingWroteAt = 0;
+var TYPING_REFRESH_MS = 4000; // matches functions/src/scalingCounters.js
+
+function _gcTyperRef(uid) {
+    return db.collection('global_chat_meta').doc('typing').collection('typers').doc(uid);
+}
 
 function _gcSetTyping(isTyping) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof db === 'undefined') { console.warn('[TYPING] db not ready'); return; }
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
     if (!uid) { console.warn('[TYPING] no uid — not signed in'); return; }
     _myTypingUid = uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Someone';
-    var ref = db.collection('global_chat_meta').doc('typing');
+    var now = Date.now();
     if (isTyping) {
-        // Simplest reliable write: set the whole map field for this uid using dot-notation key
-        // This avoids serverTimestamp-in-nested-map bugs in SDK v8 compat mode
-        var entry = {};
-        entry[uid] = { username: username, at: Date.now() };
-        ref.set(entry, { merge: true }).then(function() {
+        // Write on the not-typing → typing edge, then at most every 4s while keys continue.
+        // Each person writes their own doc. set() on the shared typing doc treated
+        // dotted keys as literal field names and the rules rejected them.
+        if (_typingOn && (now - _typingWroteAt) < TYPING_REFRESH_MS) return;
+        _typingOn = true;
+        _typingWroteAt = now;
+        _gcTyperRef(uid).set({ username: username, at: now }).then(function() {
             console.log('[TYPING] wrote typing for', uid);
         }).catch(function(e) {
             console.warn('[TYPING] set failed:', e && e.code, e && e.message);
         });
     } else {
-        var delData = {};
-        delData[uid] = firebase.firestore.FieldValue.delete();
-        ref.set(delData, { merge: true }).catch(function(e) {
+        if (!_typingOn) return;
+        _typingOn = false;
+        _typingWroteAt = now;
+        _gcTyperRef(uid).delete().catch(function(e) {
             console.warn('[TYPING] clear failed:', e && e.code, e && e.message);
         });
     }
@@ -86,25 +97,36 @@ function _playTypingSound() {
     } catch(e) { /* Web Audio not available */ }
 }
 
+function _gcStopTyping() {
+    if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
+}
+
+function _gcTypingWanted() {
+    if (typeof _chatSurfaceOpen === 'function') return _chatSurfaceOpen();
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    return false;
+}
+
 function _gcSubscribeTyping() {
+    if (!_gcTypingWanted()) { _gcStopTyping(); return; }
     if (typeof db === 'undefined') return;
     if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
     var _prevTyperCount = 0;
-    var ref = db.collection('global_chat_meta').doc('typing');
+    var ref = db.collection('global_chat_meta').doc('typing').collection('typers')
+        .where('at', '>', Date.now() - 15000);
     _typingUnsub = ref.onSnapshot(function(snap) {
         var el = document.getElementById('gcTypingIndicator');
         if (!el) { console.warn('[TYPING:OBS] gcTypingIndicator not in DOM'); return; }
-        if (!snap.exists) { _prevTyperCount = 0; el.textContent = ''; return; }
-        var data = snap.data() || {};
         var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
         var suppressSelf = !!_typingDebTimer;
         var now = Date.now();
         var typers = [];
-        Object.keys(data).forEach(function(uid) {
-            if (uid === myUid && suppressSelf) return;
-            var entry = data[uid];
-            var atMs = entry.at && typeof entry.at.toMillis === 'function' ? entry.at.toMillis() : (typeof entry.at === 'number' ? entry.at : 0);
-            if (atMs && (now - atMs) > 10000) return; // stale
+        snap.forEach(function(doc) {
+            if (doc.id === myUid && suppressSelf) return;
+            var entry = doc.data() || {};
+            var atMs = typeof entry.at === 'number' ? entry.at : 0;
+            if (!atMs || (now - atMs) > 10000) return;
             typers.push(entry.username || 'Someone');
         });
         // Play sound only on 0→1 transition (someone starts typing)
@@ -122,6 +144,12 @@ function _gcSubscribeTyping() {
         }
         el.textContent = text;
     }, function() {});
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden') { _gcStopTyping(); return; }
+        if (_gcTypingWanted()) _gcSubscribeTyping();
+    });
 }
 var _lastSendTime = 0;
 
@@ -583,6 +611,7 @@ function renderGlobalChat() {
     // Start listening for messages and typing indicators
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 function startChatListener() {
@@ -726,7 +755,8 @@ function renderChatMessages(msgs) {
             nameStyle += 'cursor:pointer;';
             var nameUid = isNacho ? 'nacho-bot' : (m.uid || '');
             if (typeof usernameTagHtml === 'function') {
-                nameHtml = usernameTagHtml(m.name || 'Anon', nameUid, { at: false });
+                // Faction names (Honey Badger black, Hornet yellow) keep their color inside the profile link.
+                nameHtml = usernameTagHtml(m.name || 'Anon', nameUid, { at: false, style: _factionStyle ? 'color:inherit;' : '' });
             } else {
                 nameClick = gcUidOk(String(m.uid || '')) ? ' data-gc-action="profile" data-id="' + esc(String(m.uid)) + '"' : '';
                 nameHtml = esc(m.name || 'Anon');
@@ -738,7 +768,7 @@ function renderChatMessages(msgs) {
             ? window._idBadgeSlotHtml(m.uid, { hasCoreContributor: !!m.hasCoreContributor })
             : ((!isNacho && m.hasCoreContributor) ? ' <span title="Core Contributor — BIP Breakthrough" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;vertical-align:middle;">🔧 Core Contributor</span>' : '');
         _coreTitle += (!isNacho && m.hasFactionChampion) ? (function(){ var _fl = ({'🐝👑':'Hive Mind Champion','🦡👑':"Honey Badger Don't Care Champion",'🐝🛡️':'Still Buzzing','🦡🛡️':"Badger Don't Quit"})[m.factionRaceFlair]; return _fl ? ' <span title="Faction race" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">' + esc(m.factionRaceFlair + ' ' + _fl) + '</span>' : null; })() || ' <span title="Faction race champion" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">👑 Race Champion</span>' : '';
-        html += '<span style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + nameHtml + _coreTitle + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
+        html += '<span class="notranslate" translate="no" style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + nameHtml + _coreTitle + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
         html += '<span style="font-size:0.6rem;color:var(--text-faint);">' + timeAgo(m.ts) + '</span>';
         if (myUid && !isDeleted) {
             html += '<span data-reply-id="' + esc(m._id) + '" data-reply-name="' + esc(m.name || 'Anon') + '" data-reply-text="' + esc((m.text||'').substring(0,50)) + '" onclick="setChatReply(this.dataset.replyId,this.dataset.replyName,this.dataset.replyText)" style="cursor:pointer;font-size:0.6rem;color:var(--text-faint);margin-left:auto;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Reply">↩️</span>';
@@ -757,15 +787,15 @@ function renderChatMessages(msgs) {
             var _replyId = m.replyTo || '';
             html += '<div data-reply-to="' + esc(_replyId) + '" onclick="window._scrollToChatMsg(this.dataset.replyTo)" style="padding:5px 10px;margin-bottom:6px;border-left:3px solid #6366f1;font-size:0.72rem;color:var(--text);border-radius:4px;background:rgba(99,102,241,0.12);cursor:pointer;transition:background 0.15s;" onmouseover="this.style.background=\'rgba(99,102,241,0.22)\'" onmouseout="this.style.background=\'rgba(99,102,241,0.12)\'">';
             html += '<span style="font-weight:700;color:#818cf8;font-size:0.7rem;display:block;margin-bottom:1px;">' + (typeof usernameTagHtml === 'function' ? usernameTagHtml(m.replyToName, (typeof resolveUsernameUid === 'function' ? resolveUsernameUid(m.replyToName, '') : ''), { at: false }) : esc(m.replyToName)) + '</span>';
-            html += '<span style="color:var(--text-muted);">' + esc((m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
+            html += '<span class="notranslate" translate="no" style="color:var(--text-muted);">' + esc(_gcSeedMask(m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
             html += '</div>';
         }
         if (m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
             html += '<img src="' + esc(m.text) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy">';
-            if (m.caption) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-top:4px;') : '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(m.caption), m.mentionUid) + '</div>';
+            if (m.caption) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-top:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(_gcSeedMask(m.caption)), m.mentionUid) + '</div>';
         } else if (m.imageUrl || m.gifUrl) {
             var mediaSrc = m.imageUrl || m.gifUrl;
-            if (m.text) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-bottom:4px;') : '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(m.text), m.mentionUid) + '</div>';
+            if (m.text) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-bottom:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(m.text), m.mentionUid) + '</div>';
             if (m.gifUrl && /\.mp4(\?|$)/i.test(mediaSrc)) {
                 // Telegram MP4 animations need a video element, not img
                 html += '<video src="' + esc(mediaSrc) + '" autoplay loop muted playsinline style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;" onerror="this.style.display=\'none\'"></video>';
@@ -773,7 +803,7 @@ function renderChatMessages(msgs) {
                 html += '<img src="' + esc(mediaSrc) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\'">';
             };
         } else {
-            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(m.text || ''), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
+            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
         }
         var reactions = m.reactions || {};
         var hasReactions = Object.keys(reactions).length > 0;
@@ -895,7 +925,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261209_v2805';
+        s.src = 'quests.js?v=20261210_v2860';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;
@@ -975,7 +1005,9 @@ function _chatMentionTargets(text) {
 // allowlist render, and the src is a fixed same-origin path. User-made emojis
 // can be added later by extending this registry from a server-approved list.
 var CUSTOM_EMOJIS = {
-    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' }
+    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' },
+    // Orange GM (Phil, Dec 5). Typed "GM" stays plain text; only the :gm: shortcode renders.
+    gm: { src: '/assets/emoji/gm.svg', alt: 'GM', keywords: 'gm good morning hello hi greeting orange' }
 };
 function _customEmojiImg(id) {
     var e = CUSTOM_EMOJIS[id];
@@ -1556,6 +1588,12 @@ function _gcActiveEl(id) {
 }
 
 // ---- Send Message ----
+// Seed phrase guard: a message that slipped through renders as the blocked line
+// until the server hides it.
+function _gcSeedMask(t) {
+    return typeof window.bqSeedMask === 'function' ? window.bqSeedMask(t) : t;
+}
+
 window.sendGlobalChat = function() {
     // Clear typing indicator immediately on send
     _gcClearTyping();
@@ -1564,6 +1602,9 @@ window.sendGlobalChat = function() {
     var _gp = document.getElementById('gifPicker'); if (_gp) _gp.remove();
     // Check for pending image/GIF — send it (with optional caption text)
     if (window._chatPendingImage) {
+        // Seed phrase guard: a caption that looks like a seed phrase is never sent.
+        var _seedCap = _gcActiveInput();
+        if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([_seedCap ? _seedCap.value : ''])) return;
         var imgData = window._chatPendingImage;
         var imgBlob = window._chatPendingImageBlob;
         var imgType = window._chatPendingImageType;
@@ -1586,6 +1627,9 @@ window.sendGlobalChat = function() {
     if (!input) return;
     var text = input.value.trim();
     if (!text) return;
+
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
 
     // Validation
     if (text.length > MAX_MSG_LENGTH) {
@@ -1670,7 +1714,7 @@ window.sendGlobalChat = function() {
     // Clear reply banner
     var replyData = {};
     if (_replyTo) {
-        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: _replyTo.text};
+        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: (typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text)};
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -1715,8 +1759,8 @@ window.sendGlobalChat = function() {
         if (_sb) { _sb.disabled = false; _sb.textContent = 'Send'; }
         // Track for daily challenge
         try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_chat_sent_' + _t, 'true'); } catch(e) {}
-        // Increment global chat counter
-        db.collection('stats').doc('global').set({ chatMessages: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {});
+        // Chat count is folded from shards by onChatMessageCreated. A client
+        // increment here double-counted and wrote the hot stats/global doc.
         // Raid Boss: chat message
         if (typeof window._raidOnChatMessage === 'function') window._raidOnChatMessage();
         if (docRef && docRef.id) {
@@ -1885,6 +1929,7 @@ window.editChatMsg = function(msgId, currentText) {
     if (!newText) { if (typeof showToast === 'function') showToast('Message cannot be empty'); return; }
     if (newText === currentText) return;
     if (newText.length > 300) { if (typeof showToast === 'function') showToast('Too long — max 300 chars'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([newText])) return;
     db.collection(CHAT_COLLECTION).doc(msgId).update({
         text: newText,
         editCount: firebase.firestore.FieldValue.increment(1),
@@ -2068,6 +2113,9 @@ function createChatOverlay() {
     // thread does not chain into the page behind the panel.
     var style = document.createElement('style');
     style.textContent = '@media(min-width:901px){#chatOverlay{max-width:400px;right:16px;left:auto;border-radius:16px 16px 0 0;height:calc(100vh - var(--chat-title-bottom, 12px) - 8px)!important;max-height:none!important;}}' +
+        // Phones: size by the visible viewport (dvh) and stay under the top inset, so
+        // iOS Safari toolbars and the Dynamic Island never cover the header. vh is the fallback.
+        '@media(max-width:900px){#chatOverlay{height:92vh!important;height:92dvh!important;max-height:calc(100vh - env(safe-area-inset-top, 0px))!important;max-height:calc(100dvh - env(safe-area-inset-top, 0px))!important;}}' +
         '#chatOverlay,#chatOverlayBody,#globalChatMessages,#overlayAnnouncementsBody,#overlayDMsBody,#chatAutocomplete,#gifResults,#emojiGrid{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}' +
         '#globalChatMessages:has(#chatPinnedBanner){padding-top:0!important;}' +
         '#globalChatMessages #chatPinnedBanner{top:0;}' +
@@ -2112,7 +2160,7 @@ function bindChatTitleClearance() {
 }
 
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -2218,7 +2266,7 @@ window.toggleChatOverlay = function() {
         _overlayTab = 'global';
         // Render Satoshi's Favor banner
         if (typeof window._renderFavorChatBanner === 'function') window._renderFavorChatBanner();
-        if (!_bgChatUnsub && typeof db !== 'undefined' && db) startUnreadTracker();
+        stopUnreadTracker();
         history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash);
     }
 
@@ -2248,12 +2296,16 @@ window.toggleChatOverlay = function() {
         // Unsubscribe when closing
         if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
         if (_annUnsub) { _annUnsub(); _annUnsub = null; }
+        _gcStopTyping();
+        stopUnreadTracker();
+        refreshClosedChatBadge();
     }
 };
 
 var _overlayTab = 'global';
 
 function renderOverlayChat() {
+    _gcStopTyping();
     var body = document.getElementById('chatOverlayBody');
     if (!body) return;
 
@@ -2454,6 +2506,7 @@ function renderOverlayChat() {
 
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 window._switchOverlayTab = function(tab) {
@@ -2665,6 +2718,48 @@ window.showReactPicker = function(msgId, btnEl) {
         document.addEventListener('click', _reactPickerDismiss);
     }, 50);
 };
+// Reaction helpers: the message on screen, a one-user reaction patch, and the field path.
+function _gcReactMsg(msgId) {
+    var m = gcMsgFor(msgId);
+    if (m) return m;
+    var all = window._chatAllMsgs || [];
+    for (var i = 0; i < all.length; i++) { if (all[i] && all[i]._id === msgId) return all[i]; }
+    return null;
+}
+// Sets (on=true) or clears (on=false) this user's entry under one emoji in the in-memory
+// message. Returns true when the message was found and the list changed.
+function _gcPaintReaction(msgId, emoji, uid, on) {
+    var m = _gcReactMsg(msgId);
+    if (!m) return false;
+    if (!m.reactions || typeof m.reactions !== 'object') m.reactions = {};
+    var users = Array.isArray(m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
+    var idx = users.indexOf(uid);
+    if (on && idx === -1) users.push(uid);
+    else if (!on && idx !== -1) users.splice(idx, 1);
+    else return false;
+    if (users.length === 0) delete m.reactions[emoji]; else m.reactions[emoji] = users;
+    return true;
+}
+// Field path for one emoji under reactions. FieldPath keeps odd characters in the key from
+// being read as a path separator.
+function _gcReactPath(emoji) {
+    if (typeof firebase !== 'undefined' && firebase.firestore && firebase.firestore.FieldPath) return new firebase.firestore.FieldPath('reactions', emoji);
+    return /[.~*\/\[\]\x60]/.test(emoji) ? null : 'reactions.' + emoji;
+}
+// After a removal saved, drop this emoji key only if the stored array is empty right now,
+// checked inside a transaction. Runs after the paint. A failure here is ignored.
+function _gcCleanEmptyReaction(ref, path, emoji) {
+    if (typeof db === 'undefined' || !db || typeof db.runTransaction !== 'function') return;
+    db.runTransaction(function(tx) {
+        return tx.get(ref).then(function(doc) {
+            if (!doc.exists) return;
+            var r = doc.data().reactions;
+            if (!r || typeof r !== 'object') return;
+            if (!Array.isArray(r[emoji]) || r[emoji].length !== 0) return;
+            tx.update(ref, path, firebase.firestore.FieldValue.delete());
+        });
+    }).catch(function() {});
+}
 window.toggleReaction = function(msgId, emoji) {
     // Close any open picker immediately — prevents stale btnEl / dismissPicker race
     var _openPicker = document.getElementById('reactPicker');
@@ -2683,29 +2778,46 @@ window.toggleReaction = function(msgId, emoji) {
     var uid = auth.currentUser.uid;
     var ref = db.collection(CHAT_COLLECTION).doc(msgId);
 
-    ref.get().then(function(doc) {
-        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
-        var data = doc.data();
-        var reactions = data.reactions || {};
-        var users = reactions[emoji] || [];
-        var idx = users.indexOf(uid);
-
-        if (idx !== -1) {
-            // Remove reaction
-            users.splice(idx, 1);
-        } else {
-            // Add reaction
-            users.push(uid);
+    // Decide from the message already on screen, paint at once, then write only this
+    // user's entry. No read before the write, so nothing waits on the network.
+    function fail(already, e) {
+        console.error('[CHAT] Reaction error:', e);
+        // Undo the on-screen change by applying the opposite for this user only.
+        if (_gcPaintReaction(msgId, emoji, uid, already)) renderChatMessages(window._chatAllMsgs);
+        if (e && e.code === 'not-found') return;
+        if (typeof showToast === 'function') showToast('\u26a0\ufe0f Reaction failed \u2014 try again');
+    }
+    function go(already) {
+        var path = _gcReactPath(emoji);
+        if (!path) return;
+        if (_gcPaintReaction(msgId, emoji, uid, !already)) renderChatMessages(window._chatAllMsgs);
+        if (!already) {
             var _rc = parseInt(localStorage.getItem('btc_chat_reactions') || '0'); localStorage.setItem('btc_chat_reactions', String(_rc + 1));
         }
-
-        if (users.length === 0) {
-            delete reactions[emoji];
-        } else {
-            reactions[emoji] = users;
+        var FV = firebase.firestore.FieldValue;
+        // A removal only ever removes this user. The screen can be stale, so the whole
+        // key is never deleted from what the screen shows.
+        var val = already ? FV.arrayRemove(uid) : FV.arrayUnion(uid);
+        var p;
+        try { p = ref.update(path, val); } catch (err) { fail(already, err); return; }
+        if (p && typeof p.catch === 'function') {
+            p.catch(function(e) { fail(already, e); });
+            if (already && typeof p.then === 'function') p.then(function() { _gcCleanEmptyReaction(ref, path, emoji); }, function() {});
         }
+    }
 
-        return ref.update({ reactions: reactions });
+    var msg = _gcReactMsg(msgId);
+    if (msg) {
+        var cur = (msg.reactions && Array.isArray(msg.reactions[emoji])) ? msg.reactions[emoji] : [];
+        go(cur.indexOf(uid) !== -1);
+        return;
+    }
+    // Message not in memory (should not happen from the chat list): read once to decide.
+    ref.get().then(function(doc) {
+        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
+        var r = doc.data().reactions || {};
+        var users = Array.isArray(r[emoji]) ? r[emoji] : [];
+        go(users.indexOf(uid) !== -1);
     }).catch(function(e) {
         console.error('[CHAT] Reaction error:', e);
         if (typeof showToast === 'function') showToast('⚠️ Reaction failed — try again');
@@ -2831,6 +2943,7 @@ window.enlargeChatImage = function(src) {
 };
 
 window.sendGifMessage = function(url, caption) {
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     if (!url) return;
     if (!isAllowedChatMediaUrl(url)) {
         if (typeof showToast === 'function') showToast('GIF source not allowed');
@@ -2869,7 +2982,7 @@ window.sendGifMessage = function(url, caption) {
     if (_replyTo) {
         msgData.replyTo = _replyTo._id;
         msgData.replyToName = _replyTo.name;
-        msgData.replyToText = _replyTo.text;
+        msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text;
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -3286,6 +3399,7 @@ window.cancelImagePreview = function() {
 
 function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
     if (!auth || !auth.currentUser) return;
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     // C2: Validate data URL is actually an image (kept for safety; we now primarily use the Blob)
     if (dataUrl && dataUrl.startsWith('data:') && !dataUrl.startsWith('data:image/')) {
         if (typeof showToast === 'function') showToast('Invalid image format');
@@ -3344,7 +3458,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
             if (replyCopy) {
                 msgData.replyTo = replyCopy.id;
                 msgData.replyToName = replyCopy.name;
-                msgData.replyToText = replyCopy.text;
+                msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(replyCopy.text) : replyCopy.text;
             }
 
             return sendWithFreshUsername(function(name) {
@@ -4174,48 +4288,18 @@ if (document.readyState === 'loading') {
 }
 
 // ---- Online Users Counter ----
-var _presenceInterval = null;
-
+// The signed-in bundle (messaging.js) is the only presence writer and the
+// only reader of stats/online. This used to list every presence doc per tab.
 function initPresence() {
-    if (_presenceInterval) return;
-    if (typeof db === 'undefined' || !db) return;
-
-    // Write presence heartbeat every 60s
-    function writePresence() {
-        if (!auth || !auth.currentUser) return;
-        var uid = auth.currentUser.uid;
-        var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
-        db.collection('presence').doc(uid).set({
-            uid: uid,
-            name: username || 'Anon',
-            lastSeen: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(function() {});
-    }
-
-    writePresence();
-    _presenceInterval = setInterval(writePresence, 60000);
-
-    // Count online users (poll every 2 min instead of real-time listener to save reads)
-    function pollPresence() {
-        var threeMinAgo = new Date(Date.now() - 180000);
-        db.collection('presence')
-            .where('lastSeen', '>', threeMinAgo)
-            .get().then(function(snap) {
-                updateOnlineCount(snap.size);
-            }).catch(function() {
-                updateOnlineCount(0);
-            });
-    }
-    pollPresence();
-    setInterval(pollPresence, 120000);
+    if (typeof window.bqStartPresence === 'function') window.bqStartPresence();
+    var agg = window._bqOnlineAgg;
+    if (agg && agg.fresh && typeof agg.count === 'number') updateOnlineCount(agg.count);
 }
 
 function updateOnlineCount(count) {
-    // Update bottom nav Chat label
-    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
-    if (chatLabel) {
-        chatLabel.innerHTML = 'Chat' + (count > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + count + '</span>' : '');
-    }
+    // The phone Chat slot uses a live dot. The count stays in the chat header.
+    var live = document.getElementById('bnavChatLive');
+    if (live) live.title = count > 0 ? (count + ' online') : '';
 
     // Update desktop overlay button
     var chatBtn = document.getElementById('chatOverlayBtn');
@@ -4249,13 +4333,8 @@ if (typeof auth !== 'undefined' && auth) {
     });
 }
 
-// Cleanup on page unload
-window.addEventListener('beforeunload', function() {
-    if (auth && auth.currentUser && typeof db !== 'undefined') {
-        // Mark as offline by setting lastSeen far in the past
-        navigator.sendBeacon && db.collection('presence').doc(auth.currentUser.uid).delete();
-    }
-});
+// Closing the tab stops the heartbeat. The unload delete was not a real
+// beacon, so the count drops after the 3-minute window instead.
 
 // ---- Chat Rules Modal ----
 window.showChatRules = function() {
@@ -4296,37 +4375,64 @@ var _unreadChatCount = 0;
 var _lastSeenChatTs = parseInt(localStorage.getItem('btc_chat_last_seen') || '0');
 var _bgChatUnsub = null;
 
+function _chatSurfaceOpen() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    // The overlay keeps #globalChatMessages in the DOM after it slides away,
+    // so that id is not a sign the chat screen is open.
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    if (document.getElementById('chatContent')) return true;
+    return false;
+}
+
+function stopUnreadTracker() {
+    if (_bgChatUnsub) { _bgChatUnsub(); _bgChatUnsub = null; }
+}
+
+function _applyChatTail(snapshot) {
+    var count = 0;
+    snapshot.forEach(function(doc) {
+        var d = doc.data();
+        if (d.ts) {
+            var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
+            if (msgTs > _lastSeenChatTs) count++;
+        }
+    });
+    _unreadChatCount = count;
+    updateChatUnreadBadge();
+    try {
+        var _pv = [];
+        snapshot.forEach(function(doc) {
+            var pd = doc.data() || {};
+            pd._id = doc.id;
+            if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+            if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+            _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+        });
+        window._bqChatPreview = _pv.slice(0, 5).reverse();
+        document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+    } catch (ePv) {}
+}
+
+function refreshClosedChatBadge() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (_chatSurfaceOpen()) return;
+    if (typeof db === 'undefined' || !db) return;
+    try { if (!localStorage.getItem('hasUsedChat')) return; } catch (e) { return; }
+    db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
+        if (_chatSurfaceOpen()) return;
+        _applyChatTail(snapshot);
+    }).catch(function() {});
+}
+
 function startUnreadTracker() {
+    // Live listener only while the chat screen is open and the tab is visible.
+    // A closed tab used to keep this listener forever, one read per message per tab.
+    if (!_chatSurfaceOpen()) { stopUnreadTracker(); return; }
     if (_bgChatUnsub || typeof db === 'undefined' || !db) return;
     _bgChatUnsub = db.collection(CHAT_COLLECTION)
         .orderBy('ts', 'desc')
         .limit(10)
-        .onSnapshot(function(snapshot) {
-            var count = 0;
-            snapshot.forEach(function(doc) {
-                var d = doc.data();
-                if (d.ts) {
-                    var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
-                    if (msgTs > _lastSeenChatTs) count++;
-                }
-            });
-            _unreadChatCount = count;
-            updateChatUnreadBadge();
-            // Desktop side rail: share this existing 10-message listener for the
-            // chat preview instead of opening a second one.
-            try {
-                var _pv = [];
-                snapshot.forEach(function(doc) {
-                    var pd = doc.data() || {};
-                    pd._id = doc.id;
-                    if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
-                    if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
-                    _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
-                });
-                window._bqChatPreview = _pv.slice(0, 5).reverse();
-                document.dispatchEvent(new CustomEvent('bq:chat-preview'));
-            } catch (ePv) {}
-        }, function() {});
+        .onSnapshot(_applyChatTail, function() {});
 }
 window.startUnreadTracker = startUnreadTracker;
 
@@ -4397,13 +4503,20 @@ if (_origToggleChatOverlay) {
     };
 }
 
-// Only start unread tracker if user has previously opened chat (saves Firestore reads)
-// The tracker will auto-start on first chat open instead
+// Closed chat does not keep a live listener. One read of the last 10 messages
+// seeds the badge and the desktop preview, then again every 3 minutes while visible.
 if (localStorage.getItem('hasUsedChat')) {
-    setTimeout(function() {
-        if (typeof db !== 'undefined' && db) startUnreadTracker();
-        else setTimeout(function() { if (typeof db !== 'undefined' && db) startUnreadTracker(); }, 5000);
-    }, 10000); // Delay 10s to let more critical loads go first
+    setTimeout(refreshClosedChatBadge, 10000);
+    setInterval(refreshClosedChatBadge, 3 * 60 * 1000);
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden' || _chatSurfaceOpen()) {
+            stopUnreadTracker();
+            return;
+        }
+        refreshClosedChatBadge();
+    });
 }
 
 // ---- Lookup User by Username (for clickable @mentions) ----
