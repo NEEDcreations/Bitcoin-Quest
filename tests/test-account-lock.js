@@ -1637,6 +1637,40 @@ function noSeedAnywhere(store) {
         assert.ok(/fieldMap: \{ bio: 'artistProfile\.bio' \}/.test(src));
     });
 
+    // ---- #322 N-1: seed-locked accounts and Premium
+    await test('#322 N-1: lock blocks Premium checkout, claim-by-email and allowance; portal stays open so a locked user can cancel', async function () {
+        const db = makeDb({ 'account_locks/bobUid0002': { locked: true, reason: 'seed_phrase' } });
+        const target = {};
+        ['createPremiumCheckout', 'claimPremiumByEmail', 'claimPremiumAllowance', 'createPremiumPortal', 'getPremiumStatus'].forEach(function (n) { target[n] = fakeCallable(n); });
+        const gated = accountLock.gateLockedCallables(target, accountLock.lockGatedNames(require(path.join(root, 'functions', 'src', 'killSwitch.js')).gatedNames()), {
+            getDb: function () { return db; },
+            HttpsError: Error,
+            verifyIdToken: async function (t) { if (!tokens[t]) throw new Error('bad'); return { uid: tokens[t] }; },
+        });
+        for (const n of ['createPremiumCheckout', 'claimPremiumByEmail', 'claimPremiumAllowance']) {
+            assert.ok(gated.indexOf(n) !== -1, n + ' gated');
+            const res = fakeRes();
+            await target[n]({ method: 'POST', headers: { authorization: 'Bearer tok-locked' } }, res);
+            assert.strictEqual(res.code, 403, n);
+            assert.strictEqual(res.body.error.details.code, 'account_locked', n);
+            assert.strictEqual(target[n].calls.length, 0, n + ' handler not run for locked account');
+            const ok = fakeRes();
+            await target[n]({ method: 'POST', headers: { authorization: 'Bearer tok-free' } }, ok);
+            assert.strictEqual(ok.code, 200, n + ' unlocked passes');
+        }
+        for (const n of ['createPremiumPortal', 'getPremiumStatus']) {
+            assert.ok(gated.indexOf(n) === -1, n + ' not gated');
+            const res = fakeRes();
+            await target[n]({ method: 'POST', headers: { authorization: 'Bearer tok-locked' } }, res);
+            assert.strictEqual(res.code, 200, n + ' stays open to a locked account');
+        }
+        const idx = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+        ['createPremiumCheckout', 'claimPremiumByEmail', 'claimPremiumAllowance'].forEach(function (n) {
+            assert.ok(idx.indexOf('exports.' + n + ' = premiumFns.' + n) !== -1, n + ' exported');
+        });
+        assert.ok(accountLock.lockGatedNames([]).indexOf('createPremiumPortal') === -1, 'createPremiumPortal not in lock list');
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

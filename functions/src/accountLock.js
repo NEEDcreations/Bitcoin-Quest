@@ -1099,7 +1099,12 @@ function gateCallable(fn, opts) {
 function lockGatedNames(killSwitchGated) {
     const extra = ['claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'confirmTipSent',
         'resetLightningAddressOnce', 'resetLightningAddress', 'openGift', 'dailySpin', 'claimNachoChatTicket',
-        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice'];
+        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice',
+        // #322 N-1 (Red Team): seed-locked accounts cannot buy Premium, claim a
+        // Premium purchase by email, or claim the Premium allowance.
+        // createPremiumPortal is deliberately NOT listed so a locked user can
+        // still cancel a subscription (see index.js).
+        'createPremiumCheckout', 'claimPremiumByEmail', 'claimPremiumAllowance'];
     const all = (killSwitchGated || []).concat(extra);
     const seen = {};
     return all.filter(function (n) {

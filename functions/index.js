@@ -10060,6 +10060,10 @@ const premiumFns = bindPremium(functionsV1, {
 });
 exports.createPremiumCheckout = premiumFns.createPremiumCheckout;
 exports.premiumPublicCheckout = premiumFns.premiumPublicCheckout;
+// #322 N-1: createPremiumPortal stays OPEN to seed-locked accounts on purpose,
+// so a locked user can still open the billing portal and cancel. It is not in
+// accountLock.lockGatedNames. createPremiumCheckout, claimPremiumByEmail and
+// claimPremiumAllowance are.
 exports.createPremiumPortal = premiumFns.createPremiumPortal;
 exports.claimPremiumByEmail = premiumFns.claimPremiumByEmail;
 exports.getPremiumStatus = premiumFns.getPremiumStatus;
