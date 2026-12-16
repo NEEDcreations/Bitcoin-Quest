@@ -2836,6 +2836,20 @@ test('F2-R: a failed expire never throws (checkout and sweep still answer); late
     assert.strictEqual(a.db.store.get('premium_counters/founders').sold, 499);
 });
 
+test("#322 N-2: Founders' Lifetime orders store the L5 policy id; other plans keep the final-sale id", async function () {
+    assert.strictEqual(pricing.FOUNDERS_REFUND_POLICY.id, 'founders_l5_2026_12_08');
+    const a = setup();
+    const f = await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ctx('old'));
+    assert.strictEqual(f.refundPolicy, 'founders_l5_2026_12_08', 'checkout response');
+    assert.strictEqual(a.db.store.get('premium_orders/' + f.orderId).refundPolicy, 'founders_l5_2026_12_08', 'order doc');
+    for (const plan of ['monthly', 'yearly']) {
+        const b = setup();
+        const o = await b.h.createPremiumCheckout({ plan: plan, rail: 'card' }, ctx('new'));
+        assert.strictEqual(o.refundPolicy, pricing.REFUND_POLICY.id, plan + ' response');
+        assert.strictEqual(b.db.store.get('premium_orders/' + o.orderId).refundPolicy, pricing.REFUND_POLICY.id, plan + ' order doc');
+    }
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }

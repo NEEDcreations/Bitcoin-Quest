@@ -44,6 +44,8 @@ const REFUND_POLICY = Object.freeze({
 // Founders' Lifetime offer is selected. Monthly and Yearly keep REFUND_POLICY
 // until the broader Premium terms decision is made.
 const FOUNDERS_REFUND_POLICY = Object.freeze({
+    // #322 N-2 (Red Team): stamped on Founders' Lifetime orders as refundPolicy.
+    id: 'founders_l5_2026_12_08',
     text: 'One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.',
 });
 

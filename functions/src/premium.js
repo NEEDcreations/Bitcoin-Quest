@@ -867,8 +867,9 @@ function createPremiumHandlers(deps) {
                 trialEndMs: trialEndMs,
                 trialDays: trialDays,
                 expectedTotalCents: expectedTotalCents,
-                // Buyer saw and accepted the final-sale terms before checkout.
-                refundPolicy: pricing.REFUND_POLICY.id,
+                // Buyer saw and accepted the terms before checkout. Founders'
+                // Lifetime buyers see Legal's L5 line, so store its id (#322 N-2).
+                refundPolicy: q.lifetime ? pricing.FOUNDERS_REFUND_POLICY.id : pricing.REFUND_POLICY.id,
                 noRefundAckAtMs: nowMs,
             });
         }); } catch (e) {
@@ -961,7 +962,7 @@ function createPremiumHandlers(deps) {
             // Founders' seat hold end, for the buy screen's countdown.
             holdExpMs: q.lifetime ? nowMs + holdMs : null,
             deferredPerksStartAtMs: perksStartMs,
-            refundPolicy: pricing.REFUND_POLICY.id,
+            refundPolicy: q.lifetime ? pricing.FOUNDERS_REFUND_POLICY.id : pricing.REFUND_POLICY.id,
             amountCents: q.amountCents,
             baseCents: q.baseCents,
             discounts: q.discounts,
