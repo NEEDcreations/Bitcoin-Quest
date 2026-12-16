@@ -66,6 +66,9 @@
         pot = pot || { recipients: [], excluded: [] };
         var h = '<div style="font-weight:800;margin:10px 0 4px;">' + esc(title) + ' · pot of sats ' + fmt(pot.pot) + ' · allocated ' + fmt(pot.satsTotal) +
             (pot.balanced ? ' ✅' : ' ⚠️ does not add up') + '</div>';
+        if (pot.cappedUnspentSats > 0) {
+            h += '<div style="font-size:.7rem;color:var(--text-muted);margin-bottom:4px">' + fmt(pot.cappedUnspentSats) + ' sats stay unspent: no share can be above the ' + fmt(pot.shareCapSats) + ' sats monthly budget.</div>';
+        }
         h += '<div style="overflow-x:auto"><table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="text-align:left;color:var(--text-muted)"><th>#</th><th>Player</th><th>uid</th><th>Contribution</th><th>Share</th><th>Sats</th><th>Status</th></tr>';
         (pot.recipients || []).forEach(function (r, i) {
             var st = statusById && statusById['frace_' + raceId + '_' + side + '_' + r.uid];

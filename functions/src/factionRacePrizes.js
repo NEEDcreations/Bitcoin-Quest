@@ -1,6 +1,7 @@
 'use strict';
 
 const kidsAccount = require('../kids-account');
+const monthlyBudget = require('./monthlySatsBudget');
 
 // Faction race end prizes. Server only.
 //
@@ -131,6 +132,8 @@ function exclusionReason(c, cfg, nowMs) {
     // split: claimCipherWin makes them confirm 18+ before they can claim.
     if (u.ageUnder18 === true) return 'confirmed under 18';
     if (kidsAccount.isKidsAccount(u)) return 'kids account';
+    // Phil, Dec 16: an age check an admin blocked is left out too.
+    if (u.ageConfirmBlocked === true) return 'age check blocked by admin';
     if (u.multiAccount === true) return 'flagged multi-account';
     if (num(u.satsHold) > nowMs) return 'sats on hold';
     if (c.contribution < cfg.minContribution) return 'below minimum contribution (' + cfg.minContribution + ')';
@@ -176,12 +179,27 @@ function buildPot(contributors, pot, cfg, nowMs, topN) {
     const recipients = paid.map(function (r, i) {
         return Object.assign({}, r, { sharePct: shareTotal ? round2(100 * r.contribution / shareTotal) : 0, sats: sats[i] });
     });
-    const satsTotal = sats.reduce(function (s, x) { return s + x; }, 0);
+    // Phil, Dec 16 (F7): no player's share is above the monthly sats budget.
+    // The part over the cap is not paid and stays unspent; it is not
+    // redistributed to the other players.
+    const shareCap = monthlyBudget.CAP_SATS;
+    let cappedUnspent = 0;
+    recipients.forEach(function (r) {
+        if (r.sats > shareCap) {
+            r.uncappedSats = r.sats;
+            r.cappedSats = r.sats - shareCap;
+            r.sats = shareCap;
+            cappedUnspent += r.cappedSats;
+        }
+    });
+    const satsTotal = recipients.reduce(function (s, r) { return s + r.sats; }, 0);
     return {
         pot: pot,
         satsTotal: satsTotal,
-        balanced: recipients.length ? satsTotal === pot : true,
-        unallocated: recipients.length ? 0 : pot,
+        shareCapSats: shareCap,
+        cappedUnspentSats: cappedUnspent,
+        balanced: recipients.length ? satsTotal + cappedUnspent === pot : true,
+        unallocated: recipients.length ? cappedUnspent : pot,
         recipients: recipients,
         excluded: excluded,
         contributionTotal: round2(shareTotal),

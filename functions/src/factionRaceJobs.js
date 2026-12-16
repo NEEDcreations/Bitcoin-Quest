@@ -4,6 +4,10 @@
 // factionRacePrizes.js. Every write here is Admin SDK; rules deny clients.
 
 const P = require('./factionRacePrizes');
+const monthlyBudget = require('./monthlySatsBudget');
+
+// Max recipients per approval transaction (plus one audit row per batch).
+const APPROVE_BATCH_SIZE = 200;
 
 const RESULTS = 'faction_race_results';
 const PUBLIC_DOC = ['faction_race_public', 'current'];
@@ -225,61 +229,77 @@ function factory(deps) {
                 const id = P.winId(raceId, side, rec.uid);
                 const c = byUid[rec.uid];
                 const reason = c ? P.exclusionReason(Object.assign({}, c, { contribution: rec.contribution }), cfg, now) : 'no longer a contributor';
-                plans.push({ id: id, side: side, rec: rec, reason: reason });
+                // F7: never create a faction share above the monthly budget,
+                // even if the stored breakdown predates the cap.
+                const stored = Math.max(0, Math.floor(Number(rec.sats) || 0));
+                const amount = Math.min(stored, monthlyBudget.CAP_SATS);
+                plans.push({ id: id, side: side, rec: rec, reason: reason, amount: amount, cappedSats: stored - amount, uncappedSats: stored });
             }
         }
-        // One transaction: each new cipher_wins row and the create-only audit
-        // row commit together, or not at all. Reads run before any write.
-        const auditRef = db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId);
-        const outs = await db.runTransaction(async function (t) {
-            const auditSnap = await t.get(auditRef);
-            const snaps = [];
-            for (const p of plans) snaps.push(await t.get(db.collection('cipher_wins').doc(p.id)));
-            const res = [];
-            plans.forEach(function (p, i) {
-                const rec = p.rec;
-                let out;
-                // A row created by an earlier approval stays created, even if the
-                // recipient became ineligible since. Never report it as blocked.
-                if (snaps[i].exists) {
-                    out = { ok: true, status: 'already_approved' };
-                } else if (p.reason) {
-                    out = { ok: false, status: 'blocked', error: p.reason };
-                } else if (!(rec.sats > 0)) {
-                    out = { ok: false, status: 'skipped', error: 'zero sats' };
-                } else {
-                    t.create(db.collection('cipher_wins').doc(p.id), {
-                        uid: rec.uid, username: rec.username, amount: rec.sats, status: 'claimable',
-                        source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
-                        raceId: raceId, side: p.side, cipherLabel: 'Faction race pot of sats',
-                        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                    });
-                    out = { ok: true, status: 'claimable' };
-                }
-                res.push(out);
-            });
-            const failedN = res.filter(function (x) { return !x.ok; }).length;
-            // Audit trail, create-only: the first approval's record is kept on retries.
-            if (!auditSnap.exists) {
-                const created = res.filter(function (x) { return x.status === 'claimable'; });
-                const sats = function (x, i) { return Math.floor(Number(plans[i].rec.sats) || 0); };
-                t.create(auditRef, {
-                    action: 'approveFactionPayout',
-                    raceId: raceId,
-                    adminUid: context.auth.uid,
-                    recipients: res.length,
-                    created: created.length,
-                    alreadyApproved: res.filter(function (x) { return x.status === 'already_approved'; }).length,
-                    failed: failedN,
-                    totalSats: res.reduce(function (n, x, i) { return n + (x.ok ? sats(x, i) : 0); }, 0),
-                    createdSats: res.reduce(function (n, x, i) { return n + (x.status === 'claimable' ? sats(x, i) : 0); }, 0),
-                    ts: admin.firestore.FieldValue.serverTimestamp(),
+        // Approval is split into batches. Each batch is one transaction that
+        // writes its new cipher_wins rows and its own create-only audit row
+        // together, or not at all. A batch writes at most APPROVE_BATCH_SIZE +
+        // 1 docs, well under Firestore's 500-write limit (Red Team #486 L1).
+        // Audit ids: faction_payout_approved_{raceId}_b{n}.
+        const outs = [];
+        const batches = Math.ceil(plans.length / APPROVE_BATCH_SIZE);
+        for (let b = 0; b < batches; b++) {
+            const chunk = plans.slice(b * APPROVE_BATCH_SIZE, (b + 1) * APPROVE_BATCH_SIZE);
+            const auditRef = db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId + '_b' + (b + 1));
+            const part = await db.runTransaction(async function (t) {
+                const auditSnap = await t.get(auditRef);
+                const snaps = [];
+                for (const p of chunk) snaps.push(await t.get(db.collection('cipher_wins').doc(p.id)));
+                const res = [];
+                chunk.forEach(function (p, i) {
+                    const rec = p.rec;
+                    let out;
+                    // A row created by an earlier approval stays created, even if the
+                    // recipient became ineligible since. Never report it as blocked.
+                    if (snaps[i].exists) {
+                        out = { ok: true, status: 'already_approved' };
+                    } else if (p.reason) {
+                        out = { ok: false, status: 'blocked', error: p.reason };
+                    } else if (!(p.amount > 0)) {
+                        out = { ok: false, status: 'skipped', error: 'zero sats' };
+                    } else {
+                        t.create(db.collection('cipher_wins').doc(p.id), {
+                            uid: rec.uid, username: rec.username, amount: p.amount, status: 'claimable',
+                            source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
+                            raceId: raceId, side: p.side, cipherLabel: 'Faction race pot of sats',
+                            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+                        });
+                        out = { ok: true, status: 'claimable' };
+                    }
+                    if (p.cappedSats > 0) { out.cappedSats = p.cappedSats; out.uncappedSats = p.uncappedSats; }
+                    res.push(out);
                 });
-            }
-            return res;
-        });
+                const failedN = res.filter(function (x) { return !x.ok; }).length;
+                // Audit trail, create-only: the first approval's record is kept on retries.
+                if (!auditSnap.exists) {
+                    const created = res.filter(function (x) { return x.status === 'claimable'; });
+                    t.create(auditRef, {
+                        action: 'approveFactionPayout',
+                        raceId: raceId,
+                        batch: b + 1,
+                        batches: batches,
+                        adminUid: context.auth.uid,
+                        recipients: res.length,
+                        created: created.length,
+                        alreadyApproved: res.filter(function (x) { return x.status === 'already_approved'; }).length,
+                        failed: failedN,
+                        totalSats: res.reduce(function (n, x, i) { return n + (x.ok ? chunk[i].amount : 0); }, 0),
+                        createdSats: res.reduce(function (n, x, i) { return n + (x.status === 'claimable' ? chunk[i].amount : 0); }, 0),
+                        cappedUnspentSats: chunk.reduce(function (n, p) { return n + (p.cappedSats || 0); }, 0),
+                        ts: admin.firestore.FieldValue.serverTimestamp(),
+                    });
+                }
+                return res;
+            });
+            part.forEach(function (x) { outs.push(x); });
+        }
         plans.forEach(function (p, i) {
-            results.push(Object.assign({ id: p.id, uidShort: p.rec.uidShort, username: p.rec.username, sats: p.rec.sats, side: p.side }, outs[i]));
+            results.push(Object.assign({ id: p.id, uidShort: p.rec.uidShort, username: p.rec.username, sats: p.amount, side: p.side }, outs[i]));
         });
         for (const x of results) {
             const pay = Object.assign({}, x);

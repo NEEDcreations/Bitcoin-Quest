@@ -64,7 +64,11 @@ test('exclusions: ban, multi-account, hold, min, age, email, moved faction, dele
     ];
     const pot = P.buildPot(list, 121000, P.readConfig({}), NOW, 0);
     assert.deepStrictEqual(pot.recipients.map(r => r.uid), ['ok1']);
-    assert.strictEqual(pot.recipients[0].sats, 121000);
+    assert.strictEqual(pot.recipients[0].sats, 100000, 'F7: capped at the monthly budget');
+    assert.strictEqual(pot.recipients[0].cappedSats, 21000);
+    assert.strictEqual(pot.cappedUnspentSats, 21000);
+    assert.strictEqual(pot.unallocated, 21000);
+    assert.strictEqual(pot.balanced, true);
     assert.strictEqual(pot.excluded.length, 8);
     pot.excluded.forEach(x => assert.ok(x.reason));
 });
@@ -74,10 +78,27 @@ test('exclusions (Red Team #486 F6, narrowed): seed-guard locked, confirmed unde
     assert.strictEqual(P.exclusionReason(c('a', 50, { seedLocked: true }), cfg, NOW), 'account locked (seed guard)');
     assert.strictEqual(P.exclusionReason(c('a', 50, { user: { ageUnder18: true } }), cfg, NOW), 'confirmed under 18');
     assert.strictEqual(P.exclusionReason(c('a', 50, { user: { kids: true } }), cfg, NOW), 'kids account');
-    assert.strictEqual(P.exclusionReason(c('a', 50, { user: { ageConfirmBlocked: true } }), cfg, NOW), '', 'admin-blocked age confirmation is not excluded here');
+    assert.strictEqual(P.exclusionReason(c('a', 50, { user: { ageConfirmBlocked: true } }), cfg, NOW), 'age check blocked by admin', 'Phil, Dec 16: admin-blocked age check is excluded');
     const pot = P.buildPot([c('ok1', 50), c('unconf', 30), c('locked', 40, { seedLocked: true }), c('kid', 40, { user: { kids: true } }), c('u18', 40, { user: { ageUnder18: true } })], 121000, cfg, NOW, 0);
     assert.deepStrictEqual(pot.recipients.map(r => r.uid).sort(), ['ok1', 'unconf']);
     assert.strictEqual(pot.recipients.reduce((n, r) => n + r.sats, 0), 121000);
+});
+test('F7: a share above the 100,000 monthly budget is capped; the excess stays unspent and is not redistributed', () => {
+    const cfg = P.readConfig({});
+    const cap = require('../functions/src/monthlySatsBudget').CAP_SATS;
+    assert.strictEqual(cap, 100000);
+    const pot = P.buildPot([c('big', 1000), c('small', 10)], 121000, cfg, NOW, 0);
+    const big = pot.recipients.find(r => r.uid === 'big');
+    const small = pot.recipients.find(r => r.uid === 'small');
+    assert.ok(big.uncappedSats > cap);
+    assert.strictEqual(big.sats, cap);
+    assert.strictEqual(small.sats, Math.floor(121000 * 10 / 1010) + (small.sats - Math.floor(121000 * 10 / 1010)), 'small share unchanged by the cap');
+    assert.ok(small.sats < 2000);
+    assert.strictEqual(pot.cappedUnspentSats, big.uncappedSats - cap);
+    assert.strictEqual(pot.satsTotal + pot.cappedUnspentSats, 121000);
+    const under = P.buildPot([c('a', 50), c('b', 50)], 121000, cfg, NOW, 0);
+    assert.strictEqual(under.cappedUnspentSats, 0);
+    assert.strictEqual(under.satsTotal, 121000);
 });
 test('losers: only top 10 eligible split the small pot; rest listed as outside top 10', () => {
     const list = []; for (let i = 0; i < 15; i++) list.push(c('u' + String(i).padStart(2, '0'), 100 - i));
