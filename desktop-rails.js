@@ -16,7 +16,8 @@
 //   right    -> Leaderboard (as many snapshot rows as the screen fits),
 //               Tools (AI Tools, Bitcoin Metrics), Bitcoin price and block,
 //               then the home ad
-//   chat     -> the existing 10-message unread tracker in global-chat.js
+//   chat     -> one bounded read of the last 10 messages (refreshHomeChatPreview
+//               in global-chat.js) while the preview is on screen, no listener
 //   BTC      -> window._btcData (nacho-live.js already polls it every minute)
 //   ad       -> the existing #bqAadsHome slot, moved here by ads.js
 // Today stays in the center column. The rails do not repeat those tiles.
@@ -43,6 +44,8 @@
     var timers = [];
     var obs = [];
     var lastLbTry = 0;
+    var lastPreviewTry = 0;
+    var PREVIEW_INTERVAL = 3 * 60 * 1000;
     var chatTries = 0;
     var authShown = null;
     var fitQueued = 0;
@@ -362,14 +365,34 @@
                 return '<span class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</span>';
             }).join('') + '</button>';
     }
+    // The preview is on screen only while the rails are active, signed in,
+    // not compact (compact hides #bqRailChat), Home is showing, and the tab is visible.
+    function chatPreviewVisible() {
+        if (!active || !isSignedIn()) return false;
+        if (layout && layout.compact) return false;
+        if (document.hidden) return false;
+        var h = $('home');
+        if (!h || h.classList.contains('hidden')) return false;
+        return true;
+    }
     function startChatFeed() {
-        if (!isSignedIn()) return;
-        // Same rule global-chat.js uses: the tracker only runs for people who have used chat.
-        var used = false;
-        try { used = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
-        if (!used) return;
-        if (typeof window.startUnreadTracker === 'function') { try { window.startUnreadTracker(); } catch (e) {} return; }
-        if (chatTries++ < 8) setTimeout(function () { if (active) startChatFeed(); }, 3000);
+        if (!chatPreviewVisible()) return;
+        // #475 made startUnreadTracker a no-op while chat is closed, so ask
+        // global-chat.js for one bounded read of the last messages instead.
+        if (typeof window.refreshHomeChatPreview === 'function') {
+            var started = false;
+            try { started = window.refreshHomeChatPreview() !== false; } catch (e) { started = true; }
+            if (started) { lastPreviewTry = Date.now(); return; }
+        }
+        // global-chat.js or Firestore not ready yet: retry for up to about 2 minutes.
+        if (chatTries++ < 40) setTimeout(function () { if (active) startChatFeed(); }, 3000);
+    }
+    var previewWasVisible = false;
+    function syncChatPreview() {
+        if (!active) { previewWasVisible = false; return; }
+        var vis = chatPreviewVisible();
+        if (vis && !previewWasVisible) startChatFeed();
+        previewWasVisible = vis;
     }
 
     function overflows(el) {
@@ -483,10 +506,19 @@
             obs.push(ro);
         }
         document.addEventListener('bq:chat-preview', paintChat);
+        document.addEventListener('visibilitychange', syncChatPreview);
+        previewWasVisible = chatPreviewVisible();
         timers.push(setInterval(function () {
             var h = $('home');
             if (document.hidden || !h || h.classList.contains('hidden')) return;
             paintStreak(); paintBtc(); refreshTop();
+            // Preview refresh every 3 min while it is on screen. Players who
+            // have used chat already get the 3-min closed-chat read.
+            var usedChat = false;
+            try { usedChat = !!localStorage.getItem('hasUsedChat'); } catch (e) {}
+            if (!usedChat && Date.now() - lastPreviewTry >= PREVIEW_INTERVAL && chatPreviewVisible()) {
+                startChatFeed();
+            }
         }, 30000));
     }
     function deactivate() {
@@ -512,6 +544,8 @@
         obs.forEach(function (o) { o.disconnect(); }); obs = [];
         timers.forEach(clearInterval); timers = [];
         document.removeEventListener('bq:chat-preview', paintChat);
+        document.removeEventListener('visibilitychange', syncChatPreview);
+        previewWasVisible = false;
     }
     function fits() {
         if (window.innerWidth < MIN_VIEWPORT) return false;
@@ -552,6 +586,7 @@
             if (!first) syncAuthContent(false);
         } else deactivate();
         if (typeof window.syncFabToolsToggle === 'function') window.syncFabToolsToggle();
+        syncChatPreview();
     }
 
     var tick = 0;

@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// Wide-Home chat preview after #475: the rail no longer depends on
+// startUnreadTracker (a no-op while chat is closed). It asks global-chat.js
+// for one bounded read of the last 10 messages, also for players who never
+// opened chat, and only while the preview is on screen.
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const root = path.join(__dirname, '..');
+const read = (n) => fs.readFileSync(path.join(root, n), 'utf8');
+let passed = 0, failed = 0;
+const pending = [];
+function test(name, fn) {
+    try { const r = fn(); if (r && r.then) { pending.push(r.then(() => { console.log('✅ ' + name); passed++; }, (e) => { console.log('❌ ' + name + ': ' + (e && e.stack || e)); failed++; })); return; } console.log('✅ ' + name); passed++; }
+    catch (e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
+}
+const rails = read('desktop-rails.js');
+const chat = read('global-chat.js');
+
+function slice(src, from, to) {
+    const a = src.indexOf(from); assert.ok(a >= 0, 'missing ' + from);
+    const b = src.indexOf(to, a); assert.ok(b > a, 'missing ' + to);
+    return src.slice(a, b);
+}
+
+test('rail asks for the bounded preview read, not the chat-only tracker', () => {
+    const feed = slice(rails, 'function startChatFeed()', 'function overflows');
+    assert.ok(feed.includes('window.refreshHomeChatPreview'));
+    assert.ok(!feed.includes('window.startUnreadTracker'));
+    assert.ok(!/hasUsedChat'\)\) return;/.test(feed), 'never-opened-chat players are not skipped');
+    assert.ok(!/onSnapshot|\.collection\(/.test(rails), 'rails still open no Firestore access of their own');
+});
+
+test('preview read is one get of the last 10, no listener, no badge change, no hasUsedChat gate', () => {
+    assert.ok(chat.includes('window.refreshHomeChatPreview = refreshHomeChatPreview;'));
+    const fn = slice(chat, 'function refreshHomeChatPreview()', 'window.refreshHomeChatPreview');
+    assert.ok(/orderBy\('ts', 'desc'\)\.limit\(10\)\.get\(\)/.test(fn));
+    assert.ok(!fn.includes('onSnapshot'));
+    assert.ok(!fn.includes('hasUsedChat'));
+    assert.ok(!fn.includes('_unreadChatCount') && !fn.includes('updateChatUnreadBadge'));
+    assert.ok(fn.includes("new CustomEvent('bq:chat-preview')"));
+    // #475 savings stay: closed chat still has no live listener.
+    const tracker = slice(chat, 'function startUnreadTracker()', 'window.startUnreadTracker');
+    assert.ok(tracker.includes('if (!_chatSurfaceOpen()) { stopUnreadTracker(); return; }'));
+});
+
+function makeChatCtx(docs, opts) {
+    opts = opts || {};
+    const calls = { gets: 0, limits: [], listeners: 0, events: [] };
+    const snap = { forEach(cb) { docs.forEach((d) => cb({ id: d.id, data: () => d.data })); } };
+    const q = {
+        orderBy() { return q; },
+        limit(n) { calls.limits.push(n); return q; },
+        get() { calls.gets++; return Promise.resolve(snap); },
+        onSnapshot() { calls.listeners++; return () => {}; }
+    };
+    const ctx = {
+        db: { collection(n) { calls.collection = n; return q; } },
+        document: { visibilityState: opts.hidden ? 'hidden' : 'visible', dispatchEvent(e) { calls.events.push(e.type); } },
+        CustomEvent: function (t) { this.type = t; },
+        window: {},
+        CHAT_COLLECTION: 'global_chat',
+        gcIdOk: (id) => /^[A-Za-z0-9_-]+$/.test(id),
+        bqSkipAnnouncement: (d) => d.announce === true,
+        Date, Promise
+    };
+    vm.createContext(ctx);
+    vm.runInContext(slice(chat, 'var _homePreviewAt = 0;', 'window.refreshHomeChatPreview = refreshHomeChatPreview;') +
+        '\nwindow.refreshHomeChatPreview = refreshHomeChatPreview;', ctx);
+    return { ctx, calls };
+}
+
+const docs = [
+    { id: 'm6', data: { text: 'six', name: 'F', ts: 6 } },
+    { id: 'm5', data: { text: 'five', name: 'E', ts: 5 } },
+    { id: 'bad', data: { text: 'gone', deleted: true } },
+    { id: 'ann', data: { text: 'ad', announce: true } },
+    { id: 'm4', data: { text: 'four', name: 'D' } },
+    { id: 'm3', data: { text: 'three', name: 'C' } },
+    { id: 'm2', data: { text: 'two', name: 'B' } },
+    { id: 'm1', data: { text: 'one', name: 'A' } }
+];
+
+test('preview read fills window._bqChatPreview oldest-first and fires bq:chat-preview', async () => {
+    const { ctx, calls } = makeChatCtx(docs);
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), true);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(calls.gets, 1);
+    assert.deepStrictEqual(calls.limits, [10]);
+    assert.strictEqual(calls.listeners, 0);
+    assert.strictEqual(calls.collection, 'global_chat');
+    const got = JSON.parse(JSON.stringify(ctx.window._bqChatPreview));
+    assert.deepStrictEqual(got.map((m) => m.text), ['two', 'three', 'four', 'five', 'six']);
+    assert.deepStrictEqual(calls.events, ['bq:chat-preview']);
+    // Second call inside a minute does not read again.
+    ctx.window.refreshHomeChatPreview();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(calls.gets, 1, 'repeat call within 60 s is skipped');
+});
+
+test('preview read does nothing while the tab is hidden, and reports when Firestore is not ready', async () => {
+    const h = makeChatCtx(docs, { hidden: true });
+    h.ctx.window.refreshHomeChatPreview();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(h.calls.gets, 0);
+    const n = makeChatCtx(docs);
+    n.ctx.db = undefined;
+    assert.strictEqual(n.ctx.window.refreshHomeChatPreview(), false);
+    assert.strictEqual(n.calls.gets, 0);
+});
+
+// ---- headless rails run ----
+function runRails(o) {
+    o = o || {};
+    const els = {};
+    const mk = (id) => {
+        const el = { id, children: [], style: { setProperty() {} }, attrs: {},
+            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); }, toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return !!on; } },
+            setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
+            addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
+            insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
+            querySelector(sel) { return sel === '.home-inner' ? els.inner : sel === '#bqRailAd' ? els.bqRailAd : null; },
+            set innerHTML(v) { this._h = v; const re = /id="([^"]+)"/g; let m; while ((m = re.exec(String(v)))) { if (!els[m[1]]) els[m[1]] = mk(m[1]); } }, get innerHTML() { return this._h || ''; },
+            set textContent(v) { this._t = v; }, get textContent() { return this._t || ''; } };
+        els[id] = el; return el;
+    };
+    mk('home'); mk('inner'); mk('main').clientWidth = o.mainW || 1600;
+    const docEl = mk('html'); if (!o.signedOut) docEl.classList.add('home-signed-in');
+    const intervals = [];
+    const listeners = {};
+    const win = { innerWidth: o.width || 1800, matchMedia() {}, addEventListener() {}, _btcData: {} };
+    const calls = { preview: 0, tracker: 0 };
+    win.refreshHomeChatPreview = function () { calls.preview++; return true; };
+    win.startUnreadTracker = function () { calls.tracker++; };
+    global.window = win; global.document = {
+        readyState: 'complete', documentElement: docEl, body: mk('body'), head: mk('head'), hidden: false,
+        getElementById: (id) => els[id] || null, createElement: () => mk('new-' + Math.random()),
+        addEventListener(t, f) { (listeners[t] = listeners[t] || []).push(f); },
+        removeEventListener(t, f) { listeners[t] = (listeners[t] || []).filter((x) => x !== f); } };
+    const store = o.usedChat ? { hasUsedChat: '1' } : {};
+    global.localStorage = { getItem: (k) => store[k] || null };
+    global.requestAnimationFrame = (f) => f();
+    const realNow = Date.now; let clock = realNow();
+    Date.now = () => clock;
+    global.setInterval = (f, ms) => { intervals.push({ f, ms }); return intervals.length; };
+    global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
+    const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    new Function('window', 'document', rails)(win, global.document);
+    return { win, els, calls, docEl, intervals, listeners, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
+        restore() { Date.now = realNow; } };
+}
+
+test('signed-in wide Home who never opened chat gets one preview read, no tracker', () => {
+    const r = runRails({});
+    try {
+        assert.ok(r.win._bqRails.isActive());
+        assert.strictEqual(r.calls.preview, 1, 'preview read requested');
+        assert.strictEqual(r.calls.tracker, 0, 'old tracker not called');
+        // Re-evaluating does not read again.
+        r.win._bqRails.evaluate();
+        assert.strictEqual(r.calls.preview, 1);
+        // Every 3 min while visible, one more refresh for never-opened-chat players.
+        for (let i = 0; i < 5; i++) r.tick(30000);
+        assert.strictEqual(r.calls.preview, 1, 'no refresh before 3 min');
+        r.tick(30000);
+        assert.strictEqual(r.calls.preview, 2, 'refresh at 3 min');
+    } finally { r.restore(); }
+});
+
+test('players who used chat get the first read, then rely on the existing 3-min closed-chat read', () => {
+    const r = runRails({ usedChat: true });
+    try {
+        assert.strictEqual(r.calls.preview, 1);
+        for (let i = 0; i < 12; i++) r.tick(30000);
+        assert.strictEqual(r.calls.preview, 1, 'no extra rail reads for hasUsedChat players');
+    } finally { r.restore(); }
+});
+
+test('no preview read when signed out, compact (preview hidden), or rails off', () => {
+    const a = runRails({ signedOut: true });
+    try { assert.strictEqual(a.calls.preview, 0, 'signed out'); } finally { a.restore(); }
+    const b = runRails({ width: 1280, mainW: 960 });
+    try { assert.ok(b.win._bqRails.layout().compact); assert.strictEqual(b.calls.preview, 0, 'compact hides the preview'); } finally { b.restore(); }
+    const c = runRails({ width: 1100 });
+    try { assert.ok(!c.win._bqRails.isActive()); assert.strictEqual(c.calls.preview, 0, 'rails off'); } finally { c.restore(); }
+});
+
+test('leaving compact width shows the preview and triggers the read', () => {
+    const r = runRails({ width: 1280, mainW: 960 });
+    try {
+        assert.strictEqual(r.calls.preview, 0);
+        r.win.innerWidth = 1800; r.els.main.clientWidth = 1600;
+        r.win._bqRails.evaluate();
+        assert.ok(!r.win._bqRails.layout().compact);
+        assert.strictEqual(r.calls.preview, 1);
+    } finally { r.restore(); }
+});
+
+Promise.all(pending).then(() => {
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+});
