@@ -28,6 +28,7 @@ const premiumAccess = require('./premiumAccess');
 const premiumPricing = require('./premiumPricing');
 const faucetGuard = require('./faucetGuard');
 const rateLimitSalt = require('./rateLimitSalt');
+const { Timestamp } = require('firebase-admin/firestore');
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -65,6 +66,8 @@ const CODE_LEN = 8;
 const CODE_RE = new RegExp('^[' + CODE_ALPHABET + ']{' + CODE_LEN + '}$');
 const ROOM_ID_RE = /^[A-Za-z0-9]{10,40}$/;
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
+// Per-token / per-IP join rate docs live 2 days after their last write.
+const JOIN_NETWORK_RATE_TTL_MS = 2 * 24 * HOUR;
 const REPORT_REASONS = Object.freeze(['spam', 'scam', 'harassment', 'inappropriate', 'impersonation', 'cheating', 'other']);
 
 function newCode(randomInt) {
@@ -353,7 +356,8 @@ function makePvpRoomHandlers(deps) {
                 const ref = db.collection(COL.rate).doc(extraRefs[i].id);
                 const snap = await tx.get(ref);
                 const plan = planRate(snap.exists ? snap.data() : null, nowMs, extraRefs[i].max, HOUR);
-                extra.push({ ok: plan.ok, apply: function () { tx.set(ref, { windowStartMs: plan.windowStartMs, count: plan.count }); } });
+                // expireAt lets the rate_limits TTL policy (and the cleanup sweep) drop old rows.
+                extra.push({ ok: plan.ok, apply: function () { tx.set(ref, { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: Timestamp.fromMillis(nowMs + JOIN_NETWORK_RATE_TTL_MS) }); } });
             }
             if (c.ok) c.apply();
             extra.forEach(function (e) { if (e.ok) e.apply(); });
@@ -491,10 +495,20 @@ function makePvpRoomHandlers(deps) {
             await removeMember(tx, roomRef, room, target, nowMs, true);
             // Host-level ban: a kicked player cannot join this host's next room either.
             if (banned.indexOf(target) === -1) {
-                const next = banned.concat([target]).slice(-LIMITS.hostBanListMax);
+                const all = banned.concat([target]);
+                const next = all.slice(-LIMITS.hostBanListMax);
                 const nm = room.members && room.members[target] ? String(room.members[target].name || '') : '';
                 const names = {};
                 names[target] = nm.slice(0, 40) || 'Bitcoiner';
+                // Drop the stored names of uids that fell off the capped list,
+                // plus any leftover name whose uid is no longer on it.
+                const oldNames = ownerSnap.exists ? ((ownerSnap.data() || {}).bannedNames || {}) : {};
+                all.slice(0, all.length - next.length).forEach(function (u) { names[u] = FieldValue.delete(); });
+                if (oldNames && typeof oldNames === 'object') {
+                    Object.keys(oldNames).forEach(function (u) {
+                        if (next.indexOf(u) === -1) names[u] = FieldValue.delete();
+                    });
+                }
                 tx.set(ownerRef, { bannedUids: next, bannedNames: names, updatedAtMs: nowMs }, { merge: true });
             }
             return { removed: true };

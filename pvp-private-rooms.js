@@ -154,7 +154,9 @@
         // Host only: players this host banned, by display name, each with Unban.
         var bansEl = el('div', 'display:none;flex-direction:column;gap:6px;margin-bottom:12px;');
         box.appendChild(bansEl);
-        var bansLoadedAt = 0;
+        // Loaded once when the panel opens, then after a kick or unban. Not on
+        // every room snapshot, so an active room cannot use up the ban budget.
+        var bansRequested = false;
         function renderBans(list) {
             bansEl.textContent = '';
             if (!list || !list.length) { bansEl.style.display = 'none'; return; }
@@ -166,16 +168,14 @@
                 row.appendChild(btn('Unban', function () {
                     call('pvpRoomUnban', { uid: b.uid }).then(function () {
                         toast('Unbanned ' + (b.name || 'player'));
-                        bansLoadedAt = 0;
-                        loadBans(true);
+                        loadBans();
                     }).catch(function (e) { toast('⚠️ ' + errText(e)); });
                 }));
                 bansEl.appendChild(row);
             });
         }
-        function loadBans(force) {
-            if (!force && Date.now() - bansLoadedAt < 15000) return;
-            bansLoadedAt = Date.now();
+        function loadBans() {
+            bansRequested = true;
             call('pvpRoomListBans', {}).then(function (v) { renderBans(v && v.banned); }).catch(function () {});
         }
 
@@ -223,7 +223,7 @@
             codeEl.textContent = r.code || '';
             info.textContent = (r.memberUids || []).length + ' / ' + (r.maxMembers || 8) + ' players · closes ' + new Date(r.expiresAtMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
             closeBtn.style.display = r.ownerUid === myUid ? '' : 'none';
-            if (r.ownerUid === myUid) loadBans(false); else renderBans([]);
+            if (r.ownerUid === myUid) { if (!bansRequested) loadBans(); } else renderBans([]);
             membersEl.textContent = '';
             (r.memberUids || []).forEach(function (uid) {
                 var m = (r.members || {})[uid] || {};
@@ -233,7 +233,7 @@
                     var right = el('span', 'display:flex;gap:6px;');
                     right.appendChild(btn('Report', function () { openReport(uid, null); }));
                     if (r.ownerUid === myUid) right.appendChild(btn('Remove', function () {
-                        call('pvpRoomKick', { roomId: roomId, uid: uid }).then(function () { bansLoadedAt = 0; loadBans(true); }).catch(function (e) { toast('⚠️ ' + errText(e)); });
+                        call('pvpRoomKick', { roomId: roomId, uid: uid }).then(function () { loadBans(); }).catch(function (e) { toast('⚠️ ' + errText(e)); });
                     }));
                     row.appendChild(right);
                 }

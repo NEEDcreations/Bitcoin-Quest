@@ -933,7 +933,49 @@ test('rooms: host panel lists banned players by name with Unban (client)', funct
     assert.ok(ui.indexOf("call('pvpRoomListBans', {})") !== -1);
     assert.ok(ui.indexOf("call('pvpRoomUnban', { uid: b.uid })") !== -1);
     assert.ok(ui.indexOf("btn('Unban'") !== -1);
-    assert.ok(ui.indexOf('r.ownerUid === myUid) loadBans(false)') !== -1, 'only the host loads the ban list');
+    assert.ok(ui.indexOf('r.ownerUid === myUid) { if (!bansRequested) loadBans(); } else renderBans([]);') !== -1, 'only the host loads the ban list, once when the panel opens');
+    assert.ok(ui.indexOf('bansLoadedAt') === -1 && ui.indexOf('15000') === -1, 'no 15 s throttle reload on room snapshots');
+    assert.strictEqual((ui.match(/loadBans\(\)/g) || []).length, 4, 'loadBans: definition, panel open, after kick, after unban');
+    assert.ok(ui.indexOf("call('pvpRoomKick', { roomId: roomId, uid: uid }).then(function () { loadBans(); })") !== -1, 'reload after kick');
+    assert.ok(/pvpRoomUnban[\s\S]{0,200}loadBans\(\);/.test(ui), 'reload after unban');
+    assert.ok(ui.indexOf('setInterval') === -1, 'no interval timer');
+});
+
+test('rooms: per-token and per-IP join rate docs carry expireAt 2 days out', async function () {
+    const e = roomEnv();
+    await openRoom(e);
+    await e.h.pvpRoomJoin({ code: 'ZZZZZZZZ' }, joinCtx('gttl1aaa', { anon: true, token: 'tok-ttl', ip: '198.51.100.4' })).catch(function () {});
+    const netKeys = Array.from(e.db.store.keys()).filter(function (k) { return /^rate_limits\/pvproom_join_(app|ip)_/.test(k); });
+    assert.strictEqual(netKeys.length, 2, netKeys.join(','));
+    netKeys.forEach(function (k) {
+        const d = e.db.store.get(k);
+        const x = d.expireAt;
+        assert.ok(x && (typeof x.toMillis === 'function' || typeof x._seconds === 'number'), k + ' expireAt is a Firestore Timestamp');
+        const t = x && typeof x.toMillis === 'function' ? x.toMillis() : (x ? x._seconds * 1000 + Math.floor((x._nanoseconds || 0) / 1e6) : NaN);
+        assert.strictEqual(t, NOW + 2 * 24 * 3600000, k + ' expireAt = now + 2 days');
+        assert.strictEqual(typeof d.count, 'number');
+    });
+});
+
+test('rooms: host ban names are pruned with the 200-uid cap', async function () {
+    const cap = rooms.LIMITS.hostBanListMax;
+    const uids = [];
+    const names = {};
+    for (let i = 0; i < cap; i++) { const u = 'old' + String(i).padStart(4, '0'); uids.push(u); names[u] = 'Old' + i; }
+    names.stalename = 'Gone';
+    const e = roomEnv({ 'pvp_room_owners/host1': { bannedUids: uids.slice(), bannedNames: Object.assign({}, names) }, 'users/mem1': { username: 'MemberOne' } });
+    const r = await openRoom(e);
+    await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'));
+    await e.h.pvpRoomKick({ roomId: r.roomId, uid: 'mem1' }, ctx('host1'));
+    const o = e.db.store.get('pvp_room_owners/host1');
+    assert.strictEqual(o.bannedUids.length, cap);
+    assert.strictEqual(o.bannedUids[0], uids[1], 'oldest uid dropped');
+    assert.strictEqual(o.bannedUids[cap - 1], 'mem1');
+    assert.ok(!(uids[0] in o.bannedNames), 'name of dropped uid removed');
+    assert.ok(!('stalename' in o.bannedNames), 'leftover name removed');
+    assert.strictEqual(o.bannedNames[uids[1]], 'Old1');
+    assert.strictEqual(o.bannedNames.mem1, 'MemberOne');
+    assert.deepStrictEqual(Object.keys(o.bannedNames).sort(), o.bannedUids.slice().sort(), 'names match the uid list');
 });
 (async function () {
     for (const [name, fn] of queue) {
