@@ -1258,8 +1258,8 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        // 15th: onPvpRoomMessageSeedGuard (private PvP room chat, Premium perks).
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 15);
+        // +1: onPvpRoomMessageSeedGuard (private PvP room chat, Premium perks).
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 16);
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
