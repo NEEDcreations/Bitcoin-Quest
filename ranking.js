@@ -17,6 +17,48 @@ function spendableXp(user) {
     return (Number(u.points) || 0) - (Number(u.pointsClaimed) || 0) - (Number(u.pointsDonated) || 0) - (Number(u.pointsExchanged) || 0) - unclaimable;
 }
 
+// Settings > Sats > Donate: repaint the balance card, breakdown line, quick %
+// buttons, input max and donated total from the user in memory. The old patch
+// looked under #settingsModal, which does not exist (Settings is #usernameModal),
+// so after a donation every number stayed at the pre-donation amount and the
+// quick buttons kept offering the old amounts until reload.
+function patchSatsDonateSection(root, user) {
+    var scope = root || (typeof document !== 'undefined' ? (document.getElementById('usernameModal') || document) : null);
+    if (!scope || typeof scope.querySelector !== 'function') return null;
+    var u = user || {};
+    var pts = Number(u.points) || 0;
+    var claimed = Number(u.pointsClaimed) || 0;
+    var donated = Number(u.pointsDonated) || 0;
+    var exchanged = Number(u.pointsExchanged) || 0;
+    var unclaimable = Math.max(0, Number(u.unclaimableXp) || 0);
+    var available = Math.max(0, spendableXp(u));
+    var avEl = scope.querySelector('[data-sats-charity-avail]');
+    if (avEl) avEl.textContent = '\u2764\ufe0f ' + available.toLocaleString() + ' XP';
+    var breakdown = scope.querySelector('[data-sats-charity-breakdown]');
+    if (breakdown) breakdown.textContent = pts.toLocaleString() + ' total - ' + claimed.toLocaleString() + ' claimed - ' + donated.toLocaleString() + ' donated - ' + exchanged.toLocaleString() + ' exchanged - ' + unclaimable.toLocaleString() + ' unclaimable';
+    var btns = scope.querySelectorAll('[data-sats-charity-pct]');
+    for (var i = 0; i < btns.length; i++) {
+        var pct = parseInt(btns[i].getAttribute('data-sats-charity-pct'), 10) || 0;
+        var amt = Math.floor(available * pct / 100);
+        btns[i].setAttribute('data-sats-charity-amt', String(amt));
+        btns[i].setAttribute('onclick', 'window._satsCharitySetAmt(' + amt + ')');
+        var sub = btns[i].querySelector('span');
+        if (sub) sub.textContent = amt.toLocaleString();
+    }
+    var inp = scope.querySelector('#satsCharityAmtInput');
+    if (inp) {
+        inp.max = available;
+        if (inp.setAttribute) inp.setAttribute('max', String(available));
+    }
+    var don = scope.querySelector('[data-sats-donated-total]');
+    if (don) {
+        don.textContent = donated > 0 ? (donated.toLocaleString() + ' XP already donated - thank you! \u2764\ufe0f') : '';
+        don.style.display = donated > 0 ? '' : 'none';
+    }
+    return { available: available, donated: donated };
+}
+if (typeof window !== 'undefined') window.patchSatsDonateSection = patchSatsDonateSection;
+
 if (typeof escapeHtml !== 'function') {
     var escapeHtml = function (str) {
         return String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
@@ -10813,7 +10855,7 @@ function accountDeleteRowHtml(user) {
         html += '<div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;">Available to Donate</div>';
         html += '<div data-sats-charity-avail style="font-size:2rem;font-weight:900;color:#ef4444;margin:8px 0;">❤️ ' + _donateAvail.toLocaleString() + ' XP</div>';
         var _rawAvailForDonate = userPts - pointsClaimed - pointsDonated - pointsExchanged - unclaimableXp;
-        html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable</div>';
+        html += '<div data-sats-charity-breakdown style="font-size:0.75rem;color:var(--text-muted);">' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable</div>';
         if (_rawAvailForDonate < 0) {
             html += '<div style="margin-top:8px;font-size:0.75rem;color:#ef4444;font-weight:600;">⚠️ XP fully used - earn more to donate again</div>';
         }
@@ -10835,7 +10877,7 @@ function accountDeleteRowHtml(user) {
                 html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">';
                 _quickPcts.forEach(function(pct) {
                     var amt = Math.floor(_donateAvail * pct / 100);
-                    html += '<button onclick="window._satsCharitySetAmt(' + amt + ')" style="flex:1;min-width:50px;padding:8px 4px;border-radius:10px;border:1px solid var(--border);background:none;color:var(--text-muted);font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;" onmouseover="this.style.borderColor=\'#ef4444\';this.style.color=\'#ef4444\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.color=\'var(--text-muted)\'">' + pct + '%<br><span style="font-size:0.65rem;font-weight:400;">' + amt.toLocaleString() + '</span></button>';
+                    html += '<button data-sats-charity-pct="' + pct + '" onclick="window._satsCharitySetAmt(' + amt + ')" style="flex:1;min-width:50px;padding:8px 4px;border-radius:10px;border:1px solid var(--border);background:none;color:var(--text-muted);font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;" onmouseover="this.style.borderColor=\'#ef4444\';this.style.color=\'#ef4444\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.color=\'var(--text-muted)\'">' + pct + '%<br><span style="font-size:0.65rem;font-weight:400;">' + amt.toLocaleString() + '</span></button>';
                 });
                 html += '</div>';
                 html += '<div style="display:flex;gap:8px;margin-bottom:12px;">';
@@ -10845,9 +10887,8 @@ function accountDeleteRowHtml(user) {
                 html += '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.82rem;color:var(--text-muted);"><input type="checkbox" id="satsCharityAnonToggle" style="width:16px;height:16px;cursor:pointer;accent-color:#ef4444;"> Donate anonymously</label>';
                 html += '</div>';
                 html += '<button onclick="window._satsCharitySubmit()" style="width:100%;padding:14px;background:linear-gradient(135deg,#ef4444,#dc2626);border:none;border-radius:12px;color:#fff;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;margin-bottom:16px;">❤️ Donate XP for Charity</button>';
-                if (pointsDonated > 0) {
-                    html += '<div data-sats-donated-total style="font-size:0.75rem;color:var(--text-faint);text-align:center;margin-bottom:16px;">' + pointsDonated.toLocaleString() + ' XP already donated - thank you! ❤️</div>';
-                }
+                // Always rendered so the first donation can fill it in place.
+                html += '<div data-sats-donated-total style="font-size:0.75rem;color:var(--text-faint);text-align:center;margin-bottom:16px;' + (pointsDonated > 0 ? '' : 'display:none;') + '">' + (pointsDonated > 0 ? pointsDonated.toLocaleString() + ' XP already donated - thank you! ❤️' : '') + '</div>';
             } else {
                 html += '<div style="width:100%;padding:20px 16px;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.2);border-radius:12px;text-align:center;margin-bottom:16px;">';
                 html += '<div style="font-size:1.8rem;margin-bottom:8px;">💸</div>';
@@ -11799,16 +11840,12 @@ function accountDeleteRowHtml(user) {
                         }
                         if (typeof window._charityThankYou === 'function') window._charityThankYou(amt, result.data && result.data.newBadges || [], result.data && result.data.bonusPts || 0);
                         if (typeof window._charityStatsLoaded !== 'undefined') window._charityStatsLoaded = false;
-                        var _avEl = document.querySelector('#settingsModal [data-sats-charity-avail]');
-                        if (_avEl) {
-                            var _newAvail = Math.max(0, spendableXp(currentUser));
-                            _avEl.textContent = '\u2764\ufe0f ' + _newAvail.toLocaleString() + ' XP';
-                        }
-                        var _donEl = document.querySelector('#settingsModal [data-sats-donated-total]');
-                        if (_donEl) _donEl.textContent = (currentUser.pointsDonated||0).toLocaleString() + ' XP already donated \u2014 thank you! \u2764\ufe0f';
-                        if (typeof _patchCharityRecent === 'function') _patchCharityRecent();
                         var _inp3 = document.getElementById('satsCharityAmtInput');
                         if (_inp3) _inp3.value = '';
+                        var _patched = patchSatsDonateSection(document.getElementById('usernameModal') || document, currentUser);
+                        if (typeof _patchCharityRecent === 'function') _patchCharityRecent();
+                        // Nothing left to give: redraw so the form becomes the "No XP Available" card.
+                        if (_patched && _patched.available <= 0 && window._satsSubTab === 'donate' && typeof showSettingsPage === 'function') showSettingsPage('sats');
                     } catch (_uiErr) {
                         if (typeof showToast === 'function') showToast('❤️ Donation saved. Refresh if the totals look stale.', 4000);
                     }
