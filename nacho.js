@@ -1307,7 +1307,40 @@ function createNacho() {
         if (document.readyState === 'complete') afterFirstPaint();
         else window.addEventListener('load', afterFirstPaint, { once: true });
     }
+    // Phone (fix 1, Phil's pick): keep the welcome bubble hidden until the first tap (click) or scroll,
+    // so it is not the LCP element. Desktop is unchanged. If the user already tapped or
+    // scrolled before load, the bubble shows on the usual schedule.
+    var _nachoPhoneInteracted = false;
+    // 'click', not pointerdown/touchstart: the tap's own touchstart would reach the
+    // click-outside handler and hide the bubble right after it opens.
+    var _nachoPhoneEvents = ['click', 'scroll', 'wheel'];
+    function _nachoMarkInteracted() { _nachoPhoneInteracted = true; }
+    _nachoPhoneEvents.forEach(function (evt) {
+        window.addEventListener(evt, _nachoMarkInteracted, { capture: true, passive: true });
+    });
+    function nachoPhoneWelcomeGate(fn) {
+        if (!isNachoMobile() || _nachoPhoneInteracted) {
+            _nachoPhoneEvents.forEach(function (evt) { window.removeEventListener(evt, _nachoMarkInteracted, { capture: true }); });
+            fn();
+            return;
+        }
+        var done = false;
+        function go() {
+            if (done) return;
+            done = true;
+            _nachoPhoneEvents.forEach(function (evt) { window.removeEventListener(evt, go, { capture: true }); });
+            // Next task: a tap's click also runs the "click outside bubble to close" handler,
+            // which would hide the bubble right away if it opened during that click.
+            setTimeout(fn, 0);
+        }
+        _nachoPhoneEvents.forEach(function (evt) {
+            window.addEventListener(evt, go, { capture: true, passive: true });
+        });
+    }
     nachoDeferWelcome(function() {
+        nachoPhoneWelcomeGate(nachoWelcomeBubble);
+    });
+    function nachoWelcomeBubble() {
         if (!nachoVisible || nachoHoldFirstVisit()) return;
         
         // PROGRESSIVE ONBOARDING FOR NEW USERS
@@ -1387,7 +1420,7 @@ function createNacho() {
                 if (streak) showBubble(streak.text, streak.pose);
             }
         }, 12000);
-    });
+    }
 
     // Start idle animation cycling
     startIdleCycle();
