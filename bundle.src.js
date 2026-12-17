@@ -901,9 +901,45 @@ function timeAgo(ts) {
 // 🟠 Premium Tier System
 // ============================================================
 
-/** Check if current user has active premium */
+/** Paid Premium only: the server-written users/{uid}.premium mirror. */
+function isPaidPremium(user) {
+    var u = user === undefined ? (typeof currentUser !== 'undefined' ? currentUser : null) : user;
+    return !!(u && u.premium && u.premium.active === true);
+}
+
+// Admin = the Firebase admin custom claim only (window._isAdminClaim, set by
+// settleAdminClaim in ranking.js). Never a uid, email, or user-doc field.
+function isAdminClaimAccount() {
+    try { return typeof window !== 'undefined' && window._isAdminClaim === true; } catch (e) { return false; }
+}
+
+// Perks the admin claim never grants: No Ads (admins always see ads) and
+// sats claims (paid Premium only).
+var BQ_ADMIN_EXCLUDED_PERKS = ['noads', 'satsclaims', 'sats'];
+
+/**
+ * Premium perk access for client gates (Phil, Dec 3: admin accounts always
+ * have full access to all app features, including Premium, but always see ads).
+ * perk: optional perk name, e.g. 'streakFreeze', 'flair', 'pvpRooms',
+ * 'epochPass', 'tctvCh22', 'noAds', 'satsClaims'. Omit for general access.
+ * No Ads: paid Premium and not admin. satsClaims: paid Premium only.
+ */
+function hasPremiumPerk(perk, user) {
+    var p = String(perk || '').replace(/[_\s-]/g, '').toLowerCase();
+    var paid = isPaidPremium(user);
+    var admin = isAdminClaimAccount();
+    if (p === 'noads') return paid && !admin;
+    if (BQ_ADMIN_EXCLUDED_PERKS.indexOf(p) !== -1) return paid;
+    return paid || admin;
+}
+if (typeof window !== 'undefined') {
+    window.hasPremiumPerk = hasPremiumPerk;
+    window.isPaidPremium = isPaidPremium;
+}
+
+/** Check if current user has active premium (paid Premium, or an admin account). */
 function isPremium() {
-    return typeof currentUser !== 'undefined' && currentUser && currentUser.premium && currentUser.premium.active === true;
+    return hasPremiumPerk();
 }
 
 // Server faucet cap (functions/index.js FAUCET.MAX_LIFETIME_PER_USER_SATS).
