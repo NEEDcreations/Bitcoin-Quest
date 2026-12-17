@@ -2319,6 +2319,8 @@ service cloud.firestore {
                     // Reply fields: length-cap so they can't carry large payloads
                     && (!('replyToName' in request.resource.data) || (request.resource.data.replyToName is string && request.resource.data.replyToName.size() <= 60))
                     && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 300))
+                    // Caption: length cap so it can't carry large payloads
+                    && (!('caption' in request.resource.data) || (request.resource.data.caption is string && request.resource.data.caption.size() <= 2000))
                     && (!('replyTo' in request.resource.data) || (
                         request.resource.data.replyTo is string
                         && request.resource.data.replyTo.size() >= 8
@@ -3425,6 +3427,21 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /kill_switch_rate/{docId} {
+      allow read, write: if false;
+    }
+
+    // Evolved companion app (Phil approved Dec 2, 5:22 PM ET). Owner read; all client writes denied.
+    match /evolved_players/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+
+    // Evolved hardening v4 (Phil approved Dec 3, 10:33 AM ET). Admin SDK only; all client access denied.
+    match /evolved_rate/{uid} {
+      allow read, write: if false;
+    }
+
+    match /evolved_config/{docId} {
       allow read, write: if false;
     }
 

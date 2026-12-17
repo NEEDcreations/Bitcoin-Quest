@@ -3453,7 +3453,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
                 isNachoAuto: false,
                 ts: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (caption) msgData.caption = caption;
+            if (caption) msgData.caption = String(caption).slice(0, 2000);
             if (typeof currentUser !== 'undefined' && currentUser && currentUser.faction) msgData.faction = currentUser.faction;
             if (replyCopy) {
                 msgData.replyTo = replyCopy.id;
@@ -4423,6 +4423,40 @@ function refreshClosedChatBadge() {
         _applyChatTail(snapshot);
     }).catch(function() {});
 }
+
+// Wide-Home chat preview: one bounded read of the last 10 messages when the
+// desktop rail asks for it. No listener, and no hasUsedChat requirement, so
+// signed-in players who never opened chat still see recent messages.
+// startUnreadTracker only listens while the chat screen is open (#475).
+// Only the preview is updated here; the unread badge is left alone.
+var _homePreviewAt = 0;
+var _homePreviewBusy = false;
+var HOME_PREVIEW_MIN_GAP = 60 * 1000;
+function refreshHomeChatPreview() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof db === 'undefined' || !db) return false;
+    var now = Date.now();
+    if (_homePreviewBusy || now - _homePreviewAt < HOME_PREVIEW_MIN_GAP) return;
+    _homePreviewBusy = true;
+    _homePreviewAt = now;
+    db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
+        _homePreviewBusy = false;
+        try {
+            var _pv = [];
+            snapshot.forEach(function(doc) {
+                var pd = doc.data() || {};
+                pd._id = doc.id;
+                if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+                if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+                _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+            });
+            window._bqChatPreview = _pv.slice(0, 5).reverse();
+            document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+        } catch (ePv) {}
+    }).catch(function() { _homePreviewBusy = false; });
+    return true;
+}
+window.refreshHomeChatPreview = refreshHomeChatPreview;
 
 function startUnreadTracker() {
     // Live listener only while the chat screen is open and the tab is visible.

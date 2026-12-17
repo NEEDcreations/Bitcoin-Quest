@@ -22,7 +22,8 @@
 //   every other perk starts at purchase.
 //   No free trial for anyone until Phil turns trials on (about early Feb 2027).
 //   trialsEnabled is fail-closed: absent or anything but true = no trial.
-//   No refunds on any plan (REFUND_POLICY). Founders' seats never return.
+//   Refunds only for billing errors or where the law requires one
+//   (REFUND_POLICY, Legal D8 approved by Phil Dec 17). Founders' seats never return.
 
 const FOUNDERS_CAP = 500; // exactly 500 seats; never read from config.
 const MAX_PREPAID_MONTHS = 12;
@@ -34,20 +35,33 @@ const EXISTING_DISCOUNT_ENDS_MS = Date.parse('2027-01-01T05:00:00.000Z');
 const PERKS_START_MS = Date.parse('2027-01-03T05:00:00.000Z');
 const MAX_TRIAL_DAYS = 14;
 
-// Phil, Nov 18: no refunds. Shown before payment (in-app buy screen, /premium,
-// Stripe custom_text) and stamped on every order as refundPolicy.
+// Insurance/Legal D8 terms, approved by Phil Dec 17, 2026 (replaces the
+// Nov 18 "All sales are final" line). Shown before payment (in-app buy
+// screen, /premium, Stripe custom_text) and stamped on every order as
+// refundPolicy.
 const REFUND_POLICY = Object.freeze({
-    id: 'final_sale_2026_11_18',
-    text: 'All sales are final. No refunds. Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders\' Lifetime and bitcoin payments are final.',
+    id: 'legal_d8_2026_12_17',
+    text: 'Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one. Monthly and Yearly card plans renew automatically only if you tick the auto-renew box, at the price shown, until you cancel. Cancel any time and keep Premium until the end of the period you paid for. We give you 30 days\' notice before any change to the price or the renewal terms. Founders\' Lifetime and bitcoin payments are one-time and never auto-renew.',
 });
-// Legal's Founders' line (L5), Dec 8 legal review. Shown only when the
-// Founders' Lifetime offer is selected. Monthly and Yearly keep REFUND_POLICY
-// until the broader Premium terms decision is made.
+// Legal's Founders' line (L5, Dec 8 review), updated with the D8 terms
+// (Dec 17). Shown only when the Founders' Lifetime offer is selected.
 const FOUNDERS_REFUND_POLICY = Object.freeze({
     // #322 N-2 (Red Team): stamped on Founders' Lifetime orders as refundPolicy.
-    id: 'founders_l5_2026_12_08',
-    text: 'One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.',
+    id: 'founders_legal_d8_2026_12_17',
+    text: 'One-time payment. No auto-renew. Refunds for billing errors, such as a double charge, or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.',
 });
+// Legal D8: renewing card plans (Monthly, Yearly, Family monthly) need a
+// separate auto-renew box that starts unticked. Checkout refuses without it.
+// Stamped on renewing orders as autoRenewConsent.
+const AUTO_RENEW_CONSENT = Object.freeze({
+    id: 'auto_renew_2026_12_17',
+    text: 'Auto-renew: I agree this plan renews automatically at the price shown until I cancel. I can cancel any time in Settings.',
+});
+// True when this plan on this rail is a renewing (subscription) checkout.
+function renewsAutomatically(planId, rail) {
+    const p = Object.prototype.hasOwnProperty.call(PLANS, planId) ? PLANS[planId] : null;
+    return !!p && rail === 'card' && p.card === 'subscription';
+}
 
 const PLANS = Object.freeze({
     monthly: { id: 'monthly', label: 'Premium Monthly', baseCents: 500, card: 'subscription', interval: 'month', lightning: false },
@@ -294,6 +308,8 @@ module.exports = {
     MAX_TRIAL_DAYS,
     REFUND_POLICY,
     FOUNDERS_REFUND_POLICY,
+    AUTO_RENEW_CONSENT,
+    renewsAutomatically,
     PLANS,
     DEFAULT_CONFIG,
     PricingError,

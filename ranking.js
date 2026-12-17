@@ -444,6 +444,7 @@ var APP_CHECK_CALLABLES = {
     adminAccountLocks: 1,
     adminFreezeFavorEpoch: 1,
     adminGetSitewideCaps: 1,
+    adminMarkCipherWinPaid: 1,
     adminResetSecondFactor: 1,
     adminResolveCipherSatsClaim: 1,
     adminResolveFavorReview: 1,

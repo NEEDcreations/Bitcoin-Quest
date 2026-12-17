@@ -226,7 +226,17 @@ function setup(opts) {
     });
     // Every buyer in these tests has ticked the final-sale box unless the
     // test says otherwise (acceptNoRefunds present in the payload).
-    function ack(d) { return d && typeof d === 'object' && !Object.prototype.hasOwnProperty.call(d, 'acceptNoRefunds') ? Object.assign({ acceptNoRefunds: true }, d) : d; }
+    // Legal D8 (Dec 17): renewing plans also carry autoRenewConsent, and the
+    // public page carries confirm18, unless the test sets them itself.
+    function ack(d) {
+        if (!d || typeof d !== 'object') return d;
+        const has = function (k) { return Object.prototype.hasOwnProperty.call(d, k); };
+        const add = {};
+        if (!has('acceptNoRefunds') && !has('acceptTerms')) add.acceptNoRefunds = true;
+        if (!has('autoRenewConsent')) add.autoRenewConsent = true;
+        if (!has('confirm18')) add.confirm18 = true;
+        return Object.assign(add, d);
+    }
     const h = Object.assign({}, h0, {
         raw: h0,
         createPremiumCheckout: function (d, c) { return h0.createPremiumCheckout(ack(d), c); },
@@ -602,7 +612,8 @@ test('Phil Nov 18: no trial by default; subscriptions are charged at purchase an
     assert.ok(body.indexOf('trial_end') === -1);
     assert.ok(body.indexOf("custom_text[submit][message]=You're charged today.") !== -1);
     assert.ok(body.indexOf('Embers and Citadel cosmetics start Jan 3, 2027 at 12:00 AM ET. Your other Premium perks start right away.') !== -1);
-    assert.ok(body.indexOf('All sales are final. No refunds.') !== -1);
+    assert.ok(body.indexOf('All sales are final. No refunds.') === -1, 'old final-sale text gone');
+    assert.ok(body.indexOf(encodeURIComponent('Refunds for billing errors').replace(/%20/g, '+')) !== -1 || body.indexOf('Refunds for billing errors') !== -1, 'Legal D8 text on Stripe');
     const order = a.db.store.get('premium_orders/' + out.orderId);
     assert.strictEqual(order.expectedTotalCents, 5000);
     assert.strictEqual(order.trialDays, 0);
@@ -610,7 +621,9 @@ test('Phil Nov 18: no trial by default; subscriptions are charged at purchase an
     assert.strictEqual(order.startsAtMs, null);
     assert.strictEqual(order.deferredPerksStartAtMs, JAN3);
     assert.strictEqual(order.refundPolicy, pricing.REFUND_POLICY.id);
-    assert.strictEqual(order.noRefundAckAtMs, T0);
+    assert.strictEqual(order.termsAckAtMs, T0);
+    assert.strictEqual(order.autoRenewConsent, pricing.AUTO_RENEW_CONSENT.id);
+    assert.strictEqual(order.autoRenewConsentAtMs, T0);
     // A $0 "trial" session is refused for a paid order.
     assert.strictEqual((await stripePost(a, completed(out.orderId, 'cs_test_1', { amount_total: 0, payment_status: 'no_payment_required' }))).body.outcome, 'review');
     const b = setup({ config: { trialDays: 7 } });
@@ -708,7 +721,7 @@ test('final-sale box: checkout refuses without acceptNoRefunds (in-app and publi
     assert.strictEqual(a.calls.length, 0);
     assert.strictEqual(rows(a, 'premium_orders').length, 0);
     assert.strictEqual(a.ts.length, 0); // refused before Turnstile is spent
-    assert.ok(/no refunds/i.test(pricing.REFUND_POLICY.text));
+    assert.ok(/billing errors/i.test(pricing.REFUND_POLICY.text));
 });
 
 test('kill switch: both checkout entry points refuse (fail closed); the Stripe webhook keeps running', async function () {
@@ -970,7 +983,7 @@ test('BTCPay Founders (mock store): $135 / $127.50, 15-min invoice + hold, final
     assert.strictEqual(post.checkout.redirectAutomatically, false);
     assert.ok(/^https:\/\/dev\.bitcoineducation\.quest\/\?premium=success&order=/.test(post.checkout.redirectURL));
     assert.ok(/&plan=founders/.test(post.checkout.redirectURL));
-    assert.ok(/final sale, no refunds/.test(post.metadata.itemDesc));
+    assert.ok(/one-time payment, no auto-renew/.test(post.metadata.itemDesc));
     assert.strictEqual(post.metadata.orderId, f.orderId);
     assert.strictEqual(a.calls[0].init.redirect, 'error');
     const hold = a.db.store.get('premium_counters/founders').holds[f.orderId];
@@ -2837,17 +2850,84 @@ test('F2-R: a failed expire never throws (checkout and sweep still answer); late
 });
 
 test("#322 N-2: Founders' Lifetime orders store the L5 policy id; other plans keep the final-sale id", async function () {
-    assert.strictEqual(pricing.FOUNDERS_REFUND_POLICY.id, 'founders_l5_2026_12_08');
+    assert.strictEqual(pricing.FOUNDERS_REFUND_POLICY.id, 'founders_legal_d8_2026_12_17');
     const a = setup();
     const f = await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ctx('old'));
-    assert.strictEqual(f.refundPolicy, 'founders_l5_2026_12_08', 'checkout response');
-    assert.strictEqual(a.db.store.get('premium_orders/' + f.orderId).refundPolicy, 'founders_l5_2026_12_08', 'order doc');
+    assert.strictEqual(f.refundPolicy, 'founders_legal_d8_2026_12_17', 'checkout response');
+    assert.strictEqual(a.db.store.get('premium_orders/' + f.orderId).refundPolicy, 'founders_legal_d8_2026_12_17', 'order doc');
     for (const plan of ['monthly', 'yearly']) {
         const b = setup();
         const o = await b.h.createPremiumCheckout({ plan: plan, rail: 'card' }, ctx('new'));
         assert.strictEqual(o.refundPolicy, pricing.REFUND_POLICY.id, plan + ' response');
         assert.strictEqual(b.db.store.get('premium_orders/' + o.orderId).refundPolicy, pricing.REFUND_POLICY.id, plan + ' order doc');
     }
+});
+
+
+test('Legal D8 (Dec 17): new terms text, unticked auto-renew box required for renewing card plans only', async function () {
+    // Text: billing-error refunds, 30 days' notice, no "All sales are final".
+    assert.strictEqual(pricing.REFUND_POLICY.id, 'legal_d8_2026_12_17');
+    assert.ok(/Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one\./.test(pricing.REFUND_POLICY.text));
+    assert.ok(/30 days' notice before any change to the price or the renewal terms/.test(pricing.REFUND_POLICY.text));
+    assert.ok(!/sales are final|No refunds\./i.test(pricing.REFUND_POLICY.text));
+    assert.ok(/^One-time payment\. No auto-renew\. Refunds for billing errors/.test(pricing.FOUNDERS_REFUND_POLICY.text));
+    assert.ok(/renews automatically/.test(pricing.AUTO_RENEW_CONSENT.text));
+    // Which plans renew.
+    assert.strictEqual(pricing.renewsAutomatically('monthly', 'card'), true);
+    assert.strictEqual(pricing.renewsAutomatically('yearly', 'card'), true);
+    assert.strictEqual(pricing.renewsAutomatically('family_monthly', 'card'), true);
+    assert.strictEqual(pricing.renewsAutomatically('founders', 'card'), false);
+    assert.strictEqual(pricing.renewsAutomatically('yearly', 'lightning'), false);
+    assert.strictEqual(pricing.renewsAutomatically('months', 'lightning'), false);
+    // In-app: Monthly/Yearly card refused without an explicit true, nothing written, no Stripe call.
+    const a = setup();
+    for (const plan of ['monthly', 'yearly']) {
+        for (const v of [undefined, false, 'true', 1]) {
+            const d = { plan: plan, rail: 'card', acceptTerms: true };
+            if (v !== undefined) d.autoRenewConsent = v;
+            await rejects(a.h.raw.createPremiumCheckout(d, ctx('new')), 'auto_renew_required');
+        }
+    }
+    // Public page: same rule (refused before Turnstile is spent).
+    await rejects(a.h.raw.publicCheckout({ plan: 'monthly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'ok-token', acceptTerms: true, confirm18: true }, '203.0.113.9', null), 'auto_renew_required');
+    assert.strictEqual(a.calls.length, 0);
+    assert.strictEqual(rows(a, 'premium_orders').length, 0);
+    assert.strictEqual(a.ts.length, 0);
+    // Terms box still required even with auto-renew ticked.
+    await rejects(a.h.raw.createPremiumCheckout({ plan: 'monthly', rail: 'card', autoRenewConsent: true }, ctx('new')), 'terms_required');
+    // With both boxes: order stamps the consent id and time.
+    const b = setup();
+    const o = await b.h.raw.createPremiumCheckout({ plan: 'yearly', rail: 'card', acceptTerms: true, autoRenewConsent: true }, ctx('new'));
+    const ord = b.db.store.get('premium_orders/' + o.orderId);
+    assert.strictEqual(ord.autoRenewConsent, 'auto_renew_2026_12_17');
+    assert.strictEqual(ord.autoRenewConsentAtMs, T0);
+    assert.strictEqual(ord.refundPolicy, 'legal_d8_2026_12_17');
+    // Founders' Lifetime is one-time: no auto-renew consent needed or stamped.
+    const c = setup();
+    const f = await c.h.raw.createPremiumCheckout({ plan: 'founders', rail: 'card', acceptTerms: true }, ctx('old'));
+    const fo = c.db.store.get('premium_orders/' + f.orderId);
+    assert.strictEqual(fo.autoRenewConsent, null);
+    assert.strictEqual(fo.autoRenewConsentAtMs, null);
+    assert.strictEqual(fo.cardMode, 'payment');
+});
+
+test("Phil Dec 17: public /premium needs the I'm 18 or older box (server-side), stamped on the order", async function () {
+    const a = setup();
+    for (const v of [undefined, false, 'true', 1]) {
+        const b = { plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'ok-token', acceptTerms: true, autoRenewConsent: true };
+        if (v !== undefined) b.confirm18 = v;
+        await rejects(a.h.raw.publicCheckout(b, '203.0.113.9', null), 'age_18_required');
+    }
+    assert.strictEqual(a.calls.length, 0);
+    assert.strictEqual(rows(a, 'premium_orders').length, 0);
+    assert.strictEqual(a.ts.length, 0, 'refused before Turnstile is spent');
+    const ok = await a.h.raw.publicCheckout({ plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'ok-token', acceptTerms: true, autoRenewConsent: true, confirm18: true }, '203.0.113.9', null);
+    const ord = a.db.store.get('premium_orders/' + ok.orderId);
+    assert.strictEqual(ord.ageSelfConfirmed18AtMs, T0);
+    // In-app orders do not carry the self-attestation (the account check applies).
+    const c = setup();
+    const o = await c.h.raw.createPremiumCheckout({ plan: 'monthly', rail: 'card', acceptTerms: true, autoRenewConsent: true }, ctx('new'));
+    assert.strictEqual(c.db.store.get('premium_orders/' + o.orderId).ageSelfConfirmed18AtMs, null);
 });
 
 (async function () {
