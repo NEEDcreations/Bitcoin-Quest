@@ -6745,7 +6745,7 @@ function updateUserDisplay(lv) {
             el.style.cssText = 'position:fixed;bottom:var(--above-fab, calc(72px + env(safe-area-inset-bottom, 0px) + 12px + 48px + 10px));left:12px;right:12px;z-index:200;display:flex;align-items:center;gap:10px;padding:10px 16px;background:linear-gradient(135deg,#1a1a2e,#2d1f4e);border:2px solid #f7931a;border-radius:14px;box-shadow:0 4px 20px rgba(247,147,26,0.3);font-size:0.85rem;cursor:pointer;';
         }
 
-        el.onclick = function(e) { if(!_isMob && e.target.closest('button')) return; showSettingsPage('account'); };
+        el.onclick = function(e) { if(e.target.closest('button') || e.target.closest('#notifOverlayBtn')) return; showSettingsPage('account'); };
 
         el.innerHTML =
             (_isMob ? '<button onclick="event.stopPropagation();minimizeSignUpBanner();" style="position:absolute;top:-8px;right:-8px;background:var(--bg-side,#1a1a2e);border:1px solid var(--border,#333);color:var(--text-muted,#888);width:24px;height:24px;border-radius:50%;font-size:0.75rem;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:1;padding:0;line-height:1;">▼</button>' : '') +
@@ -6770,7 +6770,7 @@ function updateUserDisplay(lv) {
                 })() +
                 (_isMob ? '<div style="color:#aaa;font-size:0.7rem;margin-top:2px;">Sign in to keep your XP!</div>' : '') +
             '</div>' +
-            (!_isMob ? '<div id="notifBellPlaceholder" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;"></div>' : '') +
+            (!_isMob ? '<div id="notifBellPlaceholder" style="width:44px;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;"></div>' : '') +
             (!_isMob ? '<div onclick="event.stopPropagation();showUsernamePrompt();" style="background:#f7931a;color:#000;padding:6px 12px;border-radius:8px;font-weight:900;font-size:0.65rem;white-space:nowrap;cursor:pointer;">SIGN UP</div>' : '') +
             (_isMob ? '<div onclick="event.stopPropagation();showUsernamePrompt();" style="margin-left:auto;background:#f7931a;color:#000;padding:6px 14px;border-radius:10px;font-weight:800;font-size:0.8rem;white-space:nowrap;">Sign Up →</div>' : '');
     } else {
@@ -6813,7 +6813,8 @@ function updateUserDisplay(lv) {
         }
 
         // Clicking the user display opens settings (except block height link)
-        el.onclick = function(e) { if (e.target.closest('a')) return; showSettings(); };
+        // The notification bell is docked inside this card; its tap must never open Settings.
+        el.onclick = function(e) { if (e.target.closest('a') || e.target.closest('button') || e.target.closest('#notifOverlayBtn')) return; showSettings(); };
 
         var displayName = currentUser.username || (auth.currentUser && auth.currentUser.displayName) || 'Anon';
 
@@ -6857,7 +6858,7 @@ function updateUserDisplay(lv) {
                     '</div>';
                 })() +
             '</div>' +
-            (!_isMob ? '<div id="notifBellPlaceholder" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;"></div>' : '');
+            (!_isMob ? '<div id="notifBellPlaceholder" style="width:44px;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;"></div>' : '');
     }
     el.style.display = 'flex';
 
