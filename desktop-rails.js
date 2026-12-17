@@ -47,6 +47,10 @@
     var lastPreviewTry = 0;
     var PREVIEW_INTERVAL = 3 * 60 * 1000;
     var chatTries = 0;
+    var chatRetryTimer = null;
+    function clearPreviewRetry() {
+        if (chatRetryTimer) { clearTimeout(chatRetryTimer); chatRetryTimer = null; }
+    }
     var authShown = null;
     var fitQueued = 0;
 
@@ -59,7 +63,41 @@
     function $(id) { return document.getElementById(id); }
     function isSignedIn() {
         var h = document.documentElement, b = document.body;
-        return !!((h && h.classList.contains('home-signed-in')) || (b && b.classList.contains('home-signed-in')));
+        if ((h && h.classList.contains('home-signed-in')) || (b && b.classList.contains('home-signed-in'))) return true;
+        return authUserSignedIn();
+    }
+    // QA (Dec 17): after a fresh sign-in on the same page, the signed-in class
+    // can lag behind Firebase Auth, so the Chat card kept the guest text.
+    // A real (non-anonymous) auth user counts as signed in, except while the
+    // authenticator check or an account switch keeps the guest home on purpose.
+    function authUserSignedIn() {
+        try {
+            if (window._btcTotpHold || window._btcHoldGuestUntilProfile) return false;
+            var a = window.auth || (window.firebase && typeof window.firebase.auth === 'function' ? window.firebase.auth() : null);
+            var u = a && a.currentUser;
+            return !!(u && !u.isAnonymous);
+        } catch (e) { return false; }
+    }
+    // One auth listener for the page. It only re-syncs the rail content.
+    var authWatched = false;
+    var authWatchTries = 0;
+    function watchAuth() {
+        if (authWatched) return;
+        var a = null;
+        try { a = window.auth || (window.firebase && typeof window.firebase.auth === 'function' ? window.firebase.auth() : null); } catch (e) { a = null; }
+        if (!a || typeof a.onAuthStateChanged !== 'function') {
+            // Firebase Auth not loaded yet: check again for up to about a minute.
+            if (authWatchTries++ < 60) setTimeout(watchAuth, 1000);
+            return;
+        }
+        authWatched = true;
+        try {
+            a.onAuthStateChanged(function () {
+                if (!active) return;
+                syncAuthContent(false);
+                syncChatPreview();
+            });
+        } catch (e) {}
     }
     // How many leaderboard rows fit in the rail once the other right-rail
     // blocks (bitcoin, ad, gaps, heading) have taken their space. Never 0.
@@ -388,10 +426,16 @@
         if (typeof window.refreshHomeChatPreview === 'function') {
             var started = false;
             try { started = window.refreshHomeChatPreview() !== false; } catch (e) { started = true; }
-            if (started) { lastPreviewTry = Date.now(); return; }
+            if (started) { lastPreviewTry = Date.now(); chatTries = 0; clearPreviewRetry(); return; }
         }
-        // global-chat.js or Firestore not ready yet: retry for up to about 2 minutes.
-        if (chatTries++ < 40) setTimeout(function () { if (active) startChatFeed(); }, 3000);
+        // global-chat.js or Firestore not ready yet, or the read was skipped (60 s gap,
+        // a read already running, hidden tab; L1 on #500): keep one retry chain going,
+        // every 3 s, while the preview is on screen and still has no messages.
+        if (chatRetryTimer || window._bqChatPreview) return;
+        if (chatTries++ < 40) chatRetryTimer = setTimeout(function () {
+            chatRetryTimer = null;
+            if (active && !window._bqChatPreview) startChatFeed();
+        }, 3000);
     }
     var previewWasVisible = false;
     function syncChatPreview() {
@@ -469,7 +513,16 @@
         if (!force && authShown === signed) return;
         authShown = signed;
         paintStreak(); paintTop(); paintChat(); paintBtc();
-        if (!signed) { hideInvBadge(); return; }
+        if (!signed) {
+            hideInvBadge();
+            // Signed out: drop the previous player's preview so the next sign-in
+            // starts from "Waiting for messages…" and asks for a fresh read.
+            if (window._bqChatPreview) { try { window._bqChatPreview = null; } catch (e) {} }
+            previewWasVisible = false;
+            chatTries = 0;
+            clearPreviewRetry();
+            return;
+        }
         refreshTop(); startChatFeed();
         if (typeof window.paintInventoryBadge === 'function') window.paintInventoryBadge();
     }
@@ -552,6 +605,7 @@
         document.removeEventListener('bq:chat-preview', paintChat);
         document.removeEventListener('visibilitychange', syncChatPreview);
         previewWasVisible = false;
+        clearPreviewRetry();
     }
     function fits() {
         if (window.innerWidth < MIN_VIEWPORT) return false;
@@ -596,12 +650,37 @@
     }
 
     var tick = 0;
-    function schedule() { clearTimeout(tick); tick = setTimeout(evaluate, 120); }
+    // Trailing throttle, not a debounce (QA Dec 17, #500 items 6, 7, 11). Other code
+    // rewrites the body class every ~40 ms (popup-stack.js sync), and restarting the
+    // 120 ms timer on every rewrite meant evaluate() could wait minutes. Now the first
+    // trigger runs evaluate() 120 ms later, and triggers in between do not delay it.
+    function schedule() {
+        if (tick) return;
+        tick = setTimeout(function () { tick = 0; evaluate(); }, 120);
+    }
     function init() {
         if (!window.matchMedia) return;
         window.addEventListener('resize', schedule);
         var sb = $('sidebar');
         if (sb) sb.addEventListener('transitionend', schedule);
+        // QA item 11 (#500, Dec 17): after a phone -> desktop resize while signed in, the
+        // rails never turned on. Watch the size of #main and the sidebar too, so a width
+        // change re-checks the layout even when no resize event reaches the window.
+        if (window.ResizeObserver) {
+            try {
+                var sizeRo = new ResizeObserver(schedule);
+                var mainEl = $('main');
+                if (mainEl) sizeRo.observe(mainEl);
+                if (sb) sizeRo.observe(sb);
+            } catch (e) {}
+        }
+        try {
+            var wideMq = window.matchMedia('(min-width: ' + MIN_VIEWPORT + 'px)');
+            if (wideMq) {
+                if (wideMq.addEventListener) wideMq.addEventListener('change', schedule);
+                else if (wideMq.addListener) wideMq.addListener(schedule);
+            }
+        } catch (e) {}
         if (window.MutationObserver) {
             var cls = new MutationObserver(schedule);
             cls.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
@@ -609,6 +688,7 @@
         }
         placePhoneLogo();
         evaluate();
+        watchAuth();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
