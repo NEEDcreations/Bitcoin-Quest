@@ -511,7 +511,7 @@ test('client wiring: all four sats entry points check first and handle the serve
     assert.ok(gifting.includes('bqSatsAge18Handle(e,'));
 });
 
-test('service worker is v2855 and the changed files carry the new cache buster', function () {
+test('service worker and patch notes cache match the current release and the changed files carry the new cache buster', function () {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2866'"));
@@ -521,7 +521,7 @@ test('service worker is v2855 and the changed files carry the new cache buster',
     assert.ok(html.includes("'gifting.js?v=20261210_v2860'"));
     assert.ok(html.includes("'global-chat.js?v=20261217_v2866'"));
     assert.ok(read('global-chat.js').includes("s.src = 'quests.js?v=20261210_v2860'"));
-    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2746"'));
+    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2866"'));
 });
 
 Promise.all(queue).then(function () {

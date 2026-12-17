@@ -65,7 +65,9 @@ test('server fallback history ends at 25,000 and matches the client', () => {
     assert.ok(s.includes("{ target: 25000, since: '2026-11-07' }"));
     assert.ok(!s.includes('-12.5%'));
     assert.ok(/const winner = val < LIVE_TARGET;/.test(s), 'winner uses live target');
-    assert.ok(s.includes("['target_' + LIVE_TARGET]"));
+    assert.ok(s.includes("scaling.favorShardFields(stateData.currentCycleId || '', LIVE_TARGET)"), 'shard count keyed by live target');
+    const scaling = read('functions/src/scalingCounters.js');
+    assert.ok(scaling.includes("'target_' + String(target)"), 'shard field is target_<live target>');
 });
 
 test('quests.js fallback % is computed from difficulty, not target', () => {
