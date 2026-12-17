@@ -657,26 +657,31 @@
         return 0;
     }
 
-    function hexHit(h, depth) {
+    // Returns { wordCount, lockOk }. lockOk is false when the decoded text is
+    // only an index list that does not meet the index lock rule (#496,
+    // Rufus Dec 16): hex of an index list follows the same context rule as
+    // the list itself. outer is the whole message, checked for context words.
+    function hexHit(h, depth, outer) {
         h = h.toLowerCase();
-        if (h.length % 2) return 0;
+        if (h.length % 2) return null;
         var bytes = hexBytes(h);
         var txt = bytesToUtf8(bytes);
         if (txt && /[a-z0-9]/i.test(txt) && depth < 2) {
             var r = scanPlain(txt);
-            if (r.hit) return r.wordCount;
-            var e = encodedScan(txt, depth + 1);
-            if (e.wordCount) return e.wordCount;
+            if (r.hit) return { wordCount: r.wordCount, lockOk: true };
+            var e = encodedScan(txt, depth + 1, outer);
+            if (e.wordCount) return { wordCount: e.wordCount, lockOk: e.separated || !e.indexOnly };
         }
-        return 0;
+        return null;
     }
 
     // Returns { wordCount, separated }. separated is true when the encoded
     // seed was written with separators (spaces, commas, newlines), so it is
     // treated like separated words; a run-together form is block only.
-    function encodedScan(text, depth) {
+    function encodedScan(text, depth, outer) {
         depth = depth || 0;
-        var best = { wordCount: 0, separated: false };
+        outer = typeof outer === "string" ? outer : text;
+        var best = { wordCount: 0, separated: false, indexOnly: false };
         if (typeof text !== "string" || !/[0-9]/.test(text)) return best;
         var modes = readingModes(text);
         for (var m = 0; m < modes.length; m++) {
@@ -695,11 +700,11 @@
                     // numbers, every number is in range (checked by the
                     // reading), and a seed context word is in the message.
                     // Otherwise they block only (#496).
-                    var canLock = sep && w.whole && hasSeedContext(text);
+                    var canLock = sep && w.whole && (hasSeedContext(text) || hasSeedContext(outer));
                     if (canLock) return { wordCount: w.n, separated: true };
                     // Block only so far: a hex reading of the same text may
                     // still lock, so keep looking.
-                    if (!best.wordCount) best = { wordCount: w.n, separated: false };
+                    if (!best.wordCount) best = { wordCount: w.n, separated: false, indexOnly: true };
                     break;
                 }
                 for (var q = 0; q < nums.length; q++) {
@@ -708,15 +713,18 @@
                 }
             }
             // Hex: whole runs, or byte groups joined by spaces.
-            var hx = norm.match(/[0-9a-f]+(?:[\s:,.-]+[0-9a-f]+)*/g) || [];
+            // A context word made only of hex letters ("seed", "feed") next to
+            // the hex is not part of it.
+            var hxNorm = norm.replace(/[a-z]+/g, function (wd) { return CONTEXT_RE.test(" " + wd + " ") ? " " : wd; });
+            var hx = hxNorm.match(/[0-9a-f]+(?:[\s:,.-]+[0-9a-f]+)*/g) || [];
             for (var x = 0; x < hx.length; x++) {
                 var joined = hx[x].replace(/[^0-9a-f]/g, "");
                 if (joined.length < 32) continue;
-                var hw = hexHit(joined, depth);
+                var hw = hexHit(joined, depth, outer);
                 if (hw) {
                     var hsep = /[0-9a-f][\s:,.-]+[0-9a-f]/.test(hx[x]) && /\s/.test(norm);
-                    if (hsep) return { wordCount: hw, separated: true };
-                    if (!best.wordCount) best = { wordCount: hw, separated: false };
+                    if (hsep && hw.lockOk) return { wordCount: hw.wordCount, separated: true };
+                    if (!best.wordCount) best = { wordCount: hw.wordCount, separated: false, indexOnly: !hw.lockOk };
                 }
             }
         }

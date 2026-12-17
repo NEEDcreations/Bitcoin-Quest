@@ -257,6 +257,48 @@ function world() {
         assert.ok(hits <= 40, 'random lists hit too often: ' + hits + '/200');
     });
 
+    await test('#496: hex of an index list follows the context rule; hex of written-out words still locks', function () {
+        const hex = function (t) { return Buffer.from(t, 'utf8').toString('hex'); };
+        const spaced = function (h) { return h.replace(/(..)/g, '$1 ').trim(); };
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 8);
+            const i1 = P.map(function (w) { return W.indexOf(w) + 1; }).join(' ');
+            const i0 = P.map(function (w) { return W.indexOf(w); }).join(' ');
+            hitLock(spaced(hex(i1)), false, n + ' spaced hex of 1-based indexes');
+            hitLock(spaced(hex(i0)), false, n + ' spaced hex of 0-based indexes');
+            hitLock(spaced(hex(i1)).toUpperCase(), false, n + ' spaced HEX of indexes');
+            hitLock(hex(i1), false, n + ' run-together hex of indexes');
+            ['wallet', 'seed', 'phrase:', 'recovery'].forEach(function (cw) {
+                hitLock(cw + ' ' + spaced(hex(i1)), true, n + ' spaced hex of indexes with ' + cw);
+            });
+            hitLock(spaced(hex(i1)) + ' mnemonic', true, n + ' spaced hex of indexes, context after');
+            hitLock(spaced(hex('seed ' + i1)), true, n + ' hex of seed + indexes');
+            hitLock(hex(i1) + ' wallet', false, n + ' run-together hex of indexes with wallet stays block only');
+            hitLock(spaced(hex(P.join(' '))), true, n + ' spaced hex of written-out words');
+            hitLock(hex(P.join(' ')), false, n + ' run-together hex of written-out words');
+        });
+    });
+    await test('#496: random hex-encoded index lists that pass the checksum: block, no lock; with a context word: lock', function () {
+        const L = randomLists(12, 10000, 'bq-496-12-2049').concat(randomLists(24, 10000, 'bq-496-24-2049'));
+        let hits = 0, locks = 0, ctxLocks = 0, plain = 0, plainCtxN = 0;
+        L.forEach(function (a) {
+            const list = a.join(' ');
+            if (sg.scan(list).hit) plain++;
+            const h = Buffer.from(list, 'utf8').toString('hex').replace(/(..)/g, '$1 ').trim();
+            const r = sg.scan(h);
+            if (r.hit) hits++;
+            if (r.lock) locks++;
+            // Locks only when the plain list itself locks with the context word
+            // (the matching list is the whole run of numbers).
+            const plainCtx = sg.scan('wallet ' + list).lock;
+            if (plainCtx) plainCtxN++;
+            if (plainCtx === sg.scan('wallet ' + h).lock && plainCtx === sg.scan(list + ' wallet').lock) ctxLocks++;
+        });
+        console.log('   random hex index lists (spaced hex): ' + plain + '/20000 plain lists block, ' + hits + ' hex hits, ' + locks + ' lock, ' + ctxLocks + ' same lock decision as the plain list, ' + plainCtxN + ' plain lists lock with wallet');
+        assert.strictEqual(locks, 0, 'no random hex index list locks');
+        assert.strictEqual(ctxLocks, L.length, 'hex list locks exactly when the plain list locks with a context word');
+    });
+
     await test('item 3: GGs refusals share the 10/hour cap and summary', async function () {
         const w = world();
         for (let i = 0; i < 18; i++) await w.server.alertRejected('announcements', i % 2 ? 'bobUid0002' : 'aliceUid01', 12);
