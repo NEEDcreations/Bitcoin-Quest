@@ -60,8 +60,17 @@ function apply(base, patch, merge) {
     });
     return out;
 }
-function makeDb(seed) {
+function hasUndefined(v) {
+    if (v === undefined) return true;
+    if (v && typeof v === 'object' && !Array.isArray(v) && !v.__op) {
+        return Object.keys(v).some(function (k) { return hasUndefined(v[k]); });
+    }
+    if (Array.isArray(v)) return v.some(hasUndefined);
+    return false;
+}
+function makeDb(seed, dbOpts) {
     const store = Object.assign({}, seed || {});
+    const rejectUndefined = !!(dbOpts && dbOpts.rejectUndefined);
     let auto = 0;
     function snap(p) {
         const has = Object.prototype.hasOwnProperty.call(store, p);
@@ -69,6 +78,8 @@ function makeDb(seed) {
         return { exists: has, id: p.split('/').pop(), ref: ref(p), data: function () { return data; } };
     }
     function write(p, data, merge, mustExist) {
+        // Like Firestore without ignoreUndefinedProperties: undefined values are refused.
+        if (rejectUndefined && hasUndefined(data)) throw new Error('Cannot use "undefined" as a Firestore value (' + p + ')');
         if (mustExist && !Object.prototype.hasOwnProperty.call(store, p)) throw new Error('NOT_FOUND ' + p);
         store[p] = apply(store[p], data, merge);
     }
@@ -136,7 +147,7 @@ function world(opts) {
         'users/bobUid0002': { username: 'crewman_stencil', withdrawals_disabled: true },
         'users/philAdmin1': { username: 'NEEDcreations' },
         'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: 'hi' },
-    }, o.seed || {}));
+    }, o.seed || {}), { rejectUndefined: !!o.rejectUndefined });
     const admin = makeAdmin(o.claims || { philAdmin1: { admin: true } });
     const pushes = [];
     const dms = [];
@@ -1665,6 +1676,27 @@ function noSeedAnywhere(store) {
             assert.ok(src.indexOf('exports.' + name) !== -1, name);
         });
         assert.ok(/fieldMap: \{ bio: 'artistProfile\.bio' \}/.test(src));
+    });
+
+    await test('held alerts reach admin_notifications when the db refuses undefined values (alertHeld and the hourly summary)', async function () {
+        const w = world({ rejectUndefined: true });
+        const outs = [];
+        for (let i = 0; i < 11; i++) {
+            const uid = 'heldUid' + String(i).padStart(3, '0');
+            outs.push(await w.server.alertHeld('global_chat', { senderUid: uid, ref: w.db.collection('global_chat').doc('h' + i) }, { wordCount: 12 }));
+        }
+        assert.strictEqual(outs.filter(function (o) { return o.alerted; }).length, 10, 'ten held alerts in the hour');
+        assert.strictEqual(outs[10].summary, true, 'the eleventh gives the hourly summary');
+        assert.ok(!outs.some(function (o) { return o.error; }), 'no held alert failed');
+        const notes = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p]; });
+        assert.strictEqual(notes.length, 11, 'ten held alerts plus one summary in the admin feed');
+        notes.forEach(function (n) {
+            assert.strictEqual(typeof n.wordCount, 'number');
+            assert.ok(!hasUndefined(n), 'no undefined field written');
+        });
+        assert.ok(notes.some(function (n) { return n.incidentId && /summary/.test(n.incidentId); }), 'summary note present');
+        const again = await w.server.alertHeld('global_chat', { senderUid: 'heldUid099', ref: w.db.collection('global_chat').doc('h99') }, { wordCount: 12 });
+        assert.strictEqual(again.capped, true, 'nothing more after the summary');
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

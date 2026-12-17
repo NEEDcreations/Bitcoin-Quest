@@ -371,7 +371,7 @@ function makeSeedGuardServer(deps) {
         try {
             await db.collection('admin_notifications').add({
                 type: 'seed_phrase_blocked', text: text, incidentId: inc.id,
-                channel: inc.channel, wordCount: inc.wordCount,
+                channel: inc.channel, wordCount: inc.wordCount || 0,
                 createdAt: FieldValue.serverTimestamp(), read: false,
             });
         } catch (e) { console.warn('[seedGuard] admin_notifications failed'); }
