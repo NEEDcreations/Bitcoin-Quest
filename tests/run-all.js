@@ -112,6 +112,7 @@ const TESTS = [
     { name: 'Premium public page', file: 'test-premium-page.js' },
     { name: 'Premium in-app buy screen', file: 'test-premium-buy.js' },
     { name: 'Premium /premium route (seo-router)', file: 'test-premium-route.js' },
+    { name: 'Premium admin perk access (admins get perks, keep ads, no sats right)', file: 'test-premium-admin-perks-1217.js' },
     { name: 'Hard monthly sats budget + claimable XP backfill', file: 'test-monthly-sats-budget.js' },
     { name: 'Quiz And Trivia Rewards', file: 'test-quest-reward.js' },
     { name: 'Trivia tally transaction', file: 'test-answer-trivia.js' },
