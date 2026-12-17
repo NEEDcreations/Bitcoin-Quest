@@ -2690,8 +2690,63 @@
         appKnowledge: appKnowledge,
         appKnowledgeFor: appKnowledgeFor,
         userContext: userContext,
-        wrapUnified: wrapUnified
+        wrapUnified: wrapUnified,
+        tctvCh22CopyLive: tctvCh22CopyLive,
+        tctvCh22Rewrite: tctvCh22Rewrite
     };
+
+    // TCTV channel 22 "BQ Originals" (Premium only) ships with Premium on
+    // Jan 3, 2027. Until then the FAQ, search and Nacho copy keeps saying
+    // 21 channels. Launch gate: Jan 3, 2027 12:00 AM ET. Staging and preview
+    // hosts show the new copy early so QA can check it.
+    var TCTV_CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+    function tctvCh22CopyLive(nowMs) {
+        var now = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (now >= TCTV_CH22_LAUNCH_MS) return true;
+        try {
+            var h = (typeof location !== 'undefined' && location && location.hostname) || '';
+            if (h && h !== 'bitcoineducation.quest' && h !== 'www.bitcoineducation.quest') return true;
+        } catch (e) {}
+        return false;
+    }
+    function tctvCh22Rewrite(text) {
+        if (typeof text !== 'string' || text.indexOf('21 channels') === -1) return text;
+        return text.replace('across 21 channels.', 'across 22 channels, including channel 22, BQ Originals, which is for Premium members.')
+            .replace('21 channels of', '22 channels of');
+    }
+    function tctvCh22ApplyCopy() {
+        if (!tctvCh22CopyLive()) return;
+        var s, k, f;
+        for (s = 0; s < BQ_FAQ.length; s++) {
+            var items = BQ_FAQ[s] && BQ_FAQ[s].items || [];
+            for (k = 0; k < items.length; k++) {
+                if (items[k] && typeof items[k].a === 'string') items[k].a = tctvCh22Rewrite(items[k].a);
+            }
+        }
+        for (f = 0; f < FEATURES.length; f++) {
+            var ft = FEATURES[f];
+            if (!ft) continue;
+            if (typeof ft.desc === 'string') ft.desc = tctvCh22Rewrite(ft.desc);
+            if (typeof ft.kw === 'string' && ft.kw.indexOf('21 channels') !== -1) ft.kw = ft.kw.replace('21 channels', '22 channels bq originals premium');
+            if (ft.guide && typeof ft.guide.desc === 'string') ft.guide.desc = tctvCh22Rewrite(ft.guide.desc);
+        }
+        var lists = [typeof BQ_LEARN_MENU !== 'undefined' ? BQ_LEARN_MENU : null, typeof BQ_EXPLORE_APPS !== 'undefined' ? BQ_EXPLORE_APPS : null];
+        for (var l = 0; l < lists.length; l++) {
+            var arr = lists[l];
+            if (!arr || typeof arr !== 'object') continue;
+            var stack = [arr];
+            while (stack.length) {
+                var node = stack.pop();
+                if (Array.isArray(node)) { for (var m = 0; m < node.length; m++) stack.push(node[m]); continue; }
+                if (!node || typeof node !== 'object') continue;
+                if (typeof node.desc === 'string') node.desc = tctvCh22Rewrite(node.desc);
+                for (var key in node) {
+                    if (Object.prototype.hasOwnProperty.call(node, key) && node[key] && typeof node[key] === 'object') stack.push(node[key]);
+                }
+            }
+        }
+    }
+    try { tctvCh22ApplyCopy(); } catch (e) {}
 
     win.FEATURE_REGISTRY = FEATURES;
     win.BQ_FAQ = BQ_FAQ;
