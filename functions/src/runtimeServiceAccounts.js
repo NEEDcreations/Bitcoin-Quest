@@ -42,12 +42,6 @@
 
 const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     adminBanUser: { id: 'fn-admin-ban-user', extra: [] },
-    adminAccountLocks: { id: 'fn-admin-account-locks', extra: [] },
-    adminFreezeFavorEpoch: { id: 'fn-admin-freeze-favor-epoch', extra: [] },
-    adminResetAge18: { id: 'fn-admin-reset-age18', extra: [] },
-    adminResolveFavorReview: { id: 'fn-admin-resolve-favor-review', extra: [] },
-    adminSetFavorClaims: { id: 'fn-admin-set-favor-claims', extra: [] },
-    adminUnconfirmAge18: { id: 'fn-admin-unconfirm-age18', extra: [] },
     adminLookupUser: { id: 'fn-admin-lookup-user', extra: [] },
     adminQueryUsers: { id: 'fn-admin-query-users', extra: [] },
     adminResetSecondFactor: { id: 'fn-admin-reset-second', extra: ['auth'] },
