@@ -55,6 +55,7 @@ const TESTS = [
     { name: 'Seed phrase guard (server lock)', file: 'test-account-lock.js' },
     { name: 'Seed guard gaps (#487/#496)', file: 'test-seed-gaps-1216.js' },
     { name: 'Seed guard forms (padded, hex, keys, mixed)', file: 'test-seed-forms-1217.js' },
+    { name: 'Seed guard retry labels (#511)', file: 'test-seed-guard-retry-label.js' },
     { name: 'In-app survey + offline copy', file: 'test-survey.js' },
     { name: 'Admin Favor claims tool', file: 'test-admin-favor-claims.js' },
     { name: 'Admin 2FA reset guard', file: 'test-admin-2fa-reset-guard.js' },
