@@ -221,7 +221,7 @@ function loadPage(opts) {
 const current = cacheName();
 
 test('the hero shows the current CACHE_NAME at the top of Patch Notes', function () {
-    assert.strictEqual(current, 'v2863');    assert.ok(html.includes('id="pnAppVersion"'));
+    assert.strictEqual(current, 'v2864');    assert.ok(html.includes('id="pnAppVersion"'));
     assert.ok(html.includes('id="pnAppVersionNum"'));
     assert.ok(html.includes('data-sw-cache="' + current + '"'));
     assert.ok(html.includes('App version <span id="pnAppVersionNum">' + current + '</span>'));
@@ -235,19 +235,19 @@ test('the hero shows the current CACHE_NAME at the top of Patch Notes', function
 
 test('past weeks have no invented version numbers', function () {
     const weeks = html.match(/<details class="patch"[^>]*>/g) || [];
-    assert.strictEqual(weeks.length, 21);
+    assert.strictEqual(weeks.length, 22);
     weeks.forEach(function (tag) {
         assert.ok(!/\sdata-version="v\d+"/.test(tag), 'recorded version should be absent until known: ' + tag);
     });
     assert.strictEqual((html.match(/class="patch-version"/g) || []).length, 0);
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 21);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 22);
 });
 
 test('Coming soon sits under Latest, starts empty, and has a data hook', function () {
-    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-10"'));
+    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-17"'));
     const hookAt = html.indexOf('id="pnUpcomingList"');
     const soonAt = html.indexOf('id="comingSoonPatch"');
-    const nextWeek = html.indexOf('id="week-2026-12-09"');
+    const nextWeek = html.indexOf('id="week-2026-12-10"');
     assert.ok(latestEnd > 0 && hookAt > latestEnd && soonAt > hookAt && soonAt < nextWeek);
     const hook = html.match(/<script type="application\/json" id="pnUpcomingList">([\s\S]*?)<\/script>/);
     assert.ok(hook);
@@ -261,7 +261,7 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
     ]);
     assert.ok(/id="comingSoonPatch"[^>]*hidden/.test(html) || html.includes('id="comingSoonPatch" hidden'));
     assert.ok(html.includes('class="coming-soon-title">Coming soon</h2>'));
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 21);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 22);
     assert.ok(!html.includes('Latest:'));
 });
 
