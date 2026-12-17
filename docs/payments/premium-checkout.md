@@ -15,7 +15,7 @@ Tests: `tests/test-premium-checkout.js`, `tests/test-premium-page.js`,
 - **Citadel perks are cosmetic only** (Citadel spec, Nov 18). `citadelPerks` is a yes/no flag and must never speed up collecting parts, timers or cooldowns. Citadel parts, timer and cooldown code must never read Premium or Embers. No parts-ticket bonus for Premium.
 - **OrangeTix perk:** Premium can buy up to 20 OrangeTix a day with the player's own XP (Phil, Nov 18). Nothing broader.
 - **No free trial.** `trialsEnabled` must be exactly `true` to offer one (missing = off); `trialDays` is then 1..14. Planned for about early Feb 2027.
-- **No refunds on any plan.** Monthly/Yearly cancel at period end and keep paid time (portal `subscription_cancel.mode=at_period_end`, `proration_behavior=none`). Founders and bitcoin payments are final. Shown before payment: the server refuses a checkout without `acceptNoRefunds: true` (`terms_required`), and Stripe's pay button carries the same text (`REFUND_POLICY`). Orders record `refundPolicy` and `noRefundAckAtMs`.
+- **Refunds (superseded Dec 17 by Legal D8, see the end of this file).** Was: no refunds on any plan. Monthly/Yearly cancel at period end and keep paid time (portal `subscription_cancel.mode=at_period_end`, `proration_behavior=none`). Founders and bitcoin payments are final. Shown before payment: the server refuses a checkout without `acceptNoRefunds: true` (`terms_required`), and Stripe's pay button carries the same text (`REFUND_POLICY`). Orders record `refundPolicy` and `noRefundAckAtMs`.
 - **Kill switch:** `createPremiumCheckout` (card and BTCPay invoice create) and `premiumPublicCheckout` refuse new orders while `config/killSwitch` is on, and fail closed if it can't be read (`kill_switch`, HTTP 503 on the public route). `premiumStripeWebhook`, `premiumBtcpayWebhook`, `getPremiumStatus` and the sweep keep running.
 - **Offline checkout dropped:** the app stays online; nothing special is kept for offline.
 - **Founders seat never returns to sale** (refunded seats count as `retired`; `sold` never decrements).
@@ -330,9 +330,10 @@ entitlement, allowance and per-account rate docs are deleted, as before.
   follows only `billing.stripe.com`. Founders, bitcoin prepay, non-Premium,
   signed-out and guest users see nothing, and any error leaves it hidden. The
   buy dialog's Manage billing button uses the same check.
-- **Final-sale box (in-app):** the buy dialog already refuses the click on the
-  client with "Please tick the box to confirm that all sales are final." before
-  any server call; the server still refuses without `acceptNoRefunds`.
+- **Terms box (in-app and /premium):** the client refuses the click with
+  "Please tick the box to agree to the terms." before any server call; the
+  server still refuses without `acceptTerms` (the older `acceptNoRefunds`
+  flag still counts) with `terms_required`.
 - **Refund amount:** a full refund now records `refundedCents` too, so a partial
   refund followed by a full refund shows the final amount.
 - **Sign-in return:** email sign-in links return to the page path without
@@ -465,3 +466,18 @@ node tests/test-premium-page.js
 node tests/test-premium-buy.js
 node tests/test-premium-route.js
 ```
+
+## Legal D8 terms (Phil, Dec 17, 2026)
+
+- `REFUND_POLICY` is now `legal_d8_2026_12_17`: refunds for billing errors
+  (double charge, charge after cancel) or where the law requires one; 30 days'
+  notice before any price or renewal-terms change. Founders' line is
+  `founders_legal_d8_2026_12_17`.
+- Renewing card plans (Monthly, Yearly, Family monthly) need a separate
+  auto-renew box that starts unticked. The server refuses without
+  `autoRenewConsent: true` (`auto_renew_required`) and stamps
+  `autoRenewConsent` (`auto_renew_2026_12_17`) and `autoRenewConsentAtMs` on
+  the order. Founders' Lifetime and bitcoin plans are one-time and need no consent.
+- Public /premium: the buyer must also tick "I'm 18 or older"; the server
+  refuses without `confirm18: true` (`age_18_required`) and stamps
+  `ageSelfConfirmed18AtMs`. Claiming still requires an 18+ account.
