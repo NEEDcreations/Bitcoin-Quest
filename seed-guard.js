@@ -585,7 +585,39 @@
     function indexRunWords(nums) {
         var n = nums.length;
         if (n !== 12 && n !== 15 && n !== 18 && n !== 21 && n !== 24) return null;
-        return indexRunExact(nums) ? { n: n, whole: true } : null;
+        if (indexRunExact(nums)) return { n: n, whole: true };
+        // Zero-padded lists ("0007 0123 ..."): every number 3 or 4 digits
+        // long, at least one with a leading zero (Red Team #496 finding 3).
+        // 2-digit padding is not read: clock times ("07:05") would hit.
+        var len = nums[0].length, pad = false, un = [];
+        if (len !== 3 && len !== 4) return null;
+        for (var i = 0; i < n; i++) {
+            if (nums[i].length !== len) return null;
+            if (nums[i].charAt(0) === "0") pad = true;
+            un.push(String(parseInt(nums[i], 10)));
+        }
+        return pad && indexRunExact(un) ? { n: n, whole: true } : null;
+    }
+
+    // Digits in other scripts read as ASCII digits: fullwidth, Arabic-Indic,
+    // extended Arabic-Indic (Persian), Devanagari, superscript and subscript.
+    // The number-list and hex readings run on the folded text, so the early
+    // ASCII-digit check no longer skips them (Red Team #496 finding 4).
+    var FOLD_DIGIT_RE = /[\u0660-\u0669\u06F0-\u06F9\u0966-\u096F\uFF10-\uFF19\u2070\u00B9\u00B2\u00B3\u2074-\u2079\u2080-\u2089]/g;
+    function foldDigits(text) {
+        return String(text == null ? "" : text).replace(FOLD_DIGIT_RE, function (ch) {
+            var c = ch.charCodeAt(0);
+            if (c >= 0x660 && c <= 0x669) return String(c - 0x660);
+            if (c >= 0x6F0 && c <= 0x6F9) return String(c - 0x6F0);
+            if (c >= 0x966 && c <= 0x96F) return String(c - 0x966);
+            if (c >= 0xFF10 && c <= 0xFF19) return String(c - 0xFF10);
+            if (c === 0x2070) return "0";
+            if (c === 0xB9) return "1";
+            if (c === 0xB2) return "2";
+            if (c === 0xB3) return "3";
+            if (c >= 0x2074 && c <= 0x2079) return String(c - 0x2070);
+            return String(c - 0x2080);
+        });
     }
 
     // Seed context words (#496, Rufus Dec 16). CONTEXT_RE lists every word
@@ -700,7 +732,9 @@
         depth = depth || 0;
         outer = typeof outer === "string" ? outer : text;
         var best = { wordCount: 0, separated: false, indexOnly: false };
-        if (typeof text !== "string" || !/[0-9]/.test(text)) return best;
+        if (typeof text !== "string") return best;
+        text = foldDigits(text);
+        if (!/[0-9\uFF21-\uFF26\uFF41-\uFF46]/.test(text)) return best;
         var modes = readingModes(text);
         for (var m = 0; m < modes.length; m++) {
             var norm = normalize(text, modes[m]);
@@ -738,14 +772,16 @@
             // Hex: whole runs, or byte groups joined by spaces.
             // A context word made only of hex letters ("seed", "feed") next to
             // the hex is not part of it.
-            var hxNorm = norm.replace(/bip[\s_-]*39/g, " ").replace(/[a-z]+/g, function (wd) { return CONTEXT_RE.test(" " + wd + " ") ? " " : wd; });
-            var hx = hxNorm.match(/[0-9a-f]+(?:[\s:,.-]+[0-9a-f]+)*/g) || [];
+            // "0x" and "\\x" byte prefixes are read as separators; bytes may
+            // also be joined by "/", "|" or ";" (Red Team #496 finding 5).
+            var hxNorm = norm.replace(/bip[\s_-]*39/g, " ").replace(/(^|[^0-9a-z])0x(?=[0-9a-f])/g, "$1 ").replace(/\\x(?=[0-9a-f]{2})/g, " ").replace(/[a-z]+/g, function (wd) { return CONTEXT_RE.test(" " + wd + " ") ? " " : wd; });
+            var hx = hxNorm.match(/[0-9a-f]+(?:[\s:,.\/|;-]+[0-9a-f]+)*/g) || [];
             for (var x = 0; x < hx.length; x++) {
                 var joined = hx[x].replace(/[^0-9a-f]/g, "");
                 if (joined.length < 32) continue;
                 var hw = hexHit(joined, depth, outer);
                 if (hw) {
-                    var hsep = /[0-9a-f][\s:,.-]+[0-9a-f]/.test(hx[x]) && /\s/.test(norm);
+                    var hsep = /[0-9a-f][\s:,.\/|;-]+[0-9a-f]/.test(hx[x]) && /\s/.test(hxNorm);
                     if (hsep && hw.lockOk) return { wordCount: hw.wordCount, separated: true };
                     if (!best.wordCount) best = { wordCount: hw.wordCount, separated: false, indexOnly: !hw.lockOk };
                 }
@@ -775,12 +811,198 @@
         return { hit: true, wordCount: a.wordCount, lock: lock };
     }
 
+    // Mixed lists of list words and numbers (Red Team #496 finding 6):
+    // "1 abandon 2 ability", "abandon1 ability2", "abandon (1)", "1=abandon",
+    // half words and half indexes, or words and indexes alternating. A run is
+    // every token in a row that is a list word or a number of at most 4
+    // digits (letters and digits are split apart first). Two readings, both
+    // need a valid BIP39 checksum over the whole run:
+    //   - numbers dropped, when every number is a position or the index of
+    //     the word next to it: the words alone. Locks, like separated
+    //     written-out words.
+    //   - numbers read as indexes (1- or 0-based), words kept. Read only with
+    //     a strong label, and then locks (option A, like index lists).
+    // Returns { wordCount, lock } or null.
+    function mixedScan(text) {
+        if (typeof text !== "string" || !/[0-9]/.test(foldDigits(text))) return null;
+        var modes = readingModes(text), ctxG = new RegExp(CONTEXT_RE.source, "g"), labelCtx = -1, base0 = "";
+        for (var mv = 0; mv < modes.length * 2; mv++) {
+            if (!(mv & 1)) base0 = foldDigits(normalize(text, modes[mv >> 1])).replace(/bip[\s_-]*39/g, " ");
+            var norm = base0;
+            if (!/[0-9]/.test(norm)) continue;
+            // Second pass: label words read as spaces ("seed" and "phrase"
+            // are list words too, so a label would join the run).
+            if (mv & 1) norm = norm.replace(ctxG, "$1 $3").replace(ctxG, "$1 $3");
+            var raw = norm.replace(/([a-z])([0-9])/g, "$1 $2").replace(/([0-9])([a-z])/g, "$1 $2").split(/[^a-z0-9]+/);
+            var runs = [], cur = [];
+            for (var k = 0; k <= raw.length; k++) {
+                var t = k < raw.length ? raw[k] : null;
+                if (t === "") continue;
+                if (t !== null && (SET[t] || /^[0-9]{1,4}$/.test(t))) { cur.push(t); continue; }
+                // The whole run, or the run less one token at either end
+                // ("my", "hello" before the list).
+                if (cur.length >= 12) runs.push(cur, cur.slice(1), cur.slice(0, -1), cur.slice(1, -1));
+                cur = [];
+            }
+            for (var r = 0; r < runs.length; r++) {
+                var run = runs[r], words = [], nNum = 0;
+                for (var i = 0; i < run.length; i++) { if (SET[run[i]]) words.push(run[i]); else nNum++; }
+                if (!nNum || !words.length) continue;
+                var nw = words.length;
+                if ((nw === 12 || nw === 15 || nw === 18 || nw === 21 || nw === 24) && numbersAreLabels(run) && validChecksum(words)) return { wordCount: nw, lock: true };
+                var n = run.length;
+                if (n !== 12 && n !== 15 && n !== 18 && n !== 21 && n !== 24) continue;
+                // Index reading, only with a strong label: 6 list words and 6
+                // numbers up to 2048 pass the checksum about 1 in 8 by chance
+                // ("power 1200 level 340 ..."). Needs at least 3 numbers and 3
+                // list words that are not label words, and real indexes are
+                // spread over 1..2048, so at most one number may be below 100.
+                if (labelCtx < 0) labelCtx = hasSeedContext(text) ? 1 : 0;
+                if (!labelCtx || nNum < 3) continue;
+                var small = 0, plainW = 0;
+                for (var sm = 0; sm < run.length; sm++) {
+                    if (!SET[run[sm]]) { if (parseInt(run[sm], 10) < 100) small++; }
+                    else if (!CONTEXT_RE.test(" " + run[sm] + " ")) plainW++;
+                }
+                if (small > 1 || plainW < 3) continue;
+                for (var base = 0; base <= 1; base++) {
+                    var seq = [], ok = true;
+                    for (var j = 0; j < n && ok; j++) {
+                        if (SET[run[j]]) { seq.push(run[j]); continue; }
+                        if (run[j].length > 1 && run[j].charAt(0) === "0") { ok = false; break; }
+                        var v = parseInt(run[j], 10) - (base ? 0 : 1);
+                        if (v < 0 || v > 2047) ok = false; else seq.push(WORDS[v]);
+                    }
+                    if (ok && validChecksum(seq)) return { wordCount: n, lock: true };
+                }
+            }
+        }
+        return null;
+    }
+
+    // True when every number in a mixed run is a position (counting up from
+    // 0 or 1 in order) or the list index of the word right before or after it
+    // (same base throughout). Quantities or scores between words are neither,
+    // so "apple 3 banana 2 ..." is not read as a seed.
+    function numbersAreLabels(run) {
+        var nums = [], i;
+        for (i = 0; i < run.length; i++) if (!SET[run[i]]) nums.push(parseInt(run[i], 10));
+        for (var st = 0; st <= 1; st++) {
+            var seqOk = true;
+            for (i = 0; i < nums.length; i++) if (nums[i] !== st + i) { seqOk = false; break; }
+            if (seqOk) return true;
+        }
+        for (var b = 0; b <= 1; b++) {
+            var ok = true;
+            for (i = 0; i < run.length && ok; i++) {
+                if (SET[run[i]]) continue;
+                var v = parseInt(run[i], 10) - b;
+                var prev = i > 0 && SET[run[i - 1]] && WORDS[v] === run[i - 1];
+                var next = i + 1 < run.length && SET[run[i + 1]] && WORDS[v] === run[i + 1];
+                if (!prev && !next) ok = false;
+            }
+            if (ok) return true;
+        }
+        return false;
+    }
+
+    // Private keys (Rufus Dec 17). Checked on the text with case kept.
+    //   - Extended private keys (xprv, tprv, yprv, zprv, uprv, vprv and the
+    //     upper-case multisig forms) and WIF keys (5..., K..., L..., 9...,
+    //     c...) with a valid Base58Check checksum: lock, like a separated
+    //     seed. A random string passes the checksum about 1 in 4 billion.
+    //   - A 64-hex key (run together, 0x-prefixed, spaced bytes or grouped)
+    //     only with a key label (private key, privkey, priv, secret key,
+    //     WIF) or a strong seed label. 32 to 64 hex (BIP39 entropy) only with
+    //     a strong seed label. Block only: tx ids, block hashes and hashed
+    //     game seeds are 64 hex too, and a question like "is this my private
+    //     key?" next to a tx id must not lock anyone. Lone "seed" does not
+    //     count (provably fair server and client seeds are 64 hex).
+    var B58_ALPHA = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    function b58check(str) {
+        var bytes = [0];
+        for (var i = 0; i < str.length; i++) {
+            var carry = B58_ALPHA.indexOf(str.charAt(i));
+            if (carry < 0) return null;
+            for (var j = 0; j < bytes.length; j++) { carry += bytes[j] * 58; bytes[j] = carry & 255; carry >>= 8; }
+            while (carry) { bytes.push(carry & 255); carry >>= 8; }
+        }
+        for (var z = 0; z < str.length && str.charAt(z) === "1"; z++) bytes.push(0);
+        bytes.reverse();
+        while (bytes.length > 1 && bytes[0] === 0 && bytes.length > str.length) bytes.shift();
+        if (bytes.length < 5) return null;
+        var payload = bytes.slice(0, bytes.length - 4), sum = sha256(sha256(payload));
+        for (var c = 0; c < 4; c++) if (sum[c] !== bytes[payload.length + c]) return null;
+        return payload;
+    }
+    var KEY_CONTEXT_RE = /(^|[^a-z0-9])(private[\s_-]*keys?|priv[\s_-]*keys?|privkeys?|priv|secret[\s_-]*keys?|secret[\s_-]*exponent|wif)([^a-z0-9]|$)/;
+    function hasKeyContext(text) {
+        var modes = readingModes(text);
+        for (var m = 0; m < modes.length; m++) if (KEY_CONTEXT_RE.test(normalize(text, modes[m]))) return true;
+        return false;
+    }
+    function keyScan(text) {
+        var v = String(text == null ? "" : text);
+        var reads = [stripIgnorable(v), stripAllIgnorable(stripBlanksRaw(v))];
+        for (var rd = 0; rd < reads.length; rd++) {
+            var t = reads[rd];
+            try { t = t.normalize("NFKC"); } catch (e) { /* old engines */ }
+            var ext = t.match(/[xtyzuvXYZUV]prv[1-9A-HJ-NP-Za-km-z]{100,112}/g) || [];
+            for (var i = 0; i < ext.length; i++) {
+                var p = b58check(ext[i]);
+                if (p && p.length === 78 && p[45] === 0) return { wordCount: 12, lock: true };
+            }
+            var wif = t.match(/[1-9A-HJ-NP-Za-km-z]{51,52}/g) || [];
+            for (var w = 0; w < wif.length; w++) {
+                if (!/^[5KL9c]/.test(wif[w])) continue;
+                var q = b58check(wif[w]);
+                if (q && (q[0] === 0x80 || q[0] === 0xEF) && (q.length === 33 || (q.length === 34 && q[33] === 1))) return { wordCount: 12, lock: true };
+            }
+        }
+        // Cheap precheck: a label must be in the text (invisibles removed).
+        var flat = stripAllIgnorable(stripBlanksRaw(v));
+        try { flat = flat.normalize("NFKC"); } catch (e) { /* old engines */ }
+        if (!/priv|secret|wif|seed|recovery|bip|mnemonic/i.test(flat)) return null;
+        var keyCtx = -1, strong = -1;
+        var modes = readingModes(v);
+        for (var m = 0; m < modes.length; m++) {
+            var norm = foldDigits(normalize(v, modes[m])).replace(/(^|[^0-9a-z])0x(?=[0-9a-f])/g, "$1 ").replace(/\\x(?=[0-9a-f]{2})/g, " ");
+            // Hex runs start and end on a word edge, so the "f" of "wif" or
+            // the "e" of "secret" never joins the key.
+            var hx = [], hm, hre = /(?:^|[^0-9a-z])([0-9a-f]+(?:[\s:,.\/|;-]+[0-9a-f]+)*)(?![0-9a-z])/g;
+            while ((hm = hre.exec(norm))) hx.push(hm[1]);
+            for (var x = 0; x < hx.length; x++) {
+                var joined = hx[x].replace(/[^0-9a-f]/g, ""), len = joined.length;
+                if (len !== 32 && len !== 40 && len !== 48 && len !== 56 && len !== 64) continue;
+                // A list of decimal numbers is not hex: a real key has hex
+                // letters, and grouped hex comes in whole bytes.
+                if (!/[a-f]/.test(joined) || /(^|[^0-9a-f])(?:[0-9a-f]{2})*[0-9a-f](?![0-9a-f])/.test(hx[x])) continue;
+                if (strong < 0) strong = hasSeedContext(v) ? 1 : 0;
+                if (strong) return { wordCount: 12, lock: false };
+                if (len !== 64) continue;
+                if (keyCtx < 0) keyCtx = hasKeyContext(v) ? 1 : 0;
+                if (keyCtx) return { wordCount: 12, lock: false };
+            }
+        }
+        return null;
+    }
+
     function scan(text) {
         var a = scanPlain(text);
         if (a.hit && a.lock) return a;
         var e = encodedScan(text, 0);
-        if (!e.wordCount) return a;
-        return { hit: true, wordCount: Math.max(a.wordCount, e.wordCount), lock: a.lock || e.separated };
+        if (e.wordCount) {
+            a = { hit: true, wordCount: Math.max(a.wordCount, e.wordCount), lock: a.lock || e.separated };
+            if (a.lock) return a;
+        }
+        var mx = mixedScan(text);
+        if (mx) {
+            a = { hit: true, wordCount: Math.max(a.wordCount, mx.wordCount), lock: a.lock || mx.lock };
+            if (a.lock) return a;
+        }
+        var k = keyScan(text);
+        if (k) a = { hit: true, wordCount: Math.max(a.wordCount, k.wordCount), lock: a.lock || k.lock };
+        return a;
     }
 
     // ---- BIP39 checksum for run-together readings (SHA-256, synchronous).
