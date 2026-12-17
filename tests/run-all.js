@@ -256,6 +256,7 @@ const TESTS = [
     { name: 'Chat ID badges', file: 'test-chat-id-badges.js' },
     { name: 'Leaderboard badge tiers', file: 'test-leaderboard-badge-tiers.js' },
     { name: 'Leaderboard rank tags (Top 10/25/50)', file: 'test-rank-tags.js' },
+    { name: 'Jan 3 TOP 10 contrast and badge percentile', file: 'test-jan3-tags-percentile.js' },
     { name: 'Name tag picker (shownTag)', file: 'test-shown-tag.js' },
     { name: 'Flex single award', file: 'test-flex-single-award.js' },
     { name: 'Android assetlinks', file: 'test-assetlinks.js' },

@@ -11396,6 +11396,7 @@ function accountDeleteRowHtml(user) {
         var _totalBadges = (typeof BADGE_DEFS !== 'undefined' ? BADGE_DEFS.length : 190) +
             (typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined' ? FLEX_ACTIONS.length * FLEX_BADGE_MILESTONES.length : 160);
         html += statRow('Badges Earned', _badgeCount + ' / ' + _totalBadges, '🏅');
+        html += window._badgePctPlaceholderHtml(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
 
         // Reading progress
         try {
@@ -11592,6 +11593,7 @@ function accountDeleteRowHtml(user) {
 
     html += '<span class="skip" onclick="hideUsernamePrompt()" style="color:var(--text-faint);font-size:0.85rem;margin-top:12px;cursor:pointer;display:block;text-align:center;">Close</span>';
     box.innerHTML = html;
+    if (settingsTab === 'data' && typeof window._badgePctFill === 'function') window._badgePctFill(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
     if (settingsTab === 'sats' && typeof window.syncEarnXpDisclosures === 'function') window.syncEarnXpDisclosures();
     if (settingsTab === 'prefs') {
         var modePicker = document.getElementById('experienceModePicker');
@@ -15787,3 +15789,126 @@ window.managePeer = async function(action, targetUid, btnEl) {
     })();
     return job;
 };
+
+// ---- Badge community percentile rank (Jan 3) ----
+// A player's public badge count compared with the Maxi community (players with
+// 2,140+ XP, Phil's Nov 6 rule). The nightly refreshBadgeDistribution job writes
+// qualifiedBadgeCountHist to stats/badge_distribution: badge count -> number of
+// Maxi players holding that many public badges.
+// Percentile = share of Maxi players holding strictly fewer public badges.
+// Players with the same badge count get the same percentile and tier (shared
+// ties). Players with 0 badges see nothing (Phil, Dec 7).
+var BADGE_PCT_MIN_XP = 2140;
+var BADGE_PCT_TIERS = [
+    { min: 99, label: 'TOP 1%', fill: '#fde047', border: '#a16207', ink: '#1c1917' },
+    { min: 90, label: 'TOP 10%', fill: '#cbd5e1', border: '#64748b', ink: '#0f172a' },
+    { min: 80, label: 'TOP 20%', fill: '#cd7f32', border: '#7c2d12', ink: '#1c1007' }
+];
+
+function _badgePctHiddenIds() {
+    var hidden = Object.create(null);
+    var cat = (typeof window !== 'undefined' && window.BADGE_CATALOG) ? window.BADGE_CATALOG : null;
+    if (cat) Object.keys(cat).forEach(function(id) { if (cat[id] && cat[id].hidden === true) hidden[id] = true; });
+    if (typeof BADGE_DEFS !== 'undefined' && Array.isArray(BADGE_DEFS)) {
+        BADGE_DEFS.forEach(function(b) { if (b && b.hidden === true && b.id) hidden[b.id] = true; });
+    }
+    return hidden;
+}
+
+// Distinct public badges from visibleBadges and earnedBadges, minus hidden ones.
+// Mirrors the server count (badge_awards plus visibleBadges, public badges only).
+window._badgePctPublicCount = function(user, earned) {
+    var hidden = _badgePctHiddenIds();
+    var seen = Object.create(null);
+    var n = 0;
+    function add(id) {
+        if (typeof id !== 'string' || !id || hidden[id] || seen[id]) return;
+        seen[id] = true;
+        n++;
+    }
+    if (user && Array.isArray(user.visibleBadges)) user.visibleBadges.forEach(add);
+    if (earned) {
+        if (typeof earned.forEach === 'function') earned.forEach(add);
+        else if (Array.isArray(earned)) earned.forEach(add);
+    }
+    return n;
+};
+
+window._badgePctCompute = function(badgeCount, hist) {
+    var mine = Number(badgeCount);
+    if (!isFinite(mine) || mine <= 0) return null;
+    if (!hist || typeof hist !== 'object' || Array.isArray(hist)) return null;
+    var total = 0, below = 0;
+    Object.keys(hist).forEach(function(k) {
+        var c = Number(k), v = Number(hist[k]);
+        if (!isFinite(c) || !isFinite(v) || v <= 0) return;
+        total += v;
+        if (c < mine) below += v;
+    });
+    if (total <= 0) return null;
+    var pct = Math.floor((below / total) * 1000) / 10;
+    if (pct > 100) pct = 100;
+    var tier = null;
+    for (var i = 0; i < BADGE_PCT_TIERS.length; i++) {
+        if (pct >= BADGE_PCT_TIERS[i].min) { tier = BADGE_PCT_TIERS[i]; break; }
+    }
+    return { percentile: pct, tier: tier, total: total, below: below };
+};
+
+function _badgePctOrdinal(n) {
+    var v = Math.floor(n);
+    var m100 = v % 100, m10 = v % 10;
+    var suf = (m100 >= 11 && m100 <= 13) ? 'th' : (m10 === 1 ? 'st' : m10 === 2 ? 'nd' : m10 === 3 ? 'rd' : 'th');
+    return v + suf;
+}
+
+window._badgePctRowHtml = function(result) {
+    if (!result) return '';
+    var esc = function(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var tierHtml = '';
+    if (result.tier) {
+        var t = result.tier;
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+    }
+    var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
+    return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +
+        '<span style="color:var(--text-muted);font-size:0.85rem;">\uD83C\uDFC5 Badge Community Rank</span>' +
+        '<span style="color:var(--heading);font-weight:700;font-size:0.85rem;text-align:right;" title="Share of players with 2,140+ XP who hold fewer public badges than you">' + esc(shown) + ' percentile' + tierHtml + '</span></div>';
+};
+
+// Placeholder row (hidden) placed after Badges Earned. Filled after render.
+window._badgePctPlaceholderHtml = function(user, earned) {
+    try {
+        if (window._badgePctPublicCount(user, earned) <= 0) return '';
+    } catch (e) { return ''; }
+    return '<div id="bqBadgePctSlot" hidden></div>';
+};
+
+window._badgePctFill = function(user, earned) {
+    if (typeof document === 'undefined') return;
+    var slot = document.getElementById('bqBadgePctSlot');
+    if (!slot) return;
+    var count = window._badgePctPublicCount(user, earned);
+    if (count <= 0) { slot.innerHTML = ''; slot.hidden = true; return; }
+    function paint(data) {
+        var now = document.getElementById('bqBadgePctSlot');
+        if (!now) return;
+        var hist = data && data.qualifiedBadgeCountHist;
+        var res = window._badgePctCompute(count, hist);
+        now.innerHTML = window._badgePctRowHtml(res);
+        now.hidden = !res;
+    }
+    try {
+        var cached = JSON.parse(localStorage.getItem('btc_badge_pct_hist') || 'null');
+        if (cached && cached.ts && (Date.now() - cached.ts) < 6 * 60 * 60 * 1000 && cached.hist) { paint({ qualifiedBadgeCountHist: cached.hist }); return; }
+    } catch (e) {}
+    if (typeof db === 'undefined' || !db) return;
+    db.collection('stats').doc('badge_distribution').get().then(function(doc) {
+        var data = (doc && doc.exists) ? doc.data() : null;
+        if (data && data.qualifiedBadgeCountHist) {
+            try { localStorage.setItem('btc_badge_pct_hist', JSON.stringify({ ts: Date.now(), hist: data.qualifiedBadgeCountHist })); } catch (e) {}
+        }
+        paint(data);
+    }).catch(function() {});
+};
+// ---- end Badge community percentile rank ----
