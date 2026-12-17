@@ -2710,9 +2710,26 @@
         return false;
     }
     function tctvCh22Rewrite(text) {
-        if (typeof text !== 'string' || text.indexOf('21 channels') === -1) return text;
+        if (typeof text !== 'string') return text;
+        if (text.indexOf('21 channels') === -1 && text.indexOf('21 curated channels') === -1) return text;
         return text.replace('across 21 channels.', 'across 22 channels, including channel 22, BQ Originals, which is for Premium members.')
-            .replace('21 channels of', '22 channels of');
+            .replace('21 channels of', '22 channels of')
+            .replace('streams 21 curated channels', 'streams 22 curated channels');
+    }
+    // The Nacho tip "Timechain TV streams 21 curated channels 24/7" lives in
+    // nacho.js TIPS, which is private to the bundle, so rewrite it where it is
+    // shown: #nacho-text. Same Jan 3 launch gate as the FAQ and search copy.
+    function tctvCh22FixNachoTip() {
+        if (typeof document === 'undefined' || !document.getElementById) return;
+        var el = document.getElementById('nacho-text');
+        if (!el || typeof el.innerHTML !== 'string' || el.innerHTML.indexOf('streams 21 curated channels') === -1) return;
+        if (!tctvCh22CopyLive()) return;
+        el.innerHTML = tctvCh22Rewrite(el.innerHTML);
+    }
+    function tctvCh22WatchNachoTip() {
+        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || !document.documentElement) return;
+        tctvCh22FixNachoTip();
+        new MutationObserver(tctvCh22FixNachoTip).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
     }
     function tctvCh22ApplyCopy() {
         if (!tctvCh22CopyLive()) return;
@@ -2747,6 +2764,7 @@
         }
     }
     try { tctvCh22ApplyCopy(); } catch (e) {}
+    try { tctvCh22WatchNachoTip(); } catch (e) {}
 
     win.FEATURE_REGISTRY = FEATURES;
     win.BQ_FAQ = BQ_FAQ;
