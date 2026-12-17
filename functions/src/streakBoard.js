@@ -164,7 +164,9 @@ function publicEntry(row, rank, streak) {
         streak: streak
     };
     // Premium flair kind for the row (no uid is published on this board). Only when held.
-    const pf = premiumFlairKind(row.premiumFlair);
+    // packDoc runs publicEntry again on rows that already carry pf (and no
+    // premiumFlair), so keep a pf that is already there.
+    const pf = row.pf != null ? row.pf : premiumFlairKind(row.premiumFlair);
     if (pf) out.pf = pf;
     return out;
 }

@@ -19,6 +19,7 @@
 //     { month: 'YYYY-MM', used: n, lastUsedDay: 'YYYY-MM-DD' | null }.
 
 const premium = require('./premium');
+const pricing = require('./premiumPricing');
 
 // TODO(after #506 merges): replace the admin check in perkStatus with the shared
 // hasPremiumPerkAccess({ ent, nowMs, auth: token, perk }) from #506's
@@ -27,7 +28,20 @@ const premium = require('./premium');
 // (token.admin === true) is checked directly below.
 const streakBoard = require('./streakBoard');
 
+// ---- Settings waiting on Phil's decision. Each one lives only here. ----
+// Freezes per calendar month (ET). Phil may change the number.
 const PREMIUM_STREAK_FREEZES_PER_MONTH = 2;
+// Missed days one Premium freeze covers. 1 = the streak survives when exactly
+// one day was missed (dayDiff 2), the same as a saved shop freeze.
+const PREMIUM_FREEZE_MISSED_DAYS_COVERED = 1;
+// Trial and referral-week Premium count as eligible. Phil may exclude them.
+const TRIAL_AND_REFERRAL_WEEK_ELIGIBLE = true;
+// Founders also get the Premium badge (plus the Founders' badge). Phil may change.
+const FOUNDERS_ALSO_GET_PREMIUM_BADGE = true;
+// Badges are NOT removed when Premium ends. Phil may decide to remove them;
+// no code strips them today.
+const REMOVE_BADGES_WHEN_PREMIUM_ENDS = false;
+// ------------------------------------------------------------------------
 
 const PREMIUM_BADGE_ID = 'premium_member';
 const FOUNDERS_BADGE_ID = 'premium_founders';
@@ -44,42 +58,88 @@ function isAdminToken(token) {
     return !!(token && token.admin === true);
 }
 
+// Freezes, flair and badges wait for perksStartAtMs (Jan 3, 2027 12:00 AM ET
+// unless premium_config/settings moves it), the same gate as Embers and Citadel.
+function perksOpen(nowMs, perksStartAtMs) {
+    const start = Number(perksStartAtMs) > 0 ? Number(perksStartAtMs) : pricing.PERKS_START_MS;
+    return (Number(nowMs) || Date.now()) >= start;
+}
+
+// perksStartAtMs: pass the config value when it was read; omitted = default.
+//
 // Perk eligibility: active Premium (any plan, Founders, trial) or an admin.
-function perkStatus(ent, token, nowMs) {
+// Before perksStartAtMs nobody is eligible.
+function perkStatus(ent, token, nowMs, perksStartAtMs) {
     const s = premium.summarize(ent || {}, nowMs);
-    const admin = isAdminToken(token);
-    const founders = s.active && s.founders === true;
+    const open = perksOpen(nowMs, perksStartAtMs);
+    const admin = open && isAdminToken(token);
+    let active = s.active === true;
+    // Trial / referral-week eligibility is decided here only.
+    if (active && !TRIAL_AND_REFERRAL_WEEK_ELIGIBLE) {
+        if (s.inTrial === true || (typeof premium.inReferralWeek === 'function' && premium.inReferralWeek(ent || {}, nowMs))) active = false;
+    }
+    active = open && active;
+    const founders = active && s.founders === true;
     return {
-        active: s.active === true,
+        perksOpen: open,
+        active: active,
         admin: admin,
         founders: founders,
-        eligible: s.active === true || admin,
-        expiresAtMs: s.active && !founders ? (s.expiresAtMs || null) : null,
+        eligible: active || admin,
+        expiresAtMs: active && !founders ? (s.expiresAtMs || null) : null,
     };
 }
 
 // Public flair mirrored to public_profiles. null = no flair.
-// Admins without Premium get the Premium flair with no end date.
+// Admins without Premium get the Premium flair with no end date, marked
+// admin: true so writeEntitlement (which cannot see the claim) keeps it.
 function flairFor(status) {
     if (!status) return null;
     if (status.founders) return { kind: 'founders', expiresAtMs: null };
     if (status.active) return { kind: 'premium', expiresAtMs: status.expiresAtMs || null };
-    if (status.admin) return { kind: 'premium', expiresAtMs: null };
+    if (status.admin) return { kind: 'premium', expiresAtMs: null, admin: true };
+    return null;
+}
+
+// Is this a stored admin flair? New writes carry admin: true; flair written
+// before that is Premium with no end date (paid Premium always has an end).
+function isAdminFlair(flair) {
+    return !!(flair && typeof flair === 'object' && flair.kind === 'premium' && !(Number(flair.expiresAtMs) > 0));
+}
+
+// Flair writeEntitlement should store, given the entitlement (no claim) and
+// the flair already on the user doc. Returns undefined to leave it unchanged.
+//   - entitlement gives flair: store it.
+//   - otherwise keep a stored admin flair while perks are open (the visit and
+//     getPremiumStatus refresh, which see the claim, clear it if revoked).
+//   - otherwise clear it.
+function entitlementFlairWrite(ent, nowMs, storedFlair, perksStartAtMs) {
+    const status = perkStatus(ent, null, nowMs, perksStartAtMs);
+    const want = flairFor(status);
+    if (want) return want;
+    if (status.perksOpen && isAdminFlair(storedFlair)) return undefined;
     return null;
 }
 
 function sameFlair(a, b) {
     if (!a && !b) return true;
     if (!a || !b) return false;
-    return a.kind === b.kind && (Number(a.expiresAtMs) || null) === (Number(b.expiresAtMs) || null);
+    return a.kind === b.kind && (Number(a.expiresAtMs) || null) === (Number(b.expiresAtMs) || null) && (a.admin === true) === (b.admin === true);
 }
 
 function badgesFor(status) {
     const ids = [];
     if (!status || !status.eligible) return ids;
-    ids.push(PREMIUM_BADGE_ID);
+    if (!status.founders || FOUNDERS_ALSO_GET_PREMIUM_BADGE) ids.push(PREMIUM_BADGE_ID);
     if (status.founders) ids.push(FOUNDERS_BADGE_ID);
     return ids;
+}
+
+// Badge ids to take back when a player is no longer eligible. Empty while
+// REMOVE_BADGES_WHEN_PREMIUM_ENDS is false (badges stay).
+function badgesToRemove(status) {
+    if (!REMOVE_BADGES_WHEN_PREMIUM_ENDS || !status || status.eligible) return [];
+    return [PREMIUM_BADGE_ID, FOUNDERS_BADGE_ID];
 }
 
 function monthKey(nowMs) {
@@ -108,7 +168,7 @@ function premiumFreezeApplies(visitUser, todayKey, eligible, nowMs) {
     const lastVisit = u.lastVisit ? String(u.lastVisit) : '';
     if (!lastVisit || !todayKey || lastVisit === todayKey) return false;
     if (whole(u.streak) <= 0) return false;
-    if (streakBoard.dayDiff(lastVisit, todayKey) !== 2) return false;
+    if (streakBoard.dayDiff(lastVisit, todayKey) !== PREMIUM_FREEZE_MISSED_DAYS_COVERED + 1) return false;
     if (whole(u.streakFreezes) > 0) return false;
     return freezesLeft(u, nowMs) > 0;
 }
@@ -128,6 +188,7 @@ function freezeUseRecord(user, todayKey, nowMs) {
 // because the board has no entitlement or claim to read.
 function boardFreezeCovers(user, nowMs) {
     const u = user || {};
+    if (!perksOpen(nowMs)) return false;
     const flair = u[FLAIR_FIELD];
     if (!flair || typeof flair !== 'object') return false;
     if (flair.kind !== 'premium' && flair.kind !== 'founders') return false;
@@ -138,6 +199,14 @@ function boardFreezeCovers(user, nowMs) {
 
 module.exports = {
     PREMIUM_STREAK_FREEZES_PER_MONTH,
+    PREMIUM_FREEZE_MISSED_DAYS_COVERED,
+    TRIAL_AND_REFERRAL_WEEK_ELIGIBLE,
+    FOUNDERS_ALSO_GET_PREMIUM_BADGE,
+    REMOVE_BADGES_WHEN_PREMIUM_ENDS,
+    perksOpen,
+    isAdminFlair,
+    entitlementFlairWrite,
+    badgesToRemove,
     PREMIUM_BADGE_ID,
     FOUNDERS_BADGE_ID,
     FREEZE_FIELD,

@@ -4391,7 +4391,10 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             }
             // Premium entitlement, read before any write in this transaction.
             const premiumEntSnap = await t.get(db.collection('premium_entitlements').doc(uid));
-            const premiumPerk = premiumPerks.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs);
+            // Premium config (perksStartAtMs), read before any write.
+            const premiumCfgSnap = await t.get(db.collection('premium_config').doc('settings'));
+            const premiumPerksStartAtMs = require('./src/premiumPricing').normalizeConfig(premiumCfgSnap.exists ? premiumCfgSnap.data() : null).perksStartAtMs;
+            const premiumPerk = premiumPerks.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs, premiumPerksStartAtMs);
             const wantFlair = premiumPerks.flairFor(premiumPerk);
             const flairPatch = premiumPerks.sameFlair(user[premiumPerks.FLAIR_FIELD] || null, wantFlair)
                 ? null : { [premiumPerks.FLAIR_FIELD]: wantFlair };

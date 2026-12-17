@@ -512,8 +512,11 @@ window._premiumFlairFromProfile = function(profile, extras) {
             if (!exp || exp > now) return { kind: 'premium', label: '⭐ Premium', title: 'Bitcoin Quest Premium' };
         }
     }
-    // Admins count as Premium for every perk. Same server-set admin fields as the ADMIN chip.
-    if (src.isAdmin === true || src.admin === true || extra.isAdminClaim === true) {
+    // Admins count as Premium for every perk. Only the admin custom claim
+    // (extra.isAdminClaim, set for the signed-in player) counts here, not the
+    // public-profile isAdmin/admin display fields. Other admins show the
+    // server-written admin flair on premiumFlair instead.
+    if (extra.isAdminClaim === true) {
         return { kind: 'premium', label: '⭐ Premium', title: 'Bitcoin Quest Premium' };
     }
     return null;

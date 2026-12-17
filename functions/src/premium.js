@@ -1334,8 +1334,14 @@ function createPremiumHandlers(deps) {
             // mirror so it appears on purchase and clears when Premium ends
             // (expiry sweep, revoke, refund freeze). Admins without Premium get
             // their flair from recordDailyVisit, which sees the admin claim.
+            // r.userFlair is the flair already on the user doc (read earlier in
+            // the same transaction). A stored admin flair is kept when the
+            // entitlement gives none, because this write cannot see the admin
+            // claim; recordDailyVisit and getPremiumStatus refresh clear it
+            // once the claim is gone. Before perksStartAtMs the flair is cleared.
             const perkFlair = require('./premiumStreakFlair');
-            tx.set(ref('users', r.uid), { premiumFlair: perkFlair.flairFor(perkFlair.perkStatus(r.ent, null, r.nowMs)) }, { merge: true });
+            const flairWrite = perkFlair.entitlementFlairWrite(r.ent, r.nowMs, r.userFlair, r.perksStartAtMs);
+            if (flairWrite !== undefined) tx.set(ref('users', r.uid), { premiumFlair: flairWrite }, { merge: true });
         }
     }
 
@@ -1399,6 +1405,7 @@ function createPremiumHandlers(deps) {
                 entRef: entRef,
                 ent: ent,
                 userExists: !!(userSnap && userSnap.exists),
+                userFlair: userSnap && userSnap.exists ? ((userSnap.data() || {}).premiumFlair || null) : null,
                 counter: cSnap && cSnap.exists ? cSnap.data() : { sold: 0, holds: {} },
             });
             // Not-final outcomes leave no marker, so a retry is processed again.
@@ -2141,12 +2148,19 @@ function createPremiumHandlers(deps) {
                 snaps.forEach(function (sn) {
                     if (!sn.exists) return;
                     const isAccount = sn.ref.path.indexOf(COL.entitlements + '/') === 0;
-                    targets.push({ ref: sn.ref, data: sn.data(), isAccount: isAccount, id: sn.id });
+                    targets.push({ ref: sn.ref, data: sn.data(), isAccount: isAccount, id: sn.id, userFlair: null });
                 });
                 if (r.entRef && r.ent && Object.keys(r.ent).length && !targets.some(function (x) { return x.ref.path === r.entRef.path; })) {
                     targets.push({ ref: r.entRef, data: Object.assign({}, r.ent), isAccount: !!r.uid, id: r.uid || r.entRef.id });
                 }
                 const uids = targets.filter(function (x) { return x.isAccount; }).map(function (x) { return x.id; });
+                // User docs, read before any write, so the flair write can keep
+                // a stored admin flair.
+                for (const x of targets) {
+                    if (!x.isAccount) continue;
+                    const us = await tx.get(ref('users', x.id));
+                    x.userFlair = us.exists ? ((us.data() || {}).premiumFlair || null) : null;
+                }
                 const walletSnaps = [];
                 if (isFullRefund) {
                     for (let i = 0; i < uids.length; i++) walletSnaps.push(await tx.get(ref(COL.allowance, uids[i])));
@@ -2154,7 +2168,7 @@ function createPremiumHandlers(deps) {
                 if (freeze) {
                     targets.forEach(function (x) {
                         const e = Object.assign({}, x.data, { frozen: true, frozenAtMs: r.nowMs, frozenReason: t });
-                        writeEntitlement(tx, { nowMs: r.nowMs, uid: x.isAccount ? x.id : null, entRef: x.ref, ent: e, userExists: x.isAccount && (x.ref.path !== (r.entRef && r.entRef.path) || r.userExists) });
+                        writeEntitlement(tx, { nowMs: r.nowMs, uid: x.isAccount ? x.id : null, entRef: x.ref, ent: e, userFlair: x.userFlair || null, userExists: x.isAccount && (x.ref.path !== (r.entRef && r.entRef.path) || r.userExists) });
                     });
                 }
                 // Founders' seat never returns to sale (Phil, Nov 18): sold is
@@ -2367,7 +2381,7 @@ function createPremiumHandlers(deps) {
             const held = e.data();
             if (held.claimedByUid && held.claimedByUid !== auth.uid) throw fail('failed-precondition', 'Already claimed by another account.', 'claimed_elsewhere');
             if (held.claimedByUid === auth.uid) return { claimed: true, already: true };
-            const r = { tx: tx, nowMs: nowMs, uid: auth.uid, entRef: aRef, userExists: u.exists, ent: mergeEntitlements(a.exists ? a.data() : {}, held, nowMs) };
+            const r = { tx: tx, nowMs: nowMs, uid: auth.uid, entRef: aRef, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null, ent: mergeEntitlements(a.exists ? a.data() : {}, held, nowMs) };
             if (held.frozen === true) { r.ent.frozen = true; r.ent.frozenAtMs = held.frozenAtMs || nowMs; r.ent.frozenReason = held.frozenReason || null; }
             writeEntitlement(tx, r);
             tx.update(eRef, { claimedByUid: auth.uid, claimedAtMs: nowMs });
@@ -2469,7 +2483,9 @@ function createPremiumHandlers(deps) {
     // with the entitlement or the admin claim. Best effort: never fails the read.
     async function syncPerks(auth, ent, user, nowMs) {
         const perks = require('./premiumStreakFlair');
-        const status = perks.perkStatus(ent, auth && auth.token, nowMs);
+        let perksStartAtMs = null;
+        try { perksStartAtMs = (await loadConfig()).perksStartAtMs; } catch (e) { perksStartAtMs = null; }
+        const status = perks.perkStatus(ent, auth && auth.token, nowMs, perksStartAtMs);
         const out = {
             eligible: status.eligible,
             founders: status.founders,
@@ -2566,7 +2582,7 @@ function createPremiumHandlers(deps) {
                 const ent = Object.assign({}, e.data());
                 const st = summarize(ent, nowMs);
                 if (st.active === (ent.active === true) && st.pendingStart === (ent.pendingStart === true)) return;
-                writeEntitlement(tx, { nowMs: nowMs, uid: d.id, entRef: d.ref, ent: ent, userExists: u.exists });
+                writeEntitlement(tx, { nowMs: nowMs, uid: d.id, entRef: d.ref, ent: ent, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null });
                 flipped++;
             });
         }
@@ -2643,7 +2659,7 @@ function createPremiumHandlers(deps) {
             const before = summarize(ent, nowMs);
             if (action === 'revoke') { ent.revoked = true; ent.revokedAtMs = nowMs; }
             else { ent.revoked = false; ent.frozen = false; ent.restoredAtMs = nowMs; }
-            writeEntitlement(tx, { nowMs: nowMs, uid: target, entRef: entRef, ent: ent, userExists: u.exists });
+            writeEntitlement(tx, { nowMs: nowMs, uid: target, entRef: entRef, ent: ent, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null });
             const after = summarize(ent, nowMs);
             tx.set(ref(COL.adminAudit, newId()), {
                 action: action, targetUid: target, adminUid: auth.uid, reason: reason,
