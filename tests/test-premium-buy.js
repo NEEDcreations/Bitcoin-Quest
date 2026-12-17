@@ -22,10 +22,11 @@ function test(name, fn) {
 test('no innerHTML / insertAdjacentHTML / document.write', function () {
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(js));
 });
-test('final-sale box required and acceptNoRefunds sent', function () {
+test('terms box required and acceptTerms sent (Legal D8 text, no final-sale line)', function () {
     assert.ok(/agree\.checked !== true\) \{ msg\.textContent = REASONS\.terms_required; return; \}/.test(js));
-    assert.ok(/acceptNoRefunds: true/.test(js));
-    assert.ok(/All sales are final\. No refunds\./.test(js));
+    assert.ok(/acceptTerms: true/.test(js));
+    assert.ok(!/All sales are final/.test(js));
+    assert.ok(js.indexOf(require('../functions/src/premiumPricing').REFUND_POLICY.text) !== -1, 'fallback text matches server');
     assert.ok(js.indexOf("You're charged today.") !== -1);
     assert.ok(/Embers and Citadel cosmetics start ' \+ etDate\(st\.perksStartAtMs\) \+ ' at 12:00 AM ET\. Your other Premium perks start right away\./.test(js));
     assert.ok(!/free trial|7-day/i.test(js));
@@ -46,7 +47,7 @@ test('kill switch and other server reasons have friendly messages', function () 
     });
 });
 test('loaded on index.html and 404.html with the same buster', function () {
-    const tag = '<script src="/premium-buy.js?v=20261202_v2749" defer></script>';
+    const tag = '<script src="/premium-buy.js?v=20261217_p322" defer></script>';
     assert.ok(index.includes(tag));
     assert.ok(notFound.includes(tag));
     assert.strictEqual(index, notFound);
@@ -471,6 +472,57 @@ async function mountWith(status, fail) {
         assert.ok(src.indexOf('min-height:44px') !== -1);
         assert.ok(src.indexOf("font:16px/1.45") !== -1);
         assert.ok(src.indexOf('max-width:460px') !== -1);
+    });
+    await atest('Legal D8: in-app auto-renew box starts unticked, shows only for renewing card plans, and blocks checkout until ticked', async function () {
+        ctx.document.createElement = fakeNode;
+        const sent = [];
+        ctx.auth = { currentUser: { isAnonymous: false } };
+        ctx.firebase = { functions: function () { return { httpsCallable: function (n) { return function (d) { sent.push({ n: n, d: d }); return Promise.resolve({ data: {} }); }; } }; } };
+        const st = { active: false, checkoutOpen: true, checkoutPaused: false, foundersLeft: 400,
+            offers: [{ plan: 'monthly', rail: 'card', amountCents: 500 }, { plan: 'yearly', rail: 'card', amountCents: 5000 }, { plan: 'founders', rail: 'card', amountCents: 15000 }] };
+        function findAll(n, pred, out) { out = out || []; if (pred(n)) out.push(n); (n.children || []).forEach(function (c) { findAll(c, pred, out); }); return out; }
+        function parts(box) {
+            return {
+                agree: findAll(box, function (n) { return n.id === 'bqPremiumAgree'; })[0],
+                auto: findAll(box, function (n) { return n.id === 'bqPremiumAutoRenew'; })[0],
+                buy: findAll(box, function (n) { return n.tag === 'button' && n.textContent === 'Continue to payment'; })[0],
+                msg: findAll(box, function (n) { return n.tag === 'p' && n.onclick === undefined && n.style && /fca5a5/.test(n.style.cssText || ''); })[0],
+            };
+        }
+        // Yearly (card): row visible, box unticked, click without it is refused on the client.
+        const box = fakeNode('div');
+        T.render(box, st, null);
+        const p = parts(box);
+        assert.ok(p.agree && p.auto && p.buy, 'boxes and button');
+        assert.strictEqual(p.auto.checked, false, 'auto-renew starts unticked');
+        const autoRow = findAll(box, function (n) { return n.children && n.children.indexOf(p.auto) !== -1; })[0];
+        assert.strictEqual(autoRow.style.display, 'flex', 'shown for a renewing plan');
+        assert.ok(/renews automatically/.test(autoRow.children[1].textContent));
+        p.agree.checked = true;
+        p.buy.onclick();
+        await new Promise(function (r) { setTimeout(r, 0); });
+        assert.strictEqual(sent.filter(function (s) { return s.n === 'createPremiumCheckout'; }).length, 0, 'no checkout without auto-renew');
+        assert.strictEqual(T.REASONS.auto_renew_required.indexOf('auto-renew box') !== -1, true);
+        p.auto.checked = true;
+        p.buy.onclick();
+        await new Promise(function (r) { setTimeout(r, 0); });
+        const c1 = sent.filter(function (s) { return s.n === 'createPremiumCheckout'; });
+        assert.strictEqual(c1.length, 1);
+        assert.strictEqual(c1[0].d.acceptTerms, true);
+        assert.strictEqual(c1[0].d.autoRenewConsent, true);
+        // Founders' Lifetime: one-time, row hidden, no consent sent.
+        sent.length = 0;
+        const fbox = fakeNode('div');
+        T.render(fbox, st, 'founders');
+        const q = parts(fbox);
+        const fRow = findAll(fbox, function (n) { return n.children && n.children.indexOf(q.auto) !== -1; })[0];
+        assert.strictEqual(fRow.style.display, 'none', 'hidden for Founders');
+        q.agree.checked = true;
+        q.buy.onclick();
+        await new Promise(function (r) { setTimeout(r, 0); });
+        const c2 = sent.filter(function (s) { return s.n === 'createPremiumCheckout'; });
+        assert.strictEqual(c2.length, 1, 'Founders checkout starts without auto-renew');
+        assert.ok(!('autoRenewConsent' in c2[0].d));
     });
     await atest("Legal Founders' line (L5) shows on the in-app buy sheet only while Founders' Lifetime is selected", async function () {
         const L = "One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. \"Lifetime\" means for as long as Bitcoin Quest offers Premium, and perks may change over time.";

@@ -53,6 +53,8 @@ const TESTS = [
     { name: 'Kill switch', file: 'test-kill-switch.js' },
     { name: 'Seed phrase guard (detector + client)', file: 'test-seed-guard.js' },
     { name: 'Seed phrase guard (server lock)', file: 'test-account-lock.js' },
+    { name: 'Seed guard gaps (#487/#496)', file: 'test-seed-gaps-1216.js' },
+    { name: 'Seed guard forms (padded, hex, keys, mixed)', file: 'test-seed-forms-1217.js' },
     { name: 'In-app survey + offline copy', file: 'test-survey.js' },
     { name: 'Admin Favor claims tool', file: 'test-admin-favor-claims.js' },
     { name: 'Admin 2FA reset guard', file: 'test-admin-2fa-reset-guard.js' },

@@ -14,7 +14,8 @@
         checkout_closed: 'Premium checkout opens soon. Please check back.',
         checkout_paused: 'Checkout is paused right now.',
         kill_switch: 'Bitcoin Quest is offline for maintenance, so checkout is paused. Please try again later.',
-        terms_required: 'Please tick the box to confirm that all sales are final.',
+        terms_required: 'Please tick the box to agree to the terms.',
+        auto_renew_required: 'Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime or pay in bitcoin.',
         founders_sold_out: "Founders' Lifetime is sold out.",
         founders_busy: 'All remaining Founders seats are being checked out right now. Try again in a few minutes.',
         hold_exists: 'You already have a Founders checkout open. Finish it or try again in a few minutes.',
@@ -146,7 +147,11 @@
     // configuration). Founders and bitcoin prepay have nothing to manage.
     // manageBilling comes from the server (card monthly/yearly with a Stripe
     // subscription); autoRenew is the older signal and still counts.
-    function isCardSubscriber(st) { return !!(st && st.active && !st.founders && (st.manageBilling === true || st.autoRenew === true)); }
+    // paidActive (getPremiumStatus) is the stored entitlement; older responses
+    // without it fall back to active.
+    function paidActiveOf(st) { return !!(st && (st.paidActive === undefined ? st.active === true : st.paidActive === true)); }
+    function adminOnlyOf(st) { return !!(st && st.adminPerk === true && !paidActiveOf(st)); }
+    function isCardSubscriber(st) { return !!(st && paidActiveOf(st) && !st.founders && (st.manageBilling === true || st.autoRenew === true)); }
     // Kill switch on (getPremiumStatus checkoutPaused): no buy flow at all.
     function pausedNote() {
         var n = el('p', 'margin:8px 0;color:#fcd34d;font-size:.92rem', REASONS.checkout_paused);
@@ -173,7 +178,7 @@
             if (!holder.isConnected || !isCardSubscriber(st)) return;
             while (holder.firstChild) holder.removeChild(holder.firstChild);
             holder.appendChild(el('div', 'font-size:0.75rem;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:800;color:#f7931a', 'Premium'));
-            holder.appendChild(el('div', 'font-size:0.85rem;margin-bottom:12px;line-height:1.5;opacity:.85', 'Update your card, see receipts, or cancel. Cancel any time and keep access to the end of the period you paid for. No refunds.'));
+            holder.appendChild(el('div', 'font-size:0.85rem;margin-bottom:12px;line-height:1.5;opacity:.85', 'Update your card, see receipts, or cancel. Cancel any time and keep access to the end of the period you paid for. Refunds for billing errors, such as a double charge or a charge after you canceled.'));
             if (st.checkoutPaused) holder.appendChild(pausedNote());
             holder.appendChild(billingButton());
             holder.hidden = false;
@@ -308,7 +313,9 @@
     function render(box, st, hint) {
         var body = el('div');
         box.appendChild(body);
-        if (st.active) {
+        // Paid Premium only. An admin without paid Premium (active from the
+        // admin claim, paidActive false) still sees the plans, plus a note.
+        if (paidActiveOf(st)) {
             body.appendChild(el('p', 'margin:6px 0 12px', st.founders ? "You're a Founder. Premium is yours for life." :
                 'Premium is active' + (st.expiresAtMs ? ' until ' + etDate(st.expiresAtMs) : '') + '.'));
             if (st.checkoutPaused) body.appendChild(pausedNote());
@@ -316,6 +323,11 @@
             return;
         }
         // Phil, Nov 27: "NO ADS should be highlighted". First thing on the sheet.
+        if (adminOnlyOf(st)) {
+            var adminNote = el('p', 'margin:0 0 8px;font-size:0.8rem;opacity:.8', 'Admin access active: you already have every Premium perk except No Ads, because admins always see ads.');
+            adminNote.id = 'bqPremiumAdminNote';
+            body.appendChild(adminNote);
+        }
         var noAds = el('p', 'margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:rgba(247,147,26,.14);border:1px solid #f7931a;color:#fff;font-weight:700',
             'No ads anywhere in Bitcoin Quest, from the moment you buy.');
         noAds.id = 'bqPremiumNoAds';
@@ -391,17 +403,28 @@
                 'Embers and Citadel cosmetics start ' + etDate(st.perksStartAtMs) + ' at 12:00 AM ET. Your other Premium perks start right away.'));
         }
         var terms = el('p', 'margin:10px 0;padding:10px 12px;border-radius:10px;background:#1a1410;border:1px solid #5a3a12;color:#f3d9b5;font-size:.88rem',
-            (st.refundPolicy && st.refundPolicy.text) || "All sales are final. No refunds. Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders' Lifetime and bitcoin payments are final.");
+            (st.refundPolicy && st.refundPolicy.text) || "Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one. Monthly and Yearly card plans renew automatically only if you tick the auto-renew box, at the price shown, until you cancel. Cancel any time and keep Premium until the end of the period you paid for. We give you 30 days' notice before any change to the price or the renewal terms. Founders' Lifetime and bitcoin payments are one-time and never auto-renew.");
         body.appendChild(terms);
         var sharedTerms = terms.textContent;
-        var foundersTerms = (st.foundersRefundPolicy && st.foundersRefundPolicy.text) || 'One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.';
+        var foundersTerms = (st.foundersRefundPolicy && st.foundersRefundPolicy.text) || 'One-time payment. No auto-renew. Refunds for billing errors, such as a double charge, or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.';
         var agreeRow = el('label', 'display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-size:.92rem');
         var agree = el('input', 'margin-top:3px;width:18px;height:18px');
         agree.type = 'checkbox';
         agree.id = 'bqPremiumAgree';
         agreeRow.appendChild(agree);
-        agreeRow.appendChild(el('span', null, 'I understand that all sales are final and there are no refunds.'));
+        agreeRow.appendChild(el('span', null, 'I have read and agree to these terms.'));
         body.appendChild(agreeRow);
+        // Legal D8: separate auto-renew box for renewing card plans only.
+        // It starts unticked and is never ticked for the buyer.
+        var autoRow = el('label', 'display:none;gap:8px;align-items:flex-start;cursor:pointer;font-size:.92rem;margin-top:8px');
+        var autoRenew = el('input', 'margin-top:3px;width:18px;height:18px');
+        autoRenew.type = 'checkbox';
+        autoRenew.id = 'bqPremiumAutoRenew';
+        autoRenew.checked = false;
+        autoRow.appendChild(autoRenew);
+        autoRow.appendChild(el('span', null, (st.autoRenewConsent && st.autoRenewConsent.text) || 'Auto-renew: I agree this plan renews automatically at the price shown until I cancel. I can cancel any time in Settings.'));
+        body.appendChild(autoRow);
+        function renewsNow() { return state.rail === 'card' && (state.plan === 'monthly' || state.plan === 'yearly' || state.plan === 'family_monthly'); }
         var buy = el('button', 'margin-top:12px;width:100%;padding:13px;border-radius:10px;border:0;background:#f7931a;color:#111;font-weight:700;font-size:1rem;cursor:pointer', 'Continue to payment');
         buy.type = 'button';
         var msg = el('p', 'margin:8px 0 0;min-height:1.2em;color:#fca5a5;font-size:.9rem');
@@ -455,6 +478,7 @@
             monthsRow.style.display = state.plan === 'months' ? 'block' : 'none';
             // Legal's Founders' line only while Founders' Lifetime is selected.
             terms.textContent = state.plan === 'founders' ? foundersTerms : sharedTerms;
+            autoRow.style.display = renewsNow() ? 'flex' : 'none';
             var off = offerFor(st, state.plan, state.rail);
             var total = off ? off.amountCents * (state.plan === 'months' ? state.months : 1) : 0;
             priceLine.textContent = off ? 'Total today: ' + usd(total) + (state.plan === 'months' ? ' (' + state.months + ' × ' + usd(off.amountCents) + ')' : '') : '';
@@ -464,8 +488,10 @@
         buy.addEventListener('click', function () {
             msg.textContent = '';
             if (agree.checked !== true) { msg.textContent = REASONS.terms_required; return; }
+            if (renewsNow() && autoRenew.checked !== true) { msg.textContent = REASONS.auto_renew_required; return; }
             if (state.plan === 'founders' && !(st.foundersLeft > 0)) { msg.textContent = REASONS.founders_sold_out; return; }
-            var payload = { plan: state.plan, rail: state.rail, acceptNoRefunds: true };
+            var payload = { plan: state.plan, rail: state.rail, acceptTerms: true };
+            if (renewsNow()) payload.autoRenewConsent = true;
             if (state.plan === 'months') payload.months = state.months;
             var src = srcTag();
             if (src) payload.src = src;
@@ -643,7 +669,7 @@
             setTimeout(function () {
                 if (!signedIn()) { tick(); return; }
                 call('getPremiumStatus', {}).then(function (st) {
-                    if (kind === 'success' && !(st && st.active)) { tick(); return; }
+                    if (kind === 'success' && !paidActiveOf(st)) { tick(); return; }
                     publish(st);
                     if (kind === 'success' && !announced) { announced = true; toast('Premium is on.'); }
                 }).catch(function () { tick(); });
@@ -695,7 +721,7 @@
             setTimeout(wait, 500);
         })();
     }
-    window._bqPremiumBuyTest = { safeCheckoutUrl: safeCheckoutUrl, safePortalUrl: safePortalUrl, usd: usd, REASONS: REASONS, holdText: holdText, holdMinutesLeft: holdMinutesLeft, isCardSubscriber: isCardSubscriber, mountSettingsBilling: mountSettingsBilling, render: render, watchReturn: watchReturn, boot: boot, allowlistedPlan: allowlistedPlan, isLightTheme: isLightTheme, showPaymentReceived: showPaymentReceived, handleSuccessReturn: handleSuccessReturn, PLAN_NAMES: PLAN_NAMES, close: close, videoFor: videoFor, videoBlock: videoBlock };
+    window._bqPremiumBuyTest = { safeCheckoutUrl: safeCheckoutUrl, safePortalUrl: safePortalUrl, usd: usd, REASONS: REASONS, holdText: holdText, holdMinutesLeft: holdMinutesLeft, isCardSubscriber: isCardSubscriber, paidActiveOf: paidActiveOf, adminOnlyOf: adminOnlyOf, mountSettingsBilling: mountSettingsBilling, render: render, watchReturn: watchReturn, boot: boot, allowlistedPlan: allowlistedPlan, isLightTheme: isLightTheme, showPaymentReceived: showPaymentReceived, handleSuccessReturn: handleSuccessReturn, PLAN_NAMES: PLAN_NAMES, close: close, videoFor: videoFor, videoBlock: videoBlock };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
 })();

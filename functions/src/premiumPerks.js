@@ -48,14 +48,29 @@ function normPerk(perk) {
 const EXCLUDED_NORM = ADMIN_EXCLUDED_PERKS.map(normPerk).concat(['sats']); // 'sats' = alias of satsClaims
 const NO_ADS_NORM = normPerk(PERKS.NO_ADS);
 
-// Accepts a callable context ({ auth }), an auth object ({ uid, token }),
-// or a decoded token ({ admin }). Only admin === true counts.
+// Accepts a callable context ({ auth: { token } }) or an auth object
+// ({ uid, token }). Only the verified token's admin === true counts.
+// A bare { admin: true } (for example a user doc) never counts.
 function isAdminClaim(authOrContext) {
     const a = authOrContext;
     if (!a || typeof a !== 'object') return false;
-    if (a.auth && typeof a.auth === 'object') return !!(a.auth.token && a.auth.token.admin === true);
-    if (a.token && typeof a.token === 'object') return a.token.admin === true;
-    return a.admin === true;
+    const auth = (a.auth && typeof a.auth === 'object') ? a.auth : a;
+    return !!(auth.token && typeof auth.token === 'object' && auth.token.admin === true);
+}
+
+// Embers for admins (Phil, Dec 17, 8:40 AM: admins claim Embers "like paid
+// Premium"). An admin with no Premium record is judged as a plain paid
+// member (active, not trial, not referral week, not canceled). An admin who
+// has a Premium record, active or not, follows that record's paid rules
+// exactly, so a trial, referral week, canceled renewal, frozen or expired
+// record gives an admin the same 0 as a paid non-admin.
+const ADMIN_AS_PAID_ENT = Object.freeze({ founders: true });
+function embersEntitlementFor(ent, authOrContext) {
+    if (ent && typeof ent === 'object') return ent;
+    return isAdminClaim(authOrContext) ? ADMIN_AS_PAID_ENT : (ent || null);
+}
+function embersGrantAllowedFor(ent, nowMs, perksStartAtMs, authOrContext) {
+    return premium.embersGrantAllowed(embersEntitlementFor(ent, authOrContext), nowMs, perksStartAtMs) === true;
 }
 
 function isPaidPremiumActive(ent, nowMs) {
@@ -95,4 +110,6 @@ module.exports = {
     adminGrantsPerk,
     hasPremiumPerkAccess,
     premiumPerkSource,
+    embersEntitlementFor,
+    embersGrantAllowedFor,
 };

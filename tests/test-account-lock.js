@@ -60,8 +60,17 @@ function apply(base, patch, merge) {
     });
     return out;
 }
-function makeDb(seed) {
+function hasUndefined(v) {
+    if (v === undefined) return true;
+    if (v && typeof v === 'object' && !Array.isArray(v) && !v.__op) {
+        return Object.keys(v).some(function (k) { return hasUndefined(v[k]); });
+    }
+    if (Array.isArray(v)) return v.some(hasUndefined);
+    return false;
+}
+function makeDb(seed, dbOpts) {
     const store = Object.assign({}, seed || {});
+    const rejectUndefined = !!(dbOpts && dbOpts.rejectUndefined);
     let auto = 0;
     function snap(p) {
         const has = Object.prototype.hasOwnProperty.call(store, p);
@@ -69,6 +78,8 @@ function makeDb(seed) {
         return { exists: has, id: p.split('/').pop(), ref: ref(p), data: function () { return data; } };
     }
     function write(p, data, merge, mustExist) {
+        // Like Firestore without ignoreUndefinedProperties: undefined values are refused.
+        if (rejectUndefined && hasUndefined(data)) throw new Error('Cannot use "undefined" as a Firestore value (' + p + ')');
         if (mustExist && !Object.prototype.hasOwnProperty.call(store, p)) throw new Error('NOT_FOUND ' + p);
         store[p] = apply(store[p], data, merge);
     }
@@ -136,7 +147,7 @@ function world(opts) {
         'users/bobUid0002': { username: 'crewman_stencil', withdrawals_disabled: true },
         'users/philAdmin1': { username: 'NEEDcreations' },
         'dm_conversations/aliceUid01_bobUid0002': { participants: ['aliceUid01', 'bobUid0002'], lastMessage: 'hi' },
-    }, o.seed || {}));
+    }, o.seed || {}), { rejectUndefined: !!o.rejectUndefined });
     const admin = makeAdmin(o.claims || { philAdmin1: { admin: true } });
     const pushes = [];
     const dms = [];
@@ -377,6 +388,36 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w.db.store);
         const win = w.db.store['seed_guard_windows/global_chat_bobUid0002'];
         w12.forEach(function (word) { assert.ok(JSON.stringify(win).indexOf(word) === -1, 'word stored: ' + word); });
+    });
+
+    await test('split phrase across global chat and a GGs post: one window, both removed, sender locked', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2026, 11, 7, 21, 50);
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'announcements/a1': { uid: 'bobUid0002', postedByUid: 'bobUid0002', name: 'Nacho', text: w12.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        await w.server.handleMessage({ channel: 'announcements', ref: w.db.collection('announcements').doc('a1'), data: w.db.store['announcements/a1'], senderUid: 'bobUid0002', ids: ['a1'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store['global_chat/c1']);
+        assert.ok(!w.db.store['announcements/a1']);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        assert.ok(!w.db.store['seed_guard_windows/announcements_bobUid0002']);
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('every GGs hit alerts admins; a refused GGs post alerts without a lock', async function () {
+        const w = world({ seed: { 'announcements/g1': { uid: 'nacho-bot', postedByUid: 'badge-gg', name: 'Nacho', text: V24 } } });
+        await w.server.handleMessage({ channel: 'announcements', ref: w.db.collection('announcements').doc('g1'), data: w.db.store['announcements/g1'], senderUid: 'badge-gg', ids: ['g1'] });
+        assert.ok(!w.db.store['announcements/g1']);
+        const notes = function () { return Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p].text; }); };
+        assert.strictEqual(notes().length, 1);
+        assert.ok(notes()[0].indexOf('a GGs post') !== -1);
+        await w.server.alertRejected('announcements', 'bobUid0002', 12);
+        assert.strictEqual(notes().length, 2);
+        assert.ok(notes().some(function (n) { return /refused in a GGs post/.test(n) && /no account was locked/.test(n); }));
+        assert.ok(!w.db.store['account_locks/bobUid0002']);
+        noSeedAnywhere(w.db.store);
     });
 
     await test('split phrase outside 2 minutes: nothing hidden', async function () {
@@ -1217,7 +1258,7 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 14);
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 15);
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
@@ -1669,6 +1710,27 @@ function noSeedAnywhere(store) {
             assert.ok(idx.indexOf('exports.' + n + ' = premiumFns.' + n) !== -1, n + ' exported');
         });
         assert.ok(accountLock.lockGatedNames([]).indexOf('createPremiumPortal') === -1, 'createPremiumPortal not in lock list');
+    });
+
+    await test('held alerts reach admin_notifications when the db refuses undefined values (alertHeld and the hourly summary)', async function () {
+        const w = world({ rejectUndefined: true });
+        const outs = [];
+        for (let i = 0; i < 11; i++) {
+            const uid = 'heldUid' + String(i).padStart(3, '0');
+            outs.push(await w.server.alertHeld('global_chat', { senderUid: uid, ref: w.db.collection('global_chat').doc('h' + i) }, { wordCount: 12 }));
+        }
+        assert.strictEqual(outs.filter(function (o) { return o.alerted; }).length, 10, 'ten held alerts in the hour');
+        assert.strictEqual(outs[10].summary, true, 'the eleventh gives the hourly summary');
+        assert.ok(!outs.some(function (o) { return o.error; }), 'no held alert failed');
+        const notes = Object.keys(w.db.store).filter(function (p) { return /^admin_notifications\//.test(p); }).map(function (p) { return w.db.store[p]; });
+        assert.strictEqual(notes.length, 11, 'ten held alerts plus one summary in the admin feed');
+        notes.forEach(function (n) {
+            assert.strictEqual(typeof n.wordCount, 'number');
+            assert.ok(!hasUndefined(n), 'no undefined field written');
+        });
+        assert.ok(notes.some(function (n) { return n.incidentId && /summary/.test(n.incidentId); }), 'summary note present');
+        const again = await w.server.alertHeld('global_chat', { senderUid: 'heldUid099', ref: w.db.collection('global_chat').doc('h99') }, { wordCount: 12 });
+        assert.strictEqual(again.capped, true, 'nothing more after the summary');
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

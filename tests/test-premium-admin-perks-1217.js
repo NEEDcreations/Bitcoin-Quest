@@ -132,7 +132,10 @@ test('helper: admin claim grants every perk except No Ads and sats claims', func
 test('helper: only the admin custom claim === true counts; paid state is premium.js isPremiumActive', function () {
     assert.strictEqual(perks.isAdminClaim(ctx('a', ADMIN)), true);
     assert.strictEqual(perks.isAdminClaim({ uid: 'a', token: { admin: true } }), true);
-    assert.strictEqual(perks.isAdminClaim({ admin: true }), true);
+    assert.strictEqual(perks.isAdminClaim({ admin: true }), false, 'a bare {admin:true} (user-doc shape) never counts');
+    assert.strictEqual(perks.isAdminClaim({ admin: true, role: 'admin', isAdmin: true }), false);
+    assert.strictEqual(perks.isAdminClaim({ uid: 'a', admin: true }), false);
+    assert.strictEqual(perks.isAdminClaim({ auth: { admin: true } }), false);
     [undefined, null, {}, ctx('a'), ctx('a', { admin: 'true' }), ctx('a', { admin: 1 }), { auth: null }].forEach(function (a) {
         assert.strictEqual(perks.isAdminClaim(a), false, JSON.stringify(a));
     });
@@ -227,6 +230,63 @@ test('claimPremiumAllowance: admin before Jan 3 gets nothing, same as paid Premi
     assert.strictEqual(r.reason, 'perks_start');
 });
 
+// ---------- Embers: admins follow exactly the paid Premium rules
+const EMBERS_STATES = {
+    founders: { founders: true },
+    paid_monthly: { subscriptionUntilMs: JAN3 + 40 * DAY, autoRenew: true, stripeSubscriptionId: 'sub_p', subscriptionPlan: 'monthly' },
+    trial: { subscriptionUntilMs: JAN3 + 20 * DAY, trialUntilMs: JAN3 + 7 * DAY, autoRenew: true, stripeSubscriptionId: 'sub_t', subscriptionPlan: 'monthly' },
+    referral_week: { prepaidUntilMs: JAN3 + 40 * DAY, referralWeekUntilMs: JAN3 + 7 * DAY },
+    canceled_renewal: { subscriptionUntilMs: JAN3 + 20 * DAY, autoRenew: false, stripeSubscriptionId: 'sub_c', subscriptionPlan: 'monthly' },
+    expired: { prepaidUntilMs: JAN3 - DAY },
+    frozen: { founders: true, frozen: true },
+};
+async function embersOutcome(state, admin) {
+    const a = setup(JAN3);
+    if (state) a.db.store.set('premium_entitlements/u', state);
+    a.db.store.set('users/u', { over18: true });
+    const c = ctx('u', admin ? ADMIN : {});
+    const st = await a.h.getPremiumStatus({}, c);
+    let granted = null, reason = null;
+    try { const r = await a.h.claimPremiumAllowance({}, c); granted = r.granted; reason = r.reason || null; }
+    catch (e) { granted = 'refused'; reason = e.details && e.details.reason; }
+    return { perMonth: st.embersPerMonth, granted: granted, reason: reason };
+}
+test('Embers: a paid admin gets exactly what a paid non-admin gets in every state (trial, referral week, canceled renewal, expired, frozen)', async function () {
+    for (const name of Object.keys(EMBERS_STATES)) {
+        const nonAdmin = await embersOutcome(EMBERS_STATES[name], false);
+        const adm = await embersOutcome(EMBERS_STATES[name], true);
+        // Same Embers either way; an admin is not refused outright when the
+        // paid record is inactive, but gets 0 just the same.
+        [adm, nonAdmin].forEach(function (r) { if (r.granted === 'refused') r.granted = 0; delete r.reason; });
+        assert.deepStrictEqual(adm, nonAdmin, name + ': admin ' + JSON.stringify(adm) + ' vs non-admin ' + JSON.stringify(nonAdmin));
+        const expectGrant = (name === 'founders' || name === 'paid_monthly') ? premium.EMBERS_PER_MONTH : 0;
+        assert.strictEqual(nonAdmin.granted, expectGrant, name + ' baseline');
+    }
+});
+test('Embers: an admin with no Premium record gets the plain paid member grant, and status agrees', async function () {
+    const adm = await embersOutcome(null, true);
+    const paid = await embersOutcome(EMBERS_STATES.founders, false);
+    assert.deepStrictEqual(adm, paid);
+    assert.strictEqual(adm.granted, premium.EMBERS_PER_MONTH);
+    assert.strictEqual(adm.perMonth, premium.EMBERS_PER_MONTH);
+    const plain = await embersOutcome(null, false);
+    assert.strictEqual(plain.granted, 'refused');
+    const b = setup(T0);
+    const before = await b.h.claimPremiumAllowance({}, ctx('adm', ADMIN));
+    assert.strictEqual(before.reason, 'perks_start');
+    assert.strictEqual((await b.h.getPremiumStatus({}, ctx('adm', ADMIN))).embersPerMonth, 0);
+});
+test('Embers: status embersPerMonth agrees with the claim for admins and non-admins', async function () {
+    for (const admin of [false, true]) {
+        for (const name of [null].concat(Object.keys(EMBERS_STATES))) {
+            const r = await embersOutcome(name ? EMBERS_STATES[name] : null, admin);
+            if (r.granted === 'refused') { assert.strictEqual(r.perMonth, 0); continue; }
+            if (r.perMonth > 0) assert.strictEqual(r.granted, r.perMonth, String(name) + ' admin ' + admin);
+            else assert.strictEqual(r.granted, 0, String(name) + ' admin ' + admin);
+        }
+    }
+});
+
 // ---------- sats claims stay paid-only
 test('sats claims: admin perk path never writes the entitlement or the users.premium mirror', async function () {
     const a = setup(JAN3);
@@ -251,12 +311,29 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     const files = execFileSync('git', ['ls-files', 'functions'], { cwd: root, encoding: 'utf8' }).split('\n')
         .filter(function (f) { return /\.js$/.test(f) && !/node_modules|\/vendor\//.test(f); });
     const payout = files.filter(function (f) {
-        return /(faucet|favorBlock|gifting|payout|cipherSats|satsClaim|premiumGate|monthlySatsBudget|lbPrizes|factionRacePrizes)/i.test(path.basename(f));
+        return /(faucet|favorBlock|gifting|payout|cipher|satsClaim|claimReqs|nwcSecret|premiumGate|monthlySatsBudget|lbPrizes|factionRacePrizes)/i.test(path.basename(f));
     });
-    assert.ok(payout.length >= 5, 'payout files found: ' + payout.length);
+    ['functions/index.js', 'functions/src/cipherClaim.js', 'functions/src/claimReqs.js', 'functions/src/nwcSecret.js'].forEach(function (f) {
+        assert.ok(fs.existsSync(path.join(root, f)), f + ' exists');
+        if (payout.indexOf(f) === -1) payout.push(f);
+    });
+    assert.ok(payout.length >= 9, 'payout files found: ' + payout.length);
     payout.forEach(function (f) {
-        const src = fs.readFileSync(path.join(root, f), 'utf8');
-        assert.ok(!/premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|getPremiumStatus|perkSource|paidActive/.test(src), f + ' must not use admin perk access');
+        // functions/index.js wires the export; that one line is not a read.
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/^exports\.getPremiumStatus = premiumFns\.getPremiumStatus;$/m, '');
+        assert.ok(!/premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
+    });
+    // claimSats and the other sats claim paths in functions/index.js read no
+    // Premium status at all (no premium entitlement, mirror or admin perk).
+    const idx = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
+    ['claimSats'].concat((idx.match(/exports\.\w*(?:Sats|withdraw|payout|Faucet)\w*/gi) || [])).forEach(function (name) {
+        const n = name.replace(/^exports\./, '');
+        const at = idx.search(new RegExp('exports\\.' + n + '\\s*='));
+        if (at === -1) return;
+        // Body: up to the next top-level exports. assignment.
+        const next = idx.indexOf('\nexports.', at + 10);
+        const body = idx.slice(at, next === -1 ? idx.length : next);
+        assert.ok(!/premium/i.test(body.replace(/\/\/.*$/gm, '')), n + ' must not read Premium status');
     });
     // summarize()/isPremiumActive stay paid-only (no admin input).
     const src = fs.readFileSync(path.join(root, 'functions/src/premium.js'), 'utf8');
@@ -279,6 +356,77 @@ function loadClient(opts) {
     return sandbox;
 }
 
+function runHelperBlock(file, opts) {
+    const src = fs.readFileSync(path.join(root, file), 'utf8');
+    // Pull out just the helper declarations (the minifier may move unrelated
+    // statements between them), then run them for real.
+    function decl(re, label) {
+        const m = re.exec(src);
+        assert.ok(m, file + ' has ' + label);
+        let i = m.index + m[0].length - 1;
+        if (src[i] !== '=' && src[i] !== '{') i = src.indexOf('{', i);
+        if (src[i] === '{') {
+            let depth = 0;
+            for (; i < src.length; i++) {
+                if (src[i] === '{') depth++;
+                else if (src[i] === '}') { depth--; if (depth === 0) { i++; break; } }
+            }
+        } else {
+            i = src.indexOf(';', i) + 1;
+        }
+        return src.slice(m.index, i);
+    }
+    const code = [
+        decl(/function isPaidPremium\(/, 'isPaidPremium'),
+        decl(/function isAdminClaimAccount\(/, 'isAdminClaimAccount'),
+        decl(/var BQ_ADMIN_EXCLUDED_PERKS\s*=/, 'BQ_ADMIN_EXCLUDED_PERKS'),
+        decl(/function hasPremiumPerk\(/, 'hasPremiumPerk'),
+        decl(/function isPremium\(\)/, 'isPremium'),
+    ].join('\n');
+    const sandbox = { window: {}, currentUser: opts.user === undefined ? null : opts.user };
+    if (opts.claim !== undefined) sandbox.window._isAdminClaim = opts.claim;
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    return sandbox;
+}
+test('client helper (run for real, utils.js and both bundles): admin with and without paid Premium', function () {
+    ['utils.js', 'bundle.src.js', 'bundle.js', 'bundle.min.js'].forEach(function (file) {
+        const check = function (opts, perk, want, why) {
+            const c = runHelperBlock(file, opts);
+            assert.strictEqual(c.hasPremiumPerk(perk), want, file + ': ' + why + ' perk=' + perk);
+        };
+        const adm = { claim: true, user: { uid: 'x' } };
+        const paidAdm = { claim: true, user: { premium: { active: true } } };
+        const paid = { user: { premium: { active: true } } };
+        const none = { user: { admin: true, isAdmin: true, role: 'admin' } };
+        [undefined, '', 'flair', 'streakFreeze', 'pvpRooms', 'epochPass', 'tctvCh22'].forEach(function (p) {
+            check(adm, p, true, 'unpaid admin access');
+            check(paidAdm, p, true, 'paid admin access');
+            check(paid, p, true, 'paid access');
+            check(none, p, false, 'user-doc admin field');
+        });
+        [adm, paidAdm].forEach(function (o) { check(o, 'noAds', false, 'admin never gets No Ads'); });
+        check(paid, 'noAds', true, 'paid non-admin No Ads');
+        check(none, 'noAds', false, 'no premium');
+        ['satsClaims', 'sats_claims', 'sats'].forEach(function (p) {
+            check(adm, p, false, 'unpaid admin gets no sats right');
+            check(paidAdm, p, true, 'paid admin keeps paid sats right');
+            check(paid, p, true, 'paid sats right');
+            check(none, p, false, 'no premium');
+        });
+        // Truthy but not true _isAdminClaim does not count.
+        ['true', 1, 'yes', {}].forEach(function (v) {
+            const o = { claim: v, user: { uid: 'x' } };
+            check(o, 'flair', false, 'non-true claim ' + JSON.stringify(v));
+            check({ claim: v, user: { premium: { active: true } } }, 'noAds', true, 'non-true claim keeps paid No Ads');
+        });
+        const c = runHelperBlock(file, adm);
+        assert.strictEqual(c.isPremium(), true, file + ' isPremium admin');
+        assert.strictEqual(runHelperBlock(file, none).isPremium(), false, file + ' isPremium none');
+        assert.strictEqual(runHelperBlock(file, paid).isPremium(), true, file + ' isPremium paid');
+    });
+});
+
 test('client: bundles carry the same helper as utils.js', function () {
     const u = fs.readFileSync(path.join(root, 'utils.js'), 'utf8');
     const b = fs.readFileSync(path.join(root, 'bundle.src.js'), 'utf8');
@@ -288,6 +436,73 @@ test('client: bundles carry the same helper as utils.js', function () {
     ['bundle.js', 'bundle.min.js'].forEach(function (f) {
         assert.ok(fs.readFileSync(path.join(root, f), 'utf8').indexOf('hasPremiumPerk') !== -1, f + ' rebuilt');
     });
+});
+
+// ---------- buy screen and Settings manage card
+function fakeNode(tag) {
+    return { tag: tag, style: {}, children: [], hidden: true, isConnected: true, textContent: '', id: '',
+        appendChild: function (c) { this.children.push(c); return c; },
+        removeChild: function (c) { this.children.splice(this.children.indexOf(c), 1); },
+        get firstChild() { return this.children[0] || null; },
+        addEventListener: function (n, f) { this['on' + n] = f; }, setAttribute: function (k, v) { this[k] = v; } };
+}
+function texts(n, out) { out = out || []; if (n && n.textContent) out.push(n.textContent); (n && n.children || []).forEach(function (c) { texts(c, out); }); return out; }
+function ids(n, out) { out = out || []; if (n && n.id) out.push(n.id); (n && n.children || []).forEach(function (c) { ids(c, out); }); return out; }
+function loadBuy(status) {
+    const ctxb = {
+        location: { search: '', hostname: 'dev.bitcoineducation.quest', href: 'https://dev.bitcoineducation.quest/', assign: function () {} },
+        URL: URL, URLSearchParams: URLSearchParams,
+        sessionStorage: { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} },
+        history: { replaceState: function () {}, state: null },
+        document: { readyState: 'complete', addEventListener: function () {}, createElement: fakeNode, body: { appendChild: function () {} } },
+        showToast: function () {}, setTimeout: setTimeout, Intl: Intl,
+        auth: { currentUser: { isAnonymous: false } },
+        firebase: { functions: function () { return { httpsCallable: function () { return function () { return Promise.resolve({ data: status }); }; } }; } },
+    };
+    ctxb.window = ctxb;
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'premium-buy.js'), 'utf8'), ctxb);
+    return ctxb._bqPremiumBuyTest;
+}
+const OFFERS = [{ plan: 'monthly', rail: 'card', amountCents: 500 }, { plan: 'yearly', rail: 'card', amountCents: 5000 }, { plan: 'founders', rail: 'card', amountCents: 21000 }];
+const UNPAID_ADMIN = { active: true, paidActive: false, adminPerk: true, perkSource: 'admin', plan: 'admin', founders: false, manageBilling: false, autoRenew: false, checkoutOpen: true, checkoutPaused: false, ageOk: true, offers: OFFERS };
+const PAID_ADMIN = { active: true, paidActive: true, adminPerk: true, perkSource: 'paid', plan: 'monthly', founders: false, manageBilling: true, autoRenew: true, checkoutOpen: true, offers: OFFERS };
+
+test('buy screen: an unpaid admin sees the plans plus an "Admin access active" note', function () {
+    const T = loadBuy(UNPAID_ADMIN);
+    const box = fakeNode('div');
+    T.render(box, UNPAID_ADMIN, 'buy');
+    const t = texts(box);
+    assert.ok(ids(box).indexOf('bqPremiumAdminNote') !== -1, 'admin note shown');
+    assert.ok(t.some(function (x) { return /^Admin access active/.test(x); }));
+    assert.ok(ids(box).indexOf('bqPremiumNoAds') !== -1, 'plans view shown (No Ads line is first on the plans sheet)');
+    assert.ok(!t.some(function (x) { return /^Premium is active/.test(x); }), 'no "Premium is active" early return');
+    // A plain non-Premium player sees the same plans view without the note.
+    const box2 = fakeNode('div');
+    T.render(box2, Object.assign({}, UNPAID_ADMIN, { active: false, adminPerk: false, plan: null }), 'buy');
+    assert.ok(ids(box2).indexOf('bqPremiumNoAds') !== -1);
+    assert.strictEqual(ids(box2).indexOf('bqPremiumAdminNote'), -1);
+});
+test('buy screen: a paid admin and a paid player keep the "Premium is active" view', function () {
+    [PAID_ADMIN, Object.assign({}, PAID_ADMIN, { adminPerk: false })].forEach(function (st) {
+        const T = loadBuy(st);
+        const box = fakeNode('div');
+        T.render(box, st, 'buy');
+        assert.ok(texts(box).some(function (x) { return /^Premium is active/.test(x); }));
+        assert.strictEqual(ids(box).indexOf('bqPremiumAdminNote'), -1);
+    });
+    // Older responses without paidActive fall back to active.
+    const T = loadBuy({});
+    assert.strictEqual(T.paidActiveOf({ active: true }), true);
+    assert.strictEqual(T.paidActiveOf(UNPAID_ADMIN), false);
+});
+test('Settings manage card: hidden for an unpaid admin, shown for a paid card-subscriber admin', async function () {
+    for (const [st, want] of [[UNPAID_ADMIN, true], [PAID_ADMIN, false], [Object.assign({}, UNPAID_ADMIN, { manageBilling: true }), true]]) {
+        const T = loadBuy(st);
+        const holder = fakeNode('div');
+        T.mountSettingsBilling(holder);
+        await new Promise(function (r) { setTimeout(r, 0); });
+        assert.strictEqual(holder.hidden, want, JSON.stringify(st));
+    }
 });
 
 // ---------- ads

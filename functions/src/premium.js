@@ -33,8 +33,11 @@
 //     running so payments already made are still recorded.
 //   - Charged at purchase (Phil, Nov 18). Embers and Citadel perks start at
 //     perksStartAt (Jan 3, 2027 12:00 AM ET); every other perk starts now.
-//   - No refunds (pricing.REFUND_POLICY). The buyer must acknowledge it
-//     (acceptNoRefunds) before a checkout is created. Refunds Phil issues by
+//   - Legal D8 terms (pricing.REFUND_POLICY): refunds for billing errors or
+//     where the law requires one, 30 days' notice before price or renewal
+//     changes. The buyer must agree to them (acceptTerms; the older
+//     acceptNoRefunds flag still counts) before a checkout is created, and a
+//     renewing card plan also needs autoRenewConsent (box starts unticked). Refunds Phil issues by
 //     hand in Stripe still freeze perks; a Founders' seat never returns.
 //
 // Secrets (Secret Manager, exposed as env at runtime; never logged):
@@ -579,9 +582,15 @@ function createPremiumHandlers(deps) {
         try { off = await isOfflineFn(); } catch (e) { off = true; }
         if (off !== false) throw fail('unavailable', 'Bitcoin Quest is temporarily offline for maintenance. Checkout is paused.', 'kill_switch');
     }
-    // Phil, Nov 18: no refunds. The buyer must tick the final-sale box.
-    function requireNoRefundAck(d) {
-        if (!d || d.acceptNoRefunds !== true) throw fail('failed-precondition', 'Please confirm that all sales are final before checkout.', 'terms_required');
+    // Legal D8 (Phil, Dec 17): the buyer must tick the terms box, and a
+    // renewing card plan (Monthly, Yearly) also needs the auto-renew box,
+    // which starts unticked. One-time plans (Founders' Lifetime, bitcoin)
+    // never renew and need no auto-renew consent.
+    function requireTermsAck(d) {
+        if (!d || (d.acceptTerms !== true && d.acceptNoRefunds !== true)) throw fail('failed-precondition', 'Please agree to the terms before checkout.', 'terms_required');
+        if (pricing.renewsAutomatically(d.plan, d.rail) && d.autoRenewConsent !== true) {
+            throw fail('failed-precondition', 'Tick the auto-renew box to start a plan that renews.', 'auto_renew_required');
+        }
     }
     function allowedOrigin(origin) {
         const m = providerMode(projectId);
@@ -872,7 +881,12 @@ function createPremiumHandlers(deps) {
                 // Buyer saw and accepted the terms before checkout. Founders'
                 // Lifetime buyers see Legal's L5 line, so store its id (#322 N-2).
                 refundPolicy: q.lifetime ? pricing.FOUNDERS_REFUND_POLICY.id : pricing.REFUND_POLICY.id,
-                noRefundAckAtMs: nowMs,
+                termsAckAtMs: nowMs,
+                // Legal D8: explicit auto-renew consent on renewing orders only.
+                autoRenewConsent: q.cardMode === 'subscription' ? pricing.AUTO_RENEW_CONSENT.id : null,
+                autoRenewConsentAtMs: q.cardMode === 'subscription' ? nowMs : null,
+                // Public /premium page: buyer ticked "I'm 18 or older".
+                ageSelfConfirmed18AtMs: who.selfConfirmed18 === true ? nowMs : null,
             });
         }); } catch (e) {
             if (capHit) await foundersCapAlert(nowMs, cfg);
@@ -938,7 +952,7 @@ function createPremiumHandlers(deps) {
                 const inv = await btcpayRequest('POST', '/invoices', {
                     amount: pricing.centsToUsdString(q.amountCents),
                     currency: 'USD',
-                    metadata: Object.assign({ itemDesc: q.label + ' (final sale, no refunds)' }, metadata),
+                    metadata: Object.assign({ itemDesc: q.label + ' (one-time payment, no auto-renew)' }, metadata),
                     checkout: {
                         expirationMinutes: BTCPAY_INVOICE_MINUTES,
                         redirectURL: back + successQs,
@@ -998,7 +1012,7 @@ function createPremiumHandlers(deps) {
         if (!cfg.checkoutEnabled) throw fail('failed-precondition', 'Checkout is not open yet.', 'checkout_closed');
         await refuseIfOffline();
         requirePlanRail(d);
-        requireNoRefundAck(d);
+        requireTermsAck(d);
 
         const userSnap = await ref('users', uid).get();
         const userDoc = userSnap.exists ? userSnap.data() : null;
@@ -1082,7 +1096,12 @@ function createPremiumHandlers(deps) {
         // In-app Founders also requires a verified email when
         // foundersRequireVerifiedEmail is on (the default).
         if (b.plan === 'founders') throw fail('failed-precondition', "Sign in to Bitcoin Quest to buy Founders' Lifetime.", 'founders_sign_in');
-        requireNoRefundAck(b);
+        requireTermsAck(b);
+        // Phil, Dec 17: the public page has no account to check, so the buyer
+        // must tick "I'm 18 or older" (the in-app age check's wording). The
+        // account that later claims the purchase still has to pass
+        // requireAdult (claimPremiumByEmail), same as in-app checkout.
+        if (b.confirm18 !== true) throw fail('failed-precondition', PREMIUM_AGE_MESSAGE, 'age_18_required');
         const email = normalizeEmail(b.email);
         if (!email || !canonicalEmail(email)) throw fail('invalid-argument', 'Enter a valid email.', 'bad_email');
         if (!verifyTurnstile) throw fail('failed-precondition', 'Checkout is not set up yet.', 'no_turnstile');
@@ -1102,7 +1121,7 @@ function createPremiumHandlers(deps) {
         if (held.exists && held.data().founders === true) throw fail('failed-precondition', "This email already has Founders' Lifetime.", 'already_lifetime');
         const ipHash = ipHashFor(ip) || H('ip', 'none');
         const emailTrialUsed = await trialMarkerExists('e', tek);
-        return startOrder(q, { uid: null, email: email, emailKey: ek, trialEmailKey: tek, ipHash: ipHash, holdKey: 'email:' + ek, rateKey: 'ip_' + ipHash, returnBase: returnBase || null, customerId: null, trialEligible: !emailTrialUsed && !(held.exists && (held.data().trialUsed || held.data().stripeSubscriptionId)) }, cfg, nowMs, cleanSrc(b.src), 'public');
+        return startOrder(q, { uid: null, email: email, emailKey: ek, trialEmailKey: tek, ipHash: ipHash, holdKey: 'email:' + ek, rateKey: 'ip_' + ipHash, returnBase: returnBase || null, customerId: null, selfConfirmed18: true, trialEligible: !emailTrialUsed && !(held.exists && (held.data().trialUsed || held.data().stripeSubscriptionId)) }, cfg, nowMs, cleanSrc(b.src), 'public');
     }
 
     async function premiumPublicCheckout(req, res) {
@@ -2436,7 +2455,8 @@ function createPremiumHandlers(deps) {
             trialsOpen: cfg.trialsEnabled === true && cfg.trialDays > 0,
             trialDays: cfg.trialsEnabled === true ? cfg.trialDays : 0,
             refundPolicy: { id: pricing.REFUND_POLICY.id, text: pricing.REFUND_POLICY.text },
-            foundersRefundPolicy: { text: pricing.FOUNDERS_REFUND_POLICY.text },
+            foundersRefundPolicy: { id: pricing.FOUNDERS_REFUND_POLICY.id, text: pricing.FOUNDERS_REFUND_POLICY.text },
+            autoRenewConsent: { id: pricing.AUTO_RENEW_CONSENT.id, text: pricing.AUTO_RENEW_CONSENT.text },
             checkoutOpen: checkoutOpenNow,
             lightningOpen: cfg.lightningEnabled === true && !!cfg.btcpayHost && !paused,
             checkoutPaused: paused,
@@ -2448,7 +2468,7 @@ function createPremiumHandlers(deps) {
             offers: offers,
             embers: walletEmbers(walletSnap.exists ? walletSnap.data() : null),
             embersCap: EMBERS_CAP,
-            embersPerMonth: (embersGrantAllowed(ent, nowMs, cfg.perksStartAtMs) || (adminOnly && deferredPerksOpen(nowMs, cfg.perksStartAtMs))) ? EMBERS_PER_MONTH : 0,
+            embersPerMonth: pp.embersGrantAllowedFor(ent, nowMs, cfg.perksStartAtMs, auth) ? EMBERS_PER_MONTH : 0,
             embersName: 'Embers',
         };
     }
@@ -2473,13 +2493,15 @@ function createPremiumHandlers(deps) {
             const l = await tx.get(ledgerRef);
             const ent = e.exists ? e.data() : null;
             const bal = walletEmbers(w.exists ? w.data() : null);
-            // Admin claim counts as Premium for Embers (cosmetic only, never sats).
-            const adminPerk = premiumPerks().adminGrantsPerk(context, premiumPerks().PERKS.EMBERS);
+            // Admin claim counts as Premium for Embers (cosmetic only, never sats),
+            // under exactly the paid Premium eligibility (Phil, Dec 17).
+            const ppA = premiumPerks();
+            const adminPerk = ppA.adminGrantsPerk(context, ppA.PERKS.EMBERS);
+            const embersEnt = ppA.embersEntitlementFor(ent, context);
             if (!isPremiumActive(ent, nowMs) && !adminPerk) throw fail('permission-denied', 'Premium is not active.', 'not_premium');
             const out = { granted: 0, embers: bal, cosmeticCredits: bal, month: month, cap: EMBERS_CAP, name: 'Embers' };
-            const adminEmbers = adminPerk && !embersGrantAllowed(ent, nowMs, cfg.perksStartAtMs) && deferredPerksOpen(nowMs, cfg.perksStartAtMs);
-            if (!embersGrantAllowed(ent, nowMs, cfg.perksStartAtMs) && !adminEmbers) {
-                const s = summarize(ent, nowMs);
+            if (!embersGrantAllowed(embersEnt, nowMs, cfg.perksStartAtMs)) {
+                const s = summarize(embersEnt, nowMs);
                 if (!deferredPerksOpen(nowMs, cfg.perksStartAtMs)) { out.reason = 'perks_start'; out.perksStartAtMs = cfg.perksStartAtMs; }
                 else if (s.inTrial) out.reason = 'trial';
                 else if (inReferralWeek(ent, nowMs)) out.reason = 'referral_week';

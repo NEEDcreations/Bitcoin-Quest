@@ -42,6 +42,10 @@
       var founders = !!chosen && chosen.value === 'founders';
       sharedEl.hidden = founders;
       foundersEl.hidden = !founders;
+      // Legal D8: the auto-renew box only shows for renewing plans and is
+      // never pre-ticked.
+      var autoRow = document.getElementById('pmAutoRenewRow');
+      if (autoRow) autoRow.hidden = founders;
     }
     form.addEventListener('change', function (e) {
       if (e.target && e.target.name === 'plan') syncTerms();
@@ -74,7 +78,8 @@
     bad_email: ["That email doesn't look right. Please check it and try again.", 'err'],
     turnstile: ['Please wait for the security check to finish, then tap the button again.', 'err'],
     checkout_closed: ['Checkout opens soon. Please check back.', 'err'],
-    terms_required: ['Please tick the box to confirm that all sales are final.', 'err'],
+    terms_required: ['Please tick the box to agree to the terms.', 'err'],
+    auto_renew_required: ['Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime or pay in bitcoin.', 'err'],
     kill_switch: ['Bitcoin Quest is offline for maintenance, so checkout is paused. Please try again later.', 'err'],
     founders_sold_out: ["Founders' Lifetime is sold out or all remaining seats are in checkout. Try again in about 30 minutes.", 'err'],
     hold_exists: ["You already have a Founders' checkout open. Finish it, or try again in about 30 minutes.", 'err'],
@@ -148,12 +153,16 @@
     var chosen = form.querySelector('input[name="plan"]:checked');
     if (chosen && chosen.value === 'founders') { foundersSignIn(); return; }
     if (!agree || agree.checked !== true) { show('terms_required'); return; }
+    var age18 = document.getElementById('pmAge18');
+    if (!age18 || age18.checked !== true) { show('age_18_required'); return; }
+    var autoBox = document.getElementById('pmAutoRenew');
+    if (!autoBox || autoBox.checked !== true) { show('auto_renew_required'); return; }
     var value = (email.value || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value)) { show('bad_email'); email.focus(); return; }
     var token = turnstileToken();
     if (!token) { show('turnstile'); return; }
     var picked = form.querySelector('input[name="plan"]:checked');
-    var body = { plan: picked ? picked.value : 'monthly', rail: 'card', email: value, turnstileToken: token, acceptNoRefunds: true };
+    var body = { plan: picked ? picked.value : 'monthly', rail: 'card', email: value, turnstileToken: token, acceptTerms: true, autoRenewConsent: true, confirm18: true };
     if (src) body.src = src;
     btn.disabled = true; msg.textContent = ''; msg.className = 'msg';
     fetch(endpoint(), {
