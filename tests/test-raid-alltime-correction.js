@@ -239,6 +239,128 @@ async function main() {
         fs.rmSync(dir, { recursive: true, force: true });
     });
 
+    await test('privatePath refuses a dangling or live symlink as the final path inside the private root', function () {
+        const root = fs.mkdtempSync('/workspace/private/raid-493lows-test-');
+        const outside = tmpDir('outside');
+        try {
+            const dangling = path.join(root, 'dangling.json');
+            fs.symlinkSync(path.join(outside, 'escaped.json'), dangling);
+            assert.strictEqual(script.privatePath(dangling, root), null);
+            const liveTarget = path.join(outside, 'live.json');
+            fs.writeFileSync(liveTarget, 'keep\n');
+            const live = path.join(root, 'live.json');
+            fs.symlinkSync(liveTarget, live);
+            assert.strictEqual(script.privatePath(live, root), null);
+            // writePrivateFile refuses to follow a symlink and leaves the target alone.
+            assert.throws(function () { script.writePrivateFile(live, 'overwrite\n'); });
+            assert.throws(function () { script.writePrivateFile(dangling, 'created\n'); });
+            assert.strictEqual(fs.readFileSync(liveTarget, 'utf8'), 'keep\n');
+            assert.strictEqual(fs.existsSync(path.join(outside, 'escaped.json')), false);
+            // Plain files and not-yet-existing files inside the root still work.
+            const plain = path.join(root, 'plain.json');
+            assert.strictEqual(script.privatePath(plain, root), plain);
+            script.writePrivateFile(plain, 'a\n');
+            assert.strictEqual(script.privatePath(plain, root), plain);
+            script.writePrivateFile(plain, 'b\n');
+            assert.strictEqual(fs.readFileSync(plain, 'utf8'), 'b\n');
+            // Rollback logs still use exclusive create, which also refuses a symlink.
+            const rbLink = path.join(root, 'rb.jsonl');
+            fs.symlinkSync(path.join(outside, 'rb-escaped.jsonl'), rbLink);
+            assert.throws(function () { fs.closeSync(fs.openSync(rbLink, 'wx', 0o600)); });
+            assert.strictEqual(fs.existsSync(path.join(outside, 'rb-escaped.jsonl')), false);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+            fs.rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    await test('CLI refuses --report/--rows that are dangling symlinks under /workspace/private', function () {
+        const root = fs.mkdtempSync('/workspace/private/raid-493lows-cli-');
+        const outside = tmpDir('cli-outside');
+        try {
+            const link = path.join(root, 'report.json');
+            fs.symlinkSync(path.join(outside, 'escaped.json'), link);
+            const file = path.join(__dirname, '..', 'functions', 'scripts', 'correct_raid_alltime.js');
+            const a = spawnSync(process.execPath, [file, '--dry-run', '--report', link], { encoding: 'utf8', env: Object.assign({}, process.env, { FIREBASE_SA_JSON: '' }) });
+            assert.strictEqual(a.status, 2);
+            assert.ok(/outside \/workspace\/private/.test(a.stderr));
+            const b = spawnSync(process.execPath, [file, '--dry-run', '--rows', link], { encoding: 'utf8', env: Object.assign({}, process.env, { FIREBASE_SA_JSON: '' }) });
+            assert.strictEqual(b.status, 2);
+            assert.strictEqual(fs.existsSync(path.join(outside, 'escaped.json')), false);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+            fs.rmSync(outside, { recursive: true, force: true });
+        }
+    });
+
+    await test('awardBadge throws after committing: the badge is listed as unknown in the rollback review', async function () {
+        const db = memoryDb();
+        await db.collection('users').doc('fakeuserH').set({ raidDamageAllTime: 1, points: 0 });
+        const dir = tmpDir('throw');
+        const inner = fakeAward(db);
+        const award = async function (d, admin, uid, badgeId) {
+            const r = await inner(d, admin, uid, badgeId);
+            if (badgeId === 'raid_5') throw new Error('network error after commit');
+            return r;
+        };
+        const plan = { rows: [{ uid: 'fakeuserH', deleted: false, totalChanges: false, hadField: true, stored: 1, corrected: 1, missing: ['raid_first', 'raid_5'] }] };
+        const res = await script.applyPlan(db, {}, plan, dir, { awardBadge: award });
+        assert.strictEqual(res.errors, 1);
+        assert.strictEqual(res.badgesGranted, 1);
+        const lines = readLog(res.rollbackFile);
+        assert.ok(lines.some(function (l) { return l.kind === 'badge_result' && l.badgeId === 'raid_5' && l.status === 'error'; }));
+        const rb = await script.rollback(db, res.rollbackFile, false);
+        assert.strictEqual(rb.badgesGrantedNotRemoved, 1);
+        assert.strictEqual(rb.badgeOutcomesUnknown, 1);
+        const unk = rb.reviewGrantedBadges.filter(function (x) { return x.badgeId === 'raid_5'; });
+        assert.strictEqual(unk.length, 1);
+        assert.ok(/^unknown/.test(unk[0].status));
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    await test('block check re-runs before each grant: a block set after the first badge stops the rest', async function () {
+        const db = memoryDb();
+        await db.collection('users').doc('fakeuserI').set({ raidDamageAllTime: 1 });
+        await db.collection('users').doc('fakeuserJ').set({ raidDamageAllTime: 1 });
+        const dir = tmpDir('perbadge');
+        const inner = fakeAward(db);
+        const award = async function (d, admin, uid, badgeId) {
+            const r = await inner(d, admin, uid, badgeId);
+            if (uid === 'fakeuserI') await db.collection('account_locks').doc(uid).set({ locked: true });
+            return r;
+        };
+        const plan = { rows: [
+            { uid: 'fakeuserI', deleted: false, totalChanges: false, hadField: true, stored: 1, corrected: 1, missing: ['raid_first', 'raid_5', 'raid_10'] },
+        ] };
+        const res = await script.applyPlan(db, {}, plan, dir, { awardBadge: award });
+        assert.strictEqual(res.badgesGranted, 1);
+        assert.strictEqual(res.badgesSkippedBlocked, 2);
+        assert.strictEqual(res.badgeResults.skipped_account_locked, 2);
+        const held = (await db.collection('users').doc('fakeuserI').get()).data().visibleBadges;
+        assert.deepStrictEqual(held, ['raid_first']);
+
+        // Fail closed: if the per-grant check cannot read, no grant happens.
+        const realGet = db.collection('faucet_ledger').doc;
+        let reads = 0;
+        db.collection = (function (orig) {
+            return function (name) {
+                const c = orig(name);
+                if (name !== 'faucet_ledger') return c;
+                return { doc: function (id) {
+                    reads += 1;
+                    const ref = realGet.call(c, id);
+                    if (reads >= 2) return Object.assign({}, ref, { get: async function () { throw new Error('read failed'); } });
+                    return ref;
+                } };
+            };
+        })(db.collection.bind(db));
+        const res2 = await script.applyPlan(db, {}, { rows: [{ uid: 'fakeuserJ', deleted: false, totalChanges: false, hadField: true, stored: 1, corrected: 1, missing: ['raid_first'] }] }, dir, { awardBadge: fakeAward(db) });
+        assert.strictEqual(res2.badgesGranted, 0);
+        assert.strictEqual(res2.badgeResults.skipped_check_failed, 1);
+        assert.strictEqual((await db.collection('users').doc('fakeuserJ').get()).data().visibleBadges, undefined);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
     console.log(passed + ' passed' + (failed ? ', ' + failed + ' failed' : ''));
     process.exit(failed ? 1 : 0);
 }

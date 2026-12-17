@@ -40,7 +40,7 @@
  *
  * Output files (--report, --rows) default to /workspace/private/raid-alltime-1216/.
  * --report, --rows and --rollback-dir must be under /workspace/private/;
- * /tmp is refused.
+ * /tmp is refused, and a symlink as the final path component is refused.
  *
  *   node functions/scripts/correct_raid_alltime.js --rollback FILE [--apply --confirm-phil-ok]
  */
@@ -93,10 +93,19 @@ function parseArgs(argv) {
 }
 
 // Resolve a path (following symlinks on the part that exists) and require it
-// to be PRIVATE_ROOT or inside it.
+// to be PRIVATE_ROOT or inside it. The final component is checked with lstat:
+// if it is a symlink (even a dangling one, which existsSync reports as
+// missing), the path is refused, so --report/--rows writes cannot follow it
+// to a file outside. Rollback files keep exclusive create ('wx').
 function privatePath(p, root) {
     const base = path.resolve(root || PRIVATE_ROOT);
-    let abs = path.resolve(String(p || ''));
+    const orig = path.resolve(String(p || ''));
+    try {
+        if (fs.lstatSync(orig).isSymbolicLink()) return null;
+    } catch (e) {
+        if (!e || e.code !== 'ENOENT') return null;
+    }
+    let abs = orig;
     let probe = abs;
     const tail = [];
     while (!fs.existsSync(probe)) {
@@ -111,6 +120,13 @@ function privatePath(p, root) {
     let realBase = base;
     try { realBase = fs.realpathSync(base); } catch (e) { /* keep base */ }
     return abs === realBase || abs.indexOf(realBase + path.sep) === 0 ? abs : null;
+}
+
+// Write a report/rows file without following a symlink at the final path.
+function writePrivateFile(file, data) {
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(file, flags, 0o600);
+    try { fs.ftruncateSync(fd, 0); fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
 function holdMillis(value) {
@@ -371,6 +387,19 @@ function openLog(file) {
     };
 }
 
+// Reward-block check for one user. Returns a reason, or '' when not blocked.
+// Any read error returns 'check_failed' (fail closed).
+async function checkBlocked(db, rewardBlocked, uid) {
+    try {
+        const uSnap = await db.collection('users').doc(uid).get();
+        const u = uSnap.exists ? (uSnap.data() || {}) : {};
+        const lSnap = await db.collection('faucet_ledger').doc(uid).get();
+        if (rewardBlocked(u, lSnap.exists ? (lSnap.data() || {}) : {})) return 'banned';
+        const lockSnap = await db.collection('account_locks').doc(uid).get();
+        return extraBlockReason(u, lockSnap.exists ? (lockSnap.data() || {}) : null, Date.now());
+    } catch (e) { return 'check_failed'; }
+}
+
 async function readBadgeState(db, uid, badgeId) {
     const userSnap = await db.collection('users').doc(uid).get();
     const user = userSnap.exists ? (userSnap.data() || {}) : {};
@@ -437,24 +466,26 @@ async function applyPlan(db, admin, plan, rollbackDir, opts) {
                 }
             }
             if (!row.missing.length) continue;
-            // Re-check reward blocks right before granting. Totals above are still corrected.
-            let blockReason = '';
-            try {
-                const uSnap = await db.collection('users').doc(row.uid).get();
-                const u = uSnap.exists ? (uSnap.data() || {}) : {};
-                const lSnap = await db.collection('faucet_ledger').doc(row.uid).get();
-                if (rewardBlocked(u, lSnap.exists ? (lSnap.data() || {}) : {})) blockReason = 'banned';
-                if (!blockReason) {
-                    const lockSnap = await db.collection('account_locks').doc(row.uid).get();
-                    blockReason = extraBlockReason(u, lockSnap.exists ? (lockSnap.data() || {}) : null, Date.now());
-                }
-            } catch (e) { blockReason = 'check_failed'; }
+            // Re-check reward blocks before granting. Totals above are still corrected.
+            // Checked again right before each badge grant below.
+            const blockReason = await checkBlocked(db, rewardBlocked, row.uid);
             if (blockReason) {
                 res.badgesSkippedBlocked += row.missing.length;
                 res.badgeResults['skipped_' + blockReason] = (res.badgeResults['skipped_' + blockReason] || 0) + row.missing.length;
                 continue;
             }
-            for (const badgeId of row.missing) {
+            let stopped = '';
+            for (let bi = 0; bi < row.missing.length; bi += 1) {
+                const badgeId = row.missing[bi];
+                // Re-run the block check right before EACH grant; fail closed.
+                const again = stopped || await checkBlocked(db, rewardBlocked, row.uid);
+                if (again) {
+                    stopped = again;
+                    const left = row.missing.length - bi;
+                    res.badgesSkippedBlocked += left;
+                    res.badgeResults['skipped_' + again] = (res.badgeResults['skipped_' + again] || 0) + left;
+                    break;
+                }
                 const id = ++seq;
                 try {
                     const before = await readBadgeState(db, row.uid, badgeId);
@@ -495,7 +526,12 @@ function planRollback(lines) {
         else if (l.kind === 'total') done[l.seq] = l;
         else if (l.kind === 'total_result') done[l.seq] = l;
         else if (l.kind === 'badge_pre') badgePre[l.seq] = l;
-        else if (l.kind === 'badge' || l.kind === 'badge_result') { badgeDone[l.seq] = l; if (l.kind === 'badge') badges.push(l); }
+        else if (l.kind === 'badge' || l.kind === 'badge_result') {
+            // awardBadge can throw after it committed: an 'error' result does not
+            // prove the grant failed, so it stays unknown for review.
+            if (!(l.kind === 'badge_result' && l.status === 'error')) badgeDone[l.seq] = l;
+            if (l.kind === 'badge') badges.push(l);
+        }
     });
     const totals = [];
     // Old-format files (no seq) logged only committed totals.
@@ -528,7 +564,7 @@ function reviewList(badges, unknown) {
             pointsBefore: bx, pointsAfter: ax, favorPointsBefore: bf, favorPointsAfter: af });
     });
     (unknown || []).forEach(function (b) {
-        out.push({ user: mask(b.uid), badgeId: b.badgeId, status: 'unknown (no result line; check badge_awards)' });
+        out.push({ user: mask(b.uid), badgeId: b.badgeId, status: 'unknown (no result line or grant errored; check badge_awards)' });
     });
     return out;
 }
@@ -624,7 +660,7 @@ async function main() {
     if (args.apply) out.apply = await applyPlan(db, admin, plan, args.rollbackDir);
     const text = JSON.stringify(out, null, 2);
     console.log(text);
-    if (args.report) { fs.writeFileSync(args.report, text + '\n'); console.error('report: ' + args.report); }
+    if (args.report) { writePrivateFile(args.report, text + '\n'); console.error('report: ' + args.report); }
     if (args.rows) {
         const lines = ['| # | User | uid | Stored | Corrected | Change | Boss damage | Held raid badges | Missing badges to grant | Of which already qualified on stored | Kept (held, below corrected) | Est. XP | Est. Favor |'];
         lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
@@ -640,13 +676,13 @@ async function main() {
             const fav = (r.grants || []).filter(function (g) { return g.favor; }).length;
             lines.push('| ' + n + ' | ' + (r.username || '(no username)') + ' | ' + mask(r.uid) + ' | ' + r.stored + ' | ' + r.corrected.toFixed(2) + ' | ' + (r.corrected - r.stored >= 0 ? '+' : '') + (r.corrected - r.stored).toFixed(2) + ' | ' + boss + ' | ' + (r.held.join(', ') || '-') + ' | ' + (r.missing.join(', ') || '-') + (r.grantSkip ? ' (skipped: ' + r.grantSkip + ')' : '') + ' | ' + (r.missingAlreadyOnStored.join(', ') || '-') + ' | ' + (r.keptBelow.join(', ') || '-') + ' | ' + xp + ' | ' + fav + ' |');
         });
-        fs.writeFileSync(args.rows, lines.join('\n') + '\n');
+        writePrivateFile(args.rows, lines.join('\n') + '\n');
         console.error('rows: ' + args.rows);
     }
 }
 
 module.exports = { buildPlan: buildPlan, summarize: summarize, participantIsRaw: participantIsRaw, parseServiceAccount: parseServiceAccount, RAID_BADGES: RAID_BADGES,
-    privatePath: privatePath, extraBlockReason: extraBlockReason, applyPlan: applyPlan, planRollback: planRollback, reviewList: reviewList, rollback: rollback, readBadgeState: readBadgeState };
+    privatePath: privatePath, writePrivateFile: writePrivateFile, checkBlocked: checkBlocked, extraBlockReason: extraBlockReason, applyPlan: applyPlan, planRollback: planRollback, reviewList: reviewList, rollback: rollback, readBadgeState: readBadgeState };
 
 if (require.main === module) {
     main().then(function () { process.exit(0); }).catch(function (e) { console.error('ERROR', e && e.message); process.exit(1); });
