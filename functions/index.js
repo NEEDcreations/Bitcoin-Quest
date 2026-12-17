@@ -16,7 +16,7 @@ const {
     turnstileSecret,
     turnstileSecretKey,
 } = require('./src/sensitiveSecrets');
-const { runtimeSa } = require('./src/runtimeServiceAccounts');
+const { runtimeSa, runtimeSaOrCompute } = require('./src/runtimeServiceAccounts');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDeleted } = require('firebase-functions/v2/firestore');
 const admin = require('./src/firebaseAdmin.js');
@@ -1342,7 +1342,7 @@ exports.onForumShoutoutDeleted = onDocumentDeleted({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1361,7 +1361,7 @@ exports.onMarketplaceShoutoutDeleted = onDocumentDeleted({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1383,7 +1383,7 @@ exports.onForumShoutoutUpdated = onDocumentUpdated({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -1405,7 +1405,7 @@ exports.onMarketplaceShoutoutUpdated = onDocumentUpdated({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -9097,11 +9097,11 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
     }
     return null;
 }
-exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegram') }, async (event) => {
+exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
-    // A possible seed phrase is never mirrored (onGlobalChatSeedGuard hides it).
-    if (require('./src/accountLock').scanFields(snap.data() || {}, ['text', 'caption', 'replyToText']).hits.length) return null;
+    // A possible seed phrase is never mirrored: decideMirror skips it at
+    // enqueue and again at send, and onGlobalChatSeedGuard hides it.
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -9112,26 +9112,26 @@ exports.onGlobalChatEasterEgg = onDocumentCreated({ document: 'global_chat/{msgI
     catch (e) { console.warn('[easterEgg] failed'); }
     return null;
 });
-exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegram') }, async (event) => {
+exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
     return mirrorChatCreate('announcements', event.params.msgId, snap.data());
 });
-exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramUpdated') }, async (event) => {
+exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramDeleted') }, async (event) => {
+exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramUpdated') }, async (event) => {
+exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramDeleted') }, async (event) => {
+exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('flushTelegramMirror') }, async () => {
+exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('flushTelegramMirror') }, async () => {
     try {
         await flushTelegramMirror(db, Date.now());
     } catch (e) {
@@ -9817,6 +9817,13 @@ exports.nachoAnnounce = functionsV1.https.onCall(async (data, context) => {
     if (!text || text.length < 1 || text.length > 2000) {
         throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid text');
     }
+    const announceSeedGuard = require('./src/seedGuard');
+    const announceScan = announceSeedGuard.scan(text);
+    if (announceScan.hit) {
+        try { await seedGuardServer.alertRejected('announcements', uid, announceScan.wordCount); }
+        catch (e) { console.warn('[seedGuard] refused GGs alert failed'); }
+        throw new functionsV1.https.HttpsError('invalid-argument', announceSeedGuard.WARNING);
+    }
 
     // 4a. HTTPS markdown links: only bitcoineducation.quest
     const ALLOWED_LINK_HOSTS = ['bitcoineducation.quest'];
@@ -10295,6 +10302,19 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }), 'global chat');
+// GGs posts are written by the server (nachoAnnounce and badge posts), and
+// nachoAnnounce carries a player's text. Same check as global chat.
+exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'announcements', ref: event.data.ref, data: data,
+        senderUid: String(data.postedByUid || data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}), 'GGs');
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
