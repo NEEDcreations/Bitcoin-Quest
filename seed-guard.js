@@ -581,8 +581,9 @@
     // Index readings of a list of number strings. Returns the word count of a
     // checksum-valid window, or 0.
     function indexRunWords(nums) {
-        if (nums.length < 12) return 0;
-        var sizes = [12, 15, 18, 21, 24];
+        if (nums.length < 12) return null;
+        // Longest first, so a 15-24 number seed is read at its full length.
+        var sizes = [24, 21, 18, 15, 12];
         for (var s = 0; s < sizes.length; s++) {
             var n = sizes[s];
             for (var st = 0; st + n <= nums.length; st++) {
@@ -595,11 +596,37 @@
                         if (v < 0 || v > 2047) { ok = false; break; }
                         words.push(WORDS[v]);
                     }
-                    if (ok && validChecksum(words)) return n;
+                    if (ok && validChecksum(words)) return { n: n, whole: nums.length === n };
                 }
             }
         }
         return 0;
+    }
+
+    // Seed context words (#496, Rufus Dec 16): a separated index list locks
+    // only when one of these whole words is in the same message. Plurals are
+    // allowed. Checked on every normalized reading, so invisibles and blanks
+    // inside a context word are handled like the rest of the detector.
+    var CONTEXT_RE = /(^|[^a-z])(seeds?|phrases?|words?|mnemonics?|backups?|recovery|recoveries|wallets?)([^a-z]|$)/;
+    function hasSeedContext(text) {
+        var modes = readingModes(text);
+        for (var m = 0; m < modes.length; m++) {
+            var norm = normalize(text, modes[m]);
+            if (CONTEXT_RE.test(norm)) return true;
+            // A context word broken by a removed character ("se ed", "wal let").
+            if (contextJoined(norm)) return true;
+        }
+        return false;
+    }
+    function contextJoined(norm) {
+        var parts = norm.split(/[^a-z]+/), run = "";
+        for (var i = 0; i < parts.length; i++) {
+            if (!parts[i]) continue;
+            run += parts[i];
+            if (CONTEXT_RE.test(" " + run + " ")) return true;
+            if (parts[i].length > 3) run = parts[i].length <= 7 ? parts[i] : "";
+        }
+        return false;
     }
 
     // Run-together indexes: only the zero-padded form (every index 4 digits,
@@ -656,11 +683,25 @@
             var norm = normalize(text, modes[m]);
             if (!/[0-9]/.test(norm)) continue;
             // Number lists: numbers separated by anything but letters.
-            var pieces = norm.split(/[a-z]+/);
+            // Context words are read as spaces, so a list split by one
+            // ("12 44 seed 90 ...") is still one list.
+            var pieces = norm.replace(new RegExp(CONTEXT_RE.source, "g"), " ").split(/[a-z]+/);
             for (var p = 0; p < pieces.length; p++) {
                 var nums = pieces[p].match(/[0-9]+/g) || [];
                 var w = indexRunWords(nums);
-                if (w) return { wordCount: w, separated: /[0-9][^0-9]+[0-9]/.test(pieces[p]) };
+                if (w) {
+                    var sep = /[0-9][^0-9]+[0-9]/.test(pieces[p]);
+                    // Index lists lock only when the list is the whole run of
+                    // numbers, every number is in range (checked by the
+                    // reading), and a seed context word is in the message.
+                    // Otherwise they block only (#496).
+                    var canLock = sep && w.whole && hasSeedContext(text);
+                    if (canLock) return { wordCount: w.n, separated: true };
+                    // Block only so far: a hex reading of the same text may
+                    // still lock, so keep looking.
+                    if (!best.wordCount) best = { wordCount: w.n, separated: false };
+                    break;
+                }
                 for (var q = 0; q < nums.length; q++) {
                     var jw = paddedIndexWords(nums[q]);
                     if (jw) return { wordCount: jw, separated: false };
@@ -672,7 +713,11 @@
                 var joined = hx[x].replace(/[^0-9a-f]/g, "");
                 if (joined.length < 32) continue;
                 var hw = hexHit(joined, depth);
-                if (hw) return { wordCount: hw, separated: /[0-9a-f][\s:,.-]+[0-9a-f]/.test(hx[x]) && /\s/.test(norm) };
+                if (hw) {
+                    var hsep = /[0-9a-f][\s:,.-]+[0-9a-f]/.test(hx[x]) && /\s/.test(norm);
+                    if (hsep) return { wordCount: hw, separated: true };
+                    if (!best.wordCount) best = { wordCount: hw, separated: false };
+                }
             }
         }
         return best;
