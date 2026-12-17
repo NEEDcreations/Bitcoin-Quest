@@ -42,6 +42,7 @@ const WINDOW_KEEP_MS = 10 * 60 * 1000;
 const PREVIEW_BACKED_MS = 2 * 60 * 1000;
 // Preview-only alerts: one incident (and one alert) per writer per hour (#452 N8).
 const PREVIEW_ALERT_BUCKET_MS = 60 * 60 * 1000;
+const HELD_GLOBAL_MAX = 10;
 // How long a preview with no matching message waits before the newest message
 // is read once more (#452 N11): the client writes the preview first, then the
 // message. The preview is already hidden by then; only the lock and alert wait.
@@ -248,6 +249,10 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.heldSummary) {
+        return '\uD83D\uDEA8 More than ' + HELD_GLOBAL_MAX + ' messages with possible seed phrases were kept out of the relay this hour without deleting the post or locking the account.' +
+            ' Further notices of this kind are not sent until the next hour. Review recent chat and GGs posts.';
+    }
     if (inc.held) {
         // Masked sender, message id and reason only.
         return '\uD83D\uDEA8 Possible seed phrase kept out of the relay in ' + (SURFACE_LABEL[inc.channel] || 'chat') +
@@ -1031,20 +1036,53 @@ function makeSeedGuardServer(deps) {
     // over the whole run): the post stays and nobody is locked, but admins
     // hear about it once per sender per hour. The claim uses create(), so
     // parallel events give one alert.
+    async function claimOnce(id, data) {
+        try {
+            await db.collection(INCIDENTS).doc(id).create(data);
+            return true;
+        } catch (e) {
+            if (e && (e.code === 6 || /already exists/i.test(String(e.message || '')))) return false;
+            throw e;
+        }
+    }
+
+    // Global cap on block-only alerts: at most HELD_GLOBAL_MAX per clock hour
+    // across all senders and channels. Returns the slot taken (0..MAX-1), or
+    // -1 when the hour is full.
+    async function takeHeldSlot(bucket) {
+        for (let i = 0; i < HELD_GLOBAL_MAX; i++) {
+            if (await claimOnce(incidentId('held', ['slot', String(bucket), String(i)]), {
+                type: REASON, channel: 'held_slot', heldOnly: true, senderUid: null,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) return i;
+        }
+        return -1;
+    }
+
     async function alertHeld(channel, ctx, scan) {
         try {
             const sender = uidOk(ctx.senderUid) ? ctx.senderUid : '';
             const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
             const id = incidentId(channel, ['held', sender || (ctx.ref && ctx.ref.id) || 'unknown', String(bucket)]);
-            try {
-                await db.collection(INCIDENTS).doc(id).create({
-                    type: REASON, channel: channel, messagePath: ctx.ref ? ctx.ref.path : null,
-                    senderUid: sender || null, heldOnly: true, wordCount: scan.wordCount || 0,
+            // heldSenderUid, not senderUid: the relay's sender flag reads
+            // senderUid, and a block-only hit must not drop the sender's other
+            // relay lines.
+            if (!await claimOnce(id, {
+                type: REASON, channel: channel, messagePath: ctx.ref ? ctx.ref.path : null,
+                heldSenderUid: sender || null, heldOnly: true, wordCount: scan.wordCount || 0,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) return { repeat: true };
+            const slot = await takeHeldSlot(bucket);
+            if (slot === -1) {
+                // Hour is full: one summary line for the hour, then nothing more.
+                if (await claimOnce(incidentId('held', ['summary', String(bucket)]), {
+                    type: REASON, channel: 'held_summary', heldOnly: true, senderUid: null,
                     createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
-                });
-            } catch (e) {
-                if (e && (e.code === 6 || /already exists/i.test(String(e.message || '')))) return { repeat: true };
-                throw e;
+                })) {
+                    await alertAdmins({ id: incidentId('held', ['summary', String(bucket)]), channel: channel, heldSummary: true });
+                    return { summary: true };
+                }
+                return { capped: true };
             }
             const name = await usernameOf(sender);
             await alertAdmins({ id: id, channel: channel, held: true, senderMask: maskName(name),

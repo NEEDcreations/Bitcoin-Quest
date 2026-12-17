@@ -110,15 +110,42 @@ function skipped(col, text) {
         assert.ok(!sg.validChecksum(X));
     });
 
-    await test('run-together words with a passing checksum: hit, deleted, locked', async function () {
-        const r = sg.scan(V.join(''));
-        assert.ok(r.hit && r.lock);
-        assert.ok(client.scan(V.join('')).lock);
-        assert.ok(skipped('global_chat', V.join('')));
-        const out = await run([['global_chat', V.join('')]]);
-        assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 0, locked: true });
-        const inv = V.map(function (w, i) { return i % 2 ? w : w[0] + '\u3164' + w.slice(1); }).join('\u200b');
-        assert.deepStrictEqual(await (async function () { const o_ = await run([['global_chat', inv]]); return { left: o_.left, locked: o_.locked }; })(), { left: 0, locked: true });
+    await test('run-together words never delete or lock, even a real seed: relay blocked, post stays, alert', async function () {
+        for (const bytes of [16, 20, 24, 28, 32]) {
+            const w = phraseFor(crypto.randomBytes(bytes));
+            const t = w.join('');
+            const s = sg.scan(t);
+            assert.ok(s.hit, 'hit ' + w.length);
+            assert.strictEqual(s.lock, false, 'no lock ' + w.length);
+            assert.strictEqual(client.scan(t).lock, false, 'client no lock ' + w.length);
+            assert.ok(skipped('global_chat', t), 'relay blocked ' + w.length);
+            const out = await run([['global_chat', t]]);
+            assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 1, locked: false });
+            assert.strictEqual(out.notes.length, 1, 'alert sent');
+        }
+        // list-word padding around a run-together seed: still block-only
+        const padded = V.join('') + V[0];
+        assert.strictEqual(sg.scan(padded).lock, false, 'padded');
+    });
+
+    await test('spaced, filler and invisible-character forms still delete and lock', async function () {
+        const forms = {
+            spaced: V.join(' '),
+            fillerBetween: V.join('\u3164'),
+            zwspBetween: V.join('\u200b'),
+            qaMix: V.map(function (w, i) { return i % 2 ? w : w[0] + '\u3164' + w.slice(1); }).join('\u200b'),
+            zwspInside: V.map(function (w) { return w[0] + '\u200b' + w.slice(1); }).join(' '),
+            brailleInside: V.map(function (w) { return w[0] + '\u2800' + w.slice(1); }).join(' '),
+            comma: V.join(', '),
+            newline: V.join('\n'),
+        };
+        for (const k of Object.keys(forms)) {
+            const s = sg.scan(forms[k]);
+            assert.ok(s.hit && s.lock, 'lock ' + k);
+            assert.ok(client.scan(forms[k]).lock, 'client lock ' + k);
+            const out = await run([['global_chat', forms[k]]]);
+            assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 0, locked: true }, k);
+        }
     });
 
     await test('spaced 12 list words still lock without a checksum (unchanged)', async function () {
@@ -208,43 +235,16 @@ function skipped(col, text) {
         });
     });
 
-    await test('whole-run checksum: prefix or suffix label plus a run-together seed locks', async function () {
+    await test('run-together seed with a label, suffix or list-word padding only blocks the relay', async function () {
         const forms = ['seed:' + V.join(''), 'seed: ' + V.join(''), V.join('') + ' thanks', 'my phrase ' + V.join('') + ' ok',
-            V.map(function (w) { return w[0].toUpperCase() + w.slice(1); }).join('')];
+            V.map(function (w) { return w[0].toUpperCase() + w.slice(1); }).join(''), V.join('') + V[3], V[2] + V.join('')];
         for (const f of forms) {
             const s = sg.scan(f);
-            assert.ok(s.hit && s.lock, 'locks: ' + f.slice(0, 8));
+            assert.ok(s.hit, 'hit: ' + f.slice(0, 8));
+            assert.strictEqual(s.lock, false, 'no lock: ' + f.slice(0, 8));
+            assert.ok(skipped('global_chat', f), 'relay blocked: ' + f.slice(0, 8));
             const out = await run([['global_chat', f]]);
-            assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 0, locked: true }, f.slice(0, 8));
-        }
-        for (const n of [20, 24, 28, 32]) {
-            const w = phraseFor(crypto.randomBytes(n));
-            const s = sg.scan('seed:' + w.join(''));
-            assert.ok(s.hit && s.lock, 'valid ' + w.length + ' run-together with label');
-        }
-    });
-
-    await test('partial-window checksum: 13, 14 and 24-word runs that hold a valid window only block the relay', async function () {
-        const rr = rng(77);
-        let cases = [], tries = 0;
-        while (cases.length < 9 && tries++ < 5000) {
-            const n = [13, 14, 24][cases.length % 3];
-            const c = distinctWords(rr, n, n === 14 ? 6 : 3);
-            if (!anyWindowValid(c)) continue;
-            // the whole run itself must not be a valid checksum phrase
-            if ([12, 15, 18, 21, 24].indexOf(c.length) !== -1 && sg.validChecksum(c)) continue;
-            cases.push(c);
-        }
-        assert.strictEqual(cases.length, 9);
-        for (const c of cases) {
-            const t = c.join('');
-            const s = sg.scan(t);
-            if (!s.hit) continue; // not read as a run-together phrase at all
-            assert.strictEqual(s.lock, false, 'partial window does not lock, ' + c.length + ' words');
-            assert.strictEqual(client.scan(t).lock, false, 'client');
-            assert.ok(skipped('global_chat', t), 'relay blocked');
-            const out = await run([['global_chat', t]]);
-            assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 1, locked: false });
+            assert.deepStrictEqual({ left: out.left, locked: out.locked }, { left: 1, locked: false }, f.slice(0, 8));
         }
     });
 
@@ -279,6 +279,61 @@ function skipped(col, text) {
         // a locking hit does not use the held alert
         const lk = await run([['global_chat', V.join(' ')]]);
         assert.ok(lk.notes.every(function (n) { return n.indexOf('kept out of the relay') === -1; }), 'no held alert on lock');
+    });
+
+    await test('global cap: at most 10 block-only alerts per hour across senders, then one summary line', async function () {
+        const db = memoryDb(); const g = guardFor(db);
+        async function post(i, text) {
+            const uid = 'user_cap' + String(i).padStart(3, '0');
+            db.docs['users/' + uid] = { username: 'capuser' + i };
+            const p = 'global_chat/c' + i;
+            db.docs[p] = { uid: uid, name: 'Cap', text: text };
+            await g.handleMessage({ channel: 'global_chat', ref: db.doc(p), data: db.docs[p], senderUid: uid, ids: ['c' + i], atMs: 1700000000000 + i, freshCreate: true });
+        }
+        const notes = function () { return Object.keys(db.docs).filter(function (p) { return p.indexOf('admin_notifications/') === 0; }).map(function (p) { return String(db.docs[p].text || ''); }); };
+        for (let i = 0; i < 10; i++) await post(i, X.join(''));
+        assert.strictEqual(notes().length, 10, 'first ten alerted');
+        for (let i = 10; i < 16; i++) await post(i, X.join(''));
+        const all = notes();
+        assert.strictEqual(all.length, 11, 'ten alerts plus one summary: ' + all.length);
+        assert.strictEqual(all.filter(function (n) { return n.indexOf('Further notices of this kind') !== -1; }).length, 1, 'one summary');
+        // per-sender limit still holds: same sender again adds nothing
+        const uid = 'user_cap000';
+        db.docs['global_chat/c99'] = { uid: uid, name: 'Cap', text: X.slice().reverse().join('') };
+        await g.handleMessage({ channel: 'global_chat', ref: db.doc('global_chat/c99'), data: db.docs['global_chat/c99'], senderUid: uid, ids: ['c99'], atMs: 1700000000100, freshCreate: true });
+        assert.strictEqual(notes().length, 11, 'per-sender repeat');
+        assert.ok(Object.keys(db.docs).filter(function (p) { return p.indexOf('global_chat/') === 0; }).length === 17, 'posts stay');
+        assert.ok(!Object.keys(db.docs).some(function (p) { return p.indexOf('account_locks/') === 0; }), 'nobody locked');
+    });
+
+    await test('a block-only hit does not flag the sender for the relay', async function () {
+        const out = await run([['global_chat', X.join('')]]);
+        const held = Object.keys(out.db.docs).filter(function (p) { return p.indexOf('security_incidents/') === 0; }).map(function (p) { return out.db.docs[p]; });
+        assert.ok(held.length >= 1, 'held incident written');
+        assert.ok(held.every(function (d) { return d.senderUid == null; }), 'no senderUid on held incidents');
+    });
+
+    await test('markdown splice after 4000 characters is still caught', function () {
+        const splice = V.map(function (w) { return w.slice(0, 2) + '[abcd](https://bitcoineducation.quest)' + w.slice(2); }).join(' ');
+        const long = 'hello there friends '.repeat(210) + splice;
+        assert.ok(long.indexOf('[abcd]') > 4000);
+        assert.ok(sg.hasSeedPhrase(long), 'server');
+        assert.ok(client.hasSeedPhrase(long), 'client');
+        const straddle = 'x '.repeat(1990) + 'ab[abcd](https://bitcoineducation.quest)c ' + splice;
+        assert.ok(sg.hasSeedPhrase(straddle), 'straddle');
+        assert.ok(accountLock.scanFields({ text: 'https://media.tenor.com/x.gif', isGif: true, caption: long }, accountLock.SCAN_FIELDS.global_chat).hits.length > 0, 'caption field');
+    });
+
+    await test('rules and composer cap the global chat caption at 2000', function () {
+        const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+        const start = rules.indexOf('match /global_chat/{msgId}');
+        const block = rules.slice(start, rules.indexOf('allow update:', start));
+        assert.ok(/\(!\('caption' in request\.resource\.data\) \|\| \(request\.resource\.data\.caption is string && request\.resource\.data\.caption\.size\(\) <= 2000\)\)/.test(block), 'create cap');
+        const upd = rules.slice(rules.indexOf('allow update:', start), rules.indexOf('allow delete:', start));
+        assert.ok(upd.indexOf("'caption'") === -1, 'caption not editable on update');
+        const gc = fs.readFileSync(path.join(root, 'global-chat.js'), 'utf8');
+        assert.ok(gc.indexOf('msgData.caption = String(caption).slice(0, 2000);') !== -1, 'image caption capped');
+        assert.ok(gc.indexOf("String(caption).trim().slice(0, 300)") !== -1, 'gif caption capped');
     });
 
     await test('long bracket text finishes fast', function () {

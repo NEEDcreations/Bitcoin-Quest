@@ -214,21 +214,26 @@
     // label spliced into a word is dropped, other links keep their label,
     // and backticks are removed. Read on a copy, so the guard sees what the
     // mirror would relay. anyLabel: a spliced label of any length is dropped
-    // (markup reading). Only the first MD_SCAN_MAX characters get the link
-    // pass, so long text stays fast.
-    var MD_SCAN_MAX = 4000;
+    // (markup reading). The link pass reads the whole text.
     function unspliceMarkdown(text, anyLabel) {
         var v = String(text == null ? "" : text);
         if (v.indexOf("[") === -1 && v.indexOf("`") === -1) return v;
-        var rest = "";
-        if (v.length > MD_SCAN_MAX) { rest = v.slice(MD_SCAN_MAX); v = v.slice(0, MD_SCAN_MAX); }
         try {
             v = anyLabel
-                ? v.replace(/(\p{L})\[[^\]\[]+\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)(?=\p{L})/giu, "$1")
-                : v.replace(/(\p{L})\[[^\]\[]{1,3}\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)(?=\p{L})/giu, "$1");
+                ? v.replace(/(\p{L})\[[^\]\[]+\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)(?=\p{L})/giu, "$1")
+                : v.replace(/(\p{L})\[[^\]\[]{1,3}\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)(?=\p{L})/giu, "$1");
         } catch (e) { /* old engines */ }
-        v = v.replace(/\[([^\]\[]+)\]\((?:https?:\/\/|mailto:|javascript:)[^)]*\)/gi, "$1");
-        return (v + rest).replace(/`/g, "");
+        v = v.replace(/\[([^\]\[]+)\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)/gi, "$1");
+        return v.replace(/`/g, "");
+    }
+
+    // True when the text holds anything other than letters and digits: a
+    // space, punctuation, a blank, an invisible character or markup.
+    function hasWordSeparator(text) {
+        var v = String(text == null ? "" : text);
+        try { if (/[^\p{L}\p{N}]/u.test(v)) return true; }
+        catch (e) { if (/[^A-Za-z0-9]/.test(v)) return true; }
+        return hasIgnorable(v) || hasMarkup(v);
     }
 
     // Markup reading: emphasis markers and simple tags are removed, so a
@@ -530,9 +535,15 @@
         var a = scanOf(text, modes[0]);
         for (var i = 1; i < modes.length && !a.hit; i++) a = betterScan(a, scanOf(text, modes[i]));
         if (!a.hit) return { hit: false, wordCount: a.wordCount, lock: false };
+        // Delete and lock only when a reading finds the hit without the
+        // run-together split and the text has a separator (a space, blank or
+        // invisible character) or markup between or inside words. Words typed
+        // run together, with no separator at all, are a hit (relay blocked)
+        // but never lock.
         var lock = false;
-        for (var k = 0; k < modes.length && !lock; k++) lock = scanOf(text, modes[k], true).hit;
-        if (!lock) lock = checksumRun(text, modes);
+        if (hasWordSeparator(text)) {
+            for (var k = 0; k < modes.length && !lock; k++) lock = scanOf(text, modes[k], true).hit;
+        }
         return { hit: true, wordCount: a.wordCount, lock: lock };
     }
 
