@@ -20,18 +20,27 @@
  *
  * --apply needs Phil's OK and Security sign-off, and also --confirm-phil-ok.
  * Each user is corrected in one transaction that re-reads the user doc and
- * skips it if raidDamageAllTime changed since the scan. Before each total is
- * written, the prior value is appended to a private rollback JSONL (mode 0600,
- * fsync). Badges are granted through awardBadge (normal XP, daily taper,
- * Favor, guest and ban checks), one rollback line per granted badge.
+ * skips it if raidDamageAllTime changed since the scan. Before each total
+ * transaction starts, the before-value (pre-image) is appended to a private
+ * rollback JSONL (mode 0600, fsync), then a result line follows the commit.
+ * Badges are granted through awardBadge (normal XP, daily taper, Favor, guest
+ * and ban checks). Each badge also gets a pre-image line before the grant and
+ * a result line with XP, Favor and the before/after XP and Favor fields.
+ * Reward-blocked accounts (rewardBlocked, account_locks, ageConfirmBlocked,
+ * an active satsHold) get their total corrected but no badges.
  * A second run changes nothing that the first run already did.
  *
  *   node functions/scripts/correct_raid_alltime.js --apply --confirm-phil-ok --rollback-dir DIR
  *
  * Rollback (totals only, needs Phil's OK): restores each prior
  * raidDamageAllTime, but only where the value is still the one this script
- * wrote. Granted badges are listed in the rollback file for review and are
- * not removed automatically.
+ * wrote. A pre-image with no result line (crash mid-write) is restored only
+ * if the total now equals the value this script meant to write. Granted
+ * badges, XP and Favor are printed as a review list and never removed.
+ *
+ * Output files (--report, --rows) default to /workspace/private/raid-alltime-1216/.
+ * --report, --rows and --rollback-dir must be under /workspace/private/;
+ * /tmp is refused.
  *
  *   node functions/scripts/correct_raid_alltime.js --rollback FILE [--apply --confirm-phil-ok]
  */
@@ -52,6 +61,9 @@ const RAID_BADGES = [
 const RAW_COUNT_METRICS = new Set(['streakUsers', 'flashcardCompletions', 'totalXP', 'badgesEarned']);
 const EPS = 0.0005;
 const SOURCE = 'raid_alltime_correction';
+const PRIVATE_ROOT = '/workspace/private';
+const DEFAULT_OUT_DIR = '/workspace/private/raid-alltime-1216';
+const XP_FIELDS = ['points', 'weeklyXP', 'monthlyXP', 'unclaimableXp'];
 
 function mask(uid) {
     const s = String(uid || '');
@@ -78,6 +90,53 @@ function parseArgs(argv) {
         rows: val('--rows'),
         rollbackDir: val('--rollback-dir'),
     };
+}
+
+// Resolve a path (following symlinks on the part that exists) and require it
+// to be PRIVATE_ROOT or inside it.
+function privatePath(p, root) {
+    const base = path.resolve(root || PRIVATE_ROOT);
+    let abs = path.resolve(String(p || ''));
+    let probe = abs;
+    const tail = [];
+    while (!fs.existsSync(probe)) {
+        tail.unshift(path.basename(probe));
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+    }
+    let real = probe;
+    try { real = fs.realpathSync(probe); } catch (e) { /* keep probe */ }
+    abs = path.join.apply(path, [real].concat(tail));
+    let realBase = base;
+    try { realBase = fs.realpathSync(base); } catch (e) { /* keep base */ }
+    return abs === realBase || abs.indexOf(realBase + path.sep) === 0 ? abs : null;
+}
+
+function holdMillis(value) {
+    if (!value) return 0;
+    if (typeof value.toMillis === 'function') return value.toMillis();
+    if (typeof value.seconds === 'number') return value.seconds * 1000;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+}
+
+// Extra reward blocks beyond cipherClaim.rewardBlocked. Returns a reason or ''.
+// lockDoc is the account_locks/{uid} data, or null when there is no lock doc.
+function extraBlockReason(user, lockDoc, nowMs) {
+    const u = user || {};
+    if (lockDoc && lockDoc.locked === true) return 'account_locked';
+    if (u.ageConfirmBlocked === true) return 'age_confirm_blocked';
+    if (u.satsHold === true) return 'sats_hold';
+    if (holdMillis(u.satsHold) > Number(nowMs || Date.now())) return 'sats_hold';
+    return '';
+}
+
+function xpSnapshot(user) {
+    const u = user || {};
+    const out = {};
+    XP_FIELDS.forEach(function (f) { out[f] = u[f] === undefined ? null : Number(u[f]) || 0; });
+    return out;
 }
 
 function parseServiceAccount(raw) {
@@ -237,6 +296,15 @@ async function estimateGrants(db, admin, live, plan) {
         const ledgerSnap = await db.collection('faucet_ledger').doc(row.uid).get();
         const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : {};
         if (rewardBlocked(user, ledger)) { totals.skippedBanned += row.missing.length; row.grantSkip = 'banned'; continue; }
+        const lockSnap = await db.collection('account_locks').doc(row.uid).get();
+        const extra = extraBlockReason(user, lockSnap.exists ? (lockSnap.data() || {}) : null, Date.now());
+        if (extra) {
+            totals.skippedBlocked = (totals.skippedBlocked || 0) + row.missing.length;
+            totals.skippedBlockedByReason = totals.skippedBlockedByReason || {};
+            totals.skippedBlockedByReason[extra] = (totals.skippedBlockedByReason[extra] || 0) + row.missing.length;
+            row.grantSkip = extra;
+            continue;
+        }
         if (await isGuestUid(admin, row.uid)) { totals.skippedGuest += row.missing.length; row.grantSkip = 'guest'; continue; }
         const dailySnap = await userRef.collection('daily_points').doc(day).get();
         let used = dailySnap.exists ? Number((dailySnap.data() || {}).total || 0) : 0;
@@ -303,20 +371,47 @@ function openLog(file) {
     };
 }
 
-async function applyPlan(db, admin, plan, rollbackDir) {
-    const { awardBadge } = require('../src/awardBadge');
+async function readBadgeState(db, uid, badgeId) {
+    const userSnap = await db.collection('users').doc(uid).get();
+    const user = userSnap.exists ? (userSnap.data() || {}) : {};
+    const award = await db.collection('users').doc(uid).collection('badge_awards').doc(badgeId).get();
+    const contrib = await db.collection('satoshiFavor').doc('current').collection('contributors').doc(uid + '_badge_' + badgeId).get();
+    const sf = await db.collection('satoshiFavor').doc('userSfPoints').collection('users').doc(uid).get();
+    const lists = ['badges', 'visibleBadges', 'donationBadges'];
+    return {
+        xpFields: xpSnapshot(user),
+        badgeOnProfile: lists.some(function (f) { return Array.isArray(user[f]) && user[f].indexOf(badgeId) !== -1; }),
+        awardDocExists: award.exists,
+        favorContributorExists: contrib.exists,
+        userFavorPoints: sf.exists ? Number((sf.data() || {}).points) || 0 : null,
+    };
+}
+
+// Apply. Every write is preceded by a flushed pre-image line in the rollback log.
+// opts.awardBadge lets tests inject a fake grant.
+async function applyPlan(db, admin, plan, rollbackDir, opts) {
+    const o = opts || {};
+    const awardBadge = o.awardBadge || require('../src/awardBadge').awardBadge;
+    const { rewardBlocked } = require('../src/cipherClaim');
     fs.mkdirSync(rollbackDir, { recursive: true, mode: 0o700 });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = path.join(rollbackDir, 'raid-alltime-rollback-' + stamp + '.jsonl');
     const log = openLog(file);
-    const res = { totalsWritten: 0, totalsSkippedChanged: 0, badgesGranted: 0, xpGranted: 0, favorGranted: 0, badgeResults: {}, errors: 0, rollbackFile: file };
+    const res = { totalsWritten: 0, totalsSkippedChanged: 0, badgesGranted: 0, xpGranted: 0, favorGranted: 0, badgeResults: {}, badgesSkippedBlocked: 0, errors: 0, rollbackFile: file };
     log.write({ kind: 'header', at: new Date().toISOString(), source: SOURCE });
+    let seq = 0;
     try {
         for (const row of plan.rows) {
             if (row.deleted) continue;
             if (row.totalChanges) {
                 const ref = db.collection('users').doc(row.uid);
+                const id = ++seq;
                 try {
+                    // Pre-image BEFORE the transaction, flushed to disk.
+                    const pre = await ref.get();
+                    const preData = pre.exists ? (pre.data() || {}) : {};
+                    const preHas = preData.raidDamageAllTime !== undefined && preData.raidDamageAllTime !== null;
+                    log.write({ kind: 'total_pre', seq: id, uid: row.uid, existed: pre.exists, hadField: preHas, prior: preHas ? preData.raidDamageAllTime : null, planned: row.corrected, at: new Date().toISOString() });
                     const out = await db.runTransaction(async function (tx) {
                         const snap = await tx.get(ref);
                         if (!snap.exists) return 'gone';
@@ -327,23 +422,59 @@ async function applyPlan(db, admin, plan, rollbackDir) {
                         tx.set(ref, { raidDamageAllTime: row.corrected }, { merge: true });
                         return { ok: true, prior: has ? cur.raidDamageAllTime : null };
                     });
-                    if (out === 'changed' || out === 'gone') { res.totalsSkippedChanged += 1; row.applySkipped = out; continue; }
-                    log.write({ kind: 'total', uid: row.uid, prior: out.prior, written: row.corrected });
+                    if (out === 'changed' || out === 'gone') {
+                        res.totalsSkippedChanged += 1;
+                        row.applySkipped = out;
+                        log.write({ kind: 'total_result', seq: id, uid: row.uid, status: out });
+                        continue;
+                    }
+                    log.write({ kind: 'total', seq: id, uid: row.uid, prior: out.prior, written: row.corrected, status: 'written' });
                     res.totalsWritten += 1;
-                } catch (e) { res.errors += 1; continue; }
+                } catch (e) {
+                    res.errors += 1;
+                    try { log.write({ kind: 'total_result', seq: id, uid: row.uid, status: 'error' }); } catch (e2) { /* log closed */ }
+                    continue;
+                }
             }
-            for (const id of row.missing) {
+            if (!row.missing.length) continue;
+            // Re-check reward blocks right before granting. Totals above are still corrected.
+            let blockReason = '';
+            try {
+                const uSnap = await db.collection('users').doc(row.uid).get();
+                const u = uSnap.exists ? (uSnap.data() || {}) : {};
+                const lSnap = await db.collection('faucet_ledger').doc(row.uid).get();
+                if (rewardBlocked(u, lSnap.exists ? (lSnap.data() || {}) : {})) blockReason = 'banned';
+                if (!blockReason) {
+                    const lockSnap = await db.collection('account_locks').doc(row.uid).get();
+                    blockReason = extraBlockReason(u, lockSnap.exists ? (lockSnap.data() || {}) : null, Date.now());
+                }
+            } catch (e) { blockReason = 'check_failed'; }
+            if (blockReason) {
+                res.badgesSkippedBlocked += row.missing.length;
+                res.badgeResults['skipped_' + blockReason] = (res.badgeResults['skipped_' + blockReason] || 0) + row.missing.length;
+                continue;
+            }
+            for (const badgeId of row.missing) {
+                const id = ++seq;
                 try {
-                    const r = await awardBadge(db, admin, row.uid, id, { source: SOURCE, backfill: true });
+                    const before = await readBadgeState(db, row.uid, badgeId);
+                    log.write({ kind: 'badge_pre', seq: id, uid: row.uid, badgeId: badgeId, before: before, at: new Date().toISOString() });
+                    const r = await awardBadge(db, admin, row.uid, badgeId, { source: SOURCE, backfill: true });
                     const key = r && r.granted ? 'granted' : ((r && r.reason) || 'unknown');
                     res.badgeResults[key] = (res.badgeResults[key] || 0) + 1;
+                    const after = await readBadgeState(db, row.uid, badgeId);
                     if (r && r.granted) {
                         res.badgesGranted += 1;
                         res.xpGranted += Number(r.xp) || 0;
                         if (r.favor) res.favorGranted += 1;
-                        log.write({ kind: 'badge', uid: row.uid, badgeId: id, xp: Number(r.xp) || 0, favor: r.favor === true });
                     }
-                } catch (e) { res.errors += 1; }
+                    log.write({ kind: r && r.granted ? 'badge' : 'badge_result', seq: id, uid: row.uid, badgeId: badgeId, status: key,
+                        xp: r && r.granted ? (Number(r.xp) || 0) : 0, favor: !!(r && r.granted && r.favor), favorPoints: r && r.granted && r.favor ? 1 : 0,
+                        before: before, after: after });
+                } catch (e) {
+                    res.errors += 1;
+                    try { log.write({ kind: 'badge_result', seq: id, uid: row.uid, badgeId: badgeId, status: 'error' }); } catch (e2) { /* ignore */ }
+                }
             }
         }
     } finally {
@@ -352,18 +483,71 @@ async function applyPlan(db, admin, plan, rollbackDir) {
     return res;
 }
 
+// Pure. Work out which totals to restore and list granted badges for review.
+function planRollback(lines) {
+    const pre = {};
+    const done = {};
+    const badgePre = {};
+    const badges = [];
+    const badgeDone = {};
+    lines.forEach(function (l) {
+        if (l.kind === 'total_pre') pre[l.seq] = l;
+        else if (l.kind === 'total') done[l.seq] = l;
+        else if (l.kind === 'total_result') done[l.seq] = l;
+        else if (l.kind === 'badge_pre') badgePre[l.seq] = l;
+        else if (l.kind === 'badge' || l.kind === 'badge_result') { badgeDone[l.seq] = l; if (l.kind === 'badge') badges.push(l); }
+    });
+    const totals = [];
+    // Old-format files (no seq) logged only committed totals.
+    lines.forEach(function (l) {
+        if (l.kind === 'total' && l.seq === undefined) totals.push({ uid: l.uid, prior: l.prior, written: l.written, unconfirmed: false });
+    });
+    Object.keys(pre).forEach(function (k) {
+        const p = pre[k];
+        const d = done[k];
+        if (d && d.kind === 'total_result') return; // skipped or errored before commit
+        if (d && d.kind === 'total') { totals.push({ uid: d.uid, prior: d.prior, written: d.written, unconfirmed: false }); return; }
+        // No result line: crashed between pre-image and result. Restore only if the
+        // current value equals the planned value.
+        totals.push({ uid: p.uid, prior: p.hadField ? p.prior : null, written: p.planned, unconfirmed: true });
+    });
+    // Badge pre-images with no result: grant outcome unknown, list for review.
+    const unknown = [];
+    Object.keys(badgePre).forEach(function (k) { if (!badgeDone[k]) unknown.push(badgePre[k]); });
+    return { totals: totals, badges: badges, unknownBadges: unknown };
+}
+
+function reviewList(badges, unknown) {
+    const out = [];
+    badges.forEach(function (b) {
+        const bx = b.before && b.before.xpFields ? b.before.xpFields.points : null;
+        const ax = b.after && b.after.xpFields ? b.after.xpFields.points : null;
+        const bf = b.before ? b.before.userFavorPoints : null;
+        const af = b.after ? b.after.userFavorPoints : null;
+        out.push({ user: mask(b.uid), badgeId: b.badgeId, xp: Number(b.xp) || 0, favor: b.favor ? 1 : 0,
+            pointsBefore: bx, pointsAfter: ax, favorPointsBefore: bf, favorPointsAfter: af });
+    });
+    (unknown || []).forEach(function (b) {
+        out.push({ user: mask(b.uid), badgeId: b.badgeId, status: 'unknown (no result line; check badge_awards)' });
+    });
+    return out;
+}
+
 async function rollback(db, file, apply) {
     const lines = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(function (l) { return JSON.parse(l); });
-    const totals = lines.filter(function (l) { return l.kind === 'total'; });
-    const badges = lines.filter(function (l) { return l.kind === 'badge'; });
-    const res = { totalsInFile: totals.length, restored: 0, wouldRestore: 0, skippedChangedSince: 0, badgesListedNotRemoved: badges.length };
-    for (const t of totals) {
+    const plan = planRollback(lines);
+    const res = { totalsInFile: plan.totals.length, restored: 0, wouldRestore: 0, skippedChangedSince: 0, unconfirmedNotWritten: 0,
+        badgesGrantedNotRemoved: plan.badges.length, badgeXpGranted: 0, badgeFavorGranted: 0, badgeOutcomesUnknown: plan.unknownBadges.length };
+    plan.badges.forEach(function (b) { res.badgeXpGranted += Number(b.xp) || 0; if (b.favor) res.badgeFavorGranted += 1; });
+    for (const t of plan.totals) {
         const ref = db.collection('users').doc(t.uid);
         const outcome = await db.runTransaction(async function (tx) {
             const snap = await tx.get(ref);
             if (!snap.exists) return 'skip';
-            const now = Number((snap.data() || {}).raidDamageAllTime) || 0;
-            if (Math.abs(now - Number(t.written)) > EPS) return 'skip';
+            const data = snap.data() || {};
+            const now = Number(data.raidDamageAllTime) || 0;
+            if (Math.abs(now - Number(t.written)) > EPS) return t.unconfirmed ? 'notwritten' : 'skip';
+            if (t.prior !== null && Math.abs(now - Number(t.prior)) <= EPS && t.unconfirmed) return 'notwritten';
             if (apply) {
                 if (t.prior === null) tx.update(ref, { raidDamageAllTime: require('firebase-admin/firestore').FieldValue.delete() });
                 else tx.update(ref, { raidDamageAllTime: t.prior });
@@ -371,8 +555,10 @@ async function rollback(db, file, apply) {
             return 'ok';
         });
         if (outcome === 'ok') { if (apply) res.restored += 1; else res.wouldRestore += 1; }
+        else if (outcome === 'notwritten') res.unconfirmedNotWritten += 1;
         else res.skippedChangedSince += 1;
     }
+    res.reviewGrantedBadges = reviewList(plan.badges, plan.unknownBadges);
     return res;
 }
 
@@ -391,6 +577,27 @@ async function main() {
     if (args.apply && !args.rollbackMode && !args.rollbackDir) {
         console.error('Refusing --apply without --rollback-dir DIR.');
         process.exit(2);
+    }
+    if (args.rollbackDir && !privatePath(args.rollbackDir)) {
+        console.error('Refusing --rollback-dir outside /workspace/private/.');
+        process.exit(2);
+    }
+    if (args.rollbackMode && args.rollbackFile && !privatePath(args.rollbackFile)) {
+        console.error('Refusing --rollback file outside /workspace/private/.');
+        process.exit(2);
+    }
+    for (const f of [args.report, args.rows]) {
+        if (f && !privatePath(f)) {
+            console.error('Refusing --report/--rows outside /workspace/private/.');
+            process.exit(2);
+        }
+    }
+    if (!args.rollbackMode) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const tag = args.apply ? 'apply' : 'dryrun';
+        if (!args.report) args.report = path.join(DEFAULT_OUT_DIR, tag + '-raid-alltime-' + stamp + '.json');
+        if (!args.rows) args.rows = path.join(DEFAULT_OUT_DIR, tag + '-raid-alltime-' + stamp + '-rows.md');
+        fs.mkdirSync(DEFAULT_OUT_DIR, { recursive: true });
     }
     const admin = initAdmin();
     const db = admin.firestore();
@@ -417,7 +624,7 @@ async function main() {
     if (args.apply) out.apply = await applyPlan(db, admin, plan, args.rollbackDir);
     const text = JSON.stringify(out, null, 2);
     console.log(text);
-    if (args.report) fs.writeFileSync(args.report, text + '\n');
+    if (args.report) { fs.writeFileSync(args.report, text + '\n'); console.error('report: ' + args.report); }
     if (args.rows) {
         const lines = ['| # | User | uid | Stored | Corrected | Change | Boss damage | Held raid badges | Missing badges to grant | Of which already qualified on stored | Kept (held, below corrected) | Est. XP | Est. Favor |'];
         lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
@@ -434,10 +641,12 @@ async function main() {
             lines.push('| ' + n + ' | ' + (r.username || '(no username)') + ' | ' + mask(r.uid) + ' | ' + r.stored + ' | ' + r.corrected.toFixed(2) + ' | ' + (r.corrected - r.stored >= 0 ? '+' : '') + (r.corrected - r.stored).toFixed(2) + ' | ' + boss + ' | ' + (r.held.join(', ') || '-') + ' | ' + (r.missing.join(', ') || '-') + (r.grantSkip ? ' (skipped: ' + r.grantSkip + ')' : '') + ' | ' + (r.missingAlreadyOnStored.join(', ') || '-') + ' | ' + (r.keptBelow.join(', ') || '-') + ' | ' + xp + ' | ' + fav + ' |');
         });
         fs.writeFileSync(args.rows, lines.join('\n') + '\n');
+        console.error('rows: ' + args.rows);
     }
 }
 
-module.exports = { buildPlan: buildPlan, summarize: summarize, participantIsRaw: participantIsRaw, parseServiceAccount: parseServiceAccount, RAID_BADGES: RAID_BADGES };
+module.exports = { buildPlan: buildPlan, summarize: summarize, participantIsRaw: participantIsRaw, parseServiceAccount: parseServiceAccount, RAID_BADGES: RAID_BADGES,
+    privatePath: privatePath, extraBlockReason: extraBlockReason, applyPlan: applyPlan, planRollback: planRollback, reviewList: reviewList, rollback: rollback, readBadgeState: readBadgeState };
 
 if (require.main === module) {
     main().then(function () { process.exit(0); }).catch(function (e) { console.error('ERROR', e && e.message); process.exit(1); });
