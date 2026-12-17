@@ -127,7 +127,7 @@ async function mark(id, ctx) { return gifting.adminMarkCipherWinPaid.run({ winId
 async function rejects(p) { try { await p; return null; } catch (e) { return e; } }
 
 test('counted when not counted: claimable win with no sharedBudgetMonth adds its amount and stamps the month', async function () {
-    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'claimable' } }));
     await mark('w1');
     assert.strictEqual(committed(), 1500);
     assert.strictEqual(win('w1').status, 'paid');
@@ -136,16 +136,16 @@ test('counted when not counted: claimable win with no sharedBudgetMonth adds its
 
 test('G1: old paying / unknown wins with no sharedBudgetMonth are counted now', async function () {
     for (const st of ['paying', 'unknown', 'pending', 'held_budget']) {
-        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 300, status: st } }));
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 250, roll: 1331, status: st } }));
         await mark('w1');
-        assert.strictEqual(committed(), 1300, st);
+        assert.strictEqual(committed(), 1250, st);
         assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, st);
     }
 });
 
 test('not double-counted when already reserved this month (paying, unknown)', async function () {
     for (const st of ['paying', 'unknown']) {
-        resetDb(Object.assign(monthDoc(1500), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: st, sharedBudgetMonth: MONTH } }));
+        resetDb(Object.assign(monthDoc(1500), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: st, sharedBudgetMonth: MONTH } }));
         await mark('w1');
         assert.strictEqual(committed(), 1500, st);
         assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, st);
@@ -154,7 +154,7 @@ test('not double-counted when already reserved this month (paying, unknown)', as
 });
 
 test('reserved in an earlier month and never released: not re-added, old stamp kept', async function () {
-    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'unknown', sharedBudgetMonth: PREV } }));
+    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'unknown', sharedBudgetMonth: PREV } }));
     await mark('w1');
     assert.strictEqual(committed(), 200);
     assert.strictEqual(win('w1').sharedBudgetMonth, PREV);
@@ -163,7 +163,7 @@ test('reserved in an earlier month and never released: not re-added, old stamp k
 });
 
 test('G2: claimable / held_budget with a stale earlier-month stamp is not re-added (release clears the stamp)', async function () {
-    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable', sharedBudgetMonth: PREV } }));
+    resetDb(Object.assign(monthDoc(200), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'claimable', sharedBudgetMonth: PREV } }));
     await mark('w1');
     assert.strictEqual(committed(), 200);
 });
@@ -175,7 +175,7 @@ test('adds past the cap (records a payment already made), no over-cap confirm', 
 });
 
 test('audit doc written in the same transaction with admin, amount, previous status, month, committed before/after', async function () {
-    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'pending' } }));
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'pending' } }));
     await mark('w1');
     const a = audit('w1');
     assert.ok(a, 'audit doc exists');
@@ -192,7 +192,7 @@ test('audit doc written in the same transaction with admin, amount, previous sta
 });
 
 test('repeat call does not double-count: announced paid win is refused; unannounced paid win only re-announces', async function () {
-    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'claimable' } }));
     await mark('w1');
     assert.strictEqual(committed(), 1500);
     const e = await rejects(mark('w1'));
@@ -206,7 +206,7 @@ test('repeat call does not double-count: announced paid win is refused; unannoun
 });
 
 test('non-admin and signed-out callers are refused and nothing is written', async function () {
-    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'claimable' } }));
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'claimable' } }));
     const e1 = await rejects(mark('w1', PLAYER));
     const e2 = await rejects(mark('w1', {}));
     assert.strictEqual(e1 && e1.code, 'permission-denied');
@@ -218,7 +218,7 @@ test('non-admin and signed-out callers are refused and nothing is written', asyn
 
 test('enforceAppCheck is set on adminMarkCipherWinPaid, and the client waits for the App Check token (F4)', function () {
     const g = read('functions/src/gifting.js');
-    assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(g));
+    assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{[^}]*\benforceAppCheck: true\b[^}]*\}\)\.https\.onCall/.test(g));
     const r = read('ranking.js');
     const list = r.slice(r.indexOf('var APP_CHECK_CALLABLES = {'), r.indexOf('};', r.indexOf('var APP_CHECK_CALLABLES = {')));
     assert.ok(/\badminMarkCipherWinPaid: 1,/.test(list), 'adminMarkCipherWinPaid in APP_CHECK_CALLABLES');
@@ -243,7 +243,7 @@ test('admin Approve & pay button is hidden, with the pending security step-up no
 test('F5: malformed or future sharedBudgetMonth is counted and stamped with the current month', async function () {
     const next = (function () { const p = MONTH.split('-').map(Number); const d = new Date(Date.UTC(p[0], p[1], 15)); return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'); })();
     for (const stamp of ['garbage', '2026-13', '2026-1', '2026/12', next]) {
-        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, status: 'unknown', sharedBudgetMonth: stamp } }));
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/w1': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'unknown', sharedBudgetMonth: stamp } }));
         await mark('w1');
         assert.strictEqual(committed(), 1500, stamp);
         assert.strictEqual(win('w1').sharedBudgetMonth, MONTH, stamp);
