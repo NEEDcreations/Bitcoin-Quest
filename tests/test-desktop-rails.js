@@ -82,7 +82,8 @@ test('rails open no Firestore listeners and never touch db directly', () => {
 test('rails reuse the shared data sources', () => {
     assert.ok(rails.includes('_lbSnapRead') && rails.includes("_lbSnapFetch('xpAll')"));
     assert.ok(rails.includes('window._btcData'));
-    assert.ok(rails.includes('startUnreadTracker'));
+    assert.ok(rails.includes('refreshHomeChatPreview'));
+    assert.ok(!rails.includes('window.startUnreadTracker'));
     assert.ok(rails.includes('bq:chat-preview'));
 });
 test('chat preview shares the existing unread tracker listener', () => {
