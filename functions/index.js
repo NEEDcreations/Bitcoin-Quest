@@ -10541,7 +10541,7 @@ exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry:
     return null;
 }), 'profile bio');
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
-    runWith: { enforceAppCheck: true },
+    runWith: { enforceAppCheck: true, serviceAccount: runtimeSa('adminAccountLocks') },
     functionsV1: functionsV1,
     admin: admin,
     getDb: function () { return db; },

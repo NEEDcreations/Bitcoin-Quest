@@ -23,10 +23,12 @@ const plan = planMod.buildPlan(endpoints);
 const names = Object.keys(endpoints);
 const secretBound = names.filter(function (n) { return endpoints[n].secrets.length > 0; }).sort();
 const manifest = Object.keys(RUNTIME_SERVICE_ACCOUNTS).sort();
+// Dec 17: admin callables with no secrets that run as their own account (datastore.user only).
+const NO_SECRET_OWN_SA = ['adminAccountLocks', 'adminFreezeFavorEpoch', 'adminResetAge18', 'adminResolveFavorReview', 'adminSetFavorClaims', 'adminUnconfirmAge18'];
 
-test('manifest lists exactly the secret-bound exports (61)', function () {
-    assert.deepStrictEqual(manifest, secretBound);
-    assert.strictEqual(manifest.length, 61);
+test('manifest lists exactly the secret-bound exports (61) plus the no-secret own-account admin callables (6)', function () {
+    assert.deepStrictEqual(manifest, secretBound.concat(NO_SECRET_OWN_SA).sort());
+    assert.strictEqual(manifest.length, 67);
     assert.strictEqual(secretBound.length, 61);
 });
 
@@ -102,8 +104,19 @@ test('runtimeSaOrDefault throws for an unknown function (no silent default)', fu
 });
 
 test('functions without secrets do not set a service account', function () {
-    names.filter(function (n) { return endpoints[n].secrets.length === 0; }).forEach(function (n) {
+    names.filter(function (n) { return endpoints[n].secrets.length === 0 && NO_SECRET_OWN_SA.indexOf(n) === -1; }).forEach(function (n) {
         assert.strictEqual(endpoints[n].serviceAccount, null, n);
+    });
+});
+
+test('no-secret own-account admin callables bind no secrets and run as their own account', function () {
+    NO_SECRET_OWN_SA.forEach(function (n) {
+        assert.ok(endpoints[n], n + ' is exported');
+        assert.deepStrictEqual(endpoints[n].secrets, [], n + ' binds no secrets');
+        assert.strictEqual(RUNTIME_SERVICE_ACCOUNTS[n].extra.length, 0, n + ' has no extra roles');
+        assert.strictEqual(endpoints[n].serviceAccount, RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com', n);
+        assert.deepStrictEqual(plan.functions[n].projectRoles, ['roles/datastore.user'], n);
+        plan.batches.forEach(function (b) { assert.ok(b.fns.indexOf(n) === -1, n + ' is not in a secret batch'); });
     });
 });
 
