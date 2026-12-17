@@ -467,8 +467,14 @@
         return false;
     }
 
+    // Set once the player presses the Christmas bell to unmute while the
+    // app-wide sound is off. That press is an explicit request for the
+    // Christmas music, so it plays for this page visit without turning the
+    // app sound setting back on. A fresh page load follows the app setting.
+    var bellOverride = false;
+
     function melodyMuted() {
-        if (appAudioOff()) return true;
+        if (appAudioOff() && !bellOverride) return true;
         try {
             return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_KEY) === '1';
         } catch (e) {
@@ -526,15 +532,22 @@
             btn.addEventListener('click', function (ev) {
                 ev.preventDefault();
                 ev.stopPropagation();
-                audio.unlocked = true;
-                if (melodyMuted()) setMelodyMuted(false);
-                else if (!audio.playing) startMelody();
-                else setMelodyMuted(true);
+                onTogglePress();
             });
         }
         if (parent && parent.appendChild) parent.appendChild(btn);
         paintToggle(doc);
         return btn;
+    }
+
+    function onTogglePress() {
+        audio.unlocked = true;
+        if (melodyMuted()) {
+            if (appAudioOff()) bellOverride = true;
+            setMelodyMuted(false);
+        }
+        else if (!audio.playing) startMelody();
+        else setMelodyMuted(true);
     }
 
     function ensureAudio() {
@@ -908,6 +921,7 @@
                 audio.allNodes = [];
                 audio.gen = 0;
                 audio.AC = opts.AC || null;
+                bellOverride = false;
                 audio.testDoc = opts.doc || null;
                 audio.unlocked = opts.unlocked !== false;
                 try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
@@ -922,12 +936,15 @@
                 audio.playing = false;
                 audio.unlocked = false;
                 audio.AC = null;
+                bellOverride = false;
                 audio.testDoc = null;
                 try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
             },
             start: startMelody,
             stop: stopMelody,
             setMuted: setMelodyMuted,
+            press: onTogglePress,
+            placeToggle: placeToggle,
             setUnlocked: function (v) { audio.unlocked = !!v; },
             state: function () {
                 return {
