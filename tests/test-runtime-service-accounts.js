@@ -23,7 +23,7 @@ const plan = planMod.buildPlan(endpoints);
 const names = Object.keys(endpoints);
 const secretBound = names.filter(function (n) { return endpoints[n].secrets.length > 0; }).sort();
 const manifest = Object.keys(RUNTIME_SERVICE_ACCOUNTS).sort();
-// Dec 17: admin callables with no secrets that run as their own account (datastore.user only).
+// Dec 17: admin callables with no secrets that run as their own account (datastore.user plus firebaseauth.viewer).
 const NO_SECRET_OWN_SA = ['adminAccountLocks', 'adminFreezeFavorEpoch', 'adminResetAge18', 'adminResolveFavorReview', 'adminSetFavorClaims', 'adminUnconfirmAge18'];
 
 test('manifest lists exactly the secret-bound exports (61) plus the no-secret own-account admin callables (6)', function () {
@@ -113,9 +113,10 @@ test('no-secret own-account admin callables bind no secrets and run as their own
     NO_SECRET_OWN_SA.forEach(function (n) {
         assert.ok(endpoints[n], n + ' is exported');
         assert.deepStrictEqual(endpoints[n].secrets, [], n + ' binds no secrets');
-        assert.strictEqual(RUNTIME_SERVICE_ACCOUNTS[n].extra.length, 0, n + ' has no extra roles');
+        assert.deepStrictEqual(RUNTIME_SERVICE_ACCOUNTS[n].extra, ['authViewer'], n + ' extra is the read-only Auth viewer role only');
         assert.strictEqual(endpoints[n].serviceAccount, RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com', n);
-        assert.deepStrictEqual(plan.functions[n].projectRoles, ['roles/datastore.user'], n);
+        assert.deepStrictEqual(plan.functions[n].projectRoles.slice().sort(), ['roles/datastore.user', 'roles/firebaseauth.viewer'], n);
+        assert.deepStrictEqual(plan.functions[n].bucketRoles, [], n + ' has no bucket roles');
         plan.batches.forEach(function (b) { assert.ok(b.fns.indexOf(n) === -1, n + ' is not in a secret batch'); });
     });
 });
