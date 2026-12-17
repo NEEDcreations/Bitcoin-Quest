@@ -10038,6 +10038,13 @@ const factionFns = bindChooseFaction(functionsV1, { admin: admin, db: db });
 exports.chooseFaction = factionFns.chooseFaction;
 exports.syncUserFactionPoints = factionFns.syncUserFactionPoints;
 
+// Faction Chats + monthly faction Leader and 2-5 Officers (Jan 3 launch). One
+// App Check callable, bound in the module like chooseFaction so the index.js
+// App Check count is unchanged. The seed guard trigger is below the seed guard.
+const factionChatsLib = require('./src/factionChats');
+const factionChatFns = factionChatsLib.bindFactionChats(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.factionChatAction = factionChatFns.factionChatAction;
+
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
 exports.armSayHi = sayHiFns.armSayHi;
@@ -10302,6 +10309,21 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }), 'global chat');
+// Faction chat is written only by factionChatAction (send). Same guard as
+// global chat: the cross-message window (shared with global chat), the hide,
+// and the account lock. A reply quote is checked against the same faction chat.
+exports.onFactionChatSeedGuard = onDocumentCreated({ document: 'faction_chats/{faction}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'faction_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.faction, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+        quoteParent: event.data.ref.parent,
+    });
+    return null;
+}, 'faction chat'));
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
