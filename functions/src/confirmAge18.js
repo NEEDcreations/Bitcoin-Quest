@@ -11,6 +11,7 @@
 // reset (step-up) clears it so the prompt can be shown again.
 
 const kidsAccount = require('../kids-account');
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 const THROTTLE_MS = 30000;
 const THROTTLE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -422,11 +423,14 @@ function bindConfirmAge18(functionsV1, deps) {
         HttpsError: functionsV1.https.HttpsError
     }, deps || {}));
     const opts = { enforceAppCheck: true, timeoutSeconds: 30 };
+    // Dec 17: the admin step-up callables also bind TOTP_ENCRYPTION_KEY and run as their own runtime account.
+    const adminUnconfirmAge18 = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminUnconfirmAge18') }).https.onCall(handlers.adminUnconfirmAge18);
+    const adminResetAge18 = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminResetAge18') }).https.onCall(handlers.adminResetAge18);
     return {
         confirmAge18: functionsV1.runWith(opts).https.onCall(handlers.confirmAge18),
         confirmAgeUnder18: functionsV1.runWith(opts).https.onCall(handlers.confirmAgeUnder18),
-        adminUnconfirmAge18: functionsV1.runWith(opts).https.onCall(handlers.adminUnconfirmAge18),
-        adminResetAge18: functionsV1.runWith(opts).https.onCall(handlers.adminResetAge18)
+        adminUnconfirmAge18: adminUnconfirmAge18,
+        adminResetAge18: adminResetAge18
     };
 }
 

@@ -72,7 +72,7 @@ test('no other function binds the secret', function () {
         cond += m ? m.length : 0;
     }
     assert.strictEqual(cond, 1);
-    assert.ok(read('src/favorBlockClaimsFns.js').includes('secrets: staging ? [deletionHmacSecret] : [deletionHmacSecret, nwcUrlSecret]'));
+    assert.ok(read('src/favorBlockClaimsFns.js').includes("secrets: staging ? [deletionHmacSecret, 'TOTP_ENCRYPTION_KEY'] : [deletionHmacSecret, nwcUrlSecret, 'TOTP_ENCRYPTION_KEY']"));
 });
 
 test('nwcUrl reads the bound value at call time', function () {
