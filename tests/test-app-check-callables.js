@@ -108,10 +108,10 @@ async function main() {
     });
     // Premium perks: 8 private PvP room callables + 2 Epoch Pass callables.
     ['pvpRoomCreate', 'pvpRoomJoin', 'pvpRoomLeave', 'pvpRoomClose', 'pvpRoomKick', 'pvpRoomReady',
-     'pvpRoomSendMessage', 'pvpRoomReport', 'getEpochPass', 'claimEpochPassReward'].forEach(function (name) {
+     'pvpRoomSendMessage', 'pvpRoomReport', 'getEpochPass', 'claimEpochPassReward', 'pvpRoomListBans', 'pvpRoomUnban'].forEach(function (name) {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
-    assert.strictEqual(scanned.length, 83, 'protected callable count');
+    assert.strictEqual(scanned.length, 85, 'protected callable count');
     ['setUsername', 'nostrAuth', 'lnAuthChallenge', 'lnAuthVerify', 'totpCheck', 'totpStatus', 'totpSetup', 'totpVerify', 'issueRecoveryCodes', 'recordDailyVisit', 'dailySpin', 'contributeRaid', 'contributeFavor', 'hashForFavor', 'searchUsers', 'pollVote'].forEach(function (name) {
         assert.strictEqual(scanned.indexOf(name), -1, name + ' is not an App Check callable');
     });

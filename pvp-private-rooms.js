@@ -151,6 +151,33 @@
         var membersEl = el('div', 'display:flex;flex-direction:column;gap:6px;margin-bottom:12px;');
         box.appendChild(el('div', 'font-size:0.7rem;color:var(--accent,#f7931a);font-weight:800;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;', 'Players'));
         box.appendChild(membersEl);
+        // Host only: players this host banned, by display name, each with Unban.
+        var bansEl = el('div', 'display:none;flex-direction:column;gap:6px;margin-bottom:12px;');
+        box.appendChild(bansEl);
+        var bansLoadedAt = 0;
+        function renderBans(list) {
+            bansEl.textContent = '';
+            if (!list || !list.length) { bansEl.style.display = 'none'; return; }
+            bansEl.style.display = 'flex';
+            bansEl.appendChild(el('div', 'color:var(--text-muted,#aaa);font-size:0.75rem;font-weight:700;', 'Removed players (banned from your rooms)'));
+            list.forEach(function (b) {
+                var row = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px dashed var(--border,#333);border-radius:10px;');
+                row.appendChild(el('span', 'color:var(--text,#eee);font-size:0.85rem;', b.name || 'Bitcoiner'));
+                row.appendChild(btn('Unban', function () {
+                    call('pvpRoomUnban', { uid: b.uid }).then(function () {
+                        toast('Unbanned ' + (b.name || 'player'));
+                        bansLoadedAt = 0;
+                        loadBans(true);
+                    }).catch(function (e) { toast('⚠️ ' + errText(e)); });
+                }));
+                bansEl.appendChild(row);
+            });
+        }
+        function loadBans(force) {
+            if (!force && Date.now() - bansLoadedAt < 15000) return;
+            bansLoadedAt = Date.now();
+            call('pvpRoomListBans', {}).then(function (v) { renderBans(v && v.banned); }).catch(function () {});
+        }
 
         box.appendChild(el('div', 'font-size:0.7rem;color:var(--accent,#f7931a);font-weight:800;text-transform:uppercase;letter-spacing:1px;margin:6px 0;', 'Room chat'));
         var list = el('div', 'background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:12px;padding:10px;min-height:160px;max-height:40vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;');
@@ -196,6 +223,7 @@
             codeEl.textContent = r.code || '';
             info.textContent = (r.memberUids || []).length + ' / ' + (r.maxMembers || 8) + ' players · closes ' + new Date(r.expiresAtMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
             closeBtn.style.display = r.ownerUid === myUid ? '' : 'none';
+            if (r.ownerUid === myUid) loadBans(false); else renderBans([]);
             membersEl.textContent = '';
             (r.memberUids || []).forEach(function (uid) {
                 var m = (r.members || {})[uid] || {};
@@ -205,7 +233,7 @@
                     var right = el('span', 'display:flex;gap:6px;');
                     right.appendChild(btn('Report', function () { openReport(uid, null); }));
                     if (r.ownerUid === myUid) right.appendChild(btn('Remove', function () {
-                        call('pvpRoomKick', { roomId: roomId, uid: uid }).catch(function (e) { toast('⚠️ ' + errText(e)); });
+                        call('pvpRoomKick', { roomId: roomId, uid: uid }).then(function () { bansLoadedAt = 0; loadBans(true); }).catch(function (e) { toast('⚠️ ' + errText(e)); });
                     }));
                     row.appendChild(right);
                 }

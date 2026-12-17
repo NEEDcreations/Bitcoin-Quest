@@ -522,7 +522,9 @@ var APP_CHECK_CALLABLES = {
     pvpRoomSendMessage: 1,
     pvpRoomReport: 1,
     getEpochPass: 1,
-    claimEpochPassReward: 1
+    claimEpochPassReward: 1,
+    pvpRoomListBans: 1,
+    pvpRoomUnban: 1
 };
 
 // MFA_SESSION_REFRESH_START

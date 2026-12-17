@@ -164,6 +164,9 @@ const parts = emu.split(':');
         await expect('member posts message directly (again)', function () {
             return setDoc(doc(member, 'pvp_private_rooms', 'roomAAAAAAAA', 'messages', 'm3'), { uid: 'mem1', name: 'm', text: 'hi', createdAtMs: now });
         }, false);
+        await expect('host clears own ban list (bannedUids)', function () { return updateDoc(doc(host, 'pvp_room_owners', 'host1'), { bannedUids: [] }); }, false);
+        await expect('host deletes own ban list doc', function () { return deleteDoc(doc(host, 'pvp_room_owners', 'host1')); }, false);
+        await expect('host reads own ban list directly', function () { return getDoc(doc(host, 'pvp_room_owners', 'host1')); }, false);
         await expect('host edits own host ban list', function () { return setDoc(doc(host, 'pvp_room_owners', 'host1'), { bannedUids: [] }); }, false);
 
         await expect('control: ordinary own-profile update still works', function () { return updateDoc(doc(outsider, 'users', 'out1'), { ghostMode: true }); }, true);

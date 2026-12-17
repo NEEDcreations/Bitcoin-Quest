@@ -26,6 +26,8 @@ const pvpFlow = require('./pvpFlow');
 const { offsetDateKey } = require('./offsetDay');
 const premiumAccess = require('./premiumAccess');
 const premiumPricing = require('./premiumPricing');
+const faucetGuard = require('./faucetGuard');
+const rateLimitSalt = require('./rateLimitSalt');
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -43,6 +45,9 @@ const LIMITS = Object.freeze({
     reportContextMessages: 25,     // last messages copied into a report
     readyPerMinute: 20,
     hostBanListMax: 200,           // kicked players remembered per host
+    joinsPerHourPerAppCheck: 20,   // join attempts per App Check token (hashed)
+    joinsPerHourPerIp: 40,         // join attempts per network / IP (hashed)
+    banAdminPerHour: 60,           // host ban-list reads + unbans
 });
 
 const COL = Object.freeze({
@@ -206,6 +211,32 @@ function makePvpRoomHandlers(deps) {
         return { ok: plan.ok, apply: function () { tx.set(ref, { windowStartMs: plan.windowStartMs, count: plan.count }); }, message: message };
     }
 
+    async function joinNetworkRefs(context, nowMs) {
+        const out = [];
+        const req = context && context.rawRequest;
+        let token = '';
+        try {
+            const h = req && req.headers ? (req.headers['x-firebase-appcheck'] || '') : '';
+            token = typeof h === 'string' ? h.trim() : '';
+        } catch (e) { token = ''; }
+        let ip = '';
+        try { ip = req ? String(faucetGuard.clientIpFromRequest(req) || '') : ''; } catch (e) { ip = ''; }
+        if (ip === 'unknown') ip = '';
+        if (!token && !ip) return out;
+        let secret = null;
+        try { secret = await rateLimitSalt.loadRateLimitSecret(db, nowMs); } catch (e) { secret = null; }
+        if (!secret) return out;
+        try {
+            if (token) {
+                out.push({ id: rateLimitSalt.networkRateDocIdFromSecret('pvproom_join_app_', crypto.createHash('sha256').update(token).digest('hex'), nowMs, secret), max: LIMITS.joinsPerHourPerAppCheck });
+            }
+            if (ip) {
+                out.push({ id: rateLimitSalt.networkRateDocIdFromSecret('pvproom_join_ip_', ip, nowMs, secret), max: LIMITS.joinsPerHourPerIp });
+            }
+        } catch (e) { return []; }
+        return out;
+    }
+
     async function displayName(uid, auth, fallback) {
         const u = await db.collection('users').doc(uid).get();
         const username = u.exists ? String((u.data() || {}).username || '') : '';
@@ -310,10 +341,23 @@ function makePvpRoomHandlers(deps) {
         await requireUnlocked(uid);
         const code = normalizeCode(data && data.code);
         // Every attempt is charged, so a wrong code costs the guesser too.
+        // On top of the per-account limit, attempts are limited per App Check
+        // token and per network, so fresh guest accounts cannot reset the
+        // budget. Keys are salted hashes; raw tokens and IPs are never stored.
+        // A missing token or IP (emulators, tests) skips that bucket only.
+        const extraRefs = await joinNetworkRefs(context, nowMs);
         const charge = await db.runTransaction(async function (tx) {
             const c = await chargeRate(tx, 'join', uid, LIMITS.joinsPerHour, HOUR, nowMs);
+            const extra = [];
+            for (let i = 0; i < extraRefs.length; i++) {
+                const ref = db.collection(COL.rate).doc(extraRefs[i].id);
+                const snap = await tx.get(ref);
+                const plan = planRate(snap.exists ? snap.data() : null, nowMs, extraRefs[i].max, HOUR);
+                extra.push({ ok: plan.ok, apply: function () { tx.set(ref, { windowStartMs: plan.windowStartMs, count: plan.count }); } });
+            }
             if (c.ok) c.apply();
-            return c.ok;
+            extra.forEach(function (e) { if (e.ok) e.apply(); });
+            return c.ok && extra.every(function (e) { return e.ok; });
         });
         if (!charge) throw fail('resource-exhausted', 'Too many tries. Wait a bit and try again.', 'join_rate');
         if (!code) throw fail('invalid-argument', 'That room code is not valid.', 'bad_code');
@@ -448,7 +492,10 @@ function makePvpRoomHandlers(deps) {
             // Host-level ban: a kicked player cannot join this host's next room either.
             if (banned.indexOf(target) === -1) {
                 const next = banned.concat([target]).slice(-LIMITS.hostBanListMax);
-                tx.set(ownerRef, { bannedUids: next, updatedAtMs: nowMs }, { merge: true });
+                const nm = room.members && room.members[target] ? String(room.members[target].name || '') : '';
+                const names = {};
+                names[target] = nm.slice(0, 40) || 'Bitcoiner';
+                tx.set(ownerRef, { bannedUids: next, bannedNames: names, updatedAtMs: nowMs }, { merge: true });
             }
             return { removed: true };
         });
@@ -632,8 +679,64 @@ function makePvpRoomHandlers(deps) {
         return { reported: true, reportId: reportRef.id };
     }
 
+    // ---- Host ban list (host's room panel) ----
+    async function pvpRoomListBans(data, context) {
+        const auth = requireAuth(context);
+        requireRealAccount(auth, 'manage banned players');
+        const nowMs = now();
+        const ok = await db.runTransaction(async function (tx) {
+            const c = await chargeRate(tx, 'banadmin', auth.uid, LIMITS.banAdminPerHour, HOUR, nowMs);
+            if (c.ok) c.apply();
+            return c.ok;
+        });
+        if (!ok) throw fail('resource-exhausted', 'Too many tries. Wait a bit and try again.', 'ban_rate');
+        const snap = await db.collection(COL.owners).doc(auth.uid).get();
+        const o = snap.exists ? (snap.data() || {}) : {};
+        const names = o.bannedNames && typeof o.bannedNames === 'object' ? o.bannedNames : {};
+        const banned = (Array.isArray(o.bannedUids) ? o.bannedUids : []).map(function (u) {
+            return { uid: u, name: typeof names[u] === 'string' && names[u] ? names[u] : 'Bitcoiner' };
+        });
+        return { banned: banned };
+    }
+
+    // Only the host can unban, and only from their own list.
+    async function pvpRoomUnban(data, context) {
+        const auth = requireAuth(context);
+        requireRealAccount(auth, 'manage banned players');
+        const target = data && data.uid;
+        if (typeof target !== 'string' || !UID_RE.test(target)) throw fail('invalid-argument', 'Invalid player.');
+        const nowMs = now();
+        const ownerRef = db.collection(COL.owners).doc(auth.uid);
+        return db.runTransaction(async function (tx) {
+            const c = await chargeRate(tx, 'banadmin', auth.uid, LIMITS.banAdminPerHour, HOUR, nowMs);
+            const ownerSnap = await tx.get(ownerRef);
+            if (!c.ok) throw fail('resource-exhausted', 'Too many tries. Wait a bit and try again.', 'ban_rate');
+            const o = ownerSnap.exists ? (ownerSnap.data() || {}) : {};
+            const banned = Array.isArray(o.bannedUids) ? o.bannedUids : [];
+            if (banned.indexOf(target) === -1) { c.apply(); return { unbanned: false }; }
+            // Also lift the ban on the host's current open room, if any.
+            let roomRef = null;
+            let room = null;
+            if (o.openRoomId && ROOM_ID_RE.test(String(o.openRoomId))) {
+                roomRef = db.collection(COL.rooms).doc(String(o.openRoomId));
+                const rs = await tx.get(roomRef);
+                room = rs.exists ? rs.data() : null;
+            }
+            c.apply();
+            const names = {};
+            names[target] = FieldValue.delete();
+            tx.set(ownerRef, { bannedUids: banned.filter(function (u) { return u !== target; }), bannedNames: names, updatedAtMs: nowMs }, { merge: true });
+            if (room && room.ownerUid === auth.uid && Array.isArray(room.bannedUids) && room.bannedUids.indexOf(target) !== -1) {
+                tx.update(roomRef, { bannedUids: FieldValue.arrayRemove(target) });
+            }
+            return { unbanned: true };
+        });
+    }
+
     return {
         pvpRoomCreate: pvpRoomCreate,
+        pvpRoomListBans: pvpRoomListBans,
+        pvpRoomUnban: pvpRoomUnban,
         pvpRoomJoin: pvpRoomJoin,
         pvpRoomLeave: pvpRoomLeave,
         pvpRoomClose: pvpRoomClose,

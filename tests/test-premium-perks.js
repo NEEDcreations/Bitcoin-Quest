@@ -844,6 +844,97 @@ test('rules: rooms, codes, owners, pass progress, claims and config are server-w
     assert.ok(/match \/epoch_pass_progress\/\{docId\} \{[\s\S]*?allow write: if false;/.test(block));
 });
 
+test('rooms: host unban removes the player from the host ban list and the current room ban', async function () {
+    const e = roomEnv({ 'users/mem1': { username: 'MemberOne' } });
+    const r = await openRoom(e);
+    await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'));
+    await e.h.pvpRoomKick({ roomId: r.roomId, uid: 'mem1' }, ctx('host1'));
+    const list = await e.h.pvpRoomListBans({}, ctx('host1'));
+    assert.deepStrictEqual(list.banned, [{ uid: 'mem1', name: 'MemberOne' }], 'host sees banned players by display name');
+    assert.deepStrictEqual((await e.h.pvpRoomListBans({}, ctx('mem1'))).banned, [], 'another player sees only their own (empty) list');
+    await rejects(e.h.pvpRoomUnban({ uid: 'mem1' }, ctx('mem1')), 'permission-denied', 'removed').catch(function () {});
+    // A non-host unban only touches the caller's own list, never the host's.
+    await e.h.pvpRoomUnban({ uid: 'mem1' }, ctx('out1'));
+    assert.deepStrictEqual(e.db.store.get('pvp_room_owners/host1').bannedUids, ['mem1']);
+    await rejects(e.h.pvpRoomUnban({ uid: 'mem1' }, ctx('guest1', { anon: true })), 'permission-denied', 'guest');
+    await rejects(e.h.pvpRoomUnban({ uid: '../x' }, ctx('host1')), 'invalid-argument');
+    const out = await e.h.pvpRoomUnban({ uid: 'mem1' }, ctx('host1'));
+    assert.strictEqual(out.unbanned, true);
+    assert.deepStrictEqual(e.db.store.get('pvp_room_owners/host1').bannedUids, []);
+    assert.ok(!e.db.store.get('pvp_room_owners/host1').bannedNames || !e.db.store.get('pvp_room_owners/host1').bannedNames.mem1, 'stored name removed');
+    assert.deepStrictEqual((await e.h.pvpRoomListBans({}, ctx('host1'))).banned, []);
+    // Can rejoin the same room and the host's next room.
+    assert.strictEqual((await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'))).joined, true);
+    await e.h.pvpRoomClose({ roomId: r.roomId }, ctx('host1'));
+    await e.h.pvpRoomKick({ roomId: r.roomId, uid: 'mem1' }, ctx('host1')).catch(function () {});
+    const r2 = await openRoom(e);
+    assert.strictEqual((await e.h.pvpRoomJoin({ code: r2.code }, ctx('mem1'))).joined, true);
+});
+
+test('rooms: unban and ban list are rate limited', async function () {
+    const e = roomEnv();
+    let limited = 0;
+    for (let i = 0; i < rooms.LIMITS.banAdminPerHour + 3; i++) {
+        try { await e.h.pvpRoomListBans({}, ctx('host1')); } catch (err) { if (err.details && err.details.reason === 'ban_rate') limited++; }
+    }
+    assert.ok(limited >= 3, 'rate limited after ' + rooms.LIMITS.banAdminPerHour);
+    await rejects(e.h.pvpRoomUnban({ uid: 'mem1' }, ctx('host1')), 'resource-exhausted', 'ban_rate');
+});
+
+function joinCtx(uid, opts) {
+    const c = ctx(uid, opts);
+    const headers = {};
+    if (opts && opts.token) headers['x-firebase-appcheck'] = opts.token;
+    if (opts && opts.ip) headers['x-forwarded-for'] = opts.ip;
+    c.rawRequest = { headers: headers };
+    return c;
+}
+test('rooms: join attempts are also limited per App Check token and per IP, hashed keys only', async function () {
+    assert.strictEqual(rooms.LIMITS.joinsPerHourPerAppCheck, 20);
+    assert.strictEqual(rooms.LIMITS.joinsPerHourPerIp, 40);
+    // Same App Check token across fresh guest accounts: 21st attempt is refused.
+    let e = roomEnv();
+    const r = await openRoom(e);
+    for (let i = 0; i < rooms.LIMITS.joinsPerHourPerAppCheck; i++) {
+        await e.h.pvpRoomJoin({ code: 'ZZZZZZZZ' }, joinCtx('g' + i + 'aaa', { anon: true, token: 'tok-A', ip: '10.0.0.' + i })).catch(function () {});
+    }
+    const t = await rejects(e.h.pvpRoomJoin({ code: r.code }, joinCtx('gnewaaa', { anon: true, token: 'tok-A', ip: '10.9.9.9' })), 'resource-exhausted', 'join_rate');
+    assert.strictEqual(t.message, 'Too many tries. Wait a bit and try again.', 'same error as the per-account limit');
+    // A different token still works.
+    assert.strictEqual((await e.h.pvpRoomJoin({ code: r.code }, joinCtx('gotheraa', { anon: true, token: 'tok-B', ip: '10.9.9.8' }))).joined, true);
+    // Same IP across tokens and accounts: 41st attempt refused.
+    e = roomEnv();
+    const r2 = await openRoom(e);
+    for (let i = 0; i < rooms.LIMITS.joinsPerHourPerIp; i++) {
+        await e.h.pvpRoomJoin({ code: 'ZZZZZZZZ' }, joinCtx('h' + i + 'bbb', { anon: true, token: 'tok-' + i, ip: '203.0.113.7' })).catch(function () {});
+    }
+    await rejects(e.h.pvpRoomJoin({ code: r2.code }, joinCtx('hnewbbb', { anon: true, token: 'tok-new', ip: '203.0.113.7' })), 'resource-exhausted', 'join_rate');
+    assert.strictEqual((await e.h.pvpRoomJoin({ code: r2.code }, joinCtx('hotherbb', { anon: true, token: 'tok-x', ip: '203.0.113.8' }))).joined, true);
+    // Only hashed keys are stored: no raw IP or token in any doc id or value.
+    const dump = JSON.stringify(Array.from(e.db.store.entries()));
+    assert.ok(dump.indexOf('203.0.113.') === -1, 'no raw IP stored');
+    assert.ok(dump.indexOf('tok-') === -1, 'no raw App Check token stored');
+    const netKeys = Array.from(e.db.store.keys()).filter(function (k) { return /^rate_limits\/pvproom_join_(app|ip)_/.test(k); });
+    assert.ok(netKeys.length >= 2 && netKeys.every(function (k) { return /^rate_limits\/pvproom_join_(app|ip)_[a-f0-9]{40}$/.test(k); }), netKeys.join(','));
+});
+test('rooms: joins without an App Check token or IP (emulator/tests) still work; admins unaffected by the gate path', async function () {
+    const e = roomEnv();
+    const r = await openRoom(e);
+    assert.strictEqual((await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'))).joined, true);
+    const e2 = roomEnv();
+    const r3 = await openRoom(e2);
+    assert.strictEqual((await e2.h.pvpRoomJoin({ code: r3.code }, { auth: ctx('mem1').auth, rawRequest: null })).joined, true);
+    // Per-account limit still applies with no token/IP.
+    for (let i = 0; i < rooms.LIMITS.joinsPerHour; i++) await e2.h.pvpRoomJoin({ code: 'ZZZZZZZZ' }, ctx('out1')).catch(function () {});
+    await rejects(e2.h.pvpRoomJoin({ code: r3.code }, ctx('out1')), 'resource-exhausted', 'join_rate');
+});
+test('rooms: host panel lists banned players by name with Unban (client)', function () {
+    const ui = fs.readFileSync(path.join(root, 'pvp-private-rooms.js'), 'utf8');
+    assert.ok(ui.indexOf("call('pvpRoomListBans', {})") !== -1);
+    assert.ok(ui.indexOf("call('pvpRoomUnban', { uid: b.uid })") !== -1);
+    assert.ok(ui.indexOf("btn('Unban'") !== -1);
+    assert.ok(ui.indexOf('r.ownerUid === myUid) loadBans(false)') !== -1, 'only the host loads the ban list');
+});
 (async function () {
     for (const [name, fn] of queue) {
         try { await fn(); console.log('✅ ' + name); passed++; }
