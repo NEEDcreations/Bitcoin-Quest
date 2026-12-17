@@ -4778,9 +4778,15 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
         { label: '🎫💎 1,000 Tickets!!!', tickets: 1000, weight: 3 },
     ];
 
+    // CSPRNG roll: a uniform value in [0, 1) from 48 bits of crypto.randomInt.
+    // Same weights and the same walk as before, only the random source changed.
+    const SPIN_RAND_SPAN = 0xFFFFFFFFFFFF; // 2^48 - 1, the largest span randomInt allows
+    function spinUnitRandom() {
+        return require('crypto').randomInt(0, SPIN_RAND_SPAN) / SPIN_RAND_SPAN;
+    }
     function weightedRandom(table) {
         const totalWeight = table.reduce((s, o) => s + o.weight, 0);
-        let roll = Math.random() * totalWeight;
+        let roll = spinUnitRandom() * totalWeight;
         for (const item of table) {
             roll -= item.weight;
             if (roll <= 0) return item;
