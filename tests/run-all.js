@@ -28,6 +28,7 @@ const TESTS = [
     { name: 'Nov 4 batch', file: 'test-nov4-batch.js' },
     { name: 'Chat easter eggs', file: 'test-chat-easter-eggs.js' },
     { name: 'HTML Integrity', file: 'test-html-integrity.js' },
+    { name: 'HTML script closing tags', file: 'test-html-script-close.js' },
     { name: 'Ads gating and holdout', file: 'test-ads.js' },
     { name: 'Auth display snapshot', file: 'test-auth-display.js' },
     { name: 'Fast sign-out', file: 'test-fast-signout.js' },
