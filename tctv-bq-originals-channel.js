@@ -83,6 +83,7 @@
     // Gate: premium.active (the #322 users/{uid}.premium mirror), or the admin
     // claim. Kid accounts and kid/classroom student seats never unlock.
     function isUnlocked() {
+        if (!isVisible()) return false;
         var user = userDoc();
         if (isRestrictedAccount(user)) return false;
         if (isAdminClaim()) return true;
@@ -93,6 +94,22 @@
             if (user && user.premium && user.premium.active === true) return true;
         } catch (e2) {}
         return false;
+    }
+
+    // Channel 22 itself ships with Premium on Jan 3, 2027 (Phil, Dec 17, 2026).
+    // Before Jan 3, 2027 12:00 AM ET on live hosts, only admins see it. Staging
+    // and preview hosts show it early through the same gate as the copy rewrite
+    // (features.registry.js tctvCh22CopyLive). If that helper is missing, ch22
+    // stays hidden for non-admins.
+    function isLaunched() {
+        try {
+            if (typeof root.tctvCh22CopyLive === 'function') return root.tctvCh22CopyLive() === true;
+        } catch (e) {}
+        return false;
+    }
+
+    function isVisible() {
+        return isAdminClaim() || isLaunched();
     }
 
     function currentStationId() {
@@ -106,7 +123,56 @@
     }
 
     function onLockedChannel() {
-        return currentStationId() === STATION_ID && !isUnlocked();
+        if (currentStationId() !== STATION_ID) return false;
+        return !isVisible() || !isUnlocked();
+    }
+
+    function fallbackStationId() {
+        return 'pleb-underground';
+    }
+
+    // Move a viewer who is on a hidden ch22 (deep link, saved last station,
+    // random start, channel number 22) back to the first station.
+    function leaveHiddenChannel() {
+        if (isVisible() || currentStationId() !== STATION_ID) return;
+        hideLock();
+        hideEmpty();
+        if (typeof root.switchStation === 'function') {
+            try { root.switchStation(fallbackStationId(), true); } catch (e) {}
+        }
+    }
+
+    // Hide every rendered ch22 entry (channel list rows, guide rows, EPG rows)
+    // and lower the guide's "N channels" count while ch22 is hidden.
+    function applyVisibility() {
+        if (typeof document === 'undefined' || !document.querySelectorAll) return;
+        var visible = isVisible();
+        var nodes = document.querySelectorAll('[data-station-id="bq-originals"], [onclick*="bq-originals"]');
+        for (var i = 0; i < nodes.length; i++) {
+            var el = nodes[i];
+            if (el.getAttribute && el.getAttribute('data-station-id') !== STATION_ID && String(el.getAttribute('onclick') || '').indexOf(STATION_ID) === -1) continue;
+            if (visible) {
+                if (el.getAttribute('data-ch22-hidden') === '1') {
+                    el.style.display = el.getAttribute('data-ch22-display') || '';
+                    el.removeAttribute('data-ch22-hidden');
+                }
+            } else if (el.getAttribute('data-ch22-hidden') !== '1') {
+                el.setAttribute('data-ch22-display', el.style.display || '');
+                el.setAttribute('data-ch22-hidden', '1');
+                el.style.display = 'none';
+            }
+        }
+        var labels = document.querySelectorAll('#tctv-guide-overlay div');
+        for (var k = 0; k < labels.length; k++) {
+            var t = labels[k].textContent || '';
+            var m = /^(\d+) channels \u00b7 click any channel to tune in$/.exec(t);
+            if (!m || labels[k].children.length) continue;
+            if (labels[k].getAttribute('data-ch22-total') === null) labels[k].setAttribute('data-ch22-total', m[1]);
+            var total = parseInt(labels[k].getAttribute('data-ch22-total'), 10);
+            var want = (visible ? total : total - 1) + ' channels \u00b7 click any channel to tune in';
+            if (t !== want) labels[k].textContent = want;
+        }
+        leaveHiddenChannel();
     }
 
     function catalogApi() {
@@ -524,7 +590,7 @@
 
     function startPoll() {
         if (pollTimer) return;
-        pollTimer = setInterval(syncEntitlement, POLL_MS);
+        pollTimer = setInterval(function () { syncEntitlement(); try { applyVisibility(); } catch (e) {} }, POLL_MS);
     }
 
     function markGuideLocks() {
@@ -547,8 +613,13 @@
         if (typeof root.switchStation === 'function' && !root.switchStation._ch22) {
             var origSwitch = root.switchStation;
             root.switchStation = function (id, force) {
+                var args = Array.prototype.slice.call(arguments);
+                if (id === STATION_ID && !isVisible()) {
+                    id = fallbackStationId();
+                    args[0] = id;
+                }
                 root._currentStation = id;
-                var result = origSwitch.apply(this, arguments);
+                var result = origSwitch.apply(this, args);
                 if (id === STATION_ID) {
                     // Playback is handled by _tctvOnBqOriginalsTune from timechain-tv.js.
                     if (typeof root._tctvOnBqOriginalsTune !== 'function') {
@@ -573,6 +644,7 @@
             root.tctvOpenGuide = function () {
                 var r = origGuide.apply(this, arguments);
                 try { markGuideLocks(); } catch (e) {}
+                try { applyVisibility(); } catch (e) {}
                 return r;
             };
             root.tctvOpenGuide._ch22 = true;
@@ -583,10 +655,23 @@
                 fillCatalog();
                 var r = origRender.apply(this, arguments);
                 try { syncEntitlement(); } catch (e) {}
+                try { wrapCatalog(); applyVisibility(); } catch (e) {}
                 return r;
             };
             root.renderTimechainTV._ch22 = true;
         }
+    }
+
+    // Share cards list stations from tctvStationCatalog; drop ch22 while hidden.
+    function wrapCatalog() {
+        if (typeof root.tctvStationCatalog !== 'function' || root.tctvStationCatalog._ch22) return;
+        var orig = root.tctvStationCatalog;
+        root.tctvStationCatalog = function () {
+            var list = orig.apply(this, arguments);
+            if (isVisible() || !Array.isArray(list)) return list;
+            return list.filter(function (st) { return !st || st.id !== STATION_ID; });
+        };
+        root.tctvStationCatalog._ch22 = true;
     }
 
     function listen() {
@@ -609,8 +694,11 @@
         root._tctvOnBqOriginalsTune = onTune;
         root.tctvCh22Unlocked = isUnlocked;
         root.tctvCh22Locked = onLockedChannel;
+        root.tctvCh22Visible = isVisible;
         fillCatalog();
         wrapApis();
+        wrapCatalog();
+        try { applyVisibility(); } catch (e) {}
         if (typeof root.switchStation === 'function') {
             if (installed) {
                 syncEntitlement();
@@ -637,6 +725,9 @@
         STATION_NAME: STATION_NAME,
         STREAM_IFRAME_BASE: STREAM_IFRAME_BASE,
         isUnlocked: isUnlocked,
+        isVisible: isVisible,
+        isLaunched: isLaunched,
+        applyVisibility: applyVisibility,
         isRestrictedAccount: isRestrictedAccount,
         isAdminClaim: isAdminClaim,
         onLockedChannel: onLockedChannel,

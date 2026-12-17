@@ -2766,6 +2766,8 @@
     try { tctvCh22ApplyCopy(); } catch (e) {}
     try { tctvCh22WatchNachoTip(); } catch (e) {}
 
+    // Same Jan 3 gate, shared with the channel 22 client (tctv-bq-originals-channel.js).
+    win.tctvCh22CopyLive = tctvCh22CopyLive;
     win.FEATURE_REGISTRY = FEATURES;
     win.BQ_FAQ = BQ_FAQ;
     win.bqSearchFaq = searchFaq;

@@ -137,6 +137,7 @@ const TESTS = [
     { name: 'TCTV channel 22 server gate + video list', file: 'test-tctv-ch22-server.js' },
     { name: 'TCTV channel 22 client gate + copy gate', file: 'test-tctv-ch22-client.js' },
     { name: 'TCTV channel 22 Nacho tip copy gate', file: 'test-tctv-ch22-nacho-tip.js' },
+    { name: 'TCTV channel 22 Jan 3 launch gate', file: 'test-tctv-ch22-launch-gate.js' },
     { name: 'Hot Topics', file: 'test-hot-topics.js' },
     { name: 'Citadel Spark launch', file: 'test-citadel-spark.js' },
     { name: 'Signal ticker refresh', file: 'test-update-ticker.js' },

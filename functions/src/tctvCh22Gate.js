@@ -32,6 +32,20 @@ const SEAT_BOOL_FLAGS = ['seat', 'isSeat', 'familySeat', 'classroomSeat', 'stude
 const SEAT_LABELS = ['student', 'seat', 'family-seat', 'classroom-seat', 'family-child'];
 const SEAT_ROLES = ['seat', 'member', 'child', 'kid', 'student'];
 
+// Channel 22 itself ships Jan 3, 2027 12:00 AM ET (Phil, Dec 17, 2026). Before
+// then, live refuses ch22 watch credit for non-admins. The staging project
+// allows it early, matching the client staging override. Admins always pass
+// this check (kids and seat rules still apply below).
+const CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+const STAGING_PROJECT = 'bitcoin-quest-staging';
+
+function ch22LaunchOpen(nowMs, projectId) {
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    if (now >= CH22_LAUNCH_MS) return true;
+    const pid = projectId || process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || '';
+    return pid === STAGING_PROJECT;
+}
+
 function isCh22Station(station) {
     return station === CH22_STATION;
 }
@@ -72,6 +86,17 @@ function ch22CreditCheck(input) {
     if (!isCh22Station(i.station)) {
         return { onCh22: false, allowed: true, reason: '' };
     }
+    const admin = isAdminClaim(i.auth);
+    if (!admin && !ch22LaunchOpen(i.nowMs, i.projectId)) {
+        return {
+            onCh22: true,
+            allowed: false,
+            premiumOk: false,
+            originalOk: originals.isOriginal(i.videoId),
+            restricted: isRestrictedAccount(i.user),
+            reason: 'ch22-not-launched',
+        };
+    }
     const restricted = isRestrictedAccount(i.user);
     const paid = premium.isPremiumActive(i.entitlement || null, i.nowMs) === true;
     const premiumOk = !restricted && (paid || isAdminClaim(i.auth));
@@ -92,6 +117,8 @@ function ch22CreditCheck(input) {
 
 module.exports = {
     CH22_STATION,
+    CH22_LAUNCH_MS,
+    ch22LaunchOpen,
     isCh22Station,
     isAdminClaim,
     isRestrictedAccount,

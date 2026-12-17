@@ -89,6 +89,8 @@ function loadApi(opts) {
             documentElement: { appendChild: function () {} }
         };
     }
+    // These Premium-lock tests run as if channel 22 has launched (Jan 3 gate open).
+    sb.tctvCh22CopyLive = function () { return true; };
     sb.window = sb;
     sb.global = sb;
     vm.createContext(sb);

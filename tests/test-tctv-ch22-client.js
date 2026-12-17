@@ -36,6 +36,8 @@ function load(opts) {
         },
     };
     if (opts.admin) sb._isAdminClaim = true;
+    // These Premium-lock tests run as if channel 22 has launched (Jan 3 gate open).
+    if (opts.launched !== false) sb.tctvCh22CopyLive = function () { return true; };
     sb.window = sb;
     vm.createContext(sb);
     vm.runInContext(ch22src, sb);
