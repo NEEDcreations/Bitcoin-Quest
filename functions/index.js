@@ -9997,6 +9997,7 @@ const {
     awardDailyGifts,
     openGift,
     sendKeys,
+    findCipherPeerMatches,
     decryptCipher,
     ackCipherShare,
     claimCipherWin,
@@ -10009,6 +10010,7 @@ const {
 exports.awardDailyGifts = awardDailyGifts;
 exports.openGift = openGift;
 exports.sendKeys = sendKeys;
+exports.findCipherPeerMatches = findCipherPeerMatches;
 exports.decryptCipher = decryptCipher;
 exports.ackCipherShare = ackCipherShare;
 exports.claimCipherWin = claimCipherWin;

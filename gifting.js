@@ -420,15 +420,37 @@ function _soundButton(id) {
     return btn;
 }
 
+// "Checking the key..." hash: a fresh random uppercase hex string every frame and
+// every unlock. No fixed prefix, so no two unlocks ever show the same hash.
+var KEY_CHECK_HEX_LEN = 42;
+var _HEX_CHARS = '0123456789ABCDEF';
+
+function _randomHex(len) {
+    len = Math.max(0, Math.floor(Number(len) || 0));
+    var bytes = null;
+    try {
+        var c = (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') ? crypto
+            : ((typeof window !== 'undefined' && window.msCrypto && typeof window.msCrypto.getRandomValues === 'function') ? window.msCrypto : null);
+        if (c && len) {
+            bytes = new Uint8Array(len);
+            c.getRandomValues(bytes);
+        }
+    } catch (e) { bytes = null; }
+    var out = '';
+    for (var i = 0; i < len; i++) {
+        var n = bytes ? (bytes[i] & 15) : ((Math.random() * 16) | 0);
+        out += _HEX_CHARS.charAt(n);
+    }
+    return out;
+}
+
 function _playHex(el, ms) {
     return new Promise(function(resolve) {
         if (!el) { setTimeout(resolve, ms); return; }
-        var hex = '0123456789ABCDEF';
         el.style.animation = 'decryptScan 0.8s ease-in-out infinite';
+        el.textContent = _randomHex(KEY_CHECK_HEX_LEN);
         var timer = setInterval(function() {
-            var s = '3045022100';
-            for (var i = 0; i < 32; i++) s += hex[(Math.random() * 16) | 0];
-            el.textContent = s;
+            el.textContent = _randomHex(KEY_CHECK_HEX_LEN);
         }, 45);
         setTimeout(function() {
             clearInterval(timer);
@@ -1382,6 +1404,7 @@ function _setCipherButtonsDisabled(disabled) {
 }
 
 async function _refreshHoldingsViews() {
+    _invalidatePeerMatches();
     var host = document.getElementById('nookKeysCiphers');
     if (host && typeof window.renderKeysAndCiphersPanel === 'function') {
         _forceServerHoldings = true;
@@ -1509,6 +1532,198 @@ function _remainingMatches() {
         }
     });
     return out;
+}
+
+// ─── Peer matches ────────────────────────────────────────────────────────────
+// Peers who hold a locked cipher one of your spare keys opens, or a spare key for
+// one of your locked ciphers. Peer holdings are owner-only in Firestore rules, so
+// the server (findCipherPeerMatches) does the lookup and returns matching labels only.
+var PEER_MATCH_TTL_MS = 60000;
+var PEER_MATCH_TIMEOUT_MS = 8000;
+var _peerMatchCache = null;
+var _peerMatchFlight = null;
+
+function _normLabel(label) {
+    return String(label == null ? '' : label).replace(/\s+/g, '').toUpperCase().slice(0, 12);
+}
+
+function _cleanLabelList(list) {
+    var seen = {};
+    return (Array.isArray(list) ? list : []).map(_normLabel).filter(function(l) {
+        if (!l || seen[l]) return false;
+        seen[l] = true;
+        return true;
+    }).slice(0, 10);
+}
+
+function _cleanPeerMatches(res) {
+    var payload = res && res.data !== undefined ? res.data : res;
+    var raw = payload && Array.isArray(payload.matches) ? payload.matches : [];
+    var out = [];
+    raw.slice(0, 20).forEach(function(m) {
+        if (!m || typeof m.uid !== 'string' || !m.uid || m.uid.length > 128) return;
+        var needs = _cleanLabelList(m.needsYourKeys);
+        var has = _cleanLabelList(m.hasKeysForYou);
+        if (!needs.length && !has.length) return;
+        out.push({ uid: m.uid, name: String(m.name || 'Bitcoiner').slice(0, 40), needsYourKeys: needs, hasKeysForYou: has });
+    });
+    return out;
+}
+
+function _invalidatePeerMatches() {
+    _peerMatchCache = null;
+}
+
+function _loadPeerMatches(force) {
+    if (!_isSignedIn()) return Promise.resolve([]);
+    var uid = _getUid();
+    if (!force && _peerMatchCache && _peerMatchCache.uid === uid && Date.now() - _peerMatchCache.at < PEER_MATCH_TTL_MS) {
+        return Promise.resolve(_peerMatchCache.list);
+    }
+    if (!force && _peerMatchFlight && _peerMatchFlight.uid === uid) return _peerMatchFlight.p;
+    var p = new Promise(function(resolve) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (done) return;
+            done = true;
+            resolve(null);
+        }, PEER_MATCH_TIMEOUT_MS);
+        Promise.resolve().then(function() {
+            return _callCF('findCipherPeerMatches', {});
+        }).then(function(res) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(_cleanPeerMatches(res));
+        }, function() {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(null);
+        });
+    }).then(function(list) {
+        if (_peerMatchFlight && _peerMatchFlight.p === p) _peerMatchFlight = null;
+        if (list === null) return (_peerMatchCache && _peerMatchCache.uid === uid) ? _peerMatchCache.list : [];
+        if (_isSignedIn() && _getUid() === uid) _peerMatchCache = { at: Date.now(), uid: uid, list: list };
+        return list;
+    });
+    _peerMatchFlight = { uid: uid, p: p };
+    return p;
+}
+
+// Keep only labels the player can still act on right now: a spare key in hand
+// for "needs your key", a locked cipher for "has a key for you".
+function _actionablePeerMatches(list, data) {
+    data = data || {};
+    var keyLabels = {};
+    var cipherLabels = {};
+    (data.ownKeys || []).forEach(function(k) { if (k && !_spentKeys[k.id]) keyLabels[_normLabel(k.label)] = true; });
+    (data.ciphers || []).forEach(function(c) { if (c && !_spentCiphers[c.id]) cipherLabels[_normLabel(c.label)] = true; });
+    var out = [];
+    (list || []).forEach(function(m) {
+        var needs = (m.needsYourKeys || []).filter(function(l) { return keyLabels[l]; });
+        var has = (m.hasKeysForYou || []).filter(function(l) { return cipherLabels[l]; });
+        if (needs.length || has.length) out.push({ uid: m.uid, name: m.name, needsYourKeys: needs, hasKeysForYou: has });
+    });
+    return out;
+}
+
+function _peerNameEl(name, tag) {
+    var n = document.createElement(tag || 'strong');
+    n.className = 'notranslate';
+    n.setAttribute('translate', 'no');
+    n.textContent = String(name || 'Bitcoiner');
+    return n;
+}
+
+function _paintPeerMatches(host, list, data) {
+    if (!host) return;
+    _emptyEl(host);
+    var matches = _actionablePeerMatches(list, data);
+    if (!matches.length) { host.style.display = 'none'; return; }
+    host.style.display = '';
+    var head = document.createElement('div');
+    head.className = 'kc-match kc-peer-match-head';
+    head.style.cssText = 'font-size:0.72rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;margin:4px 0 8px;';
+    head.textContent = '🤝 Peer matches';
+    host.appendChild(head);
+    matches.forEach(function(m) {
+        var card = _card(host);
+        card.classList.add('kc-peer-match');
+        card.setAttribute('data-peer-uid', m.uid);
+        card.style.borderColor = 'rgba(52,211,153,0.45)';
+        card.style.flexWrap = 'wrap';
+        var copy = document.createElement('div');
+        copy.style.cssText = 'flex:1 1 180px;min-width:0;font-size:0.8rem;line-height:1.4;color:var(--text-muted);overflow-wrap:anywhere;';
+        var actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;flex:0 1 auto;';
+        m.needsYourKeys.forEach(function(label) {
+            var line = document.createElement('div');
+            line.appendChild(_peerNameEl(m.name));
+            line.appendChild(document.createTextNode(' has a locked ' + label + ' cipher. Your ' + label + ' key opens it, and you both win the same prize.'));
+            copy.appendChild(line);
+            var send = _btn('Send ' + label + ' key');
+            send.className = 'key-send-btn kc-peer-send';
+            send.setAttribute('data-label', label);
+            send.onclick = function() { window.showKeyPickerForPeer(m.uid, m.name, label); };
+            actions.appendChild(send);
+        });
+        m.hasKeysForYou.forEach(function(label) {
+            var line = document.createElement('div');
+            line.appendChild(_peerNameEl(m.name));
+            line.appendChild(document.createTextNode(' has a spare ' + label + ' key for your locked ' + label + ' cipher. Ask them to send it.'));
+            copy.appendChild(line);
+            if (typeof window.openDM === 'function') {
+                var ask = _btn('Ask for ' + label, 'transparent');
+                ask.className = 'kc-peer-ask';
+                ask.setAttribute('data-label', label);
+                ask.style.border = '1px solid var(--link,#60a5fa)';
+                ask.style.color = 'var(--link,#60a5fa)';
+                ask.onclick = function() { window.openDM(m.uid, m.name); };
+                actions.appendChild(ask);
+            }
+        });
+        card.appendChild(copy);
+        if (actions.childNodes.length) card.appendChild(actions);
+    });
+}
+
+// Mount the peer-matches host right away and fill it when the server answers,
+// so the Ciphers panel never waits on it and a repaint cannot be overwritten.
+function _mountPeerMatches(el, data) {
+    var host = document.createElement('div');
+    host.className = 'kc-peer-matches';
+    host.style.display = 'none';
+    host.setAttribute('aria-live', 'polite');
+    el.appendChild(host);
+    data = data || {};
+    if (!_isSignedIn()) return host;
+    if (!(data.ownKeys || []).length && !(data.ciphers || []).length) return host;
+    _loadPeerMatches(false).then(function(list) {
+        if (host.isConnected === false) return;
+        _paintPeerMatches(host, list, data);
+    });
+    return host;
+}
+
+async function _isPeerFresh(peerUid) {
+    if (!_isSignedIn() || typeof db === 'undefined') return false;
+    try {
+        var snap = await db.collection('users').doc(_getUid()).get();
+        var list = (snap.exists && Array.isArray(snap.data().peers)) ? snap.data().peers : [];
+        window._myPeers = new Set(list);
+        return list.indexOf(peerUid) !== -1;
+    } catch (e) { return false; }
+}
+
+function _fitSheet(sheet) {
+    if (!sheet || !sheet.style) return sheet;
+    // Android Chrome: 80vh includes the URL bar, which can push Send/Close off screen.
+    sheet.style.maxHeight = '80vh';
+    sheet.style.maxHeight = '80dvh';
+    sheet.style.overscrollBehavior = 'contain';
+    sheet.style.paddingBottom = 'calc(18px + env(safe-area-inset-bottom, 0px))';
+    return sheet;
 }
 
 async function _loadHoldings() {
@@ -1982,6 +2197,8 @@ function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
     if (!document.getElementById('cipherSatsBalanceInventory')) {
         mountCipherSatsBalance(el, { id: 'cipherSatsBalanceCiphers', surface: 'ciphers', disabled: !!satsOff });
     }
+
+    _mountPeerMatches(el, data);
 
     var heading = document.createElement('div');
     heading.className = 'kc-accent';
@@ -2583,6 +2800,37 @@ window.showCipherClaim = function(win) {
 
 // ─── Send keys ───────────────────────────────────────────────────────────────
 
+function _labelsForKeyIds(ids) {
+    var out = [];
+    var data = _filteredHoldings(_holdingsCache);
+    var want = {};
+    (ids || []).forEach(function(id) { want[id] = true; });
+    data.ownKeys.forEach(function(k) {
+        var l = _normLabel(k.label);
+        if (want[k.id] && l && out.indexOf(l) === -1) out.push(l);
+    });
+    return out;
+}
+
+// Peers with a locked cipher that one of these keys opens go first, tagged.
+function _rankPeersForKeys(peers, matches, labels) {
+    var byUid = {};
+    (matches || []).forEach(function(m) { byUid[m.uid] = m; });
+    var list = (peers || []).slice();
+    (matches || []).forEach(function(m) {
+        var hit = (m.needsYourKeys || []).some(function(l) { return labels.indexOf(l) !== -1; });
+        if (!hit) return;
+        if (!list.some(function(p) { return p.uid === m.uid; })) list.push({ uid: m.uid, name: m.name });
+    });
+    list.forEach(function(p, i) {
+        var m = byUid[p.uid];
+        p.needs = m ? (m.needsYourKeys || []).filter(function(l) { return labels.indexOf(l) !== -1; }) : [];
+        p._i = i;
+    });
+    list.sort(function(a, b) { return (b.needs.length - a.needs.length) || (a._i - b._i); });
+    return list;
+}
+
 window.showPeerPickerForKeys = async function(keyIds) {
     var returnFocus = document.activeElement || null;
     if (!_isSignedIn()) { _toast('Sign in to send keys'); return; }
@@ -2591,6 +2839,10 @@ window.showPeerPickerForKeys = async function(keyIds) {
     if (!ids.length) { _toast('Pick a key first'); return; }
     var uid = _getUid();
     var peers = [];
+    var matchWait = Promise.race([
+        _loadPeerMatches(false),
+        new Promise(function(r) { setTimeout(function() { r(null); }, 2500); }),
+    ]);
     try {
         var doc = await db.collection('users').doc(uid).get();
         var list = (doc.exists && doc.data().peers) || [];
@@ -2601,6 +2853,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
         }));
         peers = profiles;
     } catch (e) { peers = []; }
+    peers = _rankPeersForKeys(peers, await matchWait, _labelsForKeyIds(ids));
 
     var old = document.getElementById('peerPickerOverlay');
     if (old) _dismissGiftingChild(old);
@@ -2610,6 +2863,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     overlay.style.alignItems = 'flex-end';
     var sheet = document.createElement('div');
     sheet.style.cssText = 'background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:18px 18px 0 0;padding:18px;width:100%;max-width:480px;max-height:80vh;overflow-y:auto;';
+    _fitSheet(sheet);
     var h = document.createElement('div');
     h.style.cssText = 'font-weight:800;color:#f7931a;margin-bottom:6px;';
     h.textContent = 'Send ' + ids.length + ' key' + (ids.length > 1 ? 's' : '') + ' to…';
@@ -2639,7 +2893,18 @@ window.showPeerPickerForKeys = async function(keyIds) {
     peers.forEach(function(p) {
         var b = document.createElement('button');
         b.type = 'button';
-        b.textContent = p.name;
+        function paintPeer() {
+            _emptyEl(b);
+            b.appendChild(_peerNameEl(p.name, 'span'));
+            if (p.needs && p.needs.length) {
+                var tag = document.createElement('span');
+                tag.className = 'kc-match kc-peer-needs';
+                tag.style.cssText = 'display:block;font-size:0.72rem;font-weight:700;margin-top:2px;';
+                tag.textContent = 'Has a locked ' + p.needs.join(', ') + ' cipher your key opens';
+                b.appendChild(tag);
+            }
+        }
+        paintPeer();
         b.style.cssText = 'display:block;width:100%;text-align:left;margin-bottom:8px;padding:12px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.3);border-radius:10px;color:#e2e8f0;font-weight:700;cursor:pointer;font-family:inherit;';
         b.onclick = async function() {
             b.disabled = true;
@@ -2652,7 +2917,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
                 await _refreshHoldingsViews();
             } catch (e) {
                 b.disabled = false;
-                b.textContent = p.name;
+                paintPeer();
                 _toast('❌ ' + (e.message || 'Could not send'));
             }
         };
@@ -2670,7 +2935,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     _mountGiftingChild(overlay, returnFocus);
 };
 
-window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
+window.showKeyPickerForPeer = async function(recipientUid, recipientName, preferLabel) {
     var returnFocus = document.activeElement || null;
     if (!_isSignedIn()) { _toast('Sign in to send keys'); return; }
     _injectGiftingCSS();
@@ -2678,6 +2943,9 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
     if (!isPeer && typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) {
         isPeer = currentUser.peers.indexOf(recipientUid) !== -1;
     }
+    // The local peer list can be stale or not loaded yet (common on a cold
+    // mobile start). Re-read it once before turning the player away.
+    if (!isPeer) isPeer = await _isPeerFresh(recipientUid);
     if (!isPeer) {
         _toast('Add ' + (recipientName || 'them') + ' as a peer before sending keys');
         return;
@@ -2692,6 +2960,7 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
     overlay.style.alignItems = 'flex-end';
     var sheet = document.createElement('div');
     sheet.style.cssText = 'background:#0f172a;color:#e2e8f0;border-radius:18px 18px 0 0;padding:18px;width:100%;max-width:480px;max-height:80vh;overflow:auto;border:1px solid #334155;';
+    _fitSheet(sheet);
     var h = document.createElement('div');
     h.style.cssText = 'font-weight:800;color:#f7931a;margin-bottom:8px;';
     h.textContent = 'Send keys to ' + (recipientName || 'peer');
@@ -2735,6 +3004,12 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
         sheet.appendChild(none);
     }
     var selected = [];
+    if (preferLabel) {
+        var wantLabel = _normLabel(preferLabel);
+        keys.forEach(function(k) {
+            if (selected.length < 3 && _normLabel(k.label) === wantLabel) selected.push(k.id);
+        });
+    }
     var list = document.createElement('div');
     list.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;';
     function paint() {
@@ -2778,6 +3053,8 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
         }
     };
     paint();
+    send.disabled = selected.length === 0;
+    send.style.opacity = selected.length ? '1' : '0.4';
     sheet.appendChild(list);
     sheet.appendChild(send);
     var close = _btn('Close', 'transparent');
