@@ -99,6 +99,15 @@
     <script>
     try { if (localStorage.getItem('btc_last_signed_in') === '1') document.documentElement.classList.add('btc-signing-in'); } catch (e) {}
     </script>
+    <script>
+    /* Desktop Home CLS: mark December (America/New_York) so the Christmas tree slot is reserved before first paint. */
+    (function () {
+        try {
+            var m = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric' }).format(new Date());
+            if (m === '12') document.documentElement.classList.add('bq-season-reserve');
+        } catch (e) {}
+    })();
+    </script>
     <script src="/auth-display.js?v=20261106_v2512"></script>
     <script src="/twa-mode.js?v=20261128_v2744"></script>
     <meta charset="UTF-8">
@@ -336,6 +345,16 @@
             body.ticker-visible #guestPointsBanner,
             body.ticker-visible #userDisplay,
             body.ticker-visible #notifOverlayBtn:not(.bell-docked) { top: 44px !important; }
+        }
+        /* Desktop: keep the 32px news ticker's space from the first paint (the class is set by the
+           inline script right after <body> adds body.ticker-visible early; nacho-live.js removes it again if the ticker is off). */
+        @media (min-width: 901px) {
+            body.ticker-visible main { padding-top: 32px; }
+            body.ticker-visible aside { padding-top: 32px; }
+            body.ticker-visible > #btcTicker {
+                position: fixed; top: 0; left: 0; right: 0; z-index: 10005; width: auto; height: 32px;
+                background: #030712; border-bottom: 1px solid #f7931a; box-sizing: border-box;
+            }
         }
         #guestPointsBanner * { pointer-events: auto !important; }
         /* Minimized sign-up banner: collapses to a small circular pill so users can always restore it */
@@ -1123,6 +1142,17 @@
         }
 
         /* Today card: six daily tiles in one row, two rows of three on a phone. */
+        /* Desktop Home: hold the Christmas tree slot's space above Today and the Experience bar's
+           space under the hero from the first paint, so neither pushes the page down when its script runs.
+           html.bq-season-reserve is set in <head> only in December (ET), when the tree is shown. */
+        @media (min-width: 901px) {
+            html.bq-season-reserve #seasonalThemeSlot {
+                position: relative; display: flex; align-items: center; justify-content: center;
+                width: 100%; margin: 4px auto 16px; padding: 4px 8px 8px; box-sizing: border-box;
+                min-height: calc(clamp(160px, 16vw, 220px) + 50px);
+            }
+            #home .home-inner > #bqHomeModeBar { width: 100%; min-height: 44px; margin: 0 0 12px; box-sizing: border-box; }
+        }
         #todayCard { background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; margin: 0 0 16px; color: #e2e8f0; min-height: var(--today-card-min, 360px); }
         #dailyXpMeter { margin: 0 16px 12px; container-type: inline-size; }
         #dailyXpMeterText { font-size: 0.82rem; font-weight: 800; color: #e2e8f0; margin: 0 0 4px; }
@@ -1773,6 +1803,18 @@
 <!-- proof-of-walk and proof-of-play are lazy-loaded on demand (saves ~55KB on initial parse) -->
 </head>
 <body>
+    <script>
+    /* Desktop Home CLS: reserve the news ticker's 32px from the first paint, using the same on/off rule as nacho-live.js. */
+    (function () {
+        try {
+            if (!((window.innerWidth || 0) > 900)) return;
+            var pref = null;
+            try { pref = localStorage.getItem('btc_ticker_enabled'); } catch (e) {}
+            if (pref === 'false') return;
+            document.body.classList.add('ticker-visible');
+        } catch (e) {}
+    })();
+    </script>
     <div id="btcTicker" style="height:32px;background:#030712;width:0;min-width:0;flex-shrink:0;overflow:visible;"></div>
     <!-- Mobile top bar -->
     <!-- Separate independent search overlay for better visibility over Nacho Mode -->
@@ -2167,6 +2209,8 @@
                 <p class="home-sats-note">Optional small Lightning sats are for adults 18+ only. Caps and rules are in the <a href="/terms.html" target="_blank" rel="noopener" style="color:var(--accent);">Terms</a>.</p>
                 <span id="homeTopicCount" hidden>Bitcoin topics</span>
                 </div>
+                <!-- Experience bar placeholder: onboarding.js fills this same element (mountHomeModeBar reuses it). -->
+                <section id="bqHomeModeBar" aria-label="Experience Mode"></section>
                 <div id="bqAadsHome" class="bq-ad-slot bq-ad-slot-home" hidden aria-label="Advertisement"></div>
                 <div id="patchNotesBanner" class="pn-banner" role="region" aria-label="What's new" hidden>
                     <div class="pn-row" id="pnBannerRow">
@@ -2361,6 +2405,8 @@
                 </div>
                 <script>if(localStorage.getItem('btc_guide_collapsed')==='1'){var _gf=document.getElementById('questGuideFull');var _gm=document.getElementById('questGuideMini');if(_gf)_gf.style.display='none';if(_gm)_gm.style.display='flex';}</script>
                 <div id="progressRings" style="margin-bottom:16px;"></div>
+                <!-- Christmas tree slot placeholder (December): seasonal-themes.js swaps in the real tree. -->
+                <div id="seasonalThemeSlot" aria-hidden="true"></div>
                 <section id="todayCard" aria-labelledby="todayHubLabel">
                     <div id="todayHubLabel" class="today-hub-label">HUB</div>
                     <div id="todayFavorStrip" role="button" tabindex="0" onclick="if(window.todayEarnFavor)window.todayEarnFavor()">
