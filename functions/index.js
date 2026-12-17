@@ -10627,6 +10627,7 @@ const pvpRoomFns = pvpPrivateRooms.makePvpRoomHandlers({
     moderateText: require('./src/moderateText').moderateText,
     scanSeed: function (text) { return accountLock.scanFields({ text: text }, ['text']).hits.length > 0; },
     seedGuardServer: seedGuardServer,
+    isStaging: (process.env.GCLOUD_PROJECT || '') === require('./src/premium').STAGING_PROJECT,
 });
 exports.pvpRoomCreate = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomCreate);
 exports.pvpRoomJoin = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomJoin);

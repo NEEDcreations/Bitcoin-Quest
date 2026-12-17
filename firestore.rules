@@ -1513,7 +1513,13 @@ service cloud.firestore {
       allow read: if request.auth != null
                   && isAdmin();
       allow create: if clientWritesOk() && (request.auth != null
-                    && request.resource.data.reporterUid == request.auth.uid);
+                    && request.resource.data.reporterUid == request.auth.uid)
+                    // Private PvP room reports are written only by the server
+                    // (pvpRoomReport), which marks them serverWritten: true.
+                    // Clients cannot forge a room report or its context.
+                    && !request.resource.data.keys().hasAny([
+                         'source', 'contextMessages', 'contextCount', 'serverWritten',
+                         'roomId', 'roomCode', 'roomOwnerUid', 'messageId']);
     }
 
     // =============================================

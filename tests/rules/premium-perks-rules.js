@@ -148,6 +148,24 @@ const parts = emu.split(':');
         await expect('self-grant a pass cosmetic (ownedCosmetics)', function () {
             return updateDoc(doc(outsider, 'users', 'out1'), { ownedCosmetics: arrayUnion('epoch_s1_frame_champion') });
         }, false);
+        // ---- Reports: clients cannot forge private-room reports ----
+        const normalReport = { reportedUid: 'host1', reportedName: 'h', reporterUid: 'mem1', reporterName: 'm', reason: 'spam', status: 'pending' };
+        await expect('control: ordinary player report still works', function () { return setDoc(doc(member, 'reports', 'rep_ok'), normalReport); }, true);
+        await expect('forge room report via source', function () { return setDoc(doc(member, 'reports', 'rep_f1'), Object.assign({}, normalReport, { source: 'pvp_private_room' })); }, false);
+        await expect('forge room report context', function () { return setDoc(doc(member, 'reports', 'rep_f2'), Object.assign({}, normalReport, { contextMessages: [{ name: 'h', text: 'fake' }] })); }, false);
+        await expect('forge serverWritten flag', function () { return setDoc(doc(member, 'reports', 'rep_f3'), Object.assign({}, normalReport, { serverWritten: true })); }, false);
+        await expect('forge roomOwnerUid', function () { return setDoc(doc(member, 'reports', 'rep_f4'), Object.assign({}, normalReport, { roomOwnerUid: 'host1' })); }, false);
+        await expect('forge roomId / messageId', function () { return setDoc(doc(member, 'reports', 'rep_f5'), Object.assign({}, normalReport, { roomId: 'roomAAAAAAAA', messageId: 'm1' })); }, false);
+        await expect('forge contextCount / roomCode', function () { return setDoc(doc(member, 'reports', 'rep_f6'), Object.assign({}, normalReport, { contextCount: 3, roomCode: 'ABCDEFGH' })); }, false);
+        await expect('member edits a stored report', function () { return updateDoc(doc(member, 'reports', 'rep_ok'), { serverWritten: true }); }, false);
+        await expect('outsider reads reports', function () { return getDoc(doc(outsider, 'reports', 'rep_ok')); }, false);
+        // Outsiders cannot read rooms or write room messages (regression guards).
+        await expect('outsider reads room (again)', function () { return getDoc(room(outsider)); }, false);
+        await expect('member posts message directly (again)', function () {
+            return setDoc(doc(member, 'pvp_private_rooms', 'roomAAAAAAAA', 'messages', 'm3'), { uid: 'mem1', name: 'm', text: 'hi', createdAtMs: now });
+        }, false);
+        await expect('host edits own host ban list', function () { return setDoc(doc(host, 'pvp_room_owners', 'host1'), { bannedUids: [] }); }, false);
+
         await expect('control: ordinary own-profile update still works', function () { return updateDoc(doc(outsider, 'users', 'out1'), { ghostMode: true }); }, true);
     } finally {
         await env.cleanup();

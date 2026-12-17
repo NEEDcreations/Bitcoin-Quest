@@ -97,10 +97,12 @@ function makeDb(seed) {
             add: async function (d) { const r = docRef(p + '/auto' + String(++autoId).padStart(8, '0') + 'x'); writeSet(r.path, d); return r; },
             orderBy: function (f, dir) { return colRef(p, Object.assign({}, q, { order: [f, dir || 'asc'] })); },
             limit: function (n) { return colRef(p, Object.assign({}, q, { limit: n })); },
+            where: function (f, op, v) { return colRef(p, Object.assign({}, q, { where: (q.where || []).concat([[f, op, v]]) })); },
             get: async function () {
                 const depth = p.split('/').length + 1;
                 let docs = [];
                 store.forEach(function (v, k) { if (k.indexOf(p + '/') === 0 && k.split('/').length === depth) docs.push(snap(k)); });
+                (q.where || []).forEach(function (w) { docs = docs.filter(function (d) { return w[1] === '==' && d.data()[w[0]] === w[2]; }); });
                 if (q.order) docs.sort(function (a, b) { const x = a.data()[q.order[0]], y = b.data()[q.order[0]]; return q.order[1] === 'desc' ? y - x : x - y; });
                 if (q.limit) docs = docs.slice(0, q.limit);
                 return { docs: docs, size: docs.length, empty: !docs.length };
@@ -372,7 +374,159 @@ test('rooms: reports go to the reports collection with the last messages (server
     assert.strictEqual(notes[0][1].type, 'pvp_room_report');
     assert.strictEqual(notes[0][1].reportId, out.reportId);
     assert.ok(notes[0][1].text.indexOf('host1') === -1, 'no uid in the alert text');
+    assert.strictEqual(rep.serverWritten, true, 'server marks its own report');
+    assert.ok(!('roomCode' in rep), 'no invite code in the snapshot');
+    assert.ok(rep.contextMessages.every(function (m) { return !('uid' in m) && typeof m.name === 'string'; }), 'snapshot keeps author names, not uids');
+    assert.deepStrictEqual(Object.keys(rep).filter(function (k) { return /Uid$/.test(k); }).sort(), ['reportedUid', 'reporterUid', 'roomOwnerUid']);
 });
+
+test('rooms: a report must name a player and a message from that room', async function () {
+    const e = roomEnv({ 'users/gone1': { username: 'GoneOne' } });
+    const r = await openRoom(e);
+    await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'));
+    await e.h.pvpRoomJoin({ code: r.code }, ctx('gone1'));
+    e.db.store.set('pvp_private_rooms/' + r.roomId + '/messages/msgleft1', { uid: 'left1', name: 'LeftOne', text: 'bye', createdAtMs: NOW });
+    e.db.store.set('pvp_private_rooms/otherroom123/messages/msgother1', { uid: 'out1', name: 'Out', text: 'elsewhere', createdAtMs: NOW });
+    await rejects(e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', reportedUid: 'out1' }, ctx('mem1')), 'invalid-argument', 'not_in_room');
+    await rejects(e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', messageId: 'msgother1' }, ctx('mem1')), 'not-found', 'bad_message');
+    await rejects(e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', messageId: 'nosuchmsg' }, ctx('mem1')), 'not-found', 'bad_message');
+    // A player who left after posting can still be reported (message author).
+    const a = await e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', reportedUid: 'left1' }, ctx('mem1'));
+    assert.strictEqual(e.db.store.get('reports/' + a.reportId).reportedUid, 'left1');
+    // Reporting a message fills in its author.
+    const b = await e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', messageId: 'msgleft1' }, ctx('mem1'));
+    assert.strictEqual(e.db.store.get('reports/' + b.reportId).reportedUid, 'left1');
+    // A kicked player can still be reported.
+    await e.h.pvpRoomKick({ roomId: r.roomId, uid: 'gone1' }, ctx('host1'));
+    const c = await e.h.pvpRoomReport({ roomId: r.roomId, reason: 'spam', reportedUid: 'gone1' }, ctx('mem1'));
+    assert.strictEqual(e.db.store.get('reports/' + c.reportId).reportedUid, 'gone1');
+});
+
+test('rooms: a kicked player cannot join the host\'s next room', async function () {
+    const e = roomEnv();
+    const r = await openRoom(e);
+    await e.h.pvpRoomJoin({ code: r.code }, ctx('mem1'));
+    await e.h.pvpRoomKick({ roomId: r.roomId, uid: 'mem1' }, ctx('host1'));
+    assert.deepStrictEqual(e.db.store.get('pvp_room_owners/host1').bannedUids, ['mem1']);
+    await e.h.pvpRoomClose({ roomId: r.roomId }, ctx('host1'));
+    const r2 = await openRoom(e);
+    assert.notStrictEqual(r2.roomId, r.roomId);
+    assert.deepStrictEqual(e.db.store.get('pvp_room_owners/host1').bannedUids, ['mem1'], 'creating a new room keeps the ban list');
+    await rejects(e.h.pvpRoomJoin({ code: r2.code }, ctx('mem1')), 'permission-denied', 'removed');
+    const ok = await e.h.pvpRoomJoin({ code: r2.code }, ctx('out1'));
+    assert.strictEqual(ok.joined, true);
+});
+
+test('rooms: a join to an expired room frees its invite code', async function () {
+    const e = roomEnv();
+    const r = await openRoom(e);
+    assert.ok(e.db.store.has('pvp_room_codes/' + r.code));
+    const late = rooms.makePvpRoomHandlers({ db: e.db, admin: fakeAdmin, HttpsError: HttpsError, now: function () { return NOW + rooms.LIMITS.roomTtlMs + 1; } });
+    await rejects(late.pvpRoomJoin({ code: r.code }, ctx('mem1')), 'failed-precondition', 'closed');
+    assert.ok(!e.db.store.has('pvp_room_codes/' + r.code), 'expired code doc deleted');
+});
+
+test('rooms: closed until Jan 3, except admins and the staging QA override', async function () {
+    const BEFORE = Date.UTC(2026, 11, 20, 15, 0, 0);
+    function env(extra, seed) {
+        const db = makeDb(Object.assign({ 'users/host1': { username: 'HostOne' }, 'premium_entitlements/host1': Object.assign({}, PREMIUM_ENT, { subscriptionUntilMs: BEFORE + 86400000 }) }, seed || {}));
+        const h = rooms.makePvpRoomHandlers(Object.assign({ db: db, admin: fakeAdmin, HttpsError: HttpsError, now: function () { return BEFORE; } }, extra || {}));
+        return { db: db, h: h };
+    }
+    assert.strictEqual(require('../functions/src/premiumPricing').PERKS_START_MS, Date.UTC(2027, 0, 3, 5));
+    let e = env();
+    await rejects(e.h.pvpRoomCreate({}, ctx('host1')), 'failed-precondition', 'not_started');
+    await rejects(e.h.pvpRoomJoin({ code: 'ABCDEFGH' }, ctx('mem1')), 'failed-precondition', 'not_started');
+    await rejects(e.h.pvpRoomReady({ roomId: 'roomAAAAAAAA', ready: true }, ctx('mem1')), 'failed-precondition', 'not_started');
+    // Admin bypass.
+    e = env();
+    const ar = await e.h.pvpRoomCreate({}, ctx('adm1', { admin: true }));
+    assert.ok(ar.roomId);
+    // Staging override doc, staging only.
+    const ov = { 'epoch_pass_config/staging': { startMs: BEFORE - 1000, startDay: '2026-12-19' } };
+    e = env({}, ov);
+    await rejects(e.h.pvpRoomCreate({}, ctx('host1')), 'failed-precondition', 'not_started');
+    e = env({ isStaging: true }, ov);
+    assert.ok((await e.h.pvpRoomCreate({}, ctx('host1'))).roomId);
+    e = env({ isStaging: true }, { 'epoch_pass_config/staging': { pvpRoomsOpen: true } });
+    assert.ok((await e.h.pvpRoomCreate({}, ctx('host1'))).roomId);
+    e = env({ isStaging: true }, { 'epoch_pass_config/staging': { startMs: BEFORE + 86400000, startDay: '2026-12-21' } });
+    await rejects(e.h.pvpRoomCreate({}, ctx('host1')), 'failed-precondition', 'not_started');
+});
+
+// Executes the trigger wiring: loads functions/index.js with the v2 Firestore
+// trigger factory stubbed and _seedGuardRetry instrumented to remember the
+// label each wrapped handler was built with.
+function loadSeedGuardTriggers(mutate) {
+    const Module = require('module');
+    const fnDir = path.join(root, 'functions');
+    const idx = path.join(fnDir, 'index.js');
+    let src = fs.readFileSync(idx, 'utf8');
+    const def = 'function _seedGuardRetry(fn, label) {\n    return function (event) {';
+    assert.strictEqual(src.split(def).length, 2, '_seedGuardRetry definition found once');
+    src = src.replace(def, 'function _seedGuardRetry(fn, label) {\n    const __w = function (event) {')
+        .replace('            function () { return seedGuardServer.alertRetryDrop(label); });\n    };\n}',
+            '            function () { return seedGuardServer.alertRetryDrop(label); });\n    };\n    (global.__ppvpRetryLabels = global.__ppvpRetryLabels || new Map()).set(__w, label);\n    return __w;\n}');
+    assert.ok(src.indexOf('__ppvpRetryLabels') !== -1, 'instrumented');
+    if (mutate) src = mutate(src);
+    const calls = [];
+    const stubTrigger = function () {
+        calls.push(Array.prototype.slice.call(arguments));
+        return function () {};
+    };
+    const realLoad = Module._load;
+    Module._load = function (req) {
+        if (req === 'firebase-functions/v2/firestore') {
+            return { onDocumentCreated: stubTrigger, onDocumentWritten: stubTrigger, onDocumentUpdated: stubTrigger, onDocumentDeleted: stubTrigger };
+        }
+        return realLoad.apply(this, arguments);
+    };
+    const saved = { GCLOUD_PROJECT: process.env.GCLOUD_PROJECT, FIREBASE_CONFIG: process.env.FIREBASE_CONFIG };
+    process.env.GCLOUD_PROJECT = 'demo-premium-perks';
+    process.env.FIREBASE_CONFIG = JSON.stringify({ projectId: 'demo-premium-perks', storageBucket: 'demo-premium-perks.appspot.com' });
+    delete global.__ppvpRetryLabels;
+    try {
+        const m = new Module(idx, module);
+        m.filename = idx;
+        m.paths = Module._nodeModulePaths(fnDir);
+        m._compile(src, idx);
+        return { calls: calls, labels: global.__ppvpRetryLabels || new Map(), exports: m.exports };
+    } finally {
+        Module._load = realLoad;
+        Object.keys(saved).forEach(function (k) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; });
+    }
+}
+function roomTriggerWiring(loaded) {
+    const hit = loaded.calls.filter(function (a) {
+        return a[0] && typeof a[0] === 'object' && a[0].document === 'pvp_private_rooms/{roomId}/messages/{mid}';
+    });
+    if (hit.length !== 1) return { ok: false, why: 'trigger count ' + hit.length };
+    const a = hit[0];
+    if (a.length !== 2) return { ok: false, why: 'extra argument on onDocumentCreated' };
+    if (a[0].retry !== true) return { ok: false, why: 'retry off' };
+    const label = loaded.labels.get(a[1]);
+    if (label !== 'private PvP room') return { ok: false, why: 'label ' + label };
+    return { ok: true };
+}
+test('rooms: the room seed-guard trigger is wired with retry and its own label (executed)', function () {
+    const loaded = loadSeedGuardTriggers();
+    assert.ok(loaded.exports.pvpRoomReport, 'index.js exports the room callables');
+    assert.deepStrictEqual(roomTriggerWiring(loaded), { ok: true });
+    // A misplaced label (passed to onDocumentCreated, as on the older triggers) is caught.
+    const moved = loadSeedGuardTriggers(function (src) {
+        const good = "    return null;\n}, 'private PvP room'));";
+        assert.strictEqual(src.split(good).length, 2);
+        return src.replace(good, "    return null;\n}), 'private PvP room');");
+    });
+    assert.strictEqual(roomTriggerWiring(moved).ok, false, 'misplaced label detected');
+    const noRetryWrap = loadSeedGuardTriggers(function (src) {
+        return src.replace("retry: true }, _seedGuardRetry(async (event) => {\n    if (!event.data) return null;\n    const data = event.data.data() || {};\n    await seedGuardServer.handleMessage({\n        channel: 'pvp_room'",
+            "retry: true }, (async (event) => {\n    if (!event.data) return null;\n    const data = event.data.data() || {};\n    await seedGuardServer.handleMessage({\n        channel: 'pvp_room'")
+            .replace("    return null;\n}, 'private PvP room'));", "    return null;\n}));");
+    });
+    assert.strictEqual(roomTriggerWiring(noRetryWrap).ok, false, 'missing retry wrapper detected');
+});
+
 test('rooms: ready writes a server-owned waiting entry; members only', async function () {
     const e = roomEnv();
     const r = await openRoom(e);

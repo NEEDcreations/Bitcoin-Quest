@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const pvpFlow = require('./pvpFlow');
 const { offsetDateKey } = require('./offsetDay');
 const premiumAccess = require('./premiumAccess');
+const premiumPricing = require('./premiumPricing');
 
 const MIN = 60 * 1000;
 const HOUR = 60 * MIN;
@@ -41,6 +42,7 @@ const LIMITS = Object.freeze({
     reportsPerHour: 10,
     reportContextMessages: 25,     // last messages copied into a report
     readyPerMinute: 20,
+    hostBanListMax: 200,           // kicked players remembered per host
 });
 
 const COL = Object.freeze({
@@ -88,12 +90,14 @@ function isMember(room, uid) {
     return !!room && Array.isArray(room.memberUids) && room.memberUids.indexOf(uid) !== -1;
 }
 
-// Pure: may this caller join this room right now?
-function planJoin(room, uid, nowMs) {
+// Pure: may this caller join this room right now? hostBanned = the host's
+// ban list (pvp_room_owners/{host}.bannedUids), which outlives one room.
+function planJoin(room, uid, nowMs, hostBanned) {
     if (!room) return { ok: false, code: 'not-found', why: 'no_room' };
     if (!roomOpen(room, nowMs)) return { ok: false, code: 'failed-precondition', why: 'closed' };
     if (isMember(room, uid)) return { ok: true, already: true };
-    if (Array.isArray(room.bannedUids) && room.bannedUids.indexOf(uid) !== -1) {
+    if ((Array.isArray(room.bannedUids) && room.bannedUids.indexOf(uid) !== -1)
+        || (Array.isArray(hostBanned) && hostBanned.indexOf(uid) !== -1)) {
         return { ok: false, code: 'permission-denied', why: 'removed' };
     }
     const max = Number(room.maxMembers) || LIMITS.maxMembers;
@@ -120,7 +124,7 @@ function reportContext(docs) {
         const m = (typeof d.data === 'function' ? d.data() : d) || {};
         return {
             id: d.id || '',
-            uid: typeof m.uid === 'string' ? m.uid : '',
+            // Display name only: no per-message author uid in the snapshot.
             name: typeof m.name === 'string' ? m.name.slice(0, 40) : '',
             text: typeof m.text === 'string' ? m.text.slice(0, LIMITS.messageMaxLen) : '',
             createdAtMs: Number(m.createdAtMs) || 0,
@@ -140,6 +144,30 @@ function makePvpRoomHandlers(deps) {
     const scanSeed = deps.scanSeed || function () { return false; };
     const seedGuardServer = deps.seedGuardServer || null;
     const newId = deps.newId || function () { return db.collection(COL.rooms).doc().id; };
+    const isStaging = deps.isStaging === true;
+    const perksStartMs = Number(deps.perksStartMs) > 0 ? Number(deps.perksStartMs) : premiumPricing.PERKS_START_MS;
+
+    // Private rooms open with the other Premium perks (Jan 3, 2027 12:00 AM ET).
+    // Admins, and on staging the QA override doc epoch_pass_config/staging
+    // (a start at or before now, or pvpRoomsOpen: true), can use them early.
+    async function roomsOpenFor(auth, nowMs) {
+        if (nowMs >= perksStartMs) return true;
+        if (premiumAccess.isAdminAuth(auth)) return true;
+        if (!isStaging) return false;
+        try {
+            const s = await db.collection('epoch_pass_config').doc('staging').get();
+            const o = s.exists ? (s.data() || {}) : null;
+            if (!o) return false;
+            if (o.pvpRoomsOpen === true) return true;
+            const st = Number(o.startMs);
+            return st > 0 && st <= nowMs;
+        } catch (e) { return false; }
+    }
+    async function requireRoomsOpen(auth, nowMs) {
+        if (!(await roomsOpenFor(auth, nowMs))) {
+            throw fail('failed-precondition', 'Private PvP rooms open on Jan 3, 2027.', 'not_started');
+        }
+    }
 
     function fail(code, message, reason) {
         const e = new HttpsError(code, message, reason ? { reason: reason } : undefined);
@@ -206,6 +234,7 @@ function makePvpRoomHandlers(deps) {
         requireRealAccount(auth, 'open a private room');
         const uid = auth.uid;
         const nowMs = now();
+        await requireRoomsOpen(auth, nowMs);
         await requireUnlocked(uid);
         const access = await premiumAccess.readPremium(db, auth, nowMs, null, 'pvpRooms');
         if (!access.premium) throw fail('permission-denied', 'Private rooms are a Premium perk. Anyone can join one with an invite.', 'not_premium');
@@ -256,7 +285,8 @@ function makePvpRoomHandlers(deps) {
                     };
                     tx.create(roomRef, room);
                     tx.create(codeRef, { roomId: roomId, createdAtMs: nowMs });
-                    tx.set(ownerRef, { openRoomId: roomId, day: day, createsToday: createsToday + 1, updatedAtMs: nowMs });
+                    // merge: keep the host's ban list (bannedUids).
+                    tx.set(ownerRef, { openRoomId: roomId, day: day, createsToday: createsToday + 1, updatedAtMs: nowMs }, { merge: true });
                     return Object.assign(roomView(roomId, room, uid), { existing: false });
                 });
             } catch (e) {
@@ -276,6 +306,7 @@ function makePvpRoomHandlers(deps) {
         const auth = requireAuth(context);
         const uid = auth.uid;
         const nowMs = now();
+        await requireRoomsOpen(auth, nowMs);
         await requireUnlocked(uid);
         const code = normalizeCode(data && data.code);
         // Every attempt is charged, so a wrong code costs the guesser too.
@@ -292,15 +323,25 @@ function makePvpRoomHandlers(deps) {
         if (!ROOM_ID_RE.test(roomId)) throw fail('not-found', 'No open room with that code.', 'no_room');
         const name = await displayName(uid, auth, data && data.name);
         const roomRef = db.collection(COL.rooms).doc(roomId);
+        const codeRef = db.collection(COL.codes).doc(code);
         return db.runTransaction(async function (tx) {
             const snap = await tx.get(roomRef);
             const room = snap.exists ? snap.data() : null;
-            const plan = planJoin(room, uid, nowMs);
+            const codeNow = await tx.get(codeRef);
+            let hostBanned = [];
+            if (room && room.ownerUid && room.ownerUid !== uid) {
+                const ownerSnap = await tx.get(db.collection(COL.owners).doc(room.ownerUid));
+                hostBanned = ownerSnap.exists ? ((ownerSnap.data() || {}).bannedUids || []) : [];
+            }
+            const plan = planJoin(room, uid, nowMs, hostBanned);
             if (!plan.ok) {
-                const msg = plan.why === 'full' ? 'This room is full.'
-                    : plan.why === 'removed' ? 'The host removed you from this room.'
-                    : 'This room is closed.';
-                throw fail(plan.code, msg, plan.why);
+                // Expired or closed room: free its invite code (lazy cleanup).
+                if ((plan.why === 'closed' || plan.why === 'no_room') && codeNow.exists
+                    && String((codeNow.data() || {}).roomId || '') === roomId) {
+                    tx.delete(codeRef);
+                }
+                // Returned, not thrown: a throw would roll back the code cleanup.
+                return { joinFail: { code: plan.code, why: plan.why } };
             }
             if (!plan.already) {
                 const upd = {
@@ -315,6 +356,15 @@ function makePvpRoomHandlers(deps) {
             view.joined = !plan.already;
             view.canChat = !premiumAccess.isAnonymous(auth);
             return view;
+        }).then(function (res) {
+            if (res && res.joinFail) {
+                const why = res.joinFail.why;
+                const msg = why === 'full' ? 'This room is full.'
+                    : why === 'removed' ? 'The host removed you from this room.'
+                    : 'This room is closed.';
+                throw fail(res.joinFail.code, msg, why);
+            }
+            return res;
         });
     }
 
@@ -390,8 +440,16 @@ function makePvpRoomHandlers(deps) {
             const room = snap.data();
             if (room.ownerUid !== auth.uid) throw fail('permission-denied', 'Only the host can remove players.', 'not_owner');
             if (!roomOpen(room, nowMs)) throw fail('failed-precondition', 'This room is closed.', 'closed');
+            const ownerRef = db.collection(COL.owners).doc(auth.uid);
+            const ownerSnap = await tx.get(ownerRef);
+            const banned = ownerSnap.exists ? ((ownerSnap.data() || {}).bannedUids || []) : [];
             if (!isMember(room, target)) return { removed: false };
             await removeMember(tx, roomRef, room, target, nowMs, true);
+            // Host-level ban: a kicked player cannot join this host's next room either.
+            if (banned.indexOf(target) === -1) {
+                const next = banned.concat([target]).slice(-LIMITS.hostBanListMax);
+                tx.set(ownerRef, { bannedUids: next, updatedAtMs: nowMs }, { merge: true });
+            }
             return { removed: true };
         });
     }
@@ -404,6 +462,7 @@ function makePvpRoomHandlers(deps) {
         const roomId = roomIdArg(data);
         const nowMs = now();
         const ready = !!(data && data.ready === true);
+        if (ready) await requireRoomsOpen(auth, nowMs);
         if (ready) await requireUnlocked(uid);
         const roomRef = db.collection(COL.rooms).doc(roomId);
         const lobbyRef = roomRef.collection('lobby').doc(uid);
@@ -505,6 +564,30 @@ function makePvpRoomHandlers(deps) {
         const room = roomSnap.exists ? roomSnap.data() : null;
         if (!room || !isMember(room, uid)) throw fail('permission-denied', 'Only players in this room can report it.', 'not_member');
 
+        // messageId must be a message in this room.
+        let reportedMsg = null;
+        if (messageId) {
+            const mSnap = await roomRef.collection('messages').doc(messageId).get();
+            if (!mSnap.exists) throw fail('not-found', 'That message is not in this room.', 'bad_message');
+            reportedMsg = mSnap.data() || {};
+        }
+        // reportedUid must be in this room: a member, a removed player, or the
+        // author of a message still in the room.
+        let reportedUidFinal = reportedUid;
+        if (!reportedUidFinal && reportedMsg && typeof reportedMsg.uid === 'string') reportedUidFinal = reportedMsg.uid;
+        if (reportedUidFinal === uid) throw fail('invalid-argument', 'Invalid player.');
+        if (reportedUid && reportedUidFinal) {
+            const inRoom = isMember(room, reportedUidFinal)
+                || (Array.isArray(room.bannedUids) && room.bannedUids.indexOf(reportedUidFinal) !== -1)
+                || reportedUidFinal === room.ownerUid;
+            let authored = !!(reportedMsg && reportedMsg.uid === reportedUidFinal);
+            if (!inRoom && !authored) {
+                const q = await roomRef.collection('messages').where('uid', '==', reportedUidFinal).limit(1).get();
+                authored = !q.empty;
+            }
+            if (!inRoom && !authored) throw fail('invalid-argument', 'That player is not in this room.', 'not_in_room');
+        }
+
         const charged = await db.runTransaction(async function (tx) {
             const c = await chargeRate(tx, 'report', uid, LIMITS.reportsPerHour, HOUR, nowMs);
             if (c.ok) c.apply();
@@ -515,20 +598,17 @@ function makePvpRoomHandlers(deps) {
         const recent = await roomRef.collection('messages').orderBy('createdAtMs', 'desc').limit(LIMITS.reportContextMessages).get();
         const ctx = reportContext(recent.docs);
         let reportedName = '';
-        if (reportedUid && room.members && room.members[reportedUid]) reportedName = String(room.members[reportedUid].name || '');
-        if (!reportedName && messageId) {
-            const hit = ctx.filter(function (m) { return m.id === messageId; })[0];
-            if (hit) reportedName = hit.name;
-        }
+        if (reportedUidFinal && room.members && room.members[reportedUidFinal]) reportedName = String(room.members[reportedUidFinal].name || '');
+        if (!reportedName && reportedMsg) reportedName = String(reportedMsg.name || '').slice(0, 40);
         const reporterName = (room.members && room.members[uid] && room.members[uid].name) || '';
         const reportRef = db.collection(COL.reports).doc();
         const batch = db.batch();
         batch.set(reportRef, {
             source: 'pvp_private_room',
+            serverWritten: true,
             roomId: roomId,
-            roomCode: room.code || '',
             roomOwnerUid: room.ownerUid || '',
-            reportedUid: reportedUid || null,
+            reportedUid: reportedUidFinal || null,
             reportedName: reportedName,
             messageId: messageId || null,
             reporterUid: uid,
