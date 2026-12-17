@@ -2131,6 +2131,79 @@
                 <p class="home-sats-note">Optional small Lightning sats are for adults 18+ only. Caps and rules are in the <a href="/terms.html" target="_blank" rel="noopener" style="color:var(--accent);">Terms</a>.</p>
                 <span id="homeTopicCount" hidden>Bitcoin topics</span>
                 </div>
+                <!-- Experience Mode card space: when the "New: choose how much you see" card
+                     will show (intro seen or onboarding done, card not dismissed), reserve its exact
+                     space before first paint with an inert copy of the card. onboarding.js swaps the
+                     real card in (or removes this copy) in the same task, so nothing below moves. -->
+                <script>
+                (function () {
+                    try {
+                        var ls = window.localStorage;
+                        if (ls.getItem('btc_mode_card_dismissed') === '1') return;
+                        if (ls.getItem('btc_intro_seen') !== '1' && ls.getItem('btc_onboarding_done') !== 'true') return;
+                        var inner = document.currentScript && document.currentScript.parentNode;
+                        if (!inner) return;
+                        if (!document.getElementById('bqModeCardReserveStyles')) {
+                            var st = document.createElement('style');
+                            st.id = 'bqModeCardReserveStyles';
+                            st.textContent = "#bqModeCardReserve{position:relative;z-index:1;width:100%;box-sizing:border-box;margin:0 0 16px;padding:14px;background:var(--card-bg,#0f172a);border:1px solid var(--border,#1e293b);border-radius:16px;color:var(--text,#e2e8f0);}.bq-mode-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;}.bq-mode-card-title{margin:0;font-size:1.05rem;line-height:1.3;font-weight:800;color:var(--heading,#f8fafc);}.bq-mode-card-dismiss{min-width:44px;min-height:44px;border:none;background:transparent;color:var(--text-muted,#94a3b8);font-size:1.1rem;cursor:pointer;font-family:inherit;border-radius:10px;}.bq-mode-card-grid{display:block;}.bq-mode-card-grid button{min-height:44px;padding:10px 12px;border-radius:12px;border:1px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;text-align:left;}.bq-mode-card-grid button[aria-pressed=\"true\"]{border:2px solid var(--accent,#f7931a);color:var(--accent,#f7931a);}.bq-mode-option{margin:0 0 8px;}.bq-mode-option>button{display:block;width:100%;text-align:left;min-height:44px;padding:12px;border-radius:12px;border:2px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-family:inherit;font-size:16px;line-height:1.35;cursor:pointer;}.bq-mode-option>button[aria-pressed=\"true\"]{border-color:var(--accent,#f7931a);}.bq-mode-option .bq-mode-name{font-weight:800;font-size:16px;color:var(--heading,#f8fafc);}.bq-mode-keep-note{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.35);color:var(--text,#e2e8f0);font-size:14px;line-height:1.4;}.bq-mode-option .bq-mode-summary{margin-top:4px;font-size:14px;font-weight:500;color:#94a3b8;}.bq-mode-option,.bq-mode-option ul,.bq-mode-option li{text-align:left;}.bq-mode-option .bq-mode-flag{font-weight:700;color:var(--accent,#f7931a);}.bq-mode-option details{margin-top:4px;}.bq-mode-option summary{min-height:44px;display:flex;align-items:center;padding:8px 12px;font-size:14px;font-weight:800;cursor:pointer;color:var(--accent,#f7931a);}.bq-mode-option li{font-size:13px;line-height:1.4;margin:0 0 6px;color:var(--text,#e2e8f0);}.bq-mode-option ul{margin:0 0 8px;padding:0 12px 0 28px;}.bq-mode-card-grid{display:block;}@media (max-width:360px){.bq-mode-option .bq-mode-summary,.bq-mode-option li{font-size:12px;}}#bqModeCardReserve{pointer-events:none;}body:has(#tosModal.open) #bqModeCardReserve{display:none !important;}";
+                            (document.head || document.documentElement).appendChild(st);
+                        }
+                        function ok(m) { return m === 'lite' || m === 'beginner' || m === 'intermediate' || m === 'advanced'; }
+                        var stored = '';
+                        try { stored = ls.getItem('btc_experience_mode') || ''; } catch (e) {}
+                        if (!ok(stored)) stored = '';
+                        var rec = '';
+                        try { var q = JSON.parse(ls.getItem('btc_mode_quiz') || 'null'); if (q && q.rec && ok(q.rec)) rec = q.rec; } catch (e) {}
+                        var preselect = stored || 'beginner';
+                        var slot = document.createElement('section');
+                        slot.id = 'bqModeCardReserve';
+                        slot.setAttribute('aria-hidden', 'true');
+                        slot.setAttribute('inert', '');
+                        slot.innerHTML = '<div class="bq-mode-card-head"><h2 class="bq-mode-card-title">New: choose how much you see</h2><button type="button" class="bq-mode-card-dismiss" tabindex="-1">\u2715</button></div><div class="bq-mode-card-grid">' + "<div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"lite\" aria-pressed=\"false\"><div class=\"bq-mode-name\">📖 Lite</div><div class=\"bq-mode-summary\">Just the learning. Games, badges and leaderboards are hidden, but your XP and badges still count and show normally when you switch modes.</div></button><details><summary>What's included</summary><ul><li>On: Topics, quests, and Nacho</li><li>On: Quiz, trivia, and poll</li><li>On: Timechain TV and its music</li><li>Hidden: Badge list and badge popups</li><li>Hidden: Leaderboard</li><li>Hidden: Games, forum, and extra apps</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li><li>XP and the XP-to-sats claim stay, and XP shows in notifications with how you earned it</li><li>You stay ranked; leaderboards are just hidden</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"beginner\" aria-pressed=\"true\" data-recommended=\"1\"><div class=\"bq-mode-name\">🌱 Guided<span class=\"bq-mode-flag\"> · Recommended</span></div><div class=\"bq-mode-summary\">A calm start with the essentials and a few extras.</div></button><details><summary>What's included</summary><ul><li>On: Global Chat</li><li>On: Badge list and badge popups</li><li>On: Satoshi's Favor strip</li><li>Hidden: Games, forum, and extra apps</li><li>Hidden: Daily spin</li><li>Hidden: Favor banners and winner popups</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"intermediate\" aria-pressed=\"false\"><div class=\"bq-mode-name\">📘 Balanced</div><div class=\"bq-mode-summary\">Most features, fewer popups.</div></button><details><summary>What's included</summary><ul><li>On: Daily spin</li><li>On: Games, forum, and extra apps</li><li>On: Say hi, Flex, and price guesses</li><li>Hidden: Favor banners and winner popups</li><li>Hidden: Raid boss card</li><li>Hidden: Quote, donate, and the activity ticker</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"advanced\" aria-pressed=\"false\"><div class=\"bq-mode-name\">🔥 Everything</div><div class=\"bq-mode-summary\">Every app, game and event.</div></button><details><summary>What's included</summary><ul><li>On: Daily spin banner</li><li>On: Favor banners and winner popups</li><li>On: Raid boss card</li><li>Nothing is hidden</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><p class=\"bq-mode-keep-note\">Your XP and badges count in every mode, Lite too. Switch modes anytime and they all show normally.</p>" + '</div>';
+                        var opts = slot.querySelectorAll('.bq-mode-option > button[data-mode]');
+                        for (var i = 0; i < opts.length; i++) {
+                            var btn = opts[i], id = btn.getAttribute('data-mode');
+                            btn.setAttribute('tabindex', '-1');
+                            var on = stored ? stored === id : preselect === id;
+                            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                            btn.removeAttribute('data-recommended');
+                            var name = btn.querySelector('.bq-mode-name');
+                            var old = name.querySelector('.bq-mode-flag');
+                            if (old) old.parentNode.removeChild(old);
+                            var flag = '';
+                            if (stored && on) flag = ' (current)';
+                            else if (stored ? id === (rec || 'beginner') : (on || id === (rec || 'beginner'))) {
+                                flag = rec ? ' \u00b7 Recommended for you' : ' \u00b7 Recommended';
+                                btn.setAttribute('data-recommended', '1');
+                            }
+                            if (flag) {
+                                var f = document.createElement('span');
+                                f.className = 'bq-mode-flag';
+                                f.textContent = flag;
+                                name.appendChild(f);
+                            }
+                        }
+                        var sums = slot.querySelectorAll('summary');
+                        for (var j = 0; j < sums.length; j++) sums[j].setAttribute('tabindex', '-1');
+                        var bar = document.getElementById('bqHomeModeBar');
+                        var hero = document.getElementById('homeHero');
+                        if (bar && bar.parentNode === inner) inner.insertBefore(slot, bar.nextSibling);
+                        else if (hero && hero.parentNode === inner) inner.insertBefore(slot, hero.nextSibling);
+                        else inner.insertBefore(slot, inner.firstChild);
+                        window.bqReleaseModeCardReserve = function () {
+                            var s = document.getElementById('bqModeCardReserve');
+                            if (s && s.parentNode) s.parentNode.removeChild(s);
+                        };
+                        /* Safety net: if onboarding.js never swaps or releases it, drop it after load. */
+                        window.addEventListener('load', function () {
+                            setTimeout(function () {
+                                if (typeof window.bqRefreshModeCard !== 'function' && window.bqReleaseModeCardReserve) window.bqReleaseModeCardReserve();
+                            }, 8000);
+                        });
+                    } catch (e) {}
+                })();
+                </script>
                 <div id="bqAadsHome" class="bq-ad-slot bq-ad-slot-home" hidden aria-label="Advertisement"></div>
                 <div id="patchNotesBanner" class="pn-banner" role="region" aria-label="What's new" hidden>
                     <div class="pn-row" id="pnBannerRow">
