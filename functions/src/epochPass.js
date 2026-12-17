@@ -207,7 +207,7 @@ function makeEpochPassHandlers(deps) {
         if (!started && !adminPreview) return { visible: false, startsAtMs: season.startMs };
         const guest = premiumAccess.isAnonymous(auth);
         const [access, progressSnap] = await Promise.all([
-            premiumAccess.readPremium(db, auth, nowMs),
+            premiumAccess.readPremium(db, auth, nowMs, null, 'epochPass'),
             db.collection(COL.progress).doc(progressDocId(season.id, uid)).get(),
         ]);
         const seasonXp = started && !guest ? await seasonXpFor(uid, season, nowMs) : 0;
@@ -284,7 +284,7 @@ function makeEpochPassHandlers(deps) {
             if (claimSnap.exists) throw fail('already-exists', 'Already claimed.', 'already_claimed');
             let access = { premium: false, ent: null };
             if (track === 'premium') {
-                access = await premiumAccess.readPremium(db, auth, nowMs, tx);
+                access = await premiumAccess.readPremium(db, auth, nowMs, tx, 'epochPass');
                 if (!access.premium) throw fail('permission-denied', 'The Premium track needs Premium.', 'not_premium');
             }
             let walletSnap = null;

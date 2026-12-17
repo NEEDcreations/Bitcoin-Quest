@@ -207,7 +207,7 @@ function makePvpRoomHandlers(deps) {
         const uid = auth.uid;
         const nowMs = now();
         await requireUnlocked(uid);
-        const access = await premiumAccess.readPremium(db, auth, nowMs);
+        const access = await premiumAccess.readPremium(db, auth, nowMs, null, 'pvpRooms');
         if (!access.premium) throw fail('permission-denied', 'Private rooms are a Premium perk. Anyone can join one with an invite.', 'not_premium');
         const ownerName = await displayName(uid, auth, '');
 

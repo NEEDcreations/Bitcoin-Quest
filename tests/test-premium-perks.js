@@ -619,6 +619,43 @@ test('Embers rollover: unused monthly Embers roll over, capped at 300 banked, on
 });
 
 // ---------------------------------------------------------------- client + rules wiring
+test('admin perks follow hasPremiumPerkAccess: admin claim gets rooms and the Epoch Premium track, never No Ads or sats claims', async function () {
+    const admin = ctx('adm9', { admin: true }).auth;
+    ['pvpRooms', 'epochPass', undefined].forEach(function (perk) {
+        assert.strictEqual(premiumAccess.premiumFromEntitlement(admin, null, NOW, perk).premium, true, 'admin ' + perk);
+    });
+    assert.strictEqual(premiumAccess.premiumFromEntitlement(admin, null, NOW, 'noAds').premium, false, 'admins always see ads');
+    assert.strictEqual(premiumAccess.premiumFromEntitlement(admin, null, NOW, 'satsClaims').premium, false, 'admin claim adds no sats claims');
+    assert.strictEqual(premiumAccess.premiumFromEntitlement(admin, PREMIUM_ENT, NOW, 'satsClaims').premium, true, 'paid admin keeps paid sats claims');
+    assert.strictEqual(premiumAccess.premiumFromEntitlement(ctx('g', { anon: true, admin: true }).auth, null, NOW, 'pvpRooms').premium, false, 'guest');
+    assert.strictEqual(premiumAccess.premiumFromEntitlement({ uid: 'u', token: {}, admin: true }, null, NOW, 'pvpRooms').premium, false, 'bare admin flag is not the claim');
+    // Same answers as #506's shared helper when it is present.
+    let shared = null;
+    try { shared = require('../functions/src/premiumPerks'); } catch (e) { shared = null; }
+    if (shared) {
+        [admin, ctx('x').auth].forEach(function (a) {
+            [null, PREMIUM_ENT].forEach(function (ent) {
+                ['pvpRooms', 'epochPass', 'noAds', 'satsClaims'].forEach(function (perk) {
+                    assert.strictEqual(premiumAccess.premiumFromEntitlement(a, ent, NOW, perk).premium,
+                        shared.hasPremiumPerkAccess({ ent: ent, nowMs: NOW, auth: a, perk: perk }), perk);
+                });
+            });
+        });
+    }
+    const e = roomEnv({});
+    const r = await e.h.pvpRoomCreate({}, ctx('adm9', { admin: true }));
+    assert.strictEqual(e.db.store.get('pvp_private_rooms/' + r.roomId).premiumVia, 'admin');
+});
+test('admin Embers follow the paid Embers rules (like paid Premium)', async function () {
+    const admin = ctx('adm8', { admin: true }).auth;
+    assert.strictEqual(premiumAccess.embersFromEntitlement(admin, null, NOW), true, 'admin with no record = paid member');
+    const trial = Object.assign({}, PREMIUM_ENT, { trialUntilMs: NOW + 86400000 });
+    assert.strictEqual(premiumAccess.embersFromEntitlement(admin, trial, NOW), false, 'admin on a trial record gets no Embers');
+    const canceled = Object.assign({}, PREMIUM_ENT, { autoRenew: false });
+    assert.strictEqual(premiumAccess.embersFromEntitlement(admin, canceled, NOW), false, 'admin with canceled renewal gets no Embers');
+    const e = passEnv(Object.assign(points('adm8', 800, 2), { 'premium_entitlements/adm8': trial }));
+    await rejects(e.h.claimEpochPassReward({ seasonId: 's1_2027', tier: 1, track: 'premium' }, ctx('adm8', { admin: true })), 'failed-precondition', 'embers_unavailable');
+});
 test('client: rooms UI and pass UI call the server; pass hidden before Jan 3', function () {
     const roomsUi = fs.readFileSync(path.join(root, 'pvp-private-rooms.js'), 'utf8');
     ['pvpRoomCreate', 'pvpRoomJoin', 'pvpRoomSendMessage', 'pvpRoomReport', 'pvpRoomLeave', 'pvpRoomKick', 'pvpRoomClose'].forEach(function (n) {
