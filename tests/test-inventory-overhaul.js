@@ -150,7 +150,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2859'
     assert.ok(rails.includes("k === 'inventory'"));
     assert.ok(!rails.includes('MIN_VIEWPORT = 1279'));
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2864'"));    assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2865'"));    assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
     const card = read('today-card.js');
     assert.ok(card.includes("tab === 'nook' && !sub"));
     assert.ok(card.includes('window.openNookInventory()'));
