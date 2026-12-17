@@ -986,7 +986,8 @@ test('LOW wiring: App Check on all four callables, own freeze step-up action, st
     const fns = fs.readFileSync(path.join(root, 'functions/src/favorBlockClaimsFns.js'), 'utf8');
     assert.ok(/const claimFavorBlock = functionsV1\.runWith\(\{\s*enforceAppCheck: true,/.test(fns));
     ['myFavorEpochClaims', 'adminSetFavorClaims', 'adminFreezeFavorEpoch'].forEach(function (n) {
-        assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true \\}\\)').test(fns), n);
+        // Dec 17: the admin callables also run as their own runtime account (no secrets).
+        assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true(?:, serviceAccount: runtimeSa\\(.' + n + '.\\))? \\}\\)').test(fns), n);
     });
     assert.ok(/requireAdminStepUp\(secondFactor\.stamp\(data, context\), 'adminFreezeFavorEpoch'\)/.test(fns));
     const sf = fs.readFileSync(path.join(root, 'functions/src/secondFactor.js'), 'utf8');
