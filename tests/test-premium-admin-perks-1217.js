@@ -293,12 +293,20 @@ test('sats claims: admin perk path never writes the entitlement or the users.pre
     const before = dump(a.db);
     await a.h.getPremiumStatus({}, ctx('adm', ADMIN));
     await a.h.getPremiumStatus({}, ctx('plain'));
-    assert.strictEqual(dump(a.db), before, 'getPremiumStatus writes nothing');
+    // #508: getPremiumStatus syncs the cosmetic Premium flair (users.premiumFlair)
+    // for admins. That is not the entitlement or the users.premium mirror, so
+    // compare with the flair field left out.
+    const noFlair = (d) => JSON.stringify(JSON.parse(d).map(function (e) {
+        if (e[1] && typeof e[1] === 'object') delete e[1].premiumFlair;
+        return e;
+    }));
+    assert.strictEqual(noFlair(dump(a.db)), noFlair(before), 'getPremiumStatus writes nothing but the cosmetic flair');
     await a.h.claimPremiumAllowance({}, ctx('adm', ADMIN));
     // The only admin writes are the cosmetic Embers wallet and its ledger.
     const changed = Array.from(a.db.store.keys()).filter(function (k) { return before.indexOf(JSON.stringify([k, a.db.store.get(k)])) === -1; });
     changed.forEach(function (k) {
-        assert.ok(k.indexOf('premium_allowance/') === 0 || k.indexOf('premium_allowance_ledger/') === 0, 'unexpected write ' + k.split('/')[0]);
+        const flairOnly = k === 'users/adm' && JSON.stringify(Object.assign({}, a.db.store.get(k), { premiumFlair: undefined })) === JSON.stringify({ over18: true });
+        assert.ok(flairOnly || k.indexOf('premium_allowance/') === 0 || k.indexOf('premium_allowance_ledger/') === 0, 'unexpected write ' + k.split('/')[0]);
     });
     assert.strictEqual(a.db.store.has('premium_entitlements/adm'), false);
     assert.strictEqual(a.db.store.get('users/adm').premium, undefined);

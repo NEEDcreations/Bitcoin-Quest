@@ -132,10 +132,10 @@ t('recordDailyVisit decides the Premium freeze on the server and writes server-o
     const start = idx.indexOf('exports.recordDailyVisit');
     const body = idx.slice(start, idx.indexOf('recordDailyVisit failed', start));
     assert.ok(body.includes("t.get(db.collection('premium_entitlements').doc(uid))"));
-    assert.ok(body.includes('premiumPerks.perkStatus(', 1));
+    assert.ok(body.includes('premiumStreakFlair.perkStatus(', 1));
     assert.ok(body.includes('context.auth.token'));
     assert.ok(body.includes('usedPremiumFreeze = true'));
-    assert.ok(body.includes('updateData[premiumPerks.FREEZE_FIELD] = premiumPerks.freezeUseRecord('));
+    assert.ok(body.includes('updateData[premiumStreakFlair.FREEZE_FIELD] = premiumStreakFlair.freezeUseRecord('));
     assert.ok(!/data\.(premium|freeze)/.test(body), 'client input is not read');
 });
 

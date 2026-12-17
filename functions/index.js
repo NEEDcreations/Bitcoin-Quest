@@ -57,7 +57,7 @@ const { testPushTargetAllowed } = require('./src/pushPrefs');
 const { createPredictionJobs } = require('./src/predictionJobs');
 const predictionJobs = createPredictionJobs(db, admin, { sendPush: sendUserPush });
 const streakBoard = require('./src/streakBoard');
-const premiumPerks = require('./src/premiumStreakFlair');
+const premiumStreakFlair = require('./src/premiumStreakFlair');
 const outageStreakRestore = require('./src/outageStreakRestore');
 const questBoard = require('./src/questBoard');
 const bipBreakthrough = require('./src/bipBreakthrough');
@@ -4393,11 +4393,11 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             const premiumEntSnap = await t.get(db.collection('premium_entitlements').doc(uid));
             // Premium config (perksStartAtMs), read before any write.
             const premiumCfgSnap = await t.get(db.collection('premium_config').doc('settings'));
-            const premiumPerksStartAtMs = require('./src/premiumPricing').normalizeConfig(premiumCfgSnap.exists ? premiumCfgSnap.data() : null).perksStartAtMs;
-            const premiumPerk = premiumPerks.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs, premiumPerksStartAtMs);
-            const wantFlair = premiumPerks.flairFor(premiumPerk);
-            const flairPatch = premiumPerks.sameFlair(user[premiumPerks.FLAIR_FIELD] || null, wantFlair)
-                ? null : { [premiumPerks.FLAIR_FIELD]: wantFlair };
+            const premiumPerkStartAtMs = require('./src/premiumPricing').normalizeConfig(premiumCfgSnap.exists ? premiumCfgSnap.data() : null).perksStartAtMs;
+            const premiumPerk = premiumStreakFlair.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs, premiumPerkStartAtMs);
+            const wantFlair = premiumStreakFlair.flairFor(premiumPerk);
+            const flairPatch = premiumStreakFlair.sameFlair(user[premiumStreakFlair.FLAIR_FIELD] || null, wantFlair)
+                ? null : { [premiumStreakFlair.FLAIR_FIELD]: wantFlair };
 
             const planned = outageStreakRestore.planVisit(user, today, qualifier, nowMs);
 
@@ -4443,7 +4443,7 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             // freeze is saved. Server-decided from the entitlement / admin claim.
             let usedPremiumFreeze = false;
             if (!step.alreadyVisited && !usedFreeze && newStreak === 1 && oldStreak > 1
-                && premiumPerks.premiumFreezeApplies(Object.assign({}, visitUser, { streak: oldStreak }), today, premiumPerk.eligible, nowMs)) {
+                && premiumStreakFlair.premiumFreezeApplies(Object.assign({}, visitUser, { streak: oldStreak }), today, premiumPerk.eligible, nowMs)) {
                 newStreak = oldStreak + 1;
                 usedPremiumFreeze = true;
             }
@@ -4482,7 +4482,7 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
                 Object.assign(updateData, outageStreakRestore.visitRestoreFields(nowMs));
             }
             if (usedPremiumFreeze) {
-                updateData[premiumPerks.FREEZE_FIELD] = premiumPerks.freezeUseRecord(user, today, nowMs);
+                updateData[premiumStreakFlair.FREEZE_FIELD] = premiumStreakFlair.freezeUseRecord(user, today, nowMs);
             }
             // Keep the public Premium flair in step with the entitlement / admin claim.
             if (flairPatch) Object.assign(updateData, flairPatch);
@@ -4514,9 +4514,9 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
                 usedFreeze: usedFreeze,
                 usedPremiumFreeze: usedPremiumFreeze,
                 premiumFreezesLeft: premiumPerk.eligible
-                    ? Math.max(0, premiumPerks.freezesLeft(user, nowMs) - (usedPremiumFreeze ? 1 : 0))
+                    ? Math.max(0, premiumStreakFlair.freezesLeft(user, nowMs) - (usedPremiumFreeze ? 1 : 0))
                     : 0,
-                premiumFreezesPerMonth: premiumPerks.PREMIUM_STREAK_FREEZES_PER_MONTH,
+                premiumFreezesPerMonth: premiumStreakFlair.PREMIUM_STREAK_FREEZES_PER_MONTH,
                 bonusTickets: bonusTickets,
                 totalVisits: (user.totalVisits || 0) + 1,
                 restored: !!planned.restoreApplied,
@@ -4527,7 +4527,7 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
         // Premium / Founders' badges: granted by the server from the entitlement
         // or the admin claim. awardBadge is idempotent (already-earned is a no-op).
         try {
-            const perkIds = premiumPerks.badgesFor(result._premiumPerk);
+            const perkIds = premiumStreakFlair.badgesFor(result._premiumPerk);
             for (const bid of perkIds) {
                 await awardBadge(db, admin, uid, bid, { verified: true, source: 'premium_perk' });
             }
@@ -6077,7 +6077,7 @@ const PUBLIC_PROFILE_FIELDS = [
     // boardSnapshots.publicProfileOf mirrors it only while the tag is held.
     'rankTag',
     // Premium / Founders' flair ({ kind, expiresAtMs }). Server-written by
-    // premium.js writeEntitlement and recordDailyVisit (premiumPerks).
+    // premium.js writeEntitlement and recordDailyVisit (premiumStreakFlair).
     'premiumFlair',
 ];
 
