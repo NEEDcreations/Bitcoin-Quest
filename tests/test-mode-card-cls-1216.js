@@ -54,7 +54,7 @@ function staticChecks() {
                 assert.ok(at > h.indexOf('<div id="homeHero">'), f);
                 const bar = h.indexOf('<section id="bqHomeModeBar"');
                 if (bar > 0) assert.ok(at > bar, f + ' reserve script before the bar placeholder');
-                assert.ok(at < h.indexOf('<div id="bqAadsHome"'), f);
+                assert.ok(at > h.indexOf('<div id="bqAadsHome"'), f);
             }
         }],
         ['onboarding.js swaps or releases the reserve', () => {
