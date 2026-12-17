@@ -47,6 +47,10 @@
     var lastPreviewTry = 0;
     var PREVIEW_INTERVAL = 3 * 60 * 1000;
     var chatTries = 0;
+    var chatRetryTimer = null;
+    function clearPreviewRetry() {
+        if (chatRetryTimer) { clearTimeout(chatRetryTimer); chatRetryTimer = null; }
+    }
     var authShown = null;
     var fitQueued = 0;
 
@@ -422,10 +426,16 @@
         if (typeof window.refreshHomeChatPreview === 'function') {
             var started = false;
             try { started = window.refreshHomeChatPreview() !== false; } catch (e) { started = true; }
-            if (started) { lastPreviewTry = Date.now(); return; }
+            if (started) { lastPreviewTry = Date.now(); chatTries = 0; clearPreviewRetry(); return; }
         }
-        // global-chat.js or Firestore not ready yet: retry for up to about 2 minutes.
-        if (chatTries++ < 40) setTimeout(function () { if (active) startChatFeed(); }, 3000);
+        // global-chat.js or Firestore not ready yet, or the read was skipped (60 s gap,
+        // a read already running, hidden tab; L1 on #500): keep one retry chain going,
+        // every 3 s, while the preview is on screen and still has no messages.
+        if (chatRetryTimer || window._bqChatPreview) return;
+        if (chatTries++ < 40) chatRetryTimer = setTimeout(function () {
+            chatRetryTimer = null;
+            if (active && !window._bqChatPreview) startChatFeed();
+        }, 3000);
     }
     var previewWasVisible = false;
     function syncChatPreview() {
@@ -510,6 +520,7 @@
             if (window._bqChatPreview) { try { window._bqChatPreview = null; } catch (e) {} }
             previewWasVisible = false;
             chatTries = 0;
+            clearPreviewRetry();
             return;
         }
         refreshTop(); startChatFeed();
@@ -594,6 +605,7 @@
         document.removeEventListener('bq:chat-preview', paintChat);
         document.removeEventListener('visibilitychange', syncChatPreview);
         previewWasVisible = false;
+        clearPreviewRetry();
     }
     function fits() {
         if (window.innerWidth < MIN_VIEWPORT) return false;

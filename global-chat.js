@@ -4433,10 +4433,12 @@ var _homePreviewAt = 0;
 var _homePreviewBusy = false;
 var HOME_PREVIEW_MIN_GAP = 60 * 1000;
 function refreshHomeChatPreview() {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
     if (typeof db === 'undefined' || !db) return false;
     var now = Date.now();
-    if (_homePreviewBusy || now - _homePreviewAt < HOME_PREVIEW_MIN_GAP) return;
+    // L1 (#500): a skipped read returns false so desktop-rails.js does not count it
+    // as started and keeps its 3 s retry until the read can run.
+    if (_homePreviewBusy || now - _homePreviewAt < HOME_PREVIEW_MIN_GAP) return false;
     _homePreviewBusy = true;
     _homePreviewAt = now;
     db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
