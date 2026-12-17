@@ -236,6 +236,28 @@
         return hasIgnorable(v) || hasMarkup(v);
     }
 
+    // True when removing the characters that normalization strips (combining
+    // marks, blank-looking characters, invisibles) joins letters that were
+    // apart, and the joined letters read as a seed phrase.
+    function joinedByRemovedChars(text) {
+        var v = String(text == null ? "" : text);
+        var w = stripBlanksRaw(v).replace(IGNORABLE_RE, "");
+        IGNORABLE_RE.lastIndex = 0;
+        try { w = w.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
+        if (w === v) return false;
+        var parts = w.split(/[^A-Za-z0-9]+/);
+        for (var i = 0; i < parts.length; i++) {
+            var tok = parts[i];
+            if (tok.length < CONCAT_MIN_LEN || !/^[A-Za-z]+$/.test(tok)) continue;
+            var words = segmentLetters(tok.toLowerCase());
+            if (!words || words.length < MIN_RUN) continue;
+            var uniq = Object.create(null), nd = 0;
+            for (var j = 0; j < words.length; j++) if (!uniq[words[j]]) { uniq[words[j]] = true; nd++; }
+            if (nd >= 9) return true;
+        }
+        return false;
+    }
+
     // Markup reading: emphasis markers and simple tags are removed, so a
     // marker placed inside a word does not split it.
     var MARKUP_RE = /[_*~]|<\/?[a-z]+>|\]\(/i;
@@ -543,6 +565,10 @@
         var lock = false;
         if (hasWordSeparator(text)) {
             for (var k = 0; k < modes.length && !lock; k++) lock = scanOf(text, modes[k], true).hit;
+            // Separators that normalization removes (combining marks, blanks,
+            // invisibles) can leave the words joined, so the hit then comes
+            // only from the run-together split. Those forms still lock.
+            if (!lock) lock = joinedByRemovedChars(text);
         }
         return { hit: true, wordCount: a.wordCount, lock: lock };
     }
