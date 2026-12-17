@@ -831,7 +831,10 @@ function placeInvitePill() {
     if (state === 'min' || state === 'guest') {
         top = _inviteClampTop(top, pillH);
         card.style.top = top + 'px';
-        if (today) today.style.marginTop = Math.round(pillH + 12) + 'px';
+        // Desktop: the guest invite is the inline #todayInviteGuest button and the minimized
+        // pill sits at the right edge around mid-screen, so the 52px above Today only pushed
+        // the page down (layout shift). Keep the margin on phones only.
+        if (today) today.style.marginTop = (window.innerWidth || 0) > 900 ? '' : Math.round(pillH + 12) + 'px';
         _nudgeInvitePill(card);
     } else if (today) {
         card.style.top = '';
