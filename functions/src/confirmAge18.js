@@ -11,6 +11,7 @@
 // reset (step-up) clears it so the prompt can be shown again.
 
 const kidsAccount = require('../kids-account');
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 const THROTTLE_MS = 30000;
 const THROTTLE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -425,8 +426,8 @@ function bindConfirmAge18(functionsV1, deps) {
     return {
         confirmAge18: functionsV1.runWith(opts).https.onCall(handlers.confirmAge18),
         confirmAgeUnder18: functionsV1.runWith(opts).https.onCall(handlers.confirmAgeUnder18),
-        adminUnconfirmAge18: functionsV1.runWith(opts).https.onCall(handlers.adminUnconfirmAge18),
-        adminResetAge18: functionsV1.runWith(opts).https.onCall(handlers.adminResetAge18)
+        adminUnconfirmAge18: functionsV1.runWith(Object.assign({}, opts, { secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminUnconfirmAge18') })).https.onCall(handlers.adminUnconfirmAge18),
+        adminResetAge18: functionsV1.runWith(Object.assign({}, opts, { secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminResetAge18') })).https.onCall(handlers.adminResetAge18)
     };
 }
 

@@ -986,7 +986,9 @@ test('LOW wiring: App Check on all four callables, own freeze step-up action, st
     const fns = fs.readFileSync(path.join(root, 'functions/src/favorBlockClaimsFns.js'), 'utf8');
     assert.ok(/const claimFavorBlock = functionsV1\.runWith\(\{\s*enforceAppCheck: true,/.test(fns));
     ['myFavorEpochClaims', 'adminSetFavorClaims', 'adminFreezeFavorEpoch'].forEach(function (n) {
-        assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true \\}\\)').test(fns), n);
+        // Dec 17: the admin step-up callables also bind TOTP_ENCRYPTION_KEY and their own runtime account.
+        assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true(?:, secrets: \\[.TOTP_ENCRYPTION_KEY.\\], serviceAccount: runtimeSa\\(.' + n + '.\\))? \\}\\)').test(fns), n);
+        if (n !== 'myFavorEpochClaims') assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true, secrets: \\[.TOTP_ENCRYPTION_KEY.\\]').test(fns), n + ' binds TOTP_ENCRYPTION_KEY');
     });
     assert.ok(/requireAdminStepUp\(secondFactor\.stamp\(data, context\), 'adminFreezeFavorEpoch'\)/.test(fns));
     const sf = fs.readFileSync(path.join(root, 'functions/src/secondFactor.js'), 'utf8');
@@ -1205,7 +1207,10 @@ test('wiring: adminResolveFavorReview needs admin + fresh step-up every call, Ap
     assert.ok(/requireAdmin\(context\);\s*const secondFactor = require\('\.\/secondFactor'\);\s*await secondFactor\.requireAdminStepUp\(secondFactor\.stamp\(data, context\), 'adminResolveFavorReview'\);/.test(fns));
     assert.ok(/adminResolveFavorReview: true/.test(fs.readFileSync(path.join(root, 'functions/src/secondFactor.js'), 'utf8')));
     const decl = fns.slice(fns.indexOf('const adminResolveFavorReview'), fns.indexOf('.https.onCall', fns.indexOf('const adminResolveFavorReview')));
-    assert.ok(decl.indexOf('secrets') === -1 && decl.indexOf('nwcUrlSecret') === -1, 'never binds the wallet secret');
+    // Dec 17: binds TOTP_ENCRYPTION_KEY for the step-up decrypt; still never the wallet secret.
+    assert.ok(decl.indexOf('nwcUrlSecret') === -1 && decl.indexOf('NWC_URL') === -1, 'never binds the wallet secret');
+    const declSecrets = decl.match(/secrets:\s*\[([^\]]*)\]/);
+    assert.ok(!declSecrets || declSecrets[1].replace(/[\s']/g, '') === 'TOTP_ENCRYPTION_KEY', 'only TOTP_ENCRYPTION_KEY may be bound');
     const ks = require(path.join(root, 'functions/src/killSwitch.js'));
     assert.ok(ks.gatedNames().indexOf('adminResolveFavorReview') !== -1);
     assert.ok(/exports\.adminResolveFavorReview = favorBlockClaimFns\.adminResolveFavorReview;/.test(fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8')));
@@ -1298,7 +1303,8 @@ test('wiring: claimFavorBlock is kill-switch gated, step-up action exists, stagi
     const sfSrc = fs.readFileSync(path.join(root, 'functions/src/secondFactor.js'), 'utf8');
     assert.ok(/claimFavorBlock: true/.test(sfSrc) && /adminSetFavorClaims: true/.test(sfSrc));
     const fns = fs.readFileSync(path.join(root, 'functions/src/favorBlockClaimsFns.js'), 'utf8');
-    assert.ok(fns.includes('secrets: staging ? [deletionHmacSecret] : [deletionHmacSecret, nwcUrlSecret]'));
+    // Dec 17: plus TOTP_ENCRYPTION_KEY for the fresh step-up; staging still never binds NWC_URL.
+    assert.ok(fns.includes("secrets: (staging ? [deletionHmacSecret] : [deletionHmacSecret, nwcUrlSecret]).concat(['TOTP_ENCRYPTION_KEY'])"));
     assert.ok(/if \(staging\) \{[\s\S]{0,250}if \(nwcUrl\(\)\) throw[\s\S]{0,80}if \(cfg\.mockWallet !== true\)/.test(fns));
     assert.ok(/Mock wallet is staging only/.test(fns));
     const idx = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
