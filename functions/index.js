@@ -10301,7 +10301,7 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
         freshCreate: true,
     });
     return null;
-}), 'global chat');
+}, 'global chat'));
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10314,7 +10314,7 @@ exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/
         freshCreate: true,
     });
     return null;
-}), 'GGs');
+}, 'GGs'));
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10335,7 +10335,7 @@ exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{
         ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
-}), 'global chat edit');
+}, 'global chat edit'));
 // DM edits (if a DM message is ever updated) get the same check.
 exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
@@ -10343,7 +10343,7 @@ exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid
     const data = after.data() || {};
     if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
     return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
-}), 'DM edit');
+}, 'DM edit'));
 // The DM preview (lastMessage) is written by participants on the conversation
 // doc itself, so it gets its own guard. The preview is hidden. The rules make
 // lastSenderUid the writer, so a preview with no backing message locks that
@@ -10380,7 +10380,7 @@ exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{ci
         ids: [event.params.cid, 'preview', String(event.id || '')],
     });
     return null;
-}), 'DM preview');
+}, 'DM preview'));
 // Server-side create time of a trigger snapshot (ms), so a client-written
 // createdAt cannot move a message out of the cross-message window.
 function _seedGuardCreateMs(snap) {
@@ -10418,7 +10418,7 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     const data = event.data.data() || {};
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'DM');
+}, 'DM'));
 // Forum, marketplace, notifications, and bios. Same delete / lock / alert
 // path as chat. A locked account is also stopped by the rules. Edits that
 // do not change the scanned text are ignored, and our own redaction write
@@ -10451,7 +10451,7 @@ exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postI
     const data = event.data.data() || {};
     await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum post');
+}, 'forum post'));
 exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10461,13 +10461,13 @@ exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{p
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum post edit');
+}, 'forum post edit'));
 exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum reply');
+}, 'forum reply'));
 exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10477,13 +10477,13 @@ exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum reply edit');
+}, 'forum reply edit'));
 exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace listing');
+}, 'marketplace listing'));
 exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10493,7 +10493,7 @@ exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'marketplace listing edit');
+}, 'marketplace listing edit'));
 exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10502,7 +10502,7 @@ exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketpla
     const seller = await accountLock.resolveMarketMessageSeller(db, data);
     await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace message');
+}, 'marketplace message'));
 exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10510,7 +10510,7 @@ exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{
     // The recipient is not locked: they did not write the text.
     await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'notification');
+}, 'notification'));
 exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10539,7 +10539,7 @@ exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry:
         });
     }
     return null;
-}), 'profile bio');
+}, 'profile bio'));
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
     runWith: { enforceAppCheck: true },
     functionsV1: functionsV1,
