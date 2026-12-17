@@ -147,8 +147,12 @@ function runRails(o) {
     global.setInterval = (f, ms) => { intervals.push({ f, ms }); return intervals.length; };
     global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
     const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    const authCbs = [];
+    const authObj = { currentUser: o.authUser || null, onAuthStateChanged(cb) { authCbs.push(cb); cb(this.currentUser); return () => {}; } };
+    if (o.withAuth) win.auth = authObj;
     new Function('window', 'document', rails)(win, global.document);
-    return { win, els, calls, docEl, intervals, listeners, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
+    return { win, els, calls, docEl, intervals, listeners, authCbs,
+        authChange(user) { authObj.currentUser = user; authCbs.forEach((cb) => cb(user)); }, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
         restore() { Date.now = realNow; } };
 }
 
@@ -230,6 +234,78 @@ test('"Say hi" stays only as the empty state once a read found no messages', () 
 test('paintChat no longer picks the placeholder from hasUsedChat', () => {
     const paint = slice(rails, 'function paintChat()', 'function chatPreviewVisible');
     assert.ok(!paint.includes('hasUsedChat'));
+});
+
+
+// QA (Dec 17, LOW on #483): fresh sign-in on the same page left the rail Chat card
+// on "Sign in to say hi to the community." Local stubs only, no accounts.
+const REAL_USER = { uid: 'stub-user', isAnonymous: false };
+
+test('auth change to signed in re-renders the Chat card even before the signed-in class lands', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        assert.strictEqual(r.authCbs.length, 1, 'one auth listener');
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+        assert.strictEqual(r.calls.preview, 0);
+        r.authChange(REAL_USER); // class not added yet
+        const html = r.els.bqRailChat.innerHTML;
+        assert.ok(/Waiting for messages/.test(html), html);
+        assert.ok(!/Sign in to say hi/.test(html), html);
+        assert.ok(r.calls.preview >= 1, 'preview read requested on sign-in');
+        r.win._bqChatPreview = [{ name: 'Ada', text: 'hello everyone' }];
+        firePreview(r);
+        assert.ok(/hello everyone/.test(r.els.bqRailChat.innerHTML));
+    } finally { r.restore(); }
+});
+
+test('sign-out puts the guest text back, drops the old preview, and the next sign-in reads again', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        r.win._bqChatPreview = [{ name: 'Ada', text: 'old session message' }];
+        firePreview(r);
+        assert.ok(/old session message/.test(r.els.bqRailChat.innerHTML));
+        r.docEl.classList.remove('home-signed-in');
+        r.authChange(null);
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+        assert.ok(!r.win._bqChatPreview, 'previous preview dropped on sign-out');
+        const before = r.calls.preview;
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+        assert.ok(r.calls.preview > before, 'fresh read after signing back in');
+    } finally { r.restore(); }
+});
+
+test('repeated sign-ins and rail re-evaluations do not add auth or preview listeners', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        for (let i = 0; i < 3; i++) {
+            r.authChange(REAL_USER);
+            r.win._bqRails.evaluate();
+            r.authChange(null);
+            r.win._bqRails.evaluate();
+        }
+        assert.strictEqual(r.authCbs.length, 1, 'still one auth listener');
+        assert.strictEqual((r.listeners['bq:chat-preview'] || []).length, 1, 'one preview listener');
+        assert.strictEqual((r.listeners['visibilitychange'] || []).length, 1, 'one visibility listener');
+    } finally { r.restore(); }
+});
+
+test('anonymous sessions, the authenticator hold and an account switch stay on the guest text', () => {
+    for (const setup of [
+        (r) => r.authChange({ uid: 'anon', isAnonymous: true }),
+        (r) => { r.win._btcTotpHold = true; r.authChange(REAL_USER); },
+        (r) => { r.win._btcHoldGuestUntilProfile = true; r.authChange(REAL_USER); }
+    ]) {
+        const r = runRails({ signedOut: true, withAuth: true });
+        try {
+            setup(r);
+            assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.strictEqual(r.calls.preview, 0, 'no preview read');
+        } finally { r.restore(); }
+    }
 });
 
 Promise.all(pending).then(() => {

@@ -59,7 +59,41 @@
     function $(id) { return document.getElementById(id); }
     function isSignedIn() {
         var h = document.documentElement, b = document.body;
-        return !!((h && h.classList.contains('home-signed-in')) || (b && b.classList.contains('home-signed-in')));
+        if ((h && h.classList.contains('home-signed-in')) || (b && b.classList.contains('home-signed-in'))) return true;
+        return authUserSignedIn();
+    }
+    // QA (Dec 17): after a fresh sign-in on the same page, the signed-in class
+    // can lag behind Firebase Auth, so the Chat card kept the guest text.
+    // A real (non-anonymous) auth user counts as signed in, except while the
+    // authenticator check or an account switch keeps the guest home on purpose.
+    function authUserSignedIn() {
+        try {
+            if (window._btcTotpHold || window._btcHoldGuestUntilProfile) return false;
+            var a = window.auth || (window.firebase && typeof window.firebase.auth === 'function' ? window.firebase.auth() : null);
+            var u = a && a.currentUser;
+            return !!(u && !u.isAnonymous);
+        } catch (e) { return false; }
+    }
+    // One auth listener for the page. It only re-syncs the rail content.
+    var authWatched = false;
+    var authWatchTries = 0;
+    function watchAuth() {
+        if (authWatched) return;
+        var a = null;
+        try { a = window.auth || (window.firebase && typeof window.firebase.auth === 'function' ? window.firebase.auth() : null); } catch (e) { a = null; }
+        if (!a || typeof a.onAuthStateChanged !== 'function') {
+            // Firebase Auth not loaded yet: check again for up to about a minute.
+            if (authWatchTries++ < 60) setTimeout(watchAuth, 1000);
+            return;
+        }
+        authWatched = true;
+        try {
+            a.onAuthStateChanged(function () {
+                if (!active) return;
+                syncAuthContent(false);
+                syncChatPreview();
+            });
+        } catch (e) {}
     }
     // How many leaderboard rows fit in the rail once the other right-rail
     // blocks (bitcoin, ad, gaps, heading) have taken their space. Never 0.
@@ -469,7 +503,15 @@
         if (!force && authShown === signed) return;
         authShown = signed;
         paintStreak(); paintTop(); paintChat(); paintBtc();
-        if (!signed) { hideInvBadge(); return; }
+        if (!signed) {
+            hideInvBadge();
+            // Signed out: drop the previous player's preview so the next sign-in
+            // starts from "Waiting for messages…" and asks for a fresh read.
+            if (window._bqChatPreview) { try { window._bqChatPreview = null; } catch (e) {} }
+            previewWasVisible = false;
+            chatTries = 0;
+            return;
+        }
         refreshTop(); startChatFeed();
         if (typeof window.paintInventoryBadge === 'function') window.paintInventoryBadge();
     }
@@ -609,6 +651,7 @@
         }
         placePhoneLogo();
         evaluate();
+        watchAuth();
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
     else init();
