@@ -424,7 +424,7 @@ test('clips are muted 3-5s files and the service worker is v2855', function () {
         assert.strictEqual(audio.trim(), '');
     });
     var sw = read('sw.js');
-    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2864'") !== -1);
+    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2865'") !== -1);
     assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2850'"), -1);
     assert.strictEqual(sw.indexOf("const CACHE_NAME = 'btc-archive-v2830'"), -1);
     var quests = read('quests.js');

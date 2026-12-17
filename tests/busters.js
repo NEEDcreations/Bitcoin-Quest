@@ -1,4 +1,4 @@
-// Cache-buster pin. #499 seed guard ship: SW btc-archive-v2864, bundle.min.js 20261217_v2864 (other v2863 pins unchanged).
+// Cache-buster pin. #512 Christmas music ship: SW btc-archive-v2865, seasonal-themes.js 20261217_v2865, bundle.min.js stays 20261217_v2864 (other v2863 pins unchanged).
 // Cache-buster pin. Batch v2863 (#483, #488, #490, #489, #491, #492): SW btc-archive-v2863 (live v2861; v2862 is for #487). bundle.min.js, desktop-rails.js, global-chat.js and onboarding.js are 20261216_v2863.
 // Cache-buster pin. PR #486 live ship (cipher mark-paid budget, faction prize cap): SW btc-archive-v2861 (live was v2860). ranking.js and faction-race-prizes.js are 20261216_v2861. Other files keep their pins.
 // Cache-buster pin. Scaling counters: SW btc-archive-v2860 (v2851 is #472, v2852 is #473, v2853 is #452, v2849 is #474; live gh-pages is v2850). bundle.min.js, global-chat.js, notifications.js and ranking.js are 20261210_v2860. gifting.js stays 20261210_v2850. today-card.js and desktop-rails.js stay 20261210_v2848.
@@ -67,7 +67,7 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
 
 test('service worker cache is v2854', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2864'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2865'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2860'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2849'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2848'"))
@@ -796,7 +796,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2864');
+    assert.ok(swVersion && swVersion[1] === 'v2865');
     assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
@@ -1099,7 +1099,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261216_v2863'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2864'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2865'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2718'"));
