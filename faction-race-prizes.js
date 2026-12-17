@@ -66,6 +66,9 @@
         pot = pot || { recipients: [], excluded: [] };
         var h = '<div style="font-weight:800;margin:10px 0 4px;">' + esc(title) + ' · pot of sats ' + fmt(pot.pot) + ' · allocated ' + fmt(pot.satsTotal) +
             (pot.balanced ? ' ✅' : ' ⚠️ does not add up') + '</div>';
+        if (pot.cappedUnspentSats > 0) {
+            h += '<div style="font-size:.7rem;color:var(--text-muted);margin-bottom:4px">' + fmt(pot.cappedUnspentSats) + ' sats stay unspent: no share can be above the ' + fmt(pot.shareCapSats) + ' sats monthly budget.</div>';
+        }
         h += '<div style="overflow-x:auto"><table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="text-align:left;color:var(--text-muted)"><th>#</th><th>Player</th><th>uid</th><th>Contribution</th><th>Share</th><th>Sats</th><th>Status</th></tr>';
         (pot.recipients || []).forEach(function (r, i) {
             var st = statusById && statusById['frace_' + raceId + '_' + side + '_' + r.uid];
@@ -102,22 +105,12 @@
         h += potTable('Winners', d.winners, statusById, d.raceId, 'winners');
         h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers');
         if (!d.dryRun) {
-            var anyFail = Object.keys(statusById).some(function (k) { return !statusById[k].ok; });
-            h += '<button id="frpApprove" style="margin-top:10px;padding:10px 16px;border-radius:10px;border:none;background:#eab308;color:#1a1300;font-weight:900;cursor:pointer">' +
-                (d.payoutStatus === 'awaiting_admin_approval' ? '✅ Approve &amp; pay' : (anyFail ? '🔁 Retry failed' : '✔ Approved')) + '</button>' +
+            // Approve & pay is hidden: adminApproveFactionPayout is not exported
+            // until it requires a single-use admin step-up (Red Team #325, #486).
+            h += '<div id="frpApprovePending" style="margin-top:10px;font-size:.72rem;font-weight:700;color:#eab308">Payout approval pending security step-up.</div>' +
                 '<div style="font-size:.66rem;color:var(--text-muted);margin-top:4px">Each player then claims their sats to their own Lightning Address. Every sats safety check runs again at claim time.</div>';
         }
         h += '</div>';
         el.innerHTML = h;
-        var btn = document.getElementById('frpApprove');
-        if (btn) btn.onclick = async function () {
-            if (!confirm('Approve the pot of sats for ' + d.raceId + '?')) return;
-            btn.disabled = true; btn.textContent = 'Approving…';
-            try {
-                var res = (await call('adminApproveFactionPayout', { raceId: d.raceId, confirm: 'APPROVE ' + d.raceId })).data;
-                if (typeof showToast === 'function') showToast(res.failed ? res.failed + ' failed. Tap Retry.' : 'Approved. Players can claim now.');
-            } catch (e) { if (typeof showToast === 'function') showToast('Approve failed.'); }
-            window.renderFactionPrizeAdmin(el);
-        };
     };
 })();
