@@ -190,7 +190,10 @@
     // Blank-looking characters read as a word break: Hangul fillers, braille
     // blank, and the Unicode spaces. NFKC already turns NBSP and U+2000-200A
     // into a space; they are listed so the rule holds without NFKC too.
-    var BLANK_RE = /[\u3164\u115F\u1160\uFFA0\u2800\u2000-\u200A\u00A0\u202F]/g;
+    // Blank-looking characters also include the ideographic space U+3000, the
+    // medium mathematical space U+205F, the object replacement character
+    // U+FFFC and the interlinear annotation marks U+FFF9-FFFB (#487 QA gaps).
+    var BLANK_RE = /[\u3164\u115F\u1160\uFFA0\u2800\u2000-\u200A\u00A0\u202F\u205F\u3000\uFFFC\uFFF9-\uFFFB]/g;
 
     // One classified reading: blank-looking characters become a space, every
     // other default-ignorable, format or control character is removed.
@@ -552,7 +555,130 @@
     // lock: the hit does not rest only on words read run together, or a
     // run-together window passes the checksum. Callers delete and lock only
     // when lock is true; any hit is still kept out of relays.
-    function scan(text) {
+    // ---- Seeds written as BIP39 word numbers or as hex (#487 QA gaps).
+    // A run of 12, 15, 18, 21 or 24 numbers is read as BIP39 word numbers when
+    // the numbers, read as 1-based (1-2048) or 0-based (0-2047) indexes, give
+    // list words that pass the BIP39 checksum. Both readings are tried because
+    // lists in the wild use either. A number list with no valid checksum (a
+    // score board, prices, phone numbers) is not a hit.
+    // Hex is read as bytes that decode as UTF-8 text and scanned as that text
+    // (a phrase written out in hex). Hex entropy on its own is not detected:
+    // every 16-32 byte hex string is valid entropy, so a tx id could not be
+    // told apart from it (see the PR notes).
+
+    function hexBytes(h) {
+        var out = [];
+        for (var i = 0; i + 1 < h.length; i += 2) out.push(parseInt(h.slice(i, i + 2), 16));
+        return out;
+    }
+    function bytesToUtf8(bytes) {
+        try {
+            if (typeof TextDecoder !== "undefined") return new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+        } catch (e) { return ""; }
+        return "";
+    }
+
+    // Index readings of a list of number strings. Returns the word count of a
+    // checksum-valid window, or 0.
+    function indexRunWords(nums) {
+        if (nums.length < 12) return 0;
+        var sizes = [12, 15, 18, 21, 24];
+        for (var s = 0; s < sizes.length; s++) {
+            var n = sizes[s];
+            for (var st = 0; st + n <= nums.length; st++) {
+                for (var base = 0; base <= 1; base++) {
+                    var words = [], ok = true;
+                    for (var i = st; i < st + n; i++) {
+                        var t = nums[i];
+                        if (t.length > 4 || (t.length > 1 && t.charAt(0) === "0")) { ok = false; break; }
+                        var v = parseInt(t, 10) - (base ? 0 : 1);
+                        if (v < 0 || v > 2047) { ok = false; break; }
+                        words.push(WORDS[v]);
+                    }
+                    if (ok && validChecksum(words)) return n;
+                }
+            }
+        }
+        return 0;
+    }
+
+    // Run-together indexes: only the zero-padded form (every index 4 digits,
+    // so 48, 60, 72, 84 or 96 digits) is read, split every 4 digits. Unpadded
+    // digits run together can be split many ways, and trying them all made
+    // about a quarter of random digit strings hit, so they are not read.
+    function paddedIndexWords(digits) {
+        if (!/^[0-9]+$/.test(digits) || digits.length % 12 !== 0 || digits.length < 48 || digits.length > 96) return 0;
+        var nums = [];
+        for (var i = 0; i < digits.length; i += 4) nums.push(String(parseInt(digits.substr(i, 4), 10)));
+        return indexRunExact(nums);
+    }
+
+    function indexRunExact(nums) {
+        var n = nums.length;
+        if (n !== 12 && n !== 15 && n !== 18 && n !== 21 && n !== 24) return 0;
+        for (var base = 0; base <= 1; base++) {
+            var words = [], ok = true;
+            for (var i = 0; i < n; i++) {
+                var t = nums[i];
+                if (t.length > 1 && t.charAt(0) === "0") { ok = false; break; }
+                var v = parseInt(t, 10) - (base ? 0 : 1);
+                if (v < 0 || v > 2047) { ok = false; break; }
+                words.push(WORDS[v]);
+            }
+            if (ok && validChecksum(words)) return n;
+        }
+        return 0;
+    }
+
+    function hexHit(h, depth) {
+        h = h.toLowerCase();
+        if (h.length % 2) return 0;
+        var bytes = hexBytes(h);
+        var txt = bytesToUtf8(bytes);
+        if (txt && /[a-z0-9]/i.test(txt) && depth < 2) {
+            var r = scanPlain(txt);
+            if (r.hit) return r.wordCount;
+            var e = encodedScan(txt, depth + 1);
+            if (e.wordCount) return e.wordCount;
+        }
+        return 0;
+    }
+
+    // Returns { wordCount, separated }. separated is true when the encoded
+    // seed was written with separators (spaces, commas, newlines), so it is
+    // treated like separated words; a run-together form is block only.
+    function encodedScan(text, depth) {
+        depth = depth || 0;
+        var best = { wordCount: 0, separated: false };
+        if (typeof text !== "string" || !/[0-9]/.test(text)) return best;
+        var modes = readingModes(text);
+        for (var m = 0; m < modes.length; m++) {
+            var norm = normalize(text, modes[m]);
+            if (!/[0-9]/.test(norm)) continue;
+            // Number lists: numbers separated by anything but letters.
+            var pieces = norm.split(/[a-z]+/);
+            for (var p = 0; p < pieces.length; p++) {
+                var nums = pieces[p].match(/[0-9]+/g) || [];
+                var w = indexRunWords(nums);
+                if (w) return { wordCount: w, separated: /[0-9][^0-9]+[0-9]/.test(pieces[p]) };
+                for (var q = 0; q < nums.length; q++) {
+                    var jw = paddedIndexWords(nums[q]);
+                    if (jw) return { wordCount: jw, separated: false };
+                }
+            }
+            // Hex: whole runs, or byte groups joined by spaces.
+            var hx = norm.match(/[0-9a-f]+(?:[\s:,.-]+[0-9a-f]+)*/g) || [];
+            for (var x = 0; x < hx.length; x++) {
+                var joined = hx[x].replace(/[^0-9a-f]/g, "");
+                if (joined.length < 32) continue;
+                var hw = hexHit(joined, depth);
+                if (hw) return { wordCount: hw, separated: /[0-9a-f][\s:,.-]+[0-9a-f]/.test(hx[x]) && /\s/.test(norm) };
+            }
+        }
+        return best;
+    }
+
+    function scanPlain(text) {
         var modes = readingModes(text);
         var a = scanOf(text, modes[0]);
         for (var i = 1; i < modes.length && !a.hit; i++) a = betterScan(a, scanOf(text, modes[i]));
@@ -571,6 +697,14 @@
             if (!lock) lock = joinedByRemovedChars(text);
         }
         return { hit: true, wordCount: a.wordCount, lock: lock };
+    }
+
+    function scan(text) {
+        var a = scanPlain(text);
+        if (a.hit && a.lock) return a;
+        var e = encodedScan(text, 0);
+        if (!e.wordCount) return a;
+        return { hit: true, wordCount: Math.max(a.wordCount, e.wordCount), lock: a.lock || e.separated };
     }
 
     // ---- BIP39 checksum for run-together readings (SHA-256, synchronous).

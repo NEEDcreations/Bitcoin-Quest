@@ -1,0 +1,203 @@
+#!/usr/bin/env node
+'use strict';
+// #487 follow-up gaps found by QA (Dec 16):
+// 1. U+FFFC, U+3000 and other blanks or invisibles inside words.
+// 2. Seeds written as BIP39 word numbers (1-based or 0-based) or as hex.
+// 3. GGs refusals share the 10/hour global cap and summary of block-only alerts.
+// Test phrases are built from fixed entropy, not real wallets.
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const sg = require('../functions/src/seedGuard');
+const client = require('../seed-guard.js');
+const accountLock = require('../functions/src/accountLock');
+const root = path.join(__dirname, '..');
+const W = sg.words();
+
+let passed = 0, failed = 0;
+async function test(name, fn) {
+    try { await fn(); console.log('OK ' + name); passed++; }
+    catch (e) { console.log('FAIL ' + name + ': ' + (e && e.message || e)); failed++; }
+}
+function phrase(n, salt) {
+    const bytes = crypto.createHash('sha256').update('gaps-' + n + '-' + (salt || 0)).digest().subarray(0, n * 4 / 3);
+    const h = crypto.createHash('sha256').update(bytes).digest();
+    const bits = Array.from(bytes).map(function (b) { return b.toString(2).padStart(8, '0'); }).join('') +
+        Array.from(h).map(function (b) { return b.toString(2).padStart(8, '0'); }).join('').slice(0, n / 3);
+    const out = [];
+    for (let i = 0; i < bits.length; i += 11) out.push(W[parseInt(bits.slice(i, i + 11), 2)]);
+    return out;
+}
+const cp = function (n) { return String.fromCodePoint(n); };
+const SIZES = [12, 15, 18, 21, 24];
+function both(txt) { return [sg.scan(txt), client.scan(txt)]; }
+function hitLock(txt, lock, label) {
+    both(txt).forEach(function (r, i) {
+        assert.strictEqual(r.hit, true, (i ? 'client ' : 'server ') + label + ' hit');
+        assert.strictEqual(r.lock, lock, (i ? 'client ' : 'server ') + label + ' lock');
+    });
+}
+function relay(txt, label) {
+    both(txt).forEach(function (r, i) { assert.strictEqual(r.hit, false, (i ? 'client ' : 'server ') + label + ' must still relay: ' + JSON.stringify(r)); });
+}
+
+// In-memory Firestore, same shape as tests/test-account-lock.js.
+function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+function makeDb(seed) {
+    const store = Object.assign({}, seed || {});
+    function snap(p) { const has = Object.prototype.hasOwnProperty.call(store, p); return { exists: has, id: p.split('/').pop(), ref: ref(p), data: function () { return has ? clone(store[p]) : undefined; } }; }
+    function ref(p) {
+        return {
+            path: p, id: p.split('/').pop(),
+            get: async function () { return snap(p); },
+            set: async function (d, o) { store[p] = Object.assign(o && o.merge ? (store[p] || {}) : {}, clone(d)); },
+            create: async function (d) { if (Object.prototype.hasOwnProperty.call(store, p)) { const e = new Error('6 ALREADY_EXISTS'); e.code = 6; throw e; } store[p] = clone(d); },
+            update: async function (d) { store[p] = Object.assign(store[p] || {}, clone(d)); },
+            delete: async function () { delete store[p]; },
+            collection: function (n) { return coll(p + '/' + n); },
+        };
+    }
+    function coll(name) { return { doc: function (id) { return ref(name + '/' + id); }, add: async function (d) { const r = ref(name + '/auto' + Math.random().toString(36).slice(2)); store[r.path] = clone(d); return r; } }; }
+    return { store: store, doc: ref, collection: coll };
+}
+function world() {
+    const db = makeDb({ 'users/bobUid0002': { username: 'crewman_stencil' }, 'users/aliceUid01': { username: 'alice_wonder' } });
+    const FieldValue = { serverTimestamp: function () { return { __op: 'ts' }; } };
+    const admin = { firestore: { FieldValue: FieldValue }, auth: function () { return { getUser: async function (uid) { return { uid: uid, customClaims: {} }; } }; } };
+    const server = accountLock.makeSeedGuardServer({ db: db, admin: admin, now: function () { return Date.UTC(2026, 11, 16, 21, 53); }, listAdminUids: async function () { return ['philAdmin1']; }, sendUserPush: async function () { return { sent: 1 }; } });
+    return { db: db, server: server, notes: function () { return Object.keys(db.store).filter(function (p) { return p.indexOf('admin_notifications/') === 0; }).map(function (p) { return String(db.store[p].text || ''); }); } };
+}
+
+(async function () {
+    await test('copies identical', function () {
+        assert.strictEqual(fs.readFileSync(path.join(root, 'seed-guard.js'), 'utf8'), fs.readFileSync(path.join(root, 'functions/src/seedGuard.js'), 'utf8'));
+    });
+
+    const BLANKS = [0xFFFC, 0x3000, 0x2000, 0x2005, 0x200A, 0x202F, 0x205F, 0x00A0, 0x180E, 0x2060, 0x2061, 0x2064,
+        0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x200B];
+    await test('item 1: every listed blank or invisible inside each word is a hit that locks', function () {
+        SIZES.slice(0, 2).forEach(function (n) {
+            const P = phrase(n);
+            BLANKS.forEach(function (c) {
+                const ch = cp(c);
+                hitLock(P.map(function (w) { return w.slice(0, 2) + ch + w.slice(2); }).join(' '), true, n + ' inside U+' + c.toString(16));
+                hitLock(P.map(function (w) { return w.slice(0, 1) + ch + w.slice(1, 3) + ch + w.slice(3); }).join(' '), true, n + ' twice inside U+' + c.toString(16));
+            });
+        });
+    });
+    await test('item 1: every listed blank or invisible between words is a hit that locks', function () {
+        const P = phrase(12);
+        BLANKS.forEach(function (c) { hitLock(P.join(cp(c)), true, 'between U+' + c.toString(16)); });
+    });
+    await test('item 1: U+FFFC mixed with zero-width and U+3000 between and inside', function () {
+        const P = phrase(12);
+        hitLock(P.map(function (w) { return w.slice(0, 2) + cp(0xFFFC) + w.slice(2); }).join(cp(0x200B)), true, 'fffc inside, 200b between');
+        hitLock(P.map(function (w) { return w.slice(0, 2) + cp(0x3000) + w.slice(2); }).join(cp(0x3164)), true, '3000 inside, 3164 between');
+    });
+    await test('item 1 near misses: CJK with ideographic spaces, object replacement in normal text', function () {
+        relay('\u4eca\u65e5\u306f\u3000\u7686\u3055\u3093\u3000\u3053\u3093\u306b\u3061\u306f\u3000\u30d3\u30c3\u30c8\u30b3\u30a4\u30f3\u3000\u306e\u3000\u8a71\u3000\u3092\u3000\u3057\u307e\u3057\u3087\u3046', 'CJK ideographic spaces');
+        relay('\u5317\u4eac\u3000\u4e0a\u6d77\u3000\u5e7f\u5dde\u3000\u6df1\u5733\u3000\u676d\u5dde\u3000\u6210\u90fd\u3000\u897f\u5b89\u3000\u5357\u4eac\u3000\u6b66\u6c49\u3000\u91cd\u5e86\u3000\u5929\u6d25\u3000\u82cf\u5dde', 'CJK city list');
+        relay('look at this \uFFFC image and the \uFFFC chart below, nice work team', 'object replacement in text');
+        relay('price\u205Fis\u205Ffine today, see you at noon', 'U+205F in prose');
+        relay('\uFFF9note\uFFFBhere\uFFFB and more text for everyone', 'annotation marks in prose');
+    });
+
+    await test('item 2: 1-based and 0-based word numbers, 12 to 24 words, separated, hit and lock', function () {
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 1);
+            const i1 = P.map(function (w) { return W.indexOf(w) + 1; });
+            const i0 = P.map(function (w) { return W.indexOf(w); });
+            [' ', ', ', '\n', ',\n', ' - '].forEach(function (sep) {
+                hitLock(i1.join(sep), true, n + ' 1-based sep ' + JSON.stringify(sep));
+                hitLock(i0.join(sep), true, n + ' 0-based sep ' + JSON.stringify(sep));
+            });
+            hitLock('my seed numbers: ' + i1.join(' ') + ' thanks', true, n + ' 1-based in a sentence');
+        });
+    });
+    await test('item 2: zero-padded run-together word numbers block only', function () {
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 2);
+            hitLock(P.map(function (w) { return String(W.indexOf(w) + 1).padStart(4, '0'); }).join(''), false, n + ' padded joined 1-based');
+        });
+    });
+    await test('item 2: phrase written as hex, 12 to 24 words', function () {
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 3);
+            const hx = Buffer.from(P.join(' '), 'utf8').toString('hex');
+            hitLock(hx, false, n + ' hex run together');
+            hitLock(hx.toUpperCase(), false, n + ' HEX upper');
+            hitLock('0x' + hx, false, n + ' 0x hex');
+            hitLock(hx.replace(/(..)/g, '$1 ').trim(), true, n + ' hex byte groups');
+            hitLock(hx.replace(/(....)/g, '$1\n').trim(), true, n + ' hex lines');
+        });
+    });
+    await test('item 2: word numbers written as hex text', function () {
+        const P = phrase(12, 4);
+        const idx = P.map(function (w) { return W.indexOf(w) + 1; }).join(' ');
+        hitLock(Buffer.from(idx, 'utf8').toString('hex'), false, 'indexes as hex');
+    });
+    await test('item 2 near misses: number lists, prices, bad checksum, hex color, tx id, entropy hex', function () {
+        relay('1 2 3 4 5 6 7 8 9 10 11 12', 'counting');
+        relay('scores: 21, 17, 30, 12, 8, 25, 19, 14, 22, 11, 27, 16, 9', 'scores');
+        relay('prices 12.50 3.99 104.00 55.25 7.10 88.00 19.99 42.00 63.75 5.00 31.20 14.45 9.99', 'prices');
+        relay('call 603 555 0142 or 603 555 0199 or 603 555 0100 tomorrow', 'phone numbers');
+        relay('block 928431 928432 928433 928434 928435 928436 928437 928438 928439 928440 928441 928442', 'block heights');
+        relay('lotto 4 8 15 16 23 42 11 7 19 33 2 28', 'lotto');
+        relay('color #f7931a and #ff9900 background', 'hex colors');
+        for (let i = 0; i < 40; i++) {
+            relay(crypto.createHash('sha256').update('tx' + i).digest('hex'), 'tx id ' + i);
+            relay(crypto.createHash('sha256').update('tx' + i).digest('hex').slice(0, 40), '40 hex ' + i);
+            relay('1234567890123456789012345678901234567890'.slice(0, 12 + i % 25) + String(i), 'digit run ' + i);
+        }
+        // Number lists one step off a valid checksum.
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 5);
+            const i1 = P.map(function (w) { return W.indexOf(w) + 1; });
+            // Change numbers until no reading (1-based or 0-based) and no
+            // 12-word window of the list passes the checksum.
+            let bad = i1.slice();
+            for (let d = 1; d < 400; d++) {
+                bad = i1.map(function (v, k) { return ((v - 1 + d * (k + 3)) % 2048) + 1; });
+                if (!sg.scan(bad.join(' ')).hit) break;
+            }
+            relay(bad.join(' '), n + ' numbers with bad checksum');
+        });
+        // Random 12-number lists: only about 1 in 16 pass a checksum by chance; most relay.
+        let hits = 0;
+        for (let i = 0; i < 200; i++) {
+            const a = [];
+            for (let j = 0; j < 12; j++) a.push(1 + (crypto.createHash('sha256').update('r' + i + '-' + j).digest()[0] * 8 + j) % 2048);
+            if (sg.scan(a.join(' ')).hit) hits++;
+        }
+        assert.ok(hits <= 40, 'random lists hit too often: ' + hits + '/200');
+    });
+
+    await test('item 3: GGs refusals share the 10/hour cap and summary', async function () {
+        const w = world();
+        for (let i = 0; i < 18; i++) await w.server.alertRejected('announcements', i % 2 ? 'bobUid0002' : 'aliceUid01', 12);
+        const notes = w.notes();
+        assert.strictEqual(notes.filter(function (t) { return /refused in/.test(t); }).length, 10, 'ten refusal alerts');
+        assert.strictEqual(notes.filter(function (t) { return /Further notices of this kind/.test(t); }).length, 1, 'one summary');
+        assert.strictEqual(notes.length, 11, 'nothing else');
+        assert.ok(!Object.keys(w.db.store).some(function (p) { return p.indexOf('account_locks/') === 0; }), 'nobody locked');
+    });
+    await test('item 3: held alerts and refusals share one cap', async function () {
+        const w = world();
+        for (let i = 0; i < 6; i++) await w.server.alertRejected('announcements', 'bobUid0002', 12);
+        for (let i = 0; i < 8; i++) await w.server.alertHeld('global_chat', { senderUid: 'heldSender' + i, ref: { id: 'm' + i, path: 'global_chat/m' + i } }, { wordCount: 12 });
+        const notes = w.notes();
+        const indiv = notes.filter(function (t) { return /refused in|kept out of the relay/.test(t) && !/More than/.test(t); }).length;
+        assert.strictEqual(indiv, 10, 'ten individual alerts across both kinds');
+        assert.strictEqual(notes.filter(function (t) { return /Further notices of this kind/.test(t); }).length, 1, 'one summary');
+    });
+    await test('item 3: a single refusal still alerts as before', async function () {
+        const w = world();
+        await w.server.alertRejected('announcements', 'bobUid0002', 12);
+        assert.strictEqual(w.notes().length, 1);
+        assert.ok(/refused in a GGs post/.test(w.notes()[0]) && /no account was locked/.test(w.notes()[0]));
+    });
+
+    console.log(passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+})();
