@@ -1605,7 +1605,18 @@
         if (!inner || !bar) return;
         inner.insertBefore(bar, homeModeBarBeforeNode(inner));
     }
+    // Remove the pre-paint space holder (#bqModeCardReserve, added inline in index.html)
+    // unless the Terms modal is holding the card back; then it stays (hidden by CSS, like the card)
+    // until the Terms are accepted and this runs again.
+    function releaseModeCardReserve() {
+        var reserve = document.getElementById('bqModeCardReserve');
+        if (!reserve) return;
+        var tos = document.getElementById('tosModal');
+        if ((typeof window.tosBlocking === 'function' && window.tosBlocking()) || (tos && tos.classList.contains('open'))) return;
+        reserve.remove();
+    }
     window.bqRefreshModeCard = function () {
+        releaseModeCardReserve();
         var existing = document.getElementById('bqModeHomeCard');
         if (!modeCardEligible()) {
             if (existing) existing.remove();
@@ -1634,6 +1645,8 @@
             grid.className = 'bq-mode-card-grid';
             existing.appendChild(head);
             existing.appendChild(grid);
+            var reserveNow = document.getElementById('bqModeCardReserve');
+            if (reserveNow) reserveNow.remove();
             var modeBar = document.getElementById('bqHomeModeBar');
             if (modeBar && modeBar.parentNode === inner) inner.insertBefore(existing, modeBar.nextSibling);
             else placeHomeModeBar(inner, existing);
