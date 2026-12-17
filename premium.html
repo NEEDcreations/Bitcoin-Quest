@@ -47,6 +47,7 @@
   .msg.ok{color:#4ade80}.msg.err{color:#f87171}
   .terms{background:#1a1410;border:1px solid #5a3a12;border-radius:10px;padding:12px 14px;color:#f3d9b5;font-size:.88rem}
   .agree{display:flex;gap:10px;align-items:flex-start;font-size:.92rem;color:#e5e7eb;cursor:pointer}
+  .agree[hidden]{display:none}
   .agree input{margin-top:4px;width:18px;height:18px;flex:0 0 auto}
   .foot{margin-top:18px;font-size:.8rem;color:#6b7280;text-align:center}
   .foot a,.fine a{color:#f7931a;text-decoration:none}
@@ -107,12 +108,14 @@
     </section>
 
     <section class="card" id="pmCheckout">
-      <p class="terms" id="pmTerms"><span id="pmTermsShared"><strong>All sales are final. No refunds.</strong> Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders' Lifetime and bitcoin payments are final.</span><span id="pmTermsFounders" hidden>One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.</span></p>
-      <label class="agree"><input type="checkbox" id="pmAgree" name="acceptNoRefunds" required> I understand that all sales are final and there are no refunds.</label>
+      <p class="terms" id="pmTerms"><span id="pmTermsShared">Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one. Monthly and Yearly card plans renew automatically only if you tick the auto-renew box, at the price shown, until you cancel. Cancel any time and keep Premium until the end of the period you paid for. We give you 30 days' notice before any change to the price or the renewal terms. Founders' Lifetime and bitcoin payments are one-time and never auto-renew.</span><span id="pmTermsFounders" hidden>One-time payment. No auto-renew. Refunds for billing errors, such as a double charge, or where the law requires one. "Lifetime" means for as long as Bitcoin Quest offers Premium, and perks may change over time.</span></p>
+      <label class="agree"><input type="checkbox" id="pmAgree" name="acceptTerms" required> I have read and agree to these terms.</label>
+      <label class="agree" id="pmAutoRenewRow"><input type="checkbox" id="pmAutoRenew" name="autoRenewConsent"> Auto-renew: I agree this plan renews automatically at the price shown until I cancel. I can cancel any time in Settings.</label>
       <label class="sr" for="pmEmail">Email</label>
       <input type="email" id="pmEmail" name="email" placeholder="Email you use for Bitcoin Quest" autocomplete="email" required>
       <div id="pmTurnstile" class="cf-turnstile" data-sitekey="0x4AAAAAAD-ivgpRkbXpgz86" data-action="premium_checkout" data-theme="dark" data-size="flexible"></div>
       <p class="terms" id="pmAgeLine">Premium is for players 18 and older.</p>
+      <label class="agree" id="pmAge18Row"><input type="checkbox" id="pmAge18" name="confirm18" required> I'm 18 or older</label>
       <button type="submit" id="pmSubmit">Continue to secure checkout</button>
       <div id="pmMsg" class="msg" role="status" aria-live="polite"></div>
       <p class="fine">Use the email on your Bitcoin Quest account. Premium attaches to your account when you sign in with that verified email. Payments are processed by Stripe. You must be 18 or older to buy. Accounts that have not confirmed 18+ cannot claim a purchase made here.</p>
@@ -122,6 +125,6 @@
 
   <p class="foot"><a href="/">Bitcoin Quest</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy</a></p>
 </main>
-<script src="/premium.js?v=20261202_v2749" defer></script>
+<script src="/premium.js?v=20261217_p322" defer></script>
 </body>
 </html>
