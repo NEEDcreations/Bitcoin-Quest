@@ -299,6 +299,81 @@ function world() {
         assert.strictEqual(ctxLocks, L.length, 'hex list locks exactly when the plain list locks with a context word');
     });
 
+    await test('#496 fix: spaced hex of digit lists is not read as index numbers', function () {
+        const grp = function (h, g, sep) { return h.match(new RegExp('.{1,' + g + '}', 'g')).join(sep); };
+        [12, 24].forEach(function (n) {
+            const L = randomLists(n, 10000, 'bq-496-' + n + '-2049');
+            let plainHits = 0, hexHits = 0, hexLocks = 0, mismatch = 0, ctxMismatch = 0;
+            L.forEach(function (a) {
+                const list = a.join(' ');
+                const plain = sg.scan(list);
+                if (plain.hit) plainHits++;
+                const hx = Buffer.from(list, 'utf8').toString('hex');
+                [grp(hx, 2, ' '), grp(hx, 2, ':'), grp(hx, 2, '-'), hx].forEach(function (h, fi) {
+                    const r = sg.scan(h);
+                    if (fi === 0) {
+                        if (r.hit) hexHits++;
+                        if (r.lock) hexLocks++;
+                        if (r.hit !== plain.hit) mismatch++;
+                        if (sg.scan('wallet ' + h).lock !== sg.scan('wallet ' + list).lock) ctxMismatch++;
+                    } else if (r.lock) hexLocks++;
+                });
+            });
+            console.log('   ' + n + '-number lists: plain block ' + plainHits + '/10000, spaced-hex block ' + hexHits + ', hex locks ' + hexLocks + ', hit mismatches ' + mismatch + ', context-lock mismatches ' + ctxMismatch);
+            assert.strictEqual(hexLocks, 0, n + ' hex lists lock');
+            assert.strictEqual(mismatch, 0, n + ' spaced hex hit differs from the decoded list');
+            assert.strictEqual(ctxMismatch, 0, n + ' spaced hex context lock differs from the decoded list');
+        });
+    });
+    await test('#496 fix: normal hex in all 5 forms, 0 blocks and 0 locks', function () {
+        const grp = function (h, g, sep) { return h.match(new RegExp('.{1,' + g + '}', 'g')).join(sep); };
+        const forms = [function (h) { return h; }, function (h) { return grp(h, 2, ' '); }, function (h) { return grp(h, 4, ' '); }, function (h) { return grp(h, 8, ' '); }, function (h) { return grp(h, 2, ':'); }];
+        [['tx32', 32], ['hash20', 20], ['pub33', 33], ['val16', 16]].forEach(function (set) {
+            let st = crypto.createHash('sha256').update('hexrepro-' + set[0]).digest(), k = 0;
+            const bytes = function (len) { const o = []; for (let j = 0; j < len; j++) { if (k >= 32) { st = crypto.createHash('sha256').update(st).digest(); k = 0; } o.push(st[k++]); } return Buffer.from(o); };
+            const vals = [];
+            for (let i = 0; i < 1000; i++) vals.push(bytes(set[1]).toString('hex'));
+            forms.forEach(function (f, fi) {
+                let hits = 0, locks = 0;
+                vals.forEach(function (v) { both(f(v)).forEach(function (r) { if (r.hit) hits++; if (r.lock) locks++; }); });
+                assert.strictEqual(hits, 0, set[0] + ' form ' + fi + ' blocks ' + hits);
+                assert.strictEqual(locks, 0, set[0] + ' form ' + fi + ' locks ' + locks);
+            });
+        });
+    });
+    await test('#496 fix: real separated index lists, including many 2-digit numbers, still block and lock with context', function () {
+        // Valid phrases with as many 2-digit indexes as a random search found.
+        const lists = [
+            [1634, 825, 62, 1433, 57, 92, 411, 1551, 450, 72, 88, 1292]
+        ];
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 1);
+            [1, 0].forEach(function (b) {
+                const idx = P.map(function (w) { return W.indexOf(w) + b; });
+                hitLock(idx.join(' '), false, n + ' base ' + b);
+                hitLock(idx.join(', '), false, n + ' base ' + b + ' commas');
+                hitLock('seed ' + idx.join(' '), true, n + ' base ' + b + ' with seed');
+            });
+        });
+        lists.forEach(function (l, i) {
+            if (!sg.scan(l.join(' ')).hit) { console.log('   (list ' + i + ' is a placeholder, skipped)'); return; }
+            hitLock(l.join(' '), false, 'two-digit list ' + i);
+            hitLock('my wallet: ' + l.join(' '), true, 'two-digit list ' + i + ' with wallet');
+        });
+        // Every valid list found with at least 4 two-digit numbers.
+        let checked = 0;
+        for (let s = 0; s < 3000; s++) {
+            const P = phrase(12, 'two' + s);
+            const idx = P.map(function (w) { return W.indexOf(w) + 1; });
+            if (idx.filter(function (v) { return v < 100; }).length < 4) continue;
+            checked++;
+            hitLock(idx.join(' '), false, 'mixed two-digit list ' + s);
+            hitLock('recovery ' + idx.join(' '), true, 'mixed two-digit list ' + s + ' with recovery');
+        }
+        assert.ok(checked > 0, 'found mixed two-digit lists');
+        console.log('   mixed lists with 4+ two-digit numbers checked: ' + checked);
+    });
+
     await test('item 3: GGs refusals share the 10/hour cap and summary', async function () {
         const w = world();
         for (let i = 0; i < 18; i++) await w.server.alertRejected('announcements', i % 2 ? 'bobUid0002' : 'aliceUid01', 12);

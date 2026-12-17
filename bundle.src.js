@@ -675,6 +675,20 @@
         return null;
     }
 
+    // True when a piece is hex written in byte groups ("33 36 30 20 31 ...")
+    // whose bytes decode to text made only of digits and spaces or commas,
+    // that is, hex of a digit list. Its 2-character groups are hex bytes, not
+    // index numbers, so the index reading skips it; the hex check reads the
+    // decoded digit list instead (#496 spaced-hex over-blocking).
+    function hexGroupsOfDigitText(piece) {
+        var t = String(piece).trim();
+        if (!/^(?:[0-9a-f]{2}[\s:,.-]+)+[0-9a-f]{2}[\s:,.-]*$/.test(t)) return false;
+        var h = t.replace(/[^0-9a-f]/g, "");
+        if (h.length < 32) return false;
+        var txt = bytesToUtf8(hexBytes(h));
+        return !!txt && /^[0-9\s,]+$/.test(txt) && /[0-9]/.test(txt);
+    }
+
     // Returns { wordCount, separated }. separated is true when the encoded
     // seed was written with separators (spaces, commas, newlines), so it is
     // treated like separated words; a run-together form is block only.
@@ -692,6 +706,7 @@
             // ("12 44 seed 90 ...") is still one list.
             var pieces = norm.replace(new RegExp(CONTEXT_RE.source, "g"), " ").split(/[a-z]+/);
             for (var p = 0; p < pieces.length; p++) {
+                if (hexGroupsOfDigitText(pieces[p])) continue;
                 var nums = pieces[p].match(/[0-9]+/g) || [];
                 var w = indexRunWords(nums);
                 if (w) {
