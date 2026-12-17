@@ -650,7 +650,14 @@
     }
 
     var tick = 0;
-    function schedule() { clearTimeout(tick); tick = setTimeout(evaluate, 120); }
+    // Trailing throttle, not a debounce (QA Dec 17, #500 items 6, 7, 11). Other code
+    // rewrites the body class every ~40 ms (popup-stack.js sync), and restarting the
+    // 120 ms timer on every rewrite meant evaluate() could wait minutes. Now the first
+    // trigger runs evaluate() 120 ms later, and triggers in between do not delay it.
+    function schedule() {
+        if (tick) return;
+        tick = setTimeout(function () { tick = 0; evaluate(); }, 120);
+    }
     function init() {
         if (!window.matchMedia) return;
         window.addEventListener('resize', schedule);
