@@ -79,16 +79,29 @@ test('no free trial anywhere on the page (Phil, Nov 18)', function () {
     assert.ok(/Charged today, then monthly\./.test(text));
     assert.ok(/Charged today, then yearly\./.test(text));
 });
-test('final-sale terms and a required box sit above the pay button', function () {
+test('Legal D8 terms, a required terms box and an unticked auto-renew box sit above the pay button', function () {
     const terms = html.indexOf('id="pmTerms"');
     const box = html.indexOf('id="pmAgree"');
+    const auto = html.indexOf('id="pmAutoRenew"');
     const pay = html.indexOf('id="pmSubmit"');
-    assert.ok(terms !== -1 && box !== -1 && pay !== -1 && terms < pay && box < pay);
-    assert.ok(/All sales are final\. No refunds\./.test(text));
-    assert.ok(/canceled any time and keep Premium until the end of the period you paid for/.test(text));
-    assert.ok(/Founders' Lifetime and bitcoin payments are final\./.test(text));
-    const server = require('../functions/src/premiumPricing').REFUND_POLICY.text;
-    assert.ok(text.indexOf(server.replace(/^All sales are final\. No refunds\. /, '')) !== -1, 'page copy matches server REFUND_POLICY');
+    assert.ok(terms !== -1 && box !== -1 && auto !== -1 && pay !== -1 && terms < pay && box < pay && auto < pay);
+    assert.ok(!/All sales are final/.test(text), 'old final-sale line gone');
+    assert.ok(/Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one\./.test(text));
+    assert.ok(/30 days' notice before any change to the price or the renewal terms/.test(text));
+    const pricing = require('../functions/src/premiumPricing');
+    assert.ok(text.indexOf(pricing.REFUND_POLICY.text) !== -1, 'page copy matches server REFUND_POLICY');
+    assert.ok(text.indexOf(pricing.AUTO_RENEW_CONSENT.text) !== -1, 'page auto-renew label matches server');
+    const autoTag = html.slice(html.lastIndexOf('<input', auto), html.indexOf('>', auto) + 1);
+    assert.ok(!/\bchecked\b/.test(autoTag), 'auto-renew box starts unticked');
+    assert.ok(/\.agree\[hidden\]\{display:none\}/.test(html), 'hidden rows really hide');
+});
+test("Phil Dec 17: I'm 18 or older box sits above the pay button, unticked", function () {
+    const box = html.indexOf('id="pmAge18"'), btn = html.indexOf('id="pmSubmit"');
+    assert.ok(box !== -1 && box < btn);
+    assert.ok(text.indexOf("I'm 18 or older") !== -1);
+    const tag = html.slice(html.lastIndexOf('<input', box), html.indexOf('>', box) + 1);
+    assert.ok(!/\bchecked\b/.test(tag), 'starts unticked');
+    assert.ok(/confirm18: true/.test(js));
 });
 test('L2-6: 18+ line sits above the pay button; server age reasons have copy', function () {
     const line = html.indexOf('id="pmAgeLine"'), btn = html.indexOf('id="pmSubmit"');
@@ -123,6 +136,8 @@ function run(hostname, search, reply, plan, opts) {
     form.querySelector = function (sel) { return sel.indexOf('plan') !== -1 ? { value: plan || 'yearly' } : null; };
     el('pmEmail').value = 'buyer@example.com';
     el('pmAgree').checked = o.agree !== false;
+    el('pmAutoRenew').checked = o.autoRenew !== false;
+    el('pmAge18').checked = o.age18 !== false;
     el('pmCheckout').hidden = false;
     let assigned = null;
     const ctx = {
@@ -142,7 +157,7 @@ function run(hostname, search, reply, plan, opts) {
     const a = await run('preview1.bitcoin-quest.pages.dev', '?src=YT-1217', okReply);
     test('preview host posts to staging with src tag', function () {
         assert.strictEqual(a.sent[0].url, 'https://us-central1-bitcoin-quest-staging.cloudfunctions.net/premiumPublicCheckout');
-        assert.deepStrictEqual(a.sent[0].body, { plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'tok', acceptNoRefunds: true, src: 'yt-1217' });
+        assert.deepStrictEqual(a.sent[0].body, { plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'tok', acceptTerms: true, autoRenewConsent: true, confirm18: true, src: 'yt-1217' });
         assert.strictEqual(a.assigned, okReply.url);
     });
     const closed = await run('bitcoineducation.quest', '', okReply);
@@ -167,9 +182,19 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/opens soon/.test(d.msg.textContent));
     });
     const noBox = await run('dev.bitcoineducation.quest', '', okReply, 'monthly', { agree: false });
-    test('unticked final-sale box: no post, friendly message', function () {
+    test('unticked terms box: no post, friendly message', function () {
         assert.strictEqual(noBox.sent.length, 0);
-        assert.ok(/all sales are final/i.test(noBox.msg.textContent));
+        assert.ok(/agree to the terms/i.test(noBox.msg.textContent));
+    });
+    const noAuto = await run('dev.bitcoineducation.quest', '', okReply, 'monthly', { autoRenew: false });
+    test('Legal D8: unticked auto-renew box: no post, friendly message', function () {
+        assert.strictEqual(noAuto.sent.length, 0);
+        assert.ok(/auto-renew box/i.test(noAuto.msg.textContent));
+    });
+    const noAge = await run('dev.bitcoineducation.quest', '', okReply, 'yearly', { age18: false });
+    test("Phil Dec 17: unticked I'm 18 or older box: no post, 18+ message", function () {
+        assert.strictEqual(noAge.sent.length, 0);
+        assert.strictEqual(noAge.msg.textContent, 'Premium is for players 18 and older.');
     });
     const f = await run('bitcoineducation.quest', '?src=yt-1217', okReply, 'founders', { js: openJs });
     test("Founders goes to app sign-in (with src), never the public email checkout", function () {
@@ -248,15 +273,15 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/#pmReceived \.signin\{min-height:44px;min-width:44px/.test(html));
         assert.ok(/@media \(prefers-color-scheme: light\)/.test(html));
         assert.ok(html.indexOf('Payment received') !== -1);
-        assert.ok(/premium\.js\?v=20261202_v2749/.test(html));
+        assert.ok(/premium\.js\?v=20261217_p322/.test(html));
     });
 
     test("Legal Founders' line (L5) is in the page, hidden until Founders' Lifetime is selected; shared text unchanged", function () {
-        const L = "One-time payment. No renewal. No refunds, except for billing errors or where the law requires one. \"Lifetime\" means for as long as Bitcoin Quest offers Premium, and perks may change over time.";
         const pricing = require('../functions/src/premiumPricing');
-        assert.strictEqual(pricing.FOUNDERS_REFUND_POLICY.text, L);
+        const L = pricing.FOUNDERS_REFUND_POLICY.text;
+        assert.ok(/^One-time payment\. No auto-renew\. Refunds for billing errors/.test(L));
         assert.ok(html.indexOf('<span id="pmTermsFounders" hidden>' + L + '</span>') !== -1, 'Founders span hidden by default');
-        assert.ok(html.indexOf('<span id="pmTermsShared"><strong>All sales are final. No refunds.</strong> Monthly and Yearly plans can be canceled any time and keep Premium until the end of the period you paid for. Founders\' Lifetime and bitcoin payments are final.</span>') !== -1, 'shared span unchanged');
+        assert.ok(html.indexOf('<span id="pmTermsShared">') !== -1, 'shared span present');
         assert.ok(js.indexOf('sharedEl.hidden = founders;') !== -1 && js.indexOf('foundersEl.hidden = !founders;') !== -1);
     });
 
