@@ -138,14 +138,19 @@ function etStamp(ms) {
     } catch (e) { return new Date(ms).toISOString(); }
 }
 
-// Which fields hit, and the longest run. Never returns the text.
+// Which fields hit, and the longest run. Never returns the text. lock is
+// false when every hit rests only on words read run together with no
+// passing checksum: callers still keep it out of relays, but the guard
+// does not delete or lock.
 function scanFields(data, fields) {
     const hits = [];
     let wordCount = 0;
+    let lock = false;
     function consider(field, value) {
         if (typeof value !== 'string' || !value || value === BLOCKED_TEXT) return;
         const r = seedGuard.scan(value);
         if (!r.hit) return;
+        if (r.lock) lock = true;
         if (hits.indexOf(field) === -1) hits.push(field);
         if (r.wordCount > wordCount) wordCount = r.wordCount;
     }
@@ -163,6 +168,7 @@ function scanFields(data, fields) {
             if (joined.hit && hits.indexOf('title') === -1 && hits.indexOf('body') === -1) {
                 hits.push('title');
                 hits.push('body');
+                if (joined.lock) lock = true;
                 if (joined.wordCount > wordCount) wordCount = joined.wordCount;
             }
         }
@@ -181,11 +187,12 @@ function scanFields(data, fields) {
             if (joinedRev.hit) {
                 hits.push('replyToText');
                 hits.push('text');
+                if (joinedRev.lock) lock = true;
                 if (joinedRev.wordCount > wordCount) wordCount = joinedRev.wordCount;
             }
         }
     }
-    return { hits: hits, wordCount: wordCount };
+    return { hits: hits, wordCount: wordCount, lock: lock };
 }
 
 // True when a scanned field still holds the writer's text. The blocked line
@@ -642,6 +649,9 @@ function makeSeedGuardServer(deps) {
         const id = incidentId(channel, ctx.ids || []);
         const incRef = db.collection(INCIDENTS).doc(id);
         if (channel === 'dm_preview') return handlePreview(ctx);
+        // Run-together words with no passing checksum: kept out of relays by
+        // the callers, but not deleted and no lock.
+        if (scan.hits.length && !scan.lock) return { hit: true, redacted: false, lockSkipped: true };
         let windowInfo = null;
         // A document already marked seedBlocked still joins the split check
         // when a scanned field holds text other than empty or the blocked line.
@@ -823,6 +833,7 @@ function makeSeedGuardServer(deps) {
             if ((cur.data() || {}).lastMessage !== hitText) return; // already replaced
             tx.update(ctx.ref, { lastMessage: BLOCKED_TEXT, previewSeedBlockedAt: FieldValue.serverTimestamp() });
         });
+        if (!scan.lock) return { hit: true, redacted: true, lockSkipped: true };
         const participants = Array.isArray(ctx.participants) ? ctx.participants : [];
         const latest = ctx.latestMessage || null;
         const writer = typeof data.lastSenderUid === 'string' ? data.lastSenderUid : '';
