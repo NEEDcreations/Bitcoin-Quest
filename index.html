@@ -2321,7 +2321,27 @@
                 })();
                 </script>
                 <div id="homeGuestActions">
-                    <button type="button" id="homeGuestCta" class="home-guest-cta" onclick="showUsernamePrompt()">Sign up free and earn sats</button>
+                    <button type="button" id="homeGuestCta" class="home-guest-cta" onclick="if(window._bqGuestSignupTap)window._bqGuestSignupTap();else showUsernamePrompt()">Sign up free and earn sats</button>
+                    <script>
+                    /* Early Sign up tap: #usernameModal needs ranking.js (TOTP hold, signed-in check,
+                       in-app browser sheet, Turnstile, close handler), so do not open it early.
+                       Show "Opening sign-up…" and open via showUsernamePrompt once it exists.
+                       If it has not opened after 15 s, restore the button so it can be tapped again. */
+                    (function () {
+                        var btn = document.getElementById('homeGuestCta'), timer = 0, poll = 0, label = '';
+                        function ready() { return typeof window.showUsernamePrompt === 'function'; }
+                        function stop() { clearTimeout(timer); clearInterval(poll); timer = poll = 0; if (btn) btn.textContent = label; }
+                        function open() { stop(); window.showUsernamePrompt(); }
+                        window._bqGuestSignupTap = function () {
+                            if (ready()) { if (timer || poll) stop(); window.showUsernamePrompt(); return; }
+                            if (timer || poll) return;
+                            label = btn.textContent;
+                            btn.textContent = 'Opening sign-up…';
+                            poll = setInterval(function () { if (ready()) open(); }, 100);
+                            timer = setTimeout(function () { if (ready()) open(); else stop(); }, 15000);
+                        };
+                    })();
+                    </script>
                     <button type="button" id="homeWatchIntro" class="home-watch-intro" onclick="watchIntroVideo()">Start Here</button>
                 </div>
                 <!-- As Featured On -->
@@ -2331,19 +2351,49 @@
                   <span style="font-size:0.7rem;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:var(--text-faint,#475569);">As Featured On</span>
                   <div id="featuredOnGrid">
                     <div class="fo-logo fo-wordmark">
-                      <img src="/pleb-underground-logo.webp" alt="Pleb Underground" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Pleb Underground</span>
+                      <img data-src="/pleb-underground-logo.webp" alt="Pleb Underground" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Pleb Underground</span>
                     </div>
                     <div class="fo-logo fo-plate">
-                      <img src="/stackchain-magazine-logo.jpg" alt="Stackchain Magazine" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1.1rem;font-weight:800;">Stackchain Magazine</span>
+                      <img data-src="/stackchain-magazine-logo.jpg" alt="Stackchain Magazine" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1.1rem;font-weight:800;">Stackchain Magazine</span>
                     </div>
                     <div class="fo-logo">
-                      <img src="/bitcoin-today-logo.webp" alt="Bitcoin Today" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Bitcoin Today</span>
+                      <img data-src="/bitcoin-today-logo.webp" alt="Bitcoin Today" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Bitcoin Today</span>
                     </div>
                     <div class="fo-logo fo-plate fo-crucible">
-                      <img src="/crucible-logo.jpg" alt="The Crucible" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">The Crucible</span>
+                      <img data-src="/crucible-logo.jpg" alt="The Crucible" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">The Crucible</span>
                     </div>
                   </div>
                 </div>
+                <script>
+                /* As Featured On logos: the section is parsed in the Home flow, inside Chrome's
+                   lazy-load margin, before it is moved into the hidden #homeMore. Load each logo
+                   only once it is really on screen (not hidden, near the viewport). */
+                (function () {
+                    var imgs = document.querySelectorAll('#featuredOnSection img[data-src]');
+                    if (!imgs.length) return;
+                    function load(img) { var u = img.getAttribute('data-src'); if (!u) return; img.removeAttribute('data-src'); img.setAttribute('src', u); }
+                    function loadAll() { for (var i = 0; i < imgs.length; i++) load(imgs[i]); }
+                    if (typeof IntersectionObserver !== 'function') {
+                        if (document.readyState === 'complete') loadAll();
+                        else window.addEventListener('load', loadAll, { once: true });
+                        return;
+                    }
+                    var sec = document.getElementById('featuredOnSection');
+                    var io = new IntersectionObserver(function (entries) {
+                        // Only the newest record counts: the first one can say "visible" from
+                        // before the section was moved into the hidden #homeMore.
+                        var last = entries[entries.length - 1];
+                        if (!last || !last.isIntersecting || !sec.getClientRects().length) return;
+                        // On a slow phone the parser yields before the section is moved into
+                        // #homeMore, so it can look visible for a moment. Wait for the move.
+                        // #homeMore is parsed after this section, so "not there yet" also means not moved.
+                        if (sec.parentElement !== document.getElementById('homeMore')) return;
+                        loadAll(); io.disconnect();
+                    }, { rootMargin: '200px 0px' });
+                    // Observe the section: an <img> without src can be 0x0 and never "intersect".
+                    io.observe(document.getElementById('featuredOnSection'));
+                })();
+                </script>
                 <div id="featuredOnMini" style="display:none;align-items:center;gap:10px;padding:8px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;cursor:pointer;" onclick="document.getElementById('featuredOnFull').style.display='';document.getElementById('featuredOnMini').style.display='none';localStorage.removeItem('btc_featured_on_collapsed')">
                     <span style="font-size:1rem;">📣</span>
                     <span style="font-size:0.8rem;color:var(--text-muted);font-weight:600;flex:1;">As Featured On</span>
@@ -2962,9 +3012,42 @@
             _priorityScripts.forEach(_injectScript);
             // Stagger the rest: 3 scripts every 100ms to avoid blocking main thread
             var i = 0;
+            // #chat deep link: hold back the three heaviest non-chat scripts until chat is
+            // idle (window load + idle, 8 s cap) or the user leaves #chat. A tap on a
+            // feature that needs one of them loads it right away (see _bqChatHoldRelease).
+            var _chatHold = /^#(chat|dms)(\/|$)/i.test(window.location.hash || '');
+            var _chatHeld = [];
+            function _isChatHeld(src) { return /^(quests|nacho-qa|timechain-tv)\.js/.test(src); }
+            function _releaseChatHold() {
+                if (!_chatHeld.length) return;
+                var held = _chatHeld;
+                _chatHeld = [];
+                _chatHold = false;
+                held.forEach(_injectScript);
+            }
+            window._bqChatHoldRelease = _releaseChatHold;
+            if (_chatHold) {
+                window.addEventListener('hashchange', function () {
+                    if (!/^#(chat|dms)(\/|$)/i.test(window.location.hash || '')) _releaseChatHold();
+                });
+                var _afterLoad = function () {
+                    var go = function () { setTimeout(_releaseChatHold, 1500); };
+                    if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 8000 });
+                    else setTimeout(go, 3000);
+                };
+                if (document.readyState === 'complete') _afterLoad();
+                else window.addEventListener('load', _afterLoad, { once: true });
+                setTimeout(_releaseChatHold, 20000);
+            }
             function _next() {
                 if (i >= _lazyScripts.length) return;
                 var batch = _lazyScripts.slice(i, i + 3);
+                if (_chatHold) {
+                    batch = batch.filter(function (src) {
+                        if (_isChatHeld(src)) { _chatHeld.push(src); return false; }
+                        return true;
+                    });
+                }
                 batch.forEach(_injectScript);
                 i += 3;
                 setTimeout(_next, 100);

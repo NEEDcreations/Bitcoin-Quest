@@ -231,7 +231,8 @@
         if (!logo) {
             logo = document.createElement('div');
             logo.id = 'bqPhoneLogo';
-            logo.innerHTML = '<img src="/603btc-logo.png" alt="603BTC. Live free with BTC." width="500" height="500">';
+            // Phone mark is 72px (seasonal-themes.js), so use the 144px copy instead of the 268 KB 500px PNG.
+            logo.innerHTML = '<img src="/603btc-logo-144.png" alt="603BTC. Live free with BTC." width="144" height="144" decoding="async">';
         }
         var slot = $('seasonalThemeSlot');
         if (slot) {
