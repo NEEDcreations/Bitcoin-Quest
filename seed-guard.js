@@ -588,30 +588,49 @@
         return indexRunExact(nums) ? { n: n, whole: true } : null;
     }
 
-    // Seed context words (#496, Rufus Dec 16): a separated index list locks
-    // only when one of these whole words is in the same message. Plurals are
-    // allowed. Checked on every normalized reading, so invisibles and blanks
-    // inside a context word are handled like the rest of the detector.
-    var CONTEXT_RE = /(^|[^a-z])(seeds?|phrases?|words?|mnemonics?|backups?|recovery|recoveries|wallets?)([^a-z]|$)/;
+    // Seed context words (#496, Rufus Dec 16). CONTEXT_RE lists every word
+    // that can sit next to an index list; they are read as spaces so a list
+    // split by one is still one list. "bip39" is listed so its digits never
+    // join the list.
+    var CONTEXT_RE = /(^|[^a-z0-9])(seeds?|phrases?|words?|mnemonics?|backups?|recovery|recoveries|wallets?|bip[\s_-]*39)([^a-z0-9]|$)/;
+    // Strong labels (Rufus Dec 17): a number-only index list locks only with
+    // one of these. "seed" counts only next to "phrase" or "words". Lone
+    // "seed", "words", "wallet", "backup", "phrase" and "recovery" are weak:
+    // the list still blocks and alerts, but does not lock (Red Team #496
+    // finding 1: "my wallet" or "how many words" plus 12 small numbers
+    // locked about 1 in 8 innocent senders).
+    var STRONG_CONTEXT_RE = /(^|[^a-z0-9])(seed[\s_-]*(phrases?|words?)|recovery[\s_-]*phrases?|bip[\s_-]*39|mnemonics?)([^a-z0-9]|$)/;
     function hasSeedContext(text) {
         var modes = readingModes(text);
         for (var m = 0; m < modes.length; m++) {
             var norm = normalize(text, modes[m]);
-            if (CONTEXT_RE.test(norm)) return true;
-            // A context word broken by a removed character ("se ed", "wal let").
-            if (contextJoined(norm)) return true;
+            if (STRONG_CONTEXT_RE.test(norm)) return true;
         }
         return false;
     }
-    function contextJoined(norm) {
-        var parts = norm.split(/[^a-z]+/), run = "";
-        for (var i = 0; i < parts.length; i++) {
-            if (!parts[i]) continue;
-            run += parts[i];
-            if (CONTEXT_RE.test(" " + run + " ")) return true;
-            if (parts[i].length > 3) run = parts[i].length <= 7 ? parts[i] : "";
+
+    // Numbered index lists ("1. n 2. n", "1) n", "1: n", "1- n", "#1 n"):
+    // the position numbers would join the run, so the values are read on
+    // their own. Every number in the piece must be a position or a value,
+    // positions must count up from 1 (or 0) with a marker after them or "#"
+    // before them, and the values follow the usual whole-run rule (Red Team
+    // #496 finding 2). Returns the value strings, or null.
+    function numberedValues(piece) {
+        var toks = String(piece).match(/#?\s*[0-9]+\s*[.):-]?/g) || [];
+        if (toks.length < 24 || toks.length % 2) return null;
+        var start = -1, vals = [];
+        for (var i = 0; i < toks.length; i += 2) {
+            var pos = toks[i].replace(/\s+/g, "");
+            var marked = pos.charAt(0) === "#" || /[.):-]$/.test(pos);
+            var pn = parseInt(pos.replace(/[^0-9]/g, ""), 10);
+            if (!marked) return null;
+            if (i === 0) { if (pn !== 0 && pn !== 1) return null; start = pn; }
+            else if (pn !== start + i / 2) return null;
+            var v = toks[i + 1].replace(/[^0-9]/g, "");
+            if (toks[i + 1].indexOf("#") !== -1) return null;
+            vals.push(v);
         }
-        return false;
+        return vals;
     }
 
     // Run-together indexes: only the zero-padded form (every index 4 digits,
@@ -694,6 +713,10 @@
                 if (hexGroupsOfDigitText(pieces[p])) continue;
                 var nums = pieces[p].match(/[0-9]+/g) || [];
                 var w = indexRunWords(nums);
+                if (!w) {
+                    var nv = numberedValues(pieces[p]);
+                    if (nv) w = indexRunWords(nv);
+                }
                 if (w) {
                     var sep = /[0-9][^0-9]+[0-9]/.test(pieces[p]);
                     // Index lists lock only when the list is the whole run of
@@ -715,7 +738,7 @@
             // Hex: whole runs, or byte groups joined by spaces.
             // A context word made only of hex letters ("seed", "feed") next to
             // the hex is not part of it.
-            var hxNorm = norm.replace(/[a-z]+/g, function (wd) { return CONTEXT_RE.test(" " + wd + " ") ? " " : wd; });
+            var hxNorm = norm.replace(/bip[\s_-]*39/g, " ").replace(/[a-z]+/g, function (wd) { return CONTEXT_RE.test(" " + wd + " ") ? " " : wd; });
             var hx = hxNorm.match(/[0-9a-f]+(?:[\s:,.-]+[0-9a-f]+)*/g) || [];
             for (var x = 0; x < hx.length; x++) {
                 var joined = hx[x].replace(/[^0-9a-f]/g, "");

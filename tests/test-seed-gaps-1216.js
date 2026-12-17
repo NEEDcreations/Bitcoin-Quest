@@ -114,24 +114,36 @@ function world() {
             });
         });
     });
-    await test('#496: separated word numbers, 12 to 24, lock with a seed context word', function () {
-        const ctx = ['seed', 'Seed', 'SEEDS', 'phrase', 'phrases', 'words', 'mnemonic', 'mnemonics', 'backup', 'backups', 'recovery', 'wallet', 'Wallets'];
+    // Strong labels lock; lone weak words block only (Rufus Dec 17, Red Team #496 finding 1).
+    const STRONG = ['seed phrase', 'Seed Phrase', 'seed phrases', 'seed words', 'seed word', 'SEED-PHRASE', 'seedphrase', 'recovery phrase', 'Recovery Phrases', 'bip39', 'BIP-39', 'bip 39', 'mnemonic', 'Mnemonics'];
+    const WEAK = ['seed', 'Seed', 'SEEDS', 'phrase', 'phrases', 'word', 'words', 'backup', 'backups', 'recovery', 'recoveries', 'wallet', 'Wallets'];
+    await test('#496: separated word numbers, 12 to 24, lock only with a strong seed label', function () {
         SIZES.forEach(function (n) {
             const P = phrase(n, 1);
             const i1 = P.map(function (w) { return W.indexOf(w) + 1; });
             const i0 = P.map(function (w) { return W.indexOf(w); });
-            ctx.forEach(function (c) {
+            STRONG.forEach(function (c) {
                 hitLock('my ' + c + ' numbers: ' + i1.join(' ') + ' thanks', true, n + ' 1-based with ' + c);
                 hitLock(i0.join(', ') + ' (' + c + ')', true, n + ' 0-based with ' + c);
             });
-            hitLock('my seed numbers: ' + i1.join(' ') + ' thanks', true, n + ' 1-based in a sentence');
-            // Context words that are not whole words do not count.
-            hitLock('seedling ' + i1.join(' '), false, n + ' seedling');
-            hitLock('walletx ' + i1.join(' '), false, n + ' walletx');
-            hitLock('phrasebook ' + i1.join(' '), false, n + ' phrasebook');
-            // Context word split by an invisible or blank.
-            hitLock('se' + cp(0x200B) + 'ed ' + i1.join(' '), true, n + ' seed split by U+200B');
-            hitLock('wal' + cp(0x3000) + 'let ' + i1.join(' '), true, n + ' wallet split by U+3000');
+            WEAK.forEach(function (c) {
+                hitLock('my ' + c + ' numbers: ' + i1.join(' ') + ' thanks', false, n + ' 1-based with weak ' + c);
+                hitLock(i0.join(', ') + ' (' + c + ')', false, n + ' 0-based with weak ' + c);
+            });
+            hitLock('my seed phrase numbers: ' + i1.join(' ') + ' thanks', true, n + ' 1-based in a sentence');
+            hitLock('how many words did you get right? ' + i1.join(' '), false, n + ' words question');
+            hitLock('my wallet app crashed, error codes ' + i1.join(' '), false, n + ' wallet crash');
+            // Labels that are not whole words do not count.
+            hitLock('seedling phrase ' + i1.join(' '), false, n + ' seedling phrase');
+            hitLock('hayseed words ' + i1.join(' '), false, n + ' hayseed words');
+            hitLock('mnemonicx ' + i1.join(' '), false, n + ' mnemonicx');
+            both('bip390 ' + i1.join(' ')).forEach(function (r) { assert.strictEqual(r.lock, false, n + ' bip390 never locks'); });
+            // Label split by an invisible or blank.
+            hitLock('se' + cp(0x200B) + 'ed phrase ' + i1.join(' '), true, n + ' seed phrase split by U+200B');
+            hitLock('mne' + cp(0x3000) + 'monic ' + i1.join(' '), true, n + ' mnemonic split by U+3000');
+            // "bip39" digits never join the list.
+            hitLock('BIP39: ' + i1.join(' '), true, n + ' BIP39: before');
+            hitLock(i1.join(' ') + ' bip39', true, n + ' bip39 after');
         });
     });
     await test('#496: context word but a number out of range: no lock', function () {
@@ -162,7 +174,7 @@ function world() {
             const r = sg.scan(a.join(' '));
             if (r.hit) hits++;
             if (r.lock) locks++;
-            if (r.hit && sg.scan('seed ' + a.join(' ')).lock) ctxLocks++;
+            if (r.hit && sg.scan('seed phrase ' + a.join(' ')).lock) ctxLocks++;
         });
         console.log('   random 12-number lists: ' + hits + '/10000 block, ' + locks + ' lock, ' + ctxLocks + ' lock with context');
         assert.strictEqual(locks, 0, 'no random 12-number list locks');
@@ -196,7 +208,7 @@ function world() {
         console.log('   random 24-number lists: dual checksum ' + dual + '/10000, ' + hits + ' block or lock, ' + locks + ' lock');
         assert.strictEqual(locks, 0, 'no random 24-number list locks (72/10000 dual checksum is above 1 in 10,000)');
         const P = phrase(24, 7);
-        hitLock('recovery ' + P.map(function (w) { return W.indexOf(w) + 1; }).join(' '), true, '24 with context');
+        hitLock('recovery phrase ' + P.map(function (w) { return W.indexOf(w) + 1; }).join(' '), true, '24 with context');
     });
 
     await test('item 2: zero-padded run-together word numbers block only', function () {
@@ -268,11 +280,15 @@ function world() {
             hitLock(spaced(hex(i0)), false, n + ' spaced hex of 0-based indexes');
             hitLock(spaced(hex(i1)).toUpperCase(), false, n + ' spaced HEX of indexes');
             hitLock(hex(i1), false, n + ' run-together hex of indexes');
-            ['wallet', 'seed', 'phrase:', 'recovery'].forEach(function (cw) {
+            ['seed phrase', 'recovery phrase:', 'bip39', 'mnemonic'].forEach(function (cw) {
                 hitLock(cw + ' ' + spaced(hex(i1)), true, n + ' spaced hex of indexes with ' + cw);
             });
+            ['wallet', 'seed', 'phrase:', 'recovery', 'words', 'backup'].forEach(function (cw) {
+                hitLock(cw + ' ' + spaced(hex(i1)), false, n + ' spaced hex of indexes with weak ' + cw);
+            });
             hitLock(spaced(hex(i1)) + ' mnemonic', true, n + ' spaced hex of indexes, context after');
-            hitLock(spaced(hex('seed ' + i1)), true, n + ' hex of seed + indexes');
+            hitLock(spaced(hex('seed phrase ' + i1)), true, n + ' hex of seed phrase + indexes');
+            hitLock(spaced(hex('seed ' + i1)), false, n + ' hex of lone seed + indexes');
             hitLock(hex(i1) + ' wallet', false, n + ' run-together hex of indexes with wallet stays block only');
             hitLock(spaced(hex(P.join(' '))), true, n + ' spaced hex of written-out words');
             hitLock(hex(P.join(' ')), false, n + ' run-together hex of written-out words');
@@ -290,11 +306,11 @@ function world() {
             if (r.lock) locks++;
             // Locks only when the plain list itself locks with the context word
             // (the matching list is the whole run of numbers).
-            const plainCtx = sg.scan('wallet ' + list).lock;
+            const plainCtx = sg.scan('seed phrase ' + list).lock;
             if (plainCtx) plainCtxN++;
-            if (plainCtx === sg.scan('wallet ' + h).lock && plainCtx === sg.scan(list + ' wallet').lock) ctxLocks++;
+            if (plainCtx === sg.scan('seed phrase ' + h).lock && plainCtx === sg.scan(list + ' seed phrase').lock) ctxLocks++;
         });
-        console.log('   random hex index lists (spaced hex): ' + plain + '/20000 plain lists block, ' + hits + ' hex hits, ' + locks + ' lock, ' + ctxLocks + ' same lock decision as the plain list, ' + plainCtxN + ' plain lists lock with wallet');
+        console.log('   random hex index lists (spaced hex): ' + plain + '/20000 plain lists block, ' + hits + ' hex hits, ' + locks + ' lock, ' + ctxLocks + ' same lock decision as the plain list, ' + plainCtxN + ' plain lists lock with seed phrase');
         assert.strictEqual(locks, 0, 'no random hex index list locks');
         assert.strictEqual(ctxLocks, L.length, 'hex list locks exactly when the plain list locks with a context word');
     });
@@ -315,7 +331,7 @@ function world() {
                         if (r.hit) hexHits++;
                         if (r.lock) hexLocks++;
                         if (r.hit !== plain.hit) mismatch++;
-                        if (sg.scan('wallet ' + h).lock !== sg.scan('wallet ' + list).lock) ctxMismatch++;
+                        if (sg.scan('mnemonic ' + h).lock !== sg.scan('mnemonic ' + list).lock) ctxMismatch++;
                     } else if (r.lock) hexLocks++;
                 });
             });
@@ -352,13 +368,13 @@ function world() {
                 const idx = P.map(function (w) { return W.indexOf(w) + b; });
                 hitLock(idx.join(' '), false, n + ' base ' + b);
                 hitLock(idx.join(', '), false, n + ' base ' + b + ' commas');
-                hitLock('seed ' + idx.join(' '), true, n + ' base ' + b + ' with seed');
+                hitLock('seed phrase ' + idx.join(' '), true, n + ' base ' + b + ' with seed phrase');
             });
         });
         lists.forEach(function (l, i) {
             if (!sg.scan(l.join(' ')).hit) { console.log('   (list ' + i + ' is a placeholder, skipped)'); return; }
             hitLock(l.join(' '), false, 'two-digit list ' + i);
-            hitLock('my wallet: ' + l.join(' '), true, 'two-digit list ' + i + ' with wallet');
+            hitLock('my seed words: ' + l.join(' '), true, 'two-digit list ' + i + ' with seed words');
         });
         // Every valid list found with at least 4 two-digit numbers.
         let checked = 0;
@@ -368,7 +384,7 @@ function world() {
             if (idx.filter(function (v) { return v < 100; }).length < 4) continue;
             checked++;
             hitLock(idx.join(' '), false, 'mixed two-digit list ' + s);
-            hitLock('recovery ' + idx.join(' '), true, 'mixed two-digit list ' + s + ' with recovery');
+            hitLock('recovery phrase ' + idx.join(' '), true, 'mixed two-digit list ' + s + ' with recovery phrase');
         }
         assert.ok(checked > 0, 'found mixed two-digit lists');
         console.log('   mixed lists with 4+ two-digit numbers checked: ' + checked);
@@ -389,7 +405,7 @@ function world() {
             console.log('   ' + n + '-number lists: block ' + b + '/10000, lock ' + l + ', lock with wallet ' + w);
             assert.ok(b >= want[n][0] && b <= want[n][1], n + ' block rate ' + b);
             assert.strictEqual(l, 0, n + ' locks without context');
-            if (n >= 30) assert.strictEqual(w, 0, n + ' locks with wallet');
+            assert.strictEqual(w, 0, n + ' locks with wallet (weak word)');
         });
     });
     await test('#496 whole-run rule: a 24-number run with a valid 12-number window inside does not block', function () {
@@ -413,10 +429,12 @@ function world() {
             [1, 0].forEach(function (b) {
                 const idx = P.map(function (w) { return W.indexOf(w) + b; }).join(' ');
                 hitLock(idx, false, n + ' base ' + b);
-                hitLock('seed ' + idx, true, n + ' base ' + b + ' seed');
+                hitLock('seed phrase ' + idx, true, n + ' base ' + b + ' seed phrase');
+                hitLock('seed ' + idx, false, n + ' base ' + b + ' lone seed');
                 const hx = Buffer.from(idx, 'utf8').toString('hex').replace(/(..)/g, '$1 ').trim();
                 hitLock(hx, false, n + ' base ' + b + ' spaced hex');
-                hitLock('wallet ' + hx, true, n + ' base ' + b + ' spaced hex wallet');
+                hitLock('bip39 ' + hx, true, n + ' base ' + b + ' spaced hex bip39');
+                hitLock('wallet ' + hx, false, n + ' base ' + b + ' spaced hex wallet');
                 const pad = P.map(function (w) { return String(W.indexOf(w) + b).padStart(4, '0'); }).join('');
                 hitLock(pad, false, n + ' base ' + b + ' padded run-together');
                 // Whole run only: 2 more padded groups (8 digits) make the length invalid, unless the
@@ -425,6 +443,71 @@ function world() {
                 if (n !== 24) both(pad + '00010002').forEach(function (r) { assert.strictEqual(r.hit && r.wordCount > 0 && false, false); });
             });
         });
+    });
+
+    await test('Dec 17: lock rate per label word on random 12-number lists (2,000 each)', function () {
+        const L = randomLists(12, 2000, 'bq-1217-ctx');
+        const hitIdx = [];
+        L.forEach(function (a, i) { if (sg.scan(a.join(' ')).hit) hitIdx.push(i); });
+        WEAK.concat(['how many words did you get right?', 'my wallet app crashed', 'backup done']).forEach(function (c) {
+            let b = 0, l = 0;
+            hitIdx.forEach(function (i) { const r = sg.scan(c + ' ' + L[i].join(' ')); if (r.hit) b++; if (r.lock) l++; });
+            assert.strictEqual(l, 0, 'weak ' + c + ' locks');
+            assert.strictEqual(b, hitIdx.length, 'weak ' + c + ' still blocks');
+        });
+        STRONG.forEach(function (c) {
+            let l = 0;
+            hitIdx.forEach(function (i) { if (sg.scan(c + ' ' + L[i].join(' ')).lock) l++; });
+            assert.strictEqual(l, hitIdx.length, 'strong ' + c + ' locks every blocked list');
+        });
+        console.log('   random 12-number lists: ' + hitIdx.length + '/2000 block; weak words lock 0; strong labels lock every blocked list');
+    });
+    await test('Dec 17: numbered index lists ("1. n", "1) n", "1: n", "1- n", "#1 n") block, and lock with a strong label', function () {
+        const forms = {
+            'dot space': function (v) { return v.map(function (x, i) { return (i + 1) + '. ' + x; }).join(' '); },
+            'dot lines': function (v) { return v.map(function (x, i) { return (i + 1) + '. ' + x; }).join('\n'); },
+            'paren': function (v) { return v.map(function (x, i) { return (i + 1) + ') ' + x; }).join(' '); },
+            'colon lines': function (v) { return v.map(function (x, i) { return (i + 1) + ': ' + x; }).join('\n'); },
+            'dash': function (v) { return v.map(function (x, i) { return (i + 1) + '- ' + x; }).join('\n'); },
+            'hash': function (v) { return v.map(function (x, i) { return '#' + (i + 1) + ' ' + x; }).join(' '); },
+            'hash colon': function (v) { return v.map(function (x, i) { return '#' + (i + 1) + ': ' + x; }).join(', '); },
+            'zero positions': function (v) { return v.map(function (x, i) { return i + '. ' + x; }).join(' '); },
+            'tight': function (v) { return v.map(function (x, i) { return (i + 1) + '.' + x; }).join(' '); }
+        };
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 11);
+            [1, 0].forEach(function (b) {
+                const v = P.map(function (w) { return W.indexOf(w) + b; });
+                Object.keys(forms).forEach(function (f) {
+                    const t = forms[f](v);
+                    hitLock(t, false, n + ' base ' + b + ' ' + f);
+                    hitLock('seed words:\n' + t, true, n + ' base ' + b + ' ' + f + ' seed words');
+                    hitLock('my recovery phrase ' + t, true, n + ' base ' + b + ' ' + f + ' recovery phrase');
+                    hitLock('wallet backup ' + t, false, n + ' base ' + b + ' ' + f + ' weak words');
+                });
+                // Positions out of order or skipped are not a numbered list.
+                const bad = v.map(function (x, i) { return (i === 3 ? 5 : i + 1) + '. ' + x; }).join(' ');
+                both('seed phrase ' + bad).forEach(function (r) { assert.strictEqual(r.lock, false, n + ' skipped position'); });
+            });
+        });
+    });
+    await test('Dec 17: random numbered lists: about 1 in 8 block, 0 lock, 0 lock with weak words', function () {
+        const L = randomLists(12, 5000, 'bq-1217-numbered');
+        let b = 0, l = 0, w = 0, s2 = 0;
+        L.forEach(function (a) {
+            const t = a.map(function (x, i) { return (i + 1) + '. ' + x; }).join('\n');
+            const r = sg.scan(t);
+            if (r.hit) b++;
+            if (r.lock) l++;
+            if (sg.scan('my wallet scores\n' + t).lock) w++;
+            if (r.hit !== client.hasSeedPhrase(t)) s2++;
+        });
+        console.log('   random numbered 12-lists: block ' + b + '/5000, lock ' + l + ', lock with wallet ' + w + ', client differs ' + s2);
+        assert.ok(b > 400 && b < 850, 'block rate ' + b);
+        assert.strictEqual(l, 0); assert.strictEqual(w, 0); assert.strictEqual(s2, 0);
+        // Leaderboard-style numbered lists of large or out-of-range values never hit.
+        relay(Array.from({ length: 12 }, function (_, i) { return (i + 1) + '. ' + (5000 + i * 37); }).join('\n'), 'numbered big scores');
+        relay(Array.from({ length: 12 }, function (_, i) { return (i + 1) + ') player ' + (100 - i); }).join('\n'), 'numbered names');
     });
 
     await test('item 3: GGs refusals share the 10/hour cap and summary', async function () {
