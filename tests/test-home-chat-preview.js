@@ -145,7 +145,10 @@ function runRails(o) {
     const realNow = Date.now; let clock = realNow();
     Date.now = () => clock;
     global.setInterval = (f, ms) => { intervals.push({ f, ms }); return intervals.length; };
-    global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
+    const timeouts = []; let timeoutSeq = 1;
+    global.clearInterval = () => {};
+    global.setTimeout = (f, ms) => { const id = ++timeoutSeq; timeouts.push({ id, f, at: clock + (ms || 0) }); return id; };
+    global.clearTimeout = (id) => { const i = timeouts.findIndex((t) => t.id === id); if (i >= 0) timeouts.splice(i, 1); };
     const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
     const authCbs = [];
     const authObj = { currentUser: o.authUser || null, onAuthStateChanged(cb) { authCbs.push(cb); cb(this.currentUser); return () => {}; } };
@@ -153,6 +156,20 @@ function runRails(o) {
     new Function('window', 'document', rails)(win, global.document);
     return { win, els, calls, docEl, intervals, listeners, authCbs,
         authChange(user) { authObj.currentUser = user; authCbs.forEach((cb) => cb(user)); }, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
+        timeouts,
+        // Advance the fake clock in 1 s steps, running due setTimeout callbacks and the 30 s rail timers.
+        advance(ms) {
+            const end = clock + ms;
+            while (clock < end) {
+                clock = Math.min(end, clock + 1000);
+                for (let guard = 0; guard < 100; guard++) {
+                    const i = timeouts.findIndex((t) => t.at <= clock);
+                    if (i < 0) break;
+                    timeouts.splice(i, 1)[0].f();
+                }
+                if ((clock - realNow()) % 30000 === 0) intervals.forEach((iv) => iv.f());
+            }
+        },
         restore() { Date.now = realNow; } };
 }
 
@@ -306,6 +323,96 @@ test('anonymous sessions, the authenticator hold and an account switch stay on t
             assert.strictEqual(r.calls.preview, 0, 'no preview read');
         } finally { r.restore(); }
     }
+});
+
+// L1 (#500 pre-staging, Dec 17): signing out clears the preview, so signing back in
+// inside global-chat.js's 60 s gap must not leave the card on "Waiting for messages…".
+// The stub mirrors this tree's refreshHomeChatPreview: a skipped read (60 s gap)
+// returns whatever global-chat.js returns there (false after the L1 fix, undefined before).
+const skipResult = /HOME_PREVIEW_MIN_GAP\) return false;/.test(chat) ? false : undefined;
+function throttledPreview(r, reads) {
+    let lastAt = -Infinity;
+    r.win.refreshHomeChatPreview = function () {
+        const now = Date.now();
+        if (now - lastAt < 60000) return skipResult;
+        lastAt = now;
+        reads.push(now);
+        return true;
+    };
+}
+
+for (const usedChat of [false, true]) {
+    test('sign-out and sign-in inside the 60 s gap recovers once the gap ends (hasUsedChat=' + usedChat + ')', () => {
+        const r = runRails({ signedOut: true, withAuth: true, usedChat });
+        try {
+            const reads = [];
+            throttledPreview(r, reads);
+            const deliver = (text) => { r.win._bqChatPreview = [{ name: 'Ada', text }]; firePreview(r); };
+            r.docEl.classList.add('home-signed-in');
+            r.authChange(REAL_USER);
+            assert.strictEqual(reads.length, 1, 'first sign-in reads');
+            deliver('first session message');
+            assert.ok(/first session message/.test(r.els.bqRailChat.innerHTML));
+            r.advance(20000);
+            r.docEl.classList.remove('home-signed-in');
+            r.authChange(null);
+            assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+            r.advance(10000); // 30 s after the first read
+            r.docEl.classList.add('home-signed-in');
+            r.authChange(REAL_USER);
+            assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.strictEqual(reads.length, 1, 'read inside the 60 s gap is skipped');
+            r.advance(29000); // 59 s after the first read
+            assert.strictEqual(reads.length, 1, 'still skipped before 60 s');
+            assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML));
+            r.advance(6000); // past the gap: the 3 s retry gets the read through
+            assert.strictEqual(reads.length, 2, 'retry reads once the gap ends');
+            deliver('fresh message');
+            assert.ok(/fresh message/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.ok(!/Waiting for messages/.test(r.els.bqRailChat.innerHTML));
+            r.advance(120000);
+            assert.strictEqual(reads.length, 2, 'no extra reads from leftover retries');
+        } finally { r.restore(); }
+    });
+}
+
+test('a skipped read does not pile up retries, and sign-out stops the retrying', () => {
+    const r = runRails({ signedOut: true, withAuth: true, usedChat: true });
+    try {
+        let calls = 0;
+        r.win.refreshHomeChatPreview = function () { calls++; return false; }; // always skipped
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        const first = calls;
+        assert.ok(first >= 1);
+        r.advance(30000);
+        const after30 = calls - first;
+        assert.ok(after30 <= 11 && after30 >= 8, 'about one retry per 3 s, got ' + after30);
+        // Repeated auth events and re-evaluations do not add parallel retry chains.
+        r.authChange(REAL_USER);
+        r.win._bqRails.evaluate();
+        const before = calls;
+        r.advance(30000);
+        const delta = calls - before;
+        assert.ok(delta <= 11, 'no duplicate retry chains, got ' + delta);
+        r.docEl.classList.remove('home-signed-in');
+        r.authChange(null);
+        const signedOutAt = calls;
+        r.advance(180000);
+        assert.strictEqual(calls, signedOutAt, 'no preview calls while signed out');
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+    } finally { r.restore(); }
+});
+
+test('refreshHomeChatPreview reports a skipped read (gap, busy, hidden) as false', async () => {
+    const { ctx, calls } = makeChatCtx(docs);
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), true);
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), false, 'busy read reports skipped');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), false, 'inside the 60 s gap reports skipped');
+    assert.strictEqual(calls.gets, 1);
+    const h = makeChatCtx(docs, { hidden: true });
+    assert.strictEqual(h.ctx.window.refreshHomeChatPreview(), false, 'hidden tab reports skipped');
 });
 
 Promise.all(pending).then(() => {
