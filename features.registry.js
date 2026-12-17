@@ -2700,12 +2700,28 @@
     // 21 channels. Launch gate: Jan 3, 2027 12:00 AM ET. Staging and preview
     // hosts show the new copy early so QA can check it.
     var TCTV_CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+    // Early access before Jan 3 fails closed: only the staging Firebase
+    // project or an explicit staging host. bitcoin-quest.pages.dev and its
+    // preview subdomains serve live and never unlock early.
+    function tctvCh22StagingHost(h) {
+        if (!h) return false;
+        h = String(h).toLowerCase().replace(/\.+$/, '');
+        if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
+        if (h === 'dev.bitcoineducation.quest' || h === 'bq-staging.pages.dev') return true;
+        if (/\.bq-staging\.pages\.dev$/.test(h)) return true;
+        if (h === 'bitcoin-quest-staging.web.app' || h === 'bitcoin-quest-staging.firebaseapp.com') return true;
+        return h === 'localhost' || h === '127.0.0.1';
+    }
     function tctvCh22CopyLive(nowMs) {
         var now = typeof nowMs === 'number' ? nowMs : Date.now();
         if (now >= TCTV_CH22_LAUNCH_MS) return true;
         try {
             var h = (typeof location !== 'undefined' && location && location.hostname) || '';
-            if (h && h !== 'bitcoineducation.quest' && h !== 'www.bitcoineducation.quest') return true;
+            h = String(h).toLowerCase().replace(/\.+$/, '');
+            if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
+            var cfg = (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) || (typeof window !== 'undefined' && window && window.FIREBASE_CONFIG) || null;
+            if (cfg && cfg.projectId === 'bitcoin-quest-staging') return true;
+            if (tctvCh22StagingHost(h)) return true;
         } catch (e) {}
         return false;
     }

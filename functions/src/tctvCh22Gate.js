@@ -46,6 +46,26 @@ function ch22LaunchOpen(nowMs, projectId) {
     return pid === STAGING_PROJECT;
 }
 
+// Channel 22 YouTube stand-ins (public Shorts) from tctv-ch22-catalog.js.
+// A test fails if the two lists drift apart.
+const CH22_STANDIN_YT_IDS = [
+    '2X-cUn5JuAk', '9py5vTHa_R8', 'Dm9LSP2VwfM', 'E0fUmkk8ZO4', 'OvJWkpzYINc',
+    'dOUL2hzLXJk', 'j5twFOn2Rq4', 'nI5GX91aNrc', 'zOQetZgXz48',
+];
+
+function isCh22VideoId(videoId) {
+    if (typeof videoId !== 'string' || !videoId) return false;
+    return originals.isOriginal(videoId) || CH22_STANDIN_YT_IDS.indexOf(videoId) !== -1;
+}
+
+// True when the stored presence, a request station, or the requested video
+// points at channel 22, so the gate does not depend on the presence station
+// alone.
+function ch22Indicated(input) {
+    const i = input || {};
+    return isCh22Station(i.presenceStation) || isCh22Station(i.requestStation) || isCh22VideoId(i.videoId);
+}
+
 function isCh22Station(station) {
     return station === CH22_STATION;
 }
@@ -120,6 +140,9 @@ module.exports = {
     CH22_LAUNCH_MS,
     ch22LaunchOpen,
     isCh22Station,
+    isCh22VideoId,
+    ch22Indicated,
+    CH22_STANDIN_YT_IDS,
     isAdminClaim,
     isRestrictedAccount,
     ch22CreditCheck,

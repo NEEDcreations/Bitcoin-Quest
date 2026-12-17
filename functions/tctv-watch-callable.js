@@ -115,10 +115,15 @@ const tctvWatchHeartbeat = functionsV1.runWith({
         // server-only premium_entitlements doc, never from the client. The read
         // happens only while presence is on bq-originals.
         let ch22 = { onCh22: false, allowed: true, reason: '' };
-        if (ch22Gate.isCh22Station(presence && presence.station)) {
+        const ch22Hit = ch22Gate.ch22Indicated({
+            presenceStation: presence && presence.station,
+            requestStation: typeof body.station === 'string' ? body.station : '',
+            videoId: videoId,
+        });
+        if (ch22Hit) {
             const entSnap = await tx.get(db.collection('premium_entitlements').doc(uid));
             ch22 = ch22Gate.ch22CreditCheck({
-                station: presence.station,
+                station: ch22Gate.CH22_STATION,
                 videoId: videoId,
                 entitlement: entSnap.exists ? (entSnap.data() || {}) : null,
                 user: user,

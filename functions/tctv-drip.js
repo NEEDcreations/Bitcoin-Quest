@@ -94,7 +94,11 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
             // Channel 22 is hidden until Jan 3, 2027 on live; before then a
             // non-admin presence on bq-originals earns no drip time.
             presenceFresh: !!pres && tctvPresence.isFreshPresence(pres, nowMs) && tctvPresence.isTctvStation(pres.station)
-                && !(ch22Gate.isCh22Station(pres.station) && !ch22Gate.isAdminClaim(context.auth) && !ch22Gate.ch22LaunchOpen(nowMs)),
+                && !(ch22Gate.ch22Indicated({
+                    presenceStation: pres.station,
+                    requestStation: typeof body.station === 'string' ? body.station : '',
+                    videoId: videoId,
+                }) && !ch22Gate.isAdminClaim(context.auth) && !ch22Gate.ch22LaunchOpen(nowMs)),
             deviceOwner: dev.uid || '', deviceLastMs: dev.lastMs || 0,
             newToken: crypto.randomBytes(12).toString('hex'),
         });
