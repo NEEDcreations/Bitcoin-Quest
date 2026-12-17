@@ -521,7 +521,7 @@ function loadMarketListings(category, search, sort, section) {
     query.limit(50).get().then(function(snap) {
         var listings = [];
         snap.forEach(function(doc) {
-            listings.push({ id: doc.id, ...doc.data() });
+            listings.push({ ...doc.data(), id: doc.id });
         });
 
         // Client-side section filter
@@ -551,6 +551,7 @@ function loadMarketListings(category, search, sort, section) {
         }
 
         var savedItems = safeJSON('btc_market_saved', []);
+        mktNoteGridPay(listings);
 
         grid.innerHTML = listings.map(function(l) {
             var isSaved = savedItems.indexOf(l.id) !== -1;
@@ -619,6 +620,31 @@ function loadMarketListings(category, search, sort, section) {
 // [AUDIT FIX] escapeHtml moved to utils.js
 
 // ---- Single Listing Detail ----
+// Pay data for the open listing and the grid, taken from the loaded docs
+// (not the page markup). The viewer's own listings are left out.
+var _mktPayCur = null;
+var _mktGridPay = new Map();
+function mktPayEntry(l) {
+    return { sellerUid: l.sellerUid, sellerName: l.sellerName, priceSats: l.priceSats };
+}
+function mktNoteGridPay(listings) {
+    _mktGridPay = new Map();
+    listings.forEach(function(l) {
+        if (l && typeof l.id === 'string') _mktGridPay.set(l.id, mktPayEntry(l));
+    });
+}
+window._mktListingPay = function(id) {
+    if (typeof id !== 'string') return null;
+    var c = (_mktPayCur && id === _mktPayCur.id) ? _mktPayCur : (_mktGridPay.has(id) ? _mktGridPay.get(id) : null);
+    var me = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+    if (!c || (me && c.sellerUid === me)) return null;
+    return {
+        sellerUid: typeof c.sellerUid === 'string' ? c.sellerUid : '',
+        sellerName: typeof c.sellerName === 'string' ? c.sellerName : '',
+        priceSats: c.priceSats,
+    };
+};
+
 function renderListingDetail(container, listingId) {
     container.innerHTML = '<div style="max-width:600px;margin:0 auto;padding:16px;"><div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div></div>';
 
@@ -627,7 +653,7 @@ function renderListingDetail(container, listingId) {
             container.innerHTML = '<div style="max-width:600px;margin:0 auto;padding:16px;text-align:center;"><div style="font-size:2rem;margin-bottom:8px;">😕</div><div style="color:var(--text-muted);">Listing not found</div><button onclick="history.back()" style="margin-top:12px;padding:10px 20px;background:var(--accent);color:#fff;border:none;border-radius:10px;cursor:pointer;font-family:inherit;font-weight:700;">← Back to LightningMart</button></div>';
             return;
         }
-        var l = { id: doc.id, ...doc.data() };
+        var l = { ...doc.data(), id: doc.id };
         var cond = CONDITIONS.find(function(c) { return c.id === l.condition; });
         var condLabel = cond ? cond.label : '';
         var condColor = cond ? cond.color : 'var(--text-faint)';
@@ -637,6 +663,7 @@ function renderListingDetail(container, listingId) {
         var isSaved = savedItems.indexOf(l.id) !== -1;
         var isOwner = (typeof auth !== 'undefined' && auth.currentUser && auth.currentUser.uid === l.sellerUid);
         var isAdmin = isMarketAdmin();
+        _mktPayCur = Object.assign({ id: l.id }, mktPayEntry(l));
 
         // Format price
         var priceDisplay = l.priceSats >= 1000000 ? (l.priceSats / 1000000).toFixed(2) + 'M sats' :
@@ -892,6 +919,7 @@ window.submitListing = function() {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     if (!auth || !auth.currentUser) {
         if (typeof showToast === 'function') showToast('🔒 Sign in to create a listing!');
@@ -1025,7 +1053,7 @@ window.contactSeller = function(listingId, sellerName) {
     var html = '<div id="contactSellerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
         '<div style="background:var(--bg-side);border:2px solid var(--accent);border-radius:20px;padding:24px;max-width:400px;width:100%;">' +
         '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);margin-bottom:12px;">💬 Message ' + escapeHtml(sellerName) + '</div>' +
-        '<textarea id="mktMessage" rows="4" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
+        '<textarea id="mktMessage" rows="4" maxlength="1000" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
         '<button data-mkt-action="message" data-listing-id="' + escapeHtml(listingId) + '" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;">Send Message ⚡</button>' +
         '</div></div>';
     var div = document.createElement('div');
@@ -1036,6 +1064,11 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (msg.length > 1000) {
+        showToast('Messages can be up to 1000 characters');
+        msg = msg.substring(0, 1000);
+    }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';
 
@@ -1144,7 +1177,7 @@ function loadMyMessages() {
                 var d = doc.data();
                 // Show if I'm the buyer or need to check if I'm the seller
                 if (d.buyerUid === myUid) {
-                    messages.push({ id: doc.id, ...d, role: 'buyer' });
+                    messages.push({ ...d, id: doc.id, role: 'buyer' });
                 }
             });
 
@@ -1156,7 +1189,7 @@ function loadMyMessages() {
                 snap.forEach(function(doc) {
                     var d = doc.data();
                     if (myListingIds.indexOf(d.listingId) !== -1 && d.buyerUid !== myUid) {
-                        messages.push({ id: doc.id, ...d, role: 'seller' });
+                        messages.push({ ...d, id: doc.id, role: 'seller' });
                     }
                 });
 
@@ -1253,6 +1286,7 @@ window.updateExistingListing = function(listingId) {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     var updateData = {
         title: title.substring(0, 80),

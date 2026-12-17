@@ -16,7 +16,7 @@ const {
     turnstileSecret,
     turnstileSecretKey,
 } = require('./src/sensitiveSecrets');
-const { runtimeSa } = require('./src/runtimeServiceAccounts');
+const { runtimeSa, runtimeSaOrCompute } = require('./src/runtimeServiceAccounts');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDeleted } = require('firebase-functions/v2/firestore');
 const admin = require('./src/firebaseAdmin.js');
@@ -57,10 +57,12 @@ const { testPushTargetAllowed } = require('./src/pushPrefs');
 const { createPredictionJobs } = require('./src/predictionJobs');
 const predictionJobs = createPredictionJobs(db, admin, { sendPush: sendUserPush });
 const streakBoard = require('./src/streakBoard');
+const outageStreakRestore = require('./src/outageStreakRestore');
 const questBoard = require('./src/questBoard');
 const bipBreakthrough = require('./src/bipBreakthrough');
 const lbPrizes = require('./src/lbPrizes');
 const boardSnapshots = require('./src/boardSnapshots');
+const profileTags = require('./src/profileTags');
 const leaderboardIdentity = require('./src/leaderboardIdentity');
 const leaderboardRank = require('./src/leaderboardRank');
 const joinDate = require('./src/joinDate');
@@ -174,6 +176,8 @@ async function verifyTurnstile(token, remoteip) {
 const bolt11 = require('bolt11');
 const dns = require('dns').promises;
 const faucetGuard = require('./src/faucetGuard');
+const age18Sats = require('./src/age18Sats');
+const sitewideCaps = require('./src/sitewideCaps');
 const payFailGuard = require('./src/payFailGuard');
 const rewardNotify = require('./src/rewardNotify');
 const rankReached = require('./src/rankReached');
@@ -204,6 +208,7 @@ const { countMarketplaceMessage, countMarketplaceSale } = require('./src/marketM
 const activityCounters = require('./src/activityCounters');
 const { refreshBadgeDistribution } = require('./src/badgeDistribution');
 const progressBadges = require('./src/progressBadges');
+const chessFlex = require('./src/chessFlex');
 
 // ===== VALID CHANNEL CATALOG (server-authoritative) =====
 // Extracted from channel_index.js — used to reject fake channelId values
@@ -906,15 +911,16 @@ exports.onForumPost = onDocumentCreated({
             // If user has triggered > 3 notification emails in an hour, skip the email (but log the notif)
             const skipEmail = recentNotifsSnap.size >= 3;
 
-            // Store notification for admin (server-side only)
+            // A phrase is not copied into the notice or the email (N21).
+            const notice = require('./src/accountLock').forumNoticeText(post);
             await db.collection('admin_notifications').add({
                 type: 'forum_post',
                 postId: postId,
                 authorId: authorId,
-                title: post.title || '',
+                title: notice.title,
                 author: post.authorName || 'Unknown',
                 category: post.category || 'general',
-                body: (post.body || '').substring(0, 200),
+                body: notice.body,
                 createdAt: admin.firestore.FieldValue.serverTimestamp(),
                 read: false,
                 emailSent: !skipEmail
@@ -936,16 +942,17 @@ exports.onForumPost = onDocumentCreated({
             });
 
             if (functions.config().mail && functions.config().mail.user) {
+                const mailTitle = notice.seed ? 'New forum post' : (notice.title || 'Untitled');
                 await transporter.sendMail({
                     from: '"Bitcoin Education Archive" <' + functions.config().mail.user + '>',
-                    to: 'needcreations@gmail.com',
-                    subject: '🗣️ New Forum Post: ' + (post.title || 'Untitled'),
+                    to: 'info.603btc@gmail.com',
+                    subject: '🗣️ New Forum Post: ' + mailTitle,
                     html: '<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;">' +
                         '<h2 style="color:#f7931a;">🗣️ New Forum Post</h2>' +
                         '<div style="background:#1a1a2e;border:1px solid #333;border-radius:12px;padding:16px;margin-bottom:16px;">' +
-                            '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(post.title || 'Untitled') + '</h3>' +
+                            (notice.seed ? '' : '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(mailTitle) + '</h3>') +
                             '<div style="color:#aaa;font-size:0.9rem;">By: ' + _escHtml(post.authorName || 'Unknown') + ' · Category: ' + _escHtml(post.category || 'general') + '</div>' +
-                            (post.body ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml((post.body || '').substring(0, 300)) + (post.body.length > 300 ? '...' : '') + '</p>' : '') +
+                            (notice.emailBody ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml(notice.emailBody) + (String(post.body || '').length > 300 ? '...' : '') + '</p>' : '') +
                         '</div>' +
                         '<a href="https://bitcoineducation.quest/#forum" style="display:inline-block;padding:10px 24px;background:#f7931a;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">View Forum →</a>' +
                     '</div>'
@@ -1335,7 +1342,7 @@ exports.onForumShoutoutDeleted = onDocumentDeleted({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1354,7 +1361,7 @@ exports.onMarketplaceShoutoutDeleted = onDocumentDeleted({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1376,7 +1383,7 @@ exports.onForumShoutoutUpdated = onDocumentUpdated({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -1398,7 +1405,7 @@ exports.onMarketplaceShoutoutUpdated = onDocumentUpdated({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -1724,6 +1731,14 @@ exports.claimSats = functionsV1.runWith({
         return { success: false, error: 'Verified email required. Link and verify your email in Account settings.' };
     }
 
+    // Sats need a confirmed 18+ answer (fields set by confirmAge18). Asked first,
+    // before the security check, so an unconfirmed player is sent to the age
+    // prompt without a wasted Turnstile solve. Checked again inside the claim
+    // transaction below, which is the authoritative check.
+    const ageSnap = await db.collection('users').doc(uid).get();
+    const preAge18 = age18Sats.assess(ageSnap.exists ? ageSnap.data() : null);
+    if (!preAge18.ok) return age18Sats.responseFor(preAge18);
+
     const tsToken = data.turnstileToken || '';
     const tsValid = await verifyTurnstile(tsToken, null);
     if (!tsValid) {
@@ -1780,9 +1795,11 @@ exports.claimSats = functionsV1.runWith({
         userRecord = await admin.auth().getUser(uid);
         const emailChange = require('./src/emailChange');
         const payoutGate = await emailChange.beginPayout(db, admin.auth(), uid, userRecord, Date.now(), context.auth.token || {}, true);
+        if (payoutGate && payoutGate.unavailable) {
+            throw new functionsV1.https.HttpsError('unavailable', payoutGate.error || 'Try again later.');
+        }
         if (!payoutGate.ok) return { success: false, error: payoutGate.error };
         const creationDate = new Date(userRecord.metadata.creationTime);
-        const authAgeDays = Math.floor((Date.now() - creationDate.getTime()) / 86400000);
         const looked = payoutGate.tomb || { configured: false, summary: accountTombstone.emptySummary() };
         tombSummary = looked.summary;
         if (looked.configured && (tombSummary.banned || tombSummary.satsDisabled || tombSummary.ledgerBanned)) {
@@ -1792,9 +1809,13 @@ exports.claimSats = functionsV1.runWith({
             const again = faucetGuard.assessBan(flaggedUser, flaggedLedger);
             if (!again.ok) return { success: false, error: again.error };
         }
-        const ageDays = accountTombstone.effectiveAgeDays(authAgeDays, tombSummary);
+        // Claims age-gate hardening: Auth creation time or users.realAccountAt,
+        // whichever is later. Deleted-account age is not credited.
+        const ageGate = payoutGate.age || { ageKnown: false, ageDays: 0 };
+        if (!ageGate.ageKnown) throw new Error('age unknown');
+        const ageDays = ageGate.ageDays;
         if (ageDays < FAUCET.MIN_ACCOUNT_AGE_DAYS) {
-            return { success: false, error: 'Account must be at least ' + FAUCET.MIN_ACCOUNT_AGE_DAYS + ' days old. Yours is ' + ageDays + ' days.' };
+            return { success: false, error: require('./src/realAccountAge').tooYoungMessage(FAUCET.MIN_ACCOUNT_AGE_DAYS, ageDays, ageGate.ageSource) };
         }
         const authCreatedMs = creationDate.getTime();
         const earlyUser = userPreSnap.exists ? userPreSnap.data() : {};
@@ -1807,6 +1828,7 @@ exports.claimSats = functionsV1.runWith({
             return { success: false, error: claimReqs.missingError(earlyMissing) };
         }
     } catch (e) {
+        if (e && e instanceof functionsV1.https.HttpsError) throw e;
         console.error('[FAUCET] Could not verify account age:', e.message);
         return { success: false, error: 'Could not verify account age. Try again later.' };
     }
@@ -1926,8 +1948,20 @@ exports.claimSats = functionsV1.runWith({
     const lnRateRef = db.collection('faucet_ln_ratelimit').doc(faucetGuard.addressRateDocId(lnNorm));
     const signalRef = db.collection('faucet_uid_signals').doc(uid);
 
+    // Hard monthly sats budget. The ledger read is outside the transaction and
+    // fails closed: if it cannot be read, nothing is reserved or paid.
+    const monthlyBudget = require('./src/monthlySatsBudget');
+    let budgetPre;
+    try {
+        budgetPre = await monthlyBudget.prepare(db, Date.now());
+    } catch (e) {
+        console.error('[FAUCET] monthly budget read failed:', e && e.message);
+        return { success: false, error: 'Sats claims are paused for a moment. Try again later.' };
+    }
+
     let txFlag = null;
     let displayName = 'Bitcoiner';
+    let faucetEtDay = '';
     try {
         await db.runTransaction(async (t) => {
             txFlag = null;
@@ -1943,6 +1977,13 @@ exports.claimSats = functionsV1.runWith({
             const ledgerDoc = await t.get(ledgerRef);
             const dailyDoc = await t.get(dailyRef);
             const globalDoc = await t.get(globalRef);
+            const capsEtDay = sitewideCaps.etDayKey(Date.now());
+            faucetEtDay = capsEtDay;
+            // Missing cap config -> 30/10 defaults. A get() error aborts
+            // the transaction, so the reserve fails closed.
+            const capsSettingsDoc = await t.get(sitewideCaps.settingsRef(db));
+            const capsDailyDoc = await t.get(sitewideCaps.dailyRef(db, capsEtDay));
+            const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
             const lockDoc = await t.get(lockRef);
             const fpDoc = await t.get(fpRef);
             const ipDoc = await t.get(ipRef);
@@ -1957,6 +1998,12 @@ exports.claimSats = functionsV1.runWith({
 
             const ban = faucetGuard.assessBan(user, ledger);
             if (!ban.ok) deny(ban.error);
+            const age18 = age18Sats.assess(user);
+            if (!age18.ok) {
+                const age18Err = new Error('FAUCET_USER:' + age18.error);
+                age18Err.age18 = age18;
+                throw age18Err;
+            }
             const holdInTx = Number(user.satsHold) || 0;
             if (holdInTx > Date.now()) deny('Sats withdrawals are paused on this account. Try again later.');
 
@@ -2052,6 +2099,20 @@ exports.claimSats = functionsV1.runWith({
             const globalUsed = globalDoc.exists ? (globalDoc.data().totalPaid || 0) : 0;
             if (globalUsed + amount > FAUCET.GLOBAL_DAILY_MAX_SATS) {
                 deny('Daily faucet limit reached. Try again tomorrow.');
+            }
+            const capSettings = sitewideCaps.settingsFromDoc(capsSettingsDoc.exists ? capsSettingsDoc.data() : null);
+            const capDay = sitewideCaps.dayFromSnap(capsDailyDoc);
+            const reservePlan = sitewideCaps.planFaucetReserve(capDay.paid, capDay.reserved, capDay.held, capSettings.faucetCap);
+            if (!reservePlan.ok) {
+                deny(sitewideCaps.CAP_HIT_MESSAGE);
+            }
+            // Hard stop: this gross claim must fit the month's 100,000 sats
+            // before anything is reserved or paid.
+            const budgetPlan = monthlyBudget.reserveIn(t, db, budgetPre, budgetDoc, amount);
+            if (!budgetPlan.ok) {
+                const budgetErr = new Error('FAUCET_USER:' + monthlyBudget.CAP_MESSAGE);
+                budgetErr.monthlyBudget = true;
+                throw budgetErr;
             }
 
             const saved = faucetGuard.normalizeLightningAddress(user.lightningAddress || user.lightning || user.lnAddress || '');
@@ -2167,13 +2228,22 @@ exports.claimSats = functionsV1.runWith({
                 totalPaid: admin.firestore.FieldValue.increment(amount),
                 claimCount: admin.firestore.FieldValue.increment(1),
             }, { merge: true });
+            t.set(sitewideCaps.dailyRef(db, capsEtDay), {
+                paid: capDay.paid,
+                reserved: reservePlan.reserved,
+                held: capDay.held,
+                day: capsEtDay,
+            }, { merge: true });
+            budgetPlan.write();
             t.set(invoiceRef, {
+                budgetMonth: budgetPre.monthKey,
                 uid: uid,
                 amount: amount,
                 fee_charged: lnFeeQuote.fee,
                 net_sent: netSendAmount,
                 status: 'pending',
                 paymentHash: paymentHash,
+                etDay: capsEtDay,
                 ts: admin.firestore.Timestamp.now(),
                 // Server-only. Lets a definite failure put the cooldown back exactly as it was.
                 address: lnNorm,
@@ -2231,9 +2301,26 @@ exports.claimSats = functionsV1.runWith({
         const marker = 'FAUCET_USER:';
         const at = raw.indexOf(marker);
         if (at !== -1) {
+            if (e && e.age18) return age18Sats.responseFor(e.age18);
             const extra = (e && e.faucetExtra) || txFlag;
             if (extra) await _flagFaucetAdmin(extra);
-            return { success: false, error: raw.slice(at + marker.length) };
+            var capMsg = raw.slice(at + marker.length);
+            if (e && e.monthlyBudget) {
+                return { success: false, error: capMsg, code: monthlyBudget.CAP_CODE, monthlyBudget: true };
+            }
+            if (capMsg === sitewideCaps.CAP_HIT_MESSAGE) {
+                return {
+                    success: false,
+                    error: capMsg,
+                    code: sitewideCaps.CAP_CARD.code,
+                    capCard: true,
+                    title: sitewideCaps.CAP_CARD.title,
+                    body: sitewideCaps.CAP_CARD.body,
+                    secondary: sitewideCaps.CAP_CARD.secondary,
+                    button: sitewideCaps.CAP_CARD.button,
+                };
+            }
+            return { success: false, error: capMsg };
         }
         console.error('[FAUCET] Transaction failed:', raw);
         return { success: false, error: 'Claim validation failed. Please try again.' };
@@ -2250,6 +2337,7 @@ exports.claimSats = functionsV1.runWith({
         displayName: displayName,
         feeQuote: lnFeeQuote,
         payResult: null,
+        etDay: faucetEtDay || sitewideCaps.etDayKey(Date.now()),
     };
 
     let nwc;
@@ -2409,62 +2497,134 @@ async function _flagFaucetAdmin(flag) {
 }
 
 async function _recordFaucetPaid(info) {
-    const batch = db.batch();
     const feeRec = info.feeQuote ? require('./src/lnFee').feeFields(info.feeQuote, info.payResult) : {};
-    batch.update(info.userRef, {
-        _pendingClaim: admin.firestore.FieldValue.delete(),
-        _pendingClaimAt: admin.firestore.FieldValue.delete(),
+    let faucetAlert = null;
+    await db.runTransaction(async function (t) {
+        const invoiceSnap = await t.get(info.invoiceRef);
+        const inv = invoiceSnap.exists ? (invoiceSnap.data() || {}) : {};
+        const status = String(inv.status || 'pending');
+        const etDay = String(inv.etDay || info.etDay || sitewideCaps.etDayKey(Date.now()));
+        const settingsSnap = await t.get(sitewideCaps.settingsRef(db));
+        const daySnap = await t.get(sitewideCaps.dailyRef(db, etDay));
+        const capSettings = sitewideCaps.settingsFromDoc(settingsSnap.exists ? settingsSnap.data() : null);
+        const capDay = sitewideCaps.dayFromSnap(daySnap);
+        let paid = capDay.paid;
+        let reserved = capDay.reserved;
+        let held = capDay.held;
+        let paidPlan = null;
+        // Held (unknown) invoices are not auto-paid here. A later admin
+        // release can settle them. Leave counters and the invoice alone.
+        if (status === 'unknown' || status === 'used') {
+            return;
+        }
+        if (sitewideCaps.isReserveSwept(inv)) {
+            paidPlan = sitewideCaps.planSweptPaid(paid, reserved, held, capSettings.faucetCap);
+            paid = paidPlan.paidAfter;
+            reserved = paidPlan.reservedAfter;
+            held = paidPlan.heldAfter;
+        } else if (sitewideCaps.isLegacyReservedReleased(inv)) {
+            paidPlan = sitewideCaps.planLegacyReleasedPaid(paid, reserved, held, capSettings.faucetCap);
+            paid = paidPlan.paidAfter;
+            reserved = paidPlan.reservedAfter;
+            held = paidPlan.heldAfter;
+        } else {
+            paidPlan = sitewideCaps.planFaucetPaid(paid, reserved, capSettings.faucetCap);
+            paid = paidPlan.paidAfter;
+            reserved = paidPlan.reservedAfter;
+        }
+        t.update(info.userRef, {
+            _pendingClaim: admin.firestore.FieldValue.delete(),
+            _pendingClaimAt: admin.firestore.FieldValue.delete(),
+        });
+        t.set(info.userRef.collection('sats_withdrawals').doc(), {
+            amount: info.amount,
+            pointsUsed: info.amount * FAUCET.POINTS_PER_SAT,
+            invoice: String(info.invoice || '').substring(0, 50) + '...',
+            preimage: info.preimage || '',
+            paymentHash: info.paymentHash || '',
+            lightningAddress: info.address,
+            status: 'paid',
+            timestamp: admin.firestore.FieldValue.serverTimestamp(),
+            uid: info.uid,
+            etDay: etDay,
+            fee_charged: feeRec.fee_charged === undefined ? null : feeRec.fee_charged,
+            net_sent: feeRec.net_sent === undefined ? null : feeRec.net_sent,
+            fee_paid: feeRec.fee_paid === undefined ? null : feeRec.fee_paid,
+        });
+        t.set(info.invoiceRef, {
+            uid: info.uid,
+            amount: info.amount,
+            fee_charged: feeRec.fee_charged === undefined ? null : feeRec.fee_charged,
+            net_sent: feeRec.net_sent === undefined ? null : feeRec.net_sent,
+            fee_paid: feeRec.fee_paid === undefined ? null : feeRec.fee_paid,
+            status: 'used',
+            paymentHash: info.paymentHash || '',
+            etDay: etDay,
+            ts: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        t.set(sitewideCaps.dailyRef(db, etDay), {
+            paid: paid,
+            reserved: reserved,
+            held: held,
+            day: etDay,
+        }, { merge: true });
+        if (paidPlan) faucetAlert = sitewideCaps.faucetAlert(paidPlan, etDay);
     });
-    batch.set(info.userRef.collection('sats_withdrawals').doc(), {
-        amount: info.amount,
-        pointsUsed: info.amount * FAUCET.POINTS_PER_SAT,
-        invoice: String(info.invoice || '').substring(0, 50) + '...',
-        preimage: info.preimage || '',
-        paymentHash: info.paymentHash || '',
-        lightningAddress: info.address,
-        status: 'paid',
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
-        uid: info.uid,
-        fee_charged: feeRec.fee_charged === undefined ? null : feeRec.fee_charged,
-        net_sent: feeRec.net_sent === undefined ? null : feeRec.net_sent,
-        fee_paid: feeRec.fee_paid === undefined ? null : feeRec.fee_paid,
-    });
-    batch.set(info.invoiceRef, {
-        uid: info.uid,
-        amount: info.amount,
-        fee_charged: feeRec.fee_charged === undefined ? null : feeRec.fee_charged,
-        net_sent: feeRec.net_sent === undefined ? null : feeRec.net_sent,
-        fee_paid: feeRec.fee_paid === undefined ? null : feeRec.fee_paid,
-        status: 'used',
-        paymentHash: info.paymentHash || '',
-        ts: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    await batch.commit();
+    if (faucetAlert) {
+        try {
+            const payoutAlerts = require('./src/payoutAlerts');
+            await payoutAlerts.emit({ db: db, admin: admin, listAdminUids: _listAdminClaimUids }, faucetAlert);
+        } catch (e) { console.warn('[FAUCET] sitewide cap alert', e.message); }
+    }
 }
 
 async function _holdFaucetUnknown(info) {
-    const batch = db.batch();
-    batch.update(info.userRef, {
-        _pendingClaim: admin.firestore.FieldValue.delete(),
-        _pendingClaimAt: admin.firestore.FieldValue.delete(),
+    await db.runTransaction(async function (t) {
+        const invoiceSnap = await t.get(info.invoiceRef);
+        const inv = invoiceSnap.exists ? (invoiceSnap.data() || {}) : {};
+        if (!sitewideCaps.shouldHoldFaucetUnknown(inv)) {
+            return;
+        }
+        const etDay = String(inv.etDay || info.etDay || sitewideCaps.etDayKey(Date.now()));
+        const daySnap = await t.get(sitewideCaps.dailyRef(db, etDay));
+        const capDay = sitewideCaps.dayFromSnap(daySnap);
+        let heldPlan;
+        if (sitewideCaps.isReserveSwept(inv)) {
+            heldPlan = sitewideCaps.planSweptUnknown(capDay.paid, capDay.reserved, capDay.held);
+        } else if (sitewideCaps.isLegacyReservedReleased(inv)) {
+            heldPlan = sitewideCaps.planLegacyReleasedUnknown(capDay.paid, capDay.reserved, capDay.held);
+        } else {
+            heldPlan = sitewideCaps.planFaucetHold(capDay.paid, capDay.reserved, capDay.held);
+        }
+        t.update(info.userRef, {
+            _pendingClaim: admin.firestore.FieldValue.delete(),
+            _pendingClaimAt: admin.firestore.FieldValue.delete(),
+        });
+        t.set(info.invoiceRef, {
+            uid: info.uid,
+            amount: info.amount,
+            status: 'unknown',
+            paymentHash: info.paymentHash || '',
+            etDay: etDay,
+            ts: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        t.set(info.userRef.collection('sats_withdrawals').doc(), {
+            amount: info.amount,
+            pointsUsed: info.amount * FAUCET.POINTS_PER_SAT,
+            status: 'unknown',
+            paymentHash: info.paymentHash || '',
+            lightningAddress: info.address,
+            timestamp: admin.firestore.FieldValue.serverTimestamp(),
+            uid: info.uid,
+            etDay: etDay,
+        });
+        t.set(sitewideCaps.dailyRef(db, etDay), {
+            paid: heldPlan.paid,
+            reserved: heldPlan.reserved,
+            held: heldPlan.held,
+            day: etDay,
+        }, { merge: true });
     });
-    batch.set(info.invoiceRef, {
-        uid: info.uid,
-        amount: info.amount,
-        status: 'unknown',
-        paymentHash: info.paymentHash || '',
-        ts: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-    batch.set(info.userRef.collection('sats_withdrawals').doc(), {
-        amount: info.amount,
-        pointsUsed: info.amount * FAUCET.POINTS_PER_SAT,
-        status: 'unknown',
-        paymentHash: info.paymentHash || '',
-        lightningAddress: info.address,
-        timestamp: admin.firestore.FieldValue.serverTimestamp(),
-        uid: info.uid,
-    });
-    await batch.commit();
     await _flagFaucetAdmin({
         type: 'unknown_payment',
         uid: info.uid,
@@ -3420,12 +3580,19 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
     if (!resolved.ok) {
         return { success: false, error: resolved.error || 'Unknown action', awarded: 0, tickets: 0 };
     }
-    // dailySpin is the only spin reward. Do not write points, tickets, or a
-    // claim. success + awarded 0 matches a normal zero grant so a cached
-    // client that still calls this phrase does not throw.
-    if (resolved.id === 'daily_spin') {
-        return { success: true, awarded: 0, tickets: 0 };
+    // Chess Flex pays only for a legal mating move on a stored puzzle. The
+    // server replays the move; the client's "checkmate" verdict is not used.
+    if (resolved.id === 'flex_action' && resolved.flexId === progressBadges.CHESS_FLEX_ID) {
+        const chessCheck = chessFlex.verifyClaim(data.chessMove, { day: getOffsetDateKey(), uid: uid });
+        if (!chessCheck.ok) {
+            console.warn('[awardPoints] chess flex rejected', String(chessCheck.reason || 'unknown'));
+            return { success: false, error: 'Chess Flex needs a checkmate move', awarded: 0, tickets: 0 };
+        }
+        resolved.chessVerified = true;
+        resolved.chessPuzzleId = chessCheck.puzzleId;
     }
+    // dailySpin is the only spin reward. resolveAction rejects the old
+    // 'Daily Spin' phrase above, so it never reaches the grant below.
     // Guest progress moves only through linkGuestAccount, which marks it
     // unclaimable. This legacy action grants nothing and writes nothing.
     if (resolved.id === 'anon_merge') {
@@ -3486,7 +3653,7 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
     evidenceTrackIds = prechecked.trackIds || null;
 
     const absMax = badgeKnown ? 100000 : 2200;
-    if (pts < 0 || pts > absMax) {
+    if (!Number.isFinite(pts) || pts < 0 || pts > absMax) {
         return { success: false, error: 'Invalid points amount', awarded: 0, tickets: 0 };
     }
     if (pts === 0 && matchedAction !== 'anon_merge') {
@@ -3742,9 +3909,9 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
                 userUpdate.points = admin.firestore.FieldValue.increment(totalPointsOut);
                 userUpdate.weeklyXP = admin.firestore.FieldValue.increment(awarded);
                 userUpdate.monthlyXP = admin.firestore.FieldValue.increment(awarded);
-                if (unverifiedGrant) {
-                    userUpdate.unclaimableXp = admin.firestore.FieldValue.increment(awarded);
-                } else {
+                // Unverified XP is claimable like all other XP (Dec 2 2026). It
+                // still shares the 100 XP/day unverified pool (daily.unverified).
+                if (!unverifiedGrant) {
                     userUpdate.activeDayKeys = referralDecisions.touchActiveDays(userData.activeDayKeys, Date.now());
                 }
             }
@@ -3779,19 +3946,16 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
             const keepOnce = matchedAction === 'story_chapter';
             let progress = null;
             if (claimRef && (awarded > 0 || proofAction || keepOnce)) {
-                t.set(claimRef, {
+                const claimFields = {
                     action: matchedAction,
                     xp: awarded,
                     day: offsetToday,
                     at: admin.firestore.FieldValue.serverTimestamp(),
-                });
+                };
+                if (resolved.chessPuzzleId) claimFields.puzzleId = resolved.chessPuzzleId;
+                t.set(claimRef, claimFields);
                 extraClaimRefs.forEach(function (extraRef) {
-                    t.set(extraRef, {
-                        action: matchedAction,
-                        xp: awarded,
-                        day: offsetToday,
-                        at: admin.firestore.FieldValue.serverTimestamp(),
-                    });
+                    t.set(extraRef, claimFields);
                 });
                 progress = progressBadges.progressSpec(userData, matchedAction, resolved, offsetToday);
                 progressBadges.applySpec(userUpdate, admin, progress);
@@ -3927,7 +4091,11 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
     }
     if (transactionResult && transactionResult.progress) {
         try { await progressBadges.grantProgress(db, admin, uid, transactionResult.progress); }
-        catch (progressErr) { console.warn('[awardPoints] progress badges', progressErr && progressErr.message); }
+        catch (progressErr) {
+            console.warn('[awardPoints] progress badges', progressErr && progressErr.message);
+            try { await progressBadges.grantProgress(db, admin, uid, transactionResult.progress); }
+            catch (progressErr2) { console.warn('[awardPoints] progress badges retry', progressErr2 && progressErr2.message); }
+        }
     }
     if (transactionResult && transactionResult.tickets > 0) {
         try { await grantFamily(db, admin, uid, familyFor('orangeTickets')); }
@@ -4195,11 +4363,34 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             const user = userDoc.data();
 
             const today = getOffsetDateKey(); // 5 AM UTC reset — matches client getDailyKey()
-            const lastVisit = user.lastVisit || '';
+            const nowMs = Date.now();
+
+            // Optional one-time streak restore for eligible returning players.
+            // The qualified list is server-side only. This path restores the
+            // count, then today's visit continues it. It pays nothing for
+            // restored days and does not touch holds or claim gates.
+            let qualifier = null;
+            if (outageStreakRestore.inRestoreWindow(today) && !user.outageStreakRestoredAt) {
+                const qRef = db.collection(outageStreakRestore.QUALIFIER_COLLECTION).doc(uid);
+                const qSnap = await t.get(qRef);
+                if (qSnap.exists) qualifier = qSnap.data() || null;
+            }
+            const planned = outageStreakRestore.planVisit(user, today, qualifier, nowMs);
 
             // Already visited today
-            if (lastVisit === today) {
+            if (planned.alreadyVisited && !planned.restoreApplied) {
                 return { alreadyVisited: true, streak: user.streak || 0 };
+            }
+            if (planned.alreadyVisited && planned.restoreApplied) {
+                const patch = outageStreakRestore.alreadyVisitedRestorePatch(user, planned.restoredStreak, nowMs) || outageStreakRestore.visitRestoreFields(nowMs);
+                t.update(userRef, patch);
+                return {
+                    alreadyVisited: true,
+                    streak: planned.restoredStreak,
+                    restored: true,
+                    bonusTickets: 0,
+                    notice: planned.notice
+                };
             }
 
             // Sanity check: streak cannot exceed account age in days
@@ -4214,18 +4405,23 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
 
             // Calculate streak. Grace lives in streakBoard.nextVisitStreak:
             // yesterday continues, a saved freeze covers one missed day, older resets.
-            let bonusTickets = 0;
-            let oldStreak = user.streak || 0;
+            // After a restore, planVisit bridges the gap in memory so this
+            // does not spend a freeze on the missed window.
+            const visitUser = Object.assign({}, planned.userForVisit);
+            let oldStreak = visitUser.streak || 0;
             if (oldStreak > accountAgeDays) oldStreak = accountAgeDays;
-            const step = streakBoard.nextVisitStreak(Object.assign({}, user, { streak: oldStreak }), today);
+            const step = streakBoard.nextVisitStreak(Object.assign({}, visitUser, { streak: oldStreak }), today);
             let newStreak = step.streak;
             let usedFreeze = step.usedFreeze;
 
-            // Bonus tickets for streak milestones
-            if (newStreak === 7) bonusTickets = 3;
-            else if (newStreak === 30) bonusTickets = 10;
-            else if (newStreak === 100) bonusTickets = 25;
-            else if (newStreak === 365) bonusTickets = 50;
+            // Bonus tickets for streak milestones. The already-granted
+            // check applies only to accounts restored by this path, so
+            // everyone else keeps today's ticket behavior. No sats here.
+            const priorBest = user.bestStreak || 0;
+            let bonusTickets = outageStreakRestore.milestoneTickets(newStreak, priorBest, {
+                restored: !!(planned.restoreApplied || user.outageStreakRestoredAt),
+                outageStreakRestoredAt: user.outageStreakRestoredAt
+            });
 
             // Cap streak to account age
             if (newStreak > accountAgeDays) newStreak = accountAgeDays;
@@ -4247,6 +4443,9 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             if (usedFreeze) {
                 updateData.streakFreezes = admin.firestore.FieldValue.increment(-1);
                 updateData.streakFreezesUsed = admin.firestore.FieldValue.increment(1);
+            }
+            if (planned.restoreApplied) {
+                Object.assign(updateData, outageStreakRestore.visitRestoreFields(nowMs));
             }
 
             t.update(userRef, updateData);
@@ -4274,7 +4473,9 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
                 oldStreak: oldStreak,
                 usedFreeze: usedFreeze,
                 bonusTickets: bonusTickets,
-                totalVisits: (user.totalVisits || 0) + 1
+                totalVisits: (user.totalVisits || 0) + 1,
+                restored: !!planned.restoreApplied,
+                notice: planned.restoreApplied ? planned.notice : undefined
             };
         });
 
@@ -4363,6 +4564,16 @@ exports.refreshXpAllPvpRaidBoards = onSchedule({
         console.log('[lb snap]', JSON.stringify(results.map(function (r) {
             return { docId: r.docId, skipped: r.skipped, reason: r.reason, rows: r.rows || 0 };
         })));
+        // Top 10 / 25 / 50 tags follow the all-time XP snapshot, after a rebuild only.
+        const xpAll = results.find(function (r) { return r.docId === 'lb_xp_alltime' && !r.skipped && r.doc; });
+        if (xpAll) {
+            try {
+                const tagRun = await profileTags.applyRankTags(db, admin, xpAll.doc.rows);
+                console.log('[rank tags]', JSON.stringify(tagRun));
+            } catch (tagErr) {
+                console.error('[rank tags] failed:', tagErr && tagErr.message);
+            }
+        }
     } catch (e) {
         console.error('[lb snap] all/pvp/raid failed:', e && e.message);
     }
@@ -5543,15 +5754,19 @@ exports.onChatMessageCreated = onDocumentCreated({
                 console.warn('[onChatMessageCreated] claimReq', claimErr && claimErr.message);
             }
         }
-        const chatStats = db.collection('stats').doc('global').set({
-            chatMessages: admin.firestore.FieldValue.increment(1)
+        // One shard write per message. foldChatCounter adds the new counts onto
+        // stats/global about once a minute, so chat no longer contends on that doc.
+        const scaling = require('./src/scalingCounters');
+        const chatShard = scaling.shardIndex(String(_context.params.msgId || data.uid || ''));
+        const chatStats = db.collection('counter_shards').doc('chat_' + chatShard).set({
+            n: admin.firestore.FieldValue.increment(1)
         }, { merge: true }).catch(function (e) {
-            console.error('[onChatMessageCreated] failed:', e);
+            console.error('[onChatMessageCreated] chat counter shard failed:', e);
         });
         await Promise.all([chatDay, chatStats]);
         const mentioned = data.mentionUid;
         const raidMedia = !!(data.imageUrl || data.gifUrl || data.imageBase64 || data.stickerUrl || data.attachmentUrl);
-        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) ? null : (data.text || '');
+        const raidText = (data.isGif === true || data.source === 'telegram' || (raidMedia && !String(data.text || '').trim())) || require('./src/seedGuard').hasSeedPhrase(String(data.text || '')) ? null : (data.text || '');
         if (raidText != null) {
             try {
                 await require('./src/raidBossEngine').noteTrusted(db, admin, {
@@ -5619,7 +5834,13 @@ exports.onDmMessageCreated = onDocumentCreated('dm_conversations/{cid}/messages/
         const recipientSnap = await db.collection('users').doc(recipient).get();
         const recipientData = recipientSnap.exists ? (recipientSnap.data() || {}) : {};
         if (_pushSenderBlocked(recipientData, sender)) return null;
-        const preview = msg.imageUrl ? 'Sent you an image' : (msg.text || 'New message');
+        // A possible seed phrase never goes into a push preview, nor does a
+        // likely half of one (6+ list words in a row), since a push cannot be
+        // taken back once the split phrase is caught.
+        const _sg = require('./src/seedGuard');
+        const seedHit = _sg.hasSeedPhrase(String(msg.text || '')) || _sg.hasSeedPhrase(String(msg.caption || ''))
+            || _sg.listRun(String(msg.text || '')) >= 6 || _sg.listRun(String(msg.caption || '')) >= 6;
+        const preview = msg.imageUrl ? 'Sent you an image' : (seedHit ? 'New message' : (msg.text || 'New message'));
         await sendUserPush(recipient, 'dms', {
             title: 'Message from ' + _pushDisplayName(senderSnap.data(), 'a Bitcoiner'),
             body: preview,
@@ -5739,6 +5960,19 @@ exports.onPvpMatchFinished = onDocumentUpdated({
 exports.onUserDocCreated = onDocumentCreated('users/{uid}', async (event) => {
     const snap = event.data; const context = { params: event.params };
         const uid = context.params.uid;
+        const userDocRef = db.collection('users').doc(uid);
+        // Every create path lands here. If that first write omitted created,
+        // stamp Auth metadata.creationTime. The server clock is only used
+        // when Auth has no creation time, because this document is new.
+        // Keep this off the stats transaction so a userCount failure cannot
+        // skip the join date.
+        try {
+            const createdPatch = {};
+            await joinDate.applyMissingJoin(admin, uid, createdPatch, snap, { allowNow: true });
+            if (createdPatch.created) {
+                await userDocRef.set(createdPatch, { merge: true });
+            }
+        } catch (e) { console.error('[onUserDocCreated] join date failed:', e); }
         try {
             const statsRef = db.collection('stats').doc('global');
             // Use a transaction to atomically increment and read the new count
@@ -5749,14 +5983,7 @@ exports.onUserDocCreated = onDocumentCreated('users/{uid}', async (event) => {
                 t.set(statsRef, { userCount: admin.firestore.FieldValue.increment(1) }, { merge: true });
                 return newCount;
             });
-            // Write plebNumber back to the user doc if not already set.
-            // Every create path lands here. If that first write omitted created,
-            // stamp Auth metadata.creationTime. The server clock is only used
-            // when Auth has no creation time, because this document is new.
-            const userDocRef = db.collection('users').doc(uid);
-            const createdPatch = { plebNumber: plebNumber };
-            await joinDate.applyMissingJoin(admin, uid, createdPatch, snap, { allowNow: true });
-            await userDocRef.set(createdPatch, { merge: true });
+            await userDocRef.set({ plebNumber: plebNumber }, { merge: true });
         } catch (e) { console.error('[onUserDocCreated] failed:', e); }
         return null;
     });
@@ -5787,6 +6014,14 @@ const PUBLIC_PROFILE_FIELDS = [
     'created', 'createdAt',
     'earnedHidden',
     'peerCount', // peer network size (peers array stays server-only)
+    // Official ID badges. Server-set on users (rules block client writes);
+    // mirrored so chat and profiles can show ADMIN / ARTIST / SUPPORT / Core Contributor.
+    'role', 'isAdmin', 'admin',
+    'coreContributorUntil',
+    // Leaderboard rank tag (top10 / top25 / top50). Server-set from the all-time
+    // XP snapshot by refreshXpAllPvpRaidBoards. shownTag is not in this list:
+    // boardSnapshots.publicProfileOf mirrors it only while the tag is held.
+    'rankTag',
 ];
 
 const lbDirtyStampAt = Object.create(null);
@@ -5823,6 +6058,8 @@ exports.syncPublicProfile = onDocumentWritten('users/{uid}', async (event) => {
         const pub = {};
         PUBLIC_PROFILE_FIELDS.forEach(f => { if (f in data) pub[f] = data[f]; });
         if ('points' in data || 'guestUnclaimableXp' in data) pub.points = boardSnapshots.allTimeXp(data);
+        // shownTag mirrors only while the player still holds that tag; a lost tag reads as none.
+        profileTags.applyPublicTags(pub, data);
         try {
             await pubRef.set(pub, { merge: false });
             const beforeData = change.before && change.before.exists ? (change.before.data() || {}) : null;
@@ -6766,6 +7003,38 @@ exports.tctvAggregatePresence = onSchedule({
     }
 });
 
+// One online count for every open tab. Clients read stats/online instead of
+// listing the presence collection.
+exports.aggregateOnlinePresence = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const result = await require('./src/scalingCounters').aggregateOnlinePresence(db, admin, Date.now());
+        console.log('[presence] count=' + result.count + ' wrote=' + result.wrote);
+    } catch (e) {
+        console.error('[presence] aggregate failed:', e && e.message);
+    }
+    return null;
+});
+
+// Folds chat shard increments onto stats/global.chatMessages. Historical
+// totals stay on stats/global; only counts new shard growth.
+exports.foldChatCounter = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+    retryCount: 0,
+}, async () => {
+    try {
+        const delta = await require('./src/scalingCounters').foldChatCounter(db, admin);
+        if (delta) console.log('[chat-counter] folded ' + delta);
+    } catch (e) {
+        console.error('[chat-counter] fold failed:', e && e.message);
+    }
+    return null;
+});
+
 // ==========================================
 // PROOF OF WALK (STRAVA INTEGRATION)
 // ==========================================
@@ -7168,6 +7437,11 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
 exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+    try {
+        await require('./src/scalingCounters').foldFavorCounters(db, admin);
+    } catch (e) {
+        console.warn('[SF-CRON] hash counter fold failed:', e && e.message);
+    }
     try {
         const result = await resetExpiredFavor();
         if (result && result.reset) {
@@ -8308,7 +8582,7 @@ exports.convertPointsToTickets = functionsV1.https.onCall(async (data, context) 
         const _ptsDonated = userData.pointsDonated || 0;
         const _ptsExchanged = userData.pointsExchanged || 0;
         const _ptsUnclaimable = Math.max(0, Number(userData.unclaimableXp) || 0);
-        // Available = total earned minus spend paths and unverified XP.
+        // Available = total earned minus spend paths and any leftover locked XP (post-cutoff guest XP).
         // points (total earned) is NEVER decremented — only offset counters change.
         const availableForExchange = currentPoints - _ptsClaimed - _ptsDonated - _ptsExchanged - _ptsUnclaimable;
 
@@ -8823,9 +9097,11 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
     }
     return null;
 }
-exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegram') }, async (event) => {
+exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
+    // A possible seed phrase is never mirrored: decideMirror skips it at
+    // enqueue and again at send, and onGlobalChatSeedGuard hides it.
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -8836,26 +9112,26 @@ exports.onGlobalChatEasterEgg = onDocumentCreated({ document: 'global_chat/{msgI
     catch (e) { console.warn('[easterEgg] failed'); }
     return null;
 });
-exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegram') }, async (event) => {
+exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
     return mirrorChatCreate('announcements', event.params.msgId, snap.data());
 });
-exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramUpdated') }, async (event) => {
+exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramDeleted') }, async (event) => {
+exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramUpdated') }, async (event) => {
+exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramDeleted') }, async (event) => {
+exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('flushTelegramMirror') }, async () => {
+exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('flushTelegramMirror') }, async () => {
     try {
         await flushTelegramMirror(db, Date.now());
     } catch (e) {
@@ -9541,6 +9817,13 @@ exports.nachoAnnounce = functionsV1.https.onCall(async (data, context) => {
     if (!text || text.length < 1 || text.length > 2000) {
         throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid text');
     }
+    const announceSeedGuard = require('./src/seedGuard');
+    const announceScan = announceSeedGuard.scan(text);
+    if (announceScan.hit) {
+        try { await seedGuardServer.alertRejected('announcements', uid, announceScan.wordCount); }
+        catch (e) { console.warn('[seedGuard] refused GGs alert failed'); }
+        throw new functionsV1.https.HttpsError('invalid-argument', announceSeedGuard.WARNING);
+    }
 
     // 4a. HTTPS markdown links: only bitcoineducation.quest
     const ALLOWED_LINK_HOSTS = ['bitcoineducation.quest'];
@@ -9764,6 +10047,20 @@ const sayHiFns = bindSayHi(functionsV1, admin, db);
 exports.armSayHi = sayHiFns.armSayHi;
 exports.claimSayHi = sayHiFns.claimSayHi;
 
+// Two-button age confirmation. App Check is required. Writes over18 /
+// ageConfirmed18 or ageUnder18 on the user doc; clients cannot.
+const { bindConfirmAge18 } = require('./src/confirmAge18');
+const confirmAge18Fns = bindConfirmAge18(functionsV1, { admin: admin, db: db });
+exports.confirmAge18 = confirmAge18Fns.confirmAge18;
+exports.confirmAgeUnder18 = confirmAge18Fns.confirmAgeUnder18;
+exports.adminUnconfirmAge18 = confirmAge18Fns.adminUnconfirmAge18;
+exports.adminResetAge18 = confirmAge18Fns.adminResetAge18;
+// Privacy choices opt-out. Admin SDK write so firestore.rules stay unchanged.
+// Deploy is separate; the client already stores the choice in localStorage.
+const { bindPrivacyShareOptOut } = require('./src/privacyShareOptOut');
+const privacyShareFns = bindPrivacyShareOptOut(functionsV1, { admin: admin, db: db, HttpsError: functionsV1.https.HttpsError });
+exports.setPrivacyShareOptOut = privacyShareFns.setPrivacyShareOptOut;
+
 // Hidden reply bonus. App Check is required, same as claimSats. The handler
 // grants XP only inside a transaction after it reads the chat message.
 const { bindReplyBonus } = require('./src/replyBonus');
@@ -9788,6 +10085,14 @@ exports.confirmAccountLink = emailChangeFns.confirmAccountLink;
 // tctvAggregatePresence; this callable only credits watch time.
 const { tctvWatchHeartbeat } = require('./tctv-watch-callable');
 exports.tctvWatchHeartbeat = tctvWatchHeartbeat;
+
+// Spark Citizen teaser credit (1 completion per offset day, server clock).
+const { sparkCitizenTeaser } = require('./spark-citizen-callable');
+exports.sparkCitizenTeaser = sparkCitizenTeaser;
+
+// Daily task: Explore the channel of the day (1 minute, server clock).
+const { exploreTopicTimer } = require('./explore-topic-callable');
+exports.exploreTopicTimer = exploreTopicTimer;
 
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
@@ -9831,6 +10136,9 @@ exports.onForumReplyToTopic = onDocumentCreated({
         if (!fresh.exists) return null;
         const data = fresh.data() || {};
         if (data.deleted === true || data.hidden === true) return null;
+        const seedGuard = require('./src/seedGuard');
+        const replyBody = String(data.body || '');
+        if (data.seedBlocked === true || replyBody === seedGuard.BLOCKED_TEXT || seedGuard.hasSeedPhrase(replyBody)) return null;
         await topicForumMirror.mirrorForumReplyToTopic({
             db: db,
             admin: admin,
@@ -9929,6 +10237,327 @@ exports.adminFactionRaceBreakdown = factionRace.adminFactionRaceBreakdown;
 // adminApproveFactionPayout (and the old Favor approve step) are NOT
 // exported, so a deploy can never ship them (Red Team #311). The handler
 // code stays in factionRaceJobs.js for reference; it is never deployed.
+
+// Sitewide daily caps (unlocks + faucet). Admin-only settings; logged like
+// the kill switch. Not gated: admins can still change the numbers offline.
+exports.adminGetSitewideCaps = sitewideCaps.makeAdminGetSitewideCaps({
+    functionsV1: functionsV1,
+    admin: admin,
+    db: db,
+    runWith: { enforceAppCheck: true, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminGetSitewideCaps') },
+});
+exports.adminSetSitewideCaps = sitewideCaps.makeAdminSetSitewideCaps({
+    functionsV1: functionsV1,
+    admin: admin,
+    db: db,
+    runWith: { enforceAppCheck: true, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminSetSitewideCaps') },
+});
+
+// ================================================================
+// IN-APP SURVEY (Citadel Spark survey). One 25 OrangeTix grant per uid,
+// server-side, idempotent and audited (survey_responses/{uid} is
+// create-only). App Check + rate limit. Gated by the kill switch below, and
+// closed for good once the switch has flipped after the survey opened.
+// ================================================================
+exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
+    // deletionHmacSecret: the deleted_accounts tombstone lookup (re-created accounts get no grant).
+    runWith: { enforceAppCheck: true, secrets: [deletionHmacSecret] },
+    functionsV1: functionsV1,
+    admin: admin,
+    getDb: function () { return db; },
+});
+
+// ================================================================
+// SEED PHRASE GUARD: a chat, DM, forum, marketplace, notification, or bio
+// write that looks like a 12-24 word seed phrase is deleted at once (a bio
+// field is cleared; the user document stays), then the account(s) are locked
+// (DM and marketplace messages: both people; a reply that only quotes a
+// phrase: the account that posted the reply; every other surface: the writer),
+// and admins are alerted with masked names only.
+// Locked accounts are refused by every claim, withdrawal and reward callable.
+// Only an admin can unlock (adminAccountLocks). See src/accountLock.js.
+// ================================================================
+const accountLock = require('./src/accountLock');
+const seedGuardServer = accountLock.makeSeedGuardServer({
+    db: db,
+    admin: admin,
+    listAdminUids: _listAdminClaimUids,
+    sendUserPush: sendUserPush,
+});
+// #452 N7: the guard triggers retry on error; an event older than 6 hours is
+// logged and dropped so a persistent failure cannot retry for days. #452 N12: a
+// drop also alerts the admins, with text only (the trigger name, no message data).
+function _seedGuardRetry(fn, label) {
+    return function (event) {
+        return accountLock.withRetryCutoff(event && event.time, function () { return fn(event); }, undefined,
+            function () { return seedGuardServer.alertRetryDrop(label); });
+    };
+}
+exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    // Always runs: a phrase split over several messages is caught by the
+    // per-sender window inside handleMessage.
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}), 'global chat');
+// GGs posts are written by the server (nachoAnnounce and badge posts), and
+// nachoAnnounce carries a player's text. Same check as global chat.
+exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'announcements', ref: event.data.ref, data: data,
+        senderUid: String(data.postedByUid || data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}), 'GGs');
+// Every update is checked: an edit can turn a harmless message into a seed
+// phrase, and a reactions-only update can finish a redaction that failed.
+exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    const change = event.data || {};
+    const after = change.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = change.before && change.before.exists ? (change.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.global_chat;
+    const scanTextChanged = fields.some(function (f) { return before[f] !== data[f]; });
+    const hit = accountLock.scanFields(data, fields).hits.length > 0;
+    // Our own redaction write (seedBlocked false -> true) is not re-processed.
+    if (before.seedBlocked !== true && data.seedBlocked === true && !hit) return null;
+    if (!hit && data.seedBlocked !== true && !scanTextChanged) return null;
+    await seedGuardServer.handleMessage({
+        channel: 'global_chat', ref: after.ref, data: data,
+        senderUid: String(data.uid || ''), atMs: _seedGuardCreateMs(after),
+        ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
+    });
+    return null;
+}), 'global chat edit');
+// DM edits (if a DM message is ever updated) get the same check.
+exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
+    return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
+}), 'DM edit');
+// The DM preview (lastMessage) is written by participants on the conversation
+// doc itself, so it gets its own guard. The preview is hidden. The rules make
+// lastSenderUid the writer, so a preview with no backing message locks that
+// account only (never the other person) and alerts once per writer per hour.
+// The newest real message (senderUid is rule-checked) decides whether the
+// message trigger already handles it. Needs the matching firestore.rules.
+exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{cid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    if (before.lastMessage === data.lastMessage) return null;
+    if (typeof data.lastMessage !== 'string' || !require('./src/seedGuard').hasSeedPhrase(data.lastMessage)) return null;
+    const participants = Array.isArray(data.participants) ? data.participants : [];
+    let latestMessage = null;
+    let latestMessageAtMs = 0;
+    const readLatest = async function () {
+        let message = null;
+        let atMs = 0;
+        const q = await after.ref.collection('messages').orderBy('createdAt', 'desc').limit(1).get();
+        q.forEach(function (d) { message = d.data() || null; atMs = _seedGuardCreateMs(d); });
+        return { message: message, atMs: atMs };
+    };
+    try {
+        const first = await readLatest();
+        latestMessage = first.message;
+        latestMessageAtMs = first.atMs;
+    } catch (e) { latestMessage = null; }
+    await seedGuardServer.handleMessage({
+        channel: 'dm_preview', ref: after.ref, data: data,
+        participants: participants, latestMessage: latestMessage, latestMessageAtMs: latestMessageAtMs,
+        atMs: _seedGuardUpdateMs(after),
+        refetchLatest: readLatest, // #452 N11: read once more before alerting from the preview alone
+        ids: [event.params.cid, 'preview', String(event.id || '')],
+    });
+    return null;
+}), 'DM preview');
+// Server-side create time of a trigger snapshot (ms), so a client-written
+// createdAt cannot move a message out of the cross-message window.
+function _seedGuardCreateMs(snap) {
+    try {
+        const t = snap && snap.createTime;
+        if (t && typeof t.toMillis === 'function') return t.toMillis();
+    } catch (e) { /* fall back to the doc time */ }
+    return 0;
+}
+// Time of this write (the trigger snapshot's updateTime), 0 if unknown.
+function _seedGuardUpdateMs(snap) {
+    try {
+        const t = snap && snap.updateTime;
+        if (t && typeof t.toMillis === 'function') return t.toMillis();
+    } catch (e) { /* unknown */ }
+    return 0;
+}
+async function dmSeedGuardRun(cid, mid, ref, data, extraIds, atMs, freshCreate) {
+    const convoRef = db.collection('dm_conversations').doc(cid);
+    const convo = await convoRef.get();
+    const participants = convo.exists && Array.isArray((convo.data() || {}).participants) ? convo.data().participants : [];
+    const sender = String(data.senderUid || '');
+    const recipient = participants.find(function (id) { return id && id !== sender; }) || '';
+    await seedGuardServer.handleMessage({
+        channel: 'dm', ref: ref, data: data, convoRef: convoRef,
+        senderUid: participants.indexOf(sender) !== -1 ? sender : '',
+        recipientUid: recipient,
+        ids: [cid, mid].concat(extraIds || []),
+        atMs: atMs || 0,
+        freshCreate: freshCreate === true,
+    });
+}
+exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'DM');
+// Forum, marketplace, notifications, and bios. Same delete / lock / alert
+// path as chat. A locked account is also stopped by the rules. Edits that
+// do not change the scanned text are ignored, and our own redaction write
+// (seedBlocked false -> true, text already hidden) is not processed again.
+function _seedOwnRedaction(before, after, fields) {
+    const hit = accountLock.scanFields(after, fields).hits.length > 0;
+    const changed = fields.some(function (f) { return before[f] !== after[f]; });
+    if (before.seedBlocked !== true && after.seedBlocked === true && !hit) {
+        // A client flag must not hide a new partial phrase. Our own redaction
+        // replaces the text with the blocked line.
+        const leftover = fields.some(function (f) {
+            return before[f] !== after[f] && after[f] !== accountLock.BLOCKED_TEXT && typeof after[f] === 'string' && after[f];
+        });
+        if (!leftover) return true;
+    }
+    if (!hit && after.seedBlocked !== true && !changed) return true;
+    return false;
+}
+async function _seedSurface(channel, ref, data, senderUid, recipientUid, ids, atMs, freshCreate) {
+    await seedGuardServer.handleMessage({
+        channel: channel, ref: ref, data: data,
+        senderUid: String(senderUid || ''),
+        recipientUid: recipientUid ? String(recipientUid) : '',
+        ids: ids, atMs: atMs || 0,
+        freshCreate: freshCreate === true,
+    });
+}
+exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'forum post');
+exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_post;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum post edit');
+exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'forum reply');
+exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.forum_reply;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'forum reply edit');
+exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'marketplace listing');
+exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const data = after.data() || {};
+    const before = event.data.before && event.data.before.exists ? (event.data.before.data() || {}) : {};
+    const fields = accountLock.SCAN_FIELDS.marketplace;
+    if (_seedOwnRedaction(before, data, fields)) return null;
+    await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
+    return null;
+}), 'marketplace listing edit');
+exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    const buyer = String(data.buyerUid || '');
+    // Listing seller only. A missing listing leaves the seller unset (buyer only).
+    const seller = await accountLock.resolveMarketMessageSeller(db, data);
+    await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'marketplace message');
+exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    // Server reward notices have no sender. A hit there is still hidden.
+    // The recipient is not locked: they did not write the text.
+    await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
+    return null;
+}), 'notification');
+exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
+    const after = event.data && event.data.after;
+    if (!after || !after.exists) return null;
+    const beforeSnap = event.data.before;
+    const before = beforeSnap && beforeSnap.exists ? (beforeSnap.data() || {}) : {};
+    const data = after.data() || {};
+    const uid = String(event.params.uid || '');
+    const bio = typeof data.bio === 'string' ? data.bio : '';
+    const prevBio = typeof before.bio === 'string' ? before.bio : '';
+    const artist = data.artistProfile && typeof data.artistProfile.bio === 'string' ? data.artistProfile.bio : '';
+    const prevArtist = before.artistProfile && typeof before.artistProfile.bio === 'string' ? before.artistProfile.bio : '';
+    const blocked = accountLock.BLOCKED_TEXT;
+    if (bio !== prevBio && bio && bio !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'bio', ref: after.ref, data: { bio: bio },
+            senderUid: uid, ids: [uid, 'bio', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    if (artist !== prevArtist && artist && artist !== blocked) {
+        await seedGuardServer.handleMessage({
+            channel: 'artist_bio', ref: after.ref, data: { bio: artist },
+            fieldMap: { bio: 'artistProfile.bio' },
+            senderUid: uid, ids: [uid, 'artist', String(event.id || '')],
+            atMs: _seedGuardUpdateMs(after),
+        });
+    }
+    return null;
+}), 'profile bio');
+exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
+    runWith: { enforceAppCheck: true },
+    functionsV1: functionsV1,
+    admin: admin,
+    getDb: function () { return db; },
+    requireAdminStepUp: function (data, context, action) {
+        return secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), action);
+    },
+});
+accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
+    getDb: function () { return db; },
+    HttpsError: functionsV1.https.HttpsError,
+    verifyIdToken: function (token) { return admin.auth().verifyIdToken(token); },
+});
 
 // ================================================================
 // KILL SWITCH — admin-only app-wide offline switch (config/killSwitch).
