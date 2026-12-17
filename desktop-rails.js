@@ -663,6 +663,24 @@
         window.addEventListener('resize', schedule);
         var sb = $('sidebar');
         if (sb) sb.addEventListener('transitionend', schedule);
+        // QA item 11 (#500, Dec 17): after a phone -> desktop resize while signed in, the
+        // rails never turned on. Watch the size of #main and the sidebar too, so a width
+        // change re-checks the layout even when no resize event reaches the window.
+        if (window.ResizeObserver) {
+            try {
+                var sizeRo = new ResizeObserver(schedule);
+                var mainEl = $('main');
+                if (mainEl) sizeRo.observe(mainEl);
+                if (sb) sizeRo.observe(sb);
+            } catch (e) {}
+        }
+        try {
+            var wideMq = window.matchMedia('(min-width: ' + MIN_VIEWPORT + 'px)');
+            if (wideMq) {
+                if (wideMq.addEventListener) wideMq.addEventListener('change', schedule);
+                else if (wideMq.addListener) wideMq.addListener(schedule);
+            }
+        } catch (e) {}
         if (window.MutationObserver) {
             var cls = new MutationObserver(schedule);
             cls.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });

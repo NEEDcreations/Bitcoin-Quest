@@ -133,7 +133,10 @@ function runRails(o) {
     const intervals = [];
     const listeners = {};
     const winL = {};
-    const win = { innerWidth: o.width || 1800, matchMedia() {}, addEventListener(t, f) { (winL[t] = winL[t] || []).push(f); }, _btcData: {} };
+    const mqL = [];
+    const win = { innerWidth: o.width || 1800, matchMedia(q) { return { media: q, addEventListener(t, f) { mqL.push(f); }, addListener(f) { mqL.push(f); } }; }, addEventListener(t, f) { (winL[t] = winL[t] || []).push(f); }, _btcData: {} };
+    const roList = [];
+    global.ResizeObserver = win.ResizeObserver = function (cb) { this.cb = cb; this.targets = []; this.observe = (el) => { this.targets.push(el); }; this.disconnect = () => {}; roList.push(this); };
     const calls = { preview: 0, tracker: 0 };
     win.refreshHomeChatPreview = function () { calls.preview++; return true; };
     win.startUnreadTracker = function () { calls.tracker++; };
@@ -162,6 +165,13 @@ function runRails(o) {
         timeouts, winL,
         // popup-stack.js rewrites the body/html class about every 40 ms, even when nothing changes.
         churn() { const b = global.document.body.classList; b.toggle('btc-sheet-open', b.contains('btc-sheet-open')); },
+        roList, mqL,
+        // Width changes with no window resize event: only size observers / media queries hear it.
+        resizeNoEvent(width, mainW) {
+            win.innerWidth = width; els.main.clientWidth = mainW;
+            roList.forEach((ro) => { if (ro.targets.some((t) => t === els.main || t.id === 'sidebar')) ro.cb([], ro); });
+            mqL.forEach((f) => f({ matches: width >= 1280 }));
+        },
         resize(width, mainW) { win.innerWidth = width; els.main.clientWidth = mainW; (winL.resize || []).forEach((f) => f()); },
         // Advance in 10 ms steps; every 40 ms the body class is rewritten. Runs due timeouts and 30 s rail timers.
         advanceChurn(ms) {
@@ -522,6 +532,36 @@ test('schedule runs evaluate about 120 ms after the first trigger even with cons
         const again = r.timeouts.filter((t) => t.ms === 120);
         assert.strictEqual(again.length, 1);
         assert.strictEqual(again[0].id, first, 'later rewrites do not restart the timer');
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 11: phone to desktop while signed in turns the rails on even if no window resize event arrives', async () => {
+    const r = runRails({ width: 390, mainW: 390, signedOut: true, withAuth: true });
+    try {
+        r.authChange(REAL_USER);
+        r.docEl.classList.add('home-signed-in');
+        r.advanceChurn(3000);
+        assert.ok(!r.win._bqRails.isActive(), 'rails off at 390 after sign-in');
+        const observed = r.roList.some((ro) => ro.targets.includes(r.els.main));
+        assert.ok(observed || r.mqL.length > 0, 'rails watch the #main size or the 1280 px media query');
+        r.resizeNoEvent(1440, 1120);
+        r.advance(3000); // no class rewrites or other triggers afterwards
+        assert.ok(r.win._bqRails.isActive(), 'rails on after widening to 1440 without a resize event');
+        assert.ok(r.calls.preview >= 1, 'preview read requested');
+        deliverPreview(r, 'resized without event');
+        assert.ok(/resized without event/.test(cardText(r)), cardText(r));
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 11: phone to desktop while signed out also turns the rails on without a resize event', async () => {
+    const r = runRails({ width: 390, mainW: 390, signedOut: true });
+    try {
+        r.resizeNoEvent(1440, 1120);
+        r.advance(3000);
+        assert.ok(r.win._bqRails.isActive(), 'rails on');
+        assert.strictEqual(r.calls.preview, 0, 'no preview read while signed out');
     } finally { r.restore(); }
     await settle();
 });
