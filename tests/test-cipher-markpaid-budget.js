@@ -507,6 +507,110 @@ test('L1: exactly 200 recipients is one batch; 201 is two', async function () {
     assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('admin_audit_log/faction_payout_approved_') === 0; }).length, 2);
 });
 
+// ── PR #397 blockers: sender receipts and legacy wins without a roll ──
+const rollProof = require(path.join(fnRoot, 'src/cipherRollProof'));
+const TEST_ROLL_SECRET = 'unit-test-cipher-roll-secret';
+const CUTOVER = Date.parse('2026-12-17T21:30:00.000Z');
+function ts(ms) { return { toMillis: function () { return ms; }, seconds: Math.floor(ms / 1000) }; }
+function findSenderOpen(minSats) {
+    for (let i = 0; i < 400000; i++) {
+        const o = rollProof.openCipherReward(TEST_ROLL_SECRET, { cipherId: 'cipherS' + i, openerUid: 'opener1', keyId: 'keyS' + i, nowMs: Date.now() });
+        if (o && o.reward.rewardType === 'sats' && o.reward.satsAmount >= minSats) return { i: i, opened: o };
+    }
+    throw new Error('no sender prize found');
+}
+function receiptFields(o) {
+    const r = o.reward;
+    return {
+        roll: o.roll, rollSpace: r.rollSpace, rollSchema: r.rollSchema, periodId: r.periodId,
+        commitment: r.commitment, receiptMac: o.receiptMac, rolledXp: r.rolledXp || 0, rolledTickets: r.rolledTickets || 0,
+        rewardType: 'sats',
+    };
+}
+
+test('blocker 1: sender win >= 1,000 sats with openerUid passes receipt verification and can be marked paid', async function () {
+    process.env.CIPHER_ROLL_SECRET = TEST_ROLL_SECRET;
+    try {
+        const f = findSenderOpen(1000);
+        const base = Object.assign({
+            uid: 'sender9', username: 'sender', amount: f.opened.reward.satsAmount, cipherId: 'cipherS' + f.i, keyId: 'keyS' + f.i,
+            keySentBy: 'sender9', keyOrigin: 'share', status: 'pending', createdAt: ts(Date.now()),
+        }, receiptFields(f.opened));
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/s1': Object.assign({ openerUid: 'opener1' }, base) }));
+        await mark('s1');
+        assert.strictEqual(win('s1').status, 'paid');
+        assert.strictEqual(committed(), 1000 + f.opened.reward.satsAmount);
+
+        // Old row shape: sender row without openerUid must NOT fall back to the sender uid.
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/s2': base }));
+        const e = await rejects(mark('s2'));
+        assert.ok(e && e.code === 'failed-precondition', 'sender row without openerUid refused: ' + (e && e.code));
+        assert.strictEqual(win('s2').status, 'pending');
+
+        // Wrong openerUid is a forged receipt.
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/s3': Object.assign({ openerUid: 'someoneElse' }, base) }));
+        const e3 = await rejects(mark('s3'));
+        assert.ok(e3 && e3.code === 'failed-precondition', 'wrong openerUid refused');
+
+        // Non-sender row without openerUid still falls back to uid (the opener).
+        const openerRow = Object.assign({}, base, { uid: 'opener1', keyOrigin: 'peer', keySentBy: 'sender9' });
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/s4': openerRow }));
+        await mark('s4');
+        assert.strictEqual(win('s4').status, 'paid');
+
+        // Source check: decryptCipher stores openerUid on the sender win row.
+        const g = read('functions/src/gifting.js');
+        const shareWin = g.slice(g.indexOf("const shareWinRef = db.collection('cipher_wins').doc();"), g.indexOf('t.set(shareRef, {'));
+        assert.ok(/openerUid: uid,/.test(shareWin), 'sender cipher_wins row stores openerUid');
+    } finally {
+        delete process.env.CIPHER_ROLL_SECRET;
+    }
+});
+
+test('blocker 2: legacy pre-cutover win with no roll can be marked paid; post-cutover or forged wins cannot', async function () {
+    process.env.CIPHER_ROLL_SECRET = TEST_ROLL_SECRET;
+    try {
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l1': { uid: 'u1', username: 'a', amount: 5000, status: 'pending', createdAt: ts(CUTOVER - 86400000) } }));
+        await mark('l1');
+        assert.strictEqual(win('l1').status, 'paid');
+        assert.strictEqual(committed(), 6000);
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l2': { uid: 'u1', username: 'a', amount: 5000, status: 'pending', createdAt: ts(CUTOVER + 60000) } }));
+        let e = await rejects(mark('l2'));
+        assert.ok(e && e.code === 'failed-precondition', 'post-cutover win without roll refused');
+        assert.strictEqual(win('l2').status, 'pending');
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l3': { uid: 'u1', username: 'a', amount: 5000, status: 'pending' } }));
+        e = await rejects(mark('l3'));
+        assert.ok(e && e.code === 'failed-precondition', 'no-roll win without createdAt refused');
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l4': { uid: 'u1', username: 'a', amount: 100000, roll: 331, status: 'pending', createdAt: ts(CUTOVER - 86400000) } }));
+        e = await rejects(mark('l4'));
+        assert.ok(e && e.code === 'failed-precondition', 'forged amount refused');
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l5': { uid: 'u1', username: 'a', amount: 500, roll: -5, status: 'pending', createdAt: ts(CUTOVER - 86400000) } }));
+        e = await rejects(mark('l5'));
+        assert.ok(e && e.code === 'failed-precondition', 'bad roll refused');
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l6': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'pending', createdAt: ts(CUTOVER - 86400000) } }));
+        await mark('l6');
+        assert.strictEqual(win('l6').status, 'paid');
+
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l7': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'pending', createdAt: ts(CUTOVER + 60000) } }));
+        e = await rejects(mark('l7'));
+        assert.ok(e && e.code === 'failed-precondition', 'post-cutover win without receipt refused');
+
+        const f = findSenderOpen(1000);
+        const tampered = Object.assign({ uid: 'opener1', username: 'a', amount: f.opened.reward.satsAmount, cipherId: 'cipherS' + f.i, keyId: 'keyS' + f.i, status: 'pending', createdAt: ts(Date.now()) }, receiptFields(f.opened));
+        tampered.receiptMac = tampered.receiptMac.replace(/^./, function (c) { return c === '0' ? '1' : '0'; });
+        resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l8': tampered }));
+        e = await rejects(mark('l8'));
+        assert.ok(e && e.code === 'failed-precondition', 'tampered receipt refused');
+    } finally {
+        delete process.env.CIPHER_ROLL_SECRET;
+    }
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }

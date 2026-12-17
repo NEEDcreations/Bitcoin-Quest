@@ -960,6 +960,7 @@ const decryptCipher = functionsV1.runWith({
         if (reward.rewardType === 'sats' && satsMode === 'manual' && winId) {
             t.set(db.collection('cipher_wins').doc(winId), {
                 uid: uid,
+                openerUid: uid,
                 username: safeName(user.username),
                 amount: reward.satsAmount,
                 cipherId: cipherId,
@@ -1051,6 +1052,8 @@ const decryptCipher = functionsV1.runWith({
                 const shareWinRef = db.collection('cipher_wins').doc();
                 t.set(shareWinRef, {
                     uid: shareSender,
+                    // The roll and receipt are derived from the opener, not the sender.
+                    openerUid: uid,
                     username: shareSenderName,
                     amount: credit.sats,
                     cipherId: cipherId,
@@ -1672,9 +1675,44 @@ async function readAllDocs(refs) {
 }
 
 
+// Wins created before this instant come from the pre-commit-reveal code
+// (schema 1), which always stored a roll. A win with no roll and no receipt
+// created before it is a legacy record that cannot be checked, so it may
+// still be marked paid. Anything created after it must carry a verifiable
+// roll and receipt.
+const CIPHER_ROLL_CUTOVER_MS = Date.parse('2026-12-17T21:30:00.000Z');
+
+function winCreatedMs(w) {
+    const c = w && w.createdAt;
+    if (c == null) return null;
+    if (typeof c.toMillis === 'function') return c.toMillis();
+    if (typeof c === 'number') return c;
+    if (typeof c === 'object' && typeof c.seconds === 'number') return c.seconds * 1000;
+    if (typeof c === 'object' && typeof c._seconds === 'number') return c._seconds * 1000;
+    const parsed = Date.parse(String(c));
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isSenderWin(w) {
+    return !!(w && (w.keyOrigin === 'share' || w.role === 'sender'));
+}
+
+function hasReceiptFields(w) {
+    return !!(w && (w.receiptMac || w.rollReceipt || w.periodId || w.commitment || Number(w.rollSchema) >= 3));
+}
+
 function cipherWinAudit(w) {
     if (w && w.source === 'faction_race') {
         return { rollOk: null, rollReason: 'faction', receiptOk: null };
+    }
+    const rollMissing = !w || w.roll == null || w.roll === '';
+    const createdMs = winCreatedMs(w);
+    const postCutover = createdMs != null && createdMs >= CIPHER_ROLL_CUTOVER_MS;
+    if ((rollMissing && !hasReceiptFields(w)) || (postCutover && (!hasReceiptFields(w) || rollMissing))) {
+        if (createdMs != null && createdMs < CIPHER_ROLL_CUTOVER_MS && rollMissing) {
+            return { rollOk: true, rollReason: 'legacy-no-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
+        }
+        return { rollOk: false, rollReason: 'missing-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
     }
     const check = verifyCipherPrize({
         roll: w && w.roll,
@@ -1690,12 +1728,29 @@ function cipherWinAudit(w) {
         receiptOk: null,
     };
     const secret = cipherRollKey();
-    if (secretReady(secret) && w && (w.receiptMac || w.periodId || Number(w.rollSchema) >= 3)) {
-        const audited = auditOpen(secret, w, Date.now());
-        result.receiptOk = audited.ok;
-        if (!audited.ok) {
+    if (w && (hasReceiptFields(w) || !rollMissing)) {
+        const schema3 = hasReceiptFields(w);
+        if (schema3 && !secretReady(secret)) {
+            // A commit-reveal receipt cannot be checked without the secret.
+            result.receiptOk = false;
             result.rollOk = false;
-            result.rollReason = 'receipt-mismatch';
+            result.rollReason = 'receipt-unchecked';
+            return result;
+        }
+        if (secretReady(secret) && schema3) {
+            if (isSenderWin(w) && !w.openerUid) {
+                // Never fall back to the sender's uid: that is not who opened the cipher.
+                result.receiptOk = false;
+                result.rollOk = false;
+                result.rollReason = 'sender-missing-opener';
+                return result;
+            }
+            const audited = auditOpen(secret, w, Date.now());
+            result.receiptOk = audited.ok;
+            if (!audited.ok) {
+                result.rollOk = false;
+                result.rollReason = 'receipt-mismatch';
+            }
         }
     }
     return result;
