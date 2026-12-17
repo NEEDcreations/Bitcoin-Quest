@@ -57,6 +57,7 @@ const { testPushTargetAllowed } = require('./src/pushPrefs');
 const { createPredictionJobs } = require('./src/predictionJobs');
 const predictionJobs = createPredictionJobs(db, admin, { sendPush: sendUserPush });
 const streakBoard = require('./src/streakBoard');
+const premiumPerks = require('./src/premiumStreakFlair');
 const outageStreakRestore = require('./src/outageStreakRestore');
 const questBoard = require('./src/questBoard');
 const bipBreakthrough = require('./src/bipBreakthrough');
@@ -4388,17 +4389,26 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
                 const qSnap = await t.get(qRef);
                 if (qSnap.exists) qualifier = qSnap.data() || null;
             }
+            // Premium entitlement, read before any write in this transaction.
+            const premiumEntSnap = await t.get(db.collection('premium_entitlements').doc(uid));
+            const premiumPerk = premiumPerks.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs);
+            const wantFlair = premiumPerks.flairFor(premiumPerk);
+            const flairPatch = premiumPerks.sameFlair(user[premiumPerks.FLAIR_FIELD] || null, wantFlair)
+                ? null : { [premiumPerks.FLAIR_FIELD]: wantFlair };
+
             const planned = outageStreakRestore.planVisit(user, today, qualifier, nowMs);
 
             // Already visited today
             if (planned.alreadyVisited && !planned.restoreApplied) {
-                return { alreadyVisited: true, streak: user.streak || 0 };
+                if (flairPatch) t.update(userRef, flairPatch);
+                return { alreadyVisited: true, _premiumPerk: premiumPerk, streak: user.streak || 0 };
             }
             if (planned.alreadyVisited && planned.restoreApplied) {
                 const patch = outageStreakRestore.alreadyVisitedRestorePatch(user, planned.restoredStreak, nowMs) || outageStreakRestore.visitRestoreFields(nowMs);
-                t.update(userRef, patch);
+                t.update(userRef, flairPatch ? Object.assign({}, patch, flairPatch) : patch);
                 return {
                     alreadyVisited: true,
+                    _premiumPerk: premiumPerk,
                     streak: planned.restoredStreak,
                     restored: true,
                     bonusTickets: 0,
@@ -4426,6 +4436,14 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             const step = streakBoard.nextVisitStreak(Object.assign({}, visitUser, { streak: oldStreak }), today);
             let newStreak = step.streak;
             let usedFreeze = step.usedFreeze;
+            // Premium monthly streak freeze: covers one missed day when no shop
+            // freeze is saved. Server-decided from the entitlement / admin claim.
+            let usedPremiumFreeze = false;
+            if (!step.alreadyVisited && !usedFreeze && newStreak === 1 && oldStreak > 1
+                && premiumPerks.premiumFreezeApplies(Object.assign({}, visitUser, { streak: oldStreak }), today, premiumPerk.eligible, nowMs)) {
+                newStreak = oldStreak + 1;
+                usedPremiumFreeze = true;
+            }
 
             // Bonus tickets for streak milestones. The already-granted
             // check applies only to accounts restored by this path, so
@@ -4460,6 +4478,11 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             if (planned.restoreApplied) {
                 Object.assign(updateData, outageStreakRestore.visitRestoreFields(nowMs));
             }
+            if (usedPremiumFreeze) {
+                updateData[premiumPerks.FREEZE_FIELD] = premiumPerks.freezeUseRecord(user, today, nowMs);
+            }
+            // Keep the public Premium flair in step with the entitlement / admin claim.
+            if (flairPatch) Object.assign(updateData, flairPatch);
 
             t.update(userRef, updateData);
 
@@ -4481,10 +4504,16 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
 
             return {
                 alreadyVisited: false,
+                _premiumPerk: premiumPerk,
                 streak: newStreak,
                 bestStreak: tracked.bestStreak,
                 oldStreak: oldStreak,
                 usedFreeze: usedFreeze,
+                usedPremiumFreeze: usedPremiumFreeze,
+                premiumFreezesLeft: premiumPerk.eligible
+                    ? Math.max(0, premiumPerks.freezesLeft(user, nowMs) - (usedPremiumFreeze ? 1 : 0))
+                    : 0,
+                premiumFreezesPerMonth: premiumPerks.PREMIUM_STREAK_FREEZES_PER_MONTH,
                 bonusTickets: bonusTickets,
                 totalVisits: (user.totalVisits || 0) + 1,
                 restored: !!planned.restoreApplied,
@@ -4492,6 +4521,14 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             };
         });
 
+        // Premium / Founders' badges: granted by the server from the entitlement
+        // or the admin claim. awardBadge is idempotent (already-earned is a no-op).
+        try {
+            const perkIds = premiumPerks.badgesFor(result._premiumPerk);
+            for (const bid of perkIds) {
+                await awardBadge(db, admin, uid, bid, { verified: true, source: 'premium_perk' });
+            }
+        } catch (perkBadgeErr) { console.warn('[VISIT] premium badges', perkBadgeErr && perkBadgeErr.message); }
         try {
             const visitIds = familyFor('bestStreak').concat(['ghost_reader']);
             if (result.usedFreeze) visitIds.push('streak_freeze');
@@ -4502,6 +4539,7 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
         // hourly schedule. It used to run here, awaited, and that refresh
         // was on the login path (p90 about 18s). Reward and streak fields
         // above are unchanged. The board can lag until the next scheduled run.
+        delete result._premiumPerk;
         return { success: true, ...result };
     } catch (e) {
         console.error('[VISIT] recordDailyVisit failed for ' + uid + ':', e.message);
@@ -6035,6 +6073,9 @@ const PUBLIC_PROFILE_FIELDS = [
     // XP snapshot by refreshXpAllPvpRaidBoards. shownTag is not in this list:
     // boardSnapshots.publicProfileOf mirrors it only while the tag is held.
     'rankTag',
+    // Premium / Founders' flair ({ kind, expiresAtMs }). Server-written by
+    // premium.js writeEntitlement and recordDailyVisit (premiumPerks).
+    'premiumFlair',
 ];
 
 const lbDirtyStampAt = Object.create(null);

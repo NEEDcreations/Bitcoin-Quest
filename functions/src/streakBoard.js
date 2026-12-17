@@ -65,6 +65,8 @@ function currentStreak(user, todayKey) {
     const diff = dayDiff(lastVisit, todayKey);
     if (diff === 1) return streak;
     if (diff === 2 && whole(user && user.streakFreezes) > 0) return streak;
+    // Premium monthly streak freeze (functions/src/premiumPerks.js).
+    if (diff === 2 && require('./premiumStreakFlair').boardFreezeCovers(user, Date.now())) return streak;
     return 0;
 }
 
@@ -155,12 +157,26 @@ function compareBoard(a, b, valueKey, reachedKey) {
 }
 
 function publicEntry(row, rank, streak) {
-    return {
+    const out = {
         rank: rank,
         username: displayName(row.username),
         profilePic: safePic(row.profilePic),
         streak: streak
     };
+    // Premium flair kind for the row (no uid is published on this board). Only when held.
+    const pf = premiumFlairKind(row.premiumFlair);
+    if (pf) out.pf = pf;
+    return out;
+}
+
+// 'founders' | 'premium' | ''. Ended Premium (expiresAtMs passed) is ''.
+function premiumFlairKind(flair, nowMs) {
+    if (!flair || typeof flair !== 'object') return '';
+    if (flair.kind === 'founders') return 'founders';
+    if (flair.kind !== 'premium') return '';
+    const exp = Number(flair.expiresAtMs) || 0;
+    if (exp > 0 && exp <= (Number(nowMs) || Date.now())) return '';
+    return 'premium';
 }
 
 function selectBoard(rows, mode) {
@@ -183,6 +199,7 @@ function rowFromUser(id, data, todayKey) {
         username: user.username,
         profilePic: user.profilePic,
         ghostMode: user.ghostMode === true,
+        premiumFlair: user.premiumFlair || null,
         best: allTimeStreak(user),
         bestStreakAt: reachedMs(user.bestStreakAt),
         current: currentStreak(user, todayKey),

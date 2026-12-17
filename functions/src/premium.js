@@ -1311,6 +1311,12 @@ function createPremiumHandlers(deps) {
         tx.set(r.entRef, r.ent);
         if (r.userExists && r.uid) {
             tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial, updatedAtMs: r.nowMs } }, { merge: true });
+            // Public Premium / Founders' flair (premiumPerks). Written with the
+            // mirror so it appears on purchase and clears when Premium ends
+            // (expiry sweep, revoke, refund freeze). Admins without Premium get
+            // their flair from recordDailyVisit, which sees the admin claim.
+            const perkFlair = require('./premiumStreakFlair');
+            tx.set(ref('users', r.uid), { premiumFlair: perkFlair.flairFor(perkFlair.perkStatus(r.ent, null, r.nowMs)) }, { merge: true });
         }
     }
 
@@ -2434,7 +2440,40 @@ function createPremiumHandlers(deps) {
             embersCap: EMBERS_CAP,
             embersPerMonth: embersGrantAllowed(entSnap.exists ? entSnap.data() : null, nowMs, cfg.perksStartAtMs) ? EMBERS_PER_MONTH : 0,
             embersName: 'Embers',
+            // Premium perks (streak freezes, flair, badges): admins count as Premium.
+            premiumPerks: await syncPerks(auth, entSnap.exists ? entSnap.data() : null, userSnap.exists ? userSnap.data() : null, nowMs),
         };
+    }
+
+    // Keeps the caller's Premium flair and Premium / Founders' badges in step
+    // with the entitlement or the admin claim. Best effort: never fails the read.
+    async function syncPerks(auth, ent, user, nowMs) {
+        const perks = require('./premiumStreakFlair');
+        const status = perks.perkStatus(ent, auth && auth.token, nowMs);
+        const out = {
+            eligible: status.eligible,
+            founders: status.founders,
+            streakFreezesPerMonth: perks.PREMIUM_STREAK_FREEZES_PER_MONTH,
+            streakFreezesLeft: status.eligible ? perks.freezesLeft(user || {}, nowMs) : 0,
+        };
+        if (!user || !auth || !auth.uid) return out;
+        try {
+            const want = perks.flairFor(status);
+            // An admin whose Premium ended keeps the admin flair written by recordDailyVisit.
+            if (!perks.sameFlair(user[perks.FLAIR_FIELD] || null, want)) {
+                await ref('users', auth.uid).set({ [perks.FLAIR_FIELD]: want }, { merge: true });
+            }
+        } catch (e) { log('premium perk flair sync failed', { err: String(e && e.message || e) }); }
+        try {
+            const ids = perks.badgesFor(status);
+            const have = Array.isArray(user.visibleBadges) ? user.visibleBadges : [];
+            const missing = ids.filter(function (id) { return have.indexOf(id) === -1; });
+            if (missing.length) {
+                const { awardBadge } = require('./awardBadge');
+                for (const id of missing) await awardBadge(db, deps.admin, auth.uid, id, { verified: true, source: 'premium_perk' });
+            }
+        } catch (e) { log('premium perk badge grant failed', { err: String(e && e.message || e) }); }
+        return out;
     }
 
     // ---- Monthly Embers (100/mo for paid Premium, rollover cap 300).
