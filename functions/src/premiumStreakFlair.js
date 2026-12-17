@@ -21,11 +21,11 @@
 const premium = require('./premium');
 const pricing = require('./premiumPricing');
 
-// TODO(after #506 merges): replace the admin check in perkStatus with the shared
-// hasPremiumPerkAccess({ ent, nowMs, auth: token, perk }) from #506's
-// functions/src/premiumPerks.js. This file is named premiumStreakFlair.js so it
-// does not collide with that module. Until then the admin custom claim
-// (token.admin === true) is checked directly below.
+// Admin check: #506's shared functions/src/premiumPerks.js isAdminClaim, which
+// accepts only the verified token's admin === true (a bare { admin: true },
+// for example a user doc, never counts).
+const adminPerks = require('./premiumPerks');
+
 const streakBoard = require('./streakBoard');
 
 // ---- Settings waiting on Phil's decision. Each one lives only here. ----
@@ -55,7 +55,7 @@ function whole(v) {
 }
 
 function isAdminToken(token) {
-    return !!(token && token.admin === true);
+    return adminPerks.isAdminClaim({ token: token || null });
 }
 
 // Freezes, flair and badges wait for perksStartAtMs (Jan 3, 2027 12:00 AM ET

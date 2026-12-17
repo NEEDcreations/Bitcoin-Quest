@@ -147,7 +147,11 @@
     // configuration). Founders and bitcoin prepay have nothing to manage.
     // manageBilling comes from the server (card monthly/yearly with a Stripe
     // subscription); autoRenew is the older signal and still counts.
-    function isCardSubscriber(st) { return !!(st && st.active && !st.founders && (st.manageBilling === true || st.autoRenew === true)); }
+    // paidActive (getPremiumStatus) is the stored entitlement; older responses
+    // without it fall back to active.
+    function paidActiveOf(st) { return !!(st && (st.paidActive === undefined ? st.active === true : st.paidActive === true)); }
+    function adminOnlyOf(st) { return !!(st && st.adminPerk === true && !paidActiveOf(st)); }
+    function isCardSubscriber(st) { return !!(st && paidActiveOf(st) && !st.founders && (st.manageBilling === true || st.autoRenew === true)); }
     // Kill switch on (getPremiumStatus checkoutPaused): no buy flow at all.
     function pausedNote() {
         var n = el('p', 'margin:8px 0;color:#fcd34d;font-size:.92rem', REASONS.checkout_paused);
@@ -309,7 +313,9 @@
     function render(box, st, hint) {
         var body = el('div');
         box.appendChild(body);
-        if (st.active) {
+        // Paid Premium only. An admin without paid Premium (active from the
+        // admin claim, paidActive false) still sees the plans, plus a note.
+        if (paidActiveOf(st)) {
             body.appendChild(el('p', 'margin:6px 0 12px', st.founders ? "You're a Founder. Premium is yours for life." :
                 'Premium is active' + (st.expiresAtMs ? ' until ' + etDate(st.expiresAtMs) : '') + '.'));
             if (st.checkoutPaused) body.appendChild(pausedNote());
@@ -317,6 +323,11 @@
             return;
         }
         // Phil, Nov 27: "NO ADS should be highlighted". First thing on the sheet.
+        if (adminOnlyOf(st)) {
+            var adminNote = el('p', 'margin:0 0 8px;font-size:0.8rem;opacity:.8', 'Admin access active: you already have every Premium perk except No Ads, because admins always see ads.');
+            adminNote.id = 'bqPremiumAdminNote';
+            body.appendChild(adminNote);
+        }
         var noAds = el('p', 'margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:rgba(247,147,26,.14);border:1px solid #f7931a;color:#fff;font-weight:700',
             'No ads anywhere in Bitcoin Quest, from the moment you buy.');
         noAds.id = 'bqPremiumNoAds';
@@ -658,7 +669,7 @@
             setTimeout(function () {
                 if (!signedIn()) { tick(); return; }
                 call('getPremiumStatus', {}).then(function (st) {
-                    if (kind === 'success' && !(st && st.active)) { tick(); return; }
+                    if (kind === 'success' && !paidActiveOf(st)) { tick(); return; }
                     publish(st);
                     if (kind === 'success' && !announced) { announced = true; toast('Premium is on.'); }
                 }).catch(function () { tick(); });
@@ -710,7 +721,7 @@
             setTimeout(wait, 500);
         })();
     }
-    window._bqPremiumBuyTest = { safeCheckoutUrl: safeCheckoutUrl, safePortalUrl: safePortalUrl, usd: usd, REASONS: REASONS, holdText: holdText, holdMinutesLeft: holdMinutesLeft, isCardSubscriber: isCardSubscriber, mountSettingsBilling: mountSettingsBilling, render: render, watchReturn: watchReturn, boot: boot, allowlistedPlan: allowlistedPlan, isLightTheme: isLightTheme, showPaymentReceived: showPaymentReceived, handleSuccessReturn: handleSuccessReturn, PLAN_NAMES: PLAN_NAMES, close: close, videoFor: videoFor, videoBlock: videoBlock };
+    window._bqPremiumBuyTest = { safeCheckoutUrl: safeCheckoutUrl, safePortalUrl: safePortalUrl, usd: usd, REASONS: REASONS, holdText: holdText, holdMinutesLeft: holdMinutesLeft, isCardSubscriber: isCardSubscriber, paidActiveOf: paidActiveOf, adminOnlyOf: adminOnlyOf, mountSettingsBilling: mountSettingsBilling, render: render, watchReturn: watchReturn, boot: boot, allowlistedPlan: allowlistedPlan, isLightTheme: isLightTheme, showPaymentReceived: showPaymentReceived, handleSuccessReturn: handleSuccessReturn, PLAN_NAMES: PLAN_NAMES, close: close, videoFor: videoFor, videoBlock: videoBlock };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
     else boot();
 })();

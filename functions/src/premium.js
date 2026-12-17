@@ -47,6 +47,8 @@
 const crypto = require('crypto');
 const pricing = require('./premiumPricing');
 const age18Sats = require('./age18Sats');
+// Admin perk access (Phil, Dec 3). Lazy: premiumPerks.js requires this module.
+const premiumPerks = () => require('./premiumPerks');
 
 // Same field test as sats claims (age18Sats.assess). Premium copy only.
 // Under-18 (with or without guardian OK), no 18+ answer, admin-blocked,
@@ -2421,7 +2423,15 @@ function createPremiumHandlers(deps) {
             loadConfig(),
             ref(COL.allowance, auth.uid).get(),
         ]);
-        const s = summarize(entSnap.exists ? entSnap.data() : {}, nowMs);
+        const ent = entSnap.exists ? entSnap.data() : null;
+        const s = summarize(ent || {}, nowMs);
+        // Admin accounts count as active Premium for every perk except No Ads
+        // (admins always see ads) and sats claims (paid Premium only; payout
+        // code never reads this response). Paid fields stay as paid.
+        const pp = premiumPerks();
+        const isAdmin = pp.isAdminClaim(auth);
+        const perkActive = pp.hasPremiumPerkAccess({ ent: ent, nowMs: nowMs, auth: auth });
+        const adminOnly = perkActive && !s.active;
         // Kill switch: same fail-closed read as the checkouts (unreadable = paused).
         let paused = true;
         try { paused = (await isOfflineFn()) !== false; } catch (e) { paused = true; }
@@ -2436,12 +2446,18 @@ function createPremiumHandlers(deps) {
         const checkoutOpenNow = cfg.checkoutEnabled === true && !paused;
         const age = premiumAgeVerdict(userSnap.exists ? userSnap.data() : null);
         return {
-            video: (checkoutOpenNow && !s.active && age.ok) ? videoFor(cfg, elig.ok, nowMs) : null,
+            video: (checkoutOpenNow && !perkActive && age.ok) ? videoFor(cfg, elig.ok, nowMs) : null,
             ageOk: age.ok,
             ageReason: age.ok ? null : age.reason,
             ageMessage: age.ok ? null : age.error,
-            active: s.active,
-            plan: s.plan,
+            active: perkActive,
+            // Paid Premium only (the stored entitlement). Never true from the admin claim.
+            paidActive: s.active,
+            adminPerk: isAdmin,
+            perkSource: pp.premiumPerkSource({ ent: ent, nowMs: nowMs, auth: auth }),
+            // No Ads never applies to admins, even paid admins.
+            noAds: pp.hasPremiumPerkAccess({ ent: ent, nowMs: nowMs, auth: auth, perk: pp.PERKS.NO_ADS }),
+            plan: adminOnly ? 'admin' : s.plan,
             founders: s.founders,
             expiresAtMs: s.expiresAtMs,
             autoRenew: s.autoRenew,
@@ -2454,7 +2470,7 @@ function createPremiumHandlers(deps) {
             // Embers + Citadel perks start here (Jan 3, 2027 12:00 AM ET).
             perksStartAtMs: cfg.perksStartAtMs,
             deferredPerksOpen: deferredPerksOpen(nowMs, cfg.perksStartAtMs),
-            citadelPerks: citadelPerksAllowed(entSnap.exists ? entSnap.data() : null, nowMs, cfg.perksStartAtMs),
+            citadelPerks: citadelPerksAllowed(ent, nowMs, cfg.perksStartAtMs) || (adminOnly && deferredPerksOpen(nowMs, cfg.perksStartAtMs)),
             chargedAtPurchase: true,
             trialsOpen: cfg.trialsEnabled === true && cfg.trialDays > 0,
             trialDays: cfg.trialsEnabled === true ? cfg.trialDays : 0,
@@ -2472,7 +2488,7 @@ function createPremiumHandlers(deps) {
             offers: offers,
             embers: walletEmbers(walletSnap.exists ? walletSnap.data() : null),
             embersCap: EMBERS_CAP,
-            embersPerMonth: embersGrantAllowed(entSnap.exists ? entSnap.data() : null, nowMs, cfg.perksStartAtMs) ? EMBERS_PER_MONTH : 0,
+            embersPerMonth: pp.embersGrantAllowedFor(ent, nowMs, cfg.perksStartAtMs, auth) ? EMBERS_PER_MONTH : 0,
             embersName: 'Embers',
             // Premium perks (streak freezes, flair, badges): admins count as Premium.
             premiumPerks: await syncPerks(auth, entSnap.exists ? entSnap.data() : null, userSnap.exists ? userSnap.data() : null, nowMs),
@@ -2532,10 +2548,15 @@ function createPremiumHandlers(deps) {
             const l = await tx.get(ledgerRef);
             const ent = e.exists ? e.data() : null;
             const bal = walletEmbers(w.exists ? w.data() : null);
-            if (!isPremiumActive(ent, nowMs)) throw fail('permission-denied', 'Premium is not active.', 'not_premium');
+            // Admin claim counts as Premium for Embers (cosmetic only, never sats),
+            // under exactly the paid Premium eligibility (Phil, Dec 17).
+            const ppA = premiumPerks();
+            const adminPerk = ppA.adminGrantsPerk(context, ppA.PERKS.EMBERS);
+            const embersEnt = ppA.embersEntitlementFor(ent, context);
+            if (!isPremiumActive(ent, nowMs) && !adminPerk) throw fail('permission-denied', 'Premium is not active.', 'not_premium');
             const out = { granted: 0, embers: bal, cosmeticCredits: bal, month: month, cap: EMBERS_CAP, name: 'Embers' };
-            if (!embersGrantAllowed(ent, nowMs, cfg.perksStartAtMs)) {
-                const s = summarize(ent, nowMs);
+            if (!embersGrantAllowed(embersEnt, nowMs, cfg.perksStartAtMs)) {
+                const s = summarize(embersEnt, nowMs);
                 if (!deferredPerksOpen(nowMs, cfg.perksStartAtMs)) { out.reason = 'perks_start'; out.perksStartAtMs = cfg.perksStartAtMs; }
                 else if (s.inTrial) out.reason = 'trial';
                 else if (inReferralWeek(ent, nowMs)) out.reason = 'referral_week';
