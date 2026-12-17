@@ -790,6 +790,48 @@
         return best;
     }
 
+    // Lists where each list word is paired with a number: numbered lists
+    // ("1) name", "1. name") and "word qty" / "qty word" lists. The word
+    // reading skips 1-2 digit numbers, so 12 list-word names lock like a
+    // written-out seed. Such a list locks only when its words pass the
+    // BIP39 checksum or the message has a strong label; otherwise it blocks
+    // (relay blocked, nobody locked). Proposed Dec 17, not pushed.
+    // Returns the paired words (12, 15, 18, 21 or 24) or null.
+    function numberedWordList(text) {
+        var sizes = { 12: 1, 15: 1, 18: 1, 21: 1, 24: 1 };
+        var modes = readingModes(text);
+        for (var m = 0; m < modes.length; m++) {
+            var norm = foldDigits(normalize(text, modes[m]));
+            if (!/[0-9]/.test(norm)) continue;
+            var raw = norm.replace(/([a-z])([0-9])/g, "$1 $2").replace(/([0-9])([a-z])/g, "$1 $2").split(/[^a-z0-9]+/);
+            var toks = [];
+            for (var k = 0; k < raw.length; k++) if (raw[k]) toks.push(raw[k]);
+            // Maximal runs of list words and numbers.
+            var i = 0;
+            while (i < toks.length) {
+                if (!(/^[0-9]{1,4}$/.test(toks[i]) || SET[toks[i]])) { i++; continue; }
+                var j = i;
+                while (j < toks.length && (/^[0-9]{1,4}$/.test(toks[j]) || SET[toks[j]])) j++;
+                var run = toks.slice(i, j);
+                i = j;
+                // The run, less one token at either end.
+                var subs = [run, run.slice(1), run.slice(0, -1), run.slice(1, -1)];
+                for (var q = 0; q < subs.length; q++) {
+                    var sub = subs[q], words = [], nums = 0, paired = true;
+                    for (var x = 0; x < sub.length; x++) {
+                        if (/^[0-9]+$/.test(sub[x])) { nums++; continue; }
+                        words.push(sub[x]);
+                        var prevN = x > 0 && /^[0-9]+$/.test(sub[x - 1]);
+                        var nextN = x + 1 < sub.length && /^[0-9]+$/.test(sub[x + 1]);
+                        if (!prevN && !nextN) paired = false;
+                    }
+                    if (paired && nums >= 1 && sizes[words.length]) return words;
+                }
+            }
+        }
+        return null;
+    }
+
     function scanPlain(text) {
         var modes = readingModes(text);
         var a = scanOf(text, modes[0]);
@@ -807,6 +849,10 @@
             // invisibles) can leave the words joined, so the hit then comes
             // only from the run-together split. Those forms still lock.
             if (!lock) lock = joinedByRemovedChars(text);
+        }
+        if (lock) {
+            var nw = numberedWordList(text);
+            if (nw && !validChecksum(nw) && !hasSeedContext(text)) lock = false;
         }
         return { hit: true, wordCount: a.wordCount, lock: lock };
     }
