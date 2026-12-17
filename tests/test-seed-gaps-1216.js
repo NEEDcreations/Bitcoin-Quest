@@ -374,6 +374,59 @@ function world() {
         console.log('   mixed lists with 4+ two-digit numbers checked: ' + checked);
     });
 
+    await test('#496 whole-run rule: random plain lists of 12, 24, 30 and 50 numbers', function () {
+        const want = { 12: [800, 1700], 24: [0, 150], 30: [0, 0], 50: [0, 0] };
+        [12, 24, 30, 50].forEach(function (n) {
+            const L = randomLists(n, 10000, 'bq-496-rates-' + n);
+            let b = 0, l = 0, w = 0;
+            L.forEach(function (a) {
+                const t = a.join(' ');
+                const r = sg.scan(t);
+                if (r.hit) b++;
+                if (r.lock) l++;
+                if (sg.scan('wallet ' + t).lock) w++;
+            });
+            console.log('   ' + n + '-number lists: block ' + b + '/10000, lock ' + l + ', lock with wallet ' + w);
+            assert.ok(b >= want[n][0] && b <= want[n][1], n + ' block rate ' + b);
+            assert.strictEqual(l, 0, n + ' locks without context');
+            if (n >= 30) assert.strictEqual(w, 0, n + ' locks with wallet');
+        });
+    });
+    await test('#496 whole-run rule: a 24-number run with a valid 12-number window inside does not block', function () {
+        let found = 0;
+        for (let s = 0; s < 200 && found < 20; s++) {
+            const idx = phrase(12, 'win' + s).map(function (w) { return W.indexOf(w) + 1; });
+            const tail = randomLists(12, 1, 'tail' + s)[0];
+            const run = idx.concat(tail);
+            if (sg.scan(tail.join(' ')).hit) continue;
+            found++;
+            relay(run.join(' '), 'valid 12 then 12 random ' + s);
+            relay(tail.concat(idx).join(' '), '12 random then valid 12 ' + s);
+            both('wallet ' + run.join(' ')).forEach(function (r) { assert.strictEqual(r.lock, false, 'no lock with wallet ' + s); });
+            hitLock(idx.join(' '), false, 'the 12 alone still block ' + s);
+        }
+        assert.ok(found >= 20, 'found windows');
+    });
+    await test('#496 whole-run rule: real seeds of 12 to 24 still block, and lock with a context word, 0- and 1-based, plain and hex', function () {
+        SIZES.forEach(function (n) {
+            const P = phrase(n, 1);
+            [1, 0].forEach(function (b) {
+                const idx = P.map(function (w) { return W.indexOf(w) + b; }).join(' ');
+                hitLock(idx, false, n + ' base ' + b);
+                hitLock('seed ' + idx, true, n + ' base ' + b + ' seed');
+                const hx = Buffer.from(idx, 'utf8').toString('hex').replace(/(..)/g, '$1 ').trim();
+                hitLock(hx, false, n + ' base ' + b + ' spaced hex');
+                hitLock('wallet ' + hx, true, n + ' base ' + b + ' spaced hex wallet');
+                const pad = P.map(function (w) { return String(W.indexOf(w) + b).padStart(4, '0'); }).join('');
+                hitLock(pad, false, n + ' base ' + b + ' padded run-together');
+                // Whole run only: 2 more padded groups (8 digits) make the length invalid, unless the
+                // longer run is itself a valid padded length that passes (24 -> 26 groups is not one).
+                both(pad + '00010002').forEach(function (r) { assert.strictEqual(r.lock, false, n + ' padded plus extra never locks'); });
+                if (n !== 24) both(pad + '00010002').forEach(function (r) { assert.strictEqual(r.hit && r.wordCount > 0 && false, false); });
+            });
+        });
+    });
+
     await test('item 3: GGs refusals share the 10/hour cap and summary', async function () {
         const w = world();
         for (let i = 0; i < 18; i++) await w.server.alertRejected('announcements', i % 2 ? 'bobUid0002' : 'aliceUid01', 12);

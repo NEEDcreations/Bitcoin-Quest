@@ -578,29 +578,14 @@
         return "";
     }
 
-    // Index readings of a list of number strings. Returns the word count of a
-    // checksum-valid window, or 0.
+    // Index reading of a run of number strings. Only the whole run is read,
+    // and only when it has exactly 12, 15, 18, 21 or 24 numbers: windows
+    // inside longer runs made almost every long list of numbers hit (#496,
+    // Rufus Dec 16). Returns { n, whole: true } or null.
     function indexRunWords(nums) {
-        if (nums.length < 12) return null;
-        // Longest first, so a 15-24 number seed is read at its full length.
-        var sizes = [24, 21, 18, 15, 12];
-        for (var s = 0; s < sizes.length; s++) {
-            var n = sizes[s];
-            for (var st = 0; st + n <= nums.length; st++) {
-                for (var base = 0; base <= 1; base++) {
-                    var words = [], ok = true;
-                    for (var i = st; i < st + n; i++) {
-                        var t = nums[i];
-                        if (t.length > 4 || (t.length > 1 && t.charAt(0) === "0")) { ok = false; break; }
-                        var v = parseInt(t, 10) - (base ? 0 : 1);
-                        if (v < 0 || v > 2047) { ok = false; break; }
-                        words.push(WORDS[v]);
-                    }
-                    if (ok && validChecksum(words)) return { n: n, whole: nums.length === n };
-                }
-            }
-        }
-        return 0;
+        var n = nums.length;
+        if (n !== 12 && n !== 15 && n !== 18 && n !== 21 && n !== 24) return null;
+        return indexRunExact(nums) ? { n: n, whole: true } : null;
     }
 
     // Seed context words (#496, Rufus Dec 16): a separated index list locks
