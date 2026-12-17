@@ -622,8 +622,10 @@
     var CHECK_LENS = [12, 15, 18, 21, 24];
     var SEG_ALT_MAX = 16, COMBO_MAX = 64, CHECK_BUDGET = 20000;
 
-    // Some window of exact list words in a reading (run-together words
-    // tried in each of their splits) passes the checksum.
+    // A run-together group passes only when the whole group, in one of its
+    // splits, is exactly 12, 15, 18, 21 or 24 list words with a valid
+    // checksum. Other list words before or after the group are trimmed.
+    // A window that covers only part of the group is not enough.
     function checksumRun(text, modes) {
         var budget = { n: CHECK_BUDGET };
         for (var m = 0; m < modes.length; m++) {
@@ -643,8 +645,25 @@
                 }
             }
             for (var r = 0; r < runs.length; r++) {
-                if (runHasChecksum(runs[r], budget)) return true;
+                if (runHasWholeChecksum(runs[r], budget)) return true;
                 if (budget.n <= 0) return false;
+            }
+        }
+        return false;
+    }
+
+    function wholeIsChecksum(words, budget) {
+        if (CHECK_LENS.indexOf(words.length) === -1) return false;
+        if (--budget.n < 0) return false;
+        return validChecksum(words);
+    }
+
+    function runHasWholeChecksum(run, budget) {
+        for (var g = 0; g < run.length; g++) {
+            if (run[g].length === 1 && run[g][0].length === 1) continue; // a single spaced word, not a run-together group
+            for (var b = 0; b < run[g].length; b++) {
+                if (wholeIsChecksum(run[g][b], budget)) return true;
+                if (budget.n < 0) return false;
             }
         }
         return false;

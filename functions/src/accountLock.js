@@ -248,6 +248,13 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.held) {
+        // Masked sender, message id and reason only.
+        return '\uD83D\uDEA8 Possible seed phrase kept out of the relay in ' + (SURFACE_LABEL[inc.channel] || 'chat') +
+            '. Sender ' + (inc.senderMask || 'unknown') + ', message ' + (inc.messageId || 'unknown') +
+            '. Reason: run-together list words with no checksum over the whole run. The post stays and no account was locked.' +
+            ' Repeats from the same sender are not alerted again for an hour.';
+    }
     if (inc.rejected) {
         return '\uD83D\uDEA8 Possible seed phrase refused in ' + (SURFACE_LABEL[inc.channel] || 'chat') + ' at ' + inc.whenEt +
             '. Sender ' + (inc.senderMask || 'unknown') + '. ' + inc.wordCount + ' words. Nothing was posted and no account was locked.';
@@ -651,7 +658,10 @@ function makeSeedGuardServer(deps) {
         if (channel === 'dm_preview') return handlePreview(ctx);
         // Run-together words with no passing checksum: kept out of relays by
         // the callers, but not deleted and no lock.
-        if (scan.hits.length && !scan.lock) return { hit: true, redacted: false, lockSkipped: true };
+        if (scan.hits.length && !scan.lock) {
+            await alertHeld(channel, ctx, scan);
+            return { hit: true, redacted: false, lockSkipped: true };
+        }
         let windowInfo = null;
         // A document already marked seedBlocked still joins the split check
         // when a scanned field holds text other than empty or the blocked line.
@@ -1017,6 +1027,35 @@ function makeSeedGuardServer(deps) {
         return alertAdmins({ id: id, channel: 'retry_dropped', retryDropped: true, label: lab, wordCount: 0 });
     }
 
+    // A hit that only blocks the relay (run-together words with no checksum
+    // over the whole run): the post stays and nobody is locked, but admins
+    // hear about it once per sender per hour. The claim uses create(), so
+    // parallel events give one alert.
+    async function alertHeld(channel, ctx, scan) {
+        try {
+            const sender = uidOk(ctx.senderUid) ? ctx.senderUid : '';
+            const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+            const id = incidentId(channel, ['held', sender || (ctx.ref && ctx.ref.id) || 'unknown', String(bucket)]);
+            try {
+                await db.collection(INCIDENTS).doc(id).create({
+                    type: REASON, channel: channel, messagePath: ctx.ref ? ctx.ref.path : null,
+                    senderUid: sender || null, heldOnly: true, wordCount: scan.wordCount || 0,
+                    createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+                });
+            } catch (e) {
+                if (e && (e.code === 6 || /already exists/i.test(String(e.message || '')))) return { repeat: true };
+                throw e;
+            }
+            const name = await usernameOf(sender);
+            await alertAdmins({ id: id, channel: channel, held: true, senderMask: maskName(name),
+                messageId: String((ctx.ref && ctx.ref.id) || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) });
+            return { alerted: true };
+        } catch (e) {
+            console.warn('[seedGuard] held alert failed');
+            return { error: true };
+        }
+    }
+
     // A server check refused the text before anything was stored (nachoAnnounce).
     // Admins still hear about it; nothing is locked because nothing was posted.
     async function alertRejected(channel, senderUid, wordCount) {
@@ -1028,7 +1067,7 @@ function makeSeedGuardServer(deps) {
         });
     }
 
-    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop, alertRejected: alertRejected };
+    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop, alertRejected: alertRejected, alertHeld: alertHeld };
 }
 
 // #452 N7: a guard trigger has retry: true so a failed window check or
