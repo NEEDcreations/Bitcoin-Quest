@@ -52,16 +52,34 @@ test('client: the admin claim counts as Premium', function () {
     assert.strictEqual(load({ user: { uid: 'a' }, admin: true }).isUnlocked(), true);
 });
 
-test('client: kids, family and classroom accounts stay locked even with Premium or admin', function () {
+test('client: kid accounts and kid/classroom student seats stay locked even with Premium or admin', function () {
     const users = [
         { isMinor: true }, { under13: true }, { kids: true }, { ageBand: 'under13' }, { accountType: 'kids' },
-        { classroom: true }, { accountType: 'family' }, { premium: { active: true, plan: 'family_monthly' } },
-        { premium: { active: true, family: true } },
+        { accountType: 'student' }, { student: true }, { seat: true }, { familySeat: true }, { classroomSeat: true },
+        { premium: { active: true, plan: 'family_monthly', seatRole: 'child' } },
+        { premium: { active: true, seatOf: 'owner-uid' } }, { planOwnerUid: 'owner-uid' },
     ];
     for (const u of users) {
         u.premium = Object.assign({ active: true }, u.premium || {});
         assert.strictEqual(load({ user: u }).isUnlocked(), false, JSON.stringify(u));
         assert.strictEqual(load({ user: u, admin: true }).isUnlocked(), false, 'admin ' + JSON.stringify(u));
+    }
+});
+
+test('client: the paying adult (plan owner) on a Family or Classroom plan unlocks with active Premium', function () {
+    const owners = [
+        { premium: { active: true, plan: 'family_monthly' } },
+        { premium: { active: true, plan: 'family_months' } },
+        { premium: { active: true, family: true } },
+        { accountType: 'family', premium: { active: true, plan: 'family_monthly' } },
+        { accountType: 'classroom', premium: { active: true, plan: 'family_monthly' } },
+        { classroom: true, premium: { active: true } },
+    ];
+    for (const u of owners) {
+        assert.strictEqual(load({ user: u }).isUnlocked(), true, JSON.stringify(u));
+        const lapsed = JSON.parse(JSON.stringify(u));
+        lapsed.premium.active = false;
+        assert.strictEqual(load({ user: lapsed }).isUnlocked(), false, 'lapsed ' + JSON.stringify(u));
     }
 });
 

@@ -1,7 +1,8 @@
 // Timechain TV channel 22: BQ Originals. Premium only. Jan 3, 2027 rollout.
 // Plays the ch22 catalog (YouTube stand-ins now, Cloudflare Stream once streamUid is set).
 // Entitlement: the #322 users/{uid}.premium mirror (premium.active), or the admin claim.
-// Kids, family and classroom accounts get no access (default; open question).
+// Kid accounts and kid/classroom student seats get no access; the paying adult
+// on a Family or Classroom plan does (Phil, Dec 17, 2026).
 (function (root) {
     'use strict';
 
@@ -19,33 +20,42 @@
     var captionsOn = null;
     var endedListening = false;
 
-    // Kids, family and classroom accounts: the repo has no content rule that
-    // gives them Premium channels, so they get no access by default (open
-    // question for Phil). Same flag lists as kids-account.js and ads.js.
+    // Kid accounts get no access. Same kids flag lists as kids-account.js.
     var KIDS_BOOL_FLAGS = ['isMinor', 'under13', 'kids', 'isKids', 'kidsMode'];
     var KIDS_AGE_BANDS = ['under13', 'minor', 'child', 'kids', 'kid'];
-    var KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor',
-        'classroom', 'student', 'school', 'family', 'family-classroom'];
-    var RESTRICTED_BOOL_FLAGS = ['classroom', 'isClassroom', 'classroomMode', 'family', 'isFamily'];
+    var KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor'];
 
     function labelOf(user) {
         return String(user.accountType || user.planType || user.plan || user.role || user.mode || '').toLowerCase();
+    }
+
+    // Kid seats and classroom student seats stay locked (Phil, Dec 17, 2026).
+    // The paying adult on a Family or Classroom plan (the plan owner) is not
+    // restricted. Seats do not exist in this repo yet, so they are recognised
+    // by explicit seat markers plus the kids and student flags.
+    var SEAT_BOOL_FLAGS = ['seat', 'isSeat', 'familySeat', 'classroomSeat', 'student', 'isStudent'];
+    var SEAT_LABELS = ['student', 'seat', 'family-seat', 'classroom-seat', 'family-child'];
+    var SEAT_ROLES = ['seat', 'member', 'child', 'kid', 'student'];
+
+    function isSeatMarker(obj) {
+        if (!obj || typeof obj !== 'object') return false;
+        var i;
+        for (i = 0; i < SEAT_BOOL_FLAGS.length; i++) if (obj[SEAT_BOOL_FLAGS[i]] === true) return true;
+        if (obj.seatRole && SEAT_ROLES.indexOf(String(obj.seatRole).toLowerCase()) !== -1) return true;
+        if (typeof obj.seatOf === 'string' && obj.seatOf) return true;
+        if (typeof obj.planOwnerUid === 'string' && obj.planOwnerUid) return true;
+        return false;
     }
 
     function isRestrictedAccount(user) {
         if (!user) return false;
         var i;
         for (i = 0; i < KIDS_BOOL_FLAGS.length; i++) if (user[KIDS_BOOL_FLAGS[i]] === true) return true;
-        for (i = 0; i < RESTRICTED_BOOL_FLAGS.length; i++) if (user[RESTRICTED_BOOL_FLAGS[i]] === true) return true;
         var band = String(user.ageBand || user.age_band || '').toLowerCase();
         if (band && KIDS_AGE_BANDS.indexOf(band) !== -1) return true;
         if (KIDS_LABELS.indexOf(labelOf(user)) !== -1) return true;
-        var prem = user.premium;
-        if (prem && typeof prem === 'object') {
-            if (prem.family === true) return true;
-            var plan = String(prem.plan || prem.planId || prem.planType || '').toLowerCase();
-            if (plan.indexOf('family') === 0 || plan.indexOf('classroom') === 0) return true;
-        }
+        if (SEAT_LABELS.indexOf(labelOf(user)) !== -1) return true;
+        if (isSeatMarker(user) || isSeatMarker(user.premium)) return true;
         try {
             var k = root.bqKidsAccount;
             if (k && typeof k.isKidsAccount === 'function' && k.isKidsAccount(user)) return true;
@@ -71,7 +81,7 @@
     }
 
     // Gate: premium.active (the #322 users/{uid}.premium mirror), or the admin
-    // claim. Kids, family and classroom accounts never unlock.
+    // claim. Kid accounts and kid/classroom student seats never unlock.
     function isUnlocked() {
         var user = userDoc();
         if (isRestrictedAccount(user)) return false;

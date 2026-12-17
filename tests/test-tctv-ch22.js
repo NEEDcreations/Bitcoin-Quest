@@ -250,11 +250,43 @@ test('sw.js is untouched (Rufus assigns SW versions) and the new scripts are loa
     assert.ok(/const CACHE_NAME = 'btc-archive-v\d+'/.test(sw));
 });
 
-test('CSP is unchanged: Cloudflare Stream hosts are not added without Phil\'s OK', function () {
-    assert.strictEqual(worker.includes('cloudflarestream.com'), false);
-    assert.strictEqual(worker.includes('iframe.videodelivery.net'), false);
-    assert.strictEqual(firebase.includes('cloudflarestream.com'), false);
-    assert.strictEqual(firebase.includes('iframe.videodelivery.net'), false);
+test('CSP allows the Cloudflare Stream hosts Phil approved (Dec 17): worker and both firebase.json headers', function () {
+    const directives = function (csp) {
+        // Directives are separated by ';' in firebase.json; in the worker source
+        // each piece is its own string, so split on directive names instead.
+        const names = ['default-src', 'script-src', 'style-src', 'font-src', 'img-src', 'connect-src', 'frame-src', 'media-src', 'object-src', 'base-uri', 'form-action', 'worker-src', 'frame-ancestors'];
+        const flat = csp.replace(/;/g, ' ').trim().split(/\s+/);
+        const out = {};
+        let cur = null;
+        flat.forEach(function (tok) {
+            if (names.indexOf(tok) >= 0) { cur = tok; out[cur] = out[cur] || []; }
+            else if (cur) out[cur].push(tok);
+        });
+        return out;
+    };
+    const check = function (csp, label) {
+        const d = directives(csp);
+        assert.ok(d['script-src'] && d['script-src'].indexOf('https://embed.cloudflarestream.com') >= 0, label + ' script-src');
+        ['https://iframe.videodelivery.net', 'https://embed.cloudflarestream.com', 'https://*.cloudflarestream.com'].forEach(function (h) {
+            assert.ok(d['frame-src'] && d['frame-src'].indexOf(h) >= 0, label + ' frame-src ' + h);
+        });
+        // connect-src is not widened: the ch22 player is a plain iframe.
+        assert.strictEqual((d['connect-src'] || []).some(function (h) { return /cloudflarestream|videodelivery/.test(h); }), false, label + ' connect-src');
+        assert.strictEqual(d['script-src'].indexOf('https://iframe.videodelivery.net'), -1, label + ' script-src only gets the SDK host');
+    };
+    const src = worker.slice(worker.indexOf('function buildCSP'));
+    const body = src.slice(0, src.indexOf(".join('; ')")).split('\n').filter(function (l) { return l.trim().indexOf('//') !== 0; }).join('\n');
+    const csp = (body.match(/["`]([^"`]*)["`]/g) || []).map(function (x) { return x.slice(1, -1); }).join(' ');
+    check(csp, 'seo-router');
+    const headers = JSON.parse(firebase).hosting;
+    const list = [];
+    (Array.isArray(headers) ? headers : [headers]).forEach(function (h) {
+        (h.headers || []).forEach(function (rule) {
+            (rule.headers || []).forEach(function (kv) { if (kv.key === 'Content-Security-Policy') list.push(kv.value); });
+        });
+    });
+    assert.strictEqual(list.length, 2, 'two CSP headers in firebase.json');
+    list.forEach(function (c, i) { check(c, 'firebase.json #' + (i + 1)); });
 });
 
 test('the entitlement helper matches utils.js isPremium() from #322', function () {
@@ -293,7 +325,7 @@ test('the built-in catalog lists 21 clips with empty Stream placeholders and 9 p
     const off = clips.filter(function (c) { return c.captionsDefaultOff; }).map(function (c) { return c.id; }).sort();
     assert.strictEqual(off.join(','), 'DR-1,ES-1,FT-1,SF-1,SH-1,SH-2,SH-3,YL-1');
     const pending = all.filter(function (e) { return e.rightsPending; }).map(function (e) { return e.id; }).sort();
-    assert.strictEqual(pending.join(','), 'CR-1,CR-2,CR-3,YL-1,cross-style-music-video,yellow-style-meme-short');
+    assert.strictEqual(pending.join(','), 'YL-1,yellow-style-meme-short');
 });
 
 test('the channel does not copy videos from the YouTube station catalog in timechain-tv.js', function () {

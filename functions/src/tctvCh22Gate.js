@@ -10,8 +10,9 @@
 //   2. a Bitcoin Quest Original id (tctvOriginals.isOriginal). A YouTube id,
 //      including the public Shorts used as stand-ins on ch22 today, never
 //      earns credit on this channel.
-// Kids, family and classroom accounts get no access (default: the repo has no
-// content rule that grants them Premium channels; open question for Phil).
+// Kid accounts and kid/classroom student seats get no access. The paying
+// adult (plan owner) on a Family or Classroom plan gets access like any
+// paid Premium member (Phil, Dec 17, 2026).
 // The client lock is never trusted: videoId and station come from the caller,
 // but entitlement is read on the server.
 
@@ -21,8 +22,15 @@ const kidsAccount = require('../kids-account');
 
 const CH22_STATION = 'bq-originals';
 
-const RESTRICTED_BOOL_FLAGS = ['classroom', 'isClassroom', 'classroomMode', 'family', 'isFamily'];
-const RESTRICTED_LABELS = ['classroom', 'student', 'school', 'family', 'family-classroom'];
+// Kid seats and classroom student seats stay locked (Phil, Dec 17, 2026).
+// The paying adult on a Family or Classroom plan (the plan owner) is not
+// restricted. Family/Classroom plans are not sold yet (#322 refuses them
+// until adult ID verification ships) and seats do not exist in this repo,
+// so seats are recognised by explicit seat markers as well as the kids and
+// student flags. Plan names alone (family_monthly, classroom) no longer lock.
+const SEAT_BOOL_FLAGS = ['seat', 'isSeat', 'familySeat', 'classroomSeat', 'student', 'isStudent'];
+const SEAT_LABELS = ['student', 'seat', 'family-seat', 'classroom-seat', 'family-child'];
+const SEAT_ROLES = ['seat', 'member', 'child', 'kid', 'student'];
 
 function isCh22Station(station) {
     return station === CH22_STATION;
@@ -36,18 +44,24 @@ function isAdminClaim(auth) {
     return !!(auth && auth.token && auth.token.admin === true);
 }
 
+function isSeatMarker(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    for (const f of SEAT_BOOL_FLAGS) if (obj[f] === true) return true;
+    const role = String(obj.seatRole || obj.role || '').toLowerCase();
+    if (obj.seatRole && SEAT_ROLES.indexOf(role) !== -1) return true;
+    if (typeof obj.seatOf === 'string' && obj.seatOf) return true;
+    if (typeof obj.planOwnerUid === 'string' && obj.planOwnerUid) return true;
+    return false;
+}
+
+// True for kid accounts and kid/classroom student seats. The Family or
+// Classroom plan owner is not restricted.
 function isRestrictedAccount(user) {
     if (!user || typeof user !== 'object') return false;
     if (kidsAccount.isKidsAccount(user)) return true;
-    for (const f of RESTRICTED_BOOL_FLAGS) if (user[f] === true) return true;
-    const label = kidsAccount.accountLabel(user);
-    if (RESTRICTED_LABELS.indexOf(label) !== -1) return true;
-    const p = user.premium;
-    if (p && typeof p === 'object') {
-        if (p.family === true) return true;
-        const plan = String(p.plan || p.planId || p.planType || '').toLowerCase();
-        if (plan.indexOf('family') === 0 || plan.indexOf('classroom') === 0) return true;
-    }
+    if (isSeatMarker(user)) return true;
+    if (SEAT_LABELS.indexOf(kidsAccount.accountLabel(user)) !== -1) return true;
+    if (isSeatMarker(user.premium)) return true;
     return false;
 }
 

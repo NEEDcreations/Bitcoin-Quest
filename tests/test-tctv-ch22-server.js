@@ -69,21 +69,41 @@ test('ch22: the admin claim counts as Premium, but still needs an Original id', 
     assert.strictEqual(fake.premiumOk, false);
 });
 
-test('ch22: kids, family and classroom accounts get no access, even with paid Premium or admin', function () {
+test('ch22: kid accounts and kid/classroom student seats get no access, even with paid Premium or admin', function () {
     const users = [
-        { isMinor: true }, { under13: true }, { kidsMode: true }, { ageBand: 'minor' },
-        { accountType: 'classroom' }, { classroom: true }, { premium: { active: true, plan: 'family_monthly' } },
-        { premium: { active: true, family: true } }, { role: 'student' },
+        { isMinor: true }, { under13: true }, { kidsMode: true }, { ageBand: 'minor' }, { accountType: 'kids' },
+        { role: 'student' }, { student: true }, { seat: true }, { familySeat: true }, { classroomSeat: true },
+        { premium: { active: true, plan: 'family_monthly', seatRole: 'child' } },
+        { premium: { active: true, plan: 'family_months', seatOf: 'owner-uid' } },
+        { planOwnerUid: 'owner-uid', premium: { active: true } },
     ];
     for (const user of users) {
         for (const auth of [USER, ADMIN]) {
             const r = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'streamorig1', entitlement: PAID, user: user, auth: auth, nowMs: NOW });
             assert.strictEqual(r.allowed, false, JSON.stringify(user));
-            assert.strictEqual(r.reason, 'ch22-restricted-account');
+            assert.strictEqual(r.reason, 'ch22-restricted-account', JSON.stringify(user));
         }
     }
-    const adult = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'x', entitlement: PAID, user: { over18: true, premium: { active: true, plan: 'monthly' } }, auth: USER, nowMs: NOW });
-    assert.strictEqual(adult.premiumOk, true);
+});
+
+test('ch22: the paying adult (plan owner) on a Family or Classroom plan is treated as paid Premium', function () {
+    const owners = [
+        { premium: { active: true, plan: 'family_monthly' } },
+        { premium: { active: true, plan: 'family_months' } },
+        { premium: { active: true, family: true } },
+        { accountType: 'family', premium: { active: true, plan: 'family_monthly' } },
+        { accountType: 'classroom', premium: { active: true, plan: 'family_monthly' } },
+        { classroom: true, premium: { active: true } },
+    ];
+    for (const user of owners) {
+        assert.strictEqual(gate.isRestrictedAccount(user), false, JSON.stringify(user));
+        const r = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'streamorig1', entitlement: PAID, user: user, auth: USER, nowMs: NOW });
+        assert.strictEqual(r.premiumOk, true, JSON.stringify(user));
+        // Still needs a Bitcoin Quest Original id, same as any Premium member.
+        assert.strictEqual(r.reason, 'ch22-not-original');
+        const lapsed = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'streamorig1', entitlement: EXPIRED, user: user, auth: USER, nowMs: NOW });
+        assert.strictEqual(lapsed.premiumOk, false, 'lapsed owner ' + JSON.stringify(user));
+    }
 });
 
 test('callable reads premium_entitlements only on bq-originals and gates daily + lifetime credit', function () {

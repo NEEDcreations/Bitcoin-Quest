@@ -1,5 +1,6 @@
 // Timechain TV channel 22 "BQ Originals" catalog.
-// Local draft only. streamUid is empty until Rufus uploads the file to Cloudflare Stream.
+// streamUid is empty until Rufus uploads the file to Cloudflare Stream.
+// Cross and its clips CR-1..CR-3: music cleared (Phil, Dec 17, 2026).
 // Do not put YouTube ids in tctv-originals.js (that allowlist is Stream-only, for watch credit).
 (function (root) {
     'use strict';
@@ -236,7 +237,7 @@
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
-            rightsPending: true,
+            rightsPending: false,
             publishedAt: "",
             visibility: "unpublished"
         },
@@ -343,8 +344,8 @@
             captionsVtt: "clips/CR-1-cross-you-lift-me-up.vtt",
             captionsDefaultOff: false,
             aspect: "9:16",
-            titleProvisional: true,
-            rightsPending: true,
+            titleProvisional: false,
+            rightsPending: false,
             publishedAt: "",
             visibility: "unpublished"
         },
@@ -361,8 +362,8 @@
             captionsVtt: "clips/CR-2-cross-fire-guide-me.vtt",
             captionsDefaultOff: false,
             aspect: "9:16",
-            titleProvisional: true,
-            rightsPending: true,
+            titleProvisional: false,
+            rightsPending: false,
             publishedAt: "",
             visibility: "unpublished"
         },
@@ -379,8 +380,8 @@
             captionsVtt: "clips/CR-3-cross-leave-me-alone.vtt",
             captionsDefaultOff: false,
             aspect: "9:16",
-            titleProvisional: true,
-            rightsPending: true,
+            titleProvisional: false,
+            rightsPending: false,
             publishedAt: "",
             visibility: "unpublished"
         },
