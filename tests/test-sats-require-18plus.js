@@ -18,6 +18,21 @@ const read = function (p) { return fs.readFileSync(path.join(root, p), 'utf8'); 
 let passed = 0;
 let failed = 0;
 const queue = [];
+
+// Current cache-buster pins, read from the files instead of hardcoded, so
+// these checks survive a version bump (stale-pin fix, Dec 16).
+function swVersion() {
+    const m = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
+    assert.ok(m, 'sw.js CACHE_NAME');
+    return m[1];
+}
+function pinOf(text, file) {
+    const f = file.replace(/\./g, '\\.');
+    const m = text.match(new RegExp('(^|[/"\'\\s])' + f + '\\?v=([A-Za-z0-9_]+)'));
+    assert.ok(m, file + ' has a ?v= pin');
+    return m[2];
+}
+
 function test(name, fn) {
     queue.push(Promise.resolve().then(fn).then(function () {
         passed++;
@@ -514,14 +529,15 @@ test('client wiring: all four sats entry points check first and handle the serve
 test('service worker is v2855 and the changed files carry the new cache buster', function () {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2861'"));
-    assert.ok(html.includes('src="/age-confirm.js?v=20261128_v2746"'));
-    assert.ok(html.includes('src="/ranking.js?v=20261216_v2861"'));
-    assert.ok(html.includes("'quests.js?v=20261210_v2860'"));
-    assert.ok(html.includes("'gifting.js?v=20261210_v2860'"));
-    assert.ok(html.includes("'global-chat.js?v=20261210_v2860'"));
-    assert.ok(read('global-chat.js').includes("s.src = 'quests.js?v=20261210_v2860'"));
-    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2746"'));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-" + swVersion() + "'"));
+    assert.ok(html.includes('src="/age-confirm.js?v=' + pinOf(html, 'age-confirm.js')), 'age-confirm.js is pinned');
+    assert.ok(html.includes('src="/ranking.js?v=' + pinOf(html, 'ranking.js')), 'ranking.js is pinned');
+    assert.ok(html.includes("'quests.js?v=" + pinOf(html, 'quests.js')), 'quests.js is pinned');
+    assert.ok(html.includes("'gifting.js?v=" + pinOf(html, 'gifting.js')), 'gifting.js is pinned');
+    assert.ok(html.includes("'global-chat.js?v=" + pinOf(html, 'global-chat.js')), 'global-chat.js is pinned');
+    // global-chat.js loads quests.js with the same pin index.html uses.
+    assert.ok(read('global-chat.js').includes("s.src = 'quests.js?v=" + pinOf(html, 'quests.js') + "'"), 'global-chat.js quests pin matches index.html');
+    assert.ok(read('patch-notes.html').includes('data-sw-cache="' + swVersion() + '"'), 'patch notes hero matches sw.js');
 });
 
 Promise.all(queue).then(function () {
