@@ -32,7 +32,7 @@ test('exports a themes map and ET date helpers', () => {
     assert.ok(ids.includes('genesis-whitepaper'));
 });
 
-test('Christmas tree is the only implemented theme; Genesis is reserved', () => {
+test('Christmas tree and Genesis Block Day whitepaper are both implemented', () => {
     const xmas = themes.THEMES.find((t) => t.id === 'bitcoin-christmas');
     const genesis = themes.THEMES.find((t) => t.id === 'genesis-whitepaper');
     assert.strictEqual(typeof xmas.apply, 'function');
@@ -41,7 +41,7 @@ test('Christmas tree is the only implemented theme; Genesis is reserved', () => 
     assert.strictEqual(xmas.end.month, 12);
     assert.strictEqual(xmas.end.day, 31);
     assert.strictEqual(xmas.timeZone, 'America/New_York');
-    assert.ok(!genesis.apply, 'Genesis whitepaper must not be implemented yet');
+    assert.strictEqual(typeof genesis.apply, 'function', 'Genesis whitepaper theme is implemented');
     assert.strictEqual(genesis.start.month, 1);
     assert.strictEqual(genesis.start.day, 3);
     assert.strictEqual(genesis.end.month, 1);
@@ -59,8 +59,8 @@ test('date gate is inclusive Dec 1 through Dec 31 in America/New_York', () => {
     assert.strictEqual(themes.activeTheme(etDate('2026-12-01T04:59:00Z')), null);
     // Jan 1 00:01 ET = Jan 1 05:01 UTC
     assert.strictEqual(themes.activeTheme(etDate('2027-01-01T05:01:00Z')), null);
-    // Jan 3 (Genesis) does not activate, because apply is reserved/null
-    assert.strictEqual(themes.activeTheme(etDate('2027-01-03T17:00:00Z')), null);
+    // Jan 3 (Genesis Block Day) activates the whitepaper theme
+    assert.strictEqual(themes.activeTheme(etDate('2027-01-03T17:00:00Z')).id, 'genesis-whitepaper');
 });
 
 test('dateParts reads month/day in ET, not UTC', () => {
