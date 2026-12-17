@@ -9100,8 +9100,8 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
 exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
-    // A possible seed phrase is never mirrored (onGlobalChatSeedGuard hides it).
-    if (require('./src/accountLock').scanFields(snap.data() || {}, ['text', 'caption', 'replyToText']).hits.length) return null;
+    // A possible seed phrase is never mirrored: decideMirror skips it at
+    // enqueue and again at send, and onGlobalChatSeedGuard hides it.
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -9817,6 +9817,13 @@ exports.nachoAnnounce = functionsV1.https.onCall(async (data, context) => {
     if (!text || text.length < 1 || text.length > 2000) {
         throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid text');
     }
+    const announceSeedGuard = require('./src/seedGuard');
+    const announceScan = announceSeedGuard.scan(text);
+    if (announceScan.hit) {
+        try { await seedGuardServer.alertRejected('announcements', uid, announceScan.wordCount); }
+        catch (e) { console.warn('[seedGuard] refused GGs alert failed'); }
+        throw new functionsV1.https.HttpsError('invalid-argument', announceSeedGuard.WARNING);
+    }
 
     // 4a. HTTPS markdown links: only bitcoineducation.quest
     const ALLOWED_LINK_HOSTS = ['bitcoineducation.quest'];
@@ -10295,6 +10302,19 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }), 'global chat');
+// GGs posts are written by the server (nachoAnnounce and badge posts), and
+// nachoAnnounce carries a player's text. Same check as global chat.
+exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'announcements', ref: event.data.ref, data: data,
+        senderUid: String(data.postedByUid || data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}), 'GGs');
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {

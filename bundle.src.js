@@ -6,7 +6,10 @@
  * Rule: block when 12 or more wordlist words appear in a row (numbering,
  * commas, newlines, case and spacing ignored). Up to two near-miss typos per 12 words
  * are tolerated. The checksum is NOT required: a partial or mistyped seed is
- * still dangerous. Never log the text this module is given.
+ * still dangerous. One exception: when the words are only found read run
+ * together (no separators), scan() still reports a hit, but lock is true only
+ * when some 12, 15, 18, 21 or 24 word window passes the BIP39 checksum.
+ * Never log the text this module is given.
  */
 (function (root, factory) {
     var api = factory();
@@ -157,9 +160,11 @@
     var SET = Object.create(null);
     var PREFIX_COUNT = Object.create(null);
     var PREFIX_WORD = Object.create(null);
+    var WORD_INDEX = Object.create(null);
     var i;
     for (i = 0; i < WORDS.length; i++) {
         SET[WORDS[i]] = true;
+        WORD_INDEX[WORDS[i]] = i;
         if (WORDS[i].length >= 4) {
             var p = WORDS[i].slice(0, 4);
             PREFIX_COUNT[p] = (PREFIX_COUNT[p] || 0) + 1;
@@ -174,6 +179,125 @@
      "good time people really thing things going yeah okay thanks thank please hello").split(" ").forEach(function (w) { STOP[w] = true; });
 
     var ZW_RE = /[\u200B-\u200D\uFEFF\u2060\u00AD\u180E\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+    // Every default-ignorable, format (Cf) and control (Cc) character, except
+    // the whitespace controls (tab, line breaks) that separate words. Older
+    // engines without Unicode property escapes fall back to ZW_RE.
+    var IGNORABLE_RE = ZW_RE;
+    try {
+        IGNORABLE_RE = new RegExp("[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u0000-\\u0008\\u000E-\\u001F\\u007F-\\u0084\\u0086-\\u009F]", "gu");
+    } catch (e) { /* old engines */ }
+
+    // Blank-looking characters read as a word break: Hangul fillers, braille
+    // blank, and the Unicode spaces. NFKC already turns NBSP and U+2000-200A
+    // into a space; they are listed so the rule holds without NFKC too.
+    var BLANK_RE = /[\u3164\u115F\u1160\uFFA0\u2800\u2000-\u200A\u00A0\u202F]/g;
+
+    // One classified reading: blank-looking characters become a space, every
+    // other default-ignorable, format or control character is removed.
+    function stripIgnorable(text) {
+        return String(text == null ? "" : text).replace(BLANK_RE, " ").replace(IGNORABLE_RE, "");
+    }
+
+    // Fallback reading: blank-looking characters removed as well, for one
+    // placed inside a word.
+    function stripAllIgnorable(text) {
+        return String(text == null ? "" : text).replace(BLANK_RE, "").replace(IGNORABLE_RE, "");
+    }
+
+    // A second reading where each stripped character is a space. A blank-looking
+    // ignorable (a Hangul filler) placed between words then still separates them.
+    function ignorableToSpace(text) {
+        return String(text == null ? "" : text).replace(IGNORABLE_RE, " ");
+    }
+
+    // Same markdown handling as the Telegram mirror (visibleBody): a short
+    // label spliced into a word is dropped, other links keep their label,
+    // and backticks are removed. Read on a copy, so the guard sees what the
+    // mirror would relay. anyLabel: a spliced label of any length is dropped
+    // (markup reading). The link pass reads the whole text.
+    function unspliceMarkdown(text, anyLabel) {
+        var v = String(text == null ? "" : text);
+        if (v.indexOf("[") === -1 && v.indexOf("`") === -1) return v;
+        try {
+            v = anyLabel
+                ? v.replace(/(\p{L})\[[^\]\[]+\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)(?=\p{L})/giu, "$1")
+                : v.replace(/(\p{L})\[[^\]\[]{1,3}\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)(?=\p{L})/giu, "$1");
+        } catch (e) { /* old engines */ }
+        v = v.replace(/\[([^\]\[]+)\]\((?:https?:\/\/|mailto:|javascript:)[^)]{0,2048}\)/gi, "$1");
+        return v.replace(/`/g, "");
+    }
+
+    // True when the text holds anything other than letters and digits: a
+    // space, punctuation, a blank, an invisible character or markup.
+    function hasWordSeparator(text) {
+        var v = String(text == null ? "" : text);
+        try { if (/[^\p{L}\p{N}]/u.test(v)) return true; }
+        catch (e) { if (/[^A-Za-z0-9]/.test(v)) return true; }
+        return hasIgnorable(v) || hasMarkup(v);
+    }
+
+    // True when removing the characters that normalization strips (combining
+    // marks, blank-looking characters, invisibles) joins letters that were
+    // apart, and the joined letters read as a seed phrase.
+    function joinedByRemovedChars(text) {
+        var v = String(text == null ? "" : text);
+        var w = stripBlanksRaw(v).replace(IGNORABLE_RE, "");
+        IGNORABLE_RE.lastIndex = 0;
+        try { w = w.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
+        if (w === v) return false;
+        var parts = w.split(/[^A-Za-z0-9]+/);
+        for (var i = 0; i < parts.length; i++) {
+            var tok = parts[i];
+            if (tok.length < CONCAT_MIN_LEN || !/^[A-Za-z]+$/.test(tok)) continue;
+            var words = segmentLetters(tok.toLowerCase());
+            if (!words || words.length < MIN_RUN) continue;
+            var uniq = Object.create(null), nd = 0;
+            for (var j = 0; j < words.length; j++) if (!uniq[words[j]]) { uniq[words[j]] = true; nd++; }
+            if (nd >= 9) return true;
+        }
+        return false;
+    }
+
+    // Markup reading: emphasis markers and simple tags are removed, so a
+    // marker placed inside a word does not split it.
+    var MARKUP_RE = /[_*~]|<\/?[a-z]+>|\]\(/i;
+    function hasMarkup(text) { return MARKUP_RE.test(String(text == null ? "" : text)); }
+    function stripEmphasis(v) {
+        return v.replace(/<\/?(?:b|i|u|s|em|strong|code|del|ins)>/gi, "").replace(/\*\*|~~|_/g, "");
+    }
+
+    // Blanks removed before NFKC, so NBSP and the Unicode spaces (which NFKC
+    // turns into a plain space) are removed too when placed inside a word.
+    function stripBlanksRaw(text) {
+        return String(text == null ? "" : text).replace(BLANK_RE, "");
+    }
+
+    // True when the text holds a blank-looking character (see BLANK_RE) or a
+    // markdown link or backtick that unspliceMarkdown changes.
+    function hasBlankOrSplice(text) {
+        var v = String(text == null ? "" : text);
+        BLANK_RE.lastIndex = 0;
+        var found = BLANK_RE.test(v);
+        BLANK_RE.lastIndex = 0;
+        return found || unspliceMarkdown(v) !== v;
+    }
+
+    function betterScan(a, b) { return (b.hit && !a.hit) || b.wordCount > a.wordCount ? b : a; }
+
+    function countListWords(stream) {
+        var n = 0;
+        for (var i = 0; i < stream.length; i++) if (stream[i].c !== 0) n++;
+        return n;
+    }
+
+    // True when the text holds a character stripIgnorable removes.
+    function hasIgnorable(text) {
+        var v = String(text == null ? "" : text);
+        IGNORABLE_RE.lastIndex = 0;
+        var found = IGNORABLE_RE.test(v);
+        IGNORABLE_RE.lastIndex = 0;
+        return found;
+    }
     var COMBINING_RE = /[\u0300-\u036F\u0483-\u0489\u1AB0-\u1AFF\u1DC0-\u1DFF\u20D0-\u20FF\uFE20-\uFE2F]/g;
     // Look-alike letters -> Latin. Cyrillic, Greek, Armenian, and a few others.
     var HOMO = {
@@ -191,11 +315,23 @@
     // Japanese, Korean, Chinese) is not detected. Base64 is decoded (see scan);
     // hex and other encodings are not.
 
-    function normalize(text) {
-        var v = String(text == null ? "" : text);
+    // mode: false = classified, true = every ignorable a space, "all" = every
+    // ignorable and blank removed, "zws" = blanks removed and every other
+    // ignorable a space (the markdown is unspliced in every mode). The "md"
+    // modes are the same four readings with markup removed first.
+    var MD_MODES = { md: false, mdsp: true, mdall: "all", mdzws: "zws" };
+    function normalize(text, mode) {
+        var md = typeof mode === "string" && mode.slice(0, 2) === "md";
+        if (md) mode = MD_MODES[mode];
+        var v = unspliceMarkdown(text, md);
+        if (md) v = stripEmphasis(v);
+        if (mode === "all" || mode === "zws") v = stripBlanksRaw(v);
         try { v = v.normalize("NFKC"); } catch (e) { /* old engines */ }
         try { v = v.normalize("NFD").replace(COMBINING_RE, ""); } catch (e) { /* old engines */ }
-        v = v.replace(ZW_RE, "").toLowerCase();
+        if (mode === true || mode === "zws") v = ignorableToSpace(v);
+        else if (mode === "all") v = v.replace(IGNORABLE_RE, "");
+        else v = stripIgnorable(v);
+        v = v.toLowerCase();
         var out = "";
         for (var k = 0; k < v.length; k++) { var ch = v.charAt(k); out += HOMO[ch] || ch; }
         try { out = out.normalize("NFC"); } catch (e) { /* old engines */ }
@@ -230,8 +366,10 @@
         return 0;
     }
 
+    var CONCAT_MIN_LEN = 36; // 12 list words of 3+ letters
     var BREAK_SKIP = 2; // up to 2 non-list words or numbers inside a run
     var MAX_RUN = 64;
+    var LETTER_RUN_MAX = 8 * 41;
 
     // Split a letter string into BIP39 words (longest match first, bounded
     // backtracking). Returns null unless the whole string splits into >= 2
@@ -258,8 +396,39 @@
 
     // Token stream of a message: [{ c: 0|1|2, w: token }] in order.
     // Letter-spaced words ("a b a n d o n") are joined back together.
+    // Every reading to try, in order. The first three are the earlier ones;
+    // the rest run only when the text has a blank or a markdown splice.
+    function readingModes(text) {
+        var modes = (!hasIgnorable(text) && !hasBlankOrSplice(text)) ? [false] : [false, true, "all", "zws"];
+        if (hasMarkup(text)) modes = modes.concat(modes.length === 1 ? ["md"] : ["md", "mdsp", "mdall", "mdzws"]);
+        return modes;
+    }
+
+    function countExact(stream) {
+        var n = 0;
+        for (var i = 0; i < stream.length; i++) if (stream[i].c === 2) n++;
+        return n;
+    }
+
+    // The reading with the most exact list words (then the most list-like
+    // tokens). Used by the cross-message window, so each half is read the
+    // same way a whole message is.
     function tokenStream(text) {
-        var norm = normalize(text);
+        var modes = readingModes(text);
+        var a = tokenStreamOf(text, modes[0]);
+        var ae = countExact(a);
+        for (var i = 1; i < modes.length; i++) {
+            var b = tokenStreamOf(text, modes[i]);
+            var be = countExact(b);
+            if (be > ae || (be === ae && countListWords(b) > countListWords(a))) { a = b; ae = be; }
+        }
+        return a;
+    }
+
+    // noConcat: skip the run-together split (used to tell whether a hit
+    // needs it).
+    function tokenStreamOf(text, spaced, noConcat) {
+        var norm = normalize(text, spaced);
         var raw = norm.split(/[^a-z0-9]+/);
         var toks = [];
         for (var k = 0; k < raw.length; k++) {
@@ -272,13 +441,21 @@
             toks.push(/^[a-z]+$/.test(tok) ? { c: -1, w: tok } : { c: 0, w: "?" });
         }
         // Join runs of 3+ single letters when the joined letters are a list word.
+        // A run longer than LETTER_RUN_MAX letters can never join (a list
+        // word has <= 8 letters and segmentLetters stops past 41 words), so
+        // it is skipped without rebuilding it at every position.
         var out = [];
-        var k2 = 0;
+        var k2 = 0, runEnd = -1;
         while (k2 < toks.length) {
             if (toks[k2].c === -1 && toks[k2].w.length === 1) {
-                var j = k2;
+                if (k2 >= runEnd) {
+                    runEnd = k2;
+                    while (runEnd < toks.length && toks[runEnd].c === -1 && toks[runEnd].w.length === 1) runEnd++;
+                }
+                var j = runEnd;
                 var joined = "";
-                while (j < toks.length && toks[j].c === -1 && toks[j].w.length === 1) { joined += toks[j].w; j++; }
+                if (j - k2 > LETTER_RUN_MAX) { out.push(toks[k2]); k2++; continue; }
+                for (var jj = k2; jj < j; jj++) joined += toks[jj].w;
                 if (j - k2 >= 3 && SET[joined]) {
                     out.push({ c: 2, w: joined });
                     k2 = j;
@@ -297,6 +474,22 @@
             }
             out.push(toks[k2]);
             k2++;
+        }
+        // Seed words run together with no separator (separators removed as
+        // invisibles): a long letter token that splits wholly into 12 or more
+        // list words, at least 9 different, is read as those words.
+        for (var c2 = 0; c2 < out.length && !noConcat; c2++) {
+            var lt = out[c2];
+            if (lt.c !== -1 || lt.w.length < CONCAT_MIN_LEN || SET[lt.w]) continue;
+            var parts = segmentLetters(lt.w);
+            if (!parts || parts.length < MIN_RUN) continue;
+            var uniq = Object.create(null), nd = 0;
+            for (var p2 = 0; p2 < parts.length; p2++) if (!uniq[parts[p2]]) { uniq[parts[p2]] = true; nd++; }
+            if (nd < 9) continue;
+            var rep2 = [], grp = { w: lt.w };
+            for (var p3 = 0; p3 < parts.length; p3++) rep2.push({ c: 2, w: parts[p3], j: grp });
+            out.splice.apply(out, [c2, 1].concat(rep2));
+            c2 += rep2.length - 1;
         }
         for (var q = 0; q < out.length; q++) {
             if (out[q].c === -1) out[q].c = classify(out[q].w);
@@ -356,8 +549,187 @@
 
     // Returns { hit, wordCount }. wordCount is the longest flagged run length.
     // Never returns or stores the words themselves.
+    // lock: the hit does not rest only on words read run together, or a
+    // run-together window passes the checksum. Callers delete and lock only
+    // when lock is true; any hit is still kept out of relays.
     function scan(text) {
-        var stream = tokenStream(text);
+        var modes = readingModes(text);
+        var a = scanOf(text, modes[0]);
+        for (var i = 1; i < modes.length && !a.hit; i++) a = betterScan(a, scanOf(text, modes[i]));
+        if (!a.hit) return { hit: false, wordCount: a.wordCount, lock: false };
+        // Delete and lock only when a reading finds the hit without the
+        // run-together split and the text has a separator (a space, blank or
+        // invisible character) or markup between or inside words. Words typed
+        // run together, with no separator at all, are a hit (relay blocked)
+        // but never lock.
+        var lock = false;
+        if (hasWordSeparator(text)) {
+            for (var k = 0; k < modes.length && !lock; k++) lock = scanOf(text, modes[k], true).hit;
+            // Separators that normalization removes (combining marks, blanks,
+            // invisibles) can leave the words joined, so the hit then comes
+            // only from the run-together split. Those forms still lock.
+            if (!lock) lock = joinedByRemovedChars(text);
+        }
+        return { hit: true, wordCount: a.wordCount, lock: lock };
+    }
+
+    // ---- BIP39 checksum for run-together readings (SHA-256, synchronous).
+    var SHA_K = [
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+    // bytes: array of 0-255. Returns the 32-byte digest as an array.
+    function sha256(bytes) {
+        var m = bytes.slice(), bitLen = bytes.length * 8;
+        m.push(0x80);
+        while (m.length % 64 !== 56) m.push(0);
+        for (var s = 7; s >= 0; s--) m.push(s >= 4 ? 0 : (bitLen >>> (s * 8)) & 255);
+        var h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+        var w = new Array(64);
+        for (var o = 0; o < m.length; o += 64) {
+            for (var t = 0; t < 16; t++) w[t] = (m[o + t * 4] << 24) | (m[o + t * 4 + 1] << 16) | (m[o + t * 4 + 2] << 8) | m[o + t * 4 + 3];
+            for (t = 16; t < 64; t++) {
+                var s0 = rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3);
+                var s1 = rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10);
+                w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+            }
+            var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
+            for (t = 0; t < 64; t++) {
+                var t1 = (hh + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[t] + w[t]) | 0;
+                var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+                hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+            }
+            h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+            h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
+        }
+        var out = [];
+        for (var q = 0; q < 8; q++) out.push((h[q] >>> 24) & 255, (h[q] >>> 16) & 255, (h[q] >>> 8) & 255, h[q] & 255);
+        return out;
+    }
+
+    // True when the words (12, 15, 18, 21 or 24 list words) pass the BIP39 checksum.
+    function validChecksum(words) {
+        var n = (words || []).length;
+        if (n < 12 || n > 24 || n % 3 !== 0) return false;
+        var bits = [];
+        for (var x = 0; x < n; x++) {
+            var ix = WORD_INDEX[words[x]];
+            if (ix === undefined) return false;
+            for (var b = 10; b >= 0; b--) bits.push((ix >> b) & 1);
+        }
+        var cs = n / 3, entBits = n * 11 - cs, bytes = [];
+        for (var k = 0; k < entBits / 8; k++) {
+            var v = 0;
+            for (var y = 0; y < 8; y++) v = (v << 1) | bits[k * 8 + y];
+            bytes.push(v);
+        }
+        var first = sha256(bytes)[0];
+        for (var z = 0; z < cs; z++) if (((first >> (7 - z)) & 1) !== bits[entBits + z]) return false;
+        return true;
+    }
+
+    // Every whole split of a letter string into list words, up to max.
+    function segmentAll(str, max) {
+        var out = [], dead = Object.create(null), cur = [];
+        function go(pos) {
+            if (pos === str.length) { out.push(cur.slice()); return true; }
+            if (dead[pos]) return false;
+            var any = false;
+            for (var len = Math.min(8, str.length - pos); len >= 3 && out.length < max; len--) {
+                var piece = str.substr(pos, len);
+                if (!SET[piece]) continue;
+                cur.push(piece);
+                if (go(pos + len)) any = true;
+                cur.pop();
+            }
+            if (!any) dead[pos] = true;
+            return any;
+        }
+        go(0);
+        return out;
+    }
+
+    var CHECK_LENS = [12, 15, 18, 21, 24];
+    var SEG_ALT_MAX = 16, COMBO_MAX = 64, CHECK_BUDGET = 20000;
+
+    // A run-together group passes only when the whole group, in one of its
+    // splits, is exactly 12, 15, 18, 21 or 24 list words with a valid
+    // checksum. Other list words before or after the group are trimmed.
+    // A window that covers only part of the group is not enough.
+    function checksumRun(text, modes) {
+        var budget = { n: CHECK_BUDGET };
+        for (var m = 0; m < modes.length; m++) {
+            var stream = tokenStreamOf(text, modes[m]);
+            var runs = [[]];
+            for (var i = 0; i < stream.length; i++) {
+                var t = stream[i];
+                var run = runs[runs.length - 1];
+                if (t.j) {
+                    var grp = t.j;
+                    while (i + 1 < stream.length && stream[i + 1].j === grp) i++;
+                    run.push(segmentAll(grp.w, SEG_ALT_MAX));
+                } else if (t.c === 2) {
+                    run.push([[SET[t.w] ? t.w : PREFIX_WORD[t.w]]]);
+                } else if (run.length) {
+                    runs.push([]);
+                }
+            }
+            for (var r = 0; r < runs.length; r++) {
+                if (runHasWholeChecksum(runs[r], budget)) return true;
+                if (budget.n <= 0) return false;
+            }
+        }
+        return false;
+    }
+
+    function wholeIsChecksum(words, budget) {
+        if (CHECK_LENS.indexOf(words.length) === -1) return false;
+        if (--budget.n < 0) return false;
+        return validChecksum(words);
+    }
+
+    function runHasWholeChecksum(run, budget) {
+        for (var g = 0; g < run.length; g++) {
+            if (run[g].length === 1 && run[g][0].length === 1) continue; // a single spaced word, not a run-together group
+            for (var b = 0; b < run[g].length; b++) {
+                if (wholeIsChecksum(run[g][b], budget)) return true;
+                if (budget.n < 0) return false;
+            }
+        }
+        return false;
+    }
+
+    function runHasChecksum(run, budget) {
+        var combos = [[]];
+        for (var g = 0; g < run.length; g++) {
+            var next = [];
+            for (var a = 0; a < combos.length && next.length < COMBO_MAX; a++) {
+                for (var b = 0; b < run[g].length && next.length < COMBO_MAX; b++) next.push(combos[a].concat(run[g][b]));
+            }
+            combos = next;
+        }
+        for (var c = 0; c < combos.length; c++) {
+            var words = combos[c];
+            for (var l = 0; l < CHECK_LENS.length; l++) {
+                var len = CHECK_LENS[l];
+                for (var s = 0; s + len <= words.length; s++) {
+                    if (--budget.n < 0) return false;
+                    if (validChecksum(words.slice(s, s + len))) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function scanOf(text, spaced, noConcat) {
+        var stream = tokenStreamOf(text, spaced, noConcat);
         var seeds = 0;
         for (var e = 0; e < stream.length; e++) if (stream[e].c !== 0) seeds++;
         var best = 0;
@@ -368,7 +740,7 @@
             for (var b = 0; b < found.length && b < 8; b++) {
                 var decoded = b64Decode(found[b]);
                 if (!decoded || decoded.length < 36 || !/[a-z]{3,}\s+[a-z]{3,}/i.test(decoded)) continue;
-                var r = bestRun(tokenStream(decoded));
+                var r = bestRun(tokenStreamOf(decoded, spaced, noConcat));
                 if (r > best) best = r;
             }
         }
@@ -522,7 +894,11 @@
         WINDOW_MSGS: WINDOW_MSGS,
         WINDOW_MS: WINDOW_MS,
         scan: scan,
+        validChecksum: validChecksum,
         hasSeedPhrase: hasSeedPhrase,
+        stripIgnorable: stripIgnorable,
+        ignorableToSpace: ignorableToSpace,
+        stripAllIgnorable: stripAllIgnorable,
         anyField: anyField,
     };
 });

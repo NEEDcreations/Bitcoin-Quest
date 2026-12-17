@@ -3453,7 +3453,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
                 isNachoAuto: false,
                 ts: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (caption) msgData.caption = caption;
+            if (caption) msgData.caption = String(caption).slice(0, 2000);
             if (typeof currentUser !== 'undefined' && currentUser && currentUser.faction) msgData.faction = currentUser.faction;
             if (replyCopy) {
                 msgData.replyTo = replyCopy.id;
