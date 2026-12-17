@@ -323,7 +323,7 @@ async function handleAI(request, env, corsHeaders) {
       aiRun: (model, payload) => env.AI.run(model, payload)
     });
     return new Response(JSON.stringify({
-      answer: result.answer,
+      answer: tctvCh22Copy(result.answer),
       followUp: result.followUp || "",
       followUps: result.followUps || [],
       links: result.links || [],
@@ -342,6 +342,19 @@ async function handleAI(request, env, corsHeaders) {
   }
 }
 __name(handleAI, "handleAI");
+// TCTV channel 22 "BQ Originals" (Premium only) ships with Premium on Jan 3,
+// 2027. Until Jan 3, 2027 12:00 AM ET, Nacho keeps saying 21 channels.
+const TCTV_CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+function tctvCh22Copy(answer, nowMs) {
+  if (typeof answer !== 'string' || answer.indexOf('21 channels') === -1) return answer;
+  const now = typeof nowMs === 'number' ? nowMs : Date.now();
+  if (now < TCTV_CH22_LAUNCH_MS) return answer;
+  return answer
+    .replace(/across 21 channels\./g, 'across 22 channels, including channel 22, BQ Originals, which is for Premium members.')
+    .replace(/21 channels of/g, '22 channels of')
+    .replace(/21 channels/g, '22 channels');
+}
+
 export {
   nacho_ai_worker_default as default
 };

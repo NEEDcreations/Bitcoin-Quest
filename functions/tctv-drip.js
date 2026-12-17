@@ -15,6 +15,7 @@ const tctvPresence = require('./tctv-presence-lib');
 const { offsetDateKey } = require('./src/offsetDay');
 const originals = require('./src/tctvOriginals');
 const killSwitch = require('./src/killSwitch');
+const ch22Gate = require('./src/tctvCh22Gate');
 
 const db = admin.firestore();
 const POT_REF = () => db.collection('tctv_drip_pot').doc('current');
@@ -90,7 +91,14 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
         const dev = dSnap.exists ? (dSnap.data() || {}) : {};
         const plan = logic.planCheckin(prev, {
             uid, nowMs, cfg, playing, promptAnswer, originalOk,
-            presenceFresh: !!pres && tctvPresence.isFreshPresence(pres, nowMs) && tctvPresence.isTctvStation(pres.station),
+            // Channel 22 is hidden until Jan 3, 2027 on live; before then a
+            // non-admin presence on bq-originals earns no drip time.
+            presenceFresh: !!pres && tctvPresence.isFreshPresence(pres, nowMs) && tctvPresence.isTctvStation(pres.station)
+                && !(ch22Gate.ch22Indicated({
+                    presenceStation: pres.station,
+                    requestStation: typeof body.station === 'string' ? body.station : '',
+                    videoId: videoId,
+                }) && !ch22Gate.isAdminClaim(context.auth) && !ch22Gate.ch22LaunchOpen(nowMs)),
             deviceOwner: dev.uid || '', deviceLastMs: dev.lastMs || 0,
             newToken: crypto.randomBytes(12).toString('hex'),
         });
