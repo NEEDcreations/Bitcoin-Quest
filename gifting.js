@@ -676,14 +676,39 @@ function _dismissGiftingChild(overlayOrId, reason) {
     if (!entry) {
         var el = typeof overlayOrId === 'string' ? document.getElementById(id) : overlayOrId;
         if (el && el.parentNode) el.remove();
-        return;
+        return false;
     }
+    var wentBack = false;
     if (reason !== 'back' && entry.pushed && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         entry.pushed = false;
         _giftingIgnorePop++;
-        try { history.back(); } catch (err) { _giftingIgnorePop--; }
+        try { history.back(); wentBack = true; } catch (err) { _giftingIgnorePop--; }
     }
     _finishGiftingChild(entry);
+    return wentBack;
+}
+
+// Closing a gifting layer (Inventory sheet, Send keys picker) calls
+// history.back(). That popstate reaches popup-stack.js a moment later, and
+// popup-stack closes whatever layer is on top by then. Anything opened right
+// after the close (Daily Spin wheel, Global Chat) was removed again, so the
+// button looked dead. Run the next step only after that popstate has landed.
+function _afterGiftingHistorySettles(wentBack, next) {
+    if (!wentBack || typeof window.addEventListener !== 'function') { next(); return; }
+    var done = false;
+    var timer = null;
+    function finish() {
+        if (done) return;
+        done = true;
+        window.removeEventListener('popstate', onPop);
+        if (timer) clearTimeout(timer);
+        // Let every popstate listener for this event run before opening.
+        setTimeout(next, 0);
+    }
+    function onPop() { finish(); }
+    window.addEventListener('popstate', onPop);
+    // Safety net if the browser never delivers the popstate.
+    timer = setTimeout(finish, 600);
 }
 
 function _topGiftingChild() {
@@ -1770,7 +1795,13 @@ function _lockedCipherNote(parent, label) {
     chat.textContent = 'Open Global Chat';
     chat.style.cssText = 'margin-top:8px;min-height:40px;padding:8px 12px;background:transparent;border:1px solid var(--link);border-radius:8px;color:var(--link);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;';
     chat.onclick = function() {
-        if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        var wentBack = false;
+        if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+            wentBack = window.closeInventorySheet();
+        }
+        _afterGiftingHistorySettles(wentBack, function() {
+            if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        });
     };
     note.appendChild(text);
     note.appendChild(chat);
@@ -1842,6 +1873,13 @@ function _installPeopleStacking() {
 }
 
 function _openChatForKeys() {
+    // Called from the Inventory Ciphers & Keys tab: the sheet (z-index 480002+)
+    // stayed open above chat (250000), so chat opened hidden behind it.
+    if (document.getElementById('inventorySheetOverlay')) {
+        var wentBack = window.closeInventorySheet();
+        _afterGiftingHistorySettles(wentBack, _openChatForKeys);
+        return;
+    }
     _installPeopleStacking();
     _closeCoversForPeople();
     _restorePanelZ('chatOverlay');
@@ -1959,8 +1997,56 @@ window.renderKeysAndCiphersPanel = async function(container) {
         el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Sign in to see keys and locked ciphers.</div>';
         return;
     }
-    var loaded = await Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]);
-    _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+    var gen = (el._kcPaintGen = (el._kcPaintGen || 0) + 1);
+    try {
+        var loaded = await _withTimeout(Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]), INV_VIEW_TIMEOUT_MS);
+        if (el._kcPaintGen !== gen) return;
+        _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+    } catch (e) {
+        if (el._kcPaintGen !== gen) return;
+        console.warn('[gifting] keys and ciphers:', (e && e.message) || e);
+        _kcRetryState(el, function() { window.renderKeysAndCiphersPanel(el); });
+    }
+}
+
+// A slow or failed read must not leave a loading line up forever.
+var INV_VIEW_TIMEOUT_MS = 12000;
+function _withTimeout(promise, ms) {
+    return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (done) return;
+            done = true;
+            reject(new Error('timeout'));
+        }, ms);
+        Promise.resolve(promise).then(function(v) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(v);
+        }, function(err) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+    });
+}
+
+function _kcRetryState(el, retry) {
+    if (!el) return;
+    el.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'inv-empty kc-retry';
+    box.setAttribute('data-inv-retry', '1');
+    var line = document.createElement('div');
+    line.textContent = 'Keys and ciphers could not load. Check your connection and try again.';
+    box.appendChild(line);
+    var again = _btn('Try again');
+    again.className = 'inv-retry-btn';
+    again.onclick = function() { retry(); };
+    box.appendChild(again);
+    el.appendChild(box);
 }
 
 // The sheet already has holdings in memory. Drawing them here avoids a second
@@ -2039,7 +2125,13 @@ function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
             chat.textContent = 'Open Global Chat';
             chat.style.cssText = 'padding:8px 12px;border-radius:8px;border:1px solid var(--link);background:transparent;color:var(--link);font-weight:800;';
             chat.onclick = function() {
-                if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                var wentBack = false;
+                if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+                    wentBack = window.closeInventorySheet();
+                }
+                _afterGiftingHistorySettles(wentBack, function() {
+                    if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                });
             };
             card.appendChild(chat);
         }
@@ -2626,8 +2718,8 @@ window.showPeerPickerForKeys = async function(keyIds) {
         noneActions.className = 'kc-help-actions';
         noneActions.style.marginBottom = '10px';
         noneActions.appendChild(_peopleLink('Open Global Chat', function() {
-            _dismissGiftingChild(overlay);
-            _openChatForKeys();
+            var wentBack = _dismissGiftingChild(overlay);
+            _afterGiftingHistorySettles(wentBack, _openChatForKeys);
         }));
         noneActions.appendChild(_peopleLink('Open Leaderboard', function() {
             _dismissGiftingChild(overlay);
@@ -2838,6 +2930,8 @@ var INV_TABS = [
 ];
 var _invPaintGen = 0;
 var _invViewFlight = null;
+var _invViewFlightAt = 0;
+var _invViewFlightUid = '';
 var _invRefreshAt = 0;
 // A tab switch paints what is already loaded. A server refresh is shared and
 // only replaces the sheet when the counts actually changed.
@@ -2902,7 +2996,16 @@ function _inventorySig(view) {
 }
 
 function _loadInventoryView() {
+    var who = _isSignedIn() ? _getUid() : '';
+    // A flight that never settled (a Firestore read that hung after a network
+    // change or a sleeping tab) used to be shared by every later open, so the
+    // sheet showed "Loading inventory…" until reload. Start a fresh one instead.
+    if (_invViewFlight && (_invViewFlightUid !== who || (Date.now() - _invViewFlightAt) > INV_VIEW_TIMEOUT_MS)) {
+        _invViewFlight = null;
+    }
     if (_invViewFlight) return _invViewFlight;
+    _invViewFlightAt = Date.now();
+    _invViewFlightUid = who;
     var run = Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
         return _readSatsDisabled().then(function(satsOff) {
             var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
@@ -3086,13 +3189,18 @@ function _invEmpty(body, text, actionLabel, run) {
         box.appendChild(button);
     }
     body.appendChild(box);
-    _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+    if (actionLabel === 'Daily Spin') _setSheetPrimary(null, null);
+    else _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+}
+
+function _showDailySpin() {
+    if (typeof showSpinWheel === 'function') showSpinWheel();
+    else _toast('Daily Spin is still loading.');
 }
 
 function _openDailySpin() {
-    window.closeInventorySheet();
-    if (typeof showSpinWheel === 'function') showSpinWheel();
-    else _toast('Daily Spin is still loading.');
+    var wentBack = window.closeInventorySheet();
+    _afterGiftingHistorySettles(wentBack, _showDailySpin);
 }
 
 function _openNookShop() {
@@ -3340,29 +3448,52 @@ function _renderInventoryPane(body, id, view) {
     else _renderReady(body, view);
 }
 
+function _invRetryState(body) {
+    body.innerHTML = '';
+    _invEmpty(body, 'Inventory could not load. Check your connection and try again.', 'Try again', function() {
+        _invViewFlight = null;
+        _invRefreshAt = 0;
+        _paintInventoryTab(window._inventorySheetTab || 'ready');
+    });
+    var box = body.lastChild;
+    if (box && box.setAttribute) box.setAttribute('data-inv-retry', '1');
+}
+
+// A throw while drawing a tab used to leave the loading line (or a half-drawn
+// pane) up. Draw the retry state instead.
+function _safeRenderPane(body, id, view) {
+    try {
+        _renderInventoryPane(body, id, view);
+        return true;
+    } catch (e) {
+        console.warn('[inventory-sheet] render', id, (e && e.message) || e);
+        _invRetryState(body);
+        return false;
+    }
+}
+
 function _paintInventoryTab(id) {
     var gen = ++_invPaintGen;
     var body = document.getElementById('inventorySheetBody');
     if (!body) return;
     var snap = _inventorySnapshot();
-    if (snap) _renderInventoryPane(body, id, snap);
-    else _showInventoryLoading(body);
-    if (snap && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
-    var paintedSig = snap ? _inventorySig(snap) : '';
-    _loadInventoryView().then(function(view) {
+    var painted = snap ? _safeRenderPane(body, id, snap) : false;
+    if (!snap) _showInventoryLoading(body);
+    if (painted && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
+    var paintedSig = painted ? _inventorySig(snap) : '';
+    _withTimeout(_loadInventoryView(), INV_VIEW_TIMEOUT_MS).then(function(view) {
         if (gen !== _invPaintGen) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
         var tab = window._inventorySheetTab || id;
         if (paintedSig && _inventorySig(view) === paintedSig && tab === id) return;
-        _renderInventoryPane(live, tab, view);
+        _safeRenderPane(live, tab, view);
     }).catch(function(err) {
         console.warn('[inventory-sheet]', (err && err.message) || err);
-        if (gen !== _invPaintGen || snap) return;
+        if (gen !== _invPaintGen || painted) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
-        live.innerHTML = '';
-        _invEmpty(live, 'Inventory could not load. Close this and try again.', null, null);
+        _invRetryState(live);
     });
 }
 
@@ -3430,7 +3561,7 @@ function _openInventorySheet(returnFocus) {
 }
 
 window.closeInventorySheet = function(reason) {
-    _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
+    return _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
 };
 
 // Escape closes the sheet only when it is the front layer. A gift opened from
@@ -3612,6 +3743,9 @@ function _boot() {
             if (window._pendingInventoryOpen) {
                 window._pendingInventoryOpen = false;
                 window.openNookInventory();
+            } else if (document.getElementById('inventorySheetOverlay')) {
+                // Opened before sign-in finished: it drew the signed-out pane.
+                _paintInventoryTab(window._inventorySheetTab || 'ready');
             }
         } else if (tries > 40) {
             clearInterval(timer);

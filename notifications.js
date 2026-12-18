@@ -679,7 +679,10 @@ window.sendNotification = async function(recipientId, type, message, targetType,
     } catch(e) { console.warn('[notif] Send error:', e); }
 };
 
-// ---- Notification Overlay (floating 🔔 button) ----
+// ---- Notification Overlay (floating bell button) ----
+// Crisp bell SVG. Notifications used to show an emoji that read like the
+// streak flame; the bell keeps the two apart.
+var NOTIF_BELL_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#f7931a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 var _notifOverlayOpen = false;
 
 function createNotifOverlay() {
@@ -691,10 +694,16 @@ function createNotifOverlay() {
 
     var btn = document.createElement('button');
     btn.id = 'notifOverlayBtn';
-    btn.innerHTML = '🔔';
+    btn.innerHTML = NOTIF_BELL_SVG;
     btn.title = 'Notifications';
-    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
-    btn.onclick = toggleNotifOverlay;
+    btn.setAttribute('aria-label', 'Notifications');
+    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;padding:0;';
+    // The bell is docked inside the sidebar user card (#userDisplay), whose
+    // own click opens Settings/profile. Keep the tap on the bell.
+    btn.onclick = function(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        toggleNotifOverlay();
+    };
 
     // Badge
     var badge = document.createElement('span');
@@ -779,7 +788,7 @@ window.toggleNotifOverlay = function() {
     panel.style.transform = _notifOverlayOpen ? 'translateY(0)' : 'translateY(100%)';
 
     if (btn) {
-        btn.innerHTML = _notifOverlayOpen ? '✕' : '🔔';
+        btn.innerHTML = _notifOverlayOpen ? '✕' : NOTIF_BELL_SVG;
         var badge = document.getElementById('notifOverlayBadge');
         if (!_notifOverlayOpen && badge) btn.appendChild(badge);
     }
