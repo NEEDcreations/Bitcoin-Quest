@@ -438,7 +438,11 @@ import(pathToFileURL(path.join(root, 'workers', 'seo-router', 'worker.js')).href
         ['https://www.googleadservices.com', 'https://securepubads.g.doubleclick.net', 'https://ep1.adtrafficquality.google', 'https://ep2.adtrafficquality.google', 'https://*.safeframe.googlesyndication.com'].forEach(function (h) {
             assert.ok(csp.includes(h), h);
         });
-        assert.ok(!read('workers/seo-router/worker.js').includes('PREMIUM_PAGE_PUBLIC'), 'no unreleased Premium route in this Worker');
+        // feat/premium-checkout adds /premium on top of live. It stays closed
+        // (noindex, no-store) until launch. The route tests cover that flag.
+        const workerSrc = read('workers/seo-router/worker.js');
+        assert.ok(workerSrc.includes('const PREMIUM_PAGE_PUBLIC = false'), 'Premium route stays closed');
+        assert.ok(!workerSrc.includes('const PREMIUM_PAGE_PUBLIC = true'), 'Premium route is not public');
     }); });
 }).then(function () {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
