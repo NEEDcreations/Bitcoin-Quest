@@ -235,9 +235,45 @@ function timeAgo(ts) {
 // 🟠 Premium Tier System
 // ============================================================
 
-/** Check if current user has active premium */
+/** Paid Premium only: the server-written users/{uid}.premium mirror. */
+function isPaidPremium(user) {
+    var u = user === undefined ? (typeof currentUser !== 'undefined' ? currentUser : null) : user;
+    return !!(u && u.premium && u.premium.active === true);
+}
+
+// Admin = the Firebase admin custom claim only (window._isAdminClaim, set by
+// settleAdminClaim in ranking.js). Never a uid, email, or user-doc field.
+function isAdminClaimAccount() {
+    try { return typeof window !== 'undefined' && window._isAdminClaim === true; } catch (e) { return false; }
+}
+
+// Perks the admin claim never grants: No Ads (admins always see ads) and
+// sats claims (paid Premium only).
+var BQ_ADMIN_EXCLUDED_PERKS = ['noads', 'satsclaims', 'sats'];
+
+/**
+ * Premium perk access for client gates (Phil, Dec 3: admin accounts always
+ * have full access to all app features, including Premium, but always see ads).
+ * perk: optional perk name, e.g. 'streakFreeze', 'flair', 'pvpRooms',
+ * 'epochPass', 'tctvCh22', 'noAds', 'satsClaims'. Omit for general access.
+ * No Ads: paid Premium and not admin. satsClaims: paid Premium only.
+ */
+function hasPremiumPerk(perk, user) {
+    var p = String(perk || '').replace(/[_\s-]/g, '').toLowerCase();
+    var paid = isPaidPremium(user);
+    var admin = isAdminClaimAccount();
+    if (p === 'noads') return paid && !admin;
+    if (BQ_ADMIN_EXCLUDED_PERKS.indexOf(p) !== -1) return paid;
+    return paid || admin;
+}
+if (typeof window !== 'undefined') {
+    window.hasPremiumPerk = hasPremiumPerk;
+    window.isPaidPremium = isPaidPremium;
+}
+
+/** Check if current user has active premium (paid Premium, or an admin account). */
 function isPremium() {
-    return typeof currentUser !== 'undefined' && currentUser && currentUser.premium && currentUser.premium.active === true;
+    return hasPremiumPerk();
 }
 
 // Server faucet cap (functions/index.js FAUCET.MAX_LIFETIME_PER_USER_SATS).
@@ -440,6 +476,7 @@ function _idBadgePickProfile(src) {
     if (src.coreContributorUntil != null) out.coreContributorUntil = src.coreContributorUntil;
     if (src.rankTag != null) out.rankTag = src.rankTag;
     if (src.shownTag != null) out.shownTag = src.shownTag;
+    if (src.premiumFlair != null) out.premiumFlair = src.premiumFlair;
     return out;
 }
 
@@ -494,6 +531,58 @@ window._idBadgeChipsHtml = function(badges) {
     return html;
 };
 
+// ---- Premium flair (Premium / Founders' chip next to the name) ----
+// Source of truth: public_profiles.premiumFlair, mirrored by syncPublicProfile from
+// users.premiumFlair, which only premium.js (entitlement writes, expiry sweep,
+// revoke) and recordDailyVisit (admin claim) write. Rules block client writes.
+// The chip hides by itself once expiresAtMs passes, before the hourly sweep.
+window._premiumFlairFromProfile = function(profile, extras) {
+    var src = profile || {};
+    var extra = extras || {};
+    var now = typeof extra.now === 'number' ? extra.now : Date.now();
+    var f = src.premiumFlair;
+    if (f && typeof f === 'object') {
+        if (f.kind === 'founders') return { kind: 'founders', label: "🏆 Founders'", title: "Founders' Lifetime member" };
+        if (f.kind === 'premium') {
+            var exp = _idBadgeUntilMs(f.expiresAtMs);
+            if (!exp || exp > now) return { kind: 'premium', label: '⭐ Premium', title: 'Bitcoin Quest Premium' };
+        }
+    }
+    // Admins count as Premium for every perk. Only the admin custom claim
+    // (extra.isAdminClaim, set for the signed-in player) counts here, not the
+    // public-profile isAdmin/admin display fields. Other admins show the
+    // server-written admin flair on premiumFlair instead.
+    if (extra.isAdminClaim === true) {
+        return { kind: 'premium', label: '⭐ Premium', title: 'Bitcoin Quest Premium' };
+    }
+    return null;
+};
+
+window._premiumFlairHtml = function(profile, extras) {
+    var f = window._premiumFlairFromProfile(profile, extras);
+    if (!f) return '';
+    var style = f.kind === 'founders'
+        ? 'background:linear-gradient(90deg,#f7931a,#facc15);border:1px solid #b45309;color:#1c1007;'
+        : 'background:rgba(247,147,26,0.16);border:1px solid rgba(247,147,26,0.45);color:#f7931a;';
+    return '<span class="bq-premium-flair" data-premium-kind="' + f.kind + '" title="' + _idBadgeEsc(f.title) + '" style="' + ID_BADGE_CHIP_BASE + style + '">' + _idBadgeEsc(f.label) + '</span>';
+};
+
+// Streak and Quest boards publish no uid: their rows carry pf ('premium' | 'founders'),
+// written by the server board refresh from users.premiumFlair.
+window._premiumFlairKindHtml = function(kind) {
+    if (kind === 'founders') return window._premiumFlairHtml({ premiumFlair: { kind: 'founders' } });
+    if (kind === 'premium') return window._premiumFlairHtml({ premiumFlair: { kind: 'premium' } });
+    return '';
+};
+
+// Leaderboard rows: a slot filled from public_profiles by _idBadgeFill.
+window._premiumFlairSlotHtml = function(uid) {
+    var id = String(uid || '').replace(/[^A-Za-z0-9_-]/g, '');
+    if (!id || id === 'nacho-bot' || id === 'system') return '';
+    var profile = window._idBadgeCache[id] || window._idBadgeSeedSelf(id);
+    return '<span class="bq-premium-flair-slot" data-premium-flair-uid="' + _idBadgeEsc(id) + '">' + window._premiumFlairHtml(profile) + '</span>';
+};
+
 window._idBadgeCache = window._idBadgeCache || Object.create(null);
 window._idBadgeInflight = window._idBadgeInflight || Object.create(null);
 
@@ -531,20 +620,20 @@ window._idBadgeSlotHtml = function(uid, extras) {
     if (profile && (profile.role || profile.isAdmin || profile.admin || profile.coreContributorUntil || profile.rankTag || profile.shownTag) && !window._idBadgeCache[id]) {
         window._idBadgeCache[id] = profile;
     }
-    var chips = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extra));
+    var chips = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extra)) + window._premiumFlairHtml(profile, extra);
     var coreAttr = extra.hasCoreContributor ? ' data-id-badges-core="1"' : '';
     return ' <span class="bq-id-badges" data-id-badges-uid="' + _idBadgeEsc(id) + '"' + coreAttr + ' style="display:inline-flex;flex-wrap:wrap;align-items:center;max-width:100%;vertical-align:middle;">' + chips + '</span>';
 };
 
 window._idBadgePaint = function(root, uid, profile, extras) {
     if (!root || !root.querySelectorAll || !uid) return;
-    var html = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extras));
+    var html = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, extras)) + window._premiumFlairHtml(profile, extras);
     var nodes = root.querySelectorAll('[data-id-badges-uid="' + String(uid).replace(/"/g, '') + '"]');
     for (var i = 0; i < nodes.length; i++) {
         var el = nodes[i];
         var localExtra = Object.assign({}, extras || {});
         if (el.getAttribute('data-id-badges-core') === '1') localExtra.hasCoreContributor = true;
-        nodes[i].innerHTML = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, localExtra));
+        nodes[i].innerHTML = window._idBadgeChipsHtml(window._idBadgesFromProfile(profile, localExtra)) + window._premiumFlairHtml(profile, localExtra);
     }
     return html;
 };
@@ -553,11 +642,18 @@ window._idBadgeFill = function(root) {
     if (typeof document === 'undefined') return;
     var scope = (root && root.querySelectorAll) ? root : document;
     var nodes = scope.querySelectorAll('[data-id-badges-uid]');
-    if (!nodes.length) return;
+    var flairNodes = scope.querySelectorAll('[data-premium-flair-uid]');
+    if (!nodes.length && !flairNodes.length) return;
+    for (var fi = 0; fi < flairNodes.length; fi++) {
+        var fuid = flairNodes[fi].getAttribute('data-premium-flair-uid') || '';
+        var fcached = fuid && window._idBadgeCache[fuid];
+        if (fcached && fcached._fromPublic) flairNodes[fi].innerHTML = window._premiumFlairHtml(fcached);
+    }
     var need = [];
     var seen = Object.create(null);
-    for (var i = 0; i < nodes.length; i++) {
-        var uid = nodes[i].getAttribute('data-id-badges-uid') || '';
+    var allNodes = Array.prototype.slice.call(nodes).concat(Array.prototype.slice.call(flairNodes));
+    for (var i = 0; i < allNodes.length; i++) {
+        var uid = allNodes[i].getAttribute('data-id-badges-uid') || allNodes[i].getAttribute('data-premium-flair-uid') || '';
         if (!uid || uid === 'nacho-bot' || uid === 'system' || seen[uid]) continue;
         seen[uid] = true;
         var cached = window._idBadgeCache[uid] || window._idBadgeSeedSelf(uid);
@@ -591,11 +687,15 @@ window._idBadgeFill = function(root) {
                 // rankTag and shownTag come straight from the public mirror: a lost tag must clear.
                 rankTag: (doc && doc.exists) ? data.rankTag : prev.rankTag,
                 shownTag: (doc && doc.exists) ? data.shownTag : prev.shownTag,
+                // premiumFlair comes straight from the public mirror: ended Premium must clear.
+                premiumFlair: (doc && doc.exists) ? (data.premiumFlair || null) : (prev.premiumFlair || null),
                 _fromPublic: true
             };
             window._idBadgeApplySelfPick(uid, window._idBadgeCache[uid]);
             var scopeNow = document;
             window._idBadgePaint(scopeNow, uid, window._idBadgeCache[uid], {});
+            var flairSlots = scopeNow.querySelectorAll('[data-premium-flair-uid="' + String(uid).replace(/"/g, '') + '"]');
+            for (var fj = 0; fj < flairSlots.length; fj++) flairSlots[fj].innerHTML = window._premiumFlairHtml(window._idBadgeCache[uid]);
         }).catch(function() {
             window._idBadgeInflight[uid] = false;
         });

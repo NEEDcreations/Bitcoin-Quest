@@ -47,6 +47,8 @@
 const crypto = require('crypto');
 const pricing = require('./premiumPricing');
 const age18Sats = require('./age18Sats');
+// Admin perk access (Phil, Dec 3). Lazy: premiumPerks.js requires this module.
+const premiumPerks = () => require('./premiumPerks');
 
 // Same field test as sats claims (age18Sats.assess). Premium copy only.
 // Under-18 (with or without guardian OK), no 18+ answer, admin-blocked,
@@ -1330,6 +1332,18 @@ function createPremiumHandlers(deps) {
         tx.set(r.entRef, r.ent);
         if (r.userExists && r.uid) {
             tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial, updatedAtMs: r.nowMs } }, { merge: true });
+            // Public Premium / Founders' flair (premiumPerks). Written with the
+            // mirror so it appears on purchase and clears when Premium ends
+            // (expiry sweep, revoke, refund freeze). Admins without Premium get
+            // their flair from recordDailyVisit, which sees the admin claim.
+            // r.userFlair is the flair already on the user doc (read earlier in
+            // the same transaction). A stored admin flair is kept when the
+            // entitlement gives none, because this write cannot see the admin
+            // claim; recordDailyVisit and getPremiumStatus refresh clear it
+            // once the claim is gone. Before perksStartAtMs the flair is cleared.
+            const perkFlair = require('./premiumStreakFlair');
+            const flairWrite = perkFlair.entitlementFlairWrite(r.ent, r.nowMs, r.userFlair, r.perksStartAtMs);
+            if (flairWrite !== undefined) tx.set(ref('users', r.uid), { premiumFlair: flairWrite }, { merge: true });
         }
     }
 
@@ -1393,6 +1407,7 @@ function createPremiumHandlers(deps) {
                 entRef: entRef,
                 ent: ent,
                 userExists: !!(userSnap && userSnap.exists),
+                userFlair: userSnap && userSnap.exists ? ((userSnap.data() || {}).premiumFlair || null) : null,
                 counter: cSnap && cSnap.exists ? cSnap.data() : { sold: 0, holds: {} },
             });
             // Not-final outcomes leave no marker, so a retry is processed again.
@@ -2135,12 +2150,19 @@ function createPremiumHandlers(deps) {
                 snaps.forEach(function (sn) {
                     if (!sn.exists) return;
                     const isAccount = sn.ref.path.indexOf(COL.entitlements + '/') === 0;
-                    targets.push({ ref: sn.ref, data: sn.data(), isAccount: isAccount, id: sn.id });
+                    targets.push({ ref: sn.ref, data: sn.data(), isAccount: isAccount, id: sn.id, userFlair: null });
                 });
                 if (r.entRef && r.ent && Object.keys(r.ent).length && !targets.some(function (x) { return x.ref.path === r.entRef.path; })) {
                     targets.push({ ref: r.entRef, data: Object.assign({}, r.ent), isAccount: !!r.uid, id: r.uid || r.entRef.id });
                 }
                 const uids = targets.filter(function (x) { return x.isAccount; }).map(function (x) { return x.id; });
+                // User docs, read before any write, so the flair write can keep
+                // a stored admin flair.
+                for (const x of targets) {
+                    if (!x.isAccount) continue;
+                    const us = await tx.get(ref('users', x.id));
+                    x.userFlair = us.exists ? ((us.data() || {}).premiumFlair || null) : null;
+                }
                 const walletSnaps = [];
                 if (isFullRefund) {
                     for (let i = 0; i < uids.length; i++) walletSnaps.push(await tx.get(ref(COL.allowance, uids[i])));
@@ -2148,7 +2170,7 @@ function createPremiumHandlers(deps) {
                 if (freeze) {
                     targets.forEach(function (x) {
                         const e = Object.assign({}, x.data, { frozen: true, frozenAtMs: r.nowMs, frozenReason: t });
-                        writeEntitlement(tx, { nowMs: r.nowMs, uid: x.isAccount ? x.id : null, entRef: x.ref, ent: e, userExists: x.isAccount && (x.ref.path !== (r.entRef && r.entRef.path) || r.userExists) });
+                        writeEntitlement(tx, { nowMs: r.nowMs, uid: x.isAccount ? x.id : null, entRef: x.ref, ent: e, userFlair: x.userFlair || null, userExists: x.isAccount && (x.ref.path !== (r.entRef && r.entRef.path) || r.userExists) });
                     });
                 }
                 // Founders' seat never returns to sale (Phil, Nov 18): sold is
@@ -2361,7 +2383,7 @@ function createPremiumHandlers(deps) {
             const held = e.data();
             if (held.claimedByUid && held.claimedByUid !== auth.uid) throw fail('failed-precondition', 'Already claimed by another account.', 'claimed_elsewhere');
             if (held.claimedByUid === auth.uid) return { claimed: true, already: true };
-            const r = { tx: tx, nowMs: nowMs, uid: auth.uid, entRef: aRef, userExists: u.exists, ent: mergeEntitlements(a.exists ? a.data() : {}, held, nowMs) };
+            const r = { tx: tx, nowMs: nowMs, uid: auth.uid, entRef: aRef, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null, ent: mergeEntitlements(a.exists ? a.data() : {}, held, nowMs) };
             if (held.frozen === true) { r.ent.frozen = true; r.ent.frozenAtMs = held.frozenAtMs || nowMs; r.ent.frozenReason = held.frozenReason || null; }
             writeEntitlement(tx, r);
             tx.update(eRef, { claimedByUid: auth.uid, claimedAtMs: nowMs });
@@ -2401,7 +2423,15 @@ function createPremiumHandlers(deps) {
             loadConfig(),
             ref(COL.allowance, auth.uid).get(),
         ]);
-        const s = summarize(entSnap.exists ? entSnap.data() : {}, nowMs);
+        const ent = entSnap.exists ? entSnap.data() : null;
+        const s = summarize(ent || {}, nowMs);
+        // Admin accounts count as active Premium for every perk except No Ads
+        // (admins always see ads) and sats claims (paid Premium only; payout
+        // code never reads this response). Paid fields stay as paid.
+        const pp = premiumPerks();
+        const isAdmin = pp.isAdminClaim(auth);
+        const perkActive = pp.hasPremiumPerkAccess({ ent: ent, nowMs: nowMs, auth: auth });
+        const adminOnly = perkActive && !s.active;
         // Kill switch: same fail-closed read as the checkouts (unreadable = paused).
         let paused = true;
         try { paused = (await isOfflineFn()) !== false; } catch (e) { paused = true; }
@@ -2416,12 +2446,18 @@ function createPremiumHandlers(deps) {
         const checkoutOpenNow = cfg.checkoutEnabled === true && !paused;
         const age = premiumAgeVerdict(userSnap.exists ? userSnap.data() : null);
         return {
-            video: (checkoutOpenNow && !s.active && age.ok) ? videoFor(cfg, elig.ok, nowMs) : null,
+            video: (checkoutOpenNow && !perkActive && age.ok) ? videoFor(cfg, elig.ok, nowMs) : null,
             ageOk: age.ok,
             ageReason: age.ok ? null : age.reason,
             ageMessage: age.ok ? null : age.error,
-            active: s.active,
-            plan: s.plan,
+            active: perkActive,
+            // Paid Premium only (the stored entitlement). Never true from the admin claim.
+            paidActive: s.active,
+            adminPerk: isAdmin,
+            perkSource: pp.premiumPerkSource({ ent: ent, nowMs: nowMs, auth: auth }),
+            // No Ads never applies to admins, even paid admins.
+            noAds: pp.hasPremiumPerkAccess({ ent: ent, nowMs: nowMs, auth: auth, perk: pp.PERKS.NO_ADS }),
+            plan: adminOnly ? 'admin' : s.plan,
             founders: s.founders,
             expiresAtMs: s.expiresAtMs,
             autoRenew: s.autoRenew,
@@ -2434,7 +2470,7 @@ function createPremiumHandlers(deps) {
             // Embers + Citadel perks start here (Jan 3, 2027 12:00 AM ET).
             perksStartAtMs: cfg.perksStartAtMs,
             deferredPerksOpen: deferredPerksOpen(nowMs, cfg.perksStartAtMs),
-            citadelPerks: citadelPerksAllowed(entSnap.exists ? entSnap.data() : null, nowMs, cfg.perksStartAtMs),
+            citadelPerks: citadelPerksAllowed(ent, nowMs, cfg.perksStartAtMs) || (adminOnly && deferredPerksOpen(nowMs, cfg.perksStartAtMs)),
             chargedAtPurchase: true,
             trialsOpen: cfg.trialsEnabled === true && cfg.trialDays > 0,
             trialDays: cfg.trialsEnabled === true ? cfg.trialDays : 0,
@@ -2452,9 +2488,44 @@ function createPremiumHandlers(deps) {
             offers: offers,
             embers: walletEmbers(walletSnap.exists ? walletSnap.data() : null),
             embersCap: EMBERS_CAP,
-            embersPerMonth: embersGrantAllowed(entSnap.exists ? entSnap.data() : null, nowMs, cfg.perksStartAtMs) ? EMBERS_PER_MONTH : 0,
+            embersPerMonth: pp.embersGrantAllowedFor(ent, nowMs, cfg.perksStartAtMs, auth) ? EMBERS_PER_MONTH : 0,
             embersName: 'Embers',
+            // Premium perks (streak freezes, flair, badges): admins count as Premium.
+            premiumPerks: await syncPerks(auth, entSnap.exists ? entSnap.data() : null, userSnap.exists ? userSnap.data() : null, nowMs),
         };
+    }
+
+    // Keeps the caller's Premium flair and Premium / Founders' badges in step
+    // with the entitlement or the admin claim. Best effort: never fails the read.
+    async function syncPerks(auth, ent, user, nowMs) {
+        const perks = require('./premiumStreakFlair');
+        let perksStartAtMs = null;
+        try { perksStartAtMs = (await loadConfig()).perksStartAtMs; } catch (e) { perksStartAtMs = null; }
+        const status = perks.perkStatus(ent, auth && auth.token, nowMs, perksStartAtMs);
+        const out = {
+            eligible: status.eligible,
+            founders: status.founders,
+            streakFreezesPerMonth: perks.PREMIUM_STREAK_FREEZES_PER_MONTH,
+            streakFreezesLeft: status.eligible ? perks.freezesLeft(user || {}, nowMs) : 0,
+        };
+        if (!user || !auth || !auth.uid) return out;
+        try {
+            const want = perks.flairFor(status);
+            // An admin whose Premium ended keeps the admin flair written by recordDailyVisit.
+            if (!perks.sameFlair(user[perks.FLAIR_FIELD] || null, want)) {
+                await ref('users', auth.uid).set({ [perks.FLAIR_FIELD]: want }, { merge: true });
+            }
+        } catch (e) { log('premium perk flair sync failed', { err: String(e && e.message || e) }); }
+        try {
+            const ids = perks.badgesFor(status);
+            const have = Array.isArray(user.visibleBadges) ? user.visibleBadges : [];
+            const missing = ids.filter(function (id) { return have.indexOf(id) === -1; });
+            if (missing.length) {
+                const { awardBadge } = require('./awardBadge');
+                for (const id of missing) await awardBadge(db, deps.admin, auth.uid, id, { verified: true, source: 'premium_perk' });
+            }
+        } catch (e) { log('premium perk badge grant failed', { err: String(e && e.message || e) }); }
+        return out;
     }
 
     // ---- Monthly Embers (100/mo for paid Premium, rollover cap 300).
@@ -2477,10 +2548,15 @@ function createPremiumHandlers(deps) {
             const l = await tx.get(ledgerRef);
             const ent = e.exists ? e.data() : null;
             const bal = walletEmbers(w.exists ? w.data() : null);
-            if (!isPremiumActive(ent, nowMs)) throw fail('permission-denied', 'Premium is not active.', 'not_premium');
+            // Admin claim counts as Premium for Embers (cosmetic only, never sats),
+            // under exactly the paid Premium eligibility (Phil, Dec 17).
+            const ppA = premiumPerks();
+            const adminPerk = ppA.adminGrantsPerk(context, ppA.PERKS.EMBERS);
+            const embersEnt = ppA.embersEntitlementFor(ent, context);
+            if (!isPremiumActive(ent, nowMs) && !adminPerk) throw fail('permission-denied', 'Premium is not active.', 'not_premium');
             const out = { granted: 0, embers: bal, cosmeticCredits: bal, month: month, cap: EMBERS_CAP, name: 'Embers' };
-            if (!embersGrantAllowed(ent, nowMs, cfg.perksStartAtMs)) {
-                const s = summarize(ent, nowMs);
+            if (!embersGrantAllowed(embersEnt, nowMs, cfg.perksStartAtMs)) {
+                const s = summarize(embersEnt, nowMs);
                 if (!deferredPerksOpen(nowMs, cfg.perksStartAtMs)) { out.reason = 'perks_start'; out.perksStartAtMs = cfg.perksStartAtMs; }
                 else if (s.inTrial) out.reason = 'trial';
                 else if (inReferralWeek(ent, nowMs)) out.reason = 'referral_week';
@@ -2527,7 +2603,7 @@ function createPremiumHandlers(deps) {
                 const ent = Object.assign({}, e.data());
                 const st = summarize(ent, nowMs);
                 if (st.active === (ent.active === true) && st.pendingStart === (ent.pendingStart === true)) return;
-                writeEntitlement(tx, { nowMs: nowMs, uid: d.id, entRef: d.ref, ent: ent, userExists: u.exists });
+                writeEntitlement(tx, { nowMs: nowMs, uid: d.id, entRef: d.ref, ent: ent, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null });
                 flipped++;
             });
         }
@@ -2604,7 +2680,7 @@ function createPremiumHandlers(deps) {
             const before = summarize(ent, nowMs);
             if (action === 'revoke') { ent.revoked = true; ent.revokedAtMs = nowMs; }
             else { ent.revoked = false; ent.frozen = false; ent.restoredAtMs = nowMs; }
-            writeEntitlement(tx, { nowMs: nowMs, uid: target, entRef: entRef, ent: ent, userExists: u.exists });
+            writeEntitlement(tx, { nowMs: nowMs, uid: target, entRef: entRef, ent: ent, userExists: u.exists, userFlair: u.exists ? ((u.data() || {}).premiumFlair || null) : null });
             const after = summarize(ent, nowMs);
             tx.set(ref(COL.adminAudit, newId()), {
                 action: action, targetUid: target, adminUid: auth.uid, reason: reason,

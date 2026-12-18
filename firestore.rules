@@ -269,7 +269,11 @@ service cloud.firestore {
         'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
         'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
         // One-time daily-streak restore flag (server only; RLDA-92).
-        'outageStreakRestoredAt'
+        'outageStreakRestoredAt',
+        // Premium perks (server only): monthly streak freeze record, written by
+        // recordDailyVisit, and the Premium / Founders' flair, written by
+        // premium.js and recordDailyVisit. A client must not grant itself either.
+        'premiumStreakFreezes', 'premiumFlair'
       ];
     }
 
