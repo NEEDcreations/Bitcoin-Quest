@@ -3109,75 +3109,13 @@ function showPWAAuthFallback(providerName) {
     document.body.appendChild(msg);
 }
 
-// Facebook Sign-In - uses FB SDK for PWA compatibility
-var FB_APP_ID = '1400842698021858';
-
-window.fbAsyncInit = function() {
-    FB.init({ appId: FB_APP_ID, cookie: true, xfbml: false, version: 'v19.0' });
-};
-
-// Lazy-load FB SDK on first click — avoids loading a third-party tracker on every page paint
-function _loadFBSDK() {
-    return new Promise(function(resolve) {
-        if (typeof FB !== 'undefined') { resolve(); return; }
-        var s = document.createElement('script');
-        s.src = 'https://connect.facebook.net/en_US/sdk.js';
-        s.integrity = 'sha384-3oqMa0wr/MCmsCFJBDgYA0AEWQ6whqOB0l3fAGZ8mfLLQDhXBWsV2YLdRxAFYqN';
-        s.crossOrigin = 'anonymous';
-        s.async = true;
-        s.defer = true;
-        s.onload = function() { resolve(); };
-        s.onerror = function() { resolve(); }; // fall through to popup flow
-        document.head.appendChild(s);
-    });
-}
-
+// Facebook Sign-In - direct Firebase OAuth, same path as X/GitHub.
+// The Facebook JS SDK (loaded from Facebook's CDN) was removed: its
+// hardcoded SRI hash went stale whenever Facebook changed the file, so browsers
+// blocked the SDK on every load (Meta Platform Term 7.a).
 window.signInWithFacebook = async function() {
     window._captureSignupFormState();
-    await _loadFBSDK();
-    if (typeof FB !== 'undefined') {
-        try {
-            await signInWithFBSDK();
-            return;
-        } catch(fbErr) {
-            if (fbErr && fbErr.message === 'Facebook login cancelled') return;
-            if (surfaceMfaRequired(fbErr)) return;
-            console.warn('[Auth] FB SDK failed:', fbErr);
-        }
-    }
     await signInWithProvider(new firebase.auth.FacebookAuthProvider());
-}
-
-async function signInWithFBSDK() {
-    var anonUid = (auth.currentUser && auth.currentUser.isAnonymous) ? auth.currentUser.uid : null;
-    return new Promise(function(resolve, reject) {
-        FB.login(function(response) {
-            if (!response.authResponse) { reject(new Error('Facebook login cancelled')); return; }
-            var credential = firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-            var guest = auth.currentUser;
-            var chain;
-            if (guest && guest.isAnonymous && typeof guest.linkWithCredential === 'function') {
-                chain = guest.linkWithCredential(credential).then(function(linked) {
-                    try { localStorage.removeItem('btc_guest_link'); } catch (e1) {}
-                    return _handleSignInResultGlobal(linked.user, null, null).then(function() { return linked.user; });
-                }).catch(function(linkErr) {
-                    var linkCode = linkErr && linkErr.code;
-                    if (linkCode === 'auth/credential-already-in-use' || linkCode === 'auth/email-already-in-use') {
-                        var fbCred = linkErr.credential || firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-                        return auth.signInWithCredential(fbCred).then(function(signed) {
-                            return _handleSignInResultGlobal(signed.user, anonUid, null).then(function() { return signed.user; });
-                        });
-                    }
-                    throw linkErr;
-                });
-            } else {
-                chain = auth.signInWithCredential(credential).then(function(result) {
-                    return _handleSignInResultGlobal(result.user, anonUid, null).then(function() { return result.user; });
-                });
-            }
-            chain.then(resolve).catch(reject);
-        }, { scope: 'email,public_profile' });
-    });
 }
 
 // Nostr sign-in - full modal with extension/nsec/npub options
@@ -3549,7 +3487,7 @@ function isInAppBrowser() {
     return /FBAN|FBAV|Instagram|Twitter|Line\/|Snapchat|BytedanceWebview|musical_ly|TikTok|Weibo|MicroMessenger|LinkedInApp|Telegram/i.test(ua);
 }
 
-// Module-scope auth helpers (accessible from GIS, FB SDK, and signInWithProvider)
+// Module-scope auth helpers (accessible from GIS and signInWithProvider)
 async function _saveAnonDataGlobal() {
     var anonUser = auth.currentUser;
     var anonUid = null, anonData = null;
@@ -11670,7 +11608,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261217_v2867';
+            s.src = 'notifications.js?v=20261218_v2868';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -14030,7 +13968,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261217_v2867';
+    s.src = 'notifications.js?v=20261218_v2868';
     s.onload = run;
     document.body.appendChild(s);
 };

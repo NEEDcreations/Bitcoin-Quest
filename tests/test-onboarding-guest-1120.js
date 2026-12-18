@@ -184,7 +184,7 @@ test('service worker updates wait if signup or onboarding is open', function () 
     assert.ok(html404.includes('_reloadWhenIdle'));
     assert.ok(/const CACHE_NAME = 'btc-archive-v\d+'/.test(read('sw.js')));
     assert.ok(html.includes('onboarding.js?v=20261216_v2863'));
-    assert.ok(html.includes('ranking.js?v=20261217_v2867'));
+    assert.ok(html.includes('ranking.js?v=20261218_v2868'));
 });
 
 test('intro overlay sits above the account sheet', function () {
