@@ -11608,7 +11608,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261217_v2867';
+            s.src = 'notifications.js?v=20261218_v2868';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -13968,7 +13968,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261217_v2867';
+    s.src = 'notifications.js?v=20261218_v2868';
     s.onload = run;
     document.body.appendChild(s);
 };
