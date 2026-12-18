@@ -3644,7 +3644,17 @@ window.renderCipherWinsAdmin = async function(container) {
                 b.onclick = async function() {
                     b.disabled = true;
                     try {
-                        await _callCF('adminMarkCipherWinPaid', { winId: w.id });
+                        var payload = { winId: w.id };
+                        if (typeof window._showFreshStepUp === 'function') {
+                            var proof = await window._showFreshStepUp('adminMarkCipherWinPaid');
+                            if (proof === null) {
+                                b.disabled = false;
+                                _toast('Enter a fresh authenticator code to continue.');
+                                return;
+                            }
+                            if (proof) payload.freshProofId = proof;
+                        }
+                        await _callCF('adminMarkCipherWinPaid', payload);
                         _toast('Marked paid');
                         window.renderCipherWinsAdmin(el);
                     } catch (e) {
