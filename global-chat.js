@@ -6158,8 +6158,8 @@ function _renderPinnedBanner(pin) {
     banner.innerHTML =
         '<span style="font-size:0.75rem;flex-shrink:0;">📌</span>' +
         '<div style="flex:1;min-width:0;overflow:hidden;">' +
-            '<span style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
-            '<span style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
         '</div>' +
         (isAdmin ? '<button onclick="event.stopPropagation();unpinChatMessage()" title="Unpin" style="flex-shrink:0;background:none;border:none;color:var(--text-faint);font-size:0.8rem;cursor:pointer;padding:2px 6px;opacity:0.6;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.6">✕</button>' : '');
 

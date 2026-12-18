@@ -1423,6 +1423,8 @@
         body { top: 0 !important; }
         .skiptranslate { display: none !important; }
         #goog-gt-tt { display: none !important; }
+        /* Arabic (dir=rtl on <html>): inputs, selects and code keep left-to-right entry. */
+        html[dir="rtl"] input, html[dir="rtl"] textarea, html[dir="rtl"] select, html[dir="rtl"] code, html[dir="rtl"] pre { direction: ltr; }
 
         /* ── Mobile Performance Optimizations ──────────────────────────────── */
         @media (max-width: 900px) {
