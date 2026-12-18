@@ -1959,8 +1959,56 @@ window.renderKeysAndCiphersPanel = async function(container) {
         el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Sign in to see keys and locked ciphers.</div>';
         return;
     }
-    var loaded = await Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]);
-    _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+    var gen = (el._kcPaintGen = (el._kcPaintGen || 0) + 1);
+    try {
+        var loaded = await _withTimeout(Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]), INV_VIEW_TIMEOUT_MS);
+        if (el._kcPaintGen !== gen) return;
+        _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+    } catch (e) {
+        if (el._kcPaintGen !== gen) return;
+        console.warn('[gifting] keys and ciphers:', (e && e.message) || e);
+        _kcRetryState(el, function() { window.renderKeysAndCiphersPanel(el); });
+    }
+}
+
+// A slow or failed read must not leave a loading line up forever.
+var INV_VIEW_TIMEOUT_MS = 12000;
+function _withTimeout(promise, ms) {
+    return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (done) return;
+            done = true;
+            reject(new Error('timeout'));
+        }, ms);
+        Promise.resolve(promise).then(function(v) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(v);
+        }, function(err) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+    });
+}
+
+function _kcRetryState(el, retry) {
+    if (!el) return;
+    el.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'inv-empty kc-retry';
+    box.setAttribute('data-inv-retry', '1');
+    var line = document.createElement('div');
+    line.textContent = 'Keys and ciphers could not load. Check your connection and try again.';
+    box.appendChild(line);
+    var again = _btn('Try again');
+    again.className = 'inv-retry-btn';
+    again.onclick = function() { retry(); };
+    box.appendChild(again);
+    el.appendChild(box);
 }
 
 // The sheet already has holdings in memory. Drawing them here avoids a second
@@ -2838,6 +2886,8 @@ var INV_TABS = [
 ];
 var _invPaintGen = 0;
 var _invViewFlight = null;
+var _invViewFlightAt = 0;
+var _invViewFlightUid = '';
 var _invRefreshAt = 0;
 // A tab switch paints what is already loaded. A server refresh is shared and
 // only replaces the sheet when the counts actually changed.
@@ -2902,7 +2952,16 @@ function _inventorySig(view) {
 }
 
 function _loadInventoryView() {
+    var who = _isSignedIn() ? _getUid() : '';
+    // A flight that never settled (a Firestore read that hung after a network
+    // change or a sleeping tab) used to be shared by every later open, so the
+    // sheet showed "Loading inventory…" until reload. Start a fresh one instead.
+    if (_invViewFlight && (_invViewFlightUid !== who || (Date.now() - _invViewFlightAt) > INV_VIEW_TIMEOUT_MS)) {
+        _invViewFlight = null;
+    }
     if (_invViewFlight) return _invViewFlight;
+    _invViewFlightAt = Date.now();
+    _invViewFlightUid = who;
     var run = Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
         return _readSatsDisabled().then(function(satsOff) {
             var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
@@ -3340,29 +3399,52 @@ function _renderInventoryPane(body, id, view) {
     else _renderReady(body, view);
 }
 
+function _invRetryState(body) {
+    body.innerHTML = '';
+    _invEmpty(body, 'Inventory could not load. Check your connection and try again.', 'Try again', function() {
+        _invViewFlight = null;
+        _invRefreshAt = 0;
+        _paintInventoryTab(window._inventorySheetTab || 'ready');
+    });
+    var box = body.lastChild;
+    if (box && box.setAttribute) box.setAttribute('data-inv-retry', '1');
+}
+
+// A throw while drawing a tab used to leave the loading line (or a half-drawn
+// pane) up. Draw the retry state instead.
+function _safeRenderPane(body, id, view) {
+    try {
+        _renderInventoryPane(body, id, view);
+        return true;
+    } catch (e) {
+        console.warn('[inventory-sheet] render', id, (e && e.message) || e);
+        _invRetryState(body);
+        return false;
+    }
+}
+
 function _paintInventoryTab(id) {
     var gen = ++_invPaintGen;
     var body = document.getElementById('inventorySheetBody');
     if (!body) return;
     var snap = _inventorySnapshot();
-    if (snap) _renderInventoryPane(body, id, snap);
-    else _showInventoryLoading(body);
-    if (snap && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
-    var paintedSig = snap ? _inventorySig(snap) : '';
-    _loadInventoryView().then(function(view) {
+    var painted = snap ? _safeRenderPane(body, id, snap) : false;
+    if (!snap) _showInventoryLoading(body);
+    if (painted && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
+    var paintedSig = painted ? _inventorySig(snap) : '';
+    _withTimeout(_loadInventoryView(), INV_VIEW_TIMEOUT_MS).then(function(view) {
         if (gen !== _invPaintGen) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
         var tab = window._inventorySheetTab || id;
         if (paintedSig && _inventorySig(view) === paintedSig && tab === id) return;
-        _renderInventoryPane(live, tab, view);
+        _safeRenderPane(live, tab, view);
     }).catch(function(err) {
         console.warn('[inventory-sheet]', (err && err.message) || err);
-        if (gen !== _invPaintGen || snap) return;
+        if (gen !== _invPaintGen || painted) return;
         var live = document.getElementById('inventorySheetBody');
         if (!live) return;
-        live.innerHTML = '';
-        _invEmpty(live, 'Inventory could not load. Close this and try again.', null, null);
+        _invRetryState(live);
     });
 }
 
@@ -3612,6 +3694,9 @@ function _boot() {
             if (window._pendingInventoryOpen) {
                 window._pendingInventoryOpen = false;
                 window.openNookInventory();
+            } else if (document.getElementById('inventorySheetOverlay')) {
+                // Opened before sign-in finished: it drew the signed-out pane.
+                _paintInventoryTab(window._inventorySheetTab || 'ready');
             }
         } else if (tries > 40) {
             clearInterval(timer);
