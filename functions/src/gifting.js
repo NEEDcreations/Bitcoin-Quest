@@ -1710,6 +1710,21 @@ function hasReceiptFields(w) {
     return !!(w && (w.receiptMac || w.rollReceipt || w.periodId || w.commitment || Number(w.rollSchema) >= 3));
 }
 
+// A record must carry a verifiable commit-reveal (schema 3) receipt when it
+// says so (rollSchema >= 3 or any receipt field), and also when it could only
+// have been written by the schema 3 code: rollSpace 1e12 (schema 2 with that
+// space never shipped, schema 1 wins have no rollSpace or 1e7) or a
+// 1,000,000+ sat jackpot (schema 1 had no jackpot tiers). This stops a forged
+// or edited jackpot from being treated as a legacy row by stripping
+// rollSchema and the receipt fields.
+function requiresCommitRevealReceipt(w) {
+    if (!w) return false;
+    if (hasReceiptFields(w)) return true;
+    if (w.rollSpace != null && w.rollSpace !== '' && Number(w.rollSpace) >= ROLL_SPACE) return true;
+    const amount = Math.floor(Number(w.satsAmount != null ? w.satsAmount : w.amount) || 0);
+    return amount >= MANUAL_JACKPOT_MIN_SATS;
+}
+
 function cipherWinAudit(w) {
     if (w && w.source === 'faction_race') {
         return { rollOk: null, rollReason: 'faction', receiptOk: null };
@@ -1719,12 +1734,13 @@ function cipherWinAudit(w) {
     // Only commit-reveal (schema 3) records must carry a receipt. Schema 1
     // wins written by the live code before this ships have a roll but no
     // receipt, whatever their createdAt, so they are checked on the roll.
-    const schema3 = !!(w && Number(w.rollSchema) >= 3);
-    if ((rollMissing && !hasReceiptFields(w)) || (schema3 && (rollMissing || !w.receiptMac))) {
-        if (createdMs != null && createdMs < CIPHER_ROLL_CUTOVER_MS && rollMissing) {
+    const schema3 = requiresCommitRevealReceipt(w);
+    if ((rollMissing && !schema3) || (schema3 && (rollMissing || !w.receiptMac))) {
+        if (createdMs != null && createdMs < CIPHER_ROLL_CUTOVER_MS && rollMissing && !schema3) {
             return { rollOk: true, rollReason: 'legacy-no-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
         }
-        return { rollOk: false, rollReason: 'missing-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
+        // A record that must carry a receipt but does not: report the receipt as failed too.
+        return { rollOk: false, rollReason: 'missing-roll', expectedType: '', expectedAmount: 0, receiptOk: schema3 ? false : null };
     }
     const check = verifyCipherPrize({
         roll: w && w.roll,
@@ -1741,7 +1757,7 @@ function cipherWinAudit(w) {
     };
     const secret = cipherRollKey();
     if (w && (hasReceiptFields(w) || !rollMissing)) {
-        const schema3 = hasReceiptFields(w);
+        const schema3 = requiresCommitRevealReceipt(w);
         if (schema3 && !secretReady(secret)) {
             // A commit-reveal receipt cannot be checked without the secret.
             result.receiptOk = false;

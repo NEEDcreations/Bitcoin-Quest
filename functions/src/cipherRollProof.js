@@ -304,7 +304,13 @@ function auditOpen(secret, record, nowMs) {
 
     const schema = Number(rec.rollSchema || 0);
     const hasReceipt = !!(rec.periodId && rec.commitment && rec.receiptMac);
-    if (schema >= 3 || hasReceipt) {
+    // Schema 3 space (1e12) or a 1,000,000+ sat jackpot can only come from
+    // commit-reveal code, so a missing rollSchema or incomplete receipt does
+    // not make it a legacy record: it must pass the receipt checks (and fails
+    // them when the receipt fields are incomplete or stripped).
+    const schema3Space = rec.rollSpace != null && rec.rollSpace !== '' && Number(rec.rollSpace) >= ROLL_SPACE;
+    const jackpotAmount = Math.floor(Number(rec.satsAmount) || 0) >= 1000000;
+    if (schema >= 3 || hasReceipt || schema3Space || jackpotAmount) {
         if (!secret) {
             add('receipt-mac', false, 'no-secret');
             add('roll-recompute', false, 'no-secret');

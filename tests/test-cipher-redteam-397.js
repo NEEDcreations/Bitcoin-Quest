@@ -190,6 +190,77 @@ function schema3Win(f, extra) {
     }, extra || {});
 }
 
+const crypto = require('crypto');
+// Schema 3 jackpot receipts for unit tests. A real 1M or 10M open is a
+// 1-in-1e9 / 1-in-1e12 event, so it cannot be found by searching. Instead the
+// test harness forces ONLY the roll derivation (the HMAC labelled
+// bq-cipher-roll-v1) to roll 0 (10,000,000) or roll 1 (1,000,000) while the
+// receipt is built and while it is checked. The period seed, commitment and
+// receipt HMAC are computed for real by the production code, and prize,
+// MAC, commitment and roll-recompute checks all run unmocked. Every call
+// made while building or checking a jackpot receipt goes through
+// withForcedRoll; the stripped-downgrade regression checks below also run
+// with no override at all.
+function withForcedRoll(roll, fn) {
+    const orig = crypto.createHmac;
+    crypto.createHmac = function (alg, key) {
+        const h = orig.call(crypto, alg, key);
+        const ups = [];
+        const ou = h.update.bind(h);
+        const od = h.digest.bind(h);
+        h.update = function (d, e) { ups.push(Buffer.isBuffer(d) ? d.toString() : String(d)); return ou(d, e); };
+        h.digest = function (enc) {
+            if (ups.join('').indexOf('bq-cipher-roll-v1:') === 0) {
+                const b = Buffer.alloc(32);
+                b.writeBigUInt64BE(BigInt(roll), 0);
+                return enc ? b.toString(enc) : b;
+            }
+            return od(enc);
+        };
+        return h;
+    };
+    try { return fn(); } finally { crypto.createHmac = orig; }
+}
+function jackpotRoll(amount) { return amount === 10000000 ? 0 : 1; }
+// Builds a schema 3 jackpot win with a receipt signed by the production code.
+function jackpotWin(amount, extra) {
+    const cipherId = 'cipherJ' + amount;
+    const keyId = 'keyJ' + amount;
+    const opened = withForcedRoll(jackpotRoll(amount), function () {
+        return rollProof.openCipherReward(SECRET, { cipherId: cipherId, openerUid: 'opener1', keyId: keyId, nowMs: Date.now() });
+    });
+    const r = opened.reward;
+    if (r.rewardType !== 'sats' || r.satsAmount !== amount) throw new Error('forced roll did not give a ' + amount + ' jackpot');
+    return Object.assign({
+        uid: 'opener1', openerUid: 'opener1', username: 'a', amount: r.satsAmount, cipherId: cipherId, keyId: keyId,
+        roll: r.roll, rollSpace: r.rollSpace, rollSchema: r.rollSchema, periodId: r.periodId, commitment: r.commitment,
+        receiptMac: opened.receiptMac, rolledXp: 0, rolledTickets: 0,
+        rewardType: 'sats', status: 'pending', createdAt: ts(Date.now()),
+    }, extra || {});
+}
+// Async version: keeps the roll override installed until the promise settles.
+async function forcedFor(amount, fn) {
+    const roll = jackpotRoll(amount);
+    const orig = crypto.createHmac;
+    crypto.createHmac = function (alg, key) {
+        const h = orig.call(crypto, alg, key);
+        const ups = [];
+        const ou = h.update.bind(h);
+        const od = h.digest.bind(h);
+        h.update = function (d, e) { ups.push(Buffer.isBuffer(d) ? d.toString() : String(d)); return ou(d, e); };
+        h.digest = function (enc) {
+            if (ups.join('').indexOf('bq-cipher-roll-v1:') === 0) {
+                const b = Buffer.alloc(32);
+                b.writeBigUInt64BE(BigInt(roll), 0);
+                return enc ? b.toString(enc) : b;
+            }
+            return od(enc);
+        };
+        return h;
+    };
+    try { return await fn(); } finally { crypto.createHmac = orig; }
+}
+
 // ── Finding 1: schema 1 wins written after the old cutover stay payable ──
 test('F1: schema 1 manual win (>= 1,000 sats, roll stored, no receipt) created after the old cutover can be marked paid', async function () {
     // roll 1 maps to the 1,000,000 sat tier; use a schema 1 roll that matches a manual prize.
@@ -384,11 +455,15 @@ test('F5: manual jackpots (1,000,000+ sats) are not added to the monthly auto-pa
     const g = read('functions/src/gifting.js');
     assert.ok(/const JACKPOT_OUTSIDE_MONTHLY_BUDGET = true;/.test(g), 'one-line switch present');
     for (const amount of [1000000, 10000000]) {
-        // Schema 3 space: roll 0 is the 10,000,000 tier, roll 1 the 1,000,000 tier.
-        // Written as a schema 1 style row (roll, no receipt) so the prize check applies.
-        const jackpot = { uid: 'u1', username: 'a', amount: amount, roll: amount === 10000000 ? 0 : 1, rollSpace: 1000000000000, rewardType: 'sats', status: 'pending', createdAt: ts(Date.now()) };
+        // Real schema 3 jackpot win: roll, rollSpace 1e12, rollSchema 3 and a
+        // receipt signed for that exact open (see jackpotWin below).
+        const jackpot = jackpotWin(amount);
+        assert.strictEqual(jackpot.rollSchema, 3);
+        assert.strictEqual(jackpot.rollSpace, 1000000000000);
+        assert.ok(jackpot.receiptMac && jackpot.periodId && jackpot.commitment, 'jackpot fixture carries a receipt');
+        assert.strictEqual(withForcedRoll(jackpotRoll(amount), function () { return rollProof.auditOpen(SECRET, jackpot, Date.now()).ok; }), true, amount + ' jackpot receipt verifies');
         resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/j1': jackpot }));
-        await mark('j1');
+        await forcedFor(amount, function () { return mark('j1'); });
         assert.strictEqual(win('j1').status, 'paid');
         assert.strictEqual(committed(), 1000, amount + ' jackpot not counted');
         assert.ok(!win('j1').sharedBudgetMonth, 'no budget month stamp');
@@ -400,6 +475,128 @@ test('F5: manual jackpots (1,000,000+ sats) are not added to the monthly auto-pa
     resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/m1': schema3Win(f) }));
     await mark('m1');
     assert.strictEqual(committed(), 1000 + f.opened.reward.satsAmount);
+});
+
+// ── Re-review finding 1: receipt downgrade by stripping rollSchema ──
+// Forged jackpot exactly as Red Team probed it: rollSpace 1e12 kept, rollSchema
+// and receipt fields stripped (optionally periodId left behind).
+function forgedJackpot(amount, keepPeriodId) {
+    const w = {
+        uid: 'opener1', openerUid: 'opener1', username: 'a', cipherId: 'cipherF' + amount, keyId: 'keyF' + amount,
+        amount: amount, satsAmount: amount, roll: amount === 10000000 ? 0 : 5, rollSpace: 1000000000000,
+        rewardType: 'sats', status: 'pending', createdAt: ts(Date.now()),
+    };
+    if (keepPeriodId) w.periodId = '2026-12-18';
+    return w;
+}
+async function listRow(id) {
+    const res = await gifting.adminListCipherWins.run({}, ADMIN);
+    return res.wins.find(function (x) { return x.id === id; });
+}
+
+test('R1: stripped-rollSchema 1M and 10M jackpots are rejected by auditOpen, cipherWinAudit and adminMarkCipherWinPaid', async function () {
+    for (const amount of [1000000, 10000000]) {
+        for (const keepPeriodId of [false, true]) {
+            const label = amount + (keepPeriodId ? ' (periodId kept)' : ' (all receipt fields stripped)');
+            const forged = forgedJackpot(amount, keepPeriodId);
+            assert.strictEqual(forged.rollSpace, 1000000000000);
+            assert.ok(!('rollSchema' in forged));
+            // The roll itself matches the claimed jackpot, so only the missing receipt can refuse it.
+            const { verifyCipherPrize } = require(path.join(fnRoot, 'src/cipherReward'));
+            assert.strictEqual(verifyCipherPrize({ roll: forged.roll, rollSpace: forged.rollSpace, rewardType: 'sats', satsAmount: amount }).ok, true);
+
+            // No override anywhere in this loop: real auditOpen, real cipherWinAudit, real mark paid.
+            assert.strictEqual(rollProof.auditOpen(SECRET, forged, Date.now()).ok, false, 'auditOpen rejects ' + label);
+
+            resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d1': forged }));
+            const row = await listRow('d1');
+            assert.ok(row, 'row listed ' + label);
+            assert.strictEqual(row.rollOk, false, 'cipherWinAudit rollOk false for ' + label);
+            assert.strictEqual(row.receiptOk, false, 'cipherWinAudit receiptOk false for ' + label);
+
+            const e = await rejects(mark('d1'));
+            assert.ok(e && e.code === 'failed-precondition', 'adminMarkCipherWinPaid refuses ' + label);
+            assert.strictEqual(win('d1').status, 'pending', 'not marked paid ' + label);
+            assert.ok(!audit('d1'), 'no audit log ' + label);
+            assert.strictEqual(committed(), 1000, 'budget unchanged ' + label);
+
+            // Same downgrade on the cipher open itself (adminListCipherWins({ cipherId })).
+            const openDoc = Object.assign({}, forged, { ownerId: 'opener1', openedBy: 'opener1', openedWithKeyId: forged.keyId, status: 'opened', openedAt: ts(Date.now()) });
+            resetDb({ ['locked_ciphers/' + forged.cipherId]: openDoc });
+            const res = await gifting.adminListCipherWins.run({ cipherId: forged.cipherId }, ADMIN);
+            assert.strictEqual(res.open.rollOk, false, 'open audit rollOk false for ' + label);
+            assert.strictEqual(res.open.receiptOk, false, 'open audit receiptOk false for ' + label);
+        }
+
+        // Signed jackpot receipt (harness-forced roll): passes auditOpen, the win list and mark paid.
+        const good = jackpotWin(amount);
+        await forcedFor(amount, async function () {
+            assert.strictEqual(rollProof.auditOpen(SECRET, good, Date.now()).ok, true, amount + ' signed jackpot receipt verifies');
+            resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d2': good }));
+            const row = await listRow('d2');
+            assert.strictEqual(row.rollOk, true, amount + ' signed jackpot rollOk');
+            assert.strictEqual(row.receiptOk, true, amount + ' signed jackpot receiptOk');
+            await mark('d2');
+            assert.strictEqual(win('d2').status, 'paid');
+        });
+        // Without the override the same receipt fails the roll recompute, so the override is not hiding a bypass.
+        assert.strictEqual(rollProof.auditOpen(SECRET, good, Date.now()).ok, false, amount + ' forced-roll receipt fails real recompute');
+
+        // Signed jackpot with rollSchema stripped but receipt kept: still checked, still passes when genuine,
+        // and fails when the receipt is then stripped too.
+        const noSchema = jackpotWin(amount);
+        delete noSchema.rollSchema;
+        await forcedFor(amount, async function () {
+            resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d6': noSchema }));
+            await mark('d6');
+            assert.strictEqual(win('d6').status, 'paid', amount + ' genuine receipt without rollSchema still payable');
+        });
+    }
+
+    // Real small-tier schema 3 receipt: happy path stays good.
+    const smallOk = findOpen(function (r) { return r.rewardType === 'sats' && r.satsAmount >= 1000 && r.satsAmount < 1000000; }, 'cipherH');
+    const goodSmall = schema3Win(smallOk);
+    assert.strictEqual(rollProof.auditOpen(SECRET, goodSmall, Date.now()).ok, true, 'real small schema 3 receipt verifies');
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d7': goodSmall }));
+    let row = await listRow('d7');
+    assert.strictEqual(row.rollOk, true);
+    assert.strictEqual(row.receiptOk, true);
+    await mark('d7');
+    assert.strictEqual(win('d7').status, 'paid');
+
+    // Other downgrade shapes: rollSpace 1e12 kept with rollSchema and receipt stripped on a
+    // non-jackpot schema 3 win, and a 10M jackpot with rollSpace stripped too.
+    const small = schema3Win(smallOk);
+    delete small.rollSchema; delete small.receiptMac; delete small.periodId; delete small.commitment;
+    assert.strictEqual(rollProof.auditOpen(SECRET, small, Date.now()).ok, false, 'auditOpen rejects stripped schema 3 space row');
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d3': small }));
+    let e = await rejects(mark('d3'));
+    assert.ok(e && e.code === 'failed-precondition', 'stripped schema 3 space row refused');
+
+    const noSpace = forgedJackpot(10000000, false);
+    delete noSpace.rollSpace;
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d4': noSpace }));
+    e = await rejects(mark('d4'));
+    assert.ok(e && e.code === 'failed-precondition', '10M with rollSpace stripped refused');
+
+    // A jackpot amount with rollSpace AND rollSchema stripped but a roll kept is refused too.
+    const bigNoSpace = forgedJackpot(1000000, true);
+    delete bigNoSpace.rollSpace;
+    assert.strictEqual(rollProof.auditOpen(SECRET, bigNoSpace, Date.now()).ok, false);
+
+    // Legitimate schema 1 wins (no rollSpace or 1e7, under 1,000,000) stay payable.
+    const { verifyCipherPrize } = require(path.join(fnRoot, 'src/cipherReward'));
+    let roll = null;
+    for (let r = 0; r < 10000000 && roll == null; r++) {
+        if (verifyCipherPrize({ roll: r, rewardType: 'sats', satsAmount: 5000 }).ok) roll = r;
+    }
+    assert.ok(roll != null);
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d5': { uid: 'u1', username: 'a', amount: 5000, roll: roll, status: 'pending', createdAt: ts(Date.now()) } }));
+    await mark('d5');
+    assert.strictEqual(win('d5').status, 'paid', 'schema 1 win without rollSpace still payable');
+    resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/d8': { uid: 'u1', username: 'a', amount: 5000, roll: roll, rollSpace: 10000000, rollSchema: 1, status: 'pending', createdAt: ts(Date.now()) } }));
+    await mark('d8');
+    assert.strictEqual(win('d8').status, 'paid', 'schema 1 win with rollSpace 1e7 still payable');
 });
 
 (async function () {
