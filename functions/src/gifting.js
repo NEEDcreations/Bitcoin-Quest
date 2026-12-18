@@ -1083,6 +1083,12 @@ const decryptCipher = functionsV1.runWith({
             t.set(shareRef, {
                 paid: true,
                 senderUid: shareSender,
+                // The roll and receipt are derived from the opener and key, so
+                // the auditor needs these plus the prize to check the share.
+                openerUid: uid,
+                keyId: keyId,
+                rewardType: sharePlan.prize.rewardType,
+                satsAmount: sharePlan.prize.satsAmount || 0,
                 openerName: safeName(user.username),
                 cipherId: cipherId,
                 cipherLabel: cipher.label || '',
@@ -1680,6 +1686,9 @@ async function readAllDocs(refs) {
 // created before it is a legacy record that cannot be checked, so it may
 // still be marked paid. Anything created after it must carry a verifiable
 // roll and receipt.
+// Manual wins at or above this are the 1,000,000 and 10,000,000 sat jackpots.
+const MANUAL_JACKPOT_MIN_SATS = 1000000;
+
 const CIPHER_ROLL_CUTOVER_MS = Date.parse('2026-12-17T21:30:00.000Z');
 
 function winCreatedMs(w) {
@@ -1707,8 +1716,11 @@ function cipherWinAudit(w) {
     }
     const rollMissing = !w || w.roll == null || w.roll === '';
     const createdMs = winCreatedMs(w);
-    const postCutover = createdMs != null && createdMs >= CIPHER_ROLL_CUTOVER_MS;
-    if ((rollMissing && !hasReceiptFields(w)) || (postCutover && (!hasReceiptFields(w) || rollMissing))) {
+    // Only commit-reveal (schema 3) records must carry a receipt. Schema 1
+    // wins written by the live code before this ships have a roll but no
+    // receipt, whatever their createdAt, so they are checked on the roll.
+    const schema3 = !!(w && Number(w.rollSchema) >= 3);
+    if ((rollMissing && !hasReceiptFields(w)) || (schema3 && (rollMissing || !w.receiptMac))) {
         if (createdMs != null && createdMs < CIPHER_ROLL_CUTOVER_MS && rollMissing) {
             return { rollOk: true, rollReason: 'legacy-no-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
         }
@@ -1805,12 +1817,7 @@ const adminListCipherWins = functionsV1.runWith({
         const byCipher = await db.collection('cipher_wins').where('cipherId', '==', wantId).get();
         if (cipherSnap.exists) {
             const c = cipherSnap.data() || {};
-            const audit = cipherWinAudit({
-                roll: c.roll,
-                rollSpace: c.rollSpace,
-                rewardType: c.rewardType,
-                satsAmount: c.satsAmount,
-            });
+            const audit = cipherWinAudit(Object.assign({ cipherId: wantId, createdAt: c.openedAt }, c));
             open = {
                 cipherId: wantId,
                 status: c.status || '',
@@ -1890,6 +1897,8 @@ const adminMarkCipherWinPaid = functionsV1.runWith({
     serviceAccount: runtimeSa('adminMarkCipherWinPaid'),
 }).https.onCall(async (data, context) => {
     requireAdmin(context);
+    const secondFactor = require('./secondFactor');
+    await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminMarkCipherWinPaid');
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
     const winRef = db.collection('cipher_wins').doc(winId);
@@ -1956,7 +1965,11 @@ const adminMarkCipherWinPaid = functionsV1.runWith({
         // (Admin SDK / console writes only) is treated as not counted.
         const rawStamp = String(win.sharedBudgetMonth || '');
         const reservedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawStamp) && rawStamp <= budgetPre.monthKey ? rawStamp : '';
-        const countNow = !reservedMonth;
+        // Manual jackpots (1,000,000+ sats) are paid out of band and sit
+        // outside the monthly auto-pay budget. Set to false to count them.
+        const JACKPOT_OUTSIDE_MONTHLY_BUDGET = true;
+        const outsideBudget = JACKPOT_OUTSIDE_MONTHLY_BUDGET && Math.floor(Number(amount) || 0) >= MANUAL_JACKPOT_MIN_SATS;
+        const countNow = !reservedMonth && !outsideBudget;
         const committedBefore = monthlyBudget.committedOf(budgetDoc, budgetPre.seedSats);
         let committedAfter = committedBefore;
         if (countNow) {
@@ -1980,7 +1993,7 @@ const adminMarkCipherWinPaid = functionsV1.runWith({
             prevStatus: String(win.status || ''),
             month: budgetPre.monthKey,
             reservedMonth: reservedMonth,
-            countedMonth: reservedMonth || budgetPre.monthKey,
+            countedMonth: reservedMonth || (countNow ? budgetPre.monthKey : ''),
             addedSats: countNow ? Math.max(0, Math.floor(Number(amount) || 0)) : 0,
             committedBefore: committedBefore,
             committedAfter: committedAfter,

@@ -113,17 +113,34 @@ Module._load = function (req) {
     return origLoad.apply(this, arguments);
 };
 const gifting = require(path.join(fnRoot, 'src/gifting.js'));
+// adminMarkCipherWinPaid requires a fresh admin step-up; the fake store below
+// gets a fresh TOTP proof for admin1 before every mark call.
+require(path.join(fnRoot, 'src/secondFactor.js')).initSecondFactor({
+    db: fake.db, admin: fakeAdmin, HttpsError: Module.createRequire(path.join(fnRoot, 'src/gifting.js'))('firebase-functions/v1').https.HttpsError,
+});
+const STEP_PROOF = 'b'.repeat(32);
+function seedStepUp() {
+    const now = Date.now();
+    fake.db.store['totp_secrets/admin1'] = { enabled: true, enabledAt: now - 3 * 86400000 };
+    fake.db.store['totp_fresh_proofs/admin1_adminMarkCipherWinPaid'] = {
+        uid: 'admin1', action: 'adminMarkCipherWinPaid', proofId: STEP_PROOF, consumed: false,
+        verifiedAtMs: now, expiresAtMs: now + 300000,
+    };
+}
 const factionJobs = require(path.join(fnRoot, 'src/factionRaceJobs.js'));
 Module._load = origLoad;
 
-const ADMIN = { auth: { uid: 'admin1', token: { admin: true, firebase: { sign_in_provider: 'password' } } }, app: {} };
+const ADMIN = { auth: { uid: 'admin1', token: { admin: true, auth_time: Math.floor(Date.now() / 1000), firebase: { sign_in_provider: 'password' } } }, app: {} };
 const PLAYER = { auth: { uid: 'p1', token: { firebase: { sign_in_provider: 'password' } } }, app: {} };
 
 function monthDoc(committed) { const o = {}; o[BKEY] = { committedSats: committed, otherSats: 0, cipherCaughtUp: true }; return o; }
 function committed() { return (fake.db.store[BKEY] || {}).committedSats; }
 function win(id) { return fake.db.store['cipher_wins/' + id]; }
 function audit(id) { return fake.db.store['admin_audit_log/cipher_win_paid_' + id]; }
-async function mark(id, ctx) { return gifting.adminMarkCipherWinPaid.run({ winId: id }, ctx || ADMIN); }
+async function mark(id, ctx) {
+    if (!ctx) seedStepUp();
+    return gifting.adminMarkCipherWinPaid.run(ctx ? { winId: id } : { winId: id, freshProofId: STEP_PROOF }, ctx || ADMIN);
+}
 async function rejects(p) { try { await p; return null; } catch (e) { return e; } }
 
 test('counted when not counted: claimable win with no sharedBudgetMonth adds its amount and stamps the month', async function () {
@@ -597,8 +614,10 @@ test('blocker 2: legacy pre-cutover win with no roll can be marked paid; post-cu
         assert.strictEqual(win('l6').status, 'paid');
 
         resetDb(Object.assign(monthDoc(1000), { 'cipher_wins/l7': { uid: 'u1', username: 'a', amount: 500, roll: 331, status: 'pending', createdAt: ts(CUTOVER + 60000) } }));
-        e = await rejects(mark('l7'));
-        assert.ok(e && e.code === 'failed-precondition', 'post-cutover win without receipt refused');
+        // Schema 1 win (roll stored, no receipt) written after the old cutover
+        // but before the schema 3 deploy: checked on the roll and payable.
+        await mark('l7');
+        assert.strictEqual(win('l7').status, 'paid', 'schema 1 win with a matching roll after the old cutover is payable');
 
         const f = findSenderOpen(1000);
         const tampered = Object.assign({ uid: 'opener1', username: 'a', amount: f.opened.reward.satsAmount, cipherId: 'cipherS' + f.i, keyId: 'keyS' + f.i, status: 'pending', createdAt: ts(Date.now()) }, receiptFields(f.opened));

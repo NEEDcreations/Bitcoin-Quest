@@ -118,7 +118,11 @@ async function loadTargets(db, opts) {
 function recordFor(row) {
     const data = Object.assign({ cipherId: row.kind === 'cipher' ? row.id : (row.data.cipherId || row.id) }, row.data);
     if (row.kind === 'win' && !data.openerUid) data.openerUid = data.uid || '';
-    if (row.kind === 'share' && !data.openerUid) data.openerUid = data.openerUid || '';
+    if (row.kind === 'share') {
+        // Older share rows stored the prize as prizeRewardType / prizeSats.
+        if (!data.rewardType && data.prizeRewardType) data.rewardType = data.prizeRewardType;
+        if (data.satsAmount == null && data.prizeSats != null) data.satsAmount = data.prizeSats;
+    }
     return data;
 }
 

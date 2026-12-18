@@ -48,7 +48,12 @@ const DEFAULT_BUCKET = process.env.BQ_DEFAULT_BUCKET || 'bitcoin-education-archi
 const BACKUP_BUCKET = process.env.BQ_BACKUP_BUCKET || (PROJECT + '-backups');
 const SNAPSHOT_BUCKET = process.env.BQ_KILLSWITCH_EXPORT_BUCKET || 'bitcoin-education-archive-killswitch-exports';
 // Set BQ_DEPLOYER_SA to the deploy identity's email when printing commands.
-const DEPLOYER = process.env.BQ_DEPLOYER_SA || '<deployer-sa-email>';
+// The deployer is pinned per project: live rufus2-deploy, staging staging-tester.
+const PINNED_DEPLOYERS = {
+    'bitcoin-education-archive': 'rufus2-deploy@bitcoin-education-archive.iam.gserviceaccount.com',
+    'bitcoin-quest-staging': 'staging-tester@bitcoin-quest-staging.iam.gserviceaccount.com',
+};
+const DEPLOYER = process.env.BQ_DEPLOYER_SA || PINNED_DEPLOYERS[PROJECT] || '<deployer-sa-email>';
 const NEVER_DEPLOY = ['adminApproveFactionPayout'];
 
 // Lowest risk first. Wallet-paying functions go last.
