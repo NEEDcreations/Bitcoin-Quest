@@ -34,8 +34,9 @@ const PREMIUM_STREAK_FREEZES_PER_MONTH = 2;
 // Missed days one Premium freeze covers. 1 = the streak survives when exactly
 // one day was missed (dayDiff 2), the same as a saved shop freeze.
 const PREMIUM_FREEZE_MISSED_DAYS_COVERED = 1;
-// Trial and referral-week Premium count as eligible. Phil may exclude them.
-const TRIAL_AND_REFERRAL_WEEK_ELIGIBLE = true;
+// Trial and referral-week Premium are not eligible (Phil, Dec 18, 2026: paid
+// Premium only, the same rule as Embers).
+const TRIAL_AND_REFERRAL_WEEK_ELIGIBLE = false;
 // Founders also get the Premium badge (plus the Founders' badge). Phil may change.
 const FOUNDERS_ALSO_GET_PREMIUM_BADGE = true;
 // Badges are NOT removed when Premium ends. Phil may decide to remove them;
@@ -67,7 +68,8 @@ function perksOpen(nowMs, perksStartAtMs) {
 
 // perksStartAtMs: pass the config value when it was read; omitted = default.
 //
-// Perk eligibility: active Premium (any plan, Founders, trial) or an admin.
+// Perk eligibility: active paid Premium (any plan, Founders; not free trial or
+// referral week) or an admin.
 // Before perksStartAtMs nobody is eligible.
 function perkStatus(ent, token, nowMs, perksStartAtMs) {
     const s = premium.summarize(ent || {}, nowMs);

@@ -428,6 +428,100 @@ t('client freeze count uses the ET month, not local time', function () {
     }
 });
 
+// ======== Paid-only exclusion (Phil, Dec 18, 2026): free trial and referral week excluded ========
+t('paid-only: trial and referral-week Premium are not eligible', function () {
+    assert.strictEqual(perks.TRIAL_AND_REFERRAL_WEEK_ELIGIBLE, false);
+});
+
+const paidEnt = { subscriptionUntilMs: AFTER + 30 * DAY, subscriptionPlan: 'monthly', autoRenew: true, stripeSubscriptionId: 'sub_p' };
+const prepaidEnt = { prepaidUntilMs: AFTER + 60 * DAY, prepaidPlan: 'months' };
+const trialEnt = { subscriptionUntilMs: AFTER + 20 * DAY, trialUntilMs: AFTER + 7 * DAY, autoRenew: true, stripeSubscriptionId: 'sub_t', subscriptionPlan: 'monthly' };
+const refWeekEnt = { prepaidUntilMs: AFTER + 40 * DAY, referralWeekUntilMs: AFTER + 7 * DAY };
+const refWeekFlagEnt = { prepaidUntilMs: AFTER + 40 * DAY, referralWeek: true };
+const visitMissedOne = { lastVisit: '2027-01-08', streak: 5 };
+
+function perkCase(label, ent, wantEligible) {
+    const st = perks.perkStatus(ent, {}, AFTER);
+    assert.strictEqual(st.eligible, wantEligible, label + ' eligible');
+    if (wantEligible) {
+        assert.ok(perks.flairFor(st), label + ' flair');
+        assert.ok(perks.badgesFor(st).indexOf('premium_member') >= 0, label + ' Premium badge');
+    } else {
+        assert.strictEqual(perks.flairFor(st), null, label + ' no flair');
+        assert.deepStrictEqual(perks.badgesFor(st), [], label + ' no badges');
+        assert.strictEqual(perks.entitlementFlairWrite(ent, AFTER, null), null, label + ' entitlement write gives no flair');
+    }
+    assert.strictEqual(perks.premiumFreezeApplies(visitMissedOne, '2027-01-10', st.eligible, AFTER), wantEligible, label + ' freeze');
+}
+
+t('paid-only: paid Premium (card, prepaid, Founders) gets freezes, flair and badges', function () {
+    perkCase('paid card', paidEnt, true);
+    perkCase('paid prepaid', prepaidEnt, true);
+    perkCase('Founders', { founders: true }, true);
+    assert.deepStrictEqual(perks.flairFor(perks.perkStatus(paidEnt, {}, AFTER)), { kind: 'premium', expiresAtMs: AFTER + 30 * DAY });
+    assert.deepStrictEqual(perks.badgesFor(perks.perkStatus({ founders: true }, {}, AFTER)), ['premium_member', 'premium_founders']);
+    assert.strictEqual(premium.embersGrantAllowed(paidEnt, AFTER), true, 'Embers allows paid');
+});
+
+t('paid-only: free trial player is excluded from freezes, flair and badges', function () {
+    assert.strictEqual(premium.summarize(trialEnt, AFTER).active, true, 'trial is active Premium');
+    assert.strictEqual(premium.embersGrantAllowed(trialEnt, AFTER), false, 'Embers excludes trial');
+    perkCase('trial', trialEnt, false);
+    assert.strictEqual(perks.perkStatus(trialEnt, {}, AFTER + 8 * DAY).eligible, true, 'after trial');
+});
+
+t('paid-only: referral-week player is excluded from freezes, flair and badges', function () {
+    assert.strictEqual(premium.embersGrantAllowed(refWeekEnt, AFTER), false, 'Embers excludes referral week');
+    perkCase('referral week', refWeekEnt, false);
+    perkCase('referral week flag', refWeekFlagEnt, false);
+    assert.strictEqual(perks.perkStatus(refWeekEnt, {}, AFTER + 8 * DAY).eligible, true, 'after referral week');
+});
+
+t('paid-only: non-Premium player is excluded', function () {
+    perkCase('non-Premium', null, false);
+    perkCase('expired', { subscriptionUntilMs: AFTER - DAY, subscriptionPlan: 'monthly' }, false);
+});
+
+t('paid-only: admin claim still counts for a non-Premium admin', function () {
+    assert.strictEqual(perks.perkStatus(null, { admin: true }, AFTER).eligible, true);
+});
+
+ta('paid-only: getPremiumStatus sync clears flair for trial and referral week, keeps it for paid', async function () {
+    for (const [uid, ent, wantFlair] of [['paidp', paidEnt, true], ['trialp', trialEnt, false], ['refp', refWeekEnt, false], ['nonep', null, false]]) {
+        const db = makeDb();
+        if (ent) db.store.set('premium_entitlements/' + uid, ent);
+        db.store.set('users/' + uid, { username: uid, premiumFlair: { kind: 'premium', expiresAtMs: AFTER + 20 * DAY } });
+        const res = await handlers(db, AFTER).getPremiumStatus({}, { auth: { uid: uid, token: {} } });
+        const flair = db.store.get('users/' + uid).premiumFlair;
+        if (wantFlair) assert.ok(flair, uid + ' flair kept');
+        else assert.strictEqual(flair, null, uid + ' flair cleared');
+        if (res && res.premiumPerks) assert.strictEqual(res.premiumPerks.eligible, wantFlair, uid + ' premiumPerks.eligible');
+    }
+});
+
+t('paid-only client: freeze row and freeze wait follow the server flair, not users.premium.active', function () {
+    const twoAgo = new Date(AFTER - (5 + 48) * 3600000).toISOString().slice(0, 10);
+    const base = { streak: 5, lastVisit: twoAgo };
+    const run = function (u, admin) {
+        const ctx = clientCtx(AFTER, Object.assign({}, base, u), admin === true);
+        vm.runInContext(extractFn(read('ranking.js'), 'function _premiumFreezeMaySave('), ctx);
+        return { stat: ctx._premiumFreezeStatHtml(5), may: ctx._premiumFreezeMaySave(5) };
+    };
+    const paid = run({ premium: { active: true, expiresAtMs: AFTER + 30 * DAY }, premiumFlair: { kind: 'premium', expiresAtMs: AFTER + 30 * DAY } });
+    assert.ok(paid.stat.indexOf('Premium streak freezes') >= 0, 'paid sees freeze row');
+    assert.strictEqual(paid.may, true, 'paid freeze wait');
+    const trial = run({ premium: { active: true, inTrial: true, expiresAtMs: AFTER + 20 * DAY } });
+    assert.strictEqual(trial.stat, '', 'trial sees no freeze row');
+    assert.strictEqual(trial.may, false, 'trial no freeze wait');
+    const refw = run({ premium: { active: true, expiresAtMs: AFTER + 40 * DAY } });
+    assert.strictEqual(refw.stat, '', 'referral week sees no freeze row');
+    assert.strictEqual(refw.may, false, 'referral week no freeze wait');
+    const none = run({ premium: { active: false } });
+    assert.strictEqual(none.stat, '', 'non-Premium sees no freeze row');
+    const admin = run({}, true);
+    assert.ok(admin.stat.indexOf('Premium streak freezes') >= 0, 'admin sees freeze row');
+});
+
 (async function () {
     for (const a of asyncTests) {
         try { await a.fn(); passed++; console.log('  ok  ' + a.name); }

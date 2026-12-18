@@ -5842,9 +5842,10 @@ function _premiumFreezeMaySave(oldStreak) {
         var twoAgo = new Date(now - (5 + 48) * 3600000).toISOString().slice(0, 10);
         if (String(u.lastVisit || '') !== twoAgo) return false;
         var flair = (typeof window._premiumFlairFromProfile === 'function') ? window._premiumFlairFromProfile(u, { isAdminClaim: window._isAdminClaim === true, now: now }) : null;
-        var prem = u.premium || {};
-        var premActive = prem.active === true && (!prem.expiresAtMs || Number(prem.expiresAtMs) > now);
-        if (!flair && !premActive && window._isAdminClaim !== true) return false;
+        // Paid Premium only: the server-written flair (or the admin claim) marks
+        // eligibility. users.premium.active is also true in a free trial or
+        // referral week, which get no Premium freezes.
+        if (!flair && window._isAdminClaim !== true) return false;
         var rec = u.premiumStreakFreezes || {};
         var mk = _premiumEtMonthKey();
         if (rec.month && mk && rec.month === mk && (Math.floor(Number(rec.used)) || 0) >= 2) return false;
@@ -5870,9 +5871,10 @@ function _premiumFreezeStatHtml(streak) {
         if (!u) return '';
         var now = Date.now();
         var flair = (typeof window._premiumFlairFromProfile === 'function') ? window._premiumFlairFromProfile(u, { isAdminClaim: window._isAdminClaim === true, now: now }) : null;
-        var prem = u.premium || {};
-        var premActive = prem.active === true && (!prem.expiresAtMs || Number(prem.expiresAtMs) > now);
-        if (!flair && !premActive && window._isAdminClaim !== true) return '';
+        // Paid Premium only: the server-written flair (or the admin claim) marks
+        // eligibility. users.premium.active is also true in a free trial or
+        // referral week, which get no Premium freezes.
+        if (!flair && window._isAdminClaim !== true) return '';
         var perMonth = 2; // mirrors PREMIUM_STREAK_FREEZES_PER_MONTH (functions/src/premiumStreakFlair.js)
         var monthKey = '';
         try {
