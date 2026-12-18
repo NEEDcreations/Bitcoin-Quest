@@ -676,14 +676,39 @@ function _dismissGiftingChild(overlayOrId, reason) {
     if (!entry) {
         var el = typeof overlayOrId === 'string' ? document.getElementById(id) : overlayOrId;
         if (el && el.parentNode) el.remove();
-        return;
+        return false;
     }
+    var wentBack = false;
     if (reason !== 'back' && entry.pushed && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         entry.pushed = false;
         _giftingIgnorePop++;
-        try { history.back(); } catch (err) { _giftingIgnorePop--; }
+        try { history.back(); wentBack = true; } catch (err) { _giftingIgnorePop--; }
     }
     _finishGiftingChild(entry);
+    return wentBack;
+}
+
+// Closing a gifting layer (Inventory sheet, Send keys picker) calls
+// history.back(). That popstate reaches popup-stack.js a moment later, and
+// popup-stack closes whatever layer is on top by then. Anything opened right
+// after the close (Daily Spin wheel, Global Chat) was removed again, so the
+// button looked dead. Run the next step only after that popstate has landed.
+function _afterGiftingHistorySettles(wentBack, next) {
+    if (!wentBack || typeof window.addEventListener !== 'function') { next(); return; }
+    var done = false;
+    var timer = null;
+    function finish() {
+        if (done) return;
+        done = true;
+        window.removeEventListener('popstate', onPop);
+        if (timer) clearTimeout(timer);
+        // Let every popstate listener for this event run before opening.
+        setTimeout(next, 0);
+    }
+    function onPop() { finish(); }
+    window.addEventListener('popstate', onPop);
+    // Safety net if the browser never delivers the popstate.
+    timer = setTimeout(finish, 600);
 }
 
 function _topGiftingChild() {
@@ -1770,7 +1795,13 @@ function _lockedCipherNote(parent, label) {
     chat.textContent = 'Open Global Chat';
     chat.style.cssText = 'margin-top:8px;min-height:40px;padding:8px 12px;background:transparent;border:1px solid var(--link);border-radius:8px;color:var(--link);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;';
     chat.onclick = function() {
-        if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        var wentBack = false;
+        if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+            wentBack = window.closeInventorySheet();
+        }
+        _afterGiftingHistorySettles(wentBack, function() {
+            if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        });
     };
     note.appendChild(text);
     note.appendChild(chat);
@@ -1842,6 +1873,13 @@ function _installPeopleStacking() {
 }
 
 function _openChatForKeys() {
+    // Called from the Inventory Ciphers & Keys tab: the sheet (z-index 480002+)
+    // stayed open above chat (250000), so chat opened hidden behind it.
+    if (document.getElementById('inventorySheetOverlay')) {
+        var wentBack = window.closeInventorySheet();
+        _afterGiftingHistorySettles(wentBack, _openChatForKeys);
+        return;
+    }
     _installPeopleStacking();
     _closeCoversForPeople();
     _restorePanelZ('chatOverlay');
@@ -2087,7 +2125,13 @@ function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
             chat.textContent = 'Open Global Chat';
             chat.style.cssText = 'padding:8px 12px;border-radius:8px;border:1px solid var(--link);background:transparent;color:var(--link);font-weight:800;';
             chat.onclick = function() {
-                if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                var wentBack = false;
+                if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+                    wentBack = window.closeInventorySheet();
+                }
+                _afterGiftingHistorySettles(wentBack, function() {
+                    if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                });
             };
             card.appendChild(chat);
         }
@@ -2674,8 +2718,8 @@ window.showPeerPickerForKeys = async function(keyIds) {
         noneActions.className = 'kc-help-actions';
         noneActions.style.marginBottom = '10px';
         noneActions.appendChild(_peopleLink('Open Global Chat', function() {
-            _dismissGiftingChild(overlay);
-            _openChatForKeys();
+            var wentBack = _dismissGiftingChild(overlay);
+            _afterGiftingHistorySettles(wentBack, _openChatForKeys);
         }));
         noneActions.appendChild(_peopleLink('Open Leaderboard', function() {
             _dismissGiftingChild(overlay);
@@ -3145,13 +3189,18 @@ function _invEmpty(body, text, actionLabel, run) {
         box.appendChild(button);
     }
     body.appendChild(box);
-    _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+    if (actionLabel === 'Daily Spin') _setSheetPrimary(null, null);
+    else _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+}
+
+function _showDailySpin() {
+    if (typeof showSpinWheel === 'function') showSpinWheel();
+    else _toast('Daily Spin is still loading.');
 }
 
 function _openDailySpin() {
-    window.closeInventorySheet();
-    if (typeof showSpinWheel === 'function') showSpinWheel();
-    else _toast('Daily Spin is still loading.');
+    var wentBack = window.closeInventorySheet();
+    _afterGiftingHistorySettles(wentBack, _showDailySpin);
 }
 
 function _openNookShop() {
@@ -3512,7 +3561,7 @@ function _openInventorySheet(returnFocus) {
 }
 
 window.closeInventorySheet = function(reason) {
-    _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
+    return _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
 };
 
 // Escape closes the sheet only when it is the front layer. A gift opened from
