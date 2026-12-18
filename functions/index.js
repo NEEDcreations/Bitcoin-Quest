@@ -3837,20 +3837,34 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
             const dailyUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().total || 0) : 0;
             const unverifiedUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().unverified || 0) : 0;
             let grant;
-            let xpBoost = { doubled: false, until: doubleXp.untilMillis(userData), base: pts, boosted: pts };
+            let xpBoost;
+            let xpPlan;
+            // Legacy doubled Flex integer: resolved.xp is already the doubled
+            // amount, so it is not doubled again.
+            const alreadyDoubled = unverifiedGrant && resolved.requiresDoubleXp === true;
+            if (alreadyDoubled) {
+                xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
+                xpPlan = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+            } else {
+                // resolved.xp is the catalog base. A legacy doubled client integer
+                // was already mapped back to that base. planXpGrant doubles the
+                // base once while Double XP is active, then applies the daily taper.
+                xpPlan = planXpGrant({
+                    base: Math.max(0, pts),
+                    user: userData,
+                    now: Date.now(),
+                    dailyUsed: dailyUsed,
+                });
+                xpBoost = { doubled: xpPlan.doubled, until: xpPlan.until, base: xpPlan.base, boosted: xpPlan.boosted };
+            }
             if (unverifiedGrant) {
-                // Unverified allowlist amounts are paid as resolved (already the
-                // doubled client value when requiresDoubleXp). Do not boost again.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                const tapered = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+                const tapered = xpPlan;
                 const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - unverifiedUsed);
                 const awardedU = Math.min(tapered.awarded, room);
                 grant = {
                     awarded: awardedU,
-                    dropped: Math.max(0, pts) - awardedU,
-                    capped: awardedU < Math.max(0, pts),
+                    dropped: Math.max(0, xpBoost.boosted) - awardedU,
+                    capped: awardedU < Math.max(0, xpBoost.boosted),
                     pastCap: unverifiedUsed >= awardEvidence.UNVERIFIED_DAILY_CAP || tapered.pastCap,
                     dailyXp: dailyUsed,
                     dailyCap: tapered.dailyCap,
@@ -3858,18 +3872,7 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
                     halfUntil: tapered.halfUntil,
                 };
             } else {
-                // planXpGrant remains the shared helper for other callables. Here the
-                // evidence allowlist amounts are paid as resolved. When the client
-                // sent a doubled integer, requiresDoubleXp already gated the window;
-                // do not multiply again here.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                grant = awardActions.planGrant({
-                    xp: Math.max(0, pts),
-                    dailyUsed: dailyUsed,
-                    dailyCap: DAILY_CAP,
-                });
+                grant = xpPlan;
             }
             const awarded = grant.awarded;
             const capped = grant.capped;
