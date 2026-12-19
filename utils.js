@@ -396,8 +396,9 @@ var ID_BADGE_ORDER = ['admin', 'support', 'staff', 'mod', 'artist', 'core', 'ran
 // Leaderboard rank tags. users.rankTag is server-set from the all-time XP snapshot
 // (refreshXpAllPvpRaidBoards), mirrored to public_profiles. Never read from a client field.
 // Rank chips use a solid metal fill with dark ink so the label clears 4.5:1 on dark, OLED, and light surfaces.
+// TOP 10 uses a brighter gold fill and a darker gold border, so the chip edge stays visible on light surfaces too.
 var ID_BADGE_RANK_MAP = {
-    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#facc15;border:1px solid #ca8a04;color:#1c1917;' },
+    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#fde047;border:1px solid #a16207;color:#1c1917;' },
     top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:#cbd5e1;border:1px solid #94a3b8;color:#0f172a;' },
     top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:#cd7f32;border:1px solid #a16207;color:#1c1007;' }
 };

@@ -42,8 +42,8 @@ function loadSorts() {
 }
 
 test('service worker is v2743 and ranking.js is pinned with index == 404', function() {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2869'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
-    assert.ok(html.includes('ranking.js?v=20261219_v2869'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2870'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
+    assert.ok(html.includes('ranking.js?v=20261219_v2870'));
     assert.strictEqual(html, html404);
 });
 

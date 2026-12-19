@@ -34,7 +34,7 @@ function injectedCss() {
 }
 
 test('service worker and script pins are v2731', function () {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2869'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2870'"));
     assert.ok(indexHtml.includes('global-chat.js?v=20261219_v2869'));    assert.ok(!indexHtml.includes('global-chat.js?v=20261119_v2682'));
     assert.strictEqual(indexHtml, notFoundHtml);
 });
