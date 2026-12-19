@@ -3017,7 +3017,7 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261218_v2868" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/ranking.js?v=20261219_v2869" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/bundle.min.js?v=20261218_v2868" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
@@ -3043,7 +3043,7 @@
     <script src="/onboarding.js?v=20261216_v2863" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261217_v2866" defer></script>
+    <script src="/desktop-rails.js?v=20261219_v2869" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3053,7 +3053,7 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261217_v2866',
+            'global-chat.js?v=20261219_v2869',
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
@@ -3355,10 +3355,10 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261217_v2866'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261217_v2866'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261217_v2866'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261217_v2866'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261219_v2869'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261219_v2869'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261219_v2869'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261219_v2869'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261128_v2744'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
