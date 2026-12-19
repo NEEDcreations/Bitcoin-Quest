@@ -12155,11 +12155,41 @@ function changeLanguage(lang) {
         bqLoadTranslateWidget(function() { triggerGoogleTranslate(saved); });
     }
     if (typeof window.addEventListener === 'function') {
-        window.addEventListener('hashchange', function() {
+        var reapply = function() {
             var cur = '';
             try { cur = localStorage.getItem('btc_lang') || ''; } catch (e) {}
-            if (bqLangOk(cur) && _bqGtReady && !bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
-        });
+            if (!bqLangOk(cur) || !_bqGtReady) return;
+            bqApplyLangDir(cur);
+            if (!bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
+        };
+        window.addEventListener('hashchange', reapply);
+        window.addEventListener('popstate', reapply);
+        // Late paints (views and lists rendered after load, or swapped in place) can come
+        // back in English without a route change. Watch for new nodes and re-apply, debounced.
+        // Google Translate's own output (<font> tags, skiptranslate nodes) is ignored so the
+        // translation itself never retriggers this.
+        if (typeof MutationObserver === 'function' && document.body && typeof setTimeout === 'function') {
+            var pending = null;
+            var fromTranslate = function(n) {
+                if (!n || n.nodeType !== 1) return true;
+                var tag = String(n.tagName || '').toUpperCase();
+                if (tag === 'FONT' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return true;
+                var cls = typeof n.className === 'string' ? n.className : '';
+                return /(^|\s)(skiptranslate|goog-te)/.test(cls) || n.id === 'gtranslateWidget';
+            };
+            var obs = new MutationObserver(function(records) {
+                var relevant = false;
+                for (var i = 0; i < records.length && !relevant; i++) {
+                    var added = records[i].addedNodes || [];
+                    for (var j = 0; j < added.length; j++) {
+                        if (!fromTranslate(added[j])) { relevant = true; break; }
+                    }
+                }
+                if (!relevant || pending) return;
+                pending = setTimeout(function() { pending = null; reapply(); }, 400);
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
     }
 })();
 /* LANG_END */

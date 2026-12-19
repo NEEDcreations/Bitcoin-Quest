@@ -406,7 +406,7 @@
         var last = msgs.slice(-3);
         box.innerHTML = '<button type="button" class="bq-rail-chat-preview" data-rail="chat" aria-label="Open full chat">' +
             last.map(function (m) {
-                return '<span class="bq-rail-msg"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</span>';
+                return '<span class="bq-rail-msg notranslate" translate="no"><b>' + esc(m.name) + '</b> ' + esc(m.text) + '</span>';
             }).join('') + '</button>';
     }
     // The preview is on screen only while the rails are active, signed in,
