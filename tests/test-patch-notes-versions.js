@@ -226,7 +226,7 @@ test('the hero shows the current CACHE_NAME at the top of Patch Notes', function
     assert.ok(html.includes('data-sw-cache="' + current + '"'));
     assert.ok(html.includes('App version <span id="pnAppVersionNum">' + current + '</span>'));
     const heroAt = html.indexOf('id="pnAppVersion"');
-    const firstWeek = html.indexOf('id="week-2026-12-10"');
+    const firstWeek = html.indexOf('id="week-2026-12-18"');
     const h1 = html.indexOf('<h1>Patch Notes</h1>');
     assert.ok(heroAt > h1 && heroAt < firstWeek, 'version sits in the hero, above the weeks');
     assert.ok(html.includes("/CACHE_NAME\\s*=\\s*'btc-archive-(v\\d+)'/"));
@@ -235,23 +235,25 @@ test('the hero shows the current CACHE_NAME at the top of Patch Notes', function
 
 test('past weeks have no invented version numbers', function () {
     const weeks = html.match(/<details class="patch"[^>]*>/g) || [];
-    assert.strictEqual(weeks.length, 22);
+    assert.strictEqual(weeks.length, 23);
     weeks.forEach(function (tag) {
         assert.ok(!/\sdata-version="v\d+"/.test(tag), 'recorded version should be absent until known: ' + tag);
     });
     assert.strictEqual((html.match(/class="patch-version"/g) || []).length, 0);
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 22);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 23);
 });
 
 test('Coming soon sits under Latest, starts empty, and has a data hook', function () {
-    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-17"'));
+    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-18"'));
     const hookAt = html.indexOf('id="pnUpcomingList"');
     const soonAt = html.indexOf('id="comingSoonPatch"');
-    const nextWeek = html.indexOf('id="week-2026-12-10"');
+    const nextWeek = html.indexOf('id="week-2026-12-17"');
     assert.ok(latestEnd > 0 && hookAt > latestEnd && soonAt > hookAt && soonAt < nextWeek);
     const hook = html.match(/<script type="application\/json" id="pnUpcomingList">([\s\S]*?)<\/script>/);
     assert.ok(hook);
     assert.deepStrictEqual(JSON.parse(hook[1]), [
+        "A Timelines & Odds link under Patch Notes on Home, and a Randomness section on the odds page that explains how random rewards are picked.",
+        "Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.",
         "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.",
         "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.",
         "Guilds come to Factions: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
@@ -261,7 +263,7 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
     ]);
     assert.ok(/id="comingSoonPatch"[^>]*hidden/.test(html) || html.includes('id="comingSoonPatch" hidden'));
     assert.ok(html.includes('class="coming-soon-title">Coming soon</h2>'));
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 22);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 23);
     assert.ok(!html.includes('Latest:'));
 });
 
