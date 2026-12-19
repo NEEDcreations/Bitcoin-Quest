@@ -10043,6 +10043,13 @@ const factionFns = bindChooseFaction(functionsV1, { admin: admin, db: db });
 exports.chooseFaction = factionFns.chooseFaction;
 exports.syncUserFactionPoints = factionFns.syncUserFactionPoints;
 
+// Guilds inside factions (Jan 3 launch). One App Check callable, bound in the
+// module like chooseFaction so the index.js App Check count is unchanged. The
+// faction-change and guild chat seed guard triggers are below the seed guard.
+const guildsLib = require('./src/guilds');
+const guildFns = guildsLib.bindGuilds(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.guildAction = guildFns.guildAction;
+
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
 exports.armSayHi = sayHiFns.armSayHi;
@@ -10307,6 +10314,30 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }), 'global chat');
+// Guild chat is written only by guildAction (send). Same guard as global chat:
+// the cross-message window, the hide, and the account lock.
+exports.onGuildChatSeedGuard = onDocumentCreated({ document: 'guilds/{guildId}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'guild_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.guildId, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'guild chat'));
+// A faction change (or a removed profile) takes the player out of their guild.
+// Idempotent; a Leader hands off to the earliest Officer, or the guild closes.
+exports.onUserGuildFactionChange = onDocumentWritten({ document: 'users/{uid}', retry: true }, async (event) => {
+    const change = guildsLib.factionChangeFromEvent(event);
+    if (!change || !change.uid) return null;
+    return accountLock.withRetryCutoff(event && event.time, async function () {
+        const out = await guildFns.exitForFactionChange(change.uid, change.newFaction);
+        if (out && out.plan && out.plan !== 'none') console.log('[guilds] faction change exit plan=' + out.plan);
+        return null;
+    });
+});
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {

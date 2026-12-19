@@ -3369,6 +3369,80 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ===== Guilds inside factions (Jan 3 launch) =====
+    // Every guild write goes through the guildAction callable (Admin SDK).
+    // Clients can never create, change or delete a guild, a seat, a role, an
+    // invite, a join request, a name reservation or a guild chat message.
+    // A seat counts only while its faction still matches the profile, so a
+    // player who switched faction loses guild reads before the cleanup
+    // trigger runs.
+    function guildRealUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function guildMyFaction() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('faction', '');
+    }
+    function guildSeat() {
+      return get(/databases/$(database)/documents/guild_members/$(request.auth.uid)).data;
+    }
+    function guildInGuild(gid) {
+      return guildRealUser()
+        && exists(/databases/$(database)/documents/guild_members/$(request.auth.uid))
+        && guildSeat().get('guildId', '') == gid
+        && guildSeat().get('faction', '') == guildMyFaction();
+    }
+    function guildStaff(gid) {
+      return guildInGuild(gid) && guildSeat().get('role', '') in ['leader', 'officer'];
+    }
+
+    // Guild card: same-faction signed-in players (the Active Guilds list).
+    // The card carries no uids.
+    match /guilds/{guildId} {
+      allow read: if isAdmin()
+        || (guildRealUser() && resource.data.faction in ['cyber_hornets', 'honey_badgers']
+            && resource.data.faction == guildMyFaction());
+      allow create, update, delete: if false;
+
+      // Roster: current members of this guild only.
+      match /members/{memberUid} {
+        allow read: if isAdmin() || guildInGuild(guildId);
+        allow create, update, delete: if false;
+      }
+      // Guild chat: current members of this guild only (admins for moderation).
+      match /messages/{msgId} {
+        allow read: if isAdmin() || guildInGuild(guildId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // The player's one seat. Owner read only.
+    match /guild_members/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+
+    // Name reservations. Server only.
+    match /guild_names/{docId} {
+      allow read, write: if false;
+    }
+
+    // Pending invites: the invitee, or the Leader/Officers of that guild.
+    match /guild_invites/{docId} {
+      allow read: if isAdmin()
+        || (guildRealUser() && (resource.data.inviteeUid == request.auth.uid
+            || guildStaff(resource.data.guildId)));
+      allow create, update, delete: if false;
+    }
+
+    // Pending join requests: the requester, or the Leader/Officers of that guild.
+    match /guild_requests/{docId} {
+      allow read: if isAdmin()
+        || (guildRealUser() && (resource.data.uid == request.auth.uid
+            || guildStaff(resource.data.guildId)));
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

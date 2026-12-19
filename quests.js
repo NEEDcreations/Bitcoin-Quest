@@ -2529,6 +2529,8 @@ function _renderFavorTab(body) {
         '</div>' +
     '</div>';
     // -- end faction scoreboard --
+    // Guilds inside the faction card (guilds.js renders here).
+    html += '<div id="bqGuildsRoot"></div>';
 
     html += '<div style="background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.2);border-radius:10px;padding:12px;text-align:left;font-size:0.78rem;color:var(--text-muted);line-height:1.5;">' +
         '<strong style="color:var(--accent);">How it works:</strong><br>' +
@@ -2835,6 +2837,9 @@ function _startFactionScoreboardListener() {
             }
         }
         if (poolRow) poolRow.style.display = (userFaction === 'cyber_hornets' || userFaction === 'honey_badgers') ? 'block' : 'none';
+        if (window.bqGuilds && typeof window.bqGuilds.mount === 'function') {
+            try { window.bqGuilds.mount('bqGuildsRoot'); } catch (eG) { console.warn('[guilds] mount', eG && eG.message); }
+        }
 
         // Show backfill button for admin
         var elAdmin = document.getElementById('sfAdminBackfill');
