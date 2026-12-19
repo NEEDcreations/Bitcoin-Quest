@@ -142,6 +142,7 @@ const TESTS = [
     { name: 'Push Notifications', file: 'test-push.js' },
     { name: 'Reset Reminders', file: 'test-reset-reminders.js' },
     { name: 'Resets, Timelines & Odds page', file: 'test-resets-page.js' },
+    { name: 'Odds link, chat and tip invite (Dec 17)', file: 'test-odds-link-chat-tip-1217.js' },
     { name: 'Push Opt-in Migration', file: 'test-push-optin-migration.js' },
     { name: 'Feature Registry + Nacho', file: 'test-feature-registry.js' },
     { name: 'Achievement share cards', file: 'test-achievement-share.js' },
