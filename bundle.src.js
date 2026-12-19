@@ -1916,8 +1916,9 @@ var ID_BADGE_ORDER = ['admin', 'support', 'staff', 'mod', 'artist', 'core', 'ran
 // Leaderboard rank tags. users.rankTag is server-set from the all-time XP snapshot
 // (refreshXpAllPvpRaidBoards), mirrored to public_profiles. Never read from a client field.
 // Rank chips use a solid metal fill with dark ink so the label clears 4.5:1 on dark, OLED, and light surfaces.
+// TOP 10 uses a brighter gold fill and a darker gold border, so the chip edge stays visible on light surfaces too.
 var ID_BADGE_RANK_MAP = {
-    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#facc15;border:1px solid #ca8a04;color:#1c1917;' },
+    top10: { id: 'rank10', kind: 'rank', label: 'TOP 10', title: 'Top 10 on the all-time XP leaderboard', style: 'background:#fde047;border:1px solid #a16207;color:#1c1917;' },
     top25: { id: 'rank25', kind: 'rank', label: 'TOP 25', title: 'Top 25 on the all-time XP leaderboard', style: 'background:#cbd5e1;border:1px solid #94a3b8;color:#0f172a;' },
     top50: { id: 'rank50', kind: 'rank', label: 'TOP 50', title: 'Top 50 on the all-time XP leaderboard', style: 'background:#cd7f32;border:1px solid #a16207;color:#1c1007;' }
 };
@@ -29093,10 +29094,27 @@ window.nachoQuizAnswer = function(btn, correct) {
     // Daily featured channel
     (function() {
         const keys = Object.keys(CHANNELS);
-        // Use day of year as seed for deterministic daily rotation
-        const now = new Date();
-        const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-        const dailyKey = keys[dayOfYear % keys.length];
+        // Same server day (5 AM UTC offset) and rotation as explore-topic.js and
+        // functions/src/exploreTopic.js, so the card shows the channel that earns
+        // the Explore credit. The device's local date is not used.
+        // explore-topic.js loads after the bundle, so reuse its helper only when
+        // it is already there; otherwise compute the same way here.
+        let dailyKey = '';
+        if (typeof window._exploreTopicChannel === 'function') {
+            try { dailyKey = window._exploreTopicChannel() || ''; } catch (e) { dailyKey = ''; }
+        }
+        if (!dailyKey || keys.indexOf(dailyKey) === -1) {
+            let day = '';
+            try { if (typeof window.getDailyKey === 'function') day = window.getDailyKey(); } catch (e) {}
+            if (!day) day = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+            let n = 0;
+            if (m) {
+                const y = Number(m[1]);
+                n = Math.round((Date.UTC(y, Number(m[2]) - 1, Number(m[3])) - Date.UTC(y, 0, 0)) / 86400000);
+            }
+            dailyKey = (n && keys.length) ? keys[n % keys.length] : '';
+        }
         const ch = CHANNELS[dailyKey];
         window._channelOfTheDay = dailyKey;
         if (ch) {

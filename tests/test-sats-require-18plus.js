@@ -514,14 +514,14 @@ test('client wiring: all four sats entry points check first and handle the serve
 test('service worker and patch notes cache match the current release and the changed files carry the new cache buster', function () {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2869'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2870'"));
     assert.ok(html.includes('src="/age-confirm.js?v=20261128_v2746"'));
-    assert.ok(html.includes('src="/ranking.js?v=20261219_v2869"'));
+    assert.ok(html.includes('src="/ranking.js?v=20261219_v2870"'));
     assert.ok(html.includes("'quests.js?v=20261218_v2868'"));
     assert.ok(html.includes("'gifting.js?v=20261218_v2868'"));
     assert.ok(html.includes("'global-chat.js?v=20261219_v2869'"));
     assert.ok(read('global-chat.js').includes("s.src = 'quests.js?v=20261218_v2868'"));
-    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2869"'));
+    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2870"'));
 });
 
 Promise.all(queue).then(function () {
