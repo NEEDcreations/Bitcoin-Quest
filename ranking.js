@@ -511,6 +511,7 @@ var APP_CHECK_CALLABLES = {
     deleteAccount: 1,
     deleteTopicComment: 1,
     exploreTopicTimer: 1,
+    factionChatAction: 1,
     gradeQuest: 1,
     gradeScholarExam: 1,
     issueCertificate: 1,

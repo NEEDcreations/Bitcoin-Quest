@@ -64,6 +64,7 @@ const SCAN_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    faction_chat: ['text', 'replyToText'],
 });
 // The cross-message window reads the sender's own words only (a reply quote is
 // someone else's text and is checked on its own by scanFields).
@@ -78,10 +79,13 @@ const WINDOW_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    faction_chat: ['text'],
 });
 // One split window per sender across these channels: a phrase started in
 // global chat and finished in a GGs post is one run.
-const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat' });
+// Faction chat shares the global chat window too, so a phrase split between
+// global chat and a faction chat is one run.
+const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat', faction_chat: 'global_chat' });
 // DM uses LOCK_DM_RECIPIENT. Marketplace seller lock is LOCK_MARKET_SELLER.
 const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
@@ -95,6 +99,7 @@ const SURFACE_LABEL = Object.freeze({
     notification: 'a notification',
     bio: 'a profile bio',
     artist_bio: 'an artist bio',
+    faction_chat: 'faction chat',
 });
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
@@ -407,11 +412,14 @@ function makeSeedGuardServer(deps) {
     // original no longer has its words, and the client quotes a hidden message
     // as the blocked placeholder, so seed words quoted "from" a hidden message
     // are the sender's own text.
-    async function quoteIsGenuine(data) {
+    // quoteParent: the collection the reply points into (faction chats pass
+    // their own messages collection; everything else is global chat).
+    async function quoteIsGenuine(data, quoteParent) {
         const replyTo = data && typeof data.replyTo === 'string' ? data.replyTo : '';
         if (!/^[A-Za-z0-9_-]{8,128}$/.test(replyTo)) return false;
         try {
-            const snap = await db.collection('global_chat').doc(replyTo).get();
+            const parent = quoteParent || db.collection('global_chat');
+            const snap = await parent.doc(replyTo).get();
             if (!snap.exists) return false;
             const orig = snap.data() || {};
             if (orig.seedBlocked === true) return false;
@@ -520,6 +528,7 @@ function makeSeedGuardServer(deps) {
     const DELETE_POST = Object.freeze({
         global_chat: true, announcements: true, dm: true, forum_post: true, forum_reply: true,
         marketplace: true, marketplace_message: true, notification: true,
+        faction_chat: true,
     });
 
     function isMissingDoc(e) {
@@ -692,7 +701,7 @@ function makeSeedGuardServer(deps) {
         }
 
         const quotedOnly = scan.hits.length > 0 && scan.hits.every(function (f) { return f === 'replyToText'; })
-            && await quoteIsGenuine(data);
+            && await quoteIsGenuine(data, ctx.quoteParent);
 
         // Delete as soon as the phrase is detected, before the lock and the
         // admin alert. Single message: the incident row and the delete (or

@@ -406,6 +406,50 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w.db.store);
     });
 
+    await test('faction chat seed: message removed, sender locked, incident filed', async function () {
+        const w = world({ seed: { 'faction_chats/cyber_hornets/messages/f1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 } } });
+        const ref = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages').doc('f1');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: ref, data: w.db.store['faction_chats/cyber_hornets/messages/f1'], senderUid: 'bobUid0002', ids: ['cyber_hornets', 'f1'] });
+        assert.ok(!w.db.store['faction_chats/cyber_hornets/messages/f1'], 'deleted');
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        const inc = w.db.store['security_incidents/seed_faction_chat_cyber_hornets_f1'];
+        assert.ok(inc, 'incident row');
+        assert.strictEqual(inc.wordCount, 24);
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('split phrase across global chat and a faction chat: one window, both removed, sender locked', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2027, 0, 4, 21, 50);
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'faction_chats/honey_badgers/messages/f2': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: w12.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        const fref = w.db.collection('faction_chats').doc('honey_badgers').collection('messages').doc('f2');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: fref, data: w.db.store['faction_chats/honey_badgers/messages/f2'], senderUid: 'bobUid0002', ids: ['honey_badgers', 'f2'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store['global_chat/c1']);
+        assert.ok(!w.db.store['faction_chats/honey_badgers/messages/f2']);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        assert.ok(!w.db.store['seed_guard_windows/faction_chat_bobUid0002'], 'shares the global chat window');
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('faction chat reply quoting a real faction message locks the replier only (quote checked in the same faction chat)', async function () {
+        const w = world({ seed: {
+            'faction_chats/cyber_hornets/messages/orig0002': { uid: 'bobUid0002', text: V12 },
+            'faction_chats/cyber_hornets/messages/f3': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyTo: 'orig0002', replyToText: V12 },
+        } });
+        const parent = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages');
+        const out = await w.server.handleMessage({ channel: 'faction_chat', ref: parent.doc('f3'), data: w.db.store['faction_chats/cyber_hornets/messages/f3'], senderUid: 'aliceUid01', ids: ['cyber_hornets', 'f3'], quoteParent: parent });
+        assert.ok(!w.db.store['faction_chats/cyber_hornets/messages/f3'], 'reply removed');
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'replier locked');
+        assert.ok(!w.db.store['account_locks/bobUid0002'], 'original author not locked by the quote');
+        const inc = w.db.store['security_incidents/seed_faction_chat_cyber_hornets_f3'];
+        assert.ok(inc && inc.quotedOnly === true, 'quote recognised as genuine in the faction chat');
+        void out;
+    });
+
     await test('every GGs hit alerts admins; a refused GGs post alerts without a lock', async function () {
         const w = world({ seed: { 'announcements/g1': { uid: 'nacho-bot', postedByUid: 'badge-gg', name: 'Nacho', text: V24 } } });
         await w.server.handleMessage({ channel: 'announcements', ref: w.db.collection('announcements').doc('g1'), data: w.db.store['announcements/g1'], senderUid: 'badge-gg', ids: ['g1'] });
@@ -1258,7 +1302,10 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 15);
+        // 16 with the faction chat guard (onFactionChatSeedGuard, faction_chats/{faction}/messages/{msgId}).
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 16);
+        assert.ok(/exports\.onFactionChatSeedGuard = onDocumentCreated\(\{ document: 'faction_chats\/\{faction\}\/messages\/\{msgId\}', retry: true \}/.test(src));
+        assert.ok(/quoteParent: event\.data\.ref\.parent/.test(src));
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
