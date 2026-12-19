@@ -1,4 +1,4 @@
-// Cache-buster pin. Staging batch #522 + #518 + #521 (Dec 17, 2026): SW btc-archive-v2868, bundle.min.js, gifting.js, notifications.js and ranking.js 20261218_v2868; desktop-rails.js and global-chat.js stay 20261217_v2866.
+// Cache-buster pin. Staging batch #522 + #518 + #521 (Dec 17, 2026): SW btc-archive-v2869, bundle.min.js, gifting.js, notifications.js and ranking.js 20261218_v2868; desktop-rails.js and global-chat.js stay 20261217_v2866.
 // Cache-buster pin. #500 Home rail Chat card ship: SW btc-archive-v2866, desktop-rails.js and global-chat.js 20261217_v2866, seasonal-themes.js stays 20261217_v2865, bundle.min.js stays 20261217_v2864.
 // Cache-buster pin. #512 Christmas music ship: SW btc-archive-v2865, seasonal-themes.js 20261217_v2865, bundle.min.js stays 20261217_v2864 (other v2863 pins unchanged).
 // Cache-buster pin. Batch v2863 (#483, #488, #490, #489, #491, #492): SW btc-archive-v2863 (live v2861; v2862 is for #487). bundle.min.js, desktop-rails.js, global-chat.js and onboarding.js are 20261216_v2863.
@@ -69,7 +69,7 @@ test('mobile main pad tracks --bq-mobile-bar-h so Experience clears the header',
 
 test('service worker cache is v2854', () => {
     const sw = read('sw.js');
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2868'"))
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2869'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2860'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2849'"))
     assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2848'"))
@@ -386,7 +386,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('username-repick.js?v=20261024_v2351'));
     assert.ok(html.includes('earn-xp-guide.js?v=20261026_v2382'));
     assert.ok(html.includes('referral-tiers.js?v=20261209_v2804'));
-    assert.ok(html.includes('ranking.js?v=20261218_v2868'));
+    assert.ok(html.includes('ranking.js?v=20261219_v2869'));
     assert.ok(!html.includes('ranking.js?v=20261210_v2860'));
     assert.ok(html.includes('faction-race-prizes.js?v=20261216_v2861'));
     assert.ok(!html.includes('faction-race-prizes.js?v=20261105_v2505'));
@@ -428,7 +428,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('ranking.js?v=20261029_v2420'));
     assert.ok(!html.includes('ranking.js?v=20261028_v2416'));
     assert.ok(!html.includes('ranking.js?v=20261028_v2403'));
-    assert.ok(html.indexOf('referral-tiers.js?v=20261209_v2804') < html.indexOf('ranking.js?v=20261218_v2868'));
+    assert.ok(html.indexOf('referral-tiers.js?v=20261209_v2804') < html.indexOf('ranking.js?v=20261219_v2869'));
     assert.ok(html.includes('auth-display.js?v=20261106_v2512'));
     assert.ok(!html.includes('auth-display.js?v=20261028_v2425'));
     assert.ok(!html.includes('auth-display.js?v=20261029_v2420'));
@@ -454,8 +454,8 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('ranking.js?v=20261026_v2373'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2367'));
     assert.ok(!html.includes('ranking.js?v=20261024_v2361'));
-    assert.ok(html.indexOf('earn-xp-guide.js?v=20261026_v2382') < html.indexOf('ranking.js?v=20261218_v2868'));
-    assert.ok(html.indexOf('username-repick.js?v=20261104_v2476') < html.indexOf('ranking.js?v=20261218_v2868'));
+    assert.ok(html.indexOf('earn-xp-guide.js?v=20261026_v2382') < html.indexOf('ranking.js?v=20261219_v2869'));
+    assert.ok(html.indexOf('username-repick.js?v=20261104_v2476') < html.indexOf('ranking.js?v=20261219_v2869'));
     assert.ok(!html.includes('ranking.js?v=20261024_v2359'));
     assert.ok(!html.includes('ranking.js?v=20261024_v2358'));
     assert.ok(!html.includes('ranking.js?v=20261024_v2357'));
@@ -537,7 +537,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('modules.js?v=20261024_v2370'));
     assert.ok(!html.includes('modules.js?v=20261023_v2324'));
     assert.ok(!html.includes('ranking.js?v=20261022_lightfix'));
-    assert.ok(html.includes('global-chat.js?v=20261217_v2866'));
+    assert.ok(html.includes('global-chat.js?v=20261219_v2869'));
     assert.ok(!html.includes('global-chat.js?v=20261106_v2509'));
     assert.ok(!html.includes('global-chat.js?v=20261104_v2482'));
     assert.ok(!html.includes('global-chat.js?v=20261104_v2475'));
@@ -549,7 +549,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('global-chat.js?v=20261029_v2432'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('global-chat.js?v=20261028_v2431'));
-    assert.strictEqual((html.match(/global-chat\.js\?v=20261217_v2866/g) || []).length, 5);
+    assert.strictEqual((html.match(/global-chat\.js\?v=20261219_v2869/g) || []).length, 5);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261119_v2682/g) || []).length, 0);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261119_v2665/g) || []).length, 0);
     assert.strictEqual((html.match(/global-chat\.js\?v=20261030_v2436/g) || []).length, 0);
@@ -798,7 +798,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(swVersion && swVersion[1] === 'v2868');
+    assert.ok(swVersion && swVersion[1] === 'v2869');
     assert.notStrictEqual(swVersion[1], 'v2849');
     assert.notStrictEqual(swVersion[1], 'v2848');
     assert.notStrictEqual(swVersion[1], 'v2845');
@@ -994,7 +994,7 @@ test('PR #252 asset busters are v2512 (popup-stack bumped to v2519)', () => {
     assert.ok(!html.includes('popup-stack.js?v=20261119_v2681'));
     assert.ok(!html.includes('popup-stack.js?v=20261106_v2515'));
     assert.ok(!html.includes('popup-stack.js?v=20261106_v2512'));
-    assert.ok(html.includes('ranking.js?v=20261218_v2868'));
+    assert.ok(html.includes('ranking.js?v=20261219_v2869'));
     assert.ok(!html.includes('ranking.js?v=20261125_v2694'));
     assert.ok(!html.includes('ranking.js?v=20261119_v2683'));
     assert.ok(!html.includes('ranking.js?v=20261119_v2635'));
@@ -1028,7 +1028,7 @@ test('kill switch client and SW v2551 pins', () => {
     const html404 = read('404.html');
     assert.ok(html.includes('kill-switch.js?v=20261128_v2744'));
     assert.ok(html404.includes('kill-switch.js?v=20261128_v2744'));
-    assert.ok(html.indexOf('kill-switch.js?v=20261128_v2744') < html.indexOf('ranking.js?v=20261218_v2868'));
+    assert.ok(html.indexOf('kill-switch.js?v=20261128_v2744') < html.indexOf('ranking.js?v=20261219_v2869'));
     const ranking = read('ranking.js');
     assert.ok(ranking.includes("/admin-panel.js?v=20261210_v2860"));
     assert.ok(!ranking.includes("/admin-panel.js?v=20261111_v2551"));
@@ -1101,7 +1101,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('age-confirm.js?v=20261126_v2714'));
     assert.ok(html.includes('popup-stack.js?v=20261128_v2744'));
     assert.ok(html.includes('onboarding.js?v=20261216_v2863'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2868'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2869'"));    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2748'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2746'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2719'"));
     assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2718'"));
@@ -1142,7 +1142,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('bundle.min.js?v=20261126_v2682f'));
     assert.ok(!html.includes('bundle.min.js?v=20261126_v2698'));
     assert.strictEqual((html.match(/global-chat\.js\?v=20261126_v2698/g) || []).length, 0);
-    assert.ok(html.includes('ranking.js?v=20261218_v2868'));
+    assert.ok(html.includes('ranking.js?v=20261219_v2869'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2719'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2718'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2696'));

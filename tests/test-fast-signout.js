@@ -79,8 +79,8 @@ test('sign-out starts device cleanup, then signs the UI out, then caps the wait'
     assert.ok(src.includes("'btc_pending_device_revoke'"));
     assert.ok(src.includes('flushPendingDeviceRevokes(user)'));
     assert.ok(src.includes("name !== 'totpRevokeDevice'"));
-    assert.ok(read('index.html').includes('ranking.js?v=20261218_v2868'));
-    assert.ok(read('404.html').includes('ranking.js?v=20261218_v2868'));
+    assert.ok(read('index.html').includes('ranking.js?v=20261219_v2869'));
+    assert.ok(read('404.html').includes('ranking.js?v=20261219_v2869'));
 });
 
 (async function () {
