@@ -414,7 +414,9 @@ function censorText(text) {
 // mirror (Admin SDK only). Never trust displayBadge, equippedBadge, artistProfile,
 // activeTitle, or client-set message fields. hasCoreContributor on a global_chat
 // message is an allowed fallback because create rules re-check coreContributorUntil.
-var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;';
+// text-shadow:none: chat name spans add a faction outline via text-shadow, which inherits into
+// the chips and smears the dark rank labels. Chips never draw their own shadow.
+var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;';
 var ID_BADGE_ROLE_MAP = {
     admin: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
     administrator: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },

@@ -2079,7 +2079,7 @@ exports.claimSats = functionsV1.runWith({
             // referral-week and minor/Classroom accounts keep 15,000.
             const unlimitedLifetime = await paidPremiumLifetime.unlimitedLifetimeInTx(t, db, uid, user, Date.now());
             if (!unlimitedLifetime && satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
-                const remaining = FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn;
+                const remaining = Math.max(0, FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn);
                 deny('Lifetime cap reached. You can withdraw ' + remaining + ' more sats.');
             }
 

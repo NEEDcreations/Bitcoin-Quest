@@ -174,6 +174,39 @@ function loadClientCap() {
         });
     });
 
+    // Security Team defense-in-depth notes (Dec 20, 2026).
+    Date.now = () => NOW;
+    await test('polish 1: lapsed Premium user over 15,000 sees 0, never a negative remaining', async () => {
+        const lapsed = { [entPath]: { subscriptionUntilMs: NOW - DAY } };
+        assert.strictEqual(await gate({ store: lapsed, withdrawn: 20000, amount: 100 }), 'Lifetime cap reached. You can withdraw 0 more sats.');
+        assert.strictEqual(await gate({ store: {}, withdrawn: 15000, amount: 100 }), 'Lifetime cap reached. You can withdraw 0 more sats.');
+        assert.strictEqual(await gate({ store: {}, withdrawn: 14900, amount: 200 }), 'Lifetime cap reached. You can withdraw 100 more sats.');
+        assert.match(read('functions/index.js'), /const remaining = Math\.max\(0, FAUCET\.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn\);/);
+    });
+    await test('polish 2: entitlement inTrial === true keeps 15,000 even without trialUntilMs', async () => {
+        assert.strictEqual(paid.inTrial(Object.assign({}, paidEnt, { inTrial: true }), NOW), true);
+        assert.strictEqual(paid.isPaidPremium(Object.assign({}, paidEnt, { inTrial: true }), adult, NOW), false);
+        assert.strictEqual(paid.isPaidPremium(Object.assign({}, paidEnt, { founders: true, inTrial: true }), adult, NOW), false);
+        assert.match(await gate({ store: { [entPath]: Object.assign({}, paidEnt, { inTrial: true }) }, withdrawn: 15000, amount: 100 }) || '', /Lifetime cap reached/);
+        assert.strictEqual(paid.isPaidPremium(Object.assign({}, paidEnt, { inTrial: false }), adult, NOW), true);
+    });
+    await test('polish 3: plan / subscriptionPlan / prepaidPlan naming trial or referral keeps 15,000', async () => {
+        for (const field of ['plan', 'subscriptionPlan', 'prepaidPlan']) {
+            for (const name of ['trial_monthly', 'Free-TRIAL', 'referral_week', 'REFERRAL-bonus']) {
+                const ent = Object.assign({}, paidEnt, { [field]: name });
+                assert.strictEqual(paid.isPaidPremium(ent, adult, NOW), false, field + '=' + name);
+                assert.match(await gate({ store: { [entPath]: ent }, withdrawn: 15000, amount: 100 }) || '', /Lifetime cap reached/, field + '=' + name);
+            }
+            assert.strictEqual(paid.isPaidPremium(Object.assign({}, paidEnt, { [field]: 'monthly' }), adult, NOW), true, field + '=monthly');
+        }
+        for (const m of [{ plan: 'Trial' }, { subscriptionPlan: 'referral' }, { prepaidPlan: 'prepaid_trial' }, { planId: 'trial_annual' }, { planType: 'referral' }]) {
+            const user = { over18: true, premium: Object.assign({ active: true }, m) };
+            assert.strictEqual(paid.isPaidPremium(paidEnt, user, NOW), false, JSON.stringify(m));
+        }
+        assert.strictEqual(paid.isPaidPremium(paidEnt, { over18: true, premium: { active: true, plan: 'annual' } }, NOW), true);
+    });
+    Date.now = realNow;
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

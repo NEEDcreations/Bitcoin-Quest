@@ -251,6 +251,8 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack',     emoji: '🐸', min: 2100000 },
+    { name: 'UTXO Hero',      emoji: '🦸', min: 21000000 },
 ];
 
 // Client-side QR code generation (avoids leaking payment data to third-party APIs)
@@ -6568,7 +6570,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -10158,7 +10160,7 @@ function showSettingsPage(tab) {
         }
 
         // Peers / Gifts section - collapsible, above Advanced Account
-        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersGiftsBadge"></span> <span>▼</span></button>';
+        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersReqBadge" style="color:#f97316;"></span><span id="peersGiftsBadge"></span> <span>▼</span></button>';
         html += '<div id="peersSectionContent" style="display:none;margin-bottom:12px;">';
         html += '<style>@media(max-width:420px){.peer-action-row .peer-primary,.peer-action-row .peer-more{flex-basis:100%!important;}}'
             + '#peersSectionContent .peer-sent{color:#f97316;}#peersSectionContent .peer-hold{color:#c4b5fd;}#peersSectionContent .peer-remove{color:#fca5a5;}'
@@ -11928,13 +11930,22 @@ function accountDeleteRowHtml(user) {
                     reqHtml += '<h4 style="font-size:0.85rem;margin:0 0 8px;color:var(--text);">Incoming Requests</h4>';
                     reqSnap.forEach(function(doc) {
                         var d = doc.data();
+                        var _reqFrom = String(d.from || '');
+                        if (!/^[A-Za-z0-9_-]{4,128}$/.test(_reqFrom)) return;
+                        var _reqName = String(d.fromUsername || 'Bitcoiner');
+                        _reqName = (typeof escapeHtml === 'function') ? escapeHtml(_reqName) : _reqName.replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
                         reqHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">' +
-                            '<span style="font-size:0.85rem;">🧡 ' + (d.fromUsername || 'Bitcoiner') + '</span>' +
+                            '<span style="font-size:0.85rem;">🧡 ' + _reqName + '</span>' +
                             '<div style="display:flex;gap:6px;">' +
-                            '<button onclick="window.managePeer(\'accept\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
-                            '<button onclick="window.managePeer(\'decline\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
+                            '<button type="button" data-peer-action="accept-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
+                            '<button type="button" data-peer-action="decline-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
                             '</div></div>';
                     });
+                    // Open the collapsed Peers section so waiting requests are seen.
+                    var _peersBox = document.getElementById('peersSectionContent');
+                    if (_peersBox && reqHtml) _peersBox.style.display = 'block';
+                    var _reqBadge = document.getElementById('peersReqBadge');
+                    if (_reqBadge && reqHtml) _reqBadge.textContent = ' · ' + reqSnap.size + ' request' + (reqSnap.size === 1 ? '' : 's');
                 }
 
                 // Load current peers
@@ -12052,6 +12063,11 @@ function accountDeleteRowHtml(user) {
                         else if (action === 'more') window._togglePeerMore(btn);
                         else if (action === 'remove') window.confirmRemovePeer(uid, btn);
                         else if (action === 'profile') window._viewPeerProfile(uid);
+                        else if ((action === 'accept-req' || action === 'decline-req') && typeof window.managePeer === 'function') {
+                            Promise.resolve(window.managePeer(action === 'accept-req' ? 'accept' : 'decline', uid, btn)).then(function() {
+                                if (typeof showSettingsPage === 'function') showSettingsPage('account');
+                            });
+                        }
                     });
                 }
                 var listEl2 = document.getElementById('peersList');
@@ -14624,7 +14640,14 @@ window._submitRecoveryCode = async function (kind) {
                 localStorage.removeItem('btc_mfa_device_' + auth.currentUser.uid);
             } catch (e) {}
         }
+        // 2FA is off now. Drop the stale local flags, then finish the shared
+        // refresh prompt so the original call and any joined calls retry
+        // instead of waiting forever.
+        window._totpChallengeRefresh = false;
+        if (window._mfaStatus && typeof window._mfaStatus === 'object') window._mfaStatus.enabled = false;
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.totpEnabled = false;
         if (typeof showToast === 'function') showToast('Two-factor authentication is off. You can turn it on again in Settings.');
+        if (typeof window._mfaRefreshResolve === 'function') window._mfaRefreshResolve();
         if (typeof loadUser === 'function' && auth && auth.currentUser) loadUser(auth.currentUser.uid);
     } catch (e) {
         if (statusEl) statusEl.textContent = _mfaFailure(e);
@@ -15625,6 +15648,8 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'Pepe Stack': '2,100,000 XP. Stacked, rare, and unbothered. Next stop: UTXO Hero.',
+        'UTXO Hero': '21,000,000 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';
 }
@@ -15863,7 +15888,22 @@ window.managePeer = async function(action, targetUid, btnEl) {
         } catch(e) {
             var code = (e && e.code) ? String(e.code) : '';
             var msg = (e && e.message) ? String(e.message) : 'Error';
-            if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
+            // They already sent us a request: both people want this, so accept theirs.
+            if (action === 'send' && /already sent you a request/i.test(msg)) {
+                try {
+                    var acceptRes = await firebase.functions().httpsCallable('managePeer')({ action: 'accept', targetUid: targetUid });
+                    if (!(acceptRes && acceptRes.data && acceptRes.data.success)) throw new Error('Could not update peer');
+                    window._myPeers = window._myPeers || new Set();
+                    if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
+                    if (btnEl) btnEl.textContent = '🧡 Peers';
+                    if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
+                    if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
+                    return;
+                } catch (acceptErr) {
+                    msg = (acceptErr && acceptErr.message) ? String(acceptErr.message) : msg;
+                    code = '';
+                }
+            } else if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
                 if (action === 'accept' && typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
             }
@@ -15968,7 +16008,7 @@ window._badgePctRowHtml = function(result) {
     var tierHtml = '';
     if (result.tier) {
         var t = result.tier;
-        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
     }
     var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
     return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +

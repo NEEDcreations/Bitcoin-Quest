@@ -1934,7 +1934,9 @@ function censorText(text) {
 // mirror (Admin SDK only). Never trust displayBadge, equippedBadge, artistProfile,
 // activeTitle, or client-set message fields. hasCoreContributor on a global_chat
 // message is an allowed fallback because create rules re-check coreContributorUntil.
-var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;';
+// text-shadow:none: chat name spans add a faction outline via text-shadow, which inherits into
+// the chips and smears the dark rank labels. Chips never draw their own shadow.
+var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;';
 var ID_BADGE_ROLE_MAP = {
     admin: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
     administrator: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
@@ -7357,7 +7359,7 @@ const TIPS = [
     { pose: 'brain', text: "💡 Tip: You earn XP by visiting daily (+5) and opening a new topic (+10). The full list is in Settings → Sats." },
     { pose: 'point', text: "💡 Tip: Check the leaderboard to see how you rank against other Bitcoiners! Click your rank bar at the bottom." },
     { pose: 'fire', text: "💡 Tip: Keep a daily streak going. Streak badges pay the XP. The list is in Settings → Sats." },
-    { pose: 'point', text: "💡 Tip: There are 9 rank levels from Normie to Satoshi. What level are you? Check Settings → Data!" },
+    { pose: 'point', text: "💡 Tip: There are 19 rank levels from Normie to UTXO Hero. What level are you? Check Settings → Data!" },
     // Tickets & Rewards
     { pose: 'cheese', text: "💡 Tip: Earn Orange Tickets daily just by logging in and exploring! 🎫" },
     { pose: 'point', text: "💡 Tip: Tap Invite on the home screen to share your link with a friend." },
@@ -16902,13 +16904,27 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
     btnEl.style.opacity = '1';
     btnEl.style.cursor = 'default';
     if (typeof showToast === 'function') showToast('Peer request sent! 🧡');
+    var fn = null;
     try {
-        var fn = firebase.functions().httpsCallable('managePeer');
+        fn = firebase.functions().httpsCallable('managePeer');
         await fn({ action: 'send', targetUid: targetUid });
     } catch(e) {
         var code = (e && e.code) ? String(e.code) : '';
         var msg = (e && e.message) ? String(e.message) : 'Error';
-        if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) return;
+        // They already sent us a request: both people want this, so accept theirs.
+        if (/already sent you a request/i.test(msg)) {
+            try {
+                await fn({ action: 'accept', targetUid: targetUid });
+                window._myPeers = window._myPeers || new Set();
+                if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
+                btnEl.textContent = '🧡 Peers';
+                if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
+                if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
+                return;
+            } catch (acceptErr) {
+                msg = (acceptErr && acceptErr.message) ? String(acceptErr.message) : msg;
+            }
+        } else if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) return;
         btnEl.disabled = false;
         btnEl.removeAttribute('data-peer-busy');
         btnEl.textContent = prev.text || '🧡 Add Peer';

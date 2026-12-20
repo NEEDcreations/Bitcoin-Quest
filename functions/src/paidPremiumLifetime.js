@@ -49,8 +49,29 @@ function isEntitlementActive(ent, nowMs) {
 }
 
 function inTrial(ent, nowMs) {
+    if (ent && ent.inTrial === true) return true;
     const until = Number(ent && ent.trialUntilMs) || 0;
     return until > 0 && Number(nowMs) < until;
+}
+
+// Mirror of the client check in utils.js isPaidPremiumUnlimitedSats(): a plan
+// name that says trial or referral is never paid Premium, even when only the
+// plan name marks it (defense in depth).
+const PLAN_FIELDS = ['plan', 'subscriptionPlan', 'prepaidPlan'];
+function planLooksTrialOrReferral(plan) {
+    const p = String(plan || '').toLowerCase();
+    return p.indexOf('trial') !== -1 || p.indexOf('referral') !== -1;
+}
+function hasTrialOrReferralPlan(ent, user) {
+    const e = (ent && typeof ent === 'object') ? ent : {};
+    const u = (user && typeof user === 'object') ? user : {};
+    const mirror = (u.premium && typeof u.premium === 'object') ? u.premium : {};
+    for (let i = 0; i < PLAN_FIELDS.length; i++) {
+        if (planLooksTrialOrReferral(e[PLAN_FIELDS[i]])) return true;
+        if (planLooksTrialOrReferral(mirror[PLAN_FIELDS[i]])) return true;
+    }
+    if (planLooksTrialOrReferral(mirror.planId) || planLooksTrialOrReferral(mirror.planType)) return true;
+    return false;
 }
 
 function inReferralWeek(ent, nowMs) {
@@ -89,6 +110,7 @@ function isPaidPremium(ent, user, nowMs) {
         if (!isEntitlementActive(ent, now)) return false;
         if (inTrial(ent, now)) return false;
         if (inReferralWeek(ent, now)) return false;
+        if (hasTrialOrReferralPlan(ent, user)) return false;
         if (isMinorOrClassroom(user, ent)) return false;
         return true;
     } catch (e) {
@@ -117,6 +139,7 @@ module.exports = {
     isEntitlementActive,
     inTrial,
     inReferralWeek,
+    hasTrialOrReferralPlan,
     isMinorOrClassroom,
     isPaidPremium,
     unlimitedLifetimeInTx,
