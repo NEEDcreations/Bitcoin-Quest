@@ -1,0 +1,148 @@
+#!/usr/bin/env node
+// Bitcoin Treasuries card: an empty or rate-limited CoinGecko answer must not wipe the last
+// good company data (worker), and the card shows last good numbers with an "as of" line
+// instead of "Treasury data unavailable" (client).
+'use strict';
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { pathToFileURL } = require('url');
+
+const root = path.join(__dirname, '..');
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+    try { await fn(); console.log('\u2705 ' + name); passed++; } catch (e) { console.log('\u274C ' + name + ': ' + (e && e.message)); failed++; }
+}
+
+const GOOD = {
+    total_holdings: 1000000, total_value_usd: 90000000000,
+    companies: [
+        { name: 'Strategy', symbol: 'MSTR.US', total_holdings: 600000, total_entry_value_usd: 40000000000 },
+        { name: 'Miner Co', symbol: 'MINE', total_holdings: 50000, total_entry_value_usd: 1 }
+    ]
+};
+
+function fakeFetch(mode) {
+    return async function (url) {
+        if (String(url).indexOf('public_treasury') === -1) return { ok: false, status: 503 };
+        if (mode.treasury === 'good') return { ok: true, status: 200, json: async function () { return GOOD; } };
+        if (mode.treasury === 'empty') return { ok: true, status: 200, json: async function () { return { companies: [] }; } };
+        return { ok: false, status: 429, json: async function () { return {}; } };
+    };
+}
+
+function loadClient(store) {
+    const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+    const fmtA = src.indexOf('function fmtNum(');
+    const fmtB = src.indexOf('function fmtCompact(');
+    const a = src.indexOf("var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';");
+    const b = src.indexOf('// ── Bitcoin ETF Holdings');
+    assert.ok(fmtA !== -1 && fmtB > fmtA && a !== -1 && b > a, 'slice bounds');
+    const container = { innerHTML: '' };
+    const ctx = {
+        Date: Date, JSON: JSON, Math: Math, Number: Number, String: String, Array: Array, Object: Object, isFinite: isFinite,
+        document: {
+            getElementById: function (id) {
+                if (id === 'treasuryData') return container;
+                if (id === 'treasuryCard') return { removeAttribute: function () {} };
+                return null;
+            }
+        },
+        localStorage: {
+            getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+            setItem: function (k, v) { store[k] = String(v); }
+        }
+    };
+    vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(a, b), ctx);
+    ctx.container = container;
+    return ctx;
+}
+
+(async function () {
+    const logic = await import(pathToFileURL(path.join(root, 'workers/nacho-search/nacho-logic.mjs')).href);
+    const realNow = Date.now;
+
+    await test('worker: treasuryLastGood keeps a recent good payload, marked stale, and drops empty or old ones', () => {
+        const now = 1765000000000;
+        const good = { at: now - 3600000, data: { treasury: { companies: [{ name: 'A', total_holdings: 1 }], asOf: now - 3600000 }, mstr: { btc: 1 } } };
+        const out = logic.treasuryLastGood(good, now);
+        assert.ok(out && out.treasury.stale === true);
+        assert.strictEqual(out.treasury.asOf, now - 3600000);
+        assert.strictEqual(out.treasury.companies.length, 1);
+        assert.ok(!good.data.treasury.stale, 'memo entry not mutated');
+        assert.strictEqual(logic.treasuryLastGood(null, now), null);
+        assert.strictEqual(logic.treasuryLastGood({ at: now, data: { treasury: { companies: [] } } }, now), null);
+        assert.strictEqual(logic.treasuryLastGood({ at: now - 8 * 86400000, data: good.data }, now), null);
+    });
+
+    await test('worker: a 429 or an empty 200 after a good fetch still returns the last good companies with asOf', async () => {
+        const t0 = realNow();
+        try {
+            Date.now = function () { return t0; };
+            const first = await logic.collectBtcData(fakeFetch({ treasury: 'good' }));
+            assert.ok(first.treasury && first.treasury.companies.length === 2, 'good fetch fills treasury');
+            assert.strictEqual(first.treasury.asOf, t0);
+            assert.ok(!first.treasury.stale);
+
+            Date.now = function () { return t0 + 2 * 3600000; };
+            const limited = await logic.collectBtcData(fakeFetch({ treasury: '429' }));
+            assert.ok(limited.treasury && limited.treasury.companies.length === 2, '429 keeps last good');
+            assert.strictEqual(limited.treasury.stale, true);
+            assert.strictEqual(limited.treasury.asOf, t0);
+            assert.ok(limited.mstr && limited.mstr.btc === 600000, 'Strategy row kept');
+
+            Date.now = function () { return t0 + 3 * 3600000; };
+            const empty = await logic.collectBtcData(fakeFetch({ treasury: 'empty' }));
+            assert.ok(empty.treasury && empty.treasury.companies.length === 2, 'empty 200 does not wipe');
+
+            Date.now = function () { return t0 + 8 * 86400000; };
+            const old = await logic.collectBtcData(fakeFetch({ treasury: '429' }));
+            assert.ok(!old.treasury, 'after a week with no good fetch the card falls back to unavailable');
+        } finally {
+            Date.now = realNow;
+        }
+    });
+
+    await test('client: live companies render and are saved as last good', () => {
+        const store = {};
+        const ctx = loadClient(store);
+        ctx._renderTreasuryFromSnapshot({ companies: [{ name: 'Strategy', total_holdings: 600000 }], totalHoldings: 1000000, totalValueUsd: 9e10, asOf: 1765000000000 }, 90000);
+        assert.ok(ctx.container.innerHTML.indexOf('Strategy') !== -1);
+        assert.ok(ctx.container.innerHTML.indexOf('Treasury data unavailable') === -1);
+        assert.ok(ctx.container.innerHTML.indexOf('treasury-asof') === -1, 'fresh data has no stale line');
+        const saved = JSON.parse(store.btc_treasury_last_good);
+        assert.strictEqual(saved.at, 1765000000000);
+    });
+
+    await test('client: an empty snapshot with last good data renders companies and an as-of line, not the error', () => {
+        const store = { btc_treasury_last_good: JSON.stringify({ treasury: { companies: [{ name: 'Strategy', total_holdings: 600000 }], totalHoldings: 1000000, totalValueUsd: 9e10 }, at: 1765000000000 }) };
+        const ctx = loadClient(store);
+        ctx._renderTreasuryFromSnapshot(null, 90000);
+        assert.ok(ctx.container.innerHTML.indexOf('Strategy') !== -1, 'companies shown');
+        assert.ok(ctx.container.innerHTML.indexOf('Treasury data unavailable') === -1, 'no error string');
+        assert.ok(/class="treasury-asof"[^>]*>Company data as of [^<]+ · live feed unavailable</.test(ctx.container.innerHTML), 'as-of line');
+        ctx._renderTreasuryFromSnapshot({ companies: [] }, 90000);
+        assert.ok(ctx.container.innerHTML.indexOf('Strategy') !== -1, 'empty companies array also falls back');
+    });
+
+    await test('client: a stale worker payload shows its as-of line', () => {
+        const store = {};
+        const ctx = loadClient(store);
+        ctx._renderTreasuryFromSnapshot({ companies: [{ name: 'Strategy', total_holdings: 1 }], stale: true, asOf: 1765000000000 }, 90000);
+        assert.ok(ctx.container.innerHTML.indexOf('treasury-asof') !== -1);
+    });
+
+    await test('client: with no last good data at all it still says unavailable', () => {
+        const ctx = loadClient({});
+        ctx._renderTreasuryFromSnapshot({ companies: [] }, 90000);
+        assert.ok(ctx.container.innerHTML.indexOf('Treasury data unavailable') !== -1);
+        const bad = loadClient({ btc_treasury_last_good: '{not json' });
+        bad._renderTreasuryFromSnapshot(null, 90000);
+        assert.ok(bad.container.innerHTML.indexOf('Treasury data unavailable') !== -1, 'corrupt cache is ignored');
+    });
+
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+})();

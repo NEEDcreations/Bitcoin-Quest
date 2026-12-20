@@ -196,21 +196,21 @@ function startDMListener(uid) {
     if (window._dmUnsub) { window._dmUnsub(); window._dmUnsub = null; }
     if (!uid || typeof db === 'undefined') return;
     try {
-        window._dmUnsub = db.collection('dm_conversations')
-            .where('participants', 'array-contains', uid)
-            .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
-            .onSnapshot(function(snap) {
-                var unread = 0;
-                snap.forEach(function(doc) {
-                    var d = doc.data();
-                    var lastRead = d['lastRead_' + uid];
-                    if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                        unread++;
-                    }
-                });
-                window._dmUnreadCount = unread;
-                updateDMBadge();
-            }, function(err) {
+            window._dmUnsub = db.collection('dm_conversations')
+                .where('participants', 'array-contains', uid)
+                .orderBy('lastMessageTime', 'desc')
+                .limit(50)
+                .onSnapshot(function(snap) {
+                    // Same 50 newest threads the old poll read, including unread
+                    // older than a day. Sum the unread message counters.
+                    var unread = 0;
+                    snap.forEach(function(doc) {
+                        var d = doc.data() || {};
+                        unread += Number(d['unread_' + uid]) || 0;
+                    });
+                    window._dmUnreadCount = unread;
+                    updateDMBadge();
+                }, function(err) {
                 console.warn('[notif] DM listener error:', err);
                 // Fallback: one-time read, no retry loop
                 checkUnreadDMsOnce();
@@ -218,9 +218,6 @@ function startDMListener(uid) {
     } catch(e) {
         checkUnreadDMsOnce();
     }
-    // Refresh the 24h window every 30 min so stale conversations drop off
-    if (window._dmRefreshTimer) clearInterval(window._dmRefreshTimer);
-    window._dmRefreshTimer = setInterval(function() { startDMListener(uid); }, 1800000);
 }
 
 // One-time fallback (no interval) — used only if onSnapshot fails
@@ -229,15 +226,13 @@ function checkUnreadDMsOnce() {
     var uid = auth.currentUser.uid;
     db.collection('dm_conversations')
         .where('participants', 'array-contains', uid)
-        .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+        .orderBy('lastMessageTime', 'desc')
+        .limit(50)
         .get().then(function(snap) {
             var unread = 0;
             snap.forEach(function(doc) {
-                var d = doc.data();
-                var lastRead = d['lastRead_' + uid];
-                if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                    unread++;
-                }
+                var d = doc.data() || {};
+                unread += Number(d['unread_' + uid]) || 0;
             });
             window._dmUnreadCount = unread;
             updateDMBadge();
@@ -269,10 +264,17 @@ function updateNotifBadge() {
 
 // Update DM unread badge on bottom nav
 function updateDMBadge() {
+    var n = window._dmUnreadCount || 0;
+    var label = n > 99 ? '99+' : String(n);
+    var badges = document.querySelectorAll('.dm-unread-badge');
+    for (var i = 0; i < badges.length; i++) {
+        badges[i].textContent = label;
+        badges[i].style.display = n > 0 ? 'inline-flex' : 'none';
+    }
     var badge = document.getElementById('bnavMsgBadge');
     if (badge) {
-        if (window._dmUnreadCount > 0) {
-            badge.textContent = window._dmUnreadCount > 9 ? '9+' : window._dmUnreadCount;
+        if (n > 0) {
+            badge.textContent = label;
             badge.style.display = 'block';
         } else {
             badge.style.display = 'none';
@@ -328,7 +330,16 @@ function notifEscape(value) {
         .replace(/'/g, '&#39;');
 }
 
+// Social notices written by another player's browser (mention, tip, DM, ...)
+// stay hidden when the recipient has blocked the sender.
+function notifFromBlockedSender(n) {
+    var sid = n && typeof n.senderId === 'string' ? n.senderId : '';
+    if (!sid || sid === 'system') return false;
+    try { return typeof window.isUserBlocked === 'function' && window.isUserBlocked(sid) === true; } catch (eBlk) { return false; }
+}
+
 function notifListedInMode(n) {
+    if (notifFromBlockedSender(n)) return false;
     var notifMode = 'advanced';
     try { notifMode = localStorage.getItem('btc_experience_mode') || 'advanced'; } catch (eMode) {}
     if (notifMode !== 'lite' && notifMode !== 'beginner' && notifMode !== 'intermediate' && notifMode !== 'advanced') notifMode = 'advanced';
@@ -660,6 +671,7 @@ window.markAllNotifsRead = async function() {
 window.sendNotification = async function(recipientId, type, message, targetType, targetId) {
     if (!recipientId || !auth || !auth.currentUser) return;
     if (recipientId === auth.currentUser.uid) return; // don't notify yourself
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([message])) return;
     try {
         var safeTarget = notifSafeTarget(targetType, targetId);
         await db.collection('notifications').add({
@@ -676,7 +688,10 @@ window.sendNotification = async function(recipientId, type, message, targetType,
     } catch(e) { console.warn('[notif] Send error:', e); }
 };
 
-// ---- Notification Overlay (floating 🔔 button) ----
+// ---- Notification Overlay (floating bell button) ----
+// Crisp bell SVG. Notifications used to show an emoji that read like the
+// streak flame; the bell keeps the two apart.
+var NOTIF_BELL_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#f7931a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 var _notifOverlayOpen = false;
 
 function createNotifOverlay() {
@@ -688,10 +703,16 @@ function createNotifOverlay() {
 
     var btn = document.createElement('button');
     btn.id = 'notifOverlayBtn';
-    btn.innerHTML = '🔔';
+    btn.innerHTML = NOTIF_BELL_SVG;
     btn.title = 'Notifications';
-    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
-    btn.onclick = toggleNotifOverlay;
+    btn.setAttribute('aria-label', 'Notifications');
+    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;padding:0;';
+    // The bell is docked inside the sidebar user card (#userDisplay), whose
+    // own click opens Settings/profile. Keep the tap on the bell.
+    btn.onclick = function(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        toggleNotifOverlay();
+    };
 
     // Badge
     var badge = document.createElement('span');
@@ -776,7 +797,7 @@ window.toggleNotifOverlay = function() {
     panel.style.transform = _notifOverlayOpen ? 'translateY(0)' : 'translateY(100%)';
 
     if (btn) {
-        btn.innerHTML = _notifOverlayOpen ? '✕' : '🔔';
+        btn.innerHTML = _notifOverlayOpen ? '✕' : NOTIF_BELL_SVG;
         var badge = document.getElementById('notifOverlayBadge');
         if (!_notifOverlayOpen && badge) btn.appendChild(badge);
     }
@@ -927,9 +948,18 @@ window.notifySelfClosetItem = function(itemName, itemEmoji) {
 };
 
 // Notify @mention in global chat
+// One notice per sender and recipient per minute, so repeat tags cannot flood
+// a bell. Nobody you blocked is notified by you either.
+var CHAT_MENTION_PAIR_MS = 60000;
+var _chatMentionLast = {};
 window.notifyChatMention = function(recipientUid, senderName, preview) {
     if (!recipientUid || !auth || !auth.currentUser) return;
     if (recipientUid === auth.currentUser.uid) return;
+    if (typeof window.isUserBlocked === 'function' && window.isUserBlocked(recipientUid) === true) return;
+    var mentionNow = Date.now();
+    var mentionKey = auth.currentUser.uid + '>' + recipientUid;
+    if (_chatMentionLast[mentionKey] && mentionNow - _chatMentionLast[mentionKey] < CHAT_MENTION_PAIR_MS) return;
+    _chatMentionLast[mentionKey] = mentionNow;
     db.collection('notifications').add({
         recipientId: recipientUid,
         senderId: auth.currentUser.uid,
