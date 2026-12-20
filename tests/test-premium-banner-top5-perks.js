@@ -14,7 +14,7 @@ async function test(name, fn) {
     catch (e) { console.log('FAIL ' + name + ': ' + (e && e.message ? e.message : e)); failed++; }
 }
 const pages = ['index.html', '404.html'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]);
-const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Premium flair &amp; badges', 'Private PvP rooms'];
+const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics'];
 
 function bannerBlock(h) {
     const start = h.indexOf('<button type="button" id="citadelTopBanner"');
@@ -138,7 +138,7 @@ function perkTexts(block) {
                 assert.ok(m.rect.x >= 0 && m.rect.x + m.rect.w <= m.vw + 1, 'banner outside viewport ' + JSON.stringify(m.rect));
             });
             await test(v.name + ' ' + v.width + 'x' + v.height + ': 5 perks + AND MORE! render, readable, not clipped', () => {
-                assert.deepStrictEqual(m.items.map((i) => i.text), ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Premium flair & badges', 'Private PvP rooms', 'AND MORE!']);
+                assert.deepStrictEqual(m.items.map((i) => i.text), ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics', 'AND MORE!']);
                 for (const i of m.items) {
                     assert.ok(i.visible && i.w > 0 && i.h > 0, i.text + ' not visible');
                     assert.ok(!i.clipped, i.text + ' clipped');

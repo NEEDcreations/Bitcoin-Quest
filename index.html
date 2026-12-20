@@ -1658,7 +1658,7 @@
     #citadelTopBanner .ctb-perks > span.ctb-perk-lead { color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-color:#fcd34d; font-weight:900; }
     #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; background:transparent; border-style:dashed; border-color:rgba(253,230,138,.7); font-weight:900; letter-spacing:.04em; }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks { gap:4px 5px; margin-top:6px; } #citadelTopBanner .ctb-perks > span { font-size:.7rem; padding:3px 8px; } }
-    @media (max-width:420px) { #citadelTopBanner .ctb-perks > span { white-space:normal; } }
+    @media (max-width:420px) { #citadelTopBanner .ctb-perks > span { white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; } }
     #raidBossHomeCard, #continueReading, #dailyChannel { display:none !important; }
     #fabMinimizeBtn, #mobileSearchBtn { display:none !important; }
     /* Collapsed by default. !important beats inline display:flex from leaderboard close. */
@@ -2159,14 +2159,14 @@
             </aside>
             <div class="home-inner">
                 <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
-                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, Premium flair and badges, private PvP rooms, and more. Opens the Citadel">
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, and more. Opens the Citadel">
                     <span class="ctb-icon" aria-hidden="true">🏰</span>
                     <span class="ctb-copy"><span class="ctb-title">Citadel</span><span class="ctb-sub">Launches January 3, 2027</span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
                         <span role="listitem" class="ctb-perk-lead">No maximum on sats claims</span>
                         <span role="listitem">No ads anywhere</span>
                         <span role="listitem">Monthly streak freezes</span>
-                        <span role="listitem">Premium flair &amp; badges</span>
                         <span role="listitem">Private PvP rooms</span>
+                        <span role="listitem">Premium flair/badges/cosmetics</span>
                         <span role="listitem" class="ctb-perk-more">AND MORE!</span>
                     </span></span>
                     <span class="ctb-status">Coming soon</span>
