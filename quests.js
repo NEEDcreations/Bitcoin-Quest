@@ -2066,6 +2066,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2162,6 +2177,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
