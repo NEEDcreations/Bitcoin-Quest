@@ -10690,7 +10690,7 @@ function accountDeleteRowHtml(user) {
             ? '<span style="color:#ef4444;">' + _displayAvail.toLocaleString() + ' available XP</span> <span style="font-size:0.65rem;color:#ef4444;">(claims + donations exceed current total - keep earning!)</span>'
             : _displayAvail.toLocaleString() + ' available XP (' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable)';
         html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + _availLabel + '</div>';
-        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats</div>';
+        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">' + (_satCap === Infinity ? 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' sats (Premium: no lifetime cap)' : 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats') + '</div>';
         html += '</div>';
         var cipherBal = Math.max(0, Math.floor(Number(currentUser && currentUser.cipherSatsBalance) || 0));
         var cipherReady = cipherBal >= window.CIPHER_SATS_RULES.min && !satsHeld;
@@ -10750,7 +10750,9 @@ function accountDeleteRowHtml(user) {
             { met: meetsMin, label: 'Minimum 100 sats (1,000 XP)', detail: meetsMin ? '✓ ' + satsBalance + ' sats available' : satsBalance + '/100 sats - earn ' + ((100 - satsBalance) * 10) + ' more XP' },
             { met: _reqLnOk, label: 'Lightning Address saved', detail: _reqLnOk ? '✓ Saved (locked to your account)' : 'Add one below. It cannot be changed later.' },
             { met: !onCooldown, label: '1 claim every 24 hours', detail: onCooldown ? 'Next claim in ' + cooldownStr : '✓ Ready' },
-            { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
+            lifetimeSatCap() === Infinity
+                ? { met: true, label: 'Lifetime limit: none (Premium)', detail: '✓ No lifetime cap for paid Premium' }
+                : { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
             { met: !satsHeld, label: 'Account in good standing', detail: satsHeld ? 'Withdrawals are paused on this account for now' : '✓ One account per person and device' }
         ];
         // Always show chat + TCTV rows. Grandfathered accounts (before CLAIM_REQS_START)
@@ -10804,7 +10806,9 @@ function accountDeleteRowHtml(user) {
         html += '• <strong>Min claim: 100 sats</strong> (1,000 XP)<br>';
         html += '• <strong>Max claim: 200 sats/day</strong><br>';
         html += '• <strong>1 claim per 24 hours</strong><br>';
-        html += '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
+        html += lifetimeSatCap() === Infinity
+            ? '• <strong>Lifetime max: none</strong> for paid Premium (daily and per-claim limits still apply)<br>'
+            : '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
         html += '• <strong>Daily XP:</strong> full through 500, half through 900, then a quarter until 1,000<br>';
         html += '• Unclaimed sats roll over - no expiration<br>';
         html += '• Payouts via Lightning Network ⚡<br>';
@@ -15354,8 +15358,11 @@ window.submitSatsClaim = async function() {
                 '<div style="font-size:2rem;font-weight:900;color:#fff;margin-bottom:8px;">' + sentAmount + ' sats</div>' +
                 '<div style="font-size:0.85rem;color:#94a3b8;line-height:1.5;margin-bottom:16px;">sent to your Lightning wallet ⚡' + (feeAmount ? '<br>' + paidAmount + ' claimed − ' + feeAmount + ' sat Lightning fee' : '') + '<br>Check your wallet to confirm!</div>' +
                 '<div style="padding:10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.2);border-radius:10px;margin-bottom:12px;">' +
-                    '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
-                    '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>' +
+                    (_claimCap === Infinity
+                        ? '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ No lifetime cap with paid Premium</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' lifetime total claimed</div>'
+                        : '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>') +
                 '</div>' +
                 '<div style="padding:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.25);border-radius:10px;margin-bottom:16px;">' +
                     '<div style="font-size:0.75rem;color:#22c55e;font-weight:700;">🧡 Thank you for learning Bitcoin with us!</div>' +
@@ -15527,14 +15534,16 @@ window.loadSatsHistory = function() {
         var summary = '<div style="margin-bottom:12px;padding:12px;background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.15);border-radius:10px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
                 '<span style="font-size:0.75rem;color:var(--text-muted);">Lifetime Claimed</span>' +
-                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + ' / ' + LIFETIME_MAX.toLocaleString() + ' sats</span>' +
+                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + (LIFETIME_MAX === Infinity ? ' sats (Premium: no lifetime cap)' : ' / ' + LIFETIME_MAX.toLocaleString() + ' sats') + '</span>' +
             '</div>' +
             '<div style="height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden;margin-bottom:6px;">' +
                 '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px;transition:width 0.5s;"></div>' +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;font-size:0.7rem;">' +
-                '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
-                '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>' +
+                (LIFETIME_MAX === Infinity
+                    ? '<span style="color:var(--text-faint);">No lifetime cap (paid Premium)</span>'
+                    : '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
+                      '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>') +
             '</div>' +
         '</div>';
         el.innerHTML = summary + rows;

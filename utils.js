@@ -245,8 +245,44 @@ function isPremium() {
 var SAT_LIFETIME_CAP = 15000;
 window.SAT_LIFETIME_CAP = SAT_LIFETIME_CAP;
 
-/** Lifetime sat cap. The server faucet is a flat 15,000 for every account. */
+// Paid Premium: no lifetime sats cap (Option A). Display only; the server
+// faucet decides from premium_entitlements. The users/{uid}.premium mirror
+// (written by Premium checkout) carries active + inTrial. Trial, referral-week,
+// Kids/Classroom/minor and expired mirrors keep the 15,000 cap (fail closed).
+var PAID_PREMIUM_CLASSROOM_FLAGS = ['classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat'];
+var PAID_PREMIUM_CLASSROOM_LABELS = ['classroom', 'student', 'school', 'family-classroom', 'family-child'];
+var PAID_PREMIUM_KIDS_BANDS = ['under13', 'minor', 'child', 'kids', 'kid'];
+var PAID_PREMIUM_KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor'];
+function isPaidPremiumUnlimitedSats(user, nowMs) {
+    var u = user || ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+    if (!u || typeof u !== 'object') return false;
+    var p = u.premium;
+    if (!p || typeof p !== 'object' || p.active !== true) return false;
+    var now = Number(nowMs) || Date.now();
+    if (p.inTrial === true) return false;
+    if (p.trialUntilMs && Number(p.trialUntilMs) > now) return false;
+    if (p.referralWeek === true) return false;
+    if (p.referralWeekUntilMs && Number(p.referralWeekUntilMs) > now) return false;
+    if (p.founders !== true && p.expiresAtMs != null && !(Number(p.expiresAtMs) > now)) return false;
+    if (p.startsAtMs && Number(p.startsAtMs) > now) return false;
+    if (p.family === true) return false;
+    var plan = String(p.plan || p.planId || p.planType || '').toLowerCase();
+    if (plan.indexOf('trial') !== -1 || plan.indexOf('referral') !== -1 || plan.indexOf('classroom') !== -1 || plan.indexOf('family') === 0) return false;
+    if (u.isMinor === true || u.under13 === true || u.kids === true || u.isKids === true || u.kidsMode === true || u.ageUnder18 === true) return false;
+    var band = String(u.ageBand || u.age_band || '').toLowerCase();
+    if (PAID_PREMIUM_KIDS_BANDS.indexOf(band) !== -1) return false;
+    var label = String(u.accountType || u.planType || u.plan || u.role || u.mode || '').toLowerCase();
+    if (PAID_PREMIUM_KIDS_LABELS.indexOf(label) !== -1 || PAID_PREMIUM_CLASSROOM_LABELS.indexOf(label) !== -1) return false;
+    for (var i = 0; i < PAID_PREMIUM_CLASSROOM_FLAGS.length; i++) {
+        if (u[PAID_PREMIUM_CLASSROOM_FLAGS[i]] === true) return false;
+    }
+    return true;
+}
+window.isPaidPremiumUnlimitedSats = isPaidPremiumUnlimitedSats;
+
+/** Lifetime sat cap. 15,000 for every account except paid Premium (no cap). */
 function getSatCap() {
+    if (isPaidPremiumUnlimitedSats()) return Infinity;
     return SAT_LIFETIME_CAP;
 }
 window.getSatCap = getSatCap;
