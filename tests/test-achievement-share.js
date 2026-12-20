@@ -123,7 +123,7 @@ test('server profile diff fires only the significant achievements', () => {
     const maxi = share.diffServerProfile({ points: 2016 }, { points: 2140 });
     assert.strictEqual(maxi[0].id, 'rank:maxi');
     assert.strictEqual(share.NOTABLE_RANKS[0].name, 'Maxi');
-    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'Satoshi');
+    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'UTXO Hero');
     const same = share.diffServerProfile({ certPassed_prop: true }, { certPassed_prop: true });
     assert.strictEqual(same.some(function (ev) { return ev.type === 'cert_scholar'; }), false);
     const scholar = share.diffServerProfile({ certPassed_prop: false }, { certPassed_prop: true });
