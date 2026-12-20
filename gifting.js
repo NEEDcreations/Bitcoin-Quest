@@ -2207,7 +2207,26 @@ window.renderKeysAndCiphersPanel = async function(container) {
     var el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) return;
     _injectGiftingCSS();
-    el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Loading keys and ciphers…</div>';
+    // Paint from in-memory holdings first (same as the inventory sheet's Ciphers
+    // tab) so a holdings refresh or cipher payout doesn't flash
+    // "Loading keys and ciphers…". Only a cold load shows the loading line.
+    var paintedFromMemory = false;
+    if (_isSignedIn() && _holdingsCache && typeof _filteredHoldings === 'function') {
+        try {
+            var memPeers = (typeof _peerCountNow === 'function') ? _peerCountNow() : null;
+            _paintKeysAndCiphers(el, _filteredHoldings(_holdingsCache), false, memPeers);
+            paintedFromMemory = true;
+            el.setAttribute('aria-busy', 'true');
+        } catch (eMem) { paintedFromMemory = false; }
+    }
+    if (!paintedFromMemory) {
+        var hasPainted = el.children && el.children.length && (el.textContent || '').indexOf('Loading keys and ciphers') === -1;
+        if (hasPainted && _isSignedIn()) {
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Loading keys and ciphers…</div>';
+        }
+    }
     if (!_isSignedIn()) {
         el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Sign in to see keys and locked ciphers.</div>';
         return;
@@ -2216,10 +2235,14 @@ window.renderKeysAndCiphersPanel = async function(container) {
     try {
         var loaded = await _withTimeout(Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]), INV_VIEW_TIMEOUT_MS);
         if (el._kcPaintGen !== gen) return;
+        el.removeAttribute('aria-busy');
         _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
     } catch (e) {
         if (el._kcPaintGen !== gen) return;
+        el.removeAttribute('aria-busy');
         console.warn('[gifting] keys and ciphers:', (e && e.message) || e);
+        // Keep the in-memory paint instead of replacing it with the retry state.
+        if (paintedFromMemory && el.children && el.children.length) return;
         _kcRetryState(el, function() { window.renderKeysAndCiphersPanel(el); });
     }
 }

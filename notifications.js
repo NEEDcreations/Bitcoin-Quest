@@ -876,16 +876,41 @@ window.toggleNotifOverlay = function() {
     }
 };
 
+function _notifBodyHasContent(body) {
+    if (!body || !body.children || !body.children.length) return false;
+    var txt = (body.textContent || '').trim();
+    return txt !== '' && txt !== 'Loading...';
+}
+function _notifBodyBusy(body, busy) {
+    if (!body) return;
+    if (busy) {
+        body.style.opacity = '0.6';
+        body.style.transition = 'opacity 0.15s';
+        body.setAttribute('aria-busy', 'true');
+    } else {
+        body.style.opacity = '';
+        body.removeAttribute('aria-busy');
+    }
+}
+
 window.renderNotifList = async function() {
     var body = document.getElementById('notifPanelBody');
     if (!body) return;
     if (!auth || !auth.currentUser) {
         // Auth not ready yet — retry after short delay
         setTimeout(function() { if (typeof renderNotifList === 'function') renderNotifList(); }, 1500);
-        body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+        if (!_notifBodyHasContent(body)) body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
         return;
     }
-    body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+    // If a list is already rendered (tab switch, mark all read, refresh), keep it
+    // visible with a subtle busy state and swap it once fresh data arrives.
+    var _keepVisible = _notifBodyHasContent(body);
+    if (_keepVisible) {
+        _notifBodyBusy(body, true);
+    } else {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+    }
+    var _reqId = (body._notifReqId = (body._notifReqId || 0) + 1);
 
     try {
         var loads = await Promise.all([
@@ -896,6 +921,8 @@ window.renderNotifList = async function() {
                 .get(),
             notifLoadPendingPeers(auth.currentUser.uid)
         ]);
+        if (body._notifReqId !== _reqId) return; // a newer render superseded this one
+        _notifBodyBusy(body, false);
         var snap = loads[0];
         var pendingPeers = loads[1];
         var peerRows = notifPendingPeerRows(pendingPeers);
@@ -915,6 +942,9 @@ window.renderNotifList = async function() {
         body.innerHTML = html;
         bindNotifCards(body, true);
     } catch(e) {
+        if (body._notifReqId !== _reqId) return;
+        _notifBodyBusy(body, false);
+        if (_keepVisible) return; // keep the list the user was looking at
         console.warn('[notif] renderNotifList error:', e);
         body.innerHTML = '<div style="text-align:center;padding:30px;"><div style="font-size:1.5rem;margin-bottom:8px;">🔔</div><div style="color:var(--text-muted);font-size:0.82rem;">No notifications yet</div></div>';
     }

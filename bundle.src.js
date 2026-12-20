@@ -12074,9 +12074,22 @@ window.forumViewPost = async function(postId, fromPopState) {
     var fc = document.getElementById('forumContainer');
     if (!fc || typeof db === 'undefined') return;
     if (!forumIdOk(postId)) { forumIdSkip('post'); return; }
+    // { silent: true } re-renders the same post without skeletons and keeps replies/scroll.
+    var silent = !!(fromPopState && typeof fromPopState === 'object' && fromPopState.silent);
+    if (silent) fromPopState = true;
+    var _silentReplies = null;
+    var _silentScroll = null;
+    if (silent && forumCurrentPost && forumCurrentPost.id === postId && fc.querySelector('[data-forum-card="post"]')) {
+        var _fr = document.getElementById('forumReplies');
+        if (_fr) _silentReplies = _fr.innerHTML;
+        var _fm = document.getElementById('main');
+        if (_fm) _silentScroll = _fm.scrollTop;
+    } else {
+        silent = false;
+    }
     forumBindActions(fc);
     if (!fromPopState) history.pushState({ channel: 'forum', forumPost: postId }, '', '#forum/post/' + postId);
-    fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:20px 16px;"><div style="text-align:center;padding:100px 40px;display:flex;flex-direction:column;gap:12px;">' +
+    if (!silent) fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:20px 16px;"><div style="text-align:center;padding:100px 40px;display:flex;flex-direction:column;gap:12px;">' +
         '<div class="skeleton" style="height:40px;width:80%;margin:0 auto;"></div>' +
         '<div class="skeleton" style="height:20px;width:60%;margin:0 auto;opacity:0.6;"></div>' +
         '<div class="skeleton" style="height:20px;width:40%;margin:0 auto;opacity:0.4;"></div>' +
@@ -12166,7 +12179,14 @@ window.forumViewPost = async function(postId, fromPopState) {
 
         html += '</div>';
         fc.innerHTML = html;
-        document.getElementById('main').scrollTop = 0;
+        if (silent) {
+            var _fr2 = document.getElementById('forumReplies');
+            if (_fr2 && _silentReplies != null) _fr2.innerHTML = _silentReplies;
+            var _fm2 = document.getElementById('main');
+            if (_fm2 && _silentScroll != null) _fm2.scrollTop = _silentScroll;
+        } else {
+            document.getElementById('main').scrollTop = 0;
+        }
 
         // Load replies
         forumLoadReplies(postId);
@@ -12603,6 +12623,41 @@ window.forumSubmitReply = async function(postId) {
     window._forumReplySubmitting = false;
 };
 
+// Update the post vote button/count in place from the in-memory post.
+function _forumUpdatePostVoteInPlace(postId, serverData) {
+    try {
+        var btns = document.querySelectorAll('[data-forum-action="vote-post"]');
+        var btn = null;
+        for (var i = 0; i < btns.length; i++) {
+            if (btns[i].getAttribute('data-id') === postId) { btn = btns[i]; break; }
+        }
+        if (!btn || !forumCurrentPost || forumCurrentPost.id !== postId) return false;
+        var uid = auth && auth.currentUser ? auth.currentUser.uid : null;
+        var voters;
+        var count;
+        // Base the toggle on the server snapshot read just before the write.
+        var base = serverData || forumCurrentPost;
+        var wasVoted = !!(uid && Array.isArray(base.voters) && base.voters.indexOf(uid) !== -1);
+        voters = Array.isArray(base.voters) ? base.voters.slice() : [];
+        count = forumCount(base.upvotes);
+        if (wasVoted) {
+            voters = voters.filter(function(v) { return v !== uid; });
+            count = Math.max(0, count - 1);
+        } else if (uid) {
+            voters.push(uid);
+            count = count + 1;
+        }
+        forumCurrentPost.voters = voters;
+        forumCurrentPost.upvotes = count;
+        var hasVoted = !wasVoted;
+        btn.textContent = '👍 ' + count;
+        btn.style.background = hasVoted ? 'var(--accent-bg)' : 'none';
+        btn.style.borderColor = hasVoted ? 'var(--accent)' : 'var(--border)';
+        btn.style.color = hasVoted ? 'var(--accent)' : 'var(--text-muted)';
+        return true;
+    } catch (e) { return false; }
+}
+
 // ---- Vote Post ----
 window.forumVotePost = async function(postId) {
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
@@ -12654,9 +12709,10 @@ window.forumVotePost = async function(postId) {
                 }
             }
         }
-        // Refresh
+        // Refresh. On the post view, update the vote button in place (silent
+        // refresh fallback) so the post and replies are never wiped to skeletons.
         if (forumCurrentPost && forumCurrentPost.id === postId) {
-            forumViewPost(postId);
+            if (!_forumUpdatePostVoteInPlace(postId, doc.data())) forumViewPost(postId, { silent: true });
         } else {
             forumLoadPosts();
         }
@@ -13321,13 +13377,27 @@ window.articleSubmit = async function() {
 };
 
 // ---- View Article ----
-window.articleView = async function(articleId) {
+window.articleView = async function(articleId, opts) {
     var fc = document.getElementById('forumContainer');
     if (!fc || !db) return;
     if (!forumIdOk(articleId)) { forumIdSkip('article'); return; }
     forumBindActions(fc);
-    
-    fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:40px 12px;text-align:center;color:var(--text-muted);">Loading article...</div>';
+
+    // { silent: true }: refresh an article that is already on screen without
+    // wiping it to "Loading article..." (upvote / edit / pin).
+    var silent = !!(opts && typeof opts === 'object' && opts.silent &&
+        fc.querySelector('[data-forum-action="article-vote"][data-id="' + String(articleId).replace(/["\\]/g, '') + '"]'));
+    var _silentComments = null;
+    var _silentScroll = null;
+    if (silent) {
+        var _ac = document.getElementById('articleReplies');
+        if (_ac) _silentComments = _ac.innerHTML;
+        var _am = document.getElementById('main');
+        if (_am) _silentScroll = _am.scrollTop;
+        fc.setAttribute('aria-busy', 'true');
+    } else {
+        fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:40px 12px;text-align:center;color:var(--text-muted);">Loading article...</div>';
+    }
     
     try {
         var doc = await db.collection('articles').doc(articleId).get();
@@ -13422,7 +13492,15 @@ window.articleView = async function(articleId) {
         
         html += '</div>';
         fc.innerHTML = html;
-        document.getElementById('main').scrollTop = 0;
+        fc.removeAttribute('aria-busy');
+        if (silent) {
+            var _ac2 = document.getElementById('articleReplies');
+            if (_ac2 && _silentComments != null) _ac2.innerHTML = _silentComments;
+            var _am2 = document.getElementById('main');
+            if (_am2 && _silentScroll != null) _am2.scrollTop = _silentScroll;
+        } else {
+            document.getElementById('main').scrollTop = 0;
+        }
         
         // Load comments
         articleLoadReplies(articleId);
@@ -13468,7 +13546,7 @@ window.articleVote = async function(articleId) {
                 sendNotification(_ad.authorId, 'upvote', _un + ' upvoted your article "' + (_ad.title || '').substring(0, 40) + '"', 'article', articleId);
             }
         }
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) {}
 };
 
@@ -13674,7 +13752,7 @@ window.articleUpdate = async function() {
         localStorage.removeItem('btc_article_draft');
         window._articleEditId = null;
         if (typeof showToast === 'function') showToast('✏️ Article updated!');
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) { if (status) status.innerHTML = '<span style="color:#ef4444;">Error updating</span>'; }
 };
 
@@ -13683,7 +13761,7 @@ window.articleTogglePin = async function(articleId, pinState) {
     try {
         await db.collection('articles').doc(articleId).update({ pinned: pinState });
         if (typeof showToast === 'function') showToast(pinState ? '📌 Article pinned!' : '📌 Article unpinned');
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) {}
 };
 
@@ -14562,20 +14640,84 @@ window.renderMarketplace = function(options) {
     // Start preloading iframes in background on first marketplace visit
     _preloadMarketIframes();
 
-    // Show skeleton while loading
-    if (typeof showSkeletonLoader === 'function' && !options.listingId && !options.search) {
+    // Remember / restore the browse view (section, category, sort, search) so
+    // refreshes (back button, post/edit/delete, save) don't reset the user's filters.
+    options = _mktApplyBrowseMemory(options, container);
+
+    // No forced delay. Only show the full-page skeleton on a first/cold load;
+    // if the Mart is already on screen keep the current DOM visible.
+    var alreadyRendered = !!container.querySelector('[data-mkt-root]');
+    if (!alreadyRendered && typeof showSkeletonLoader === 'function' && !options.listingId && !options.search) {
         showSkeletonLoader('forumContainer');
-        setTimeout(() => _actualRenderMarketplace(options), 300);
-        return;
     }
     _actualRenderMarketplace(options);
 };
+
+// Last browse state the user saw (null until the Mart has rendered once).
+var _mktLastBrowse = null;
+
+function _mktApplyBrowseMemory(options, container) {
+    if (options.listingId) return options;
+    var explicit = ('section' in options) || ('category' in options) || ('sort' in options) || ('search' in options);
+    if (!explicit && _mktLastBrowse) {
+        // Bare refresh: restore what the user was looking at.
+        options = Object.assign({}, options, {
+            section: _mktLastBrowse.section,
+            category: _mktLastBrowse.category,
+            sort: _mktLastBrowse.sort,
+            search: _mktLastBrowse.search
+        });
+    } else if (!('section' in options) && _mktLastBrowse && _mktLastBrowse.section) {
+        // e.g. search input passes category/sort but not section
+        options = Object.assign({}, options, { section: _mktLastBrowse.section });
+    }
+    return options;
+}
+
+function _mktRememberBrowse(section, category, search, sort) {
+    _mktLastBrowse = { section: section || 'plebshop', category: category || 'all', search: search || '', sort: sort || 'newest' };
+}
+
+// Lightweight busy state on the listings grid (no skeleton swap).
+function _mktGridBusy(grid, busy) {
+    if (!grid) return;
+    if (busy) {
+        grid.style.opacity = '0.6';
+        grid.style.transition = 'opacity 0.15s';
+        grid.setAttribute('aria-busy', 'true');
+    } else {
+        grid.style.opacity = '';
+        grid.removeAttribute('aria-busy');
+    }
+}
+
+// Grid HTML to carry over into a rebuilt Mart shell, so refreshes don't flash skeletons.
+var _mktCarryGridHtml = null;
+var _mktCarryKey = null;
+var _mktLastGridHtml = null;
+var _mktLastGridKey = null;
+function _mktGridKey(category, search, sort, section) {
+    return [section || '', category || '', search || '', sort || ''].join('|');
+}
 
 function _actualRenderMarketplace(options) {
     var container = document.getElementById('forumContainer');
     if (!container) return;
 
     container.style.display = 'block';
+    // Keep the currently shown listings so a rebuild can put them back instead of skeletons.
+    var _prevGrid = container.querySelector('#marketListings');
+    if (_prevGrid) {
+        _mktCarryGridHtml = (_prevGrid.children.length && !_prevGrid.querySelector('.skeleton')) ? _prevGrid.innerHTML : null;
+        _mktCarryKey = _mktCarryGridHtml ? (_prevGrid.getAttribute('data-mkt-key') || null) : null;
+    } else if (!container.querySelector('[data-mkt-root]')) {
+        // Came back from a listing detail / my listings / another page: reuse last painted grid.
+        _mktCarryGridHtml = _mktLastGridHtml;
+        _mktCarryKey = _mktLastGridKey;
+    } else {
+        _mktCarryGridHtml = null;
+        _mktCarryKey = null;
+    }
     container.innerHTML = '';
 
     var activeCategory = options.category || 'all';
@@ -14754,6 +14896,21 @@ function _actualRenderMarketplace(options) {
 
     html += '</div>';
     container.innerHTML = html;
+    _mktRememberBrowse(activeSection, activeCategory, searchQuery, sortBy);
+
+    // If listings were already on screen, keep them visible while the refresh runs.
+    var _wantKey = _mktGridKey(activeCategory, searchQuery, sortBy, activeSection);
+    // Carried listings (same view or the previous filter) stay visible until fresh results swap in.
+    if (_mktCarryGridHtml) {
+        var _newGrid = document.getElementById('marketListings');
+        if (_newGrid) {
+            _newGrid.innerHTML = _mktCarryGridHtml;
+            _newGrid.setAttribute('data-mkt-key', _wantKey);
+            _mktGridBusy(_newGrid, true);
+        }
+    }
+    _mktCarryGridHtml = null;
+    _mktCarryKey = null;
 
     // Load listings from Firestore
     loadMarketListings(activeCategory, searchQuery, sortBy, activeSection);
@@ -14781,7 +14938,13 @@ function loadMarketListings(category, search, sort, section) {
         '</div>';
     }
     skeletonHtml += '</div>';
-    grid.innerHTML = skeletonHtml;
+    // Only show skeleton cards when there is nothing to keep on screen.
+    var _gridHasContent = grid.children.length > 0 && !grid.querySelector('.skeleton');
+    if (_gridHasContent) {
+        _mktGridBusy(grid, true);
+    } else {
+        grid.innerHTML = skeletonHtml;
+    }
 
     var query = db.collection('marketplace').where('status', '==', 'active');
     if (category && category !== 'all') {
@@ -14795,6 +14958,18 @@ function loadMarketListings(category, search, sort, section) {
     else query = query.orderBy('createdAt', 'desc');
 
     query.limit(50).get().then(function(snap) {
+        grid = document.getElementById('marketListings') || grid;
+        _mktGridBusy(grid, false);
+        var _k = _mktGridKey(category, search, sort, section);
+        try { grid.setAttribute('data-mkt-key', _k); } catch (e) {}
+        // Remember after paint (next tick so innerHTML is final)
+        setTimeout(function() {
+            var g = document.getElementById('marketListings');
+            if (g && g.getAttribute('data-mkt-key') === _k && g.children.length && !g.querySelector('.skeleton')) {
+                _mktLastGridHtml = g.innerHTML;
+                _mktLastGridKey = _k;
+            }
+        }, 0);
         var listings = [];
         snap.forEach(function(doc) {
             listings.push({ ...doc.data(), id: doc.id });
@@ -14861,6 +15036,7 @@ function loadMarketListings(category, search, sort, section) {
             '</div>';
         }).join('');
     }).catch(function(e) {
+        _mktGridBusy(document.getElementById('marketListings') || grid, false);
         console.error('Marketplace load error:', e);
         if (grid) {
             if (e.code === 'failed-precondition') {
@@ -15310,10 +15486,22 @@ window.toggleMarketSave = function(listingId) {
     if (typeof db !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
         db.collection('users').doc(auth.currentUser.uid).update({ marketSaved: saved }).catch(function(e) { console.error('[marketplace] Error:', e); });
     }
-    // Refresh current view
-    var container = document.getElementById('forumContainer');
-    if (container && container.innerHTML.includes('marketListings')) {
-        renderMarketplace();
+    // Update the save heart(s) in place — no Mart re-render, so section,
+    // category, sort and scroll position stay exactly as the user left them.
+    var nowSaved = saved.indexOf(listingId) !== -1;
+    var hearts = document.querySelectorAll('[data-mkt-action="save"]');
+    var touched = false;
+    for (var hi = 0; hi < hearts.length; hi++) {
+        if (hearts[hi].getAttribute('data-listing-id') === listingId) {
+            hearts[hi].textContent = nowSaved ? '❤️' : '🤍';
+            touched = true;
+        }
+    }
+    if (!touched) {
+        var container = document.getElementById('forumContainer');
+        if (container && container.innerHTML.includes('marketListings')) {
+            renderMarketplace();
+        }
     }
 };
 
@@ -17370,7 +17558,9 @@ window.handleDMImage = function(input, convoId, recipientUid, recipientName) {
                 return convoRef.collection('messages').add(msgData);
             }).then(function() {
                 if (typeof showToast === 'function') showToast('📷 Image sent!');
-                if (container && document.getElementById('dmMessages')) {
+                // Same guard as text sends: if the live listener is active it picks up
+                // the new image; re-subscribing would wipe the thread to "Loading messages...".
+                if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
                     loadDMMessages(convoId, uid, recipientUid, recipientName);
                 }
             });
@@ -17537,7 +17727,8 @@ window.sendDMGif = function(gifUrl) {
     }).then(function() {
         return convoRef.collection('messages').add(msgData);
     }).then(function() {
-        if (container && document.getElementById('dmMessages')) {
+        // Same guard as text sends (see image send).
+        if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
             loadDMMessages(convoId, uid, recipientUid, recipientName);
         }
     }).catch(function(e) {

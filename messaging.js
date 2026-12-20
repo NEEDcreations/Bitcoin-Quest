@@ -1555,7 +1555,9 @@ window.handleDMImage = function(input, convoId, recipientUid, recipientName) {
                 return convoRef.collection('messages').add(msgData);
             }).then(function() {
                 if (typeof showToast === 'function') showToast('📷 Image sent!');
-                if (container && document.getElementById('dmMessages')) {
+                // Same guard as text sends: if the live listener is active it picks up
+                // the new image; re-subscribing would wipe the thread to "Loading messages...".
+                if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
                     loadDMMessages(convoId, uid, recipientUid, recipientName);
                 }
             });
@@ -1722,7 +1724,8 @@ window.sendDMGif = function(gifUrl) {
     }).then(function() {
         return convoRef.collection('messages').add(msgData);
     }).then(function() {
-        if (container && document.getElementById('dmMessages')) {
+        // Same guard as text sends (see image send).
+        if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
             loadDMMessages(convoId, uid, recipientUid, recipientName);
         }
     }).catch(function(e) {
