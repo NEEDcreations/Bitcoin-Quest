@@ -10,6 +10,21 @@ const bonus = require(path.join(root, 'functions/src/replyBonus'));
 let passed = 0;
 let failed = 0;
 const queue = [];
+
+// Current cache-buster pins, read from the files instead of hardcoded, so
+// these checks survive a version bump (stale-pin fix, Dec 16).
+function swVersion() {
+    const m = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
+    assert.ok(m, 'sw.js CACHE_NAME');
+    return m[1];
+}
+function pinOf(text, file) {
+    const f = file.replace(/\./g, '\\.');
+    const m = text.match(new RegExp('(^|[/"\'\\s])' + f + '\\?v=([A-Za-z0-9_]+)'));
+    assert.ok(m, file + ' has a ?v= pin');
+    return m[2];
+}
+
 function test(name, fn) {
     queue.push(Promise.resolve().then(fn).then(function () {
         passed++;
@@ -618,7 +633,7 @@ test('client shows the server amount and does not render user text', function ()
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     assert.strictEqual(html, fs.readFileSync(path.join(root, '404.html'), 'utf8'));
     assert.ok(!html.includes('joining the conversation'));
-    assert.ok(html.includes('global-chat.js?v=20261219_v2871'));
+    assert.ok(html.includes('global-chat.js?v=' + pinOf(html, 'global-chat.js')), 'global-chat.js is pinned');
     assert.ok(!html.includes('global-chat.js?v=20261030_v2436'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2432'));
     assert.ok(!html.includes('global-chat.js?v=20261026_v2379'));
@@ -644,7 +659,7 @@ test('client shows the server amount and does not render user text', function ()
     assert.ok(!html.includes('global-chat.js?v=20261022_v2272'));
     assert.ok(!html.includes('global-chat.js?v=20261022_v2269'));
     assert.ok(!html.includes('global-chat.js?v=20261022_v2267'));
-    assert.ok(html.includes('ranking.js?v=20261219_v2870'));
+    assert.ok(html.includes('ranking.js?v=' + pinOf(html, 'ranking.js')), 'ranking.js is pinned');
     assert.ok(!html.includes('ranking.js?v=20261029_v2431'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2378'));
@@ -670,7 +685,7 @@ test('client shows the server amount and does not render user text', function ()
     assert.ok(!html.includes('ranking.js?v=20261022_v2269'));
     const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
-    assert.ok(swText.includes("const CACHE_NAME = 'btc-archive-v2455'"));
+    assert.ok(swText.includes("const CACHE_NAME = 'btc-archive-" + swVersion() + "'"));
     assert.ok(!swText.includes('btc-archive-v2438'));
     assert.ok(!swText.includes('btc-archive-v2437'));
     assert.ok(!swText.includes('btc-archive-v2436'));
