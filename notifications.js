@@ -330,7 +330,16 @@ function notifEscape(value) {
         .replace(/'/g, '&#39;');
 }
 
+// Social notices written by another player's browser (mention, tip, DM, ...)
+// stay hidden when the recipient has blocked the sender.
+function notifFromBlockedSender(n) {
+    var sid = n && typeof n.senderId === 'string' ? n.senderId : '';
+    if (!sid || sid === 'system') return false;
+    try { return typeof window.isUserBlocked === 'function' && window.isUserBlocked(sid) === true; } catch (eBlk) { return false; }
+}
+
 function notifListedInMode(n) {
+    if (notifFromBlockedSender(n)) return false;
     var notifMode = 'advanced';
     try { notifMode = localStorage.getItem('btc_experience_mode') || 'advanced'; } catch (eMode) {}
     if (notifMode !== 'lite' && notifMode !== 'beginner' && notifMode !== 'intermediate' && notifMode !== 'advanced') notifMode = 'advanced';
@@ -939,9 +948,18 @@ window.notifySelfClosetItem = function(itemName, itemEmoji) {
 };
 
 // Notify @mention in global chat
+// One notice per sender and recipient per minute, so repeat tags cannot flood
+// a bell. Nobody you blocked is notified by you either.
+var CHAT_MENTION_PAIR_MS = 60000;
+var _chatMentionLast = {};
 window.notifyChatMention = function(recipientUid, senderName, preview) {
     if (!recipientUid || !auth || !auth.currentUser) return;
     if (recipientUid === auth.currentUser.uid) return;
+    if (typeof window.isUserBlocked === 'function' && window.isUserBlocked(recipientUid) === true) return;
+    var mentionNow = Date.now();
+    var mentionKey = auth.currentUser.uid + '>' + recipientUid;
+    if (_chatMentionLast[mentionKey] && mentionNow - _chatMentionLast[mentionKey] < CHAT_MENTION_PAIR_MS) return;
+    _chatMentionLast[mentionKey] = mentionNow;
     db.collection('notifications').add({
         recipientId: recipientUid,
         senderId: auth.currentUser.uid,

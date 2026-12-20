@@ -277,7 +277,7 @@
     // not finished or skipped it yet). The blur is on #todayCard.
     core.HIDDEN_WHILE_PENDING = [
         '#homeInvitesTile', '#homeInvitesInfoText',
-        '#patchNotesHome', '#patchNotesBanner',
+        '#patchNotesHome', '#patchNotesBanner', '#homeOddsLinkRow',
         '#inviteCard', '#invitePill', '#inviteGuestPill', '.invite-pill',
         '#homeMoreToggle', '#homeMore',
         '#homeAboutGrid', '#donateSection', '#charityDonateHome',

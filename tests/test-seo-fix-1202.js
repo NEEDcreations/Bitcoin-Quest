@@ -285,7 +285,7 @@ test('robots.txt still allows crawling and points at the sitemap', () => {
 
 // ---- Pins ----
 test('SW is v2848 and patch notes match; ranking.js is 20261209_v2846', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2870'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2871'"));
     assert.ok(html.includes('src="/ranking.js?v=20261219_v2870"'));
     assert.ok(read('patch-notes.html').includes('data-sw-cache="v2860"'));
     assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">v2860<'));});
