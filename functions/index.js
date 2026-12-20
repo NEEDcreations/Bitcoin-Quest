@@ -4537,6 +4537,24 @@ exports.refreshQuestLeaderboard = onSchedule({
     }
 });
 
+// All-time TCTV Minutes Viewed board. One public doc
+// stats/tctv_minutes_leaderboard (top 50), rebuilt hourly.
+exports.refreshTctvMinutesLeaderboard = onSchedule({
+    schedule: 'every 60 minutes',
+    timeZone: 'UTC',
+    timeoutSeconds: 120
+}, async () => {
+    try {
+        const doc = await require('./src/tctvMinutesLeaderboard').refresh(db, Date.now());
+        console.log('[tctv minutes board]', JSON.stringify({
+            rows: doc && doc.rows ? doc.rows.length : 0,
+            totalUsers: doc ? doc.totalUsers : 0
+        }));
+    } catch (e) {
+        console.error('[tctv minutes board] refresh failed:', e && e.message);
+    }
+});
+
 // Leaderboard snapshots. One stats doc per board, top 50, public read.
 // Each run rebuilds a board only when stats/lb_dirty is newer than the
 // snapshot. XP week/month every 10 minutes. XP all-time, PvP, and raid
@@ -6939,15 +6957,20 @@ exports.tctvAggregatePresence = onSchedule({
             let newestMs = null;
             if (tuneDocs.length) {
                 const viewRef = db.collection('tctv_stats').doc('views');
+                const channelViewsRef = db.collection('tctv_stats').doc('channel_views');
                 const expiresAt = admin.firestore.Timestamp.fromMillis(now + tctvPresence.VIEW_TTL_MS);
                 viewsAdded = await db.runTransaction(async (tx) => {
                     const viewsSnap = await tx.get(viewRef);
                     const freshRefs = [];
+                    const freshTunes = [];
+                    // All reads before any write: the per-channel totals doc.
+                    const channelSnap = await tx.get(channelViewsRef);
                     for (let i = 0; i < tuneDocs.length; i++) {
                         const fresh = await tx.get(tuneDocs[i].ref);
                         const data = fresh.exists ? (fresh.data() || {}) : null;
                         if (!tctvPresence.validViewDoc(data, tuneDocs[i].id, now)) continue;
                         freshRefs.push(tuneDocs[i].ref);
+                        freshTunes.push({ station: data.station, ts: tctvPresence.timestampMillis(data.ts) });
                     }
                     const storedCount = viewsSnap.exists && viewsSnap.data() ? viewsSnap.data().count : null;
                     const next = tctvPresence.addedViews(viewsSnap.exists ? storedCount : null, freshRefs.length);
@@ -6966,6 +6989,30 @@ exports.tctvAggregatePresence = onSchedule({
                         count: next,
                         ts: admin.firestore.FieldValue.serverTimestamp(),
                     });
+                    // Per-channel views: same newly counted docs, same transaction,
+                    // so a retry or an already-counted doc never adds twice.
+                    const channelData = channelSnap.exists ? (channelSnap.data() || {}) : null;
+                    const cutoff = tctvPresence.channelViewCutoffMs(channelData);
+                    const adds = tctvPresence.channelViewAdds(freshTunes, cutoff);
+                    const addTotal = Object.keys(adds).reduce((sum, id) => sum + adds[id], 0);
+                    if (addTotal > 0) {
+                        if (channelSnap.exists) {
+                            const patch = {
+                                total: admin.firestore.FieldValue.increment(addTotal),
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            };
+                            Object.keys(adds).forEach(id => {
+                                patch['counts.' + id] = admin.firestore.FieldValue.increment(adds[id]);
+                            });
+                            tx.update(channelViewsRef, patch);
+                        } else {
+                            tx.set(channelViewsRef, {
+                                counts: adds,
+                                total: addTotal,
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            });
+                        }
+                    }
                     return freshRefs.length;
                 });
                 newestMs = tctvPresence.timestampMillis(tuneDocs[tuneDocs.length - 1].data() && tuneDocs[tuneDocs.length - 1].data().ts);
