@@ -1575,11 +1575,11 @@
                             if (opA[fi] && opA[fi].won) oppQWins++;
                         }
                         if (data.forfeitReason === 'manual_leave' && myQWins > oppQWins) {
-                            renderForfeitScreen(true, 'Your opponent left the match. You win!');
+                            renderForfeitScreen(true, 'Your opponent left the match. You win!', data);
                         } else if (data.forfeitReason === 'manual_leave') {
-                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.');
+                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.', data);
                         } else {
-                            renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.');
+                            renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.', data);
                         }
                         scheduleMatchUnsub(12000);
                     }
@@ -1890,6 +1890,18 @@
         if (matchData.rewardsGranted) scheduleMatchUnsub(0);
     }
 
+    // Private rooms: say whether this match counted on the PvP leaderboard.
+    // The server stamps privateRanked when the match is created; only true is Ranked.
+    function pvpRoomModeNote(matchData) {
+        if (!matchData || !matchData.privateRoomId) return '';
+        var ranked = matchData.privateRanked === true;
+        return '<div id="pvpRoomModeResult" data-mode="' + (ranked ? 'ranked' : 'unranked') + '" style="display:inline-block;padding:5px 12px;border-radius:999px;font-size:0.75rem;font-weight:800;margin-bottom:12px;' +
+            (ranked ? 'background:rgba(247,147,26,0.18);border:1px solid var(--accent,#f7931a);color:var(--accent,#f7931a);'
+                    : 'background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;') + '">' +
+            (ranked ? '🏆 RANKED · counted on the PvP leaderboard' : '🎮 UNRANKED · casual, not on the leaderboard') +
+            '</div><br>';
+    }
+
     // =============================================
     // RENDER MATCH RESULT
     // =============================================
@@ -1935,6 +1947,7 @@
                 '<div style="font-size:4rem;margin-bottom:12px;">' + resultEmoji + '</div>' +
                 '<h1 style="color:' + resultColor + ';font-size:2.2rem;margin:0 0 4px;letter-spacing:3px;">' + resultText + '</h1>' +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:12px;">' + resultSubtext + '</div>' +
+                pvpRoomModeNote(matchData) +
                 pvpGuestResultNote(iWon, isDraw, myData.score) +
                 pvpScoreBar(myData.score, oppData.score, pvpState.opponentName) +
                 // Player cards with result labels
@@ -1977,7 +1990,7 @@
         }
     }
 
-    function renderForfeitScreen(iWin, message) {
+    function renderForfeitScreen(iWin, message, matchData) {
         var overlay = document.getElementById('pvpOverlay');
         if (!overlay) return;
         var emoji = iWin ? '🏆' : '🚪';
@@ -1988,6 +2001,7 @@
                 '<div style="font-size:4rem;margin-bottom:16px;">' + emoji + '</div>' +
                 '<h1 style="color:' + color + ';font-size:1.8rem;margin:0 0 12px;letter-spacing:2px;">' + title + '</h1>' +
                 '<div style="color:var(--text-muted);font-size:0.95rem;margin-bottom:12px;line-height:1.6;">' + message + '</div>' +
+                pvpRoomModeNote(matchData) +
                 '<div id="pvpRewardLine" style="color:var(--accent);font-weight:800;margin-bottom:20px;min-height:1.2em;"></div>' +
                 '<div style="display:flex;gap:12px;justify-content:center;">' +
                     '<button type="button" class="pvp-btn" aria-label="Rematch, return to the lobby" onclick="exitPVPMode(true);enterPVPMode();" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;">Rematch</button>' +

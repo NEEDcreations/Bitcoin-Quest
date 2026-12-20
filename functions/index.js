@@ -5131,6 +5131,7 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         return networkRef;
     }
     const matchRef = db.collection('pvp_matches').doc(); // pre-generate ID
+    let roomRankedNow = false; // private rooms: fail closed to unranked
     let challengedUid = '';
     let challengerName = 'A Bitcoiner';
     let opponentName = 'Opponent';
@@ -5165,10 +5166,12 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         // match is still live.
         if (roomCtx) {
             const roomSnap = await tx.get(roomCtx.roomRef);
-            const roomCheck = pvpPrivateRooms.checkRoomMatch(roomSnap.exists ? roomSnap.data() : null, p1Uid, callerUid, createNow);
+            const roomNow = roomSnap.exists ? roomSnap.data() : null;
+            const roomCheck = pvpPrivateRooms.checkRoomMatch(roomNow, p1Uid, callerUid, createNow);
             if (!roomCheck.ok) {
                 throw new functionsV1.https.HttpsError('failed-precondition', roomCheck.why === 'closed' ? 'This room is closed.' : 'Both players must be in the room.');
             }
+            roomRankedNow = pvpPrivateRooms.planRoomMatchMode(roomNow, p1Uid, callerUid, createNow).ranked === true;
         }
         const pairLock = await pvpPairLock.readPairLock(tx, db, p1Uid, callerUid, createNow);
         if (pairLock.liveMatchId) {
@@ -5231,7 +5234,12 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
             guestStamp: guestStamp,
             createdAt: admin.firestore.FieldValue.serverTimestamp()
         };
-        if (roomCtx) { matchDoc.privateRoomId = roomCtx.roomId; keyDoc.privateRoomId = roomCtx.roomId; }
+        if (roomCtx) {
+            matchDoc.privateRoomId = roomCtx.roomId; keyDoc.privateRoomId = roomCtx.roomId;
+            // Ranked vs unranked (Phil, Dec 20, 2026): stamped once, at create.
+            // Ranked only if the room is ranked and both players agreed to it.
+            matchDoc.privateRanked = roomRankedNow; keyDoc.privateRanked = roomRankedNow;
+        }
         tx.set(matchRef, matchDoc);
 
         // Store answer keys in server-only collection
@@ -5970,15 +5978,18 @@ exports.onPvpMatchFinished = onDocumentUpdated({
         const sideUids = sides.map(function (side) { return side && side.uid; }).filter(Boolean);
         // Only the create-time stamp decides a guest match (never live Auth).
         const stampSnap = await db.collection('pvp_answer_keys').doc(matchId).get();
+        const stampKey = stampSnap.exists ? (stampSnap.data() || {}) : {};
         const stamp = pvpFlow.readGuestStamp(stampSnap.exists ? stampSnap.data() : null);
+        // Unranked private room matches count for no PvP badge (pvpPlayed etc.).
+        const unrankedPrivate = !pvpPrivateRooms.matchCountsOnLeaderboard(stampKey);
         // A guest match grants no badge family to either side.
         const badgePlan = pvpFlow.planPvpBadgeGrants(sideUids, stamp);
-        const skipUids = badgePlan.skipUids;
+        const skipUids = unrankedPrivate ? sideUids : badgePlan.skipUids;
         const rewardUids = badgePlan.rewardUids;
         await activityCounters.recordPvpPlayed(db, admin, after, matchId, { skipUids: skipUids, guestMatch: stamp.guestMatch });
         // pvpWins, pvpPlayed and pvpBestStreak (Hot Streak, Unstoppable).
         // awardBadge re-checks each counter on the fresh user doc.
-        for (let ri = 0; ri < rewardUids.length; ri++) {
+        for (let ri = 0; !unrankedPrivate && ri < rewardUids.length; ri++) {
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpWins'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpPlayed'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpBestStreak'));
@@ -9355,7 +9366,9 @@ async function settlePvpMatch(matchId, after) {
                 upd.monthlyXP = admin.firestore.FieldValue.increment(write.monthlyXP);
             }
             const skipAnonStats = plan.guestMatch === true || stamp.guestMatch === true
-                || (p.uid === ids.player1 ? stamp.player1 : stamp.player2) === true;
+                || (p.uid === ids.player1 ? stamp.player1 : stamp.player2) === true
+                // Unranked private room match: no W/L, no streak change (fail closed).
+                || !pvpPrivateRooms.matchCountsOnLeaderboard(keyData);
             if (!skipAnonStats) {
                 if (p.pvpWins) upd.pvpWins = admin.firestore.FieldValue.increment(p.pvpWins);
                 if (p.pvpLosses) upd.pvpLosses = admin.firestore.FieldValue.increment(p.pvpLosses);
@@ -10637,6 +10650,8 @@ exports.pvpRoomKick = functionsV1.runWith({ enforceAppCheck: true }).https.onCal
 exports.pvpRoomListBans = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomListBans);
 exports.pvpRoomUnban = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomUnban);
 exports.pvpRoomReady = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReady);
+exports.pvpRoomSetMode = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomSetMode);
+exports.pvpRoomAgreeMode = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomAgreeMode);
 exports.pvpRoomSendMessage = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomSendMessage);
 exports.pvpRoomReport = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReport);
 // Room messages are written only by pvpRoomSendMessage, which already

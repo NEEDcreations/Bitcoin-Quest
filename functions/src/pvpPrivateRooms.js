@@ -90,6 +90,58 @@ function inviteUrl(code) {
     return 'https://bitcoineducation.quest/#pvp-room/' + code;
 }
 
+// Ranked vs unranked private matches (Phil, Dec 20, 2026).
+// The host picks the room's mode. A match copies the mode when it is created,
+// so a later change never touches a match that already started.
+// Fail closed: only ranked === true counts on the PvP leaderboard.
+const RANKED_AGREE_MS = 2 * 60 * 1000;   // an agreement covers matches started within 2 minutes
+const MODE_CHOICES_MAX = 16;            // per-member choices kept on the room (room holds 8)
+
+// Pure: what the host asked for. true / 'ranked' -> ranked; everything else -> unranked.
+function parseRankedChoice(data) {
+    if (!data || typeof data !== 'object') return false;
+    if (data.ranked === true) return true;
+    if (data.matchMode === 'ranked' || data.mode === 'ranked') return true;
+    return false;
+}
+
+// Pure: room mode. Missing or non-boolean ranked reads as unranked.
+function roomRanked(room) {
+    return !!room && room.ranked === true;
+}
+
+function modeVersion(room) {
+    const v = Number(room && room.modeVersion);
+    return Number.isInteger(v) && v > 0 ? v : 0;
+}
+
+// Pure: did this player agree to the room's current mode recently?
+function hasAgreed(room, uid, nowMs) {
+    const a = room && room.modeChoices && room.modeChoices[uid];
+    if (!a || typeof a !== 'object') return false;
+    if (a.agreed !== true) return false;
+    if (Number(a.version) !== modeVersion(room)) return false;
+    if ((a.ranked === true) !== roomRanked(room)) return false;
+    const at = Number(a.atMs) || 0;
+    return at > 0 && at <= nowMs + 5000 && nowMs - at <= RANKED_AGREE_MS;
+}
+
+// Pure: a private room match is ranked only if the room is ranked AND both
+// players agreed to that ranked mode (fail closed).
+function planRoomMatchMode(room, p1Uid, p2Uid, nowMs) {
+    if (!roomRanked(room)) return { ranked: false, why: 'unranked' };
+    if (!hasAgreed(room, p1Uid, nowMs) || !hasAgreed(room, p2Uid, nowMs)) return { ranked: false, why: 'not_agreed' };
+    return { ranked: true, why: 'agreed' };
+}
+
+// Pure: does this settled match count on the PvP leaderboard (W/L, streaks,
+// PvP badges)? Public matches always do. Private room matches only when the
+// server stamped privateRanked === true on the answer key at create time.
+function matchCountsOnLeaderboard(keyData) {
+    if (!keyData || !keyData.privateRoomId) return true;
+    return keyData.privateRanked === true;
+}
+
 function roomOpen(room, nowMs) {
     return !!room && room.status === 'open' && Number(room.expiresAtMs) > nowMs;
 }
@@ -259,6 +311,8 @@ function makePvpRoomHandlers(deps) {
             expiresAtMs: room.expiresAtMs,
             maxMembers: room.maxMembers,
             memberCount: (room.memberUids || []).length,
+            ranked: roomRanked(room),
+            modeVersion: modeVersion(room),
         };
     }
 
@@ -316,6 +370,10 @@ function makePvpRoomHandlers(deps) {
                         expiresAtMs: nowMs + LIMITS.roomTtlMs,
                         lastActivityMs: nowMs,
                         premiumVia: access.admin ? 'admin' : 'entitlement',
+                        // Ranked only when the host explicitly picks it.
+                        ranked: parseRankedChoice(data),
+                        modeVersion: 0,
+                        modeChoices: {},
                     };
                     tx.create(roomRef, room);
                     tx.create(codeRef, { roomId: roomId, createdAtMs: nowMs });
@@ -747,8 +805,84 @@ function makePvpRoomHandlers(deps) {
         });
     }
 
+    // ---- Ranked / unranked ----
+    // Host picks the room mode. Any change bumps modeVersion, which clears
+    // every earlier agreement. Matches already created keep their own stamp.
+    async function pvpRoomSetMode(data, context) {
+        const auth = requireAuth(context);
+        requireRealAccount(auth, 'change the match mode');
+        const uid = auth.uid;
+        const roomId = roomIdArg(data);
+        const nowMs = now();
+        await requireRoomsOpen(auth, nowMs);
+        await requireUnlocked(uid);
+        if (!data || !(data.ranked === true || data.ranked === false
+            || data.matchMode === 'ranked' || data.matchMode === 'unranked')) {
+            throw fail('invalid-argument', 'Pick Ranked or Unranked.', 'bad_mode');
+        }
+        const want = parseRankedChoice(data);
+        const roomRef = db.collection(COL.rooms).doc(roomId);
+        return db.runTransaction(async function (tx) {
+            const snap = await tx.get(roomRef);
+            const room = snap.exists ? snap.data() : null;
+            if (!room || !isMember(room, uid)) throw fail('permission-denied', 'Join the room first.', 'not_member');
+            if (room.ownerUid !== uid) throw fail('permission-denied', 'Only the host can change Ranked / Unranked.', 'not_host');
+            if (!roomOpen(room, nowMs)) throw fail('failed-precondition', 'This room is closed.', 'closed');
+            if (roomRanked(room) === want && typeof room.ranked === 'boolean') {
+                return { ranked: want, modeVersion: modeVersion(room), changed: false };
+            }
+            const c = await chargeRate(tx, 'mode', uid, LIMITS.readyPerMinute, MIN, nowMs);
+            if (!c.ok) throw fail('resource-exhausted', 'Slow down a little.', 'mode_rate');
+            c.apply();
+            const v = modeVersion(room) + 1;
+            tx.update(roomRef, { ranked: want, modeVersion: v, modeChoices: {}, modeChangedAtMs: nowMs, lastActivityMs: nowMs });
+            return { ranked: want, modeVersion: v, changed: true };
+        });
+    }
+
+    // A member agrees (or declines) the room's current mode before a battle.
+    // Only matters for ranked rooms: a ranked match needs both players' fresh
+    // agreement to the current ranked mode.
+    async function pvpRoomAgreeMode(data, context) {
+        const auth = requireAuth(context);
+        const uid = auth.uid;
+        const roomId = roomIdArg(data);
+        const nowMs = now();
+        await requireRoomsOpen(auth, nowMs);
+        await requireUnlocked(uid);
+        const agree = !!(data && data.agree === true);
+        const roomRef = db.collection(COL.rooms).doc(roomId);
+        return db.runTransaction(async function (tx) {
+            const snap = await tx.get(roomRef);
+            const room = snap.exists ? snap.data() : null;
+            if (!room || !isMember(room, uid)) throw fail('permission-denied', 'Join the room first.', 'not_member');
+            if (!roomOpen(room, nowMs)) throw fail('failed-precondition', 'This room is closed.', 'closed');
+            // The client sends the mode it showed; a stale screen cannot agree to a new mode.
+            if (data && data.modeVersion != null && Number(data.modeVersion) !== modeVersion(room)) {
+                throw fail('failed-precondition', 'The host changed the match mode. Check it again.', 'mode_changed');
+            }
+            if (data && typeof data.ranked === 'boolean' && data.ranked !== roomRanked(room)) {
+                throw fail('failed-precondition', 'The host changed the match mode. Check it again.', 'mode_changed');
+            }
+            const c = await chargeRate(tx, 'agree', uid, LIMITS.readyPerMinute, MIN, nowMs);
+            if (!c.ok) throw fail('resource-exhausted', 'Slow down a little.', 'agree_rate');
+            c.apply();
+            const choices = Object.assign({}, (room.modeChoices && typeof room.modeChoices === 'object') ? room.modeChoices : {});
+            choices[uid] = { agreed: agree, ranked: roomRanked(room), version: modeVersion(room), atMs: nowMs };
+            const keys = Object.keys(choices);
+            if (keys.length > MODE_CHOICES_MAX) {
+                keys.sort(function (a, b) { return (Number(choices[a].atMs) || 0) - (Number(choices[b].atMs) || 0); });
+                keys.slice(0, keys.length - MODE_CHOICES_MAX).forEach(function (k) { delete choices[k]; });
+            }
+            tx.update(roomRef, { modeChoices: choices });
+            return { agreed: agree, ranked: roomRanked(room), modeVersion: modeVersion(room) };
+        });
+    }
+
     return {
         pvpRoomCreate: pvpRoomCreate,
+        pvpRoomSetMode: pvpRoomSetMode,
+        pvpRoomAgreeMode: pvpRoomAgreeMode,
         pvpRoomListBans: pvpRoomListBans,
         pvpRoomUnban: pvpRoomUnban,
         pvpRoomJoin: pvpRoomJoin,
@@ -795,5 +929,12 @@ module.exports = {
     reportContext: reportContext,
     roomLobbyFor: roomLobbyFor,
     checkRoomMatch: checkRoomMatch,
+    RANKED_AGREE_MS: RANKED_AGREE_MS,
+    parseRankedChoice: parseRankedChoice,
+    roomRanked: roomRanked,
+    modeVersion: modeVersion,
+    hasAgreed: hasAgreed,
+    planRoomMatchMode: planRoomMatchMode,
+    matchCountsOnLeaderboard: matchCountsOnLeaderboard,
     makePvpRoomHandlers: makePvpRoomHandlers,
 };

@@ -39,6 +39,59 @@
         return b;
     }
 
+    // ---- Ranked vs unranked (Phil, Dec 20, 2026) ----
+    // Fail closed: only ranked === true is Ranked.
+    function isRanked(r) { return !!r && r.ranked === true; }
+    function myAgreedSafe(r, myUid) {
+        var a = r && r.modeChoices && r.modeChoices[myUid];
+        return !!a && a.agreed === true && a.ranked === true && Number(a.version) === (Number(r.modeVersion) || 0)
+            && Date.now() - (Number(a.atMs) || 0) <= 2 * 60 * 1000;
+    }
+    function modeBadge(r) {
+        var ranked = isRanked(r);
+        var b = el('span', 'display:inline-block;padding:4px 10px;border-radius:999px;font-size:0.72rem;font-weight:900;letter-spacing:0.5px;' +
+            (ranked ? 'background:rgba(247,147,26,0.18);border:1px solid var(--accent,#f7931a);color:var(--accent,#f7931a);'
+                    : 'background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;'),
+            ranked ? '🏆 RANKED (Leaderboard)' : '🎮 UNRANKED (Casual)');
+        b.className = 'bqRoomModeBadge';
+        b.setAttribute('data-mode', ranked ? 'ranked' : 'unranked');
+        b.title = ranked ? 'Counts on the PvP leaderboard once both players agree' : 'Casual: does not count on the leaderboard';
+        return b;
+    }
+    function modeChoice(initial) {
+        // Segmented choice for the host. Default: Unranked.
+        var pick = initial === true;
+        var wrap = el('div', 'margin-bottom:12px;');
+        wrap.setAttribute('role', 'radiogroup');
+        wrap.setAttribute('aria-label', 'Match type');
+        wrap.appendChild(el('div', 'color:var(--text-muted,#aaa);font-size:0.75rem;font-weight:800;margin-bottom:6px;', 'Match type'));
+        var row = el('div', 'display:flex;gap:8px;');
+        var opts = [];
+        [[false, '🎮 Unranked', 'Casual, not on the leaderboard'], [true, '🏆 Ranked', 'Counts on the PvP leaderboard']].forEach(function (o) {
+            var b = el('button', 'flex:1;min-height:52px;padding:8px;border-radius:10px;cursor:pointer;font-family:inherit;font-weight:800;font-size:0.85rem;');
+            b.type = 'button';
+            b.setAttribute('role', 'radio');
+            b.setAttribute('data-mode', o[0] ? 'ranked' : 'unranked');
+            b.appendChild(el('div', '', o[1]));
+            b.appendChild(el('div', 'font-size:0.68rem;font-weight:600;opacity:0.85;margin-top:2px;', o[2]));
+            b.addEventListener('click', function () { pick = o[0]; paint(); });
+            opts.push([o[0], b]);
+            row.appendChild(b);
+        });
+        function paint() {
+            opts.forEach(function (p) {
+                var on = p[0] === pick;
+                p[1].setAttribute('aria-checked', on ? 'true' : 'false');
+                p[1].style.border = on ? '2px solid var(--accent,#f7931a)' : '1px solid var(--border,#333)';
+                p[1].style.background = on ? 'rgba(247,147,26,0.15)' : 'var(--card-bg,#1a1a2e)';
+                p[1].style.color = on ? 'var(--accent,#f7931a)' : 'var(--text,#eee)';
+            });
+        }
+        paint();
+        wrap.appendChild(row);
+        return { el: wrap, get: function () { return pick; } };
+    }
+
     function stopListeners() {
         if (state.unsubRoom) { state.unsubRoom(); state.unsubRoom = null; }
         if (state.unsubMsgs) { state.unsubMsgs(); state.unsubMsgs = null; }
@@ -76,9 +129,11 @@
         var box = overlay();
         box.appendChild(el('div', 'color:var(--text-muted,#aaa);font-size:0.85rem;line-height:1.5;margin-bottom:14px;',
             'Battle friends in your own room. Opening a room is a Premium perk. Joining is free for anyone with the invite link or code.'));
+        var mode = modeChoice(false);
+        box.appendChild(mode.el);
         var create = btn('Open a private room', function () {
             create.disabled = true;
-            call('pvpRoomCreate', {}).then(function (v) { showRoom(v.roomId); })
+            call('pvpRoomCreate', { ranked: mode.get() === true }).then(function (v) { showRoom(v.roomId); })
                 .catch(function (e) {
                     create.disabled = false;
                     if (reasonOf(e) === 'not_premium') {
@@ -130,11 +185,25 @@
         codeLine.appendChild(codeEl);
         codeLine.appendChild(copy);
         var info = el('div', 'color:var(--text-faint,#888);font-size:0.75rem;margin-top:6px;', '');
-        head.appendChild(title); head.appendChild(codeLine); head.appendChild(info);
+        var modeRow = el('div', 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;');
+        modeRow.id = 'bqRoomModeRow';
+        head.appendChild(title); head.appendChild(codeLine); head.appendChild(info); head.appendChild(modeRow);
         box.appendChild(head);
 
         var actions = el('div', 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;');
-        actions.appendChild(btn('⚔️ Battle someone here', function () { startBattle(roomId); }, true));
+        actions.appendChild(btn('⚔️ Battle someone here', function () {
+            var r = state.room;
+            var myUid = (me() || {}).uid;
+            if (isRanked(r) && !myAgreedSafe(r, myUid)) {
+                var go = window.confirm('This room is RANKED: results count on the PvP leaderboard. Play ranked?\n\nOK = agree to Ranked. Cancel = stay in the room.');
+                if (!go) return;
+                call('pvpRoomAgreeMode', { roomId: roomId, agree: true, ranked: true, modeVersion: Number(r.modeVersion) || 0 })
+                    .then(function () { startBattle(roomId); })
+                    .catch(function (e) { toast('⚠️ ' + errText(e)); });
+                return;
+            }
+            startBattle(roomId);
+        }, true));
         actions.appendChild(btn('🚩 Report room', function () { openReport(null, null); }));
         var leave = btn('Leave', function () {
             call('pvpRoomLeave', { roomId: roomId }).then(function () { closeOverlay(); toast('Left the room'); }).catch(function (e) { toast('⚠️ ' + errText(e)); });
@@ -147,6 +216,50 @@
         closeBtn.style.display = 'none';
         actions.appendChild(closeBtn);
         box.appendChild(actions);
+
+        var agreeEl = el('div', 'display:none;background:var(--card-bg,#1a1a2e);border:1px solid var(--accent,#f7931a);border-radius:12px;padding:10px;margin-bottom:12px;');
+        agreeEl.id = 'bqRoomAgreeBox';
+        box.appendChild(agreeEl);
+        function myAgreed(r, myUid) {
+            var a = r && r.modeChoices && r.modeChoices[myUid];
+            return !!a && a.agreed === true && a.ranked === true && Number(a.version) === (Number(r.modeVersion) || 0)
+                && Date.now() - (Number(a.atMs) || 0) <= 2 * 60 * 1000;
+        }
+        function renderMode(r, myUid) {
+            modeRow.textContent = '';
+            modeRow.appendChild(modeBadge(r));
+            modeRow.appendChild(el('span', 'color:var(--text-faint,#888);font-size:0.72rem;',
+                isRanked(r) ? 'Counts on the PvP leaderboard (both players must agree)' : 'Casual: does not count on the leaderboard'));
+            if (r.ownerUid === myUid) {
+                var sw = btn(isRanked(r) ? 'Switch to Unranked' : 'Switch to Ranked', function () {
+                    sw.disabled = true;
+                    call('pvpRoomSetMode', { roomId: roomId, ranked: !isRanked(r) })
+                        .then(function () { toast(isRanked(r) ? 'Room is now Unranked' : 'Room is now Ranked. Both players must agree.'); })
+                        .catch(function (e) { toast('⚠️ ' + errText(e)); })
+                        .then(function () { sw.disabled = false; });
+                });
+                sw.className = 'bqRoomModeSwitch';
+                sw.style.minHeight = '36px';
+                sw.style.padding = '6px 10px';
+                sw.style.fontSize = '0.75rem';
+                modeRow.appendChild(sw);
+            }
+            agreeEl.textContent = '';
+            if (!isRanked(r)) { agreeEl.style.display = 'none'; return; }
+            agreeEl.style.display = 'block';
+            if (myAgreed(r, myUid)) {
+                agreeEl.appendChild(el('div', 'color:#22c55e;font-size:0.8rem;font-weight:800;', '✅ You agreed to Ranked. Battles you start in the next 2 minutes count on the leaderboard if your opponent agreed too.'));
+            } else {
+                agreeEl.appendChild(el('div', 'color:var(--text,#eee);font-size:0.8rem;margin-bottom:8px;', 'This room is RANKED. Agree before you battle, or battles here stay Unranked.'));
+                var ag = btn('Agree to Ranked', function () {
+                    ag.disabled = true;
+                    call('pvpRoomAgreeMode', { roomId: roomId, agree: true, ranked: true, modeVersion: Number(r.modeVersion) || 0 })
+                        .catch(function (e) { toast('⚠️ ' + errText(e)); ag.disabled = false; });
+                }, true);
+                ag.className = 'bqRoomAgreeBtn';
+                agreeEl.appendChild(ag);
+            }
+        }
 
         var membersEl = el('div', 'display:flex;flex-direction:column;gap:6px;margin-bottom:12px;');
         box.appendChild(el('div', 'font-size:0.7rem;color:var(--accent,#f7931a);font-weight:800;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;', 'Players'));
@@ -223,6 +336,7 @@
             codeEl.textContent = r.code || '';
             info.textContent = (r.memberUids || []).length + ' / ' + (r.maxMembers || 8) + ' players · closes ' + new Date(r.expiresAtMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
             closeBtn.style.display = r.ownerUid === myUid ? '' : 'none';
+            renderMode(r, myUid);
             if (r.ownerUid === myUid) { if (!bansRequested) loadBans(); } else renderBans([]);
             membersEl.textContent = '';
             (r.memberUids || []).forEach(function (uid) {
