@@ -153,7 +153,29 @@ function _injectGiftingCSS() {
         '.kc-copy{flex:1;min-width:0;}',
         '.kc-copy-title,.kc-copy-note{overflow-wrap:anywhere;word-break:break-word;}',
         '@media (max-width:520px){.kc-card{flex-wrap:wrap;align-items:flex-start;}.kc-card .cipher-open-btn,.kc-card .key-send-btn{width:100%;}.kc-intro{flex-direction:column;align-items:flex-start;}.kc-send-wrap{width:100%;align-items:stretch;}.kc-send-hint{max-width:none;text-align:left;}}',
-        '@media (max-width:360px){.kc-card{padding:10px 8px;gap:8px;}.kc-copy-title{font-size:0.84rem;}.kc-stack-label{font-size:0.95rem;}.kc-key-title{font-size:0.68rem;letter-spacing:0.04em;}.kc-key-note{flex-basis:100%;}}'
+        '@media (max-width:360px){.kc-card{padding:10px 8px;gap:8px;}.kc-copy-title{font-size:0.84rem;}.kc-stack-label{font-size:0.95rem;}.kc-key-title{font-size:0.68rem;letter-spacing:0.04em;}.kc-key-note{flex-basis:100%;}}',
+        '.inv-sheet-overlay{position:fixed;inset:0;background:rgba(2,6,23,0.82);display:flex;align-items:flex-end;justify-content:center;}',
+        '.inv-sheet{background:var(--bg-side,#0f172a);color:var(--text,#e2e8f0);width:100%;max-width:560px;height:100vh;height:100dvh;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-sizing:border-box;overflow:hidden;padding-top:env(safe-area-inset-top,0px);}',
+        '.inv-sheet-head{flex:0 0 auto;padding:12px 14px 0;}',
+        '.inv-sheet-title{font-size:1.05rem;font-weight:900;color:var(--heading,#fff);margin-bottom:8px;}',
+        '.inv-sheet-tabs{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:8px;}',
+        '.inv-tab{flex:1 1 auto;min-height:44px;padding:8px 10px;border-radius:999px;border:1px solid var(--border,#334155);background:transparent;color:var(--text-muted,#94a3b8);font-weight:800;font-size:0.78rem;cursor:pointer;font-family:inherit;}',
+        '.inv-tab.is-on{background:#f7931a;border-color:#f7931a;color:#fff;}',
+        '.inv-sheet-body{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 14px 12px;}',
+        '.inv-sheet-bar{flex:0 0 auto;display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--border,#334155);background:var(--bg-side,#0f172a);}',
+        '.inv-sheet-bar button{flex:1 1 0;min-height:44px;}',
+        '.inv-sheet-bar button[hidden]{display:none !important;}',
+        '.inv-card{display:flex;align-items:flex-start;gap:10px;padding:12px;margin-bottom:8px;border:1px solid var(--border,#333);border-radius:12px;background:var(--card-bg,#0b1220);}',
+        '.inv-card.is-selected{border-color:#34d399;}',
+        '.inv-card-icon{font-size:1.4rem;flex:0 0 auto;line-height:1.2;}',
+        '.inv-card-copy{flex:1;min-width:0;}',
+        '.inv-card-title{font-weight:800;font-size:0.9rem;color:var(--heading,#fff);overflow-wrap:anywhere;}',
+        '.inv-card-note{font-size:0.75rem;color:var(--text-muted,#94a3b8);margin-top:2px;line-height:1.35;overflow-wrap:anywhere;}',
+        '.inv-card-actions{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;}',
+        '.inv-empty{padding:22px 8px;text-align:center;color:var(--text-muted,#94a3b8);font-size:0.88rem;line-height:1.45;}',
+        '.inv-empty button{margin-top:12px;}',
+        '.inv-qty-zero{opacity:0.55;}',
+        '@media (min-width:901px){.inv-sheet-overlay{align-items:center;padding:24px;}.inv-sheet{height:auto;max-height:min(720px,100vh);max-height:min(720px,100dvh);border-radius:18px;}}'
     ].join('');
     document.head.appendChild(s);
 }
@@ -398,15 +420,37 @@ function _soundButton(id) {
     return btn;
 }
 
+// "Checking the key..." hash: a fresh random uppercase hex string every frame and
+// every unlock. No fixed prefix, so no two unlocks ever show the same hash.
+var KEY_CHECK_HEX_LEN = 42;
+var _HEX_CHARS = '0123456789ABCDEF';
+
+function _randomHex(len) {
+    len = Math.max(0, Math.floor(Number(len) || 0));
+    var bytes = null;
+    try {
+        var c = (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') ? crypto
+            : ((typeof window !== 'undefined' && window.msCrypto && typeof window.msCrypto.getRandomValues === 'function') ? window.msCrypto : null);
+        if (c && len) {
+            bytes = new Uint8Array(len);
+            c.getRandomValues(bytes);
+        }
+    } catch (e) { bytes = null; }
+    var out = '';
+    for (var i = 0; i < len; i++) {
+        var n = bytes ? (bytes[i] & 15) : ((Math.random() * 16) | 0);
+        out += _HEX_CHARS.charAt(n);
+    }
+    return out;
+}
+
 function _playHex(el, ms) {
     return new Promise(function(resolve) {
         if (!el) { setTimeout(resolve, ms); return; }
-        var hex = '0123456789ABCDEF';
         el.style.animation = 'decryptScan 0.8s ease-in-out infinite';
+        el.textContent = _randomHex(KEY_CHECK_HEX_LEN);
         var timer = setInterval(function() {
-            var s = '3045022100';
-            for (var i = 0; i < 32; i++) s += hex[(Math.random() * 16) | 0];
-            el.textContent = s;
+            el.textContent = _randomHex(KEY_CHECK_HEX_LEN);
         }, 45);
         setTimeout(function() {
             clearInterval(timer);
@@ -523,7 +567,7 @@ function _raiseGiftLayer() {
         }
     }
     if (document.activeElement) consider(document.activeElement);
-    ['usernameModal', 'questHubOverlay', 'spinModal', 'onboardingOverlay', 'tosModal'].forEach(function(id) {
+    ['usernameModal', 'questHubOverlay', 'inventorySheetOverlay', 'spinModal', 'onboardingOverlay', 'tosModal'].forEach(function(id) {
         var el = document.getElementById(id);
         if (el) consider(el);
     });
@@ -541,7 +585,7 @@ var _giftingIgnorePop = 0;
 
 function _topLayerZ() {
     var top = _giftLayerZ || 480000;
-    var ids = ['postSpinGiftOverlay', 'decryptCipherOverlay', 'cipherClaimOverlay', 'peerPickerOverlay', 'keyPickerOverlay', 'questHubOverlay'];
+    var ids = ['postSpinGiftOverlay', 'decryptCipherOverlay', 'cipherClaimOverlay', 'peerPickerOverlay', 'keyPickerOverlay', 'questHubOverlay', 'inventorySheetOverlay'];
     for (var i = 0; i < ids.length; i++) {
         var el = document.getElementById(ids[i]);
         if (!el) continue;
@@ -654,14 +698,39 @@ function _dismissGiftingChild(overlayOrId, reason) {
     if (!entry) {
         var el = typeof overlayOrId === 'string' ? document.getElementById(id) : overlayOrId;
         if (el && el.parentNode) el.remove();
-        return;
+        return false;
     }
+    var wentBack = false;
     if (reason !== 'back' && entry.pushed && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         entry.pushed = false;
         _giftingIgnorePop++;
-        try { history.back(); } catch (err) { _giftingIgnorePop--; }
+        try { history.back(); wentBack = true; } catch (err) { _giftingIgnorePop--; }
     }
     _finishGiftingChild(entry);
+    return wentBack;
+}
+
+// Closing a gifting layer (Inventory sheet, Send keys picker) calls
+// history.back(). That popstate reaches popup-stack.js a moment later, and
+// popup-stack closes whatever layer is on top by then. Anything opened right
+// after the close (Daily Spin wheel, Global Chat) was removed again, so the
+// button looked dead. Run the next step only after that popstate has landed.
+function _afterGiftingHistorySettles(wentBack, next) {
+    if (!wentBack || typeof window.addEventListener !== 'function') { next(); return; }
+    var done = false;
+    var timer = null;
+    function finish() {
+        if (done) return;
+        done = true;
+        window.removeEventListener('popstate', onPop);
+        if (timer) clearTimeout(timer);
+        // Let every popstate listener for this event run before opening.
+        setTimeout(next, 0);
+    }
+    function onPop() { finish(); }
+    window.addEventListener('popstate', onPop);
+    // Safety net if the browser never delivers the popstate.
+    timer = setTimeout(finish, 600);
 }
 
 function _topGiftingChild() {
@@ -810,6 +879,68 @@ window.awardDailyGifts = async function(opts) {
     }
 };
 
+// Unopened gifts on any device. A notification tap or an explicit "open my gifts" runs the
+// same server-first query as Inventory and opens the same post-spin modal, which opens each
+// gift through the openGift callable. No new reward path: the client never names a reward.
+window.openUnopenedGifts = async function(opts) {
+    opts = opts || {};
+    if (!_isSignedIn() || typeof db === 'undefined') {
+        _toast('Sign in to open your gifts');
+        return false;
+    }
+    // An explicit open overrides the once-per-session pending check and an earlier close.
+    window._suppressPendingGifts = false;
+    window._pendingGiftsChecked = true;
+    var list;
+    try {
+        list = await _loadOpenableGifts();
+    } catch (e) {
+        _toast('Could not load your gifts. Try again.');
+        return false;
+    }
+    if (!list.length) {
+        _toast('No unopened gifts right now');
+        return false;
+    }
+    var want = typeof opts.giftId === 'string' ? opts.giftId : '';
+    var gifts = list.map(function(g) { return { id: g.id, rewardType: g.rewardType || '' }; });
+    if (want) {
+        gifts.sort(function(a, b) { return (a.id === want ? 0 : 1) - (b.id === want ? 0 : 1); });
+    }
+    window.showPostSpinGiftModal(gifts, { pending: true });
+    return true;
+};
+
+// notifications.js "Open gift" calls window.openGiftModal(giftId). Nothing defined it, so the
+// button only toasted "Loading gifts...".
+if (typeof window.openGiftModal !== 'function') {
+    window.openGiftModal = function(giftId) {
+        return window.openUnopenedGifts({ giftId: giftId });
+    };
+}
+
+// The pending check runs once per session. When the app comes back to the foreground (for
+// example after a spin on another device), check again unless the player closed the gift
+// popup this session. Throttled so tab switching does not re-query.
+var _giftRecheckAt = 0;
+var GIFT_RECHECK_MS = 5 * 60 * 1000;
+window._recheckPendingGifts = function(now) {
+    var t = typeof now === 'number' ? now : Date.now();
+    if (t - _giftRecheckAt < GIFT_RECHECK_MS) return false;
+    if (!_isSignedIn() || typeof db === 'undefined') return false;
+    _giftRecheckAt = t;
+    if (typeof window.refreshGiftBadges === 'function') { try { window.refreshGiftBadges(); } catch (e) {} }
+    if (window._suppressPendingGifts || document.getElementById('postSpinGiftOverlay')) return false;
+    window._pendingGiftsChecked = false;
+    window.checkPendingGifts();
+    return true;
+};
+if (document.addEventListener) {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') window._recheckPendingGifts();
+    });
+}
+
 function _resetGiftOpenState() {
     _giftQueue = [];
     _giftActiveCount = 0;
@@ -926,6 +1057,13 @@ function _onGiftModalKeydown(e) {
         return;
     }
     if (key !== 'Escape' && key !== 'Esc' && e.keyCode !== 27) return;
+    var giftLayer = document.getElementById('postSpinGiftOverlay');
+    if (top && giftLayer && _numericZ(giftLayer) > _numericZ(top.el)) {
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        _closePostSpinGiftModal();
+        return;
+    }
     if (top) {
         if (e.preventDefault) e.preventDefault();
         if (e.stopPropagation) e.stopPropagation();
@@ -1291,6 +1429,7 @@ function _setCipherButtonsDisabled(disabled) {
 }
 
 async function _refreshHoldingsViews() {
+    _invalidatePeerMatches();
     var host = document.getElementById('nookKeysCiphers');
     if (host && typeof window.renderKeysAndCiphersPanel === 'function') {
         _forceServerHoldings = true;
@@ -1302,6 +1441,7 @@ async function _refreshHoldingsViews() {
         await _showGiftFollowUp();
     }
     if (typeof window.refreshGiftBadges === 'function') await window.refreshGiftBadges();
+    if (document.getElementById('inventorySheetOverlay')) _paintInventoryTab(window._inventorySheetTab || 'ready');
 }
 
 async function _showGiftFollowUp() {
@@ -1419,6 +1559,198 @@ function _remainingMatches() {
     return out;
 }
 
+// ─── Peer matches ────────────────────────────────────────────────────────────
+// Peers who hold a locked cipher one of your spare keys opens, or a spare key for
+// one of your locked ciphers. Peer holdings are owner-only in Firestore rules, so
+// the server (findCipherPeerMatches) does the lookup and returns matching labels only.
+var PEER_MATCH_TTL_MS = 60000;
+var PEER_MATCH_TIMEOUT_MS = 8000;
+var _peerMatchCache = null;
+var _peerMatchFlight = null;
+
+function _normLabel(label) {
+    return String(label == null ? '' : label).replace(/\s+/g, '').toUpperCase().slice(0, 12);
+}
+
+function _cleanLabelList(list) {
+    var seen = {};
+    return (Array.isArray(list) ? list : []).map(_normLabel).filter(function(l) {
+        if (!l || seen[l]) return false;
+        seen[l] = true;
+        return true;
+    }).slice(0, 10);
+}
+
+function _cleanPeerMatches(res) {
+    var payload = res && res.data !== undefined ? res.data : res;
+    var raw = payload && Array.isArray(payload.matches) ? payload.matches : [];
+    var out = [];
+    raw.slice(0, 20).forEach(function(m) {
+        if (!m || typeof m.uid !== 'string' || !m.uid || m.uid.length > 128) return;
+        var needs = _cleanLabelList(m.needsYourKeys);
+        var has = _cleanLabelList(m.hasKeysForYou);
+        if (!needs.length && !has.length) return;
+        out.push({ uid: m.uid, name: String(m.name || 'Bitcoiner').slice(0, 40), needsYourKeys: needs, hasKeysForYou: has });
+    });
+    return out;
+}
+
+function _invalidatePeerMatches() {
+    _peerMatchCache = null;
+}
+
+function _loadPeerMatches(force) {
+    if (!_isSignedIn()) return Promise.resolve([]);
+    var uid = _getUid();
+    if (!force && _peerMatchCache && _peerMatchCache.uid === uid && Date.now() - _peerMatchCache.at < PEER_MATCH_TTL_MS) {
+        return Promise.resolve(_peerMatchCache.list);
+    }
+    if (!force && _peerMatchFlight && _peerMatchFlight.uid === uid) return _peerMatchFlight.p;
+    var p = new Promise(function(resolve) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (done) return;
+            done = true;
+            resolve(null);
+        }, PEER_MATCH_TIMEOUT_MS);
+        Promise.resolve().then(function() {
+            return _callCF('findCipherPeerMatches', {});
+        }).then(function(res) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(_cleanPeerMatches(res));
+        }, function() {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(null);
+        });
+    }).then(function(list) {
+        if (_peerMatchFlight && _peerMatchFlight.p === p) _peerMatchFlight = null;
+        if (list === null) return (_peerMatchCache && _peerMatchCache.uid === uid) ? _peerMatchCache.list : [];
+        if (_isSignedIn() && _getUid() === uid) _peerMatchCache = { at: Date.now(), uid: uid, list: list };
+        return list;
+    });
+    _peerMatchFlight = { uid: uid, p: p };
+    return p;
+}
+
+// Keep only labels the player can still act on right now: a spare key in hand
+// for "needs your key", a locked cipher for "has a key for you".
+function _actionablePeerMatches(list, data) {
+    data = data || {};
+    var keyLabels = {};
+    var cipherLabels = {};
+    (data.ownKeys || []).forEach(function(k) { if (k && !_spentKeys[k.id]) keyLabels[_normLabel(k.label)] = true; });
+    (data.ciphers || []).forEach(function(c) { if (c && !_spentCiphers[c.id]) cipherLabels[_normLabel(c.label)] = true; });
+    var out = [];
+    (list || []).forEach(function(m) {
+        var needs = (m.needsYourKeys || []).filter(function(l) { return keyLabels[l]; });
+        var has = (m.hasKeysForYou || []).filter(function(l) { return cipherLabels[l]; });
+        if (needs.length || has.length) out.push({ uid: m.uid, name: m.name, needsYourKeys: needs, hasKeysForYou: has });
+    });
+    return out;
+}
+
+function _peerNameEl(name, tag) {
+    var n = document.createElement(tag || 'strong');
+    n.className = 'notranslate';
+    n.setAttribute('translate', 'no');
+    n.textContent = String(name || 'Bitcoiner');
+    return n;
+}
+
+function _paintPeerMatches(host, list, data) {
+    if (!host) return;
+    _emptyEl(host);
+    var matches = _actionablePeerMatches(list, data);
+    if (!matches.length) { host.style.display = 'none'; return; }
+    host.style.display = '';
+    var head = document.createElement('div');
+    head.className = 'kc-match kc-peer-match-head';
+    head.style.cssText = 'font-size:0.72rem;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;margin:4px 0 8px;';
+    head.textContent = '🤝 Peer matches';
+    host.appendChild(head);
+    matches.forEach(function(m) {
+        var card = _card(host);
+        card.classList.add('kc-peer-match');
+        card.setAttribute('data-peer-uid', m.uid);
+        card.style.borderColor = 'rgba(52,211,153,0.45)';
+        card.style.flexWrap = 'wrap';
+        var copy = document.createElement('div');
+        copy.style.cssText = 'flex:1 1 180px;min-width:0;font-size:0.8rem;line-height:1.4;color:var(--text-muted);overflow-wrap:anywhere;';
+        var actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;flex:0 1 auto;';
+        m.needsYourKeys.forEach(function(label) {
+            var line = document.createElement('div');
+            line.appendChild(_peerNameEl(m.name));
+            line.appendChild(document.createTextNode(' has a locked ' + label + ' cipher. Your ' + label + ' key opens it, and you both win the same prize.'));
+            copy.appendChild(line);
+            var send = _btn('Send ' + label + ' key');
+            send.className = 'key-send-btn kc-peer-send';
+            send.setAttribute('data-label', label);
+            send.onclick = function() { window.showKeyPickerForPeer(m.uid, m.name, label); };
+            actions.appendChild(send);
+        });
+        m.hasKeysForYou.forEach(function(label) {
+            var line = document.createElement('div');
+            line.appendChild(_peerNameEl(m.name));
+            line.appendChild(document.createTextNode(' has a spare ' + label + ' key for your locked ' + label + ' cipher. Ask them to send it.'));
+            copy.appendChild(line);
+            if (typeof window.openDM === 'function') {
+                var ask = _btn('Ask for ' + label, 'transparent');
+                ask.className = 'kc-peer-ask';
+                ask.setAttribute('data-label', label);
+                ask.style.border = '1px solid var(--link,#60a5fa)';
+                ask.style.color = 'var(--link,#60a5fa)';
+                ask.onclick = function() { window.openDM(m.uid, m.name); };
+                actions.appendChild(ask);
+            }
+        });
+        card.appendChild(copy);
+        if (actions.childNodes.length) card.appendChild(actions);
+    });
+}
+
+// Mount the peer-matches host right away and fill it when the server answers,
+// so the Ciphers panel never waits on it and a repaint cannot be overwritten.
+function _mountPeerMatches(el, data) {
+    var host = document.createElement('div');
+    host.className = 'kc-peer-matches';
+    host.style.display = 'none';
+    host.setAttribute('aria-live', 'polite');
+    el.appendChild(host);
+    data = data || {};
+    if (!_isSignedIn()) return host;
+    if (!(data.ownKeys || []).length && !(data.ciphers || []).length) return host;
+    _loadPeerMatches(false).then(function(list) {
+        if (host.isConnected === false) return;
+        _paintPeerMatches(host, list, data);
+    });
+    return host;
+}
+
+async function _isPeerFresh(peerUid) {
+    if (!_isSignedIn() || typeof db === 'undefined') return false;
+    try {
+        var snap = await db.collection('users').doc(_getUid()).get();
+        var list = (snap.exists && Array.isArray(snap.data().peers)) ? snap.data().peers : [];
+        window._myPeers = new Set(list);
+        return list.indexOf(peerUid) !== -1;
+    } catch (e) { return false; }
+}
+
+function _fitSheet(sheet) {
+    if (!sheet || !sheet.style) return sheet;
+    // Android Chrome: 80vh includes the URL bar, which can push Send/Close off screen.
+    sheet.style.maxHeight = '80vh';
+    sheet.style.maxHeight = '80dvh';
+    sheet.style.overscrollBehavior = 'contain';
+    sheet.style.paddingBottom = 'calc(18px + env(safe-area-inset-bottom, 0px))';
+    return sheet;
+}
+
 async function _loadHoldings() {
     var empty = { ownKeys: [], peerKeys: [], ciphers: [] };
     if (!_isSignedIn() || typeof db === 'undefined') return empty;
@@ -1444,22 +1776,95 @@ async function _loadHoldings() {
     }
 }
 
+// Openable gifts: the same query refreshGiftBadges already used.
+// unopened is the live status; inventory and sent are legacy rows that can still be opened.
+async function _loadOpenableGifts() {
+    if (!_isSignedIn() || typeof db === 'undefined') return [];
+    var snap = await _qget(db.collection('gifts').where('ownerId', '==', _getUid()).where('status', 'in', ['unopened', 'inventory', 'sent']).limit(40), true);
+    var docs = (snap && snap.docs) || [];
+    return docs.map(function(d) {
+        var data = (d && d.data) ? (d.data() || {}) : {};
+        return { id: d.id, status: data.status || 'unopened', rewardType: data.rewardType || '' };
+    });
+}
+
+var _invBadgeParts = { matches: 0, gifts: 0, spins: 0 };
+
+function _badgeCountPart(value) {
+    var n = Math.floor(Number(value) || 0);
+    return n > 0 ? n : 0;
+}
+
+// Actionable count: matching cipher/key pairs + openable gifts + unused bonus spins.
+window.inventoryActionableCount = function(parts) {
+    var src = parts || _invBadgeParts;
+    return _badgeCountPart(src.matches) + _badgeCountPart(src.gifts) + _badgeCountPart(src.spins);
+};
+
+function _inventoryBadgeNodes() {
+    if (!document || typeof document.querySelectorAll !== 'function') return [];
+    try { return document.querySelectorAll('[data-inv-badge]'); }
+    catch (e) { return []; }
+}
+
+window.paintInventoryBadge = function(parts) {
+    if (parts) {
+        _invBadgeParts = {
+            matches: _badgeCountPart(parts.matches),
+            gifts: _badgeCountPart(parts.gifts),
+            spins: _badgeCountPart(parts.spins)
+        };
+    } else if (typeof currentUser !== 'undefined' && currentUser) {
+        _invBadgeParts.spins = _badgeCountPart(currentUser.bonusSpins);
+    }
+    var count = window.inventoryActionableCount(_invBadgeParts);
+    window._inventoryBadgeCount = count;
+    var nodes = _inventoryBadgeNodes();
+    var label = count > 0 ? ('Inventory, ' + count + ' ready') : 'Inventory';
+    for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (!el) continue;
+        if (count <= 0) {
+            el.setAttribute('hidden', '');
+            el.textContent = '';
+        } else {
+            el.removeAttribute('hidden');
+            el.textContent = count > 99 ? '99+' : String(count);
+        }
+    }
+    ['inventoryBagBtn', 'inventoryBagBtnDesktop'].forEach(function(id) {
+        var btn = document.getElementById(id);
+        if (btn) btn.setAttribute('aria-label', label);
+    });
+    return count;
+};
+
 window.refreshGiftBadges = async function() {
     var el = document.getElementById('peersGiftsBadge');
-    if (!_isSignedIn() || typeof db === 'undefined') return;
-    var uid = _getUid();
+    if (!_isSignedIn() || typeof db === 'undefined') {
+        window.paintInventoryBadge({ matches: 0, gifts: 0, spins: 0 });
+        return;
+    }
     try {
         _forceServerHoldings = true;
         var holdings = await _loadHoldings();
-        var giftSnap = await _qget(db.collection('gifts').where('ownerId', '==', uid).where('status', 'in', ['unopened', 'inventory', 'sent']).limit(40), true);
-        if (!el) return;
-        var parts = [];
-        if (giftSnap.size > 0) parts.push('🎁 ' + giftSnap.size);
-        var keyCount = holdings.ownKeys.length + holdings.peerKeys.length;
-        if (keyCount > 0) parts.push('🔑 ' + keyCount);
-        if (holdings.ciphers.length > 0) parts.push('🔒 ' + holdings.ciphers.length);
-        if (!parts.length) { el.innerHTML = ''; return; }
-        el.innerHTML = ' <span style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.35);border-radius:10px;padding:1px 7px;font-size:0.72rem;color:#f7931a;font-weight:800;">' + parts.join(' · ') + '</span>';
+        var gifts = await _loadOpenableGifts();
+        window._inventoryGiftCache = gifts;
+        if (el) {
+            var parts = [];
+            if (gifts.length > 0) parts.push('🎁 ' + gifts.length);
+            var keyCount = holdings.ownKeys.length + holdings.peerKeys.length;
+            if (keyCount > 0) parts.push('🔑 ' + keyCount);
+            if (holdings.ciphers.length > 0) parts.push('🔒 ' + holdings.ciphers.length);
+            if (!parts.length) el.innerHTML = '';
+            else el.innerHTML = ' <span style="display:inline-block;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.35);border-radius:10px;padding:1px 7px;font-size:0.72rem;color:#f7931a;font-weight:800;">' + parts.join(' · ') + '</span>';
+        }
+        var spins = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.bonusSpins : 0;
+        window.paintInventoryBadge({
+            matches: _remainingMatches().length,
+            gifts: gifts.length,
+            spins: spins
+        });
     } catch (e) { /* badge is decorative */ }
 };
 
@@ -1605,7 +2010,13 @@ function _lockedCipherNote(parent, label) {
     chat.textContent = 'Open Global Chat';
     chat.style.cssText = 'margin-top:8px;min-height:40px;padding:8px 12px;background:transparent;border:1px solid var(--link);border-radius:8px;color:var(--link);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;';
     chat.onclick = function() {
-        if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        var wentBack = false;
+        if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+            wentBack = window.closeInventorySheet();
+        }
+        _afterGiftingHistorySettles(wentBack, function() {
+            if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+        });
     };
     note.appendChild(text);
     note.appendChild(chat);
@@ -1677,6 +2088,13 @@ function _installPeopleStacking() {
 }
 
 function _openChatForKeys() {
+    // Called from the Inventory Ciphers & Keys tab: the sheet (z-index 480002+)
+    // stayed open above chat (250000), so chat opened hidden behind it.
+    if (document.getElementById('inventorySheetOverlay')) {
+        var wentBack = window.closeInventorySheet();
+        _afterGiftingHistorySettles(wentBack, _openChatForKeys);
+        return;
+    }
     _installPeopleStacking();
     _closeCoversForPeople();
     _restorePanelZ('chatOverlay');
@@ -1744,6 +2162,12 @@ function _keySendExplainer() {
     return details;
 }
 
+function _peerCountNow() {
+    if (window._myPeers && typeof window._myPeers.size === 'number') return window._myPeers.size;
+    if (typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) return currentUser.peers.length;
+    return null;
+}
+
 async function _readPeerCount() {
     if (window._myPeers && typeof window._myPeers.size === 'number') return window._myPeers.size;
     if (typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) return currentUser.peers.length;
@@ -1788,10 +2212,63 @@ window.renderKeysAndCiphersPanel = async function(container) {
         el.innerHTML = '<div style="padding:8px;color:var(--text-muted);font-size:0.8rem;">Sign in to see keys and locked ciphers.</div>';
         return;
     }
-    var loaded = await Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]);
-    var data = loaded[0];
-    var satsOff = loaded[1];
-    var peerCount = loaded[2];
+    var gen = (el._kcPaintGen = (el._kcPaintGen || 0) + 1);
+    try {
+        var loaded = await _withTimeout(Promise.all([_loadHoldings(), _readSatsDisabled(), _readPeerCount()]), INV_VIEW_TIMEOUT_MS);
+        if (el._kcPaintGen !== gen) return;
+        _paintKeysAndCiphers(el, loaded[0], !!loaded[1], loaded[2]);
+    } catch (e) {
+        if (el._kcPaintGen !== gen) return;
+        console.warn('[gifting] keys and ciphers:', (e && e.message) || e);
+        _kcRetryState(el, function() { window.renderKeysAndCiphersPanel(el); });
+    }
+}
+
+// A slow or failed read must not leave a loading line up forever.
+var INV_VIEW_TIMEOUT_MS = 12000;
+function _withTimeout(promise, ms) {
+    return new Promise(function(resolve, reject) {
+        var done = false;
+        var timer = setTimeout(function() {
+            if (done) return;
+            done = true;
+            reject(new Error('timeout'));
+        }, ms);
+        Promise.resolve(promise).then(function(v) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            resolve(v);
+        }, function(err) {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            reject(err);
+        });
+    });
+}
+
+function _kcRetryState(el, retry) {
+    if (!el) return;
+    el.innerHTML = '';
+    var box = document.createElement('div');
+    box.className = 'inv-empty kc-retry';
+    box.setAttribute('data-inv-retry', '1');
+    var line = document.createElement('div');
+    line.textContent = 'Keys and ciphers could not load. Check your connection and try again.';
+    box.appendChild(line);
+    var again = _btn('Try again');
+    again.className = 'inv-retry-btn';
+    again.onclick = function() { retry(); };
+    box.appendChild(again);
+    el.appendChild(box);
+}
+
+// The sheet already has holdings in memory. Drawing them here avoids a second
+// server wait and the "Loading keys and ciphers…" flash on the Ciphers tab.
+function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
+    if (!el) return;
+    data = data || { ownKeys: [], peerKeys: [], ciphers: [] };
     el.innerHTML = '';
     if (satsOff) _satsOffNote(el);
 
@@ -1806,6 +2283,8 @@ window.renderKeysAndCiphersPanel = async function(container) {
     if (!document.getElementById('cipherSatsBalanceInventory')) {
         mountCipherSatsBalance(el, { id: 'cipherSatsBalanceCiphers', surface: 'ciphers', disabled: !!satsOff });
     }
+
+    _mountPeerMatches(el, data);
 
     var heading = document.createElement('div');
     heading.className = 'kc-accent';
@@ -1863,7 +2342,13 @@ window.renderKeysAndCiphersPanel = async function(container) {
             chat.textContent = 'Open Global Chat';
             chat.style.cssText = 'padding:8px 12px;border-radius:8px;border:1px solid var(--link);background:transparent;color:var(--link);font-weight:800;';
             chat.onclick = function() {
-                if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                var wentBack = false;
+                if (document.getElementById('inventorySheetOverlay') && typeof window.closeInventorySheet === 'function') {
+                    wentBack = window.closeInventorySheet();
+                }
+                _afterGiftingHistorySettles(wentBack, function() {
+                    if (typeof window.openGlobalChatForCipher === 'function') window.openGlobalChatForCipher();
+                });
             };
             card.appendChild(chat);
         }
@@ -1906,9 +2391,12 @@ window.renderKeysAndCiphersPanel = async function(container) {
         lab.style.cssText = 'font-size:1.05rem;min-width:0;flex:0 1 auto;';
         lab.textContent = '🔑 ' + _stackPhrase(label, group.length, stack.sender);
         card.appendChild(lab);
+        var matchingCiphers = cipherGroups[label] || [];
         _copy(card,
             'Send to a peer',
-            'If a peer opens a cipher with your key, you both win the same prize. One send of up to 3 keys per peer each day. You have ' + group.length + '.');
+            matchingCiphers.length
+                ? ('You have a locked ' + label + ' cipher. Open it, or send this key to a peer. You have ' + group.length + '.')
+                : ('If a peer opens a cipher with your key, you both win the same prize. One send of up to 3 keys per peer each day. You have ' + group.length + '.'));
         var send = _btn('Send keys');
         send.className = 'key-send-btn';
         var ids = group.slice(0, 3).map(function(k) { return k.id; });
@@ -1916,6 +2404,18 @@ window.renderKeysAndCiphersPanel = async function(container) {
         var sendWrap = document.createElement('div');
         sendWrap.className = 'kc-send-wrap';
         sendWrap.appendChild(send);
+        if (!satsOff && matchingCiphers.length) {
+            var openOwn = _btn('Open ' + label, 'linear-gradient(135deg,#34d399,#10b981)');
+            openOwn.className = 'cipher-open-btn';
+            openOwn.disabled = _cipherBusy;
+            if (_cipherBusy) openOwn.style.opacity = '0.55';
+            openOwn.onclick = function() {
+                var cipher = (cipherGroups[label] || [])[0];
+                if (!cipher) return;
+                window.openCipherWithMatch(cipher.id, label);
+            };
+            sendWrap.appendChild(openOwn);
+        }
         if (peerCount === 0) {
             var noPeer = document.createElement('p');
             noPeer.className = 'kc-send-hint';
@@ -1981,7 +2481,7 @@ window.renderKeysAndCiphersPanel = async function(container) {
     cap.style.cssText = 'font-size:0.72rem;color:var(--text-dim);text-align:center;margin-top:8px;';
     cap.textContent = 'You can open up to ' + CIPHER_OPENS_PER_DAY + ' ciphers per day.';
     el.appendChild(cap);
-};
+}
 
 window.renderKeysTab = function(containerId) { return window.renderKeysAndCiphersPanel(containerId); };
 window.renderCiphersTab = window.renderKeysTab;
@@ -2392,6 +2892,37 @@ window.showCipherClaim = function(win) {
 
 // ─── Send keys ───────────────────────────────────────────────────────────────
 
+function _labelsForKeyIds(ids) {
+    var out = [];
+    var data = _filteredHoldings(_holdingsCache);
+    var want = {};
+    (ids || []).forEach(function(id) { want[id] = true; });
+    data.ownKeys.forEach(function(k) {
+        var l = _normLabel(k.label);
+        if (want[k.id] && l && out.indexOf(l) === -1) out.push(l);
+    });
+    return out;
+}
+
+// Peers with a locked cipher that one of these keys opens go first, tagged.
+function _rankPeersForKeys(peers, matches, labels) {
+    var byUid = {};
+    (matches || []).forEach(function(m) { byUid[m.uid] = m; });
+    var list = (peers || []).slice();
+    (matches || []).forEach(function(m) {
+        var hit = (m.needsYourKeys || []).some(function(l) { return labels.indexOf(l) !== -1; });
+        if (!hit) return;
+        if (!list.some(function(p) { return p.uid === m.uid; })) list.push({ uid: m.uid, name: m.name });
+    });
+    list.forEach(function(p, i) {
+        var m = byUid[p.uid];
+        p.needs = m ? (m.needsYourKeys || []).filter(function(l) { return labels.indexOf(l) !== -1; }) : [];
+        p._i = i;
+    });
+    list.sort(function(a, b) { return (b.needs.length - a.needs.length) || (a._i - b._i); });
+    return list;
+}
+
 window.showPeerPickerForKeys = async function(keyIds) {
     var returnFocus = document.activeElement || null;
     if (!_isSignedIn()) { _toast('Sign in to send keys'); return; }
@@ -2400,6 +2931,10 @@ window.showPeerPickerForKeys = async function(keyIds) {
     if (!ids.length) { _toast('Pick a key first'); return; }
     var uid = _getUid();
     var peers = [];
+    var matchWait = Promise.race([
+        _loadPeerMatches(false),
+        new Promise(function(r) { setTimeout(function() { r(null); }, 2500); }),
+    ]);
     try {
         var doc = await db.collection('users').doc(uid).get();
         var list = (doc.exists && doc.data().peers) || [];
@@ -2410,6 +2945,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
         }));
         peers = profiles;
     } catch (e) { peers = []; }
+    peers = _rankPeersForKeys(peers, await matchWait, _labelsForKeyIds(ids));
 
     var old = document.getElementById('peerPickerOverlay');
     if (old) _dismissGiftingChild(old);
@@ -2419,6 +2955,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     overlay.style.alignItems = 'flex-end';
     var sheet = document.createElement('div');
     sheet.style.cssText = 'background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:18px 18px 0 0;padding:18px;width:100%;max-width:480px;max-height:80vh;overflow-y:auto;';
+    _fitSheet(sheet);
     var h = document.createElement('div');
     h.style.cssText = 'font-weight:800;color:#f7931a;margin-bottom:6px;';
     h.textContent = 'Send ' + ids.length + ' key' + (ids.length > 1 ? 's' : '') + ' to…';
@@ -2435,8 +2972,8 @@ window.showPeerPickerForKeys = async function(keyIds) {
         noneActions.className = 'kc-help-actions';
         noneActions.style.marginBottom = '10px';
         noneActions.appendChild(_peopleLink('Open Global Chat', function() {
-            _dismissGiftingChild(overlay);
-            _openChatForKeys();
+            var wentBack = _dismissGiftingChild(overlay);
+            _afterGiftingHistorySettles(wentBack, _openChatForKeys);
         }));
         noneActions.appendChild(_peopleLink('Open Leaderboard', function() {
             _dismissGiftingChild(overlay);
@@ -2448,7 +2985,18 @@ window.showPeerPickerForKeys = async function(keyIds) {
     peers.forEach(function(p) {
         var b = document.createElement('button');
         b.type = 'button';
-        b.textContent = p.name;
+        function paintPeer() {
+            _emptyEl(b);
+            b.appendChild(_peerNameEl(p.name, 'span'));
+            if (p.needs && p.needs.length) {
+                var tag = document.createElement('span');
+                tag.className = 'kc-match kc-peer-needs';
+                tag.style.cssText = 'display:block;font-size:0.72rem;font-weight:700;margin-top:2px;';
+                tag.textContent = 'Has a locked ' + p.needs.join(', ') + ' cipher your key opens';
+                b.appendChild(tag);
+            }
+        }
+        paintPeer();
         b.style.cssText = 'display:block;width:100%;text-align:left;margin-bottom:8px;padding:12px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.3);border-radius:10px;color:#e2e8f0;font-weight:700;cursor:pointer;font-family:inherit;';
         b.onclick = async function() {
             b.disabled = true;
@@ -2461,7 +3009,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
                 await _refreshHoldingsViews();
             } catch (e) {
                 b.disabled = false;
-                b.textContent = p.name;
+                paintPeer();
                 _toast('❌ ' + (e.message || 'Could not send'));
             }
         };
@@ -2479,7 +3027,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     _mountGiftingChild(overlay, returnFocus);
 };
 
-window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
+window.showKeyPickerForPeer = async function(recipientUid, recipientName, preferLabel) {
     var returnFocus = document.activeElement || null;
     if (!_isSignedIn()) { _toast('Sign in to send keys'); return; }
     _injectGiftingCSS();
@@ -2487,6 +3035,9 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
     if (!isPeer && typeof currentUser !== 'undefined' && currentUser && Array.isArray(currentUser.peers)) {
         isPeer = currentUser.peers.indexOf(recipientUid) !== -1;
     }
+    // The local peer list can be stale or not loaded yet (common on a cold
+    // mobile start). Re-read it once before turning the player away.
+    if (!isPeer) isPeer = await _isPeerFresh(recipientUid);
     if (!isPeer) {
         _toast('Add ' + (recipientName || 'them') + ' as a peer before sending keys');
         return;
@@ -2501,6 +3052,7 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
     overlay.style.alignItems = 'flex-end';
     var sheet = document.createElement('div');
     sheet.style.cssText = 'background:#0f172a;color:#e2e8f0;border-radius:18px 18px 0 0;padding:18px;width:100%;max-width:480px;max-height:80vh;overflow:auto;border:1px solid #334155;';
+    _fitSheet(sheet);
     var h = document.createElement('div');
     h.style.cssText = 'font-weight:800;color:#f7931a;margin-bottom:8px;';
     h.textContent = 'Send keys to ' + (recipientName || 'peer');
@@ -2544,6 +3096,12 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
         sheet.appendChild(none);
     }
     var selected = [];
+    if (preferLabel) {
+        var wantLabel = _normLabel(preferLabel);
+        keys.forEach(function(k) {
+            if (selected.length < 3 && _normLabel(k.label) === wantLabel) selected.push(k.id);
+        });
+    }
     var list = document.createElement('div');
     list.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;';
     function paint() {
@@ -2587,6 +3145,8 @@ window.showKeyPickerForPeer = async function(recipientUid, recipientName) {
         }
     };
     paint();
+    send.disabled = selected.length === 0;
+    send.style.opacity = selected.length ? '1' : '0.4';
     sheet.appendChild(list);
     sheet.appendChild(send);
     var close = _btn('Close', 'transparent');
@@ -2634,20 +3194,672 @@ window.renderGiftsSettingsTab = async function() {
     }
 };
 
-window.openNookInventory = function() {
-    if (typeof showQuestHub !== 'function') return;
-    var returnFocus = document.activeElement || null;
-    var giftOpen = !!document.getElementById('postSpinGiftOverlay');
-    showQuestHub();
+// ─── Inventory sheet ─────────────────────────────────────────────────────────
+// Own overlay, not the Quest Hub. The Nook shop stays in the hub.
+// Last tab is remembered for this page session only. The first open is Ready.
+
+var INV_TABS = [
+    { id: 'ready', label: 'Ready' },
+    { id: 'ciphers', label: 'Ciphers & Keys' },
+    { id: 'gifts', label: 'Gifts & Spins' },
+    { id: 'items', label: 'Items' },
+    { id: 'cosmetics', label: 'Cosmetics' }
+];
+var _invPaintGen = 0;
+var _invViewFlight = null;
+var _invViewFlightAt = 0;
+var _invViewFlightUid = '';
+var _invRefreshAt = 0;
+// A tab switch paints what is already loaded. A server refresh is shared and
+// only replaces the sheet when the counts actually changed.
+var INV_VIEW_FRESH_MS = 15000;
+
+function _syncUserInventory() {
+    if (!_isSignedIn() || typeof db === 'undefined') return Promise.resolve();
+    return db.collection('users').doc(_getUid()).get().then(function(snap) {
+        if (!snap || !snap.exists || typeof currentUser === 'undefined' || !currentUser) return;
+        var fresh = snap.data() || {};
+        ['streakFreezes', 'hintTokens', 'hashBoosters', 'doubleXPCharges', 'bonusSpins',
+            'raffleEntries', 'secondRigCharges', 'spamHasherCharges', 'ownedCosmetics',
+            'doubleXPExpiry', 'doubleXpUntil', 'satsDisabled', 'cipherSatsBalance'].forEach(function(field) {
+            if (fresh[field] !== undefined) currentUser[field] = fresh[field];
+        });
+    }).catch(function() { /* the loaded profile is enough to draw */ });
+}
+
+function _inventorySnapshot() {
+    if (!_isSignedIn()) {
+        return {
+            holdings: { ownKeys: [], peerKeys: [], ciphers: [] },
+            gifts: [],
+            matches: [],
+            satsOff: false,
+            user: {}
+        };
+    }
+    // Both caches are filled by the badge refresh and by a sheet refresh.
+    // An empty list is loaded. A missing cache is not.
+    if (!_holdingsCache || !Array.isArray(window._inventoryGiftCache)) return null;
+    var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
+    return {
+        holdings: _filteredHoldings(_holdingsCache),
+        gifts: window._inventoryGiftCache.slice(),
+        matches: _remainingMatches(),
+        satsOff: _satsDisabledCached(),
+        user: user
+    };
+}
+
+function _inventorySig(view) {
+    var h = (view && view.holdings) || {};
+    var u = (view && view.user) || {};
+    var gifts = (view && view.gifts) || [];
+    var matches = (view && view.matches) || [];
+    function ids(rows) {
+        return (rows || []).map(function(row) { return row && row.id; }).join(',');
+    }
+    return [
+        ids(h.ownKeys), ids(h.peerKeys), ids(h.ciphers),
+        ids(gifts),
+        matches.map(function(m) { return (m && m.cipherId) + ':' + (m && m.label); }).join(','),
+        view && view.satsOff ? 1 : 0,
+        u.bonusSpins || 0, u.streakFreezes || 0, u.hintTokens || 0, u.hashBoosters || 0,
+        u.doubleXPCharges || 0, u.raffleEntries || 0, u.secondRigCharges || 0, u.spamHasherCharges || 0,
+        (u.ownedCosmetics || []).join(','),
+        u.doubleXpUntil || u.doubleXPExpiry || 0,
+        u.cipherSatsBalance || 0,
+        u.satsDisabled ? 1 : 0
+    ].join('|');
+}
+
+function _loadInventoryView() {
+    var who = _isSignedIn() ? _getUid() : '';
+    // A flight that never settled (a Firestore read that hung after a network
+    // change or a sleeping tab) used to be shared by every later open, so the
+    // sheet showed "Loading inventory…" until reload. Start a fresh one instead.
+    if (_invViewFlight && (_invViewFlightUid !== who || (Date.now() - _invViewFlightAt) > INV_VIEW_TIMEOUT_MS)) {
+        _invViewFlight = null;
+    }
+    if (_invViewFlight) return _invViewFlight;
+    _invViewFlightAt = Date.now();
+    _invViewFlightUid = who;
+    var run = Promise.all([_loadHoldings(), _loadOpenableGifts(), _syncUserInventory()]).then(function(loaded) {
+        return _readSatsDisabled().then(function(satsOff) {
+            var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
+            var gifts = loaded[1] || [];
+            window._inventoryGiftCache = gifts;
+            var matches = _remainingMatches();
+            window.paintInventoryBadge({
+                matches: matches.length,
+                gifts: gifts.length,
+                spins: user.bonusSpins
+            });
+            _invRefreshAt = Date.now();
+            return {
+                holdings: loaded[0] || { ownKeys: [], peerKeys: [], ciphers: [] },
+                gifts: gifts,
+                matches: matches,
+                satsOff: !!satsOff,
+                user: user
+            };
+        });
+    }).finally(function() {
+        if (_invViewFlight === run) _invViewFlight = null;
+    });
+    _invViewFlight = run;
+    return run;
+}
+
+function _setSheetPrimary(label, run) {
+    var btn = document.getElementById('inventorySheetPrimary');
+    if (!btn) return;
+    if (!label || typeof run !== 'function') {
+        btn.setAttribute('hidden', '');
+        btn.textContent = '';
+        btn.onclick = null;
+        return;
+    }
+    btn.removeAttribute('hidden');
+    btn.textContent = label;
+    btn.onclick = function() { run(btn); };
+}
+
+function _eachInvEl(node, visit) {
+    if (!node || node.nodeType !== 1) return;
+    visit(node);
+    var kids = node.childNodes || [];
+    for (var i = 0; i < kids.length; i++) _eachInvEl(kids[i], visit);
+}
+
+function _selectInvRow(row, action) {
+    var body = document.getElementById('inventorySheetBody');
+    _eachInvEl(body, function(card) {
+        if (!card.className || String(card.className).indexOf('is-selected') === -1) return;
+        card.className = String(card.className).replace(/\s*is-selected/g, '');
+    });
+    if (row) {
+        if (String(row.className || '').indexOf('is-selected') === -1) row.className = (row.className || 'inv-card') + ' is-selected';
+    }
+    if (!action) { _setSheetPrimary(null, null); return; }
+    _setSheetPrimary(action.label, function(btn) { if (action.run) action.run(btn); });
+}
+
+function _wrapNookRender() {
+    if (window._invNookRenderWrapped || typeof window._renderNookSubTabs !== 'function') return;
+    var orig = window._renderNookSubTabs;
+    window._renderNookSubTabs = function() {
+        try { orig(); } catch (e) { /* the nook can repaint on its own next open */ }
+        if (document.getElementById('inventorySheetOverlay')) _paintInventoryTab(window._inventorySheetTab || 'ready');
+        if (typeof window.refreshGiftBadges === 'function') window.refreshGiftBadges();
+    };
+    window._invNookRenderWrapped = true;
+}
+
+function _invokeNook(name, btn) {
+    var fn = window[name];
+    if (typeof fn !== 'function') {
+        _toast('That action is still loading. Try again in a moment.');
+        if (typeof window._loadDeferred === 'function') window._loadDeferred();
+        return;
+    }
+    _wrapNookRender();
+    fn(btn);
+}
+
+function _deploySecondRig() {
+    window._qhReopenOnMinerClose = false;
+    if (typeof window.closeQuestHubForFavor === 'function') window.closeQuestHubForFavor();
+    window.closeInventorySheet();
+    setTimeout(function() {
+        if (typeof window.openSatoshiFavorMiner === 'function') window.openSatoshiFavorMiner();
+    }, 100);
+}
+
+function _inventoryItemSpecs(user, holdings) {
+    var u = user || {};
+    var dxUntil = (typeof window._doubleXpUntilMs === 'function')
+        ? window._doubleXpUntilMs(u)
+        : (typeof u.doubleXpUntil === 'number' ? u.doubleXpUntil : (typeof u.doubleXPExpiry === 'number' ? u.doubleXPExpiry : 0));
+    var dxActive = dxUntil > Date.now();
+    var dxMin = dxActive ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
+    var specs = [
+        { key: 'freeze', icon: '🧊', name: 'Streak Freezes', qty: u.streakFreezes || 0, note: 'Auto-applied when you miss a day — nothing to do.' },
+        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Grants 100 hashes with no cooldown.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
+        { key: 'hint', icon: '🧠', name: 'Hint Tokens', qty: u.hintTokens || 0, note: 'Used automatically from the quiz screen.' },
+        { key: 'dxp', icon: '🎯', name: 'Double XP', qty: Math.max(u.doubleXPCharges || 0, dxActive ? 1 : 0), note: dxActive ? ('Double XP is active (' + dxMin + ' min left).') : '2× XP for 1 hour.', activate: dxActive ? null : { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateDoubleXP', btn); } } },
+        { key: 'spin', icon: '🎰', name: 'Bonus Spins', qty: u.bonusSpins || 0, note: 'Spin the wheel without using your daily spin.', activate: { label: 'Use', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } } },
+        { key: 'raffle', icon: '🎲', name: 'Raffle Entries (this month)', qty: u.raffleEntries || 0, note: 'Winner announced on the 1st of each month.' },
+        { key: 'rig', icon: '⚡', name: 'Second Mining Rig', qty: u.secondRigCharges || 0, note: 'One charge unlocks Hash #2 for the current mining window.', activate: { label: 'Use', run: function() { _deploySecondRig(); } } },
+        { key: 'spam', icon: '🌪️', name: 'Spam Hasher', qty: u.spamHasherCharges || 0, note: 'Tap Activate during an open window. Up to 60 hashes a minute per rig.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateSpamHasher', btn); } } }
+    ];
+    var own = (holdings && holdings.ownKeys) || [];
+    if (own.length) {
+        var ids = own.slice(0, 3).map(function(key) { return key.id; });
+        specs.push({
+            key: 'keys',
+            icon: '🔑',
+            name: 'Keys to gift',
+            qty: own.length,
+            note: 'Send up to 3 keys to a peer.',
+            gift: true,
+            activate: { label: 'Gift', run: function() { if (window.showPeerPickerForKeys) window.showPeerPickerForKeys(ids); } }
+        });
+    }
+    return specs;
+}
+
+function _fillActionList(body, specs) {
+    var first = null;
+    specs.forEach(function(spec) {
+        var row = document.createElement('div');
+        row.className = 'inv-card' + (spec.dim ? ' inv-qty-zero' : '');
+        row.setAttribute('data-inv-card', '1');
+        var icon = document.createElement('div');
+        icon.className = 'inv-card-icon';
+        icon.textContent = spec.icon || '📦';
+        var copy = document.createElement('div');
+        copy.className = 'inv-card-copy';
+        var title = document.createElement('div');
+        title.className = 'inv-card-title';
+        title.textContent = spec.title || '';
+        var note = document.createElement('div');
+        note.className = 'inv-card-note';
+        note.textContent = spec.note || '';
+        copy.appendChild(title);
+        copy.appendChild(note);
+        row.appendChild(icon);
+        row.appendChild(copy);
+        var primary = null;
+        if (spec.actions && spec.actions.length) {
+            var actions = document.createElement('div');
+            actions.className = 'inv-card-actions';
+            spec.actions.forEach(function(action) {
+                var button = _btn(action.label, action.bg);
+                if (action.className) button.className = action.className;
+                button.onclick = function(ev) {
+                    if (ev && ev.stopPropagation) ev.stopPropagation();
+                    _selectInvRow(row, action);
+                    if (action.run) action.run(button);
+                };
+                actions.appendChild(button);
+                if (action.primary && !primary) primary = action;
+            });
+            row.appendChild(actions);
+        }
+        row.onclick = function() { if (primary) _selectInvRow(row, primary); };
+        body.appendChild(row);
+        if (!first && primary) first = { row: row, action: primary };
+    });
+    if (first) _selectInvRow(first.row, first.action);
+    else _setSheetPrimary(null, null);
+}
+
+function _invEmpty(body, text, actionLabel, run) {
+    var box = document.createElement('div');
+    box.className = 'inv-empty';
+    var line = document.createElement('div');
+    line.textContent = text;
+    box.appendChild(line);
+    if (actionLabel && run) {
+        var button = _btn(actionLabel);
+        button.onclick = function() { run(button); };
+        box.appendChild(button);
+    }
+    body.appendChild(box);
+    if (actionLabel === 'Daily Spin') _setSheetPrimary(null, null);
+    else _setSheetPrimary(actionLabel && run ? actionLabel : null, run || null);
+}
+
+function _showDailySpin() {
+    if (typeof showSpinWheel === 'function') showSpinWheel();
+    else _toast('Daily Spin is still loading.');
+}
+
+function _openDailySpin() {
+    var wentBack = window.closeInventorySheet();
+    _afterGiftingHistorySettles(wentBack, _showDailySpin);
+}
+
+function _openNookShop() {
+    window.closeInventorySheet();
+    if (typeof showQuestHub !== 'function') {
+        _toast('The Nook shop is still loading.');
+        if (typeof window._loadDeferred === 'function') window._loadDeferred();
+        return;
+    }
+    window._nookSubTab = 'shop';
+    showQuestHub('nook');
     setTimeout(function() {
         window._questHubTab = 'nook';
-        window._nookSubTab = 'inventory';
+        window._nookSubTab = 'shop';
         if (typeof _renderQuestHubTab === 'function') _renderQuestHubTab();
-        var hub = document.getElementById('questHubOverlay');
-        var settings = document.getElementById('usernameModal');
-        if (hub && settings && settings.classList.contains('open')) hub.style.zIndex = '450000';
-        if (giftOpen) _noteInventoryOverGift(returnFocus);
     }, 120);
+}
+
+function _signedOutSheet(body) {
+    _invEmpty(body, 'Sign in to see your inventory.', 'Sign in', function() {
+        if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
+        else _toast('Sign in to see your inventory.');
+    });
+}
+
+function _renderReady(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    if (view.satsOff) _satsOffNote(body);
+    var specs = [];
+    (view.matches || []).forEach(function(match) {
+        var actions = [];
+        if (!view.satsOff) {
+            actions.push({
+                label: 'Open',
+                className: 'cipher-open-btn',
+                primary: true,
+                bg: 'linear-gradient(135deg,#34d399,#10b981)',
+                run: function() { window.openCipherWithMatch(match.cipherId, match.label); }
+            });
+        }
+        specs.push({
+            icon: view.satsOff ? '🔒' : '🔓',
+            title: 'Open ' + match.label + ' cipher',
+            note: view.satsOff ? 'You have the matching key. Sats are disabled on this account, so Open stays hidden.' : ('You have a matching ' + match.label + ' key.'),
+            actions: actions
+        });
+    });
+    (view.gifts || []).forEach(function(gift, index) {
+        specs.push({
+            icon: '🎁',
+            title: 'Gift ' + (index + 1),
+            note: 'Open it to see what is inside.',
+            actions: [{
+                label: 'Open',
+                className: 'gift-open-btn',
+                primary: true,
+                run: function() { window.showPostSpinGiftModal([gift], { pending: true }); }
+            }]
+        });
+    });
+    _inventoryItemSpecs(view.user, view.holdings).forEach(function(item) {
+        if (!item.activate || item.gift || !(item.qty > 0)) return;
+        specs.push({
+            icon: item.icon,
+            title: item.name + ' ×' + item.qty,
+            note: item.note,
+            actions: [{ label: item.activate.label, primary: true, className: 'inv-use-btn', run: item.activate.run }]
+        });
+    });
+    if (!specs.length) {
+        _invEmpty(body, 'Nothing is ready to open or use.', 'Daily Spin', _openDailySpin);
+        return;
+    }
+    _fillActionList(body, specs);
+}
+
+function _wireSheetPanel(root) {
+    if (!root) return;
+    var cards = [];
+    function walk(node) {
+        if (!node || node.nodeType !== 1) return;
+        if (node.className && String(node.className).split(' ').indexOf('kc-card') !== -1) cards.push(node);
+        var kids = node.childNodes || [];
+        for (var i = 0; i < kids.length; i++) walk(kids[i]);
+    }
+    walk(root);
+    var first = null;
+    cards.forEach(function(card) {
+        var buttons = [];
+        function collect(node) {
+            if (!node || node.nodeType !== 1) return;
+            if (String(node.tagName || '').toUpperCase() === 'BUTTON') buttons.push(node);
+            var kids = node.childNodes || [];
+            for (var i = 0; i < kids.length; i++) collect(kids[i]);
+        }
+        collect(card);
+        var chosen = null;
+        for (var b = 0; b < buttons.length; b++) {
+            var name = buttons[b].className || '';
+            if (String(name).indexOf('cipher-open-btn') !== -1 && String(buttons[b].textContent || '').indexOf('Open Global Chat') !== 0) { chosen = buttons[b]; break; }
+        }
+        if (!chosen) {
+            for (var s = 0; s < buttons.length; s++) {
+                if (String(buttons[s].className || '').indexOf('key-send-btn') !== -1) { chosen = buttons[s]; break; }
+            }
+        }
+        if (!chosen && buttons.length) chosen = buttons[0];
+        if (!chosen) return;
+        var action = { label: chosen.textContent || 'Open', run: function() { if (chosen.onclick) chosen.onclick(); } };
+        var previous = card.onclick;
+        card.onclick = function(ev) {
+            if (typeof previous === 'function') previous(ev);
+            _selectInvRow(card, action);
+        };
+        if (!first) first = { card: card, action: action };
+    });
+    if (first) _selectInvRow(first.card, first.action);
+    else _setSheetPrimary(null, null);
+}
+
+function _renderCiphers(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var host = document.createElement('div');
+    host.id = 'inventoryCiphersHost';
+    body.appendChild(host);
+    var holdings = (view && view.holdings) || { ownKeys: [], peerKeys: [], ciphers: [] };
+    var satsOff = !!(view && view.satsOff);
+    var peers = _peerCountNow();
+    _paintKeysAndCiphers(host, holdings, satsOff, peers);
+    _wireSheetPanel(host);
+    if (peers != null) return;
+    _readPeerCount().then(function(n) {
+        if (n !== 0 || !host.parentNode || host.id !== 'inventoryCiphersHost') return;
+        if (!document.getElementById('inventoryCiphersHost')) return;
+        _paintKeysAndCiphers(host, holdings, satsOff, 0);
+        _wireSheetPanel(host);
+    });
+}
+
+function _renderGifts(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var specs = [];
+    (view.gifts || []).forEach(function(gift, index) {
+        specs.push({
+            icon: '🎁',
+            title: 'Gift ' + (index + 1),
+            note: 'Open it to see what is inside.',
+            actions: [{
+                label: 'Open',
+                className: 'gift-open-btn',
+                primary: true,
+                run: function() { window.showPostSpinGiftModal(view.gifts, { pending: true }); }
+            }]
+        });
+    });
+    var spins = Math.max(0, Math.floor(Number(view.user && view.user.bonusSpins) || 0));
+    specs.push({
+        icon: '🎰',
+        title: 'Bonus Spins ×' + spins,
+        note: spins > 0 ? 'Spin the wheel without using your daily spin.' : 'No bonus spins yet. The Nook shop sells them.',
+        dim: spins <= 0,
+        actions: spins > 0 ? [{ label: 'Use', primary: true, className: 'inv-use-btn', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } }] : []
+    });
+    _fillActionList(body, specs);
+}
+
+function _renderItems(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var specs = _inventoryItemSpecs(view.user, view.holdings).map(function(item) {
+        var actions = [];
+        if (item.qty > 0 && item.activate) {
+            actions.push({ label: item.activate.label, primary: true, className: item.gift ? 'inv-gift-btn' : 'inv-use-btn', run: item.activate.run });
+        }
+        return {
+            icon: item.icon,
+            title: item.name + ' ×' + item.qty,
+            note: item.note,
+            dim: !(item.qty > 0),
+            actions: actions
+        };
+    });
+    var any = specs.some(function(spec) { return !spec.dim; });
+    _fillActionList(body, specs);
+    if (!any) _setSheetPrimary('Nook shop', function() { _openNookShop(); });
+}
+
+function _renderCosmetics(body, view) {
+    if (!_isSignedIn()) { _signedOutSheet(body); return; }
+    var labels = {
+        profile_frame: { icon: '🪪', name: 'Profile Frame' },
+        chat_flair: { icon: '💬', name: 'Chat Flair', action: { label: 'Change Flair', run: function() { if (window._showChatFlairPicker) window._showChatFlairPicker(); else _toast('That action is still loading.'); } } },
+        pinned_badge: { icon: '📌', name: 'Pinned Badge', action: { label: 'Choose Badge', run: function() { if (window._showPinnedBadgeSelector) window._showPinnedBadgeSelector(); else _toast('That action is still loading.'); } } },
+        nacho_skin_nook: { icon: '🦌', name: 'Exclusive Nacho Skin' },
+        second_rig: { icon: '⚡', name: 'Second Mining Rig (legacy)' }
+    };
+    var owned = (view.user && view.user.ownedCosmetics) || [];
+    if (!owned.length) {
+        _invEmpty(body, 'No cosmetics yet.', 'Nook shop', _openNookShop);
+        return;
+    }
+    var specs = owned.map(function(id) {
+        var meta = labels[id] || { icon: '✨', name: String(id) };
+        var actions = meta.action ? [{ label: meta.action.label, primary: true, run: meta.action.run }] : [];
+        return { icon: meta.icon, title: meta.name, note: 'Owned', actions: actions };
+    });
+    _fillActionList(body, specs);
+}
+
+function _paintInventoryTabs() {
+    var host = document.getElementById('inventorySheetTabs');
+    if (!host) return;
+    host.innerHTML = '';
+    var current = window._inventorySheetTab || 'ready';
+    INV_TABS.forEach(function(tab) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'inv-tab' + (tab.id === current ? ' is-on' : '');
+        button.setAttribute('role', 'tab');
+        button.setAttribute('aria-selected', tab.id === current ? 'true' : 'false');
+        button.textContent = tab.label;
+        button.onclick = function() {
+            window._inventorySheetTab = tab.id;
+            _paintInventoryTabs();
+            _paintInventoryTab(tab.id);
+        };
+        host.appendChild(button);
+    });
+}
+
+function _showInventoryLoading(body) {
+    body.innerHTML = '';
+    var loading = document.createElement('div');
+    loading.className = 'inv-empty';
+    loading.textContent = 'Loading inventory…';
+    body.appendChild(loading);
+    _setSheetPrimary(null, null);
+}
+
+function _renderInventoryPane(body, id, view) {
+    body.innerHTML = '';
+    if (id === 'ciphers') _renderCiphers(body, view);
+    else if (id === 'gifts') _renderGifts(body, view);
+    else if (id === 'items') _renderItems(body, view);
+    else if (id === 'cosmetics') _renderCosmetics(body, view);
+    else _renderReady(body, view);
+}
+
+function _invRetryState(body) {
+    body.innerHTML = '';
+    _invEmpty(body, 'Inventory could not load. Check your connection and try again.', 'Try again', function() {
+        _invViewFlight = null;
+        _invRefreshAt = 0;
+        _paintInventoryTab(window._inventorySheetTab || 'ready');
+    });
+    var box = body.lastChild;
+    if (box && box.setAttribute) box.setAttribute('data-inv-retry', '1');
+}
+
+// A throw while drawing a tab used to leave the loading line (or a half-drawn
+// pane) up. Draw the retry state instead.
+function _safeRenderPane(body, id, view) {
+    try {
+        _renderInventoryPane(body, id, view);
+        return true;
+    } catch (e) {
+        console.warn('[inventory-sheet] render', id, (e && e.message) || e);
+        _invRetryState(body);
+        return false;
+    }
+}
+
+function _paintInventoryTab(id) {
+    var gen = ++_invPaintGen;
+    var body = document.getElementById('inventorySheetBody');
+    if (!body) return;
+    var snap = _inventorySnapshot();
+    var painted = snap ? _safeRenderPane(body, id, snap) : false;
+    if (!snap) _showInventoryLoading(body);
+    if (painted && (Date.now() - _invRefreshAt) < INV_VIEW_FRESH_MS) return;
+    var paintedSig = painted ? _inventorySig(snap) : '';
+    _withTimeout(_loadInventoryView(), INV_VIEW_TIMEOUT_MS).then(function(view) {
+        if (gen !== _invPaintGen) return;
+        var live = document.getElementById('inventorySheetBody');
+        if (!live) return;
+        var tab = window._inventorySheetTab || id;
+        if (paintedSig && _inventorySig(view) === paintedSig && tab === id) return;
+        _safeRenderPane(live, tab, view);
+    }).catch(function(err) {
+        console.warn('[inventory-sheet]', (err && err.message) || err);
+        if (gen !== _invPaintGen || painted) return;
+        var live = document.getElementById('inventorySheetBody');
+        if (!live) return;
+        _invRetryState(live);
+    });
+}
+
+function _buildInventorySheet() {
+    var overlay = document.createElement('div');
+    overlay.id = 'inventorySheetOverlay';
+    overlay.className = 'inv-sheet-overlay';
+    var panel = document.createElement('div');
+    panel.className = 'inv-sheet';
+    panel.id = 'inventorySheet';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-labelledby', 'inventorySheetTitle');
+    panel.tabIndex = -1;
+    panel.setAttribute('tabindex', '-1');
+    var head = document.createElement('div');
+    head.className = 'inv-sheet-head';
+    var title = document.createElement('div');
+    title.id = 'inventorySheetTitle';
+    title.className = 'inv-sheet-title';
+    title.textContent = '🎒 Inventory';
+    var tabs = document.createElement('div');
+    tabs.id = 'inventorySheetTabs';
+    tabs.className = 'inv-sheet-tabs';
+    tabs.setAttribute('role', 'tablist');
+    head.appendChild(title);
+    head.appendChild(tabs);
+    var body = document.createElement('div');
+    body.id = 'inventorySheetBody';
+    body.className = 'inv-sheet-body';
+    var bar = document.createElement('div');
+    bar.id = 'inventorySheetBar';
+    bar.className = 'inv-sheet-bar';
+    var primary = _btn('Open', 'linear-gradient(135deg,#34d399,#10b981)');
+    primary.id = 'inventorySheetPrimary';
+    primary.className = 'inv-sheet-primary';
+    primary.setAttribute('hidden', '');
+    var close = _btn('Close', 'transparent');
+    close.className = 'inv-sheet-close';
+    close.style.border = '1px solid var(--border,#334155)';
+    close.style.color = 'var(--text,#e2e8f0)';
+    close.onclick = function() { window.closeInventorySheet('close'); };
+    bar.appendChild(primary);
+    bar.appendChild(close);
+    panel.appendChild(head);
+    panel.appendChild(body);
+    panel.appendChild(bar);
+    overlay.appendChild(panel);
+    return overlay;
+}
+
+function _openInventorySheet(returnFocus) {
+    _injectGiftingCSS();
+    _bindGiftModalKeys();
+    var existing = document.getElementById('inventorySheetOverlay');
+    if (!existing) {
+        existing = _buildInventorySheet();
+        document.body.appendChild(existing);
+        _mountGiftingChild(existing, returnFocus || null);
+    }
+    if (!window._inventorySheetTab) window._inventorySheetTab = 'ready';
+    _paintInventoryTabs();
+    _paintInventoryTab(window._inventorySheetTab);
+    window._pendingInventoryOpen = false;
+}
+
+window.closeInventorySheet = function(reason) {
+    return _dismissGiftingChild('inventorySheetOverlay', reason === 'back' ? 'back' : undefined);
+};
+
+// Escape closes the sheet only when it is the front layer. A gift opened from
+// the sheet sits above it and keeps the gift's own Escape path.
+window.bqHandleInventoryEscape = function() {
+    var sheet = document.getElementById('inventorySheetOverlay');
+    if (!sheet) return false;
+    var gift = document.getElementById('postSpinGiftOverlay');
+    if (gift && _numericZ(gift) > _numericZ(sheet)) return false;
+    window.closeInventorySheet('escape');
+    return true;
+};
+
+window.openNookInventory = function() {
+    var returnFocus = document.activeElement || null;
+    var giftOpen = !!document.getElementById('postSpinGiftOverlay');
+    _openInventorySheet(returnFocus);
+    if (giftOpen) {
+        var sheet = document.getElementById('inventorySheetOverlay');
+        if (sheet) sheet.style.zIndex = String(_topLayerZ());
+    }
 };
 
 // ─── Admin ledger ────────────────────────────────────────────────────────────
@@ -2804,7 +4016,21 @@ function _boot() {
         if (_isSignedIn() && typeof db !== 'undefined') {
             clearInterval(timer);
             window.checkPendingGifts();
-        } else if (tries > 40) clearInterval(timer);
+            if (typeof window.refreshGiftBadges === 'function') window.refreshGiftBadges();
+            if (window._pendingInventoryOpen) {
+                window._pendingInventoryOpen = false;
+                window.openNookInventory();
+            } else if (document.getElementById('inventorySheetOverlay')) {
+                // Opened before sign-in finished: it drew the signed-out pane.
+                _paintInventoryTab(window._inventorySheetTab || 'ready');
+            }
+        } else if (tries > 40) {
+            clearInterval(timer);
+            if (window._pendingInventoryOpen) {
+                window._pendingInventoryOpen = false;
+                window.openNookInventory();
+            }
+        }
     }, 500);
 }
 _boot();
