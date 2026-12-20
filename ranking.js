@@ -251,6 +251,7 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'UTXO Hero',      emoji: '🦸', min: 21000000 },
 ];
 
 // Client-side QR code generation (avoids leaking payment data to third-party APIs)
@@ -6568,7 +6569,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -8335,6 +8336,9 @@ async function toggleLeaderboard() {
         // Quests — between Daily Streaks and Top Predictors. One stats doc per tab.
         html += '<div id="questBoard" class="quest-board"><div class="quest-lb-loading">Loading Quests...</div></div>';
 
+        // TCTV Minutes Viewed (all time) — right after Quests. One hourly stats doc.
+        html += '<div id="tctvMinutesBoard" class="quest-board tctv-minutes-board"><div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div></div>';
+
         // Top Predictors — above PVP. One stats doc holds all three periods.
         html += '<div id="predictorBoard" style="margin-top:24px;padding:16px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;">' +
             '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:8px 0;">Loading Top Predictors...</div></div>';
@@ -8369,6 +8373,7 @@ async function toggleLeaderboard() {
             }
             _loadStreakLeaderboard();
             _loadQuestLeaderboard();
+            _loadTctvMinutesLeaderboard();
             _loadPredictorLeaderboard();
             _loadPVPLeaderboard();
             _lbRankReplayAll();
@@ -8974,6 +8979,87 @@ async function _loadQuestLeaderboard() {
     }
     _renderQuestBoard();
 }
+
+// TCTV Minutes Viewed — all time. One server snapshot: stats/tctv_minutes_leaderboard.
+var TCTV_MINUTES_LB_DOC = 'tctv_minutes_leaderboard';
+
+function _tctvMinutesName(raw) {
+    var shown = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!shown || /^(anon|anonymous)$/i.test(shown) || shown.indexOf('@') !== -1) return 'Anon';
+    return shown;
+}
+
+function _renderTctvMinutesBoard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var data = (slot && slot.data) || {};
+    var rows = Array.isArray(data.rows) ? data.rows.slice() : [];
+    rows.sort(function(a, b) {
+        var bm = Number(b && b.minutes) || 0, am = Number(a && a.minutes) || 0;
+        if (bm !== am) return bm - am;
+        return (Number(b && b.seconds) || 0) - (Number(a && a.seconds) || 0);
+    });
+    var html = '<div class="quest-lb-head"><h4>📺 TCTV Minutes Viewed</h4></div>';
+    html += '<p class="quest-lb-note">All-time minutes watched on Timechain TV. Signed-in viewers only, updated hourly.</p>';
+    html += '<div id="tctvMinutesLeaderboardList">';
+    if (!slot) {
+        html += '<div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div>';
+    } else if (!rows.length) {
+        html += '<div class="quest-lb-empty">No watch time ranked yet.</div>';
+    } else {
+        var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+        var render = function (entry, i) {
+            var rank = i + 1;
+            var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
+            var shown = _tctvMinutesName(entry && entry.name);
+            var blank = shown === 'Anon';
+            var name = typeof escapeHtml === 'function' ? escapeHtml(shown) : String(shown).replace(/[&<>"']/g, '');
+            var isMe = !!(myUid && entry && entry.uid && entry.uid === myUid);
+            var minutes = Math.max(0, Math.floor(Number(entry && entry.minutes) || 0));
+            var uid = entry && typeof entry.uid === 'string' ? entry.uid.replace(/[^A-Za-z0-9_-]/g, '') : '';
+            var open = (!blank && uid && typeof showUserProfile === 'function') ? ' onclick="showUserProfile(\'' + uid + '\')"' : '';
+            return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' style="cursor:' + (open ? 'pointer' : 'default') + ';" title="' + (open ? 'View profile' : '') + '">' +
+                '<span class="lb-rank">' + medal + '</span>' +
+                (typeof _predAvatarHtml === 'function' ? _predAvatarHtml({ profilePic: entry && entry.avatar, username: shown }) : '') +
+                '<span class="lb-name">' + name + '</span>' +
+                '<span class="lb-score" title="Minutes watched">' + minutes.toLocaleString('en-US') + ' min</span>' +
+            '</div>';
+        };
+        if (typeof _lbSplitRows === 'function') {
+            var split = _lbSplitRows(rows, render);
+            html += split.html;
+            html += _lbRestMarker('tctvMinutesLeaderboardList', split, render);
+        } else {
+            rows.forEach(function(entry, i) { html += render(entry, i); });
+        }
+    }
+    html += '</div>';
+    root.innerHTML = html;
+    if (typeof _lbKickRestPaint === 'function') _lbKickRestPaint();
+}
+
+async function _loadTctvMinutesLeaderboard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var now = Date.now();
+    var fresh = slot && slot.time && (now - slot.time < 600000);
+    if (!fresh) {
+        try {
+            if (typeof db === 'undefined' || !db) {
+                window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+            } else {
+                var doc = await db.collection('stats').doc(TCTV_MINUTES_LB_DOC).get();
+                window._tctvMinutesLbCache = { data: doc.exists ? (doc.data() || {}) : {}, time: now };
+            }
+        } catch (e) {
+            window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+        }
+    }
+    _renderTctvMinutesBoard();
+}
+window._loadTctvMinutesLeaderboard = _loadTctvMinutesLeaderboard;
 
 // PVP leaderboard. One snapshot doc, already ordered by win rate. Wins and losses are on each row.
 function _renderPvpSnapshot(container, doc) {
@@ -15531,6 +15617,7 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'UTXO Hero': '21,000,000 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';
 }
@@ -15874,7 +15961,7 @@ window._badgePctRowHtml = function(result) {
     var tierHtml = '';
     if (result.tier) {
         var t = result.tier;
-        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
     }
     var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
     return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +
