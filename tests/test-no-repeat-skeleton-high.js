@@ -319,12 +319,28 @@ await test('G1 bundle.src.js contains the bundled fixes; bundle.min.js is minifi
     assert.ok(src('bundle.min.js').split('\n').length < 50, 'bundle.min.js does not look minified');
 });
 
-await test('G2 service worker and cache-buster pins untouched by this change set', () => {
-    // Draft PR: sw.js / index.html / 404.html must be unchanged from gh-pages.
-    const { execSync } = require('child_process');
-    let out = '';
-    try { out = execSync('git diff --name-only origin/gh-pages -- sw.js index.html 404.html', { cwd: root }).toString().trim(); } catch (e) { out = ''; }
-    assert.strictEqual(out, '', 'changed: ' + out);
+await test('G2 service worker and cache-buster pins bumped to v2882 for ship', () => {
+    // Ship: sw.js is btc-archive-v2882 and every pin that loads a file changed by PR A is 20261220_v2882.
+    const fs = require('fs');
+    const rd = (f) => fs.readFileSync(require('path').join(root, f), 'utf8');
+    assert.ok(rd('sw.js').includes("const CACHE_NAME = 'btc-archive-v2882'"), 'sw.js CACHE_NAME is btc-archive-v2882');
+    const pins = {
+        'index.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
+        '404.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
+        'ranking.js': ['notifications.js', 'admin-panel.js'],
+        'admin-panel.js': ['quests.js'],
+        'global-chat.js': ['quests.js'],
+        'reset-reminder-ui.js': ['notifications.js'],
+    };
+    for (const [file, names] of Object.entries(pins)) {
+        const src = rd(file);
+        for (const name of names) {
+            const re = new RegExp('(?<![\\w-])' + name.replace('.', '\\.') + '\\?v=([0-9A-Za-z_]+)', 'g');
+            const found = [...src.matchAll(re)].map((m) => m[1]);
+            assert.ok(found.length > 0, file + ' references ' + name);
+            assert.ok(found.every((v) => v === '20261220_v2882'), file + ' ' + name + ' pins: ' + found.join(','));
+        }
+    }
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
