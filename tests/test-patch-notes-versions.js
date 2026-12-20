@@ -252,7 +252,6 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
     const hook = html.match(/<script type="application\/json" id="pnUpcomingList">([\s\S]*?)<\/script>/);
     assert.ok(hook);
     assert.deepStrictEqual(JSON.parse(hook[1]), [
-        "A Timelines & Odds link under Patch Notes on Home, and a Randomness section on the odds page that explains how random rewards are picked.",
         "Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.",
         "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.",
         "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.",
