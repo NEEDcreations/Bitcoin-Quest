@@ -3424,6 +3424,118 @@ function _loadDifficultyHistoryBlocks() {
         });
 }
 
+// ---- Last SF Window hashers list (Dec 20, 2026) ----
+// Phil: show who hashed in the last SF window and their total hashes, most to least.
+// Display only: reads satoshiFavor/lastWindow.hashers (written by the server after
+// the window closes). For a window closed before that list existed, falls back to
+// counting the public per-hash records of that window's cycleId.
+var _sfLastHashersCache = {};
+function _sfHasherNameMissing(name) {
+    if (typeof _sfStoredNameMissing === 'function') return _sfStoredNameMissing(name);
+    var t = String(name == null ? '' : name).trim();
+    return !/^[A-Za-z0-9_\-.]{3,20}$/.test(t) || /^(anon|anonymous)$/i.test(t);
+}
+function _sfSortLastWindowHashers(list) {
+    var rows = [];
+    (Array.isArray(list) ? list : []).forEach(function(h) {
+        if (!h || typeof h !== 'object') return;
+        var n = Number(h.hashes);
+        if (!isFinite(n) || n <= 0) return;
+        var name = _sfHasherNameMissing(h.username) ? null : String(h.username).trim();
+        rows.push({ uid: typeof h.uid === 'string' ? h.uid : '', username: name, hashes: Math.floor(n) });
+    });
+    rows.sort(function(a, b) {
+        if (b.hashes !== a.hashes) return b.hashes - a.hashes;
+        var an = (a.username || '').toLowerCase(), bn = (b.username || '').toLowerCase();
+        if (!an !== !bn) return an ? -1 : 1;
+        if (an !== bn) return an < bn ? -1 : 1;
+        return a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0;
+    });
+    return rows;
+}
+function _sfAggregateLastWindowHashDocs(docs) {
+    var byUid = {};
+    (Array.isArray(docs) ? docs : []).forEach(function(d) {
+        if (!d || typeof d.uid !== 'string' || !d.uid) return;
+        var row = byUid[d.uid] || (byUid[d.uid] = { uid: d.uid, username: null, hashes: 0 });
+        row.hashes++;
+        if (!_sfHasherNameMissing(d.username)) row.username = String(d.username).trim();
+    });
+    return _sfSortLastWindowHashers(Object.keys(byUid).map(function(k) { return byUid[k]; }));
+}
+function _sfEscHtml(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// Returns '' when there is nothing to show (legacy window, fallback failed).
+function _sfRenderLastWindowHashers(list, opts) {
+    opts = opts || {};
+    var rows = _sfSortLastWindowHashers(list);
+    if (!rows.length) {
+        if (opts.emptyWindow) {
+            return '<div data-sf-hashers="empty" style="margin-top:8px;padding:6px 10px;background:var(--bg-side);border-radius:8px;font-size:0.72rem;color:var(--text-faint);text-align:center;">No one hashed in this window.</div>';
+        }
+        return '';
+    }
+    var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+    var total = Number(opts.hasherCount) > rows.length ? Number(opts.hasherCount) : rows.length;
+    var html = '<div data-sf-hashers style="margin-top:8px;background:var(--bg-side);border-radius:8px;padding:8px 10px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">' +
+            '<span style="font-size:0.65rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;">\u26CF\uFE0F Hashers this window</span>' +
+            '<span style="font-size:0.65rem;color:var(--text-faint);">' + total.toLocaleString() + (total === 1 ? ' hasher' : ' hashers') + '</span>' +
+        '</div>' +
+        '<div data-sf-hashers-list role="list" style="max-height:220px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">';
+    rows.forEach(function(h, i) {
+        var rank = i + 1;
+        var medal = rank === 1 ? '\uD83E\uDD47' : rank === 2 ? '\uD83E\uDD48' : rank === 3 ? '\uD83E\uDD49' : '#' + rank;
+        var isMe = !!(myUid && h.uid && h.uid === myUid);
+        var safeUid = String(h.uid || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var display = h.username ? '@' + _sfEscHtml(h.username) : 'Anon';
+        var nameStyle = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.76rem;font-weight:700;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';';
+        var click = '';
+        if (safeUid) {
+            click = ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + safeUid + '\')" data-profile-uid="' + safeUid + '"' + (h.username ? '' : ' data-blank-name="1"');
+            nameStyle += 'cursor:pointer;';
+        }
+        html += '<div role="listitem" data-sf-hasher-row style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;' + (isMe ? 'background:rgba(247,147,26,0.12);' : '') + '">' +
+            '<span style="font-size:0.74rem;min-width:24px;text-align:center;color:var(--text-muted);">' + medal + '</span>' +
+            '<span' + click + ' style="' + nameStyle + '">' + display + '</span>' +
+            '<span style="font-size:0.74rem;font-family:monospace;font-weight:700;white-space:nowrap;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';">' + h.hashes.toLocaleString() + (h.hashes === 1 ? ' hash' : ' hashes') + '</span>' +
+        '</div>';
+    });
+    html += '</div>';
+    if (total > rows.length) {
+        html += '<div style="margin-top:4px;font-size:0.65rem;color:var(--text-faint);text-align:center;">Showing top ' + rows.length.toLocaleString() + ' of ' + total.toLocaleString() + '</div>';
+    }
+    html += '</div>';
+    return html;
+}
+function _sfFillLastWindowHashers(slot, d) {
+    if (!slot) return;
+    if (Array.isArray(d.hashers)) {
+        slot.innerHTML = _sfRenderLastWindowHashers(d.hashers, { hasherCount: d.hasherCount, emptyWindow: Number(d.totalHashes || 0) === 0 });
+        if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
+        return;
+    }
+    // Legacy window (closed before hashers were recorded): count this cycle's hash records.
+    var cycleId = typeof d.cycleId === 'string' ? d.cycleId : '';
+    if (!cycleId || typeof db === 'undefined') return;
+    var apply = function(rows) {
+        if (!slot.isConnected && slot.isConnected !== undefined) return;
+        slot.innerHTML = _sfRenderLastWindowHashers(rows, { emptyWindow: Number(d.totalHashes || 0) === 0 && rows.length === 0 });
+        if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
+    };
+    if (_sfLastHashersCache[cycleId]) { apply(_sfLastHashersCache[cycleId]); return; }
+    db.collection('satoshiFavor').doc('current').collection('hashes').where('cycleId', '==', cycleId).get().then(function(snap) {
+        var docs = [];
+        snap.forEach(function(x) { docs.push(x.data() || {}); });
+        if (!docs.length && Number(d.totalHashes || 0) > 0) return; // records gone: show nothing
+        var rows = _sfAggregateLastWindowHashDocs(docs);
+        _sfLastHashersCache[cycleId] = rows;
+        apply(rows);
+    }).catch(function() { /* leave the card as it was */ });
+}
+
 var _lastWindowUnsub = null;
 function _loadLastSFWindow() {
     var el = document.getElementById('lastSFWindowInner');
@@ -3500,10 +3612,12 @@ function _loadLastSFWindow() {
                 '</div>' +
             '</div>' +
             winnerBanner +
+            '<div id="lastSFWindowHashers"></div>' +
             '<div style="margin-top:8px;font-size:0.7rem;color:var(--text-faint);">' +
                 '\u23F1\uFE0F ' + durMin + ' min window \u00b7 ended ' + dateStr + ' ' + timeStr +
             '</div>';
         if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el);
+        try { _sfFillLastWindowHashers(document.getElementById('lastSFWindowHashers'), d); } catch (e) {}
         // Legacy: if any winner has no username, try topHashes lookup
         if (hadWinner && allWinners.some(function(w) { return !w.username; }) && typeof db !== 'undefined') {
             db.collection('satoshiFavor').doc('topHashes').get().then(function(thDoc) {

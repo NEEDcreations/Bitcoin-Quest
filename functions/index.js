@@ -7506,6 +7506,14 @@ exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'U
     } catch (e) {
         console.warn('[SF-CRON] reset failed:', e.message);
     }
+    // Last SF Window hashers list (recording only; runs after the reset and
+    // never changes it). Adds hashers[] to satoshiFavor/lastWindow.
+    try {
+        const hw = await require('./src/sfLastWindowHashers').recordLastWindowHashers(db, Date.now());
+        if (hw && hw.wrote) console.log('[SF-CRON] lastWindow hashers recorded:', hw.hasherCount);
+    } catch (e) {
+        console.warn('[SF-CRON] lastWindow hashers failed:', e && e.message);
+    }
     try {
         await announceFavorEnding(db, admin, Date.now());
     } catch (e) {
