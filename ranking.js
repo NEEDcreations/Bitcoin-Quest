@@ -1364,7 +1364,9 @@ function initRanking() {
             // Admin chrome follows the claim of the account signed in now. Any
             // auth change drops it until settleAdminClaim() re-reads the token.
             if (!user || user.isAnonymous || user.uid !== window._adminClaimUid) {
+                var wasAdminAuth = window._isAdminClaim === true;
                 window._isAdminClaim = false;
+                syncAdsAfterAdminClaim(wasAdminAuth);
                 window._adminClaimSettle = null;
                 window._adminClaimUid = (user && !user.isAnonymous) ? user.uid : null;
                 if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
@@ -3923,8 +3925,10 @@ function loadUserLocal(uid) {
 function settleAdminClaim() {
     var user = auth && auth.currentUser;
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') {
+        var wasAdminNone = window._isAdminClaim === true;
         window._isAdminClaim = false;
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
+        syncAdsAfterAdminClaim(wasAdminNone);
         return;
     }
     // The auth listener and loadUser both settle. One pass per uid per 5s.
@@ -3936,7 +3940,9 @@ function settleAdminClaim() {
     function applyClaim(tokenResult) {
         // A late answer for an account that already signed out is dropped.
         if (!auth || auth.currentUser !== user) return;
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        syncAdsAfterAdminClaim(wasAdmin);
         // Firestore's onSnapshot often fires from cache before the claim lands,
         // so own messages render with isAdmin=false and miss the pin button.
         if (window._isAdminClaim && window._chatAllMsgs && typeof renderChatMessages === 'function') {
@@ -3950,7 +3956,9 @@ function settleAdminClaim() {
         applyClaim(tokenResult);
     }).catch(function () {
         if (!forcedLanded && auth && auth.currentUser === user) {
+            var wasAdmin = window._isAdminClaim === true;
             window._isAdminClaim = false;
+            syncAdsAfterAdminClaim(wasAdmin);
             if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         }
     });
@@ -3959,6 +3967,17 @@ function settleAdminClaim() {
         forcedLanded = true;
         applyClaim(tokenResult);
     }).catch(function () {});
+}
+
+// ads.js reads window._isAdminClaim each time it decides. If ads.js decided
+// before the admin token claim settled, an admin in a holdout bucket stayed
+// hidden (reason "holdout") until the next navigation or auth event. Re-run
+// the ads decision whenever the claim flag changes, in either direction.
+function syncAdsAfterAdminClaim(wasAdmin) {
+    if ((window._isAdminClaim === true) === (wasAdmin === true)) return;
+    if (window.bqAds && typeof window.bqAds.sync === 'function') {
+        try { window.bqAds.sync(); } catch (_) {}
+    }
 }
 
 // Home-page admin shortcut. Visible only when the Firebase custom claim
@@ -4031,7 +4050,9 @@ function openHomeAdminTools() {
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') return;
     user.getIdTokenResult().then(function (tokenResult) {
         var ok = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = ok;
+        syncAdsAfterAdminClaim(wasAdmin);
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         if (!ok) return;
         loadHomeAdminPanel(function (loaded) {

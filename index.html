@@ -930,6 +930,14 @@
                 overflow-x: hidden; overflow-y: auto; text-align: left; scrollbar-width: thin;
                 font-size: .9rem; color: var(--text);
             }
+            /* The price ticker adds 32px above Home, so the rails start 48px down
+               (32px ticker + 16px Home padding). With height 100vh - 32px the bottom
+               16px of the right rail, where the home ad sits, fell below the viewport.
+               Size the rails to the space left under their real top while the ticker shows. */
+            html:not(.bq-rails-off) body.ticker-visible #home:not(.bq-rails-off) .bq-rail {
+                height: calc(100vh - 64px); height: calc(100dvh - 64px);
+                max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px);
+            }
             /* Match the styles desktop-rails.js injects once it loads, so the columns
                and the center column do not move when it adds .bq-rails-on / .bq-rails-compact. */
             html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card { padding: 14px; }
