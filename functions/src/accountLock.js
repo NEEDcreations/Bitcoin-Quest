@@ -42,6 +42,7 @@ const WINDOW_KEEP_MS = 10 * 60 * 1000;
 const PREVIEW_BACKED_MS = 2 * 60 * 1000;
 // Preview-only alerts: one incident (and one alert) per writer per hour (#452 N8).
 const PREVIEW_ALERT_BUCKET_MS = 60 * 60 * 1000;
+const HELD_GLOBAL_MAX = 10;
 // How long a preview with no matching message waits before the newest message
 // is read once more (#452 N11): the client writes the preview first, then the
 // message. The preview is already hidden by then; only the lock and alert wait.
@@ -53,6 +54,7 @@ const UNLOCK_RATE_WINDOW_MS = 60 * 60 * 1000;
 const NON_USER_UIDS = Object.freeze({ 'nacho-bot': true, 'nacho': true, 'system': true });
 const SCAN_FIELDS = Object.freeze({
     global_chat: ['text', 'caption', 'replyToText'],
+    announcements: ['text'],
     dm: ['text', 'caption'],
     dm_preview: ['lastMessage'],
     forum_post: ['title', 'body', 'link'],
@@ -67,6 +69,7 @@ const SCAN_FIELDS = Object.freeze({
 // someone else's text and is checked on its own by scanFields).
 const WINDOW_FIELDS = Object.freeze({
     global_chat: ['text', 'caption'],
+    announcements: ['text'],
     dm: ['text', 'caption'],
     forum_post: ['title', 'body'],
     forum_reply: ['body'],
@@ -76,11 +79,15 @@ const WINDOW_FIELDS = Object.freeze({
     bio: ['bio'],
     artist_bio: ['bio'],
 });
+// One split window per sender across these channels: a phrase started in
+// global chat and finished in a GGs post is one run.
+const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat' });
 // DM uses LOCK_DM_RECIPIENT. Marketplace seller lock is LOCK_MARKET_SELLER.
 const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
     dm: 'a DM',
     global_chat: 'global chat',
+    announcements: 'a GGs post',
     forum_post: 'a forum post',
     forum_reply: 'a forum reply',
     marketplace: 'a marketplace listing',
@@ -132,14 +139,19 @@ function etStamp(ms) {
     } catch (e) { return new Date(ms).toISOString(); }
 }
 
-// Which fields hit, and the longest run. Never returns the text.
+// Which fields hit, and the longest run. Never returns the text. lock is
+// false when every hit rests only on words read run together with no
+// passing checksum: callers still keep it out of relays, but the guard
+// does not delete or lock.
 function scanFields(data, fields) {
     const hits = [];
     let wordCount = 0;
+    let lock = false;
     function consider(field, value) {
         if (typeof value !== 'string' || !value || value === BLOCKED_TEXT) return;
         const r = seedGuard.scan(value);
         if (!r.hit) return;
+        if (r.lock) lock = true;
         if (hits.indexOf(field) === -1) hits.push(field);
         if (r.wordCount > wordCount) wordCount = r.wordCount;
     }
@@ -157,11 +169,31 @@ function scanFields(data, fields) {
             if (joined.hit && hits.indexOf('title') === -1 && hits.indexOf('body') === -1) {
                 hits.push('title');
                 hits.push('body');
+                if (joined.lock) lock = true;
                 if (joined.wordCount > wordCount) wordCount = joined.wordCount;
             }
         }
     }
-    return { hits: hits, wordCount: wordCount };
+    // One chat message: a phrase split across the quoted reply and the text
+    // (either order). Marked on both fields, so a genuine quote alone never
+    // makes this hit count as quoted-only.
+    if (data && list.indexOf('replyToText') !== -1 && list.indexOf('text') !== -1) {
+        const quote = data.replyToText;
+        const text = data.text;
+        if (typeof quote === 'string' && quote && quote !== BLOCKED_TEXT
+            && typeof text === 'string' && text && text !== BLOCKED_TEXT
+            && hits.indexOf('replyToText') === -1 && hits.indexOf('text') === -1) {
+            const joined = seedGuard.scan(quote + ' ' + text);
+            const joinedRev = joined.hit ? joined : seedGuard.scan(text + ' ' + quote);
+            if (joinedRev.hit) {
+                hits.push('replyToText');
+                hits.push('text');
+                if (joinedRev.lock) lock = true;
+                if (joinedRev.wordCount > wordCount) wordCount = joinedRev.wordCount;
+            }
+        }
+    }
+    return { hits: hits, wordCount: wordCount, lock: lock };
 }
 
 // True when a scanned field still holds the writer's text. The blocked line
@@ -217,6 +249,21 @@ function incidentId(channel, parts) {
 }
 
 function alertText(inc) {
+    if (inc.heldSummary) {
+        return '\uD83D\uDEA8 More than ' + HELD_GLOBAL_MAX + ' messages with possible seed phrases were kept out of the relay this hour without deleting the post or locking the account.' +
+            ' Further notices of this kind are not sent until the next hour. Review recent chat and GGs posts.';
+    }
+    if (inc.held) {
+        // Masked sender, message id and reason only.
+        return '\uD83D\uDEA8 Possible seed phrase kept out of the relay in ' + (SURFACE_LABEL[inc.channel] || 'chat') +
+            '. Sender ' + (inc.senderMask || 'unknown') + ', message ' + (inc.messageId || 'unknown') +
+            '. Reason: run-together list words with no checksum over the whole run. The post stays and no account was locked.' +
+            ' Repeats from the same sender are not alerted again for an hour.';
+    }
+    if (inc.rejected) {
+        return '\uD83D\uDEA8 Possible seed phrase refused in ' + (SURFACE_LABEL[inc.channel] || 'chat') + ' at ' + inc.whenEt +
+            '. Sender ' + (inc.senderMask || 'unknown') + '. ' + inc.wordCount + ' words. Nothing was posted and no account was locked.';
+    }
     if (inc.retryDropped) {
         // #452 N12: text only. No message, user or path is named.
         return '\uD83D\uDEA8 The seed phrase guard gave up on one ' + (inc.label || 'chat') + ' event after ' +
@@ -324,7 +371,7 @@ function makeSeedGuardServer(deps) {
         try {
             await db.collection('admin_notifications').add({
                 type: 'seed_phrase_blocked', text: text, incidentId: inc.id,
-                channel: inc.channel, wordCount: inc.wordCount,
+                channel: inc.channel, wordCount: inc.wordCount || 0,
                 createdAt: FieldValue.serverTimestamp(), read: false,
             });
         } catch (e) { console.warn('[seedGuard] admin_notifications failed'); }
@@ -396,7 +443,7 @@ function makeSeedGuardServer(deps) {
         });
         const shape = seedGuard.seedTokens(mine);
         const entry = { path: ref.path, at: t, s: seedGuard.encodeShape(shape.slice(-64)) };
-        const winRef = db.collection(WINDOWS).doc((channel + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
+        const winRef = db.collection(WINDOWS).doc(((WINDOW_GROUP[channel] || channel) + '_' + senderUid).replace(/[^A-Za-z0-9:_-]/g, '_').slice(0, 300));
         return db.runTransaction(async function (tx) {
             const snap = await tx.get(winRef);
             const prev = snap.exists && Array.isArray((snap.data() || {}).entries) ? snap.data().entries : [];
@@ -471,7 +518,7 @@ function makeSeedGuardServer(deps) {
     // so only that field is cleared. A DM preview is the conversation's last
     // line; the conversation stays and the line is replaced from memory.
     const DELETE_POST = Object.freeze({
-        global_chat: true, dm: true, forum_post: true, forum_reply: true,
+        global_chat: true, announcements: true, dm: true, forum_post: true, forum_reply: true,
         marketplace: true, marketplace_message: true, notification: true,
     });
 
@@ -614,6 +661,12 @@ function makeSeedGuardServer(deps) {
         const id = incidentId(channel, ctx.ids || []);
         const incRef = db.collection(INCIDENTS).doc(id);
         if (channel === 'dm_preview') return handlePreview(ctx);
+        // Run-together words with no passing checksum: kept out of relays by
+        // the callers, but not deleted and no lock.
+        if (scan.hits.length && !scan.lock) {
+            await alertHeld(channel, ctx, scan);
+            return { hit: true, redacted: false, lockSkipped: true };
+        }
         let windowInfo = null;
         // A document already marked seedBlocked still joins the split check
         // when a scanned field holds text other than empty or the blocked line.
@@ -795,6 +848,7 @@ function makeSeedGuardServer(deps) {
             if ((cur.data() || {}).lastMessage !== hitText) return; // already replaced
             tx.update(ctx.ref, { lastMessage: BLOCKED_TEXT, previewSeedBlockedAt: FieldValue.serverTimestamp() });
         });
+        if (!scan.lock) return { hit: true, redacted: true, lockSkipped: true };
         const participants = Array.isArray(ctx.participants) ? ctx.participants : [];
         const latest = ctx.latestMessage || null;
         const writer = typeof data.lastSenderUid === 'string' ? data.lastSenderUid : '';
@@ -978,7 +1032,100 @@ function makeSeedGuardServer(deps) {
         return alertAdmins({ id: id, channel: 'retry_dropped', retryDropped: true, label: lab, wordCount: 0 });
     }
 
-    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop };
+    // A hit that only blocks the relay (run-together words with no checksum
+    // over the whole run): the post stays and nobody is locked, but admins
+    // hear about it once per sender per hour. The claim uses create(), so
+    // parallel events give one alert.
+    async function claimOnce(id, data) {
+        try {
+            await db.collection(INCIDENTS).doc(id).create(data);
+            return true;
+        } catch (e) {
+            if (e && (e.code === 6 || /already exists/i.test(String(e.message || '')))) return false;
+            throw e;
+        }
+    }
+
+    // Global cap on block-only alerts: at most HELD_GLOBAL_MAX per clock hour
+    // across all senders and channels. Returns the slot taken (0..MAX-1), or
+    // -1 when the hour is full.
+    async function takeHeldSlot(bucket) {
+        for (let i = 0; i < HELD_GLOBAL_MAX; i++) {
+            if (await claimOnce(incidentId('held', ['slot', String(bucket), String(i)]), {
+                type: REASON, channel: 'held_slot', heldOnly: true, senderUid: null,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) return i;
+        }
+        return -1;
+    }
+
+    async function alertHeld(channel, ctx, scan) {
+        try {
+            const sender = uidOk(ctx.senderUid) ? ctx.senderUid : '';
+            const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+            const id = incidentId(channel, ['held', sender || (ctx.ref && ctx.ref.id) || 'unknown', String(bucket)]);
+            // heldSenderUid, not senderUid: the relay's sender flag reads
+            // senderUid, and a block-only hit must not drop the sender's other
+            // relay lines.
+            if (!await claimOnce(id, {
+                type: REASON, channel: channel, messagePath: ctx.ref ? ctx.ref.path : null,
+                heldSenderUid: sender || null, heldOnly: true, wordCount: scan.wordCount || 0,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) return { repeat: true };
+            const slot = await takeHeldSlot(bucket);
+            if (slot === -1) {
+                // Hour is full: one summary line for the hour, then nothing more.
+                if (await claimOnce(incidentId('held', ['summary', String(bucket)]), {
+                    type: REASON, channel: 'held_summary', heldOnly: true, senderUid: null,
+                    createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+                })) {
+                    await alertAdmins({ id: incidentId('held', ['summary', String(bucket)]), channel: channel, heldSummary: true });
+                    return { summary: true };
+                }
+                return { capped: true };
+            }
+            const name = await usernameOf(sender);
+            await alertAdmins({ id: id, channel: channel, held: true, senderMask: maskName(name),
+                messageId: String((ctx.ref && ctx.ref.id) || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) });
+            return { alerted: true };
+        } catch (e) {
+            console.warn('[seedGuard] held alert failed');
+            return { error: true };
+        }
+    }
+
+    // A server check refused the text before anything was stored (nachoAnnounce).
+    // Admins still hear about it; nothing is locked because nothing was posted.
+    async function alertRejected(channel, senderUid, wordCount) {
+      try {
+        // Same global cap as block-only alerts (#487 QA): at most
+        // HELD_GLOBAL_MAX per clock hour across held and refused posts, then
+        // one summary for the hour.
+        const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+        const slot = await takeHeldSlot(bucket);
+        if (slot === -1) {
+            if (await claimOnce(incidentId('held', ['summary', String(bucket)]), {
+                type: REASON, channel: 'held_summary', heldOnly: true, senderUid: null,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) {
+                await alertAdmins({ id: incidentId('held', ['summary', String(bucket)]), channel: channel, heldSummary: true });
+                return { summary: true };
+            }
+            return { capped: true };
+        }
+        const name = await usernameOf(senderUid);
+        return alertAdmins({
+            id: incidentId(channel, ['rejected', String(now())]),
+            channel: channel, rejected: true, wordCount: wordCount || 0,
+            whenEt: etStamp(now()), senderMask: maskName(name),
+        });
+      } catch (e) {
+        console.warn('[seedGuard] refused alert failed');
+        return { error: true };
+      }
+    }
+
+    return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop, alertRejected: alertRejected, alertHeld: alertHeld };
 }
 
 // #452 N7: a guard trigger has retry: true so a failed window check or
@@ -1099,7 +1246,7 @@ function gateCallable(fn, opts) {
 function lockGatedNames(killSwitchGated) {
     const extra = ['claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'confirmTipSent',
         'resetLightningAddressOnce', 'resetLightningAddress', 'openGift', 'dailySpin', 'claimNachoChatTicket',
-        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice'];
+        'activateSpamHasher', 'pvpCreateMatch', 'requestTipInvoice', 'nachoAnnounce'];
     const all = (killSwitchGated || []).concat(extra);
     const seen = {};
     return all.filter(function (n) {

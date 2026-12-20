@@ -582,6 +582,21 @@ function applyAward(mem, uid, data, opts) {
     }
 
     const unverified = !!(confirmed.unverified || resolved.unverified);
+    // Double XP doubles the catalog base once, through planXpGrant. A legacy
+    // doubled Flex integer is already the doubled amount and is not doubled again.
+    const alreadyDoubled = unverified && resolved.requiresDoubleXp === true;
+    const boostUser = (opts && opts.doubleXpActive)
+        ? Object.assign({}, user, { doubleXpUntil: (Number(opts.now) > 0 ? Number(opts.now) : Date.now()) + 3600000 })
+        : user;
+    function planBoosted(amount) {
+        if (alreadyDoubled) return planGrant({ xp: amount, dailyUsed: daily.total || 0 });
+        return planXpGrant({
+            base: amount,
+            user: boostUser,
+            now: opts && opts.now,
+            dailyUsed: daily.total || 0,
+        });
+    }
     let grant;
     function rememberDocClaims() {
         awardEvidence.markerIds(resolved.id, claimTargets, data).forEach(function (id) {
@@ -590,13 +605,14 @@ function applyAward(mem, uid, data, opts) {
     }
     if (unverified) {
         const usedU = daily.unverified || 0;
-        const tapered = planGrant({ xp: xp, dailyUsed: daily.total || 0 });
+        const tapered = planBoosted(xp);
+        const boostedXp = alreadyDoubled ? xp : tapered.boosted;
         const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - usedU);
         const awardedU = Math.min(tapered.awarded, room);
         grant = {
             awarded: awardedU,
-            dropped: xp - awardedU,
-            capped: awardedU < xp,
+            dropped: boostedXp - awardedU,
+            capped: awardedU < boostedXp,
             pastCap: usedU >= awardEvidence.UNVERIFIED_DAILY_CAP || tapered.pastCap,
             dailyXp: daily.total || 0,
             dailyCap: DAILY_CAP,
@@ -615,10 +631,7 @@ function applyAward(mem, uid, data, opts) {
         claimKeys.forEach(function (key) { store.claims[key] = true; });
         store.counts[countKey] = usedCount + 1;
     } else {
-        grant = planGrant({
-            xp: xp,
-            dailyUsed: daily.total || 0,
-        });
+        grant = planBoosted(xp);
     }
 
     if (!unverified && grant.awarded > 0) {
