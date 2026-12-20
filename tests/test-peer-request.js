@@ -798,6 +798,7 @@ queue.push(test('inventory explains sending keys and only hints when there are n
             setInterval: function() { return 0; },
             clearInterval: function() {},
             setTimeout: function() { return 0; },
+            clearTimeout: function() {},
             auth: { currentUser: { uid: 'me', isAnonymous: false } },
             db: {
                 collection: function(name) {

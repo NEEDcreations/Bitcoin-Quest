@@ -16,7 +16,7 @@ const {
     turnstileSecret,
     turnstileSecretKey,
 } = require('./src/sensitiveSecrets');
-const { runtimeSa } = require('./src/runtimeServiceAccounts');
+const { runtimeSa, runtimeSaOrCompute } = require('./src/runtimeServiceAccounts');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDeleted } = require('firebase-functions/v2/firestore');
 const admin = require('./src/firebaseAdmin.js');
@@ -1342,7 +1342,7 @@ exports.onForumShoutoutDeleted = onDocumentDeleted({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1361,7 +1361,7 @@ exports.onMarketplaceShoutoutDeleted = onDocumentDeleted({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutDeleted'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutDeleted'),
 }, async (event) => {
     try {
         await retractActivity({
@@ -1383,7 +1383,7 @@ exports.onForumShoutoutUpdated = onDocumentUpdated({
     document: 'forum_posts/{postId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onForumShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onForumShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -1405,7 +1405,7 @@ exports.onMarketplaceShoutoutUpdated = onDocumentUpdated({
     document: 'marketplace/{listingId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
     secrets: [tgBotTokenSecret],
-    serviceAccount: runtimeSa('onMarketplaceShoutoutUpdated'),
+    serviceAccount: runtimeSaOrCompute('onMarketplaceShoutoutUpdated'),
 }, async (event) => {
     if (!event.data) return null;
     try {
@@ -3837,20 +3837,34 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
             const dailyUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().total || 0) : 0;
             const unverifiedUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().unverified || 0) : 0;
             let grant;
-            let xpBoost = { doubled: false, until: doubleXp.untilMillis(userData), base: pts, boosted: pts };
+            let xpBoost;
+            let xpPlan;
+            // Legacy doubled Flex integer: resolved.xp is already the doubled
+            // amount, so it is not doubled again.
+            const alreadyDoubled = unverifiedGrant && resolved.requiresDoubleXp === true;
+            if (alreadyDoubled) {
+                xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
+                xpPlan = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+            } else {
+                // resolved.xp is the catalog base. A legacy doubled client integer
+                // was already mapped back to that base. planXpGrant doubles the
+                // base once while Double XP is active, then applies the daily taper.
+                xpPlan = planXpGrant({
+                    base: Math.max(0, pts),
+                    user: userData,
+                    now: Date.now(),
+                    dailyUsed: dailyUsed,
+                });
+                xpBoost = { doubled: xpPlan.doubled, until: xpPlan.until, base: xpPlan.base, boosted: xpPlan.boosted };
+            }
             if (unverifiedGrant) {
-                // Unverified allowlist amounts are paid as resolved (already the
-                // doubled client value when requiresDoubleXp). Do not boost again.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                const tapered = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+                const tapered = xpPlan;
                 const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - unverifiedUsed);
                 const awardedU = Math.min(tapered.awarded, room);
                 grant = {
                     awarded: awardedU,
-                    dropped: Math.max(0, pts) - awardedU,
-                    capped: awardedU < Math.max(0, pts),
+                    dropped: Math.max(0, xpBoost.boosted) - awardedU,
+                    capped: awardedU < Math.max(0, xpBoost.boosted),
                     pastCap: unverifiedUsed >= awardEvidence.UNVERIFIED_DAILY_CAP || tapered.pastCap,
                     dailyXp: dailyUsed,
                     dailyCap: tapered.dailyCap,
@@ -3858,18 +3872,7 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
                     halfUntil: tapered.halfUntil,
                 };
             } else {
-                // planXpGrant remains the shared helper for other callables. Here the
-                // evidence allowlist amounts are paid as resolved. When the client
-                // sent a doubled integer, requiresDoubleXp already gated the window;
-                // do not multiply again here.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                grant = awardActions.planGrant({
-                    xp: Math.max(0, pts),
-                    dailyUsed: dailyUsed,
-                    dailyCap: DAILY_CAP,
-                });
+                grant = xpPlan;
             }
             const awarded = grant.awarded;
             const capped = grant.capped;
@@ -4778,9 +4781,15 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
         { label: '🎫💎 1,000 Tickets!!!', tickets: 1000, weight: 3 },
     ];
 
+    // CSPRNG roll: a uniform value in [0, 1) from 48 bits of crypto.randomInt.
+    // Same weights and the same walk as before, only the random source changed.
+    const SPIN_RAND_SPAN = 0xFFFFFFFFFFFF; // 2^48 - 1, the largest span randomInt allows
+    function spinUnitRandom() {
+        return require('crypto').randomInt(0, SPIN_RAND_SPAN) / SPIN_RAND_SPAN;
+    }
     function weightedRandom(table) {
         const totalWeight = table.reduce((s, o) => s + o.weight, 0);
-        let roll = Math.random() * totalWeight;
+        let roll = spinUnitRandom() * totalWeight;
         for (const item of table) {
             roll -= item.weight;
             if (roll <= 0) return item;
@@ -9097,11 +9106,11 @@ async function mirrorChatRetract(beforeSnap, afterSnap) {
     }
     return null;
 }
-exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegram') }, async (event) => {
+exports.onGlobalChatTelegram = onDocumentCreated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
-    // A possible seed phrase is never mirrored (onGlobalChatSeedGuard hides it).
-    if (require('./src/accountLock').scanFields(snap.data() || {}, ['text', 'caption', 'replyToText']).hits.length) return null;
+    // A possible seed phrase is never mirrored: decideMirror skips it at
+    // enqueue and again at send, and onGlobalChatSeedGuard hides it.
     return mirrorChatCreate('global_chat', event.params.msgId, snap.data());
 });
 // Easter eggs: a chat message that is exactly a known code gets a Nacho reply
@@ -9112,26 +9121,26 @@ exports.onGlobalChatEasterEgg = onDocumentCreated({ document: 'global_chat/{msgI
     catch (e) { console.warn('[easterEgg] failed'); }
     return null;
 });
-exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegram') }, async (event) => {
+exports.onAnnouncementsTelegram = onDocumentCreated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegram') }, async (event) => {
     const snap = event.data;
     if (!snap) return null;
     return mirrorChatCreate('announcements', event.params.msgId, snap.data());
 });
-exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramUpdated') }, async (event) => {
+exports.onGlobalChatTelegramUpdated = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onGlobalChatTelegramDeleted') }, async (event) => {
+exports.onGlobalChatTelegramDeleted = onDocumentDeleted({ document: 'global_chat/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onGlobalChatTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramUpdated') }, async (event) => {
+exports.onAnnouncementsTelegramUpdated = onDocumentUpdated({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramUpdated') }, async (event) => {
     const change = event.data || {};
     return mirrorChatRetract(change.before, change.after);
 });
-exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('onAnnouncementsTelegramDeleted') }, async (event) => {
+exports.onAnnouncementsTelegramDeleted = onDocumentDeleted({ document: 'announcements/{msgId}', retry: true, secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('onAnnouncementsTelegramDeleted') }, async (event) => {
     return mirrorChatRetract(event.data, null);
 });
-exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSa('flushTelegramMirror') }, async () => {
+exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', secrets: [tgBotTokenSecret], serviceAccount: runtimeSaOrCompute('flushTelegramMirror') }, async () => {
     try {
         await flushTelegramMirror(db, Date.now());
     } catch (e) {
@@ -9817,6 +9826,13 @@ exports.nachoAnnounce = functionsV1.https.onCall(async (data, context) => {
     if (!text || text.length < 1 || text.length > 2000) {
         throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid text');
     }
+    const announceSeedGuard = require('./src/seedGuard');
+    const announceScan = announceSeedGuard.scan(text);
+    if (announceScan.hit) {
+        try { await seedGuardServer.alertRejected('announcements', uid, announceScan.wordCount); }
+        catch (e) { console.warn('[seedGuard] refused GGs alert failed'); }
+        throw new functionsV1.https.HttpsError('invalid-argument', announceSeedGuard.WARNING);
+    }
 
     // 4a. HTTPS markdown links: only bitcoineducation.quest
     const ALLOWED_LINK_HOSTS = ['bitcoineducation.quest'];
@@ -9990,6 +10006,7 @@ const {
     awardDailyGifts,
     openGift,
     sendKeys,
+    findCipherPeerMatches,
     decryptCipher,
     ackCipherShare,
     claimCipherWin,
@@ -10002,6 +10019,7 @@ const {
 exports.awardDailyGifts = awardDailyGifts;
 exports.openGift = openGift;
 exports.sendKeys = sendKeys;
+exports.findCipherPeerMatches = findCipherPeerMatches;
 exports.decryptCipher = decryptCipher;
 exports.ackCipherShare = ackCipherShare;
 exports.claimCipherWin = claimCipherWin;
@@ -10294,7 +10312,20 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
         freshCreate: true,
     });
     return null;
-}), 'global chat');
+}, 'global chat'));
+// GGs posts are written by the server (nachoAnnounce and badge posts), and
+// nachoAnnounce carries a player's text. Same check as global chat.
+exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'announcements', ref: event.data.ref, data: data,
+        senderUid: String(data.postedByUid || data.uid || ''), ids: [event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'GGs'));
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10315,7 +10346,7 @@ exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{
         ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
-}), 'global chat edit');
+}, 'global chat edit'));
 // DM edits (if a DM message is ever updated) get the same check.
 exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
@@ -10323,7 +10354,7 @@ exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid
     const data = after.data() || {};
     if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
     return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
-}), 'DM edit');
+}, 'DM edit'));
 // The DM preview (lastMessage) is written by participants on the conversation
 // doc itself, so it gets its own guard. The preview is hidden. The rules make
 // lastSenderUid the writer, so a preview with no backing message locks that
@@ -10360,7 +10391,7 @@ exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{ci
         ids: [event.params.cid, 'preview', String(event.id || '')],
     });
     return null;
-}), 'DM preview');
+}, 'DM preview'));
 // Server-side create time of a trigger snapshot (ms), so a client-written
 // createdAt cannot move a message out of the cross-message window.
 function _seedGuardCreateMs(snap) {
@@ -10398,7 +10429,7 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     const data = event.data.data() || {};
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'DM');
+}, 'DM'));
 // Forum, marketplace, notifications, and bios. Same delete / lock / alert
 // path as chat. A locked account is also stopped by the rules. Edits that
 // do not change the scanned text are ignored, and our own redaction write
@@ -10431,7 +10462,7 @@ exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postI
     const data = event.data.data() || {};
     await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum post');
+}, 'forum post'));
 exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10441,13 +10472,13 @@ exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{p
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum post edit');
+}, 'forum post edit'));
 exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum reply');
+}, 'forum reply'));
 exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10457,13 +10488,13 @@ exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum reply edit');
+}, 'forum reply edit'));
 exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace listing');
+}, 'marketplace listing'));
 exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10473,7 +10504,7 @@ exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'marketplace listing edit');
+}, 'marketplace listing edit'));
 exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10482,7 +10513,7 @@ exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketpla
     const seller = await accountLock.resolveMarketMessageSeller(db, data);
     await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace message');
+}, 'marketplace message'));
 exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10490,7 +10521,7 @@ exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{
     // The recipient is not locked: they did not write the text.
     await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'notification');
+}, 'notification'));
 exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10519,7 +10550,7 @@ exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry:
         });
     }
     return null;
-}), 'profile bio');
+}, 'profile bio'));
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
     runWith: { enforceAppCheck: true },
     functionsV1: functionsV1,

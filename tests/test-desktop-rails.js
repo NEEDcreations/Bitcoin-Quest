@@ -18,8 +18,8 @@ const ads = read('ads.js');
 const chat = read('global-chat.js');
 
 test('script is loaded by index.html and 404.html with the SW v2856 buster', () => {
-    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261210_v2860" defer></script>'));
-    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261210_v2860" defer></script>'));
+    assert.ok(html.includes('<script src="/desktop-rails.js?v=20261219_v2869" defer></script>'));
+    assert.ok(read('404.html').includes('<script src="/desktop-rails.js?v=20261219_v2869" defer></script>'));
     assert.strictEqual(read('index.html'), read('404.html'));
 });
 test('rails are gated to 1280px for signed-in and signed-out Home', () => {
@@ -82,7 +82,8 @@ test('rails open no Firestore listeners and never touch db directly', () => {
 test('rails reuse the shared data sources', () => {
     assert.ok(rails.includes('_lbSnapRead') && rails.includes("_lbSnapFetch('xpAll')"));
     assert.ok(rails.includes('window._btcData'));
-    assert.ok(rails.includes('startUnreadTracker'));
+    assert.ok(rails.includes('refreshHomeChatPreview'));
+    assert.ok(!rails.includes('window.startUnreadTracker'));
     assert.ok(rails.includes('bq:chat-preview'));
 });
 test('chat preview shares the existing unread tracker listener', () => {
