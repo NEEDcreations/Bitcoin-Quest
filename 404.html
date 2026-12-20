@@ -1638,6 +1638,20 @@
     #todayRaidLine { background:none; border:none; color:#94a3b8; font:inherit; font-weight:700; cursor:pointer; padding:4px 2px; }
     #todayRaidLine::before { content:'· '; }
     #todayRaidLine[hidden] { display:none !important; }
+    /* Citadel top banner (top of Home, above the wallet strip and the Raid line). Same purple/blue Citadel Spark glow as #todayCitadelBtn. */
+    #citadelTopBanner.citadel-top-banner { display:flex; align-items:center; gap:14px; width:100%; box-sizing:border-box; min-height:88px; margin:0 0 16px; padding:16px 20px; border-radius:18px; border:2px solid #a855f7; background:linear-gradient(135deg,rgba(168,85,247,.30),rgba(59,130,246,.22)),#111827; color:#f8fafc; font-family:inherit; text-align:left; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; box-shadow:0 0 0 2px rgba(168,85,247,.85),0 0 18px 4px rgba(59,130,246,.55); animation:ctbGlow 2.6s ease-in-out infinite; }
+    @keyframes ctbGlow { 0%,100% { box-shadow:0 0 0 2px rgba(168,85,247,.85),0 0 14px 3px rgba(59,130,246,.45); } 50% { box-shadow:0 0 0 2px rgba(59,130,246,.9),0 0 24px 6px rgba(168,85,247,.65); } }
+    @media (prefers-reduced-motion:reduce) { #citadelTopBanner.citadel-top-banner { animation:none; } }
+    #citadelTopBanner .ctb-icon { font-size:2.6rem; line-height:1; flex-shrink:0; filter:drop-shadow(0 0 10px rgba(168,85,247,.7)); }
+    #citadelTopBanner .ctb-copy { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; }
+    #citadelTopBanner .ctb-title { font-size:1.7rem; font-weight:900; letter-spacing:.02em; line-height:1.1; color:#fff; }
+    #citadelTopBanner .ctb-sub { font-size:.82rem; font-weight:700; color:#d8b4fe; line-height:1.3; }
+    #citadelTopBanner .ctb-status { flex-shrink:0; font-size:.78rem; font-weight:900; letter-spacing:.12em; text-transform:uppercase; color:#fff; background:linear-gradient(135deg,#7c3aed,#2563eb); border:1px solid rgba(216,180,254,.7); border-radius:999px; padding:6px 12px; }
+    #citadelTopBanner .ctb-go { flex-shrink:0; font-size:1.8rem; line-height:1; color:#d8b4fe; font-weight:700; }
+    #citadelTopBanner.citadel-top-banner:hover { filter:brightness(1.12); }
+    #citadelTopBanner.citadel-top-banner:focus-visible { outline:3px solid #f7931a; outline-offset:3px; }
+    @media (max-width:420px) { #citadelTopBanner.citadel-top-banner { gap:10px; min-height:76px; padding:12px 14px; } #citadelTopBanner .ctb-icon { font-size:2.2rem; } #citadelTopBanner .ctb-title { font-size:1.45rem; } #citadelTopBanner .ctb-sub { font-size:.74rem; } #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; } }
+    @media (max-width:360px) { #citadelTopBanner.citadel-top-banner { gap:8px; min-height:56px; margin-bottom:4px; padding:6px 10px; } #citadelTopBanner .ctb-icon { font-size:1.6rem; } #citadelTopBanner .ctb-title { font-size:1.3rem; } #citadelTopBanner .ctb-sub { font-size:.68rem; white-space:nowrap; } #citadelTopBanner .ctb-status { font-size:.62rem; padding:4px 7px; letter-spacing:.08em; } #citadelTopBanner .ctb-go { font-size:1.5rem; } }
     #raidBossHomeCard, #continueReading, #dailyChannel { display:none !important; }
     #fabMinimizeBtn, #mobileSearchBtn { display:none !important; }
     /* Collapsed by default. !important beats inline display:flex from leaderboard close. */
@@ -2137,6 +2151,13 @@
                 <div id="bqRailAd" aria-label="Advertisement"></div>
             </aside>
             <div class="home-inner">
+                <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Opens the Citadel">
+                    <span class="ctb-icon" aria-hidden="true">🏰</span>
+                    <span class="ctb-copy"><span class="ctb-title">Citadel</span><span class="ctb-sub">Launches January 3, 2027</span></span>
+                    <span class="ctb-status">Coming soon</span>
+                    <span class="ctb-go" aria-hidden="true">›</span>
+                </button>
                 <p id="homeSignedInChip"></p>
                 <script>if (window.btcAuthDisplay) window.btcAuthDisplay.applyBoot();</script>
                 <div id="homeWalletStrip" class="home-wallet-strip">
@@ -2587,7 +2608,7 @@
                         <div id="todayMorePanel" hidden>
                             <div role="group" aria-label="More quests">
                                 <button type="button" class="today-more-item" onclick="if(window.openTodayQuest)window.openTodayQuest('raid')"><span aria-hidden="true">⚔️</span><span class="today-more-name">Raid</span><span class="today-more-cadence" id="todayCadenceRaid">Monthly</span><span id="todayDotRaid" class="today-dot" hidden></span></button>
-                                <button type="button" id="todayCitadelBtn" class="today-more-item" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')"><span aria-hidden="true">🏰</span><span class="today-more-name">Citadel</span><span class="today-more-cadence" id="todayCadenceCitadel">Ongoing</span><span id="todayDotCitadel" class="today-dot" hidden></span></button>
+                                <button type="button" id="todayCitadelBtn" class="today-more-item" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')"><span aria-hidden="true">🏰</span><span class="today-more-name">Citadel</span><span class="today-more-cadence" id="todayCadenceCitadel">Coming soon</span><span id="todayDotCitadel" class="today-dot" hidden></span></button>
                                 <button type="button" class="today-more-item" onclick="if(window.openTodayQuest)window.openTodayQuest('charity')"><span aria-hidden="true">❤️</span><span class="today-more-name">Charity</span><span class="today-more-cadence" id="todayCadenceCharity">Ongoing</span><span id="todayDotCharity" class="today-dot" hidden></span></button>
                                 <button type="button" class="today-more-item" onclick="if(window.openTodayQuest)window.openTodayQuest('community')"><span aria-hidden="true">🤝</span><span class="today-more-name">Community</span><span class="today-more-cadence" id="todayCadenceCommunity">Weekly</span><span id="todayDotCommunity" class="today-dot" hidden></span></button>
                                 <button type="button" id="todayNookBtn" class="today-more-item" aria-label="Nook / Inventory" onclick="if(window.openTodayQuest)window.openTodayQuest('nook')"><span aria-hidden="true">🦌</span><span class="today-more-name">Nook/Inventory</span><span class="today-more-cadence" id="todayCadenceNook">Ongoing</span><span id="todayDotNook" class="today-dot" hidden></span></button>
