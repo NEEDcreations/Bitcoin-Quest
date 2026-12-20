@@ -24,6 +24,7 @@ const LEVELS = [
     { name: 'Sovereign', emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk', emoji: '🔒', min: 133337 },
     { name: 'Satoshi', emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack', emoji: '🐸', min: 2100000 },
     { name: 'UTXO Hero', emoji: '🦸', min: 21000000 },
 ];
 

@@ -1,4 +1,4 @@
-// UTXO Hero: new top rank at 21,000,000 XP, one above Satoshi (210,000 XP).
+// UTXO Hero: top rank at 21,000,000 XP, one above Pepe Stack (2,100,000 XP).
 // Checks the boundary (20,999,999 vs 21,000,000), max-level progress, and that
 // every synced copy of the ladder lists UTXO Hero at 21,000,000.
 const assert = require('assert');
@@ -36,21 +36,21 @@ const getLevel = ctx.getLevel;
 const TOP = LEVELS[LEVELS.length - 1];
 const PREV = LEVELS[LEVELS.length - 2];
 
-test('ladder ends with Satoshi (210,000) then UTXO Hero (21,000,000)', function () {
-    assert.strictEqual(LEVELS.length, 18);
-    assert.deepStrictEqual({ name: PREV.name, emoji: PREV.emoji, min: PREV.min }, { name: 'Satoshi', emoji: '\u{1F451}', min: 210000 });
+test('ladder ends with Pepe Stack (2,100,000) then UTXO Hero (21,000,000)', function () {
+    assert.strictEqual(LEVELS.length, 19);
+    assert.deepStrictEqual({ name: PREV.name, emoji: PREV.emoji, min: PREV.min }, { name: 'Pepe Stack', emoji: '\u{1F438}', min: 2100000 });
     assert.deepStrictEqual({ name: TOP.name, emoji: TOP.emoji, min: TOP.min }, { name: 'UTXO Hero', emoji: '\u{1F9B8}', min: 21000000 });
     for (let i = 1; i < LEVELS.length; i++) assert.ok(LEVELS[i].min > LEVELS[i - 1].min, 'thresholds ascend');
 });
 
-test('20,999,999 XP is still Satoshi and points at UTXO Hero', function () {
+test('20,999,999 XP is still Pepe Stack and points at UTXO Hero', function () {
     const lv = getLevel(20999999);
-    assert.strictEqual(lv.name, 'Satoshi');
-    assert.ok(lv.next, 'Satoshi is no longer the max level');
+    assert.strictEqual(lv.name, 'Pepe Stack');
+    assert.ok(lv.next, 'Pepe Stack is not the max level');
     assert.strictEqual(lv.next.name, 'UTXO Hero');
     assert.strictEqual(lv.next.min, 21000000);
     assert.strictEqual(lv.next.min - 20999999, 1);
-    assert.strictEqual(getLevel(210000).name, 'Satoshi');
+    assert.strictEqual(getLevel(2100000).name, 'Pepe Stack');
 });
 
 test('21,000,000 XP is UTXO Hero, the max level, and stays there above it', function () {
@@ -61,7 +61,7 @@ test('21,000,000 XP is UTXO Hero, the max level, and stays there above it', func
     }
 });
 
-test('rank bar progress: Satoshi shows a bar toward UTXO Hero, UTXO Hero shows none', function () {
+test('rank bar progress: Pepe Stack shows a bar toward UTXO Hero, UTXO Hero shows none', function () {
     // Same math as updateRankUI: pct = (points - min) / (next.min - min).
     const sat = getLevel(20999999);
     const pct = Math.min(100, ((20999999 - sat.min) / (sat.next.min - sat.min)) * 100);
@@ -73,7 +73,7 @@ test('rank bar progress: Satoshi shows a bar toward UTXO Hero, UTXO Hero shows n
 
 test('auth-display signed-in snapshot agrees at the boundary', function () {
     const display = require('../auth-display.js');
-    assert.strictEqual(display.levelForXp(20999999), 'Satoshi');
+    assert.strictEqual(display.levelForXp(20999999), 'Pepe Stack');
     assert.strictEqual(display.levelForXp(21000000), 'UTXO Hero');
     assert.strictEqual(display.levelMeta(21000000).emoji, '\u{1F9B8}');
     // Display clamp is 100,000,000, well above 21,000,000.
@@ -106,9 +106,9 @@ test("Satoshi's Favor level-up tier lists UTXO Hero at 21,000,000 (10 points)", 
     assert.strictEqual(rows[0].source, 'level_up_10');
     assert.strictEqual(rows[0].points, 10);
     assert.strictEqual(favor.planLevelFavor(20999998, 20999999).length, 0);
-    assert.strictEqual(favor.levelNameForPoints(20999999), 'Satoshi');
+    assert.strictEqual(favor.levelNameForPoints(20999999), 'Pepe Stack');
     assert.strictEqual(favor.levelNameForPoints(21000000), 'UTXO Hero');
-    assert.ok(ranking.includes("'Satoshi','UTXO Hero'].includes(levelName)"), 'client sends level_up_10 for UTXO Hero');
+    assert.ok(ranking.includes("'Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)"), 'client sends level_up_10 for UTXO Hero');
 });
 
 test('achievement share notable ranks end with UTXO Hero', function () {
@@ -121,13 +121,13 @@ test('FAQ, in-app search, Nacho tip, and Terms name UTXO Hero as the top rank', 
     const reg = read('features.registry.js');
     assert.ok(reg.includes('up to UTXO Hero at 21,000,000 XP'));
     assert.ok(!reg.includes('up to Satoshi.'));
-    assert.ok(read('nacho.js').includes('18 rank levels from Normie to UTXO Hero'));
+    assert.ok(read('nacho.js').includes('19 rank levels from Normie to UTXO Hero'));
     assert.ok(read('terms.html').includes('up to UTXO Hero (21,000,000 XP)'));
 });
 
 test('bundle carries the Nacho tip change', function () {
     for (const f of ['bundle.src.js', 'bundle.js', 'bundle.min.js']) {
-        assert.ok(read(f).includes('18 rank levels from Normie to UTXO Hero'), f);
+        assert.ok(read(f).includes('19 rank levels from Normie to UTXO Hero'), f);
     }
 });
 

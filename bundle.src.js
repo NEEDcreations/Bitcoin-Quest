@@ -7323,7 +7323,7 @@ const TIPS = [
     { pose: 'brain', text: "💡 Tip: You earn XP by visiting daily (+5) and opening a new topic (+10). The full list is in Settings → Sats." },
     { pose: 'point', text: "💡 Tip: Check the leaderboard to see how you rank against other Bitcoiners! Click your rank bar at the bottom." },
     { pose: 'fire', text: "💡 Tip: Keep a daily streak going. Streak badges pay the XP. The list is in Settings → Sats." },
-    { pose: 'point', text: "💡 Tip: There are 18 rank levels from Normie to UTXO Hero. What level are you? Check Settings → Data!" },
+    { pose: 'point', text: "💡 Tip: There are 19 rank levels from Normie to UTXO Hero. What level are you? Check Settings → Data!" },
     // Tickets & Rewards
     { pose: 'cheese', text: "💡 Tip: Earn Orange Tickets daily just by logging in and exploring! 🎫" },
     { pose: 'point', text: "💡 Tip: Tap Invite on the home screen to share your link with a friend." },
