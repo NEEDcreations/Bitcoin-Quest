@@ -99,6 +99,15 @@
     <script>
     try { if (localStorage.getItem('btc_last_signed_in') === '1') document.documentElement.classList.add('btc-signing-in'); } catch (e) {}
     </script>
+    <script>
+    /* Desktop Home CLS: mark December (America/New_York) so the Christmas tree slot is reserved before first paint. */
+    (function () {
+        try {
+            var m = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'numeric' }).format(new Date());
+            if (m === '12') document.documentElement.classList.add('bq-season-reserve');
+        } catch (e) {}
+    })();
+    </script>
     <script src="/auth-display.js?v=20261106_v2512"></script>
     <script src="/twa-mode.js?v=20261128_v2744"></script>
     <meta charset="UTF-8">
@@ -109,6 +118,34 @@
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&display=swap" rel="stylesheet" media="print" onload="this.media='all'"><noscript><link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&display=swap" rel="stylesheet"></noscript>
     <meta name="referrer" content="strict-origin-when-cross-origin">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <script>
+    /* Size the desktop Home columns before the first paint. desktop-rails.js measures #main again once it loads. */
+    (function () {
+        var MIN = 1280, CENTER = 650, RAIL_MAX = 280, RAIL_MIN = 112, PAD = 8, GAP = 8;
+        try {
+            var vw = window.innerWidth || 0;
+            if (vw < MIN) return;
+            var sidebar = vw > 900 ? 320 : 0;
+            var w = vw - sidebar;
+            var rail = Math.floor((w - CENTER - 2 * PAD - 2 * GAP) / 2);
+            var root = document.documentElement;
+            if (rail < RAIL_MIN) { root.classList.add('bq-rails-off'); return; }
+            var pad = PAD, gap = GAP;
+            if (rail > RAIL_MAX) {
+                var extra = w - CENTER - 2 * RAIL_MAX - 2 * PAD - 2 * GAP;
+                var gapAdd = Math.min(16, Math.floor(extra / 2));
+                gap += gapAdd;
+                extra -= gapAdd * 2;
+                pad += Math.min(16, Math.floor(extra / 2));
+                rail = RAIL_MAX;
+            }
+            root.style.setProperty('--bq-rail-w', rail + 'px');
+            root.style.setProperty('--bq-rail-pad', pad + 'px');
+            root.style.setProperty('--bq-rail-gap', gap + 'px');
+            root.classList.toggle('bq-rails-compact', rail < 180);
+        } catch (e) {}
+    })();
+    </script>
     <link rel="dns-prefetch" href="https://firestore.googleapis.com">
     <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com">
     <link rel="dns-prefetch" href="https://securetoken.googleapis.com">
@@ -118,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261209_v2808" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261219_v2870" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -128,7 +165,7 @@
     <script src="/app-check-boot.js?v=20261029_v2426" defer></script>
     <script src="/auth-anon-guard.js?v=20261209_v2804" defer></script>
     <script src="/auth-boot.js?v=20261209_v2804" defer></script>
-    <script src="/seasonal-themes.js?v=20261209_v2804" defer></script>
+    <script src="/seasonal-themes.js?v=20261217_v2865" defer></script>
     <meta name="description" content="Free Bitcoin lessons, quizzes, and an AI tutor in your browser. Education stays free. Optional small Lightning sats are for adults 18+ only, with published caps.">
     <meta name="keywords" content="Bitcoin, Bitcoin education, learn Bitcoin, Bitcoin archive, Bitcoin guide, cryptocurrency education, Bitcoin for beginners, Bitcoin quiz, Lightning Network, Bitcoin knowledge, Nacho, sats, proof of work, Bitcoin channels, free Bitcoin education">
     <meta name="author" content="603BTC LLC">
@@ -309,6 +346,16 @@
             body.ticker-visible #userDisplay,
             body.ticker-visible #notifOverlayBtn:not(.bell-docked) { top: 44px !important; }
         }
+        /* Desktop: keep the 32px news ticker's space from the first paint (the class is set by the
+           inline script right after <body> adds body.ticker-visible early; nacho-live.js removes it again if the ticker is off). */
+        @media (min-width: 901px) {
+            body.ticker-visible main { padding-top: 32px; }
+            body.ticker-visible aside { padding-top: 32px; }
+            body.ticker-visible > #btcTicker {
+                position: fixed; top: 0; left: 0; right: 0; z-index: 10005; width: auto; height: 32px;
+                background: #030712; border-bottom: 1px solid #f7931a; box-sizing: border-box;
+            }
+        }
         #guestPointsBanner * { pointer-events: auto !important; }
         /* Minimized sign-up banner: collapses to a small circular pill so users can always restore it */
         #guestPointsBanner.banner-min { max-width: 44px !important; min-width: 44px !important; width: 44px !important; padding: 6px !important; overflow: hidden !important; gap: 0 !important; cursor: pointer; }
@@ -361,7 +408,7 @@
         .sidebar-header .sb-controls { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: rgba(255,255,255,0.02); }
         .sidebar-header .sb-controls .theme-toggle { margin-left: 0; width: 34px; height: 34px; }
         .sidebar-header .sb-controls #volumeSlider { flex: 1 1 auto; min-width: 60px; width: auto; height: 4px; accent-color: #f7931a; cursor: pointer; margin: 0; }
-        #notifOverlayBtn.bell-docked { position: relative !important; top: auto !important; left: auto !important; right: auto !important; width: 36px !important; height: 36px !important; margin: 0 !important; box-shadow: none !important; flex-shrink: 0; }
+        #notifOverlayBtn.bell-docked { position: relative !important; top: auto !important; left: auto !important; right: auto !important; width: 44px !important; height: 44px !important; min-width: 44px !important; min-height: 44px !important; margin: 0 !important; box-shadow: none !important; flex-shrink: 0; }
         .sidebar-header h2 { color: var(--accent); font-size: 1rem; text-transform: uppercase; letter-spacing: 1.5px; font-weight: 900; line-height: 1.3; }
         .sidebar-header p { color: var(--text-muted); font-size: 0.75rem; margin-top: 4px; }
         .channels { flex: 1; overflow-y: auto; padding: 12px; }
@@ -641,6 +688,19 @@
         body:has(#tosModal.open) #pushOptIn { display:none !important; }
         body:has(#usernameModal.open #signupStartBtn) .rank-toast,
         body:has(#usernameModal.open #usernameInput) .rank-toast { display:none !important; }
+        /* Daily Spin on phones: the card fits between the top inset and the bottom nav and
+           scrolls inside. Beats the 100vh - 80px cap in patches.js (mobileOptCSS). After a
+           spin, the intro lines and SPIN button go and the wheel shrinks, so the result,
+           Open gift and Awesome sit on screen without scrolling. */
+        @media (max-width: 900px) {
+            #spinModal { padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + 8px) !important; }
+            body #spinModal > div { max-height: 100% !important; overflow-y: auto !important; padding: 20px 16px !important; }
+            #spinModal > div:has(#spinOpenGiftBtn) > div:first-of-type,
+            #spinModal > div:has(#spinOpenGiftBtn) .spin-gift-note,
+            #spinModal > div:has(#spinOpenGiftBtn) #spinBtn { display: none !important; }
+            #spinModal > div:has(#spinOpenGiftBtn) #spinWheelContainer { width: 120px !important; height: 120px !important; margin: 14px auto 8px !important; }
+            #spinModal > div:has(#spinOpenGiftBtn) #spinCanvas { width: 100%; height: 100%; }
+        }
 
         /* FAB row: Chat | AI | Metrics | Leaderboard (L→R) */
         .fab-btn { position:fixed; bottom:10px; z-index:200001; width:48px; height:48px; border-radius:50%; border:none; color:#fff; font-size:1.4rem; cursor:pointer; font-family:inherit; display:flex; align-items:center; justify-content:center; transition:transform 0.2s,opacity 0.2s,box-shadow 0.2s; -webkit-transform:translateZ(0); transform:translateZ(0); -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
@@ -656,6 +716,10 @@
         #fabExpandBtn { position:fixed; right:calc(16px + 48px + 10px); bottom:calc(10px + (48px - 44px) / 2); z-index:200003; width:44px; height:44px; min-width:44px; min-height:44px; padding:0; border-radius:50%; border:1px solid rgba(247,147,26,0.45); background:rgba(15,23,42,0.92); color:#fff; font-size:1.35rem; font-family:inherit; line-height:1; cursor:pointer; display:flex; align-items:center; justify-content:center; -webkit-transform:translateZ(0); transform:translateZ(0); -webkit-tap-highlight-color:transparent; touch-action:manipulation; backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); transition:background 0.15s, color 0.15s; box-shadow:0 4px 16px rgba(0,0,0,0.35); }
         #fabExpandBtn:hover, #fabExpandBtn[aria-expanded="true"] { background:rgba(247,147,26,0.28); color:#fff; }
         #fabExpandBtn:focus-visible { outline:2px solid #f7931a; outline-offset:2px; }
+        /* The Daily Spin wheel is a modal: the floating row stays hidden under it. */
+        body:has(#spinModal) .fab-btn,
+        body:has(#spinModal) #fabMinimizeBtn,
+        body:has(#spinModal) #fabExpandBtn { visibility:hidden !important; pointer-events:none !important; }
 
         /* Phones and tablets: the row clears the real bottom nav.
            --bnav-h is the nav height above the safe-area inset (measured).
@@ -670,7 +734,8 @@
                 --fab-min: 28px;
                 --bnav-h: 72px;
                 --fab-bottom: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + var(--fab-gap));
-                --above-fab: calc(var(--fab-bottom) + var(--fab-size) + var(--fab-gap));
+                /* Phones have no floating buttons, so panels clear the nav rather than the old button row. */
+                --above-fab: calc(var(--bnav-h) + env(safe-area-inset-bottom, 0px) + 8px);
             }
             #leaderboard { right: var(--fab-edge); left: 10px; bottom: calc(var(--above-fab) + 8px); width: auto; }
             .fab-btn {
@@ -788,6 +853,116 @@
         .home-page { display: flex; animation: fadeSlideIn 0.4s ease-out; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; text-align: center; padding: 60px 30px; background: radial-gradient(ellipse at 30% 20%, rgba(249,115,22,0.08) 0%, transparent 60%), radial-gradient(ellipse at 70% 80%, rgba(121,45,228,0.06) 0%, transparent 60%); }
         .home-page.hidden { display: none; }
         .home-inner { max-width: 650px; width: 100%; display: flex; flex-direction: column; }
+        /* Desktop Home columns. In the stylesheet so they paint before desktop-rails.js.
+           Signed-in and signed-out both use them at 1280px and wider. Under 1280 the rails stay hidden. */
+        .bq-rail { display: none; }
+        .bq-rail-member { display: none; }
+        html.home-signed-in .bq-rail-guest, body.home-signed-in .bq-rail-guest { display: none; }
+        html.home-signed-in .bq-rail-member, body.home-signed-in .bq-rail-member { display: block; }
+        .bq-rail-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; padding: 12px; min-width: 0; overflow: hidden; }
+        .bq-rail-card h3 { margin: 0 0 8px; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); font-weight: 800; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .bq-rail-card h3 small { font-size: .65rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text-faint); }
+        .bq-rail button.bq-rail-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 9px; cursor: pointer; color: var(--text); font-size: .85rem; font-weight: 600; min-width: 0; overflow: hidden; }
+        .bq-rail button.bq-rail-row:hover, .bq-rail button.bq-rail-row:focus-visible { background: var(--accent-bg, rgba(247,147,26,.1)); }
+        .bq-rail button.bq-rail-row:focus-visible { outline: 2px solid var(--accent); }
+        .bq-rr-full, .bq-rr-short { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bq-rr-short { display: none; }
+        .bq-rail-guest { display: block; margin: 0 0 6px; line-height: 1.35; }
+        html.bq-rails-compact .bq-rail-guest .bq-rr-full,
+        #home.bq-rails-compact .bq-rail-guest .bq-rr-full { display: none; }
+        html.bq-rails-compact .bq-rail-guest .bq-rr-short,
+        #home.bq-rails-compact .bq-rail-guest .bq-rr-short { display: inline; }
+        .bq-rail-row .bq-rr-sub { margin-left: auto; font-size: .7rem; color: var(--text-faint); font-weight: 600; white-space: nowrap; }
+        .bq-rail-row.is-done { opacity: .6; }
+        .bq-rail-row.is-done .bq-rr-check { color: #22c55e; }
+        .bq-rr-check { width: 1.1em; flex: 0 0 auto; text-align: center; color: var(--text-faint); }
+        .bq-rail-streak { display: flex; align-items: baseline; gap: 8px; }
+        .bq-rail-streak b { font-size: 1.6rem; color: var(--accent); line-height: 1; }
+        .bq-rail-streak span { color: var(--text-muted); font-size: .8rem; }
+        .bq-rail-lb { display: flex; align-items: center; gap: 8px; padding: 5px 6px; }
+        .bq-rail-lb .r { width: 2.2em; flex: 0 0 auto; color: var(--text-muted); font-weight: 800; font-size: .75rem; }
+        .bq-rail-lb .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .bq-rail-lb .x { color: var(--text-faint); font-size: .72rem; white-space: nowrap; flex: 0 0 auto; }
+        .bq-rail-msg { padding: 5px 0; border-top: 1px solid var(--border); line-height: 1.3; word-break: break-word; display: block; }
+        button.bq-rail-chat-preview { all: unset; box-sizing: border-box; display: block; width: 100%; text-align: left; cursor: pointer; border-radius: 9px; color: inherit; font: inherit; }
+        button.bq-rail-chat-preview:hover, button.bq-rail-chat-preview:focus-visible { background: var(--accent-bg, rgba(247,147,26,.1)); }
+        button.bq-rail-chat-preview:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .bq-rail-msg:first-of-type { border-top: 0; }
+        .bq-rail-msg b { color: #6366f1; font-size: .75rem; }
+        .bq-rail-empty { color: var(--text-faint); font-size: .78rem; }
+        .bq-rail-btc { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .bq-rail-btc div { background: var(--bg-side, transparent); border: 1px solid var(--border); border-radius: 10px; padding: 8px; min-width: 0; }
+        .bq-rail-btc small { display: block; color: var(--text-faint); font-size: .65rem; font-weight: 700; text-transform: uppercase; }
+        .bq-rail-btc strong { font-size: .95rem; color: var(--heading, var(--text)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+        .bq-rail-row .bq-rr-badge { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: #ef4444; color: #fff; font-size: .68rem; font-weight: 800; line-height: 18px; text-align: center; flex: 0 0 auto; }
+        .bq-rail-row .bq-rr-badge[hidden] { display: none !important; }
+        .bq-rail-row[hidden], #bqRailTools[hidden] { display: none !important; }
+        #bqRailTools:not(:has(button:not([data-em-hidden]))) { display: none; }
+        #bqRailAd { display: none; }
+        #bqRailAd[data-active="1"]:has(.bq-ad-slot:not([hidden])) { display: block; }
+        html.bq-rails-off #home .bq-rail, #home.bq-rails-off .bq-rail { display: none !important; }
+        #home.bq-rails-off .home-inner { flex: 0 1 auto; width: 100%; min-width: 0; max-width: 650px; }
+        @media (min-width: 1280px) {
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) {
+                flex-direction: row; align-items: flex-start; justify-content: center;
+                gap: var(--bq-rail-gap, 8px); padding: 16px var(--bq-rail-pad, 8px);
+            }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .home-inner {
+                flex: 0 0 650px; min-width: 650px; max-width: 650px; width: 650px;
+            }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailLeft { order: 0; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .home-inner { order: 1; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight { order: 2; }
+            /* Leave the bottom of the left rail clear for Nacho, who sits just right of the sidebar. */
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailLeft {
+                max-height: calc(100vh - 220px);
+                max-height: calc(100dvh - 220px);
+            }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail {
+                display: flex; flex-direction: column; gap: 14px; flex: 0 0 var(--bq-rail-w, 260px);
+                width: var(--bq-rail-w, 260px); min-width: 0;
+                position: sticky; top: 16px; align-self: flex-start;
+                height: calc(100vh - 32px); height: calc(100dvh - 32px);
+                max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px);
+                overflow-x: hidden; overflow-y: auto; text-align: left; scrollbar-width: thin;
+                font-size: .9rem; color: var(--text);
+            }
+            /* Match the styles desktop-rails.js injects once it loads, so the columns
+               and the center column do not move when it adds .bq-rails-on / .bq-rails-compact. */
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card { padding: 14px; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-fill { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card h3 { margin-bottom: 10px; font-size: .72rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail button.bq-rail-row { padding: 9px 10px; font-size: .92rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-streak { gap: 10px; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-streak b { font-size: 2.15rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-streak span { font-size: .92rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-lb { padding: 8px; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-lb .r { width: 2.4em; font-size: .8rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailChat { flex: 1 1 auto; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-msg { padding: 7px 0; line-height: 1.35; font-size: .9rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-msg b { font-size: .78rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-empty { font-size: .82rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-btc div { padding: 8px 10px; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-btc strong { font-size: 1.05rem; }
+            html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailBtcCard { flex: 0 0 auto; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail { gap: 10px; font-size: .78rem; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card { padding: 8px; border-radius: 12px; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card h3 { margin-bottom: 6px; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card h3 small { display: none; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail button.bq-rail-row { padding: 5px 4px; gap: 5px; font-size: .78rem; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-row:has(.bq-rr-short) .bq-rr-full { display: none; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rr-short { display: inline; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-row .bq-rr-sub { display: none; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-lb { padding: 3px 2px; gap: 4px; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-lb .r { width: 1.6em; font-size: .7rem; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-lb .x { display: none; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-chat-card { flex: 0 0 auto; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailChat { display: none; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-streak b { font-size: 1.35rem; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-btc { grid-template-columns: 1fr; gap: 4px; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-btc div { padding: 6px 8px; }
+            html.bq-rails-compact:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-btc strong { font-size: .95rem; }
+        }
         .home-logos { display: flex; align-items: center; justify-content: center; gap: 20px; margin-bottom: 40px; }
         .channel-logos { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 16px; }
         .channel-logos .channel-logo-img { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 24px rgba(247,147,26,0.35); image-rendering: -webkit-optimize-contrast; }
@@ -967,6 +1142,17 @@
         }
 
         /* Today card: six daily tiles in one row, two rows of three on a phone. */
+        /* Desktop Home: hold the Christmas tree slot's space above Today and the Experience bar's
+           space under the hero from the first paint, so neither pushes the page down when its script runs.
+           html.bq-season-reserve is set in <head> only in December (ET), when the tree is shown. */
+        @media (min-width: 901px) {
+            html.bq-season-reserve #seasonalThemeSlot {
+                position: relative; display: flex; align-items: center; justify-content: center;
+                width: 100%; margin: 4px auto 16px; padding: 4px 8px 8px; box-sizing: border-box;
+                min-height: calc(clamp(160px, 16vw, 220px) + 50px);
+            }
+            #home .home-inner > #bqHomeModeBar { width: 100%; min-height: 44px; margin: 0 0 12px; box-sizing: border-box; }
+        }
         #todayCard { background: #0f172a; border: 1px solid #1e293b; border-radius: 16px; overflow: hidden; margin: 0 0 16px; color: #e2e8f0; min-height: var(--today-card-min, 360px); }
         #dailyXpMeter { margin: 0 16px 12px; container-type: inline-size; }
         #dailyXpMeterText { font-size: 0.82rem; font-weight: 800; color: #e2e8f0; margin: 0 0 4px; }
@@ -1042,8 +1228,9 @@
         .today-body { padding: 12px 12px 14px; }
         .today-check-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 2px 2px 8px; }
         .today-check-head h2 { margin: 0; font-size: 1rem; font-weight: 900; color: #fff; }
+        .today-hub-label { padding: 8px 14px 6px; font-size: 0.75rem; font-weight: 900; letter-spacing: 0.16em; line-height: 1.2; color: #f8fafc; }
         #todayDoneCount { font-size: 0.78rem; font-weight: 800; color: #f7931a; }
-        #em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        #em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }
         #em-quick-actions .today-tile,
         #todayTrifectaChooser button,
         .today-more-item,
@@ -1084,6 +1271,14 @@
         #todayMoreToggle { width: 100%; margin-top: 10px; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 800; font-size: 0.85rem; }
         #todayMorePanel { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
         #todayMorePanel[hidden] { display: none !important; }
+        /* Wide screens only. The list lives in the 650px center column, so three
+           columns squeeze "Nook/Inventory" plus its cadence label. Two columns
+           (three rows) keep every label on one line. Phones and the narrow
+           layout (max-width: 900px) stay the single column below. */
+        @media (min-width: 901px) {
+            #todayMorePanel > [role="group"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+            #todayMorePanel .today-more-item { min-width: 0; }
+        }
         .today-more-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; padding: 10px 12px; background: #111827; border: 1px solid #1e293b; border-radius: 12px; color: #e2e8f0; font-weight: 700; font-size: 0.85rem; }
         .today-more-item .today-more-name { flex: 1; min-width: 0; }
         .today-more-cadence { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-faint); }
@@ -1091,6 +1286,7 @@
         .today-dot[hidden] { display: none !important; }
         [data-theme="light"] #todayCard { background: #ffffff; border-color: #e2e8f0; color: #1e293b; }
         [data-theme="light"] .today-check-head h2 { color: #0f172a; }
+        [data-theme="light"] .today-hub-label { color: #0f172a; }
         [data-theme="light"] #em-quick-actions .today-tile,
         [data-theme="light"] #todayTrifectaChooser button,
         [data-theme="light"] .today-more-item,
@@ -1115,7 +1311,7 @@
         body:has(#inviteCard[data-state="guest"][data-show="1"]) #inviteCard { display: none !important; }
         body:has(#inviteCard[data-state="guest"][data-show="1"]) #inviteGuestPill { display: none !important; }
         @media (max-width: 480px) {
-            #em-quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            #em-quick-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
             #todayFavorStrip { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 44px; padding: 8px 12px; }
             #todayFavorTitle { flex: 1 1 auto; min-width: 0; font-size: 0.92rem; white-space: nowrap; }
             #todayFavorCountdown { flex: 0 0 auto; margin-left: 0; font-size: 0.85rem; }
@@ -1125,7 +1321,10 @@
         @media (max-width: 900px) {
             #mobileSearchBtn { display: flex !important; }
             aside { display: none; position: fixed; inset: 0; z-index: 100; width: 100% !important; max-width: 100%; min-width: 0 !important; }
-            aside.open { display: flex; padding-bottom: calc(var(--above-fab) + 44px + var(--fab-gap)); }
+            /* Topics hides the floating row (toggleMenu), so only the bottom nav sits over the sheet. */
+            aside.open { display: flex; padding-bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + 8px); }
+            aside.open .cat-toggle { min-height: 48px; margin: 8px 0 4px 4px; font-size: 0.9rem; letter-spacing: 1px; }
+            aside.open .cat-arrow { font-size: 0.75rem; }
             aside.open > * { opacity: 1 !important; pointer-events: auto !important; }
             aside.sidebar-collapsed { width: 100% !important; min-width: 0 !important; border-right: none; }
             .sidebar-expand-btn { display: none !important; }
@@ -1224,6 +1423,8 @@
         body { top: 0 !important; }
         .skiptranslate { display: none !important; }
         #goog-gt-tt { display: none !important; }
+        /* Arabic (dir=rtl on <html>): inputs, selects and code keep left-to-right entry. */
+        html[dir="rtl"] input, html[dir="rtl"] textarea, html[dir="rtl"] select, html[dir="rtl"] code, html[dir="rtl"] pre { direction: ltr; }
 
         /* ── Mobile Performance Optimizations ──────────────────────────────── */
         @media (max-width: 900px) {
@@ -1283,6 +1484,10 @@
     .mobile-bar .mobile-brand-home { font-size:12px; font-weight:800; letter-spacing:0.14em; color:var(--text-muted); line-height:1; margin-top:2px; }
     .mobile-bar .mobile-tools { flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-end; gap:3px; min-width:0; }
     .mobile-bar .mobile-tools button { min-width:44px; min-height:44px; box-sizing:border-box; }
+    .inv-bag-btn { position:relative; flex-shrink:0; }
+    .inv-bag-badge { position:absolute; top:2px; right:2px; min-width:16px; height:16px; padding:0 4px; border-radius:8px; background:#ef4444; color:#fff; font-size:0.65rem; font-weight:800; line-height:16px; text-align:center; pointer-events:none; }
+    .inv-bag-badge[hidden] { display:none !important; }
+    .sidebar-header .inv-bag-btn { width:44px; height:44px; min-width:44px; min-height:44px; border-radius:8px; border:1px solid var(--border); background:none; color:var(--text-dim); font-size:1.15rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; font-family:inherit; }
     .mobile-bar #mobileThemeBtn { width:44px; height:44px; }
     .mobile-bar h2 { letter-spacing:0; font-size:clamp(11px, 3.1vw, 0.85rem); line-height:1.05; }
     .mobile-bar h2 span { display:block; }
@@ -1365,6 +1570,10 @@
     #patchNotesBanner .pn-btn:hover, #patchNotesBanner .pn-btn:focus-visible { background:rgba(255,255,255,0.08); color:var(--text); }
     #patchNotesBanner .pn-pill { border:0; cursor:pointer; padding:6px 14px; min-height:32px; font-size:0.72rem; }
     #patchNotesBanner :focus-visible { outline:2px solid #f7931a; outline-offset:2px; }
+    /* Timelines & Odds link right under the patch notes banner. Outside #homeHero and #homeMore so the signed-in Home shows it. */
+    #homeOddsLinkRow { width:100%; max-width:560px; margin:0 auto 12px; box-sizing:border-box; text-align:center; font-size:0.82rem; line-height:1.35; }
+    #homeOddsLinkRow a { display:inline-flex; align-items:center; min-height:32px; color:var(--accent); font-weight:700; text-decoration:none; }
+    #homeOddsLinkRow a:hover, #homeOddsLinkRow a:focus-visible { text-decoration:underline; }
     #homeLearnCard { background:#0f172a; border:1px solid #1e293b; border-radius:16px; padding:14px; text-align:left; margin:0 0 12px; }
     .home-learn-kicker { font-size:0.68rem; font-weight:800; letter-spacing:0.08em; color:#93c5fd; }
     .home-learn-title { font-size:1.25rem; font-weight:900; color:#fff; margin:4px 0; }
@@ -1403,6 +1612,24 @@
     .topic-card-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     #homeMoreToggle { width:100%; margin:0 0 12px; padding:12px 14px; background:transparent; border:1px dashed #334155; border-radius:12px; color:#94a3b8; font-weight:800; font-family:inherit; cursor:pointer; text-align:left; }
     #homeMore[hidden] { display:none !important; }
+    /* As Featured On: equal 2x2 cells. The home column stays 650px, including when desktop rails are on. */
+    #featuredOnGrid { display:grid; grid-template-columns:1fr 1fr; gap:12px 14px; width:100%; align-items:center; }
+    #featuredOnFull > span { display:block; width:100%; box-sizing:border-box; text-align:center; padding:0 76px; line-height:1.3; }
+    #featuredOnGrid .fo-logo { display:flex; align-items:center; justify-content:center; min-width:0; }
+    #featuredOnGrid .fo-logo img { display:block; max-width:100%; width:auto; height:auto; max-height:clamp(112px, 36vw, 188px); object-fit:contain; border-radius:10px; opacity:0.8; }
+    /* Pleb Underground: same wide 16:9 plate as Bitcoin Today, with the old invert so the wordmark stays dark letters and a light outline. */
+    #featuredOnGrid .fo-wordmark { width:100%; aspect-ratio:16 / 9; background:#07080c; border-radius:10px; box-sizing:border-box; padding:9% 7%; overflow:hidden; box-shadow:0 0 0 1px rgba(255,255,255,0.08); }
+    #featuredOnGrid .fo-wordmark img { filter:invert(1) brightness(0.9); opacity:1; width:100%; height:auto; max-width:100%; max-height:100%; object-fit:contain; border-radius:0; }
+    /* Stackchain and The Crucible are opaque dark plates. Keep them solid so a light page does not ghost through the black, and frame the edge so it reads as a tile. */
+    #featuredOnGrid .fo-plate img { width:min(100%, clamp(112px, 36vw, 200px)); height:auto; max-height:none; opacity:1; box-shadow:0 0 0 1px rgba(255,255,255,0.08); }
+    [data-theme="light"] #featuredOnFull { background:#ffffff; border-color:#e2e8f0; }
+    [data-theme="light"] #featuredOnGrid .fo-wordmark { background:#0b0d12; box-shadow:0 8px 22px rgba(15,23,42,0.14), 0 0 0 1px rgba(15,23,42,0.12); }
+    [data-theme="light"] #featuredOnGrid .fo-plate img { box-shadow:0 8px 22px rgba(15,23,42,0.14), 0 0 0 1px rgba(15,23,42,0.12); }
+    @media (max-width: 390px) {
+        #featuredOnFull { padding:30px 10px 12px !important; }
+        #featuredOnGrid { gap:8px; }
+        #featuredOnFull > span { padding:0 64px; }
+    }
     #todayFoldLine { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px; margin-top:10px; color:#94a3b8; font-size:0.78rem; font-weight:700; }
     #todayFoldLine #todayMoreToggle { width:auto; margin:0; padding:4px 2px; background:none !important; border:none; color:#94a3b8; font-weight:700; font-size:0.78rem; }
     #todayRaidLine { background:none; border:none; color:#94a3b8; font:inherit; font-weight:700; cursor:pointer; padding:4px 2px; }
@@ -1459,13 +1686,61 @@
     body.chat-panel-open.fab-tools-open:not(.kb-open) #aiToolsBtn,
     body.chat-panel-open.fab-tools-open:not(.kb-open) #dashboardFloatBtn,
     body.chat-panel-open.fab-tools-open:not(.kb-open) #lbFloatBtn { z-index: 250002 !important; }
+    /* Wide columns replace Chat, More tools, and the AI / Metrics / Leaderboard stack.
+       They stay hidden only while the columns are actually on. A narrow main area
+       (bq-rails-off) and every width under 1280 keep today's floating buttons. */
+    @media (min-width: 1280px) {
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #chatOverlayBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #fabExpandBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #aiToolsBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #dashboardFloatBtn,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #lbFloatBtn {
+            display: none !important;
+        }
+        /* Nacho's fixed spot (left: 330px) is the left column once the rails are on.
+           Keep him at the bottom and end the left column above him. Phones are unchanged. */
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-container,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-toggle {
+            bottom: 12px !important;
+        }
+        /* The speech bubble sits beside the deer and used to cover the left column.
+           Park it at the bottom of the center column instead. */
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble {
+            position: fixed !important;
+            left: calc(100vw - var(--bq-rail-pad, 8px) - var(--bq-rail-w, 200px) - var(--bq-rail-gap, 8px) - 650px + 12px) !important;
+            right: auto !important;
+            bottom: 16px !important;
+            margin: 0 !important;
+            max-width: min(280px, 36vw);
+            max-height: min(240px, 36vh);
+        }
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::before,
+        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::after {
+            display: none !important;
+        }
+    }
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
     #bnavSettings .whats-new-dot { position:absolute; top:6px; right:18%; }
+    /* Phones (the bottom nav, 900px and under): Chat is a nav slot and the three
+       tools live in Explore Apps, so the floating buttons stay off. 901px and up
+       keep them. A wide-column layout may hide them again only while those columns show. */
+    @media (max-width: 900px) {
+        html body #chatOverlayBtn,
+        html body #fabExpandBtn,
+        html body #fabMinimizeBtn,
+        html body #aiToolsBtn,
+        html body #dashboardFloatBtn,
+        html body #lbFloatBtn,
+        html body.fab-tools-open #aiToolsBtn,
+        html body.fab-tools-open #dashboardFloatBtn,
+        html body.fab-tools-open #lbFloatBtn {
+            display: none !important;
+        }
+    }
     </style>
     <!-- Google Sign-In (gsi/client) lazy-loaded on demand. Not integrity-pinned: Google replaces this file and does not send CORS headers, so a pinned hash blocks the button. -->
     <script>window._loadGSI=function(){if(window._gsiLoaded)return;window._gsiLoaded=true;var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.appendChild(s);};</script>
-    <!-- Facebook SDK loaded on-demand only when user clicks "Sign in with Facebook" -->
         <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -1533,6 +1808,18 @@
 <!-- proof-of-walk and proof-of-play are lazy-loaded on demand (saves ~55KB on initial parse) -->
 </head>
 <body>
+    <script>
+    /* Desktop Home CLS: reserve the news ticker's 32px from the first paint, using the same on/off rule as nacho-live.js. */
+    (function () {
+        try {
+            if (!((window.innerWidth || 0) > 900)) return;
+            var pref = null;
+            try { pref = localStorage.getItem('btc_ticker_enabled'); } catch (e) {}
+            if (pref === 'false') return;
+            document.body.classList.add('ticker-visible');
+        } catch (e) {}
+    })();
+    </script>
     <div id="btcTicker" style="height:32px;background:#030712;width:0;min-width:0;flex-shrink:0;overflow:visible;"></div>
     <!-- Mobile top bar -->
     <!-- Separate independent search overlay for better visibility over Nacho Mode -->
@@ -1556,6 +1843,7 @@
                 <button onclick="toggleMenu()" style="background:var(--accent);color:#fff;border:none;padding:8px 12px;min-width:44px;min-height:44px;box-sizing:border-box;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;touch-action:manipulation;">☰ Topics</button>
                 <button id="headerSearchBtn" type="button" aria-label="Search" onclick="var _so=document.getElementById('searchOverlay');_so.setAttribute('data-open','1');_so.style.display='flex';document.getElementById('searchOverlayInput').focus();" style="background:none;border:1px solid var(--border);color:var(--text-dim);width:44px;height:44px;min-width:44px;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;cursor:pointer;flex-shrink:0;">🔍</button>
                 <button onclick="toggleTheme()" id="mobileThemeBtn" style="background:none;border:1px solid var(--border);color:var(--text-dim);width:44px;height:44px;min-width:44px;min-height:44px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:1.1rem;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;flex-shrink:0;" title="Light/Dark mode"><script>document.write(localStorage.getItem('theme')==='light'?'☀️':'🌙')</script></button>
+                <button type="button" id="inventoryBagBtn" class="inv-bag-btn" aria-label="Inventory" title="Inventory" onclick="if(window.openNookInventory){window.openNookInventory()}else{window._pendingInventoryOpen=true;if(window._loadDeferred)window._loadDeferred()}">🎒<span class="inv-bag-badge" data-inv-badge hidden></span></button>
             </div>
         </div>
     </div>
@@ -1570,6 +1858,7 @@
             </div>
             <div class="sb-tools">
                 <div id="sidebarBellSlot" class="sb-bell-slot"></div>
+                <button type="button" id="inventoryBagBtnDesktop" class="inv-bag-btn" aria-label="Inventory" title="Inventory" onclick="if(window.openNookInventory){window.openNookInventory()}else{window._pendingInventoryOpen=true;if(window._loadDeferred)window._loadDeferred()}">🎒<span class="inv-bag-badge" data-inv-badge hidden></span></button>
                 <button class="sidebar-collapse-btn" onclick="toggleSidebarCollapse()" title="Collapse sidebar">◀</button>
             </div>
             <div class="sb-controls">
@@ -1822,6 +2111,28 @@
     <main id="main">
         <!-- Home / Landing -->
         <div id="home" class="home-page">
+            <aside id="bqRailLeft" class="bq-rail" aria-label="Go to, streak and chat">
+                <section class="bq-rail-card"><h3>Go to</h3>
+                    <button type="button" class="bq-rail-row" data-rail="learn"><span aria-hidden="true">🎓</span><span class="bq-rr-full">Learn</span></button>
+                    <button type="button" class="bq-rail-row" data-rail="quests"><span aria-hidden="true">⚔️</span><span class="bq-rr-full">Quests</span></button>
+                    <button type="button" class="bq-rail-row" data-rail="tctv"><span aria-hidden="true">📺</span><span class="bq-rr-full">Timechain TV</span><span class="bq-rr-short">TCTV</span></button>
+                    <button type="button" class="bq-rail-row" data-rail="chat"><span aria-hidden="true">💬</span><span class="bq-rr-full">Chat</span></button>
+                    <button type="button" class="bq-rail-row" data-rail="citadel"><span aria-hidden="true">🏰</span><span class="bq-rr-full">Citadel</span></button>
+                    <button type="button" class="bq-rail-row" data-rail="inventory"><span aria-hidden="true">🎒</span><span class="bq-rr-full">Inventory</span><span class="bq-rr-badge" data-inv-badge hidden></span></button>
+                </section>
+                <section class="bq-rail-card"><h3>Streak</h3><div class="bq-rail-streak" id="bqRailStreak"><span class="bq-rail-guest"><span class="bq-rr-full">Sign in to start a streak.</span><span class="bq-rr-short">Sign in to start.</span></span><span class="bq-rail-member"></span></div></section>
+                <section class="bq-rail-card bq-rail-fill bq-rail-chat-card"><h3>Chat <small>live</small></h3><div id="bqRailChat"><div class="bq-rail-guest bq-rail-empty">Sign in to say hi to the community.</div><button type="button" class="bq-rail-chat-preview bq-rail-member" data-rail="chat" aria-label="Open full chat"><span class="bq-rail-empty">Waiting for messages…</span></button></div>
+                    <button type="button" class="bq-rail-row bq-rail-open" data-rail="chat"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>
+            </aside>
+            <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, tools and Bitcoin">
+                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3>Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
+                <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
+                    <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
+                    <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
+                </section>
+                <section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>
+                <div id="bqRailAd" aria-label="Advertisement"></div>
+            </aside>
             <div class="home-inner">
                 <p id="homeSignedInChip"></p>
                 <script>if (window.btcAuthDisplay) window.btcAuthDisplay.applyBoot();</script>
@@ -1903,7 +2214,82 @@
                 <p class="home-sats-note">Optional small Lightning sats are for adults 18+ only. Caps and rules are in the <a href="/terms.html" target="_blank" rel="noopener" style="color:var(--accent);">Terms</a>.</p>
                 <span id="homeTopicCount" hidden>Bitcoin topics</span>
                 </div>
+                <!-- Experience bar placeholder: onboarding.js fills this same element (mountHomeModeBar reuses it). -->
+                <section id="bqHomeModeBar" aria-label="Experience Mode"></section>
                 <div id="bqAadsHome" class="bq-ad-slot bq-ad-slot-home" hidden aria-label="Advertisement"></div>
+                <!-- Experience Mode card space: when the "New: choose how much you see" card
+                     will show (intro seen or onboarding done, card not dismissed), reserve its exact
+                     space before first paint with an inert copy of the card. onboarding.js swaps the
+                     real card in (or removes this copy) in the same task, so nothing below moves. -->
+                <script>
+                (function () {
+                    try {
+                        var ls = window.localStorage;
+                        if (ls.getItem('btc_mode_card_dismissed') === '1') return;
+                        if (ls.getItem('btc_intro_seen') !== '1' && ls.getItem('btc_onboarding_done') !== 'true') return;
+                        var inner = document.currentScript && document.currentScript.parentNode;
+                        if (!inner) return;
+                        if (!document.getElementById('bqModeCardReserveStyles')) {
+                            var st = document.createElement('style');
+                            st.id = 'bqModeCardReserveStyles';
+                            st.textContent = "#bqModeCardReserve{position:relative;z-index:1;width:100%;box-sizing:border-box;margin:0 0 16px;padding:14px;background:var(--card-bg,#0f172a);border:1px solid var(--border,#1e293b);border-radius:16px;color:var(--text,#e2e8f0);}.bq-mode-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;}.bq-mode-card-title{margin:0;font-size:1.05rem;line-height:1.3;font-weight:800;color:var(--heading,#f8fafc);}.bq-mode-card-dismiss{min-width:44px;min-height:44px;border:none;background:transparent;color:var(--text-muted,#94a3b8);font-size:1.1rem;cursor:pointer;font-family:inherit;border-radius:10px;}.bq-mode-card-grid{display:block;}.bq-mode-card-grid button{min-height:44px;padding:10px 12px;border-radius:12px;border:1px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;text-align:left;}.bq-mode-card-grid button[aria-pressed=\"true\"]{border:2px solid var(--accent,#f7931a);color:var(--accent,#f7931a);}.bq-mode-option{margin:0 0 8px;}.bq-mode-option>button{display:block;width:100%;text-align:left;min-height:44px;padding:12px;border-radius:12px;border:2px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-family:inherit;font-size:16px;line-height:1.35;cursor:pointer;}.bq-mode-option>button[aria-pressed=\"true\"]{border-color:var(--accent,#f7931a);}.bq-mode-option .bq-mode-name{font-weight:800;font-size:16px;color:var(--heading,#f8fafc);}.bq-mode-keep-note{margin:10px 0 0;padding:10px 12px;border-radius:10px;background:rgba(34,197,94,0.10);border:1px solid rgba(34,197,94,0.35);color:var(--text,#e2e8f0);font-size:14px;line-height:1.4;}.bq-mode-option .bq-mode-summary{margin-top:4px;font-size:14px;font-weight:500;color:#94a3b8;}.bq-mode-option,.bq-mode-option ul,.bq-mode-option li{text-align:left;}.bq-mode-option .bq-mode-flag{font-weight:700;color:var(--accent,#f7931a);}.bq-mode-option details{margin-top:4px;}.bq-mode-option summary{min-height:44px;display:flex;align-items:center;padding:8px 12px;font-size:14px;font-weight:800;cursor:pointer;color:var(--accent,#f7931a);}.bq-mode-option li{font-size:13px;line-height:1.4;margin:0 0 6px;color:var(--text,#e2e8f0);}.bq-mode-option ul{margin:0 0 8px;padding:0 12px 0 28px;}.bq-mode-card-grid{display:block;}@media (max-width:360px){.bq-mode-option .bq-mode-summary,.bq-mode-option li{font-size:12px;}}#bqModeCardReserve{pointer-events:none;}body:has(#tosModal.open) #bqModeCardReserve{display:none !important;}";
+                            (document.head || document.documentElement).appendChild(st);
+                        }
+                        function ok(m) { return m === 'lite' || m === 'beginner' || m === 'intermediate' || m === 'advanced'; }
+                        var stored = '';
+                        try { stored = ls.getItem('btc_experience_mode') || ''; } catch (e) {}
+                        if (!ok(stored)) stored = '';
+                        var rec = '';
+                        try { var q = JSON.parse(ls.getItem('btc_mode_quiz') || 'null'); if (q && q.rec && ok(q.rec)) rec = q.rec; } catch (e) {}
+                        var preselect = stored || 'beginner';
+                        var slot = document.createElement('section');
+                        slot.id = 'bqModeCardReserve';
+                        slot.setAttribute('aria-hidden', 'true');
+                        slot.setAttribute('inert', '');
+                        slot.innerHTML = '<div class="bq-mode-card-head"><h2 class="bq-mode-card-title">New: choose how much you see</h2><button type="button" class="bq-mode-card-dismiss" tabindex="-1">\u2715</button></div><div class="bq-mode-card-grid">' + "<div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"lite\" aria-pressed=\"false\"><div class=\"bq-mode-name\">📖 Lite</div><div class=\"bq-mode-summary\">Just the learning. Games, badges and leaderboards are hidden, but your XP and badges still count and show normally when you switch modes.</div></button><details><summary>What's included</summary><ul><li>On: Topics, quests, and Nacho</li><li>On: Quiz, trivia, and poll</li><li>On: Timechain TV and its music</li><li>Hidden: Badge list and badge popups</li><li>Hidden: Leaderboard</li><li>Hidden: Games, forum, and extra apps</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li><li>XP and the XP-to-sats claim stay, and XP shows in notifications with how you earned it</li><li>You stay ranked; leaderboards are just hidden</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"beginner\" aria-pressed=\"true\" data-recommended=\"1\"><div class=\"bq-mode-name\">🌱 Guided<span class=\"bq-mode-flag\"> · Recommended</span></div><div class=\"bq-mode-summary\">A calm start with the essentials and a few extras.</div></button><details><summary>What's included</summary><ul><li>On: Global Chat</li><li>On: Badge list and badge popups</li><li>On: Satoshi's Favor strip</li><li>Hidden: Games, forum, and extra apps</li><li>Hidden: Daily spin</li><li>Hidden: Favor banners and winner popups</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"intermediate\" aria-pressed=\"false\"><div class=\"bq-mode-name\">📘 Balanced</div><div class=\"bq-mode-summary\">Most features, fewer popups.</div></button><details><summary>What's included</summary><ul><li>On: Daily spin</li><li>On: Games, forum, and extra apps</li><li>On: Say hi, Flex, and price guesses</li><li>Hidden: Favor banners and winner popups</li><li>Hidden: Raid boss card</li><li>Hidden: Quote, donate, and the activity ticker</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><div class=\"bq-mode-option\"><button type=\"button\" data-mode=\"advanced\" aria-pressed=\"false\"><div class=\"bq-mode-name\">🔥 Everything</div><div class=\"bq-mode-summary\">Every app, game and event.</div></button><details><summary>What's included</summary><ul><li>On: Daily spin banner</li><li>On: Favor banners and winner popups</li><li>On: Raid boss card</li><li>Nothing is hidden</li></ul><ul><li>You still earn XP, badges, Favor and streaks in the background in every mode</li><li>You can switch anytime from the control at the top of home, the mode chip next to your XP meter, or Settings</li></ul></details></div><p class=\"bq-mode-keep-note\">Your XP and badges count in every mode, Lite too. Switch modes anytime and they all show normally.</p>" + '</div>';
+                        var opts = slot.querySelectorAll('.bq-mode-option > button[data-mode]');
+                        for (var i = 0; i < opts.length; i++) {
+                            var btn = opts[i], id = btn.getAttribute('data-mode');
+                            btn.setAttribute('tabindex', '-1');
+                            var on = stored ? stored === id : preselect === id;
+                            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+                            btn.removeAttribute('data-recommended');
+                            var name = btn.querySelector('.bq-mode-name');
+                            var old = name.querySelector('.bq-mode-flag');
+                            if (old) old.parentNode.removeChild(old);
+                            var flag = '';
+                            if (stored && on) flag = ' (current)';
+                            else if (stored ? id === (rec || 'beginner') : (on || id === (rec || 'beginner'))) {
+                                flag = rec ? ' \u00b7 Recommended for you' : ' \u00b7 Recommended';
+                                btn.setAttribute('data-recommended', '1');
+                            }
+                            if (flag) {
+                                var f = document.createElement('span');
+                                f.className = 'bq-mode-flag';
+                                f.textContent = flag;
+                                name.appendChild(f);
+                            }
+                        }
+                        var sums = slot.querySelectorAll('summary');
+                        for (var j = 0; j < sums.length; j++) sums[j].setAttribute('tabindex', '-1');
+                        var bar = document.getElementById('bqHomeModeBar');
+                        var hero = document.getElementById('homeHero');
+                        if (bar && bar.parentNode === inner) inner.insertBefore(slot, bar.nextSibling);
+                        else if (hero && hero.parentNode === inner) inner.insertBefore(slot, hero.nextSibling);
+                        else inner.insertBefore(slot, inner.firstChild);
+                        window.bqReleaseModeCardReserve = function () {
+                            var s = document.getElementById('bqModeCardReserve');
+                            if (s && s.parentNode) s.parentNode.removeChild(s);
+                        };
+                        /* Safety net: if onboarding.js never swaps or releases it, drop it after load. */
+                        window.addEventListener('load', function () {
+                            setTimeout(function () {
+                                if (typeof window.bqRefreshModeCard !== 'function' && window.bqReleaseModeCardReserve) window.bqReleaseModeCardReserve();
+                            }, 8000);
+                        });
+                    } catch (e) {}
+                })();
+                </script>
                 <div id="patchNotesBanner" class="pn-banner" role="region" aria-label="What's new" hidden>
                     <div class="pn-row" id="pnBannerRow">
                         <span class="pn-new" aria-hidden="true">New</span>
@@ -1913,6 +2299,7 @@
                     </div>
                     <button type="button" class="pn-pill" id="pnBannerPill" aria-label="Show what's new" aria-expanded="false" aria-controls="pnBannerRow" hidden>New &middot; Patch notes</button>
                 </div>
+                <p id="homeOddsLinkRow"><a id="homeOddsLink" href="/resets.html">⏰ Timelines &amp; Odds</a></p>
                 <script>
                 (function () {
                     // One-line "what's new" banner. Driven by the newest entry in /patch-notes.html
@@ -2013,24 +2400,79 @@
                 })();
                 </script>
                 <div id="homeGuestActions">
-                    <button type="button" id="homeGuestCta" class="home-guest-cta" onclick="showUsernamePrompt()">Sign up free and earn sats</button>
+                    <button type="button" id="homeGuestCta" class="home-guest-cta" onclick="if(window._bqGuestSignupTap)window._bqGuestSignupTap();else showUsernamePrompt()">Sign up free and earn sats</button>
+                    <script>
+                    /* Early Sign up tap: #usernameModal needs ranking.js (TOTP hold, signed-in check,
+                       in-app browser sheet, Turnstile, close handler), so do not open it early.
+                       Show "Opening sign-up…" and open via showUsernamePrompt once it exists.
+                       If it has not opened after 15 s, restore the button so it can be tapped again. */
+                    (function () {
+                        var btn = document.getElementById('homeGuestCta'), timer = 0, poll = 0, label = '';
+                        function ready() { return typeof window.showUsernamePrompt === 'function'; }
+                        function stop() { clearTimeout(timer); clearInterval(poll); timer = poll = 0; if (btn) btn.textContent = label; }
+                        function open() { stop(); window.showUsernamePrompt(); }
+                        window._bqGuestSignupTap = function () {
+                            if (ready()) { if (timer || poll) stop(); window.showUsernamePrompt(); return; }
+                            if (timer || poll) return;
+                            label = btn.textContent;
+                            btn.textContent = 'Opening sign-up…';
+                            poll = setInterval(function () { if (ready()) open(); }, 100);
+                            timer = setTimeout(function () { if (ready()) open(); else stop(); }, 15000);
+                        };
+                    })();
+                    </script>
                     <button type="button" id="homeWatchIntro" class="home-watch-intro" onclick="watchIntroVideo()">Start Here</button>
                 </div>
                 <!-- As Featured On -->
                 <div id="featuredOnSection" style="width:100%;margin:0 auto 24px;">
                 <div id="featuredOnFull" style="position:relative;width:100%;padding:16px 20px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:14px;display:flex;flex-direction:column;align-items:center;gap:16px;box-sizing:border-box;">
-                  <button onclick="document.getElementById('featuredOnFull').style.display='none';document.getElementById('featuredOnMini').style.display='flex';localStorage.setItem('btc_featured_on_collapsed','1')" style="position:absolute;top:8px;right:10px;background:rgba(0,0,0,0.55);border:none;color:rgba(255,255,255,0.75);font-size:0.7rem;font-weight:700;cursor:pointer;padding:5px 9px;border-radius:8px;font-family:inherit;letter-spacing:0.3px;line-height:1;touch-action:manipulation;" title="Hide section">▲ hide</button>
+                  <button onclick="document.getElementById('featuredOnFull').style.display='none';document.getElementById('featuredOnMini').style.display='flex';localStorage.setItem('btc_featured_on_collapsed','1')" style="position:absolute;top:8px;right:10px;z-index:2;background:rgba(0,0,0,0.55);border:none;color:rgba(255,255,255,0.75);font-size:0.7rem;font-weight:700;cursor:pointer;padding:5px 9px;border-radius:8px;font-family:inherit;letter-spacing:0.3px;line-height:1;touch-action:manipulation;" title="Hide section">▲ hide</button>
                   <span style="font-size:0.7rem;font-weight:800;letter-spacing:2px;text-transform:uppercase;color:var(--text-faint,#475569);">As Featured On</span>
-                  <div style="display:flex;align-items:center;justify-content:center;gap:24px;flex-wrap:wrap;">
-                    <div style="opacity:0.8;display:flex;align-items:center;">
-                      <img src="https://www.plebunderground.com/logo-wordmark-dark-v3.png" alt="Pleb Underground" loading="lazy" style="height:clamp(60px,12vw,90px);width:auto;max-width:min(220px,42vw);object-fit:contain;filter:invert(1) brightness(0.9);" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Pleb Underground</span>
+                  <div id="featuredOnGrid">
+                    <div class="fo-logo fo-wordmark">
+                      <img data-src="/pleb-underground-logo.webp" alt="Pleb Underground" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Pleb Underground</span>
                     </div>
-                    <div style="width:1px;height:50px;background:rgba(255,255,255,0.1);"></div>
-                    <div style="opacity:0.8;display:flex;align-items:center;">
-                      <img src="/stackchain-magazine-logo.jpg" alt="Stackchain Magazine" loading="lazy" style="height:clamp(160px,32vw,260px);width:auto;max-width:min(480px,90vw);object-fit:contain;border-radius:6px;" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1.1rem;font-weight:800;">Stackchain Magazine</span>
+                    <div class="fo-logo fo-plate">
+                      <img data-src="/stackchain-magazine-logo.jpg" alt="Stackchain Magazine" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1.1rem;font-weight:800;">Stackchain Magazine</span>
+                    </div>
+                    <div class="fo-logo">
+                      <img data-src="/bitcoin-today-logo.webp" alt="Bitcoin Today" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">Bitcoin Today</span>
+                    </div>
+                    <div class="fo-logo fo-plate fo-crucible">
+                      <img data-src="/crucible-logo.jpg" alt="The Crucible" onerror="this.style.display='none';this.nextElementSibling.style.display='inline';"><span style="display:none;color:var(--text-muted);font-size:1rem;font-weight:700;">The Crucible</span>
                     </div>
                   </div>
                 </div>
+                <script>
+                /* As Featured On logos: the section is parsed in the Home flow, inside Chrome's
+                   lazy-load margin, before it is moved into the hidden #homeMore. Load each logo
+                   only once it is really on screen (not hidden, near the viewport). */
+                (function () {
+                    var imgs = document.querySelectorAll('#featuredOnSection img[data-src]');
+                    if (!imgs.length) return;
+                    function load(img) { var u = img.getAttribute('data-src'); if (!u) return; img.removeAttribute('data-src'); img.setAttribute('src', u); }
+                    function loadAll() { for (var i = 0; i < imgs.length; i++) load(imgs[i]); }
+                    if (typeof IntersectionObserver !== 'function') {
+                        if (document.readyState === 'complete') loadAll();
+                        else window.addEventListener('load', loadAll, { once: true });
+                        return;
+                    }
+                    var sec = document.getElementById('featuredOnSection');
+                    var io = new IntersectionObserver(function (entries) {
+                        // Only the newest record counts: the first one can say "visible" from
+                        // before the section was moved into the hidden #homeMore.
+                        var last = entries[entries.length - 1];
+                        if (!last || !last.isIntersecting || !sec.getClientRects().length) return;
+                        // On a slow phone the parser yields before the section is moved into
+                        // #homeMore, so it can look visible for a moment. Wait for the move.
+                        // #homeMore is parsed after this section, so "not there yet" also means not moved.
+                        if (sec.parentElement !== document.getElementById('homeMore')) return;
+                        loadAll(); io.disconnect();
+                    }, { rootMargin: '200px 0px' });
+                    // Observe the section: an <img> without src can be 0x0 and never "intersect".
+                    io.observe(document.getElementById('featuredOnSection'));
+                })();
+                </script>
                 <div id="featuredOnMini" style="display:none;align-items:center;gap:10px;padding:8px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;cursor:pointer;" onclick="document.getElementById('featuredOnFull').style.display='';document.getElementById('featuredOnMini').style.display='none';localStorage.removeItem('btc_featured_on_collapsed')">
                     <span style="font-size:1rem;">📣</span>
                     <span style="font-size:0.8rem;color:var(--text-muted);font-weight:600;flex:1;">As Featured On</span>
@@ -2092,7 +2534,10 @@
                 </div>
                 <script>if(localStorage.getItem('btc_guide_collapsed')==='1'){var _gf=document.getElementById('questGuideFull');var _gm=document.getElementById('questGuideMini');if(_gf)_gf.style.display='none';if(_gm)_gm.style.display='flex';}</script>
                 <div id="progressRings" style="margin-bottom:16px;"></div>
-                <section id="todayCard" aria-labelledby="todayCardTitle">
+                <!-- Christmas tree slot placeholder (December): seasonal-themes.js swaps in the real tree. -->
+                <div id="seasonalThemeSlot" aria-hidden="true"></div>
+                <section id="todayCard" aria-labelledby="todayHubLabel">
+                    <div id="todayHubLabel" class="today-hub-label">HUB</div>
                     <div id="todayFavorStrip" role="button" tabindex="0" onclick="if(window.todayEarnFavor)window.todayEarnFavor()">
                         <div id="todayFavorTitle">Satoshi's Favor</div>
                         <div id="todayFavorPoints">Earn Favor daily, payouts every epoch</div>
@@ -2125,6 +2570,7 @@
                             <button id="todayPredictBtn" class="today-tile" type="button" onclick="if(typeof showPricePrediction==='function')showPricePrediction()" aria-label="Predict Price" style="padding:12px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;touch-action:manipulation;-webkit-tap-highlight-color:rgba(247,147,26,0.2);"><span style="font-size:1.3rem;display:block;margin-bottom:2px;">📈</span>Predict Price<span id="predAccuracyLabel" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;"></span></button>
                             <button id="sayHiBtn" class="today-tile" type="button" onclick="if(typeof openSayHi==='function')openSayHi();else{window._pendingSayHi=true;if(window._loadDeferred)window._loadDeferred();}" aria-label="Say hi!" style="padding:12px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;touch-action:manipulation;-webkit-tap-highlight-color:rgba(247,147,26,0.2);"><span id="sayHiBtnEmoji" style="font-size:1.3rem;display:block;margin-bottom:2px;">👋</span><span id="sayHiBtnLabel">Say hi!</span><span id="sayHiBtnSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">to the community</span></button>
                             <button id="todayFlexBtn" class="today-tile" type="button" onclick="if(window.openTodayQuest)window.openTodayQuest('flex')" aria-label="Flex, 0 of 5" style="padding:12px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;touch-action:manipulation;-webkit-tap-highlight-color:rgba(247,147,26,0.2);"><span style="font-size:1.3rem;display:block;margin-bottom:2px;">🏆</span><span id="todayFlexLabel">Flex</span><span id="todayFlexSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">0/5</span></button>
+                            <button id="todayExploreBtn" class="today-tile" type="button" onclick="if(window.openExploreTopic)window.openExploreTopic()" aria-label="Explore the channel of the day: spend 1 minute in today's topic" title="Open the channel of the day and stay 1 minute to earn 50 XP and 1 OrangeTix." style="padding:12px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;touch-action:manipulation;-webkit-tap-highlight-color:rgba(247,147,26,0.2);"><span style="font-size:1.3rem;display:block;margin-bottom:2px;">🧭</span><span id="todayExploreLabel">Explore</span><span id="todayExploreSub" style="display:block;font-size:0.65rem;color:var(--text-faint);font-weight:500;margin-top:2px;">1 min</span></button>
                         </div>
                         <div id="todayTrifectaChooser" hidden role="group" aria-label="Quiz, Trivia, and Poll">
                             <button type="button" id="todayQuizBtn" onclick="if(window.openTodayQuest)window.openTodayQuest('quiz')">📝 Quiz</button>
@@ -2376,11 +2822,26 @@
     <script>
     (function(){
       var TOOL_IDS = ['aiToolsBtn', 'dashboardFloatBtn', 'lbFloatBtn'];
+      function railsCoverFabs() {
+        if (window.innerWidth < 1280) return false;
+        if (document.documentElement.classList.contains('bq-rails-off')) return false;
+        var home = document.getElementById('home');
+        if (home && home.classList.contains('bq-rails-off')) return false;
+        return true;
+      }
       function chatHidden() {
+        // Wide columns hide the chat button on purpose. That is not "chat is gone".
+        if (railsCoverFabs()) return false;
         var chat = document.getElementById('chatOverlayBtn');
         if (!chat) return true;
-        var cs = window.getComputedStyle(chat);
-        return cs.display === 'none' || cs.visibility === 'hidden';
+        // A stylesheet hide is not "chat is gone". Phones remove the floating
+        // button on purpose, and a wide-column layout can hide it the same way.
+        // Experience mode and other real hides set data-em-hidden or an
+        // important inline display.
+        if (chat.hasAttribute('data-em-hidden')) return true;
+        if (chat.style.getPropertyValue('display') === 'none' && chat.style.getPropertyPriority('display') === 'important') return true;
+        if (chat.style.getPropertyValue('visibility') === 'hidden' && chat.style.getPropertyPriority('visibility') === 'important') return true;
+        return false;
       }
       // A tool is offered unless experience mode or an important inline hide removed it.
       // The collapsed stylesheet rule is display:none !important with no inline style, so
@@ -2448,6 +2909,7 @@
       }
       syncChrome();
       watchChrome();
+      window.addEventListener('resize', syncChrome);
       document.addEventListener('DOMContentLoaded', function() {
         syncChrome();
         watchChrome();
@@ -2550,7 +3012,7 @@
     <!-- ranking.js: defer (not async) so it executes in document order after Firebase SDKs, before bundle -->
     <script src="/push-prefs.js?v=20261022_v2322" defer></script>
     <script src="/reset-reminders.js?v=20261109_v2535" defer></script>
-    <script src="/reset-reminder-ui.js?v=20261209_v2804" defer></script>
+    <script src="/reset-reminder-ui.js?v=20261210_v2860" defer></script>
     <script src="/username-repick.js?v=20261104_v2476" defer></script>
     <script src="/earn-xp-guide.js?v=20261026_v2382" defer></script>
     <script src="/referral-tiers.js?v=20261209_v2804" defer></script>
@@ -2560,11 +3022,11 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261209_v2833" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261209_v2808" defer fetchpriority="high"></script>
+    <script src="/ranking.js?v=20261219_v2870" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/bundle.min.js?v=20261219_v2870" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261209_v2804" defer></script>
+    <script src="/features.registry.js?v=20261210_v2860" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
@@ -2572,19 +3034,21 @@
     <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
     <script src="/tctv-drip.js?v=20261128_v2744" defer></script>
 
-    <script src="/today-card.js?v=20261209_v2804" defer></script>
+    <script src="/today-card.js?v=20261210_v2848" defer></script>
+    <script src="/explore-topic.js?v=20261209_v2846" defer></script>
     <script src="/citadel-spark.js?v=20261128_v2744" defer></script>
     <script src="/achievement-share.js?v=20261109_v2536" defer></script>
 
     <script src="/bip-breakthrough.js?v=20261105_v2499" defer></script>
-    <script src="/faction-race-prizes.js?v=20261105_v2505" defer></script>
+    <script src="/faction-race-prizes.js?v=20261216_v2861" defer></script>
     
     <script src="/miniapp-share.js?v=20261128_v2744" defer></script>
     <script src="/pvp-lobby-alert.js?v=20261118_v2605" defer></script>
     <script src="/patches.js?v=20261209_v2804" defer></script>
-    <script src="/onboarding.js?v=20261209_v2804" defer></script>
+    <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
-    <script src="/ads.js?v=20261209_v2806" defer></script>
+    <script src="/ads.js?v=20261209_v2845" defer></script>
+    <script src="/desktop-rails.js?v=20261219_v2869" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -2594,20 +3058,20 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261209_v2804',
+            'global-chat.js?v=20261219_v2871',
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261209_v2805',
+            'quests.js?v=20261218_v2868',
             'hot-topics.js?v=20261128_v2744',
             'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261128_v2744',
             'scholar.js?v=20261105_v2490','beats.js?v=20261128_v2744',
-            'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261128_v2744',
-            'notifications.js?v=20261209_v2804','gifting.js?v=20261128_v2746','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
+            'notifications.js?v=20261219_v2871','gifting.js?v=20261218_v2868','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
-            'meetup-builder.js?v=20260713','meetup-box.js?v=20260401','bitcoin-buddy.js?v=20261128_v2744',
+            'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261210_v2860',
             'timechain-tv.js?v=20261209_v2804',
             'learning-quests.js?v=20261026_v2377',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
@@ -2627,9 +3091,42 @@
             _priorityScripts.forEach(_injectScript);
             // Stagger the rest: 3 scripts every 100ms to avoid blocking main thread
             var i = 0;
+            // #chat deep link: hold back the three heaviest non-chat scripts until chat is
+            // idle (window load + idle, 8 s cap) or the user leaves #chat. A tap on a
+            // feature that needs one of them loads it right away (see _bqChatHoldRelease).
+            var _chatHold = /^#(chat|dms)(\/|$)/i.test(window.location.hash || '');
+            var _chatHeld = [];
+            function _isChatHeld(src) { return /^(quests|nacho-qa|timechain-tv)\.js/.test(src); }
+            function _releaseChatHold() {
+                if (!_chatHeld.length) return;
+                var held = _chatHeld;
+                _chatHeld = [];
+                _chatHold = false;
+                held.forEach(_injectScript);
+            }
+            window._bqChatHoldRelease = _releaseChatHold;
+            if (_chatHold) {
+                window.addEventListener('hashchange', function () {
+                    if (!/^#(chat|dms)(\/|$)/i.test(window.location.hash || '')) _releaseChatHold();
+                });
+                var _afterLoad = function () {
+                    var go = function () { setTimeout(_releaseChatHold, 1500); };
+                    if (typeof requestIdleCallback === 'function') requestIdleCallback(go, { timeout: 8000 });
+                    else setTimeout(go, 3000);
+                };
+                if (document.readyState === 'complete') _afterLoad();
+                else window.addEventListener('load', _afterLoad, { once: true });
+                setTimeout(_releaseChatHold, 20000);
+            }
             function _next() {
                 if (i >= _lazyScripts.length) return;
                 var batch = _lazyScripts.slice(i, i + 3);
+                if (_chatHold) {
+                    batch = batch.filter(function (src) {
+                        if (_isChatHeld(src)) { _chatHeld.push(src); return false; }
+                        return true;
+                    });
+                }
                 batch.forEach(_injectScript);
                 i += 3;
                 setTimeout(_next, 100);
@@ -2863,20 +3360,20 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2804'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261209_v2804'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2804'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261209_v2804'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261219_v2871'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261128_v2744', 'global-chat.js?v=20261219_v2871'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261219_v2871'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261219_v2871'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
-            'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261128_v2744'],
+            'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261219_v2871'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
             'proof-of-play': ['pvp.js?v=20261118_v2605', 'proof-of-play.js?v=20261119_v2682'],
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
             'learning-quests': ['learning-quests.js?v=20261026_v2377'],
-            'quests':        ['quests.js?v=20261209_v2805'],
-            'questhub':      ['quests.js?v=20261209_v2805'],
-            'app':           ['quests.js?v=20261209_v2805'],
+            'quests':        ['quests.js?v=20261218_v2868'],
+            'questhub':      ['quests.js?v=20261218_v2868'],
+            'app':           ['quests.js?v=20261218_v2868'],
             'timechain-tv':  ['timechain-tv.js?v=20261209_v2804'],
             'tv':            ['timechain-tv.js?v=20261209_v2804'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
