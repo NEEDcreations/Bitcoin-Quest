@@ -251,6 +251,7 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack',     emoji: '🐸', min: 2100000 },
     { name: 'UTXO Hero',      emoji: '🦸', min: 21000000 },
 ];
 
@@ -6569,7 +6570,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','UTXO Hero'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -15638,6 +15639,7 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'Pepe Stack': '2,100,000 XP. Stacked, rare, and unbothered. Next stop: UTXO Hero.',
         'UTXO Hero': '21,000,000 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';

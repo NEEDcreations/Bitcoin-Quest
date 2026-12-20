@@ -6,6 +6,7 @@
     var MAX_URL = 400;
     var LEVELS = [
         ['UTXO Hero', 21000000, '🦸'],
+        ['Pepe Stack', 2100000, '🐸'],
         ['Satoshi', 210000, '👑'],
         ['Cypherpunk', 133337, '🔒'],
         ['Sovereign', 100000, '🏴'],

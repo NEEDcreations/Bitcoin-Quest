@@ -464,7 +464,7 @@ exports.SOLVER_NAME_RE = SOLVER_NAME_RE;
 const LEVEL_TIERS = {
   'level_up': ['Pleb','Pleb II','Pleb III','Stacker','Stacker II','Stacker III'],
   'level_up_5': ['Maxi','Maxi II','Maxi III'],
-  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','UTXO Hero'],
+  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'],
 };
 
 // Minimum XP thresholds per level (must match client LEVELS array)
@@ -474,7 +474,7 @@ const LEVEL_MIN_POINTS = {
   'Stacker': 500, 'Stacker II': 1913, 'Stacker III': 2016,
   'Maxi': 2140, 'Maxi II': 6102, 'Maxi III': 8888,
   'Papa John': 10000, 'Full Node': 18333, 'Whale': 50000,
-  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000, 'UTXO Hero': 21000000,
+  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000, 'Pepe Stack': 2100000, 'UTXO Hero': 21000000,
 };
 
 // Normie and Curious stay off LEVEL_TIERS because they award 0.
