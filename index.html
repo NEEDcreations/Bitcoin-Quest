@@ -930,6 +930,14 @@
                 overflow-x: hidden; overflow-y: auto; text-align: left; scrollbar-width: thin;
                 font-size: .9rem; color: var(--text);
             }
+            /* The price ticker adds 32px above Home, so the rails start 48px down
+               (32px ticker + 16px Home padding). With height 100vh - 32px the bottom
+               16px of the right rail, where the home ad sits, fell below the viewport.
+               Size the rails to the space left under their real top while the ticker shows. */
+            html:not(.bq-rails-off) body.ticker-visible #home:not(.bq-rails-off) .bq-rail {
+                height: calc(100vh - 64px); height: calc(100dvh - 64px);
+                max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px);
+            }
             /* Match the styles desktop-rails.js injects once it loads, so the columns
                and the center column do not move when it adds .bq-rails-on / .bq-rails-compact. */
             html:not(.bq-rails-off) #home:not(.bq-rails-off) .bq-rail-card { padding: 14px; }
@@ -3060,7 +3068,7 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261220_v2882" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/ranking.js?v=20261220_v2884" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/bundle.min.js?v=20261220_v2882" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
@@ -3086,7 +3094,7 @@
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261220_v2872" defer></script>
+    <script src="/desktop-rails.js?v=20261220_v2884" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>

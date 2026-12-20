@@ -120,6 +120,9 @@
                 'position:sticky;top:16px;align-self:flex-start;height:calc(100vh - 32px);height:calc(100dvh - 32px);' +
                 'max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-x:hidden;overflow-y:auto;text-align:left;' +
                 'scrollbar-width:thin;font-size:.9rem;color:var(--text)}' +
+            // Ticker on: rails start 48px down, so leave 64px (48 top + 16 bottom).
+            'body.ticker-visible #home.bq-rails-on .bq-rail{height:calc(100vh - 64px);height:calc(100dvh - 64px);' +
+                'max-height:calc(100vh - 64px);max-height:calc(100dvh - 64px)}' +
             '.bq-rail-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:14px;min-width:0}' +
             '.bq-rail-fill{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}' +
             '.bq-rail-card h3{margin:0 0 10px;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
