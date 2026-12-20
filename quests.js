@@ -7012,6 +7012,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -7113,8 +7115,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -7127,7 +7141,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -7188,7 +7211,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -7199,6 +7226,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
