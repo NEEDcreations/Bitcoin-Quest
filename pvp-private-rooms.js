@@ -65,6 +65,7 @@
         wrap.setAttribute('role', 'radiogroup');
         wrap.setAttribute('aria-label', 'Match type');
         wrap.appendChild(el('div', 'color:var(--text-muted,#aaa);font-size:0.75rem;font-weight:800;margin-bottom:6px;', 'Match type'));
+        wrap.appendChild(el('div', 'color:var(--text-faint,#888);font-size:0.72rem;margin-bottom:6px;', 'Private room battles give no XP, badges or other rewards. Ranked only means the result counts on the PvP leaderboard.'));
         var row = el('div', 'display:flex;gap:8px;');
         var opts = [];
         [[false, '🎮 Unranked', 'Casual, not on the leaderboard'], [true, '🏆 Ranked', 'Counts on the PvP leaderboard']].forEach(function (o) {
@@ -188,6 +189,9 @@
         var modeRow = el('div', 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;');
         modeRow.id = 'bqRoomModeRow';
         head.appendChild(title); head.appendChild(codeLine); head.appendChild(info); head.appendChild(modeRow);
+        var noRewardNote = el('div', 'color:var(--text-faint,#888);font-size:0.72rem;margin-top:6px;', 'Private room battles give no XP, badges or other rewards. Ranked only counts on the PvP leaderboard: the first 3 ranked battles per pair of players each day.');
+        noRewardNote.id = 'bqRoomNoRewardNote';
+        head.appendChild(noRewardNote);
         box.appendChild(head);
 
         var actions = el('div', 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;');

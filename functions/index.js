@@ -210,6 +210,7 @@ const { resolveLnurlInvoice, normalizeLnAddress, RESOLVE_ERROR } = require('./sr
 const pvpFlow = require('./src/pvpFlow');
 const pvpPairLock = require('./src/pvpPairLock');
 const pvpPrivateRooms = require('./src/pvpPrivateRooms');
+const { offsetDateKey } = require('./src/offsetDay');
 const guestPolicy = require('./src/guestPolicy');
 const badgeRules = require('./src/badgeRules');
 const { grantFamily, familyFor } = require('./src/grantBadge');
@@ -5164,6 +5165,7 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
     }
     const matchRef = db.collection('pvp_matches').doc(); // pre-generate ID
     let roomRankedNow = false; // private rooms: fail closed to unranked
+    let roomPairCappedNow = false; // ranked, but the pair already had 3 ranked today
     let challengedUid = '';
     let challengerName = 'A Bitcoiner';
     let opponentName = 'Opponent';
@@ -5204,6 +5206,27 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
                 throw new functionsV1.https.HttpsError('failed-precondition', roomCheck.why === 'closed' ? 'This room is closed.' : 'Both players must be in the room.');
             }
             roomRankedNow = pvpPrivateRooms.planRoomMatchMode(roomNow, p1Uid, callerUid, createNow).ranked === true;
+        }
+        // Win-trading guard: only the first 3 ranked private matches per pair
+        // per reward day count on the leaderboard; later ones are unranked.
+        // Read here (all reads before writes); the count is written below.
+        let pairCapRef = null;
+        let pairCapPlan = null;
+        let pairCapDay = '';
+        roomPairCappedNow = false;
+        if (roomCtx && roomRankedNow) {
+            pairCapDay = offsetDateKey(createNow);
+            const pairCapId = pvpPrivateRooms.pairRankedDayDocId(p1Uid, callerUid, pairCapDay);
+            let pairCapSnap = null;
+            if (pairCapId) {
+                pairCapRef = db.collection(pvpPrivateRooms.PAIR_COUNT_COL).doc(pairCapId);
+                pairCapSnap = await tx.get(pairCapRef);
+            }
+            pairCapPlan = pvpPrivateRooms.planPairRankedCap(pairCapSnap, pairCapId ? pairCapDay : '');
+            if (pairCapPlan.ranked !== true) {
+                roomRankedNow = false;
+                roomPairCappedNow = pairCapPlan.capped === true;
+            }
         }
         const pairLock = await pvpPairLock.readPairLock(tx, db, p1Uid, callerUid, createNow);
         if (pairLock.liveMatchId) {
@@ -5271,6 +5294,14 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
             // Ranked vs unranked (Phil, Dec 20, 2026): stamped once, at create.
             // Ranked only if the room is ranked and both players agreed to it.
             matchDoc.privateRanked = roomRankedNow; keyDoc.privateRanked = roomRankedNow;
+            if (roomPairCappedNow) { matchDoc.privatePairCapped = true; keyDoc.privatePairCapped = true; }
+        }
+        if (pairCapRef && pairCapPlan && pairCapPlan.ranked === true) {
+            tx.set(pairCapRef, {
+                count: pairCapPlan.count,
+                day: pairCapDay,
+                updatedAtMs: createNow,
+            }, { merge: true });
         }
         tx.set(matchRef, matchDoc);
 
@@ -6012,16 +6043,17 @@ exports.onPvpMatchFinished = onDocumentUpdated({
         const stampSnap = await db.collection('pvp_answer_keys').doc(matchId).get();
         const stampKey = stampSnap.exists ? (stampSnap.data() || {}) : {};
         const stamp = pvpFlow.readGuestStamp(stampSnap.exists ? stampSnap.data() : null);
-        // Unranked private room matches count for no PvP badge (pvpPlayed etc.).
-        const unrankedPrivate = !pvpPrivateRooms.matchCountsOnLeaderboard(stampKey);
+        // Private room matches, ranked or unranked, count for no PvP badge
+        // and no pvpPlayed / combo credit (Phil, Nov 18 and Dec 3, 2026).
+        const privateNoRewards = pvpPrivateRooms.givesNoRewards(stampKey);
         // A guest match grants no badge family to either side.
         const badgePlan = pvpFlow.planPvpBadgeGrants(sideUids, stamp);
-        const skipUids = unrankedPrivate ? sideUids : badgePlan.skipUids;
+        const skipUids = privateNoRewards ? sideUids : badgePlan.skipUids;
         const rewardUids = badgePlan.rewardUids;
         await activityCounters.recordPvpPlayed(db, admin, after, matchId, { skipUids: skipUids, guestMatch: stamp.guestMatch });
         // pvpWins, pvpPlayed and pvpBestStreak (Hot Streak, Unstoppable).
         // awardBadge re-checks each counter on the fresh user doc.
-        for (let ri = 0; !unrankedPrivate && ri < rewardUids.length; ri++) {
+        for (let ri = 0; !privateNoRewards && ri < rewardUids.length; ri++) {
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpWins'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpPlayed'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpBestStreak'));
@@ -9357,6 +9389,9 @@ async function settlePvpMatch(matchId, after) {
     const keySnap = await db.collection('pvp_answer_keys').doc(matchId).get();
     const keyData = keySnap.exists ? keySnap.data() : {};
     const ids = keyData.playerUids || null;
+    // Private room matches, ranked or unranked, give no XP and no OrangeTix
+    // (Phil, Nov 18 and Dec 3, 2026). Only the server-written key decides.
+    const privateNoRewards = pvpPrivateRooms.givesNoRewards(keyData);
     if (!ids || !ids.player1 || !ids.player2) return;
     const p1 = after.player1 || {};
     const p2 = after.player2 || {};
@@ -9406,7 +9441,7 @@ async function settlePvpMatch(matchId, after) {
             const pvpLedger = ledgerSnaps[i].exists ? (ledgerSnaps[i].data() || {}) : {};
             const pvpBlocked = !!(pvpUser.ban_reason) || pvpUser.banned === true || pvpUser.satsDisabled === true || pvpLedger.banned === true;
             const xpPlan = planXpGrant({
-                base: pvpBlocked ? 0 : p.points,
+                base: (pvpBlocked || privateNoRewards) ? 0 : p.points,
                 user: pvpUser,
                 now: Date.now(),
                 dailyUsed: used,
@@ -9417,7 +9452,7 @@ async function settlePvpMatch(matchId, after) {
                 dailyXp: xpPlan.dailyXp,
             };
             const write = pvpFlow.planXpWrite(grant.awarded);
-            const ticket = pvpFlow.planWinTicket(Object.assign({}, p, {
+            const ticket = privateNoRewards ? { tickets: 0, reason: 'private_room' } : pvpFlow.planWinTicket(Object.assign({}, p, {
                 ticketClaimedToday: ticketSnaps[i].exists,
             }));
             const upd = {};
@@ -9429,6 +9464,7 @@ async function settlePvpMatch(matchId, after) {
             const skipAnonStats = plan.guestMatch === true || stamp.guestMatch === true
                 || (p.uid === ids.player1 ? stamp.player1 : stamp.player2) === true
                 // Unranked private room match: no W/L, no streak change (fail closed).
+                // Ranked private matches still count W/L and streaks.
                 || !pvpPrivateRooms.matchCountsOnLeaderboard(keyData);
             if (!skipAnonStats) {
                 if (p.pvpWins) upd.pvpWins = admin.firestore.FieldValue.increment(p.pvpWins);
@@ -9478,8 +9514,10 @@ async function settlePvpMatch(matchId, after) {
         }, { merge: true });
         return true;
     });
-    if (wrote && plan.shout && plan.shout.post) {
-        try { await postNachoPvpMessage(plan.shout); }
+    // No Nacho result shout in global chat for private room matches.
+    const shoutPlan = privateNoRewards ? null : plan.shout;
+    if (wrote && shoutPlan && shoutPlan.post) {
+        try { await postNachoPvpMessage(shoutPlan); }
         catch (e) { console.warn('[pvp] result shout failed'); }
     }
 }

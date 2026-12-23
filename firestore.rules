@@ -1696,6 +1696,12 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Ranked private matches per pair per reward day (win-trading guard,
+    // pvpCreateMatch). Server-only.
+    match /pvp_private_ranked_pairs/{docId} {
+      allow read, write: if false;
+    }
+
     match /pvp_played/{matchId} {
       allow read, write: if false;
     }

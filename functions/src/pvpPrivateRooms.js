@@ -18,8 +18,12 @@
 //   a reporter cannot fake the context.
 // - Battles reuse pvpCreateMatch with a roomId: the waiting entry lives in
 //   pvp_private_rooms/{roomId}/lobby/{uid} instead of the public lobby, and
-//   every other rule (pair lock, hourly caps, guest stamps, server questions,
-//   rewards) is the normal PvP path.
+//   every other rule (pair lock, hourly caps, guest stamps, server questions)
+//   is the normal PvP path. Rewards are not: every private room match, ranked
+//   or unranked, gives no XP, no OrangeTix, no PvP badges and no other reward
+//   (Phil, Nov 18 and Dec 3, 2026). Ranked only means the match counts on the
+//   PvP leaderboard (Phil, Dec 20, 2026), and only the first
+//   RANKED_PAIR_PER_DAY ranked matches per pair of players per reward day do.
 
 const crypto = require('crypto');
 const pvpFlow = require('./pvpFlow');
@@ -134,12 +138,62 @@ function planRoomMatchMode(room, p1Uid, p2Uid, nowMs) {
     return { ranked: true, why: 'agreed' };
 }
 
-// Pure: does this settled match count on the PvP leaderboard (W/L, streaks,
-// PvP badges)? Public matches always do. Private room matches only when the
-// server stamped privateRanked === true on the answer key at create time.
+// Pure: is this a private room match? Decided only from the server-written
+// answer key (clients cannot read or write pvp_answer_keys). A key that
+// carries either private stamp counts as private.
+function isPrivateRoomMatch(keyData) {
+    if (!keyData || typeof keyData !== 'object') return false;
+    if (typeof keyData.privateRoomId === 'string' && keyData.privateRoomId) return true;
+    return Object.prototype.hasOwnProperty.call(keyData, 'privateRanked');
+}
+
+// Pure: does this settled match count on the PvP leaderboard (W/L, streaks)?
+// Public matches always do. Private room matches only when the server stamped
+// privateRanked === true on the answer key at create time. Leaderboard only:
+// no private room match gives rewards or PvP badges (see givesNoRewards).
 function matchCountsOnLeaderboard(keyData) {
-    if (!keyData || !keyData.privateRoomId) return true;
+    if (!isPrivateRoomMatch(keyData)) return true;
     return keyData.privateRanked === true;
+}
+
+// Pure: private room matches (ranked or unranked) give no XP, OrangeTix, PvP
+// badges, pvpPlayed credit or combo credit. Public matches are unchanged.
+function givesNoRewards(keyData) {
+    return isPrivateRoomMatch(keyData);
+}
+
+// ---- Win-trading guard for ranked private matches ----
+// Only the first RANKED_PAIR_PER_DAY ranked private matches between the same
+// two players per reward day (offsetDateKey, 5 AM UTC) count on the
+// leaderboard. Later ones are played as unranked. Counted at create, in the
+// pvpCreateMatch transaction, on one server-only doc per pair and day
+// (pvp_private_ranked_pairs). The pair id is order-independent (same hash as
+// the pair lock). Fail closed: anything unreadable or odd -> unranked.
+const RANKED_PAIR_PER_DAY = 3;
+const PAIR_COUNT_COL = 'pvp_private_ranked_pairs';
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function pairRankedDayDocId(uidA, uidB, dayKey) {
+    const a = typeof uidA === 'string' ? uidA : '';
+    const b = typeof uidB === 'string' ? uidB : '';
+    if (!a || !b || a === b || typeof dayKey !== 'string' || !DAY_RE.test(dayKey)) return '';
+    return pvpFlow.pvpPairLockId(a, b) + '_' + dayKey;
+}
+
+// Pure: snap is the counter doc snapshot read in the create transaction (or
+// null when no doc id could be built). Returns whether this match is ranked
+// and the new count to write.
+function planPairRankedCap(snap, dayKey) {
+    if (!snap || !dayKey) return { ranked: false, capped: true, why: 'unreadable', count: null };
+    if (!snap.exists) return { ranked: true, capped: false, why: 'first', count: 1 };
+    const d = snap.data() || {};
+    const used = d.count;
+    if (typeof used !== 'number' || !Number.isInteger(used) || used < 0) {
+        return { ranked: false, capped: true, why: 'bad_count', count: null };
+    }
+    if (d.day != null && d.day !== dayKey) return { ranked: false, capped: true, why: 'bad_day', count: null };
+    if (used >= RANKED_PAIR_PER_DAY) return { ranked: false, capped: true, why: 'pair_cap', count: null };
+    return { ranked: true, capped: false, why: 'under_cap', count: used + 1 };
 }
 
 function roomOpen(room, nowMs) {
@@ -936,5 +990,11 @@ module.exports = {
     hasAgreed: hasAgreed,
     planRoomMatchMode: planRoomMatchMode,
     matchCountsOnLeaderboard: matchCountsOnLeaderboard,
+    isPrivateRoomMatch: isPrivateRoomMatch,
+    givesNoRewards: givesNoRewards,
+    RANKED_PAIR_PER_DAY: RANKED_PAIR_PER_DAY,
+    PAIR_COUNT_COL: PAIR_COUNT_COL,
+    pairRankedDayDocId: pairRankedDayDocId,
+    planPairRankedCap: planPairRankedCap,
     makePvpRoomHandlers: makePvpRoomHandlers,
 };

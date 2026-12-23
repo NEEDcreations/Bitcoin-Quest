@@ -46,6 +46,10 @@
 
     function pvpGuestBanner() {
         if (!isPvpGuest()) return '';
+        // Private rooms: no match there earns anything, so no reward promise.
+        if (pvpState.roomId) {
+            return '<div style="margin:10px 0 0;padding:8px 12px;border:1px solid rgba(247,147,26,0.35);border-radius:8px;color:#fbbf24;font-size:0.8rem;text-align:center;line-height:1.4;">Playing as a guest. Private room battles give no XP, badges or other rewards.</div>';
+        }
         return '<div style="margin:10px 0 0;padding:8px 12px;border:1px solid rgba(247,147,26,0.35);border-radius:8px;color:#fbbf24;font-size:0.8rem;text-align:center;line-height:1.4;">Playing as a guest. Log in to earn XP, badges, OrangeTix and sats, and to chat.</div>';
     }
 
@@ -53,6 +57,9 @@
         // The server stamps guest status when the match starts. Signing in
         // later does not change what this match earns.
         var stampedGuest = pvpState.myStampGuest === true;
+        if (pvpState.matchPrivateRoom === true) {
+            return '<div id="pvpPrivateRewardNote" style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Private room battle: no XP, badges or other rewards.</div>';
+        }
         if (!isPvpGuest() && !stampedGuest) {
             if (pvpState.matchGuest === true) {
                 return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Your opponent played as a guest, so this match earns no XP, badges or stats.</div>';
@@ -1496,6 +1503,7 @@
                 if (data[oppKey] && data[oppKey].name) pvpState.opponentName = String(data[oppKey].name);
                 if (data[myKey] && data[myKey].name) pvpState.myName = String(data[myKey].name);
                 pvpState.matchGuest = data.guestMatch === true;
+                pvpState.matchPrivateRoom = !!data.privateRoomId;
                 pvpState.myStampGuest = !!(data[myKey] && data[myKey].guest === true);
 
                 pvpState.myScore = data[myKey].score;
@@ -1866,7 +1874,8 @@
         var line = document.getElementById('pvpRewardLine');
         if (line && reward && !line.getAttribute('data-set')) {
             line.setAttribute('data-set', '1');
-            if (reward.points > 0) line.textContent = '+' + reward.points + ' XP';
+            if (matchData.privateRoomId) line.textContent = 'Private room battle: no XP, badges or other rewards';
+            else if (reward.points > 0) line.textContent = '+' + reward.points + ' XP';
             else if (reward.outcome === 'void') line.textContent = 'No XP for this match';
             else line.textContent = 'Match recorded';
         }
@@ -1892,9 +1901,17 @@
 
     // Private rooms: say whether this match counted on the PvP leaderboard.
     // The server stamps privateRanked when the match is created; only true is Ranked.
+    // privatePairCapped: the room match would have been ranked, but these two
+    // players already had 3 ranked matches today, so it is played as unranked.
     function pvpRoomModeNote(matchData) {
         if (!matchData || !matchData.privateRoomId) return '';
         var ranked = matchData.privateRanked === true;
+        var capped = !ranked && matchData.privatePairCapped === true;
+        if (capped) {
+            return '<div id="pvpRoomModeResult" data-mode="unranked" data-reason="pair-cap" style="display:inline-block;padding:5px 12px;border-radius:999px;font-size:0.75rem;font-weight:800;margin-bottom:12px;background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;">' +
+                '🎮 UNRANKED · not counted: you two already played 3 ranked matches today' +
+                '</div><br>';
+        }
         return '<div id="pvpRoomModeResult" data-mode="' + (ranked ? 'ranked' : 'unranked') + '" style="display:inline-block;padding:5px 12px;border-radius:999px;font-size:0.75rem;font-weight:800;margin-bottom:12px;' +
             (ranked ? 'background:rgba(247,147,26,0.18);border:1px solid var(--accent,#f7931a);color:var(--accent,#f7931a);'
                     : 'background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;') + '">' +
@@ -2030,6 +2047,8 @@
     // PVP BADGE CHECKING
     // =============================================
     function checkPVPBadges() {
+        // Private room matches give no badges, so no "Badge Earned" toast after one.
+        if (pvpState.matchPrivateRoom === true) return;
         var counted = serverPvpWins();
         if (!counted) return;
         PVP_BADGE_DEFS.forEach(function(b) {

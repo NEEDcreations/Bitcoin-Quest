@@ -290,18 +290,20 @@ test('lock: a host mode change after the match started does not change the start
     assert.strictEqual(rooms.matchCountsOnLeaderboard(key2), false, 'started unranked match stays unranked');
 });
 
-test('settle: ranked updates W/L + streaks + PvP badges; unranked is excluded (wiring)', function () {
+test('settle: ranked updates W/L + streaks; unranked is excluded; no private match gets badges or rewards (wiring)', function () {
     const idx = read('functions/index.js');
     const settle = idx.slice(idx.indexOf('async function settlePvpMatch'), idx.indexOf('const { createLobbyPush }'));
     const skip = settle.slice(settle.indexOf('const skipAnonStats'), settle.indexOf('if (!skipAnonStats)'));
     assert.ok(skip.indexOf('!pvpPrivateRooms.matchCountsOnLeaderboard(keyData)') !== -1, 'unranked private skips pvpWins/pvpLosses/streaks');
     assert.ok(settle.indexOf('upd.pvpWins') > settle.indexOf('if (!skipAnonStats)'));
     assert.ok(settle.indexOf('planStreakUpdate') > settle.indexOf('if (!skipAnonStats)'));
-    assert.ok(settle.indexOf('planXpGrant(') !== -1 && settle.indexOf('planXpGrant(') < settle.indexOf('const skipAnonStats'));
+    assert.ok(settle.indexOf('const privateNoRewards = pvpPrivateRooms.givesNoRewards(keyData);') !== -1, 'rewards decided from the server key');
+    assert.ok(settle.indexOf('base: (pvpBlocked || privateNoRewards) ? 0 : p.points,') !== -1, 'no XP in private rooms');
+    assert.ok(settle.indexOf("const ticket = privateNoRewards ? { tickets: 0, reason: 'private_room' } : pvpFlow.planWinTicket(") !== -1, 'no win ticket in private rooms');
     const fin = idx.slice(idx.indexOf('exports.onPvpMatchFinished'), idx.indexOf('exports.onUserDocCreated'));
-    assert.ok(fin.indexOf('const unrankedPrivate = !pvpPrivateRooms.matchCountsOnLeaderboard(stampKey);') !== -1);
-    assert.ok(fin.indexOf('const skipUids = unrankedPrivate ? sideUids : badgePlan.skipUids;') !== -1, 'pvpPlayed not bumped');
-    assert.ok(fin.indexOf("for (let ri = 0; !unrankedPrivate && ri < rewardUids.length; ri++) {") !== -1, 'no PvP badge grants');
+    assert.ok(fin.indexOf('const privateNoRewards = pvpPrivateRooms.givesNoRewards(stampKey);') !== -1);
+    assert.ok(fin.indexOf('const skipUids = privateNoRewards ? sideUids : badgePlan.skipUids;') !== -1, 'pvpPlayed not bumped');
+    assert.ok(fin.indexOf("for (let ri = 0; !privateNoRewards && ri < rewardUids.length; ri++) {") !== -1, 'no PvP badge grants');
     assert.ok(settle.indexOf("db.collection('pvp_answer_keys').doc(matchId).get()") !== -1);
 });
 
