@@ -297,7 +297,7 @@ test('faction approve: creates claimable cipher_wins rows for claimCipherWin, pa
     const res = await factionFn().run(APPROVE, ADMIN);
     assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
     const rows = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; });
-    assert.strictEqual(rows.length, 2);
+    assert.strictEqual(rows.length, 4, 'two recipients, two parts each (two-month split)');
     rows.forEach(function (k) {
         const r = fake.db.store[k];
         assert.strictEqual(r.status, 'claimable');
@@ -305,7 +305,8 @@ test('faction approve: creates claimable cipher_wins rows for claimCipherWin, pa
         assert.strictEqual(r.adminApproved, true);
         assert.ok(!r.sharedBudgetMonth);
     });
-    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].amount, 100000, 'F7: capped at the monthly budget');
+    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].amount, 50000, 'F7: capped at the monthly budget, then part 1 of 2');
+    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1_p2'].amount, 50000, 'part 2 of the capped share');
     assert.strictEqual(committed(), 1000, 'approval does not change the monthly counter');
     const jobs = read('functions/src/factionRaceJobs.js');
     const body = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'), jobs.indexOf('return { onFactionTotalsWritten'));
@@ -319,7 +320,7 @@ test('faction approve: idempotent, a second approve creates no duplicate rows an
     fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status = 'paid';
     const res2 = await fn.run(APPROVE, ADMIN);
     const rows = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; });
-    assert.strictEqual(rows.length, 2);
+    assert.strictEqual(rows.length, 4);
     assert.ok(res2.results.every(function (r) { return r.status === 'already_approved'; }), JSON.stringify(res2.results));
     assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status, 'paid');
 });
@@ -428,7 +429,7 @@ test('R2: cipher_wins rows and the audit row commit in one transaction; a failed
     assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 0, 'no cipher_wins rows without the audit row');
     // Retry after the failure creates rows and the audit row together.
     await fn.run(APPROVE, ADMIN);
-    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 2);
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 4, 'two recipients x two parts');
     assert.ok(fake.db.store['admin_audit_log/faction_payout_approved_' + RACE + '_b1']);
 });
 
@@ -437,13 +438,13 @@ test('F7: approval caps a stored share above the monthly budget and records the 
     resetDb(Object.assign(raceSeed(), monthDoc(1000)));
     const res = await factionFn().run(APPROVE, ADMIN);
     const w = fake.db.store['cipher_wins/frace_race1_winners_winuser1'];
-    assert.strictEqual(w.amount, budget.CAP_SATS);
+    assert.strictEqual(w.amount + fake.db.store['cipher_wins/frace_race1_winners_winuser1_p2'].amount, budget.CAP_SATS, 'both parts together = the capped share');
     const row = res.results.filter(function (r) { return r.id === 'frace_race1_winners_winuser1'; })[0];
     assert.strictEqual(row.sats, budget.CAP_SATS);
     assert.strictEqual(row.cappedSats, 21000);
     assert.strictEqual(row.uncappedSats, 121000);
     assert.strictEqual(fake.db.store['faction_race_results/' + RACE + '/payouts/frace_race1_winners_winuser1'].cappedSats, 21000);
-    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_losers_loseuser1'].amount, 210, 'shares under the cap unchanged');
+    assert.strictEqual(fake.db.store['cipher_wins/frace_race1_losers_loseuser1'].amount + fake.db.store['cipher_wins/frace_race1_losers_loseuser1_p2'].amount, 210, 'shares under the cap unchanged');
 });
 
 function bigRaceSeed(nLosers) {
@@ -485,16 +486,16 @@ test('L1: approval is split into batches of at most 200 recipients, each transac
     assert.strictEqual(res.results.length, 451);
     assert.strictEqual(res.failed, 0, JSON.stringify(res.results.filter(function (r) { return !r.ok; }).slice(0, 3)));
     assert.strictEqual(txCount, 3, '451 recipients = 3 batches of at most 200');
-    writesPerTx.forEach(function (w) { assert.ok(w <= 201 && w < 500, 'docs written in one transaction: ' + w); });
+    writesPerTx.forEach(function (w) { assert.ok(w <= 401 && w < 500, 'docs written in one transaction (200 recipients x 2 parts + audit): ' + w); });
     const audits = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('admin_audit_log/faction_payout_approved_') === 0; }).sort();
     assert.deepStrictEqual(audits, [1, 2, 3].map(function (n) { return 'admin_audit_log/faction_payout_approved_' + RACE + '_b' + n; }));
     assert.strictEqual(audits.reduce(function (n, k) { return n + fake.db.store[k].created; }, 0), 451);
-    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451);
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451 * 2, 'two parts per recipient');
     // Retry: no duplicates, every row already_approved, audit rows kept.
     fake.db.store[audits[1]].adminUid = 'first-admin';
     const res2 = await fn.run(APPROVE, ADMIN);
     assert.ok(res2.results.every(function (r) { return r.status === 'already_approved'; }));
-    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451);
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451 * 2);
     assert.strictEqual(fake.db.store[audits[1]].adminUid, 'first-admin');
 });
 

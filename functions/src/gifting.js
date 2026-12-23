@@ -1400,6 +1400,17 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         if (win.status === 'paid') throw httpsError('already-exists', 'Already paid');
         if (win.status === 'paying') throw httpsError('failed-precondition', 'A payment is already in progress. Wait a minute and try again.');
         if (win.status === 'unknown') throw httpsError('failed-precondition', 'This payment needs Phil to confirm it before it can be claimed again.');
+        // Faction race part 2 of 2 (Phil, Dec 23): not claimable before 00:00 ET
+        // on the 1st of the month after approval. A missing or bad date fails closed.
+        if (win.source === 'faction_race' && Number(win.installment) === 2) {
+            const from = Number(win.claimableFromMs);
+            if (!Number.isFinite(from) || from <= 0 || Date.now() < from) {
+                const P = require('./factionRacePrizes');
+                throw httpsError('failed-precondition', Number.isFinite(from) && from > 0
+                    ? 'Part 2 of your faction race prize can be claimed from ' + P.firstDayLabel(/^\d{4}-\d{2}$/.test(String(win.secondMonth || '')) ? win.secondMonth : P.nextMonthKey(P.etMonthKey(from - 1))) + ' (Eastern time).'
+                    : 'This prize is waiting for Phil to pay it.');
+            }
+        }
         if (win.status === monthlyBudget.FACTION_HOLD_STATUS) {
             if (!monthlyBudget.factionHoldIsReady(win, budgetPre.monthKey)) {
                 budgetState.factionHeld = true;
@@ -1627,7 +1638,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
 });
 
 function winForUser(id, data) {
-    return {
+    const out = {
         id: id,
         amount: data.amount || 0,
         status: data.status || 'pending',
@@ -1635,11 +1646,26 @@ function winForUser(id, data) {
         keySentByName: data.keySentByName || '',
         createdAt: data.createdAt && data.createdAt.toMillis ? data.createdAt.toMillis() : null,
     };
+    // Faction race two-month split: tell the player which part and when part 2 opens.
+    if (data.source === 'faction_race' && data.installments === 2) {
+        out.factionInstallment = Number(data.installment) || 1;
+        out.factionInstallments = 2;
+        out.factionShareSats = Number(data.shareSats) || 0;
+        out.factionFirstMonth = String(data.installmentMonth || '');
+        out.factionSecondMonth = String(data.secondMonth || '');
+        if (Number(data.installment) === 2) {
+            const from = Number(data.claimableFromMs);
+            out.factionClaimableFromMs = Number.isFinite(from) && from > 0 ? from : null;
+            out.factionLocked = !(out.factionClaimableFromMs && Date.now() >= out.factionClaimableFromMs);
+        }
+    }
+    return out;
 }
 
 const listMyCipherWins = functionsV1.https.onCall(async (data, context) => {
     const uid = requireUser(context);
-    const snap = await db.collection('cipher_wins').where('uid', '==', uid).orderBy('createdAt', 'desc').limit(30).get();
+    // Part 2 rows are created in the same approval as part 1, so allow for them.
+    const snap = await db.collection('cipher_wins').where('uid', '==', uid).orderBy('createdAt', 'desc').limit(60).get();
     return { wins: snap.docs.map(function(d) { return winForUser(d.id, d.data()); }) };
 });
 

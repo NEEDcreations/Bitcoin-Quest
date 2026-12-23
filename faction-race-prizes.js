@@ -62,20 +62,38 @@
     // ── Admin: payout breakdown + Approve & pay ──
     function call(name, data) { return firebase.functions().httpsCallable(name)(data || {}); }
 
-    function potTable(title, pot, statusById, raceId, side) {
+    function monthName(k) {
+        var M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+        var p = String(k || '').split('-');
+        return M[Number(p[1]) - 1] ? M[Number(p[1]) - 1] + ' ' + p[0] : '';
+    }
+
+    function potTable(title, pot, statusById, raceId, side, split) {
+        split = split || {};
+        var m1 = monthName(split.firstMonth) || 'the approval month';
+        var m2 = monthName(split.secondMonth) || 'the next month';
         pot = pot || { recipients: [], excluded: [] };
         var h = '<div style="font-weight:800;margin:10px 0 4px;">' + esc(title) + ' · pot of sats ' + fmt(pot.pot) + ' · allocated ' + fmt(pot.satsTotal) +
             (pot.balanced ? ' ✅' : ' ⚠️ does not add up') + '</div>';
         if (pot.cappedUnspentSats > 0) {
             h += '<div style="font-size:.7rem;color:var(--text-muted);margin-bottom:4px">' + fmt(pot.cappedUnspentSats) + ' sats stay unspent: no share can be above the ' + fmt(pot.shareCapSats) + ' sats monthly budget.</div>';
         }
-        h += '<div style="overflow-x:auto"><table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="text-align:left;color:var(--text-muted)"><th>#</th><th>Player</th><th>uid</th><th>Contribution</th><th>Share</th><th>Sats</th><th>Status</th></tr>';
+        h += '<div style="overflow-x:auto"><table style="width:100%;font-size:.72rem;border-collapse:collapse"><tr style="text-align:left;color:var(--text-muted)"><th>#</th><th>Player</th><th>uid</th><th>Contribution</th><th>Share</th><th>Sats</th><th>Part 1 (' + esc(m1) + ')</th><th>Part 2 (from ' + esc(m2.replace(/ \d{4}$/, '')) + ' 1)</th><th>Status</th></tr>';
         (pot.recipients || []).forEach(function (r, i) {
             var st = statusById && statusById['frace_' + raceId + '_' + side + '_' + r.uid];
+            var capped = Math.min(Math.floor(Number(r.sats) || 0), 100000);
+            var p2 = Math.floor(capped / 2), p1 = capped - p2;
             var label = !st ? '—' : (st.ok ? (st.claimStatus || st.status) : '❌ ' + esc(st.error || st.status));
-            h += '<tr style="border-top:1px solid var(--border)"><td>' + (i + 1) + '</td><td>' + esc(r.username) + '</td><td>' + esc(r.uidShort) + '</td><td>' + r.contribution + '</td><td>' + r.sharePct + '%</td><td>' + fmt(r.sats) + '</td><td>' + label + '</td></tr>';
+            if (st && st.ok && st.installmentPlan && st.installmentPlan.legacySingle) label += ' · single payment (approved before the split)';
+            else if (st && st.ok && st.installments) {
+                p1 = st.installments[0].sats; p2 = st.installments[1].sats;
+            }
+            if (st && st.ok && st.secondClaimStatus) label += ' · part 2: ' + esc(st.secondClaimStatus);
+            else if (st && st.ok && st.installmentPlan && !st.installmentPlan.legacySingle && !(st.installmentPlan.secondSats > 0)) label += ' · no part 2';
+            h += '<tr style="border-top:1px solid var(--border)"><td>' + (i + 1) + '</td><td>' + esc(r.username) + '</td><td>' + esc(r.uidShort) + '</td><td>' + r.contribution + '</td><td>' + r.sharePct + '%</td><td>' + fmt(r.sats) + '</td><td>' + fmt(p1) + '</td><td>' + fmt(p2) + '</td><td>' + label + '</td></tr>';
         });
-        h += '<tr style="border-top:2px solid var(--border);font-weight:800"><td></td><td>Total</td><td></td><td>' + pot.contributionTotal + '</td><td>100%</td><td>' + fmt(pot.satsTotal) + '</td><td></td></tr></table></div>';
+        var tot2 = (pot.recipients || []).reduce(function (n, r) { var c = Math.min(Math.floor(Number(r.sats) || 0), 100000); return n + Math.floor(c / 2); }, 0);
+        h += '<tr style="border-top:2px solid var(--border);font-weight:800"><td></td><td>Total</td><td></td><td>' + pot.contributionTotal + '</td><td>100%</td><td>' + fmt(pot.satsTotal) + '</td><td>' + fmt((pot.satsTotal || 0) - tot2) + '</td><td>' + fmt(tot2) + '</td><td></td></tr></table></div>';
         if ((pot.excluded || []).length) {
             h += '<details style="margin-top:4px;font-size:.7rem"><summary>Excluded (' + pot.excluded.length + ')</summary>';
             pot.excluded.forEach(function (x) { h += '<div>' + esc(x.username) + ' (' + esc(x.uidShort) + ') · ' + x.contribution + ' pts · ' + esc(x.reason) + '</div>'; });
@@ -102,13 +120,15 @@
         var h = '<div style="padding:12px;border:1px solid #eab308;border-radius:12px">' +
             '<div style="font-weight:900;color:#eab308">🏆 Faction race payouts · ' + esc(d.raceId) + '</div>' +
             '<div style="font-size:.72rem;color:var(--text-muted)">' + (d.dryRun ? 'Preview only: the race is still open. Assumes ' + esc(w[1]) + ' win.' : 'Winner: ' + w[0] + ' ' + esc(w[1]) + ' · status: ' + esc(d.payoutStatus)) + '</div>';
-        h += potTable('Winners', d.winners, statusById, d.raceId, 'winners');
-        h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers');
+        var split = d.splitPreview || {};
+        h += '<div style="font-size:.72rem;margin-top:6px">Paid in two parts: part 1 is claimable in ' + esc(monthName(split.firstMonth) || 'the month of approval') + ', part 2 from the 1st of ' + esc(monthName(split.secondMonth) || 'the next month') + ' (Eastern time). An odd sat goes to part 1.</div>';
+        h += potTable('Winners', d.winners, statusById, d.raceId, 'winners', split);
+        h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers', split);
         if (!d.dryRun) {
             // Approve & pay is hidden: adminApproveFactionPayout is not exported
             // until it requires a single-use admin step-up (Red Team #325, #486).
             h += '<div id="frpApprovePending" style="margin-top:10px;font-size:.72rem;font-weight:700;color:#eab308">Payout approval pending security step-up.</div>' +
-                '<div style="font-size:.66rem;color:var(--text-muted);margin-top:4px">Each player then claims their sats to their own Lightning Address. Every sats safety check runs again at claim time.</div>';
+                '<div style="font-size:.66rem;color:var(--text-muted);margin-top:4px">Each player then claims each part to their own Lightning Address. Every sats safety check runs again at claim time.</div>';
         }
         h += '</div>';
         el.innerHTML = h;

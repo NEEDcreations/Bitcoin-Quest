@@ -6,7 +6,10 @@
 const P = require('./factionRacePrizes');
 const monthlyBudget = require('./monthlySatsBudget');
 
-// Max recipients per approval transaction (plus one audit row per batch).
+// Max recipients per approval transaction. Each recipient gets up to two
+// installment rows (Phil, Dec 23: prize paid over two calendar months), plus
+// one audit row per batch: 200 x 2 + 1 = 401 writes, under Firestore's
+// 500-write limit (Red Team #486 L1).
 const APPROVE_BATCH_SIZE = 200;
 
 const RESULTS = 'faction_race_results';
@@ -194,13 +197,34 @@ function factory(deps) {
             pays.forEach(function (p) { status[p.id] = p.data(); });
             const ids = Object.keys(status);
             const wins = ids.length ? await getAllInChunks(db, ids.map(function (id) { return db.collection('cipher_wins').doc(id); })) : [];
-            wins.forEach(function (s) { if (s.exists) status[s.id].claimStatus = (s.data() || {}).status || ''; });
+            const wins2 = ids.length ? await getAllInChunks(db, ids.map(function (id) { return db.collection('cipher_wins').doc(P.installmentId(id, 2)); })) : [];
+            wins.forEach(function (s) {
+                if (!s.exists) return;
+                const w = s.data() || {};
+                status[s.id].claimStatus = w.status || '';
+                if (w.installments === P.INSTALLMENTS) {
+                    status[s.id].installmentPlan = { shareSats: w.shareSats, firstSats: w.amount, firstMonth: w.installmentMonth || '', secondMonth: w.secondMonth || '' };
+                } else {
+                    status[s.id].installmentPlan = { legacySingle: true, shareSats: w.amount };
+                }
+            });
+            wins2.forEach(function (s, i) {
+                if (!s.exists || !status[ids[i]]) return;
+                const w = s.data() || {};
+                status[ids[i]].secondClaimStatus = w.status || '';
+                if (status[ids[i]].installmentPlan) status[ids[i]].installmentPlan.secondSats = w.amount;
+            });
+            // Preview of the two-month split if approved now (ET month of this read).
+            const preview = P.installmentPlan(Date.now());
             return { dryRun: false, raceId: raceId, winner: r.winner, loser: r.loser, payoutStatus: r.payoutStatus,
+                splitPreview: { firstMonth: preview.firstMonth, secondMonth: preview.secondMonth, secondFromMs: preview.secondFromMs },
                 winners: w.data(), losers: l.data(), payouts: status };
         }
         const leader = (Number(totals.cyber_hornets) || 0) >= (Number(totals.honey_badgers) || 0) ? 'cyber_hornets' : 'honey_badgers';
         const bd = await computeBreakdown(db, admin, raceId, leader, Date.now());
-        return Object.assign({ dryRun: true, note: 'Race not decided. Preview assumes the current leader wins.' }, bd);
+        const preview = P.installmentPlan(Date.now());
+        return Object.assign({ dryRun: true, note: 'Race not decided. Preview assumes the current leader wins.',
+            splitPreview: { firstMonth: preview.firstMonth, secondMonth: preview.secondMonth, secondFromMs: preview.secondFromMs } }, bd);
     });
 
     // Admin: one tap. Creates claimable cipher_wins rows (create-only ids) after
@@ -217,6 +241,9 @@ function factory(deps) {
         const r = res.data();
         const cfg = P.readConfig(r.config || {});
         const now = Date.now();
+        // Two-month split, fixed by the ET month of this approval. A retry in a
+        // later month never moves dates: existing rows are kept as created.
+        const plan2 = P.installmentPlan(now);
         const results = [];
         const plans = [];
         for (const side of ['winners', 'losers']) {
@@ -250,26 +277,51 @@ function factory(deps) {
                 const auditSnap = await t.get(auditRef);
                 const snaps = [];
                 for (const p of chunk) snaps.push(await t.get(db.collection('cipher_wins').doc(p.id)));
+                const snaps2 = [];
+                for (const p of chunk) snaps2.push(await t.get(db.collection('cipher_wins').doc(P.installmentId(p.id, 2))));
                 const res = [];
                 chunk.forEach(function (p, i) {
                     const rec = p.rec;
+                    const parts = P.splitInstallments(p.amount);
                     let out;
                     // A row created by an earlier approval stays created, even if the
                     // recipient became ineligible since. Never report it as blocked.
-                    if (snaps[i].exists) {
+                    // A part-1 row without installments came from a single-payment
+                    // approval (full share): never add a part 2 on top of it.
+                    if (snaps[i].exists || snaps2[i].exists) {
                         out = { ok: true, status: 'already_approved' };
+                        if (snaps[i].exists && (snaps[i].data() || {}).installments !== P.INSTALLMENTS) out.legacySingle = true;
                     } else if (p.reason) {
                         out = { ok: false, status: 'blocked', error: p.reason };
                     } else if (!(p.amount > 0)) {
                         out = { ok: false, status: 'skipped', error: 'zero sats' };
                     } else {
-                        t.create(db.collection('cipher_wins').doc(p.id), {
-                            uid: rec.uid, username: rec.username, amount: p.amount, status: 'claimable',
+                        const base = {
+                            uid: rec.uid, username: rec.username, status: 'claimable',
                             source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
-                            raceId: raceId, side: p.side, cipherLabel: 'Faction race pot of sats',
+                            raceId: raceId, side: p.side,
+                            installments: P.INSTALLMENTS, shareSats: p.amount,
+                            installmentMonth: plan2.firstMonth, secondMonth: plan2.secondMonth,
                             createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                        });
-                        out = { ok: true, status: 'claimable' };
+                        };
+                        // Part 1: claimable now (the month of approval).
+                        t.create(db.collection('cipher_wins').doc(p.id), Object.assign({}, base, {
+                            amount: parts[0], installment: 1,
+                            cipherLabel: 'Faction race pot of sats, part 1 of 2',
+                        }));
+                        // Part 2: claimable from 00:00 ET on the 1st of the next month.
+                        // A 1-sat share has no part 2.
+                        if (parts[1] > 0) {
+                            t.create(db.collection('cipher_wins').doc(P.installmentId(p.id, 2)), Object.assign({}, base, {
+                                amount: parts[1], installment: 2,
+                                claimableFromMs: plan2.secondFromMs,
+                                cipherLabel: 'Faction race pot of sats, part 2 of 2',
+                            }));
+                        }
+                        out = { ok: true, status: 'claimable', installments: [
+                            { part: 1, sats: parts[0], month: plan2.firstMonth },
+                            { part: 2, sats: parts[1], month: plan2.secondMonth, claimableFromMs: plan2.secondFromMs },
+                        ] };
                     }
                     if (p.cappedSats > 0) { out.cappedSats = p.cappedSats; out.uncappedSats = p.uncappedSats; }
                     res.push(out);
@@ -286,6 +338,10 @@ function factory(deps) {
                         adminUid: context.auth.uid,
                         recipients: res.length,
                         created: created.length,
+                        installments: P.INSTALLMENTS,
+                        firstMonth: plan2.firstMonth,
+                        secondMonth: plan2.secondMonth,
+                        secondFromMs: plan2.secondFromMs,
                         alreadyApproved: res.filter(function (x) { return x.status === 'already_approved'; }).length,
                         failed: failedN,
                         totalSats: res.reduce(function (n, x, i) { return n + (x.ok ? chunk[i].amount : 0); }, 0),

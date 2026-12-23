@@ -2513,7 +2513,7 @@ async function _renderMyWins(el) {
     try {
         var res = await _callCF('listMyCipherWins', {});
         var wins = (res.data && res.data.wins) || [];
-        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown'; });
+        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown' || (w.status === 'held_budget' && w.factionInstallments === 2); });
         if (!open.length) { el.innerHTML = ''; return; }
         el.innerHTML = '';
         var h = document.createElement('div');
@@ -2530,14 +2530,34 @@ async function _renderMyWins(el) {
             t.textContent = (w.amount || 0).toLocaleString() + ' sats';
             var s = document.createElement('div');
             s.style.cssText = 'font-size:0.72rem;color:var(--text-muted);';
-            if (w.status === 'claimable') s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — ready to claim';
+            var factionLocked = w.factionInstallments === 2 && w.factionInstallment === 2 && (w.factionLocked === true || !w.factionClaimableFromMs || Date.now() < w.factionClaimableFromMs);
+            if (w.factionInstallments === 2) {
+                var monthName = function(k) {
+                    var M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+                    var p = String(k || '').split('-');
+                    return M[Number(p[1]) - 1] ? M[Number(p[1]) - 1] + ' ' + p[0] : '';
+                };
+                t.textContent = (w.amount || 0).toLocaleString() + ' sats · faction race prize, part ' + w.factionInstallment + ' of 2';
+                var share = 'Your share is ' + (w.factionShareSats || 0).toLocaleString() + ' sats, paid in two parts. ';
+                if (w.status === 'paying') s.textContent = share + 'Payment in progress';
+                else if (w.status === 'unknown') s.textContent = share + 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
+                else if (w.status === 'held_budget') s.textContent = share + 'This month\'s sats payouts couldn\'t fit this part, so it is saved and can be claimed after the 1st.';
+                else if (w.factionInstallment === 2 && factionLocked) {
+                    var from = w.factionClaimableFromMs ? new Date(w.factionClaimableFromMs).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) : '';
+                    s.textContent = share + 'Part 2 can be claimed from ' + (from || ('the 1st of ' + (monthName(w.factionSecondMonth) || 'next month'))) + ' (Eastern time).';
+                } else if (w.status === 'claimable') {
+                    s.textContent = share + (w.factionInstallment === 1 ? 'Part 1 is ready to claim now (' + (monthName(w.factionFirstMonth) || 'this month') + '). Part 2 opens on the 1st of ' + (monthName(w.factionSecondMonth) || 'next month') + '.' : 'Part 2 is ready to claim.');
+                } else s.textContent = share + 'Phil pays this part.';
+            }
+            else if (w.status === 'claimable') s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — ready to claim';
             else if (w.status === 'paying') s.textContent = 'Payment in progress';
             else if (w.status === 'unknown') s.textContent = 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
             else s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — Phil pays prizes of 1,000 sats and up';
             mid.appendChild(t);
             mid.appendChild(s);
             card.appendChild(mid);
-            if (w.status === 'claimable' && window._satsDisabled !== true) {
+            var heldReady = w.status === 'held_budget';
+            if ((w.status === 'claimable' || heldReady) && !factionLocked && window._satsDisabled !== true) {
                 var b = _btn('Claim');
                 b.onclick = function() { window.showCipherClaim(w); };
                 card.appendChild(b);
