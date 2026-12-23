@@ -231,6 +231,8 @@ const chessFlex = require('./src/chessFlex');
 const VALID_CHANNEL_IDS = new Set(["0_mining__hashing","100_sats","1_first_principles","2__solved_technical_problems","analogies","apps-tools","art-inspiration","articles-threads","austrian_school_of_economics","bip119","bitcoin_exam","bitcoin_vs_real_estate","bitvm","block_time-block-size","blockchain-timechain","books","burn_bitcoin","byzantine_generals__problem","charts","chaumian-mints","chaumian_e-cash_and_blind_signatures","coin_mixing_coinjoin_coin_control_utxo","consensus","core-source-code","cryptography","ctv-covenants","curriculum","cyles","decentralized","derivation_path","developers","difficulty-adjustment","discrete_log_contracts__dlcs","dollar-bitcoin_milkshake_theory","dominant","dust","elevator_pitches","energy","environment___energy","evidence-against-alts","extension-blocks","faith___religion","faq-glossary","fedi-ark","fedimints","feedback_loops","free_and_open_source_software__foss","fun-facts","game_theory","games","geopolitics___macroeconomics","giga-chad","governance","graphics","ham_radio","hardware","health","history","human_rights__social_justice_and_freedo","improved_incentive_structure","informational-sites","international","investment-strategy","jobs-earn","laws_of_thermodynamics","layer-2-lightning","layer-3-sidechains","lightning_node","lindy_effect","market_cap","math","mathematics","maximalism","memes-funny","mev","mining","misconceptions-fud","money","movies-tv","music","network_effects","news-adoption","nodes","nostr","one-stop-shop","op-codes","open_source","oracle","orange-pilling","ordinals","ordinals__nfts_on_bitcoin__and_block_spa","organic","peace_and_anti-war","peaceful","philosophy","podcasts","poems-stories","politics","pow-vs-pos","predictions","privacy-nonkyc","problems-of-money","programmable","projects-diy","public_key_vs_private_key","rbf","referral-links","regulation","research-theses","risks__threats__attack_vectors__weaknes","rollups","satoshi-nakamoto","sats__or__bits","scalability","scarce","secure","self-custody","sidechains","simplified_payment_verification__spv","smart-contracts","social-media","soft_vs_hard_forks","softwar","stablecoins","stratum_v2","submarine_swap","supranational","swag-merch","swaps","ta_tips","tail_emission","taproot","taro","the_future","time","time_preference","toxicity","transaction_fees","unpopular_opinions","use-cases","utxos","vbyte","videos","web5","whitepaper"]);
 
 // ===== SATS FAUCET CONFIG =====
+const paidPremiumLifetime = require('./src/paidPremiumLifetime');
+
 const FAUCET = {
     POINTS_PER_SAT: 10,
     MIN_WITHDRAWAL_SATS: 100,
@@ -2087,8 +2089,11 @@ exports.claimSats = functionsV1.runWith({
                 Math.max(userSatsWithdrawn, ledgerSatsWithdrawn),
                 tombSummary
             );
-            if (satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
-                const remaining = FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn;
+            // Paid Premium has no lifetime cap (Option A). Free, trial,
+            // referral-week and minor/Classroom accounts keep 15,000.
+            const unlimitedLifetime = await paidPremiumLifetime.unlimitedLifetimeInTx(t, db, uid, user, Date.now());
+            if (!unlimitedLifetime && satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
+                const remaining = Math.max(0, FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn);
                 deny('Lifetime cap reached. You can withdraw ' + remaining + ' more sats.');
             }
 
@@ -3851,20 +3856,34 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
             const dailyUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().total || 0) : 0;
             const unverifiedUsed = dailyDoc && dailyDoc.exists ? (dailyDoc.data().unverified || 0) : 0;
             let grant;
-            let xpBoost = { doubled: false, until: doubleXp.untilMillis(userData), base: pts, boosted: pts };
+            let xpBoost;
+            let xpPlan;
+            // Legacy doubled Flex integer: resolved.xp is already the doubled
+            // amount, so it is not doubled again.
+            const alreadyDoubled = unverifiedGrant && resolved.requiresDoubleXp === true;
+            if (alreadyDoubled) {
+                xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
+                xpPlan = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+            } else {
+                // resolved.xp is the catalog base. A legacy doubled client integer
+                // was already mapped back to that base. planXpGrant doubles the
+                // base once while Double XP is active, then applies the daily taper.
+                xpPlan = planXpGrant({
+                    base: Math.max(0, pts),
+                    user: userData,
+                    now: Date.now(),
+                    dailyUsed: dailyUsed,
+                });
+                xpBoost = { doubled: xpPlan.doubled, until: xpPlan.until, base: xpPlan.base, boosted: xpPlan.boosted };
+            }
             if (unverifiedGrant) {
-                // Unverified allowlist amounts are paid as resolved (already the
-                // doubled client value when requiresDoubleXp). Do not boost again.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                const tapered = awardActions.planGrant({ xp: Math.max(0, pts), dailyUsed: dailyUsed, dailyCap: DAILY_CAP });
+                const tapered = xpPlan;
                 const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - unverifiedUsed);
                 const awardedU = Math.min(tapered.awarded, room);
                 grant = {
                     awarded: awardedU,
-                    dropped: Math.max(0, pts) - awardedU,
-                    capped: awardedU < Math.max(0, pts),
+                    dropped: Math.max(0, xpBoost.boosted) - awardedU,
+                    capped: awardedU < Math.max(0, xpBoost.boosted),
                     pastCap: unverifiedUsed >= awardEvidence.UNVERIFIED_DAILY_CAP || tapered.pastCap,
                     dailyXp: dailyUsed,
                     dailyCap: tapered.dailyCap,
@@ -3872,18 +3891,7 @@ exports.awardPoints = functionsV1.https.onCall(async (data, context) => {
                     halfUntil: tapered.halfUntil,
                 };
             } else {
-                // planXpGrant remains the shared helper for other callables. Here the
-                // evidence allowlist amounts are paid as resolved. When the client
-                // sent a doubled integer, requiresDoubleXp already gated the window;
-                // do not multiply again here.
-                if (resolved.requiresDoubleXp) {
-                    xpBoost = { doubled: true, until: doubleXp.untilMillis(userData), base: Math.floor(pts / 2), boosted: pts };
-                }
-                grant = awardActions.planGrant({
-                    xp: Math.max(0, pts),
-                    dailyUsed: dailyUsed,
-                    dailyCap: DAILY_CAP,
-                });
+                grant = xpPlan;
             }
             const awarded = grant.awarded;
             const capped = grant.capped;
@@ -4548,6 +4556,24 @@ exports.refreshQuestLeaderboard = onSchedule({
     }
 });
 
+// All-time TCTV Minutes Viewed board. One public doc
+// stats/tctv_minutes_leaderboard (top 50), rebuilt hourly.
+exports.refreshTctvMinutesLeaderboard = onSchedule({
+    schedule: 'every 60 minutes',
+    timeZone: 'UTC',
+    timeoutSeconds: 120
+}, async () => {
+    try {
+        const doc = await require('./src/tctvMinutesLeaderboard').refresh(db, Date.now());
+        console.log('[tctv minutes board]', JSON.stringify({
+            rows: doc && doc.rows ? doc.rows.length : 0,
+            totalUsers: doc ? doc.totalUsers : 0
+        }));
+    } catch (e) {
+        console.error('[tctv minutes board] refresh failed:', e && e.message);
+    }
+});
+
 // Leaderboard snapshots. One stats doc per board, top 50, public read.
 // Each run rebuilds a board only when stats/lb_dirty is newer than the
 // snapshot. XP week/month every 10 minutes. XP all-time, PvP, and raid
@@ -4792,9 +4818,15 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
         { label: '🎫💎 1,000 Tickets!!!', tickets: 1000, weight: 3 },
     ];
 
+    // CSPRNG roll: a uniform value in [0, 1) from 48 bits of crypto.randomInt.
+    // Same weights and the same walk as before, only the random source changed.
+    const SPIN_RAND_SPAN = 0xFFFFFFFFFFFF; // 2^48 - 1, the largest span randomInt allows
+    function spinUnitRandom() {
+        return require('crypto').randomInt(0, SPIN_RAND_SPAN) / SPIN_RAND_SPAN;
+    }
     function weightedRandom(table) {
         const totalWeight = table.reduce((s, o) => s + o.weight, 0);
-        let roll = Math.random() * totalWeight;
+        let roll = spinUnitRandom() * totalWeight;
         for (const item of table) {
             roll -= item.weight;
             if (roll <= 0) return item;
@@ -6972,15 +7004,20 @@ exports.tctvAggregatePresence = onSchedule({
             let newestMs = null;
             if (tuneDocs.length) {
                 const viewRef = db.collection('tctv_stats').doc('views');
+                const channelViewsRef = db.collection('tctv_stats').doc('channel_views');
                 const expiresAt = admin.firestore.Timestamp.fromMillis(now + tctvPresence.VIEW_TTL_MS);
                 viewsAdded = await db.runTransaction(async (tx) => {
                     const viewsSnap = await tx.get(viewRef);
                     const freshRefs = [];
+                    const freshTunes = [];
+                    // All reads before any write: the per-channel totals doc.
+                    const channelSnap = await tx.get(channelViewsRef);
                     for (let i = 0; i < tuneDocs.length; i++) {
                         const fresh = await tx.get(tuneDocs[i].ref);
                         const data = fresh.exists ? (fresh.data() || {}) : null;
                         if (!tctvPresence.validViewDoc(data, tuneDocs[i].id, now)) continue;
                         freshRefs.push(tuneDocs[i].ref);
+                        freshTunes.push({ station: data.station, ts: tctvPresence.timestampMillis(data.ts) });
                     }
                     const storedCount = viewsSnap.exists && viewsSnap.data() ? viewsSnap.data().count : null;
                     const next = tctvPresence.addedViews(viewsSnap.exists ? storedCount : null, freshRefs.length);
@@ -6999,6 +7036,30 @@ exports.tctvAggregatePresence = onSchedule({
                         count: next,
                         ts: admin.firestore.FieldValue.serverTimestamp(),
                     });
+                    // Per-channel views: same newly counted docs, same transaction,
+                    // so a retry or an already-counted doc never adds twice.
+                    const channelData = channelSnap.exists ? (channelSnap.data() || {}) : null;
+                    const cutoff = tctvPresence.channelViewCutoffMs(channelData);
+                    const adds = tctvPresence.channelViewAdds(freshTunes, cutoff);
+                    const addTotal = Object.keys(adds).reduce((sum, id) => sum + adds[id], 0);
+                    if (addTotal > 0) {
+                        if (channelSnap.exists) {
+                            const patch = {
+                                total: admin.firestore.FieldValue.increment(addTotal),
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            };
+                            Object.keys(adds).forEach(id => {
+                                patch['counts.' + id] = admin.firestore.FieldValue.increment(adds[id]);
+                            });
+                            tx.update(channelViewsRef, patch);
+                        } else {
+                            tx.set(channelViewsRef, {
+                                counts: adds,
+                                total: addTotal,
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            });
+                        }
+                    }
                     return freshRefs.length;
                 });
                 newestMs = tctvPresence.timestampMillis(tuneDocs[tuneDocs.length - 1].data() && tuneDocs[tuneDocs.length - 1].data().ts);
@@ -10041,6 +10102,7 @@ const {
     awardDailyGifts,
     openGift,
     sendKeys,
+    findCipherPeerMatches,
     decryptCipher,
     ackCipherShare,
     claimCipherWin,
@@ -10053,6 +10115,7 @@ const {
 exports.awardDailyGifts = awardDailyGifts;
 exports.openGift = openGift;
 exports.sendKeys = sendKeys;
+exports.findCipherPeerMatches = findCipherPeerMatches;
 exports.decryptCipher = decryptCipher;
 exports.ackCipherShare = ackCipherShare;
 exports.claimCipherWin = claimCipherWin;
@@ -10375,7 +10438,7 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
         freshCreate: true,
     });
     return null;
-}), 'global chat');
+}, 'global chat'));
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10388,7 +10451,7 @@ exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/
         freshCreate: true,
     });
     return null;
-}), 'GGs');
+}, 'GGs'));
 // Every update is checked: an edit can turn a harmless message into a seed
 // phrase, and a reactions-only update can finish a redaction that failed.
 exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10409,7 +10472,7 @@ exports.onGlobalChatSeedGuardEdit = onDocumentUpdated({ document: 'global_chat/{
         ids: hit || data.seedBlocked === true ? [event.params.msgId, 'edit', String(event.id || '')] : [event.params.msgId],
     });
     return null;
-}), 'global chat edit');
+}, 'global chat edit'));
 // DM edits (if a DM message is ever updated) get the same check.
 exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
@@ -10417,7 +10480,7 @@ exports.onDmSeedGuardEdit = onDocumentUpdated({ document: 'dm_conversations/{cid
     const data = after.data() || {};
     if (!accountLock.scanFields(data, accountLock.SCAN_FIELDS.dm).hits.length && data.seedBlocked !== true) return null;
     return dmSeedGuardRun(event.params.cid, event.params.mid, after.ref, data, ['edit', String(event.id || '')], _seedGuardCreateMs(after));
-}), 'DM edit');
+}, 'DM edit'));
 // The DM preview (lastMessage) is written by participants on the conversation
 // doc itself, so it gets its own guard. The preview is hidden. The rules make
 // lastSenderUid the writer, so a preview with no backing message locks that
@@ -10454,7 +10517,7 @@ exports.onDmConvoSeedGuard = onDocumentWritten({ document: 'dm_conversations/{ci
         ids: [event.params.cid, 'preview', String(event.id || '')],
     });
     return null;
-}), 'DM preview');
+}, 'DM preview'));
 // Server-side create time of a trigger snapshot (ms), so a client-written
 // createdAt cannot move a message out of the cross-message window.
 function _seedGuardCreateMs(snap) {
@@ -10492,7 +10555,7 @@ exports.onDmSeedGuard = onDocumentCreated({ document: 'dm_conversations/{cid}/me
     const data = event.data.data() || {};
     await dmSeedGuardRun(event.params.cid, event.params.mid, event.data.ref, data, [], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'DM');
+}, 'DM'));
 // Forum, marketplace, notifications, and bios. Same delete / lock / alert
 // path as chat. A locked account is also stopped by the rules. Edits that
 // do not change the scanned text are ignored, and our own redaction write
@@ -10525,7 +10588,7 @@ exports.onForumPostSeedGuard = onDocumentCreated({ document: 'forum_posts/{postI
     const data = event.data.data() || {};
     await _seedSurface('forum_post', event.data.ref, data, data.authorId, '', [event.params.postId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum post');
+}, 'forum post'));
 exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{postId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10535,13 +10598,13 @@ exports.onForumPostSeedGuardEdit = onDocumentUpdated({ document: 'forum_posts/{p
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_post', after.ref, data, data.authorId, '', [event.params.postId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum post edit');
+}, 'forum post edit'));
 exports.onForumReplySeedGuard = onDocumentCreated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('forum_reply', event.data.ref, data, data.authorId, '', [event.params.replyId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'forum reply');
+}, 'forum reply'));
 exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies/{replyId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10551,13 +10614,13 @@ exports.onForumReplySeedGuardEdit = onDocumentUpdated({ document: 'forum_replies
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('forum_reply', after.ref, data, data.authorId, '', [event.params.replyId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'forum reply edit');
+}, 'forum reply edit'));
 exports.onMarketplaceSeedGuard = onDocumentCreated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
     await _seedSurface('marketplace', event.data.ref, data, data.sellerUid, '', [event.params.listingId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace listing');
+}, 'marketplace listing'));
 exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/{listingId}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10567,7 +10630,7 @@ exports.onMarketplaceSeedGuardEdit = onDocumentUpdated({ document: 'marketplace/
     if (_seedOwnRedaction(before, data, fields)) return null;
     await _seedSurface('marketplace', after.ref, data, data.sellerUid, '', [event.params.listingId, 'edit', String(event.id || '')], _seedGuardCreateMs(after));
     return null;
-}), 'marketplace listing edit');
+}, 'marketplace listing edit'));
 exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketplace_messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10576,7 +10639,7 @@ exports.onMarketplaceMessageSeedGuard = onDocumentCreated({ document: 'marketpla
     const seller = await accountLock.resolveMarketMessageSeller(db, data);
     await _seedSurface('marketplace_message', event.data.ref, data, buyer, seller, [event.params.msgId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'marketplace message');
+}, 'marketplace message'));
 exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{notifId}', retry: true }, _seedGuardRetry(async (event) => {
     if (!event.data) return null;
     const data = event.data.data() || {};
@@ -10584,7 +10647,7 @@ exports.onNotificationSeedGuard = onDocumentCreated({ document: 'notifications/{
     // The recipient is not locked: they did not write the text.
     await _seedSurface('notification', event.data.ref, data, data.senderId, '', [event.params.notifId], _seedGuardCreateMs(event.data), true);
     return null;
-}), 'notification');
+}, 'notification'));
 exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry: true }, _seedGuardRetry(async (event) => {
     const after = event.data && event.data.after;
     if (!after || !after.exists) return null;
@@ -10613,7 +10676,7 @@ exports.onUserBioSeedGuard = onDocumentWritten({ document: 'users/{uid}', retry:
         });
     }
     return null;
-}), 'profile bio');
+}, 'profile bio'));
 exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
     runWith: { enforceAppCheck: true },
     functionsV1: functionsV1,
