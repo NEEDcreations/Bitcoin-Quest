@@ -323,7 +323,7 @@ await test('G2 service worker and cache-buster pins bumped to v2882 for ship', (
     // Ship: sw.js is btc-archive-v2882 and every pin that loads a file changed by PR A is 20261220_v2882.
     const fs = require('fs');
     const rd = (f) => fs.readFileSync(require('path').join(root, f), 'utf8');
-    assert.ok(rd('sw.js').includes("const CACHE_NAME = 'btc-archive-v2884'"), 'sw.js CACHE_NAME is btc-archive-v2884');
+    assert.ok(rd('sw.js').includes("const CACHE_NAME = 'btc-archive-v2886'"), 'sw.js CACHE_NAME is btc-archive-v2886');
     const pins = {
         'index.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
         '404.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
@@ -339,7 +339,11 @@ await test('G2 service worker and cache-buster pins bumped to v2882 for ship', (
             const found = [...src.matchAll(re)].map((m) => m[1]);
             assert.ok(found.length > 0, file + ' references ' + name);
             // PR #552 changed ranking.js, so its own script tag moved on to 20261220_v2884.
-            const want = ((file === 'index.html' || file === '404.html') && name === 'ranking.js') ? '20261220_v2884' : '20261220_v2882';
+            // PR #552 changed ranking.js, so its own script tag moved on to 20261220_v2884.
+            // PR #431 (faction boost, Dec 23) changed quests.js; its loaders global-chat.js and
+            // admin-panel.js, and ranking.js which loads admin-panel.js, moved to 20261223_v2886.
+            let want = ((file === 'index.html' || file === '404.html') && name === 'ranking.js') ? '20261220_v2884' : '20261220_v2882';
+            if (name === 'quests.js' || name === 'global-chat.js' || name === 'admin-panel.js' || name === 'ranking.js') want = '20261223_v2886';
             assert.ok(found.every((v) => v === want), file + ' ' + name + ' pins: ' + found.join(','));
         }
     }

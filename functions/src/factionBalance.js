@@ -7,10 +7,17 @@
 // 1. Underdog join bonus: a player who joins the faction with fewer members
 //    earns +25% on their own faction points for 7 days. Set once, by
 //    chooseFaction, because the faction choice itself is permanent.
-// 2. Underdog multiplier: while a faction trails, its new points count
-//    (1 + gap/2,000), capped at MAX_UNDERDOG_MULT (3 today; change that
-//    one constant to pick 2 or 2.5). It eases off as the gap closes and
-//    is about 1x when the race is close. There is no on/off gap threshold.
+// 2. Underdog multiplier. Two rules, picked by the race id on the totals doc
+//    (a missing raceId means race1):
+//    - race1 (the current race): the live rule, unchanged. While a faction
+//      trails by 1,000 or more race points, its new points count 1.2x. It
+//      turns off once the gap is under 1,000.
+//    - race2 and later (Phil, Dec 23, 2026: up to 2x, starting with the next
+//      race): while a faction trails, its new points count (1 + gap/2,000),
+//      capped at MAX_UNDERDOG_MULT (2). It eases off as the gap closes and is
+//      about 1x when the race is close. There is no on/off gap threshold.
+//    raceId only changes when the next race is started (planRaceReset), so
+//    shipping this during race1 cannot change race1 scoring.
 // 3. Loser head start: the faction that lost the previous race earns 1.1x on
 //    its FIRST 1,000 base points of the next race, then normal. Tracked on the
 //    totals doc per race (headStartUsed_<raceId>), set by the race-end job.
@@ -27,8 +34,12 @@
 
 const FACTIONS = ['cyber_hornets', 'honey_badgers'];
 const UNDERDOG_SCALE = 2000;
-// Phil is choosing the cap. Change only this constant (2, 2.5, or 3).
-const MAX_UNDERDOG_MULT = 3;
+// Phil (Dec 23, 2026): the next race's trailing boost is capped at 2x.
+const MAX_UNDERDOG_MULT = 2;
+// race1 keeps the live flat boost.
+const RACE1_UNDERDOG_GAP = 1000;
+const RACE1_UNDERDOG_MULT = 1.2;
+const LEGACY_BOOST_RACE_ID = 'race1';
 const RESET_NEAR_FRAC = 0.1;
 const JOIN_BONUS_MULT = 1.25;
 const JOIN_BONUS_DAYS = 7;
@@ -186,11 +197,16 @@ function smallerFactionReply(privateDoc, privateExists, totals) {
     return { smaller: smaller };
 }
 
-// True while this faction trails the other by any amount.
+// True for race1 (or a totals doc with no raceId). race1 keeps the live boost.
+function isLegacyBoostRace(totals) { return raceIdOf(totals) === LEGACY_BOOST_RACE_ID; }
+
+// True while this faction's underdog boost applies: in race1, while it trails
+// by 1,000 or more (live rule); from race2 on, while it trails by any amount.
 function underdogActive(totals, faction) {
     if (!isFaction(faction)) return false;
     const t = totals || {};
-    return num(t[other(faction)]) - num(t[faction]) > 0;
+    const gap = num(t[other(faction)]) - num(t[faction]);
+    return isLegacyBoostRace(t) ? gap >= RACE1_UNDERDOG_GAP : gap > 0;
 }
 
 function capOf(cap) {
@@ -198,12 +214,13 @@ function capOf(cap) {
     return Number.isFinite(n) && n >= 1 ? n : MAX_UNDERDOG_MULT;
 }
 
-// Scaling underdog multiplier. 1 when this faction is not trailing.
-// Optional cap argument is for tests (2, 2.5, or 3). Live scoring uses
-// MAX_UNDERDOG_MULT only.
+// Underdog multiplier. 1 when this faction's boost is not active.
+// race1: flat 1.2 (live rule). race2 and later: 1 + gap/2,000, capped.
+// Optional cap argument is for tests. Live scoring uses MAX_UNDERDOG_MULT only.
 function underdogMultiplier(totals, faction, cap) {
     if (!underdogActive(totals, faction)) return 1;
     const t = totals || {};
+    if (isLegacyBoostRace(t)) return RACE1_UNDERDOG_MULT;
     const gap = num(t[other(faction)]) - num(t[faction]);
     return Math.min(capOf(cap), 1 + gap / UNDERDOG_SCALE);
 }
@@ -250,6 +267,6 @@ function perMember(totals, faction) {
 }
 
 module.exports = {
-    FACTIONS, UNDERDOG_SCALE, MAX_UNDERDOG_MULT, RESET_NEAR_FRAC, JOIN_BONUS_MULT, JOIN_BONUS_DAYS, JOIN_BONUS_MS, RACE_TARGET, HEAD_START_MULT, HEAD_START_POINTS,
-    isFaction, raceIdOf, nextRaceId, nearRaceTarget, planRaceReset, headStartRemaining, headStartUsedField, memberField, memberCounts, smallerFaction, smallerFrom, smallerFactionReply, publicFactionTotals, underdogActive, underdogMultiplier, underdogGap, joinBonusActive, racePoints, perMember, toMs,
+    FACTIONS, UNDERDOG_SCALE, MAX_UNDERDOG_MULT, RACE1_UNDERDOG_GAP, RACE1_UNDERDOG_MULT, LEGACY_BOOST_RACE_ID, RESET_NEAR_FRAC, JOIN_BONUS_MULT, JOIN_BONUS_DAYS, JOIN_BONUS_MS, RACE_TARGET, HEAD_START_MULT, HEAD_START_POINTS,
+    isFaction, raceIdOf, nextRaceId, nearRaceTarget, planRaceReset, headStartRemaining, headStartUsedField, memberField, memberCounts, smallerFaction, smallerFrom, smallerFactionReply, publicFactionTotals, isLegacyBoostRace, underdogActive, underdogMultiplier, underdogGap, joinBonusActive, racePoints, perMember, toMs,
 };
