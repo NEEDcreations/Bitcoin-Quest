@@ -749,6 +749,166 @@ function createGuildHandlers(deps) {
         return { ok: true, id: ref.id };
     }
 
+    // ---- account deletion ----
+    // Called by deleteAccount (purgeAccount) before the profile doc is
+    // deleted. Safe to run twice and in either order with the users/{uid}
+    // removal trigger, which calls exitForFactionChange.
+    const RATE_BUCKETS = Object.keys(RATES);
+
+    async function allDocs(query) {
+        const snap = await query.get();
+        return docsOf(snap);
+    }
+
+    // Takes the player out of their seat with the same Leader handoff as a
+    // faction change or a removed profile (exitSeat). Then, if the guild is
+    // still active and the deleted player was its Leader but no Leader is
+    // left on the roster, hand off again. A guild with no seat cannot be
+    // changed by anyone, so it is closed the way the last Leader's exit does.
+    async function releaseSeatForDeletion(uid) {
+        let plan = 'none';
+        await db.runTransaction(async function (t) {
+            plan = 'none';
+            const seat = snapData(await t.get(seats().doc(uid)));
+            if (!seat || !seat.guildId) return;
+            const exit = await exitSeat(t, uid, seat, nowMs());
+            exit.write();
+            plan = exit.plan;
+        });
+        return plan;
+    }
+
+    async function repairLeaderless(gid, uid) {
+        let plan = 'none';
+        await db.runTransaction(async function (t) {
+            plan = 'none';
+            const g = await readGuild(t, gid);
+            if (!g.data || g.data.status !== 'active') return;
+            const roster = await readRoster(t, gid);
+            if (roster.some(function (m) { return m.role === ROLE_LEADER; })) return;
+            const seatSnaps = [];
+            for (let i = 0; i < roster.length; i++) seatSnaps.push(snapData(await t.get(seats().doc(roster[i].uid))));
+            const heir = nextLeader(roster, uid);
+            const heirSeat = heir ? seatSnaps[roster.indexOf(heir)] : null;
+            if (!heir || !heirSeat || heirSeat.guildId !== gid) {
+                // Nobody can lead it any more: close it like a Leader with no
+                // Officers who leaves.
+                const set = await readCloseSet(t, g, roster);
+                writeClose(t, g, roster, set.seatSnaps, set.invites, set.requests, nowMs());
+                plan = 'closed';
+                return;
+            }
+            plan = 'handoff';
+            t.update(seats().doc(heir.uid), { role: ROLE_LEADER, officerSince: null, updatedAt: stamp() });
+            t.update(g.ref.collection('members').doc(heir.uid), { role: ROLE_LEADER, officerSince: null });
+            t.update(g.ref, {
+                officerCount: Math.max(0, (Number(g.data.officerCount) || 1) - 1),
+                leaderName: heir.name || 'Player', updatedAt: stamp(),
+            });
+        });
+        return plan;
+    }
+
+    // Removes one deleted account from guilds. batcher is deleteAccount's
+    // batcher (400 writes per commit). helpers.deletedLabel is its
+    // "[deleted]" label.
+    async function purgeDeletedAccount(uid, username, batcher, helpers) {
+        const h = helpers || {};
+        const label = h.deletedLabel || '[deleted]';
+        const out = { seat: 'none', messages: 0, invites: 0, requests: 0 };
+        if (typeof uid !== 'string' || !uid) return out;
+        const name = cleanText(typeof username === 'string' ? username : '', { singleLine: true });
+        const myName = name ? Array.from(name).slice(0, USERNAME_MAX).join('') : '';
+
+        // 1. Seat, roster row, counts, Leader handoff or close.
+        const seatBefore = snapData(await seats().doc(uid).get());
+        const ledGuilds = new Set();
+        if (seatBefore && seatBefore.guildId) ledGuilds.add(String(seatBefore.guildId));
+        // Guilds whose roster still lists the player (a seat lost earlier).
+        const guildDocs = await allDocs(guilds());
+        for (let i = 0; i < guildDocs.length; i++) {
+            const m = snapData(await guildDocs[i].ref.collection('members').doc(uid).get());
+            if (m) ledGuilds.add(guildDocs[i].id);
+        }
+        out.seat = await releaseSeatForDeletion(uid);
+
+        // 2. Their guild chat messages, in every guild (also ones they left).
+        //    Each guild's own messages subcollection is read, so no other
+        //    "messages" collection is touched and no group index is needed.
+        for (let i = 0; i < guildDocs.length; i++) {
+            const mine = await allDocs(guildDocs[i].ref.collection('messages').where('uid', '==', uid));
+            for (let j = 0; j < mine.length; j++) { await batcher.remove(mine[j].ref); out.messages++; }
+        }
+
+        // 3. Invites to them, requests by them, and their name on invites
+        //    they sent (invites store the sender's name, not the sender uid).
+        const invTo = await allDocs(invites().where('inviteeUid', '==', uid));
+        for (let i = 0; i < invTo.length; i++) { await batcher.remove(invTo[i].ref); out.invites++; }
+        const reqBy = await allDocs(requests().where('uid', '==', uid));
+        for (let i = 0; i < reqBy.length; i++) { await batcher.remove(reqBy[i].ref); out.requests++; }
+        if (myName) {
+            const invBy = await allDocs(invites().where('invitedByName', '==', myName));
+            for (let i = 0; i < invBy.length; i++) {
+                const d = invBy[i].data() || {};
+                if (d.inviteeUid === uid) continue;
+                await batcher.update(invBy[i].ref, { invitedByName: label });
+            }
+        }
+
+        // 4. Leftover seat or roster rows, and leaderName on the guild card.
+        await batcher.remove(seats().doc(uid));
+        // A roster row left without a seat (the seat was lost some other
+        // way) is removed here, and the counts are corrected once.
+        for (let i = 0; i < guildDocs.length; i++) {
+            const gid = guildDocs[i].id;
+            await db.runTransaction(async function (t) {
+                const m = snapData(await t.get(guilds().doc(gid).collection('members').doc(uid)));
+                if (!m) return;
+                const seat = snapData(await t.get(seats().doc(uid)));
+                if (seat && seat.guildId === gid) return;
+                const g = await readGuild(t, gid);
+                t.delete(guilds().doc(gid).collection('members').doc(uid));
+                if (!g.data || g.data.status !== 'active') return;
+                const patch = { memberCount: Math.max(0, (Number(g.data.memberCount) || 1) - 1), updatedAt: stamp() };
+                if (m.role === ROLE_OFFICER) patch.officerCount = Math.max(0, (Number(g.data.officerCount) || 1) - 1);
+                t.update(g.ref, patch);
+            });
+        }
+        await batcher.flush();
+        for (const gid of ledGuilds) {
+            const p = await repairLeaderless(gid, uid);
+            if (p !== 'none') out.seat = out.seat + '+' + p;
+        }
+        // A retry after a crash between the seat exit and this repair finds
+        // no seat and no roster row. The card of a guild whose Leader never
+        // handed off still shows the deleted player's name, so check those.
+        if (myName) {
+            for (let i = 0; i < guildDocs.length; i++) {
+                const gid = guildDocs[i].id;
+                const g = guildDocs[i].data() || {};
+                if (ledGuilds.has(gid) || g.status !== 'active' || g.leaderName !== myName) continue;
+                const p = await repairLeaderless(gid, uid);
+                if (p !== 'none') out.seat = out.seat + '+' + p;
+            }
+        }
+        // leaderName is a display name with no uid. Usernames are unique, so
+        // a card still showing the deleted player's name is theirs (for
+        // example a guild closed while they led it). After the handoff or
+        // close above.
+        if (myName) {
+            for (let i = 0; i < guildDocs.length; i++) {
+                const g = snapData(await guildDocs[i].ref.get());
+                if (g && g.leaderName === myName) await batcher.update(guildDocs[i].ref, { leaderName: label });
+            }
+        }
+
+        // 5. Per-player rate windows.
+        for (let i = 0; i < RATE_BUCKETS.length; i++) {
+            await batcher.remove(db.collection('rate_limits').doc('guild_' + RATE_BUCKETS[i] + '_' + uid));
+        }
+        return out;
+    }
+
     const ACTIONS = {
         create: actCreate,
         edit: actEdit,
@@ -776,7 +936,7 @@ function createGuildHandlers(deps) {
         return ACTIONS[action](uid, body);
     }
 
-    return { guildAction: guildAction, exitForFactionChange: exitForFactionChange };
+    return { guildAction: guildAction, exitForFactionChange: exitForFactionChange, purgeDeletedAccount: purgeDeletedAccount };
 }
 
 // users/{uid} write: a faction change (or a removed profile) leaves the guild.
