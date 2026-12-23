@@ -20,7 +20,9 @@ const { updatePeerLevelAfterGift } = require('./peerLevel');
 const faucetGuard = require('./faucetGuard');
 const age18Sats = require('./age18Sats');
 const payFailGuard = require('./payFailGuard');
-const { rollCipherReward, satsDisposition, ALLOWED_SATS_AMOUNTS } = require('./cipherReward');
+const { rollCipherReward, satsDisposition, ALLOWED_SATS_AMOUNTS, ROLL_SPACE, ROLL_SCHEMA, verifyCipherPrize } = require('./cipherReward');
+const { cipherRollSecret, cipherRollKey, secretReady } = require('./cipherRollSecret');
+const { openCipherReward, auditOpen, listPeriodPublic, publicProof } = require('./cipherRollProof');
 const {
     creditDocId,
     planCipherSatsClaim,
@@ -724,8 +726,6 @@ const sendKeys = functionsV1.https.onCall(async (data, context) => {
     return { success: true, keysSent: keyIds.length, xpAwarded: xpAwarded };
 });
 
-// ─── Open a cipher with a matching key (own or peer-sent) ────────────────────
-
 // Peer matches for the Ciphers panel and the send-keys picker. Firestore rules keep
 // keys and locked ciphers owner-only, so this reads peers' holdings with the Admin
 // SDK and returns only labels that line up with the caller's own spare keys or
@@ -796,7 +796,12 @@ const findCipherPeerMatches = functionsV1.https.onCall(async (data, context) => 
     return result;
 });
 
-const decryptCipher = functionsV1.https.onCall(async (data, context) => {
+// ─── Open a cipher with a matching key (own or peer-sent) ────────────────────
+
+const decryptCipher = functionsV1.runWith({
+    secrets: [cipherRollSecret],
+    serviceAccount: runtimeSa('decryptCipher'),
+}).https.onCall(async (data, context) => {
     const secondFactor = require('./secondFactor');
     await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
     const uid = requireUser(context);
@@ -810,11 +815,29 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
     const keyRef = db.collection('keys').doc(keyId);
     const userRef = db.collection('users').doc(uid);
     const ledgerRef = db.collection('faucet_ledger').doc(uid);
-    const reward = rollCipherReward();
-    // Allowed sats amounts: 100000, 50000, 10000, 5000, 1000, 500, 100, 50, 25, 10, 5.
+    const rollSecret = cipherRollKey();
+    if (!secretReady(rollSecret)) {
+        throw httpsError('failed-precondition', 'Cipher opens are paused. Try again later.');
+    }
+    const opened = openCipherReward(rollSecret, {
+        cipherId: cipherId,
+        openerUid: uid,
+        keyId: keyId,
+        nowMs: Date.now(),
+    });
+    if (!opened || !opened.reward) throw httpsError('internal', 'Bad reward roll');
+    const reward = opened.reward;
+    // Allowed sats amounts: 10000000, 1000000, 100000, 50000, 10000, 5000, 1000, 500, 250, 100, 50, 25, 10, 5.
     if (reward.rewardType === 'sats' && ALLOWED_SATS_AMOUNTS.indexOf(reward.satsAmount) === -1) {
         throw httpsError('internal', 'Bad reward roll');
     }
+    const rolledOk = verifyCipherPrize({
+        roll: reward.roll,
+        rollSpace: ROLL_SPACE,
+        rewardType: reward.rewardType,
+        satsAmount: reward.satsAmount || 0,
+    });
+    if (!rolledOk.ok) throw httpsError('internal', 'Bad reward roll');
     const satsMode = reward.rewardType === 'sats' ? satsDisposition(reward.satsAmount) : '';
     // One roll. The opener's daily XP taper must not change the prize the sender is offered.
     const sharedPrize = clonePrize(reward);
@@ -1008,6 +1031,7 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         if (reward.rewardType === 'sats' && satsMode === 'manual' && winId) {
             t.set(db.collection('cipher_wins').doc(winId), {
                 uid: uid,
+                openerUid: uid,
                 username: safeName(user.username),
                 amount: reward.satsAmount,
                 cipherId: cipherId,
@@ -1017,6 +1041,14 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                 keySentByName: peerKey ? (key.sentByName || null) : null,
                 keyOrigin: peerKey ? 'peer' : 'own',
                 roll: reward.roll,
+                rollSpace: ROLL_SPACE,
+                rollSchema: ROLL_SCHEMA,
+                periodId: reward.periodId,
+                commitment: reward.commitment,
+                receiptMac: reward.receiptMac,
+                rolledXp: reward.rolledXp || 0,
+                rolledTickets: reward.rolledTickets || 0,
+                rewardType: 'sats',
                 status: satsStatus,
                 announced: false,
                 createdAt: now,
@@ -1029,6 +1061,15 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                 cipherId: cipherId,
                 amount: reward.satsAmount,
                 role: 'opener',
+                roll: reward.roll,
+                rollSpace: ROLL_SPACE,
+                rollSchema: ROLL_SCHEMA,
+                periodId: reward.periodId,
+                commitment: reward.commitment,
+                receiptMac: reward.receiptMac,
+                rolledXp: reward.rolledXp || 0,
+                rolledTickets: reward.rolledTickets || 0,
+                rewardType: 'sats',
                 createdAt: now,
             });
         } else if (openerDailyTotal != null) {
@@ -1067,12 +1108,23 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                     cipherId: cipherId,
                     amount: credit.sats,
                     role: 'sender',
+                    roll: reward.roll,
+                    rollSpace: ROLL_SPACE,
+                    rollSchema: ROLL_SCHEMA,
+                    periodId: reward.periodId,
+                    commitment: reward.commitment,
+                    receiptMac: reward.receiptMac,
+                    rolledXp: reward.rolledXp || 0,
+                    rolledTickets: reward.rolledTickets || 0,
+                    rewardType: 'sats',
                     createdAt: now,
                 });
             } else if (credit.sats > 0) {
                 const shareWinRef = db.collection('cipher_wins').doc();
                 t.set(shareWinRef, {
                     uid: shareSender,
+                    // The roll and receipt are derived from the opener, not the sender.
+                    openerUid: uid,
                     username: shareSenderName,
                     amount: credit.sats,
                     cipherId: cipherId,
@@ -1084,6 +1136,14 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                     openerName: safeName(user.username),
                     shareId: cipherId,
                     roll: reward.roll,
+                    rollSpace: ROLL_SPACE,
+                    rollSchema: ROLL_SCHEMA,
+                    periodId: reward.periodId,
+                    commitment: reward.commitment,
+                    receiptMac: reward.receiptMac,
+                    rolledXp: reward.rolledXp || 0,
+                    rolledTickets: reward.rolledTickets || 0,
+                    rewardType: 'sats',
                     status: credit.satsStatus,
                     announced: false,
                     createdAt: now,
@@ -1094,6 +1154,12 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             t.set(shareRef, {
                 paid: true,
                 senderUid: shareSender,
+                // The roll and receipt are derived from the opener and key, so
+                // the auditor needs these plus the prize to check the share.
+                openerUid: uid,
+                keyId: keyId,
+                rewardType: sharePlan.prize.rewardType,
+                satsAmount: sharePlan.prize.satsAmount || 0,
                 openerName: safeName(user.username),
                 cipherId: cipherId,
                 cipherLabel: cipher.label || '',
@@ -1105,6 +1171,13 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                 tickets: credit.tickets,
                 sats: credit.sats,
                 roll: reward.roll,
+                rollSpace: ROLL_SPACE,
+                rollSchema: ROLL_SCHEMA,
+                periodId: reward.periodId,
+                commitment: reward.commitment,
+                receiptMac: reward.receiptMac,
+                rolledXp: reward.rolledXp || 0,
+                rolledTickets: reward.rolledTickets || 0,
                 revealed: false,
                 createdAt: now,
             });
@@ -1115,7 +1188,25 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             }
         }
 
-        t.update(cipherRef, { status: 'opened', openedAt: now, openedBy: uid });
+        t.update(cipherRef, {
+            status: 'opened',
+            openedAt: now,
+            openedBy: uid,
+            openedWithKeyId: keyId,
+            roll: reward.roll,
+            rollSpace: ROLL_SPACE,
+            rollSchema: ROLL_SCHEMA,
+            periodId: reward.periodId,
+            commitment: reward.commitment,
+            receiptMac: reward.receiptMac,
+            rolledXp: reward.rolledXp || 0,
+            rolledTickets: reward.rolledTickets || 0,
+            rewardType: reward.rewardType,
+            satsAmount: reward.satsAmount || 0,
+            xpAmount: reward.xpAmount || 0,
+            ticketCount: reward.ticketCount || 0,
+            winId: winId,
+        });
         t.update(keyRef, { status: 'consumed', consumedAt: now });
         t.update(userRef, userUpdate);
         t.set(capsDailyRef, { unlocks: unlockPlan.usedAfter, day: etDay }, { merge: true });
@@ -1660,11 +1751,120 @@ async function readAllDocs(refs) {
     return snaps;
 }
 
-const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
+
+// Wins created before this instant come from the pre-commit-reveal code
+// (schema 1), which always stored a roll. A win with no roll and no receipt
+// created before it is a legacy record that cannot be checked, so it may
+// still be marked paid. Anything created after it must carry a verifiable
+// roll and receipt.
+// Manual wins at or above this are the 1,000,000 and 10,000,000 sat jackpots.
+const MANUAL_JACKPOT_MIN_SATS = 1000000;
+
+const CIPHER_ROLL_CUTOVER_MS = Date.parse('2026-12-17T21:30:00.000Z');
+
+function winCreatedMs(w) {
+    const c = w && w.createdAt;
+    if (c == null) return null;
+    if (typeof c.toMillis === 'function') return c.toMillis();
+    if (typeof c === 'number') return c;
+    if (typeof c === 'object' && typeof c.seconds === 'number') return c.seconds * 1000;
+    if (typeof c === 'object' && typeof c._seconds === 'number') return c._seconds * 1000;
+    const parsed = Date.parse(String(c));
+    return Number.isFinite(parsed) ? parsed : null;
+}
+
+function isSenderWin(w) {
+    return !!(w && (w.keyOrigin === 'share' || w.role === 'sender'));
+}
+
+function hasReceiptFields(w) {
+    return !!(w && (w.receiptMac || w.rollReceipt || w.periodId || w.commitment || Number(w.rollSchema) >= 3));
+}
+
+// A record must carry a verifiable commit-reveal (schema 3) receipt when it
+// says so (rollSchema >= 3 or any receipt field), and also when it could only
+// have been written by the schema 3 code: rollSpace 1e12 (schema 2 with that
+// space never shipped, schema 1 wins have no rollSpace or 1e7) or a
+// 1,000,000+ sat jackpot (schema 1 had no jackpot tiers). This stops a forged
+// or edited jackpot from being treated as a legacy row by stripping
+// rollSchema and the receipt fields.
+function requiresCommitRevealReceipt(w) {
+    if (!w) return false;
+    if (hasReceiptFields(w)) return true;
+    if (w.rollSpace != null && w.rollSpace !== '' && Number(w.rollSpace) >= ROLL_SPACE) return true;
+    const amount = Math.floor(Number(w.satsAmount != null ? w.satsAmount : w.amount) || 0);
+    return amount >= MANUAL_JACKPOT_MIN_SATS;
+}
+
+function cipherWinAudit(w) {
+    if (w && w.source === 'faction_race') {
+        return { rollOk: null, rollReason: 'faction', receiptOk: null };
+    }
+    const rollMissing = !w || w.roll == null || w.roll === '';
+    const createdMs = winCreatedMs(w);
+    // Only commit-reveal (schema 3) records must carry a receipt. Schema 1
+    // wins written by the live code before this ships have a roll but no
+    // receipt, whatever their createdAt, so they are checked on the roll.
+    const schema3 = requiresCommitRevealReceipt(w);
+    if ((rollMissing && !schema3) || (schema3 && (rollMissing || !w.receiptMac))) {
+        if (createdMs != null && createdMs < CIPHER_ROLL_CUTOVER_MS && rollMissing && !schema3) {
+            return { rollOk: true, rollReason: 'legacy-no-roll', expectedType: '', expectedAmount: 0, receiptOk: null };
+        }
+        // A record that must carry a receipt but does not: report the receipt as failed too.
+        return { rollOk: false, rollReason: 'missing-roll', expectedType: '', expectedAmount: 0, receiptOk: schema3 ? false : null };
+    }
+    const check = verifyCipherPrize({
+        roll: w && w.roll,
+        rollSpace: w && w.rollSpace,
+        rewardType: (w && w.rewardType) || (w && (w.amount || w.satsAmount) ? 'sats' : ''),
+        satsAmount: w && (w.satsAmount != null ? w.satsAmount : w.amount),
+    });
+    const result = {
+        rollOk: check.ok,
+        rollReason: check.ok ? 'ok' : (check.reason || 'mismatch'),
+        expectedType: (check.expected && check.expected.rewardType) || '',
+        expectedAmount: (check.expected && check.expected.satsAmount) || 0,
+        receiptOk: null,
+    };
+    const secret = cipherRollKey();
+    if (w && (hasReceiptFields(w) || !rollMissing)) {
+        const schema3 = requiresCommitRevealReceipt(w);
+        if (schema3 && !secretReady(secret)) {
+            // A commit-reveal receipt cannot be checked without the secret.
+            result.receiptOk = false;
+            result.rollOk = false;
+            result.rollReason = 'receipt-unchecked';
+            return result;
+        }
+        if (secretReady(secret) && schema3) {
+            if (isSenderWin(w) && !w.openerUid) {
+                // Never fall back to the sender's uid: that is not who opened the cipher.
+                result.receiptOk = false;
+                result.rollOk = false;
+                result.rollReason = 'sender-missing-opener';
+                return result;
+            }
+            const audited = auditOpen(secret, w, Date.now());
+            result.receiptOk = audited.ok;
+            if (!audited.ok) {
+                result.rollOk = false;
+                result.rollReason = 'receipt-mismatch';
+            }
+        }
+    }
+    return result;
+}
+
+const adminListCipherWins = functionsV1.runWith({
+    secrets: [cipherRollSecret],
+    serviceAccount: runtimeSa('adminListCipherWins'),
+}).https.onCall(async (data, context) => {
     requireAdmin(context);
+    const wantId = data && data.cipherId ? String(data.cipherId).trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128) : '';
     const snap = await db.collection('cipher_wins').orderBy('createdAt', 'desc').limit(100).get();
-    const wins = snap.docs.map(function(d) {
+    function winRow(d) {
         const w = d.data();
+        const audit = cipherWinAudit(w);
         return {
             id: d.id,
             uid: w.uid,
@@ -1678,13 +1878,80 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
             keySentByName: w.keySentByName || '',
             keyOrigin: w.keyOrigin || '',
             roll: w.roll,
+            rollSpace: w.rollSpace,
+            rollSchema: w.rollSchema,
+            periodId: w.periodId || '',
+            commitment: w.commitment || '',
+            rewardType: w.rewardType || '',
+            rollOk: audit.rollOk,
+            rollReason: audit.rollReason,
+            receiptOk: audit.receiptOk,
+            expectedType: audit.expectedType,
+            expectedAmount: audit.expectedAmount,
             announced: w.announced === true,
             invoiceHash: w.invoiceHash || '',
             paymentHash: w.paymentHash || '',
             createdAt: w.createdAt && w.createdAt.toMillis ? w.createdAt.toMillis() : null,
             paidAt: w.paidAt && w.paidAt.toMillis ? w.paidAt.toMillis() : null,
         };
-    });
+    }
+    let wins = snap.docs.map(winRow);
+    let open = null;
+    let share = null;
+    if (wantId) {
+        const cipherSnap = await db.collection('locked_ciphers').doc(wantId).get();
+        const shareSnap = await db.collection('cipher_shares').doc(wantId).get();
+        const byCipher = await db.collection('cipher_wins').where('cipherId', '==', wantId).get();
+        if (cipherSnap.exists) {
+            const c = cipherSnap.data() || {};
+            const audit = cipherWinAudit(Object.assign({ cipherId: wantId, createdAt: c.openedAt }, c));
+            open = {
+                cipherId: wantId,
+                status: c.status || '',
+                ownerId: c.ownerId || '',
+                openedBy: c.openedBy || '',
+                openedWithKeyId: c.openedWithKeyId || '',
+                winId: c.winId || null,
+                roll: c.roll,
+                rollSpace: c.rollSpace,
+                rollSchema: c.rollSchema,
+                periodId: c.periodId || '',
+                commitment: c.commitment || '',
+                rewardType: c.rewardType || '',
+                satsAmount: c.satsAmount || 0,
+                xpAmount: c.xpAmount || 0,
+                ticketCount: c.ticketCount || 0,
+                rollOk: audit.rollOk,
+                rollReason: audit.rollReason,
+                receiptOk: audit.receiptOk,
+                expectedType: audit.expectedType,
+                expectedAmount: audit.expectedAmount,
+            };
+        }
+        if (shareSnap.exists) {
+            const s = shareSnap.data() || {};
+            share = {
+                shareId: wantId,
+                senderUid: s.senderUid || '',
+                prizeRewardType: s.prizeRewardType || '',
+                prizeSats: s.prizeSats || 0,
+                prizeXp: s.prizeXp || 0,
+                prizeTickets: s.prizeTickets || 0,
+                roll: s.roll,
+                rollSpace: s.rollSpace,
+            };
+        }
+        const extra = byCipher.docs.map(winRow);
+        const seen = {};
+        wins.forEach(function(w) { seen[w.id] = true; });
+        extra.forEach(function(w) {
+            if (!seen[w.id]) {
+                seen[w.id] = true;
+                wins.push(w);
+            }
+        });
+        wins = wins.filter(function(w) { return w.cipherId === wantId; });
+    }
 
     const seen = {};
     const uids = [];
@@ -1706,12 +1973,19 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
         w.claimBlockReason = flags.claimBlockReason;
         w.flagForAdmin = flags.flagForAdmin;
     });
+    if (wantId) return { wins: wins, open: open, share: share };
     return { wins: wins };
 });
 
 // App Check is required, same as adminResolveCipherSatsClaim and claimCipherWin.
-const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async (data, context) => {
+const adminMarkCipherWinPaid = functionsV1.runWith({
+    enforceAppCheck: true,
+    secrets: [cipherRollSecret],
+    serviceAccount: runtimeSa('adminMarkCipherWinPaid'),
+}).https.onCall(async (data, context) => {
     requireAdmin(context);
+    const secondFactor = require('./secondFactor');
+    await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminMarkCipherWinPaid');
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
     const winRef = db.collection('cipher_wins').doc(winId);
@@ -1737,6 +2011,12 @@ const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).ht
         username = win.username || username;
         winnerUid = win.uid || '';
         amount = win.amount || 0;
+        if (win.source !== 'faction_race') {
+            const audit = cipherWinAudit(win);
+            if (audit.rollOk !== true) {
+                throw httpsError('failed-precondition', 'This win does not match the recorded roll.');
+            }
+        }
         if (win.status === 'paid' && win.announced === true) {
             throw httpsError('already-exists', 'Already marked paid');
         }
@@ -1772,7 +2052,11 @@ const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).ht
         // (Admin SDK / console writes only) is treated as not counted.
         const rawStamp = String(win.sharedBudgetMonth || '');
         const reservedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawStamp) && rawStamp <= budgetPre.monthKey ? rawStamp : '';
-        const countNow = !reservedMonth;
+        // Manual jackpots (1,000,000+ sats) are paid out of band and sit
+        // outside the monthly auto-pay budget. Set to false to count them.
+        const JACKPOT_OUTSIDE_MONTHLY_BUDGET = true;
+        const outsideBudget = JACKPOT_OUTSIDE_MONTHLY_BUDGET && Math.floor(Number(amount) || 0) >= MANUAL_JACKPOT_MIN_SATS;
+        const countNow = !reservedMonth && !outsideBudget;
         const committedBefore = monthlyBudget.committedOf(budgetDoc, budgetPre.seedSats);
         let committedAfter = committedBefore;
         if (countNow) {
@@ -1796,7 +2080,7 @@ const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).ht
             prevStatus: String(win.status || ''),
             month: budgetPre.monthKey,
             reservedMonth: reservedMonth,
-            countedMonth: reservedMonth || budgetPre.monthKey,
+            countedMonth: reservedMonth || (countNow ? budgetPre.monthKey : ''),
             addedSats: countNow ? Math.max(0, Math.floor(Number(amount) || 0)) : 0,
             committedBefore: committedBefore,
             committedAfter: committedAfter,
@@ -2485,6 +2769,36 @@ const adminResolveCipherSatsClaim = functionsV1.runWith({
     return { success: true, resolution: resolution };
 });
 
+
+const getCipherRollCommitments = functionsV1.runWith({
+    secrets: [cipherRollSecret],
+    serviceAccount: runtimeSa('getCipherRollCommitments'),
+}).https.onCall(async (data, context) => {
+    const secret = cipherRollKey();
+    if (!secretReady(secret)) throw httpsError('failed-precondition', 'Unavailable.');
+    return { periods: listPeriodPublic(secret, Date.now(), { back: 30, forward: 14 }) };
+});
+
+const getCipherOpenProof = functionsV1.runWith({
+    secrets: [cipherRollSecret],
+    serviceAccount: runtimeSa('getCipherOpenProof'),
+}).https.onCall(async (data, context) => {
+    const uid = requireUser(context);
+    const cipherId = (data && data.cipherId || '').toString().trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 128);
+    if (!cipherId) throw httpsError('invalid-argument', 'Invalid cipher');
+    const secret = cipherRollKey();
+    if (!secretReady(secret)) throw httpsError('failed-precondition', 'Unavailable.');
+    const isAdmin = !!(context.auth && context.auth.token && context.auth.token.admin === true);
+    const cipherSnap = await db.collection('locked_ciphers').doc(cipherId).get();
+    if (!cipherSnap.exists) throw httpsError('not-found', 'Not found');
+    const cipher = cipherSnap.data() || {};
+    const owner = cipher.ownerId || '';
+    const opener = cipher.openedBy || owner;
+    if (!isAdmin && uid !== owner && uid !== opener) throw httpsError('not-found', 'Not found');
+    const record = Object.assign({ cipherId: cipherId }, cipher);
+    return publicProof(secret, record, Date.now());
+});
+
 module.exports = {
     awardDailyGifts: awardDailyGifts,
     openGift: openGift,
@@ -2498,4 +2812,6 @@ module.exports = {
     listMyCipherWins: listMyCipherWins,
     adminListCipherWins: adminListCipherWins,
     adminMarkCipherWinPaid: adminMarkCipherWinPaid,
+    getCipherRollCommitments: getCipherRollCommitments,
+    getCipherOpenProof: getCipherOpenProof,
 };

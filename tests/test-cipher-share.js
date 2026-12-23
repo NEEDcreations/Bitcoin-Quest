@@ -276,7 +276,9 @@ test('the client cannot forge the sender', function () {
     assert.ok(decrypt.includes('admin.auth().getUser(uid)'));
     assert.ok(decrypt.includes("collection('cipher_shares')"));
     const shareWrite = decrypt.slice(decrypt.indexOf('t.set(shareRef'), decrypt.indexOf("collection('notifications')"));
-    assert.strictEqual(shareWrite.indexOf('openerUid'), -1);
+    // The share record stores the opener so the auditor can recompute the roll.
+    assert.ok(shareWrite.includes('openerUid: uid,'));
+    assert.ok(shareWrite.indexOf('openerUid: data') === -1);
     assert.ok(shareWrite.includes('openerName'));
     const shareWin = decrypt.slice(decrypt.indexOf("keyOrigin: 'share'"), decrypt.indexOf('t.set(shareRef'));
     assert.strictEqual(shareWin.indexOf('openerUid'), -1);
