@@ -265,8 +265,15 @@ function winId(raceId, side, uid) {
 const INSTALLMENTS = 2;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+// Rewards, Dec 23: every claim costs the player a flat 10 sats (lnFee.js
+// LN_FEE_SATS), so splitting a small share charges it twice and an 11-sat
+// part cannot be claimed at all. A share under 200 sats is paid whole in
+// part 1, with no part 2 row. 200 and up splits. Same rule for both pots.
+const SMALL_SHARE_WHOLE_UNDER = 200;
+
 function splitInstallments(share) {
     const n = Math.max(0, Math.floor(Number(share) || 0));
+    if (n < SMALL_SHARE_WHOLE_UNDER) return [n, 0];
     const second = Math.floor(n / 2);
     return [n - second, second];
 }
@@ -317,6 +324,9 @@ function firstDayLabel(monthKey) {
 
 // Part 1 keeps the original id, so a row from a single-payment approval
 // still counts as approved. Part 2 gets a fixed suffix.
+// Part 2 is created as 'scheduled' so code from before the split refuses it.
+const SCHEDULED_STATUS = 'scheduled';
+
 function installmentId(baseId, part) {
     return part === 2 ? baseId + '_p2' : baseId;
 }
@@ -325,5 +335,5 @@ module.exports = {
     FACTIONS, DEFAULTS, FLAIR_DAYS, FLAIR_MS, IDENTITY, FINISHER_BADGE, RACE_TARGET, MAX_POT,
     isFaction, other, readConfig, raceIdOf, decideWinner, truncateUid, publicName,
     tallyContributions, exclusionReason, splitPot, buildPot, buildBreakdown, announcementText, grantPatch, winId,
-    INSTALLMENTS, splitInstallments, etMonthKey, nextMonthKey, etMonthStartMs, installmentPlan, monthLabel, firstDayLabel, installmentId,
+    SMALL_SHARE_WHOLE_UNDER, SCHEDULED_STATUS, INSTALLMENTS, splitInstallments, etMonthKey, nextMonthKey, etMonthStartMs, installmentPlan, monthLabel, firstDayLabel, installmentId,
 };

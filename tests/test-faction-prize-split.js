@@ -9,7 +9,7 @@ const Module = require('module');
 
 const root = path.join(__dirname, '..');
 const fnRoot = path.join(root, 'functions');
-const { makeDb } = require('/tmp/rufus-raceprize/wt/tests/helpers-fake-firestore');
+const { makeDb } = require('./helpers-fake-firestore');
 const budget = require(path.join(fnRoot, 'src/monthlySatsBudget'));
 
 let passed = 0;
@@ -135,6 +135,64 @@ Module._load = function (req) {
 };
 const gifting = require(path.join(fnRoot, 'src/gifting.js'));
 const factionJobs = require(path.join(fnRoot, 'src/factionRaceJobs.js'));
+
+// Query support for list tests: orderBy(createdAt desc), limit, startAfter(Date).
+// JSON copies drop toMillis, so createdAt is rehydrated on read.
+function reviveTs(v) {
+    if (v && typeof v === 'object' && typeof v.ms === 'number' && typeof v.toMillis !== 'function') v.toMillis = function () { return this.ms; };
+    return v;
+}
+function addQuerySupport(coll) {
+    function query(state) {
+        const q = {
+            where: function (f, op, v) { return query(Object.assign({}, state, { filters: state.filters.concat([[f, op, v]]) })); },
+            orderBy: function (f, dir) { return query(Object.assign({}, state, { order: [f, dir || 'asc'] })); },
+            limit: function (n) { return query(Object.assign({}, state, { limit: n })); },
+            startAfter: function (d) { return query(Object.assign({}, state, { after: d instanceof Date ? d.getTime() : Number(d && d.ms) })); },
+            get: async function () {
+                let docs = (await coll._all()).docs;
+                docs.forEach(function (d) { const v = d.data(); reviveTs(v.createdAt); d.data = function () { return v; }; });
+                state.filters.forEach(function (fl) { if (fl[1] === '==') docs = docs.filter(function (d) { return d.data()[fl[0]] === fl[2]; }); });
+                const ms = function (d) { const c = d.data().createdAt; return c && typeof c.ms === 'number' ? c.ms : 0; };
+                if (state.order) docs.sort(function (a, b) { return state.order[1] === 'desc' ? ms(b) - ms(a) : ms(a) - ms(b); });
+                if (Number.isFinite(state.after)) docs = docs.filter(function (d) { return ms(d) < state.after; });
+                if (state.limit) docs = docs.slice(0, state.limit);
+                return { docs: docs, size: docs.length, empty: !docs.length, forEach: function (cb) { docs.forEach(cb); } };
+            },
+        };
+        return q;
+    }
+    const all = coll.get;
+    coll._all = all;
+    const fresh = function () { return query({ filters: [] }); };
+    coll.where = function (f, op, v) { return fresh().where(f, op, v); };
+    coll.orderBy = function (f, dir) { return fresh().orderBy(f, dir); };
+    coll.limit = function (n) { return fresh().limit(n); };
+    return coll;
+}
+const _dbCollection = fake.db.collection;
+fake.db.collection = function (name) { return addQuerySupport(_dbCollection.call(fake.db, name)); };
+
+// The live gh-pages gifting.js (before the split), loaded from git so the
+// refusal of 'scheduled' is proven against the code that is live.
+function loadLiveGifting() {
+    if (loadLiveGifting.mod) return loadLiveGifting.mod;
+    const cp = require('child_process');
+    const os = require('os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'split-live-'));
+    const tar = cp.execSync('git archive origin/gh-pages functions', { cwd: root, maxBuffer: 256 * 1024 * 1024 });
+    cp.execSync('tar -x -C ' + JSON.stringify(dir), { input: tar, maxBuffer: 256 * 1024 * 1024 });
+    fs.symlinkSync(fs.realpathSync(path.join(fnRoot, 'node_modules')), path.join(dir, 'functions', 'node_modules'));
+    const prevLoad = Module._load;
+    Module._load = function (req) { if (req === 'firebase-admin') return fakeAdmin; return origLoad.apply(this, arguments); };
+    let mod;
+    try { mod = require(path.join(dir, 'functions/src/gifting.js')); } finally { Module._load = prevLoad; }
+    require(path.join(dir, 'functions/src/secondFactor')).initSecondFactor({ db: fake.db, admin: fakeAdmin, HttpsError: v1.https.HttpsError });
+    fs.rmSync(dir, { recursive: true, force: true });
+    loadLiveGifting.mod = mod;
+    return mod;
+}
+
 Module._load = origLoad;
 
 
@@ -221,7 +279,8 @@ test('split: parts are whole sats and add up to the share exactly; odd sat goes 
         const p = P.splitInstallments(n);
         assert.strictEqual(p[0] + p[1], n);
         assert.ok(Number.isInteger(p[0]) && Number.isInteger(p[1]));
-        assert.ok(p[0] - p[1] === 0 || p[0] - p[1] === 1);
+        if (n >= 200) assert.ok(p[0] - p[1] === 0 || p[0] - p[1] === 1);
+        else assert.deepStrictEqual(p, [n, 0], 'under 200 paid whole in part 1');
     }
     assert.deepStrictEqual(P.splitInstallments(40001), [20001, 20000]);
     assert.deepStrictEqual(P.splitInstallments(1), [1, 0]);
@@ -255,8 +314,9 @@ test('approval in December: each share becomes part 1 (claimable now) and part 2
         assert.ok(a && b, base);
         assert.strictEqual(a.amount + b.amount, expect[u][0], u);
         assert.strictEqual(a.amount - b.amount === 0 || a.amount - b.amount === 1, true);
+        assert.strictEqual(a.status, 'claimable');
+        assert.strictEqual(b.status, 'scheduled', 'part 2 is scheduled until its date');
         [a, b].forEach(function (r) {
-            assert.strictEqual(r.status, 'claimable');
             assert.strictEqual(r.source, 'faction_race');
             assert.strictEqual(r.adminApproved, true);
             assert.strictEqual(r.uid, u);
@@ -360,11 +420,11 @@ test('ineligible players get neither part; part 1 and part 2 run the same claim 
     assert.ok(c1.thrown || c1.success === false, JSON.stringify(c1));
     assert.ok(c2.thrown || c2.success === false, JSON.stringify(c2));
     assert.strictEqual(W('frace_race1_winners_winuser1').status, 'claimable');
-    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'claimable');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
     // Someone else's part 2 is refused.
     const other = await claim('loseuser1', 'frace_race1_winners_winuser1_p2');
     assert.ok(other.thrown || other.success === false, JSON.stringify(other));
-    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'claimable', 'someone else cannot take it');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled', 'someone else cannot take it');
     resetClock();
 });
 
@@ -377,7 +437,7 @@ test('part 2 is refused until 00:00 ET Jan 1 and claimable from that instant; pa
     assert.strictEqual(early.thrown, true);
     assert.strictEqual(early.code, 'failed-precondition');
     assert.ok(/Part 2 of your faction race prize can be claimed from January 1, 2027 \(Eastern time\)/.test(early.error), early.error);
-    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'claimable');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
     assert.strictEqual(committed(), 1000, 'early part 2 claim reserves nothing');
     const first = await claim('winuser1', 'frace_race1_winners_winuser1');
     assert.strictEqual(first.success, true, JSON.stringify(first));
@@ -445,7 +505,7 @@ test('admin breakdown shows the split preview months and each part status', asyn
     assert.deepStrictEqual([d.splitPreview.firstMonth, d.splitPreview.secondMonth], ['2026-12', '2027-01']);
     const p = d.payouts['frace_race1_winners_winuser1'];
     assert.strictEqual(p.claimStatus, 'claimable');
-    assert.strictEqual(p.secondClaimStatus, 'claimable');
+    assert.strictEqual(p.secondClaimStatus, 'scheduled');
     assert.strictEqual(p.installmentPlan.firstSats, 20001);
     assert.strictEqual(p.installmentPlan.secondSats, 20000);
     resetClock();
@@ -535,6 +595,319 @@ test('approval stays manual and unexported; nothing pays automatically', functio
     assert.ok(!/exports\.adminApproveFactionPayout\b/.test(idx));
     const jobs = read('functions/src/factionRaceJobs.js');
     assert.ok(!/onSchedule|pubsub|payInvoice/.test(jobs), 'no scheduled or automatic payment in faction jobs');
+});
+
+
+// ── Red Team #555 review fixes + Rewards small-share rule (Dec 23) ──
+
+test('split rule: shares under 200 sats are paid whole in part 1; 200 and up split; sums exact', function () {
+    assert.strictEqual(P.SMALL_SHARE_WHOLE_UNDER, 200);
+    for (let n = 0; n <= 3000; n++) {
+        const p = P.splitInstallments(n);
+        assert.strictEqual(p[0] + p[1], n, 'sum ' + n);
+        if (n < 200) assert.deepStrictEqual(p, [n, 0], 'whole ' + n);
+        else assert.ok(p[0] - p[1] === 0 || p[0] - p[1] === 1, 'odd sat to part 1 ' + n);
+    }
+    assert.deepStrictEqual([11, 38, 199, 200, 201].map(function (n) { return P.splitInstallments(n); }),
+        [[11, 0], [38, 0], [199, 0], [100, 100], [101, 100]]);
+});
+
+function smallSeed() {
+    const s = raceSeed();
+    s['faction_race_results/' + RACE + '/breakdown/winners'] = { recipients: [
+        { uid: 'winuser1', username: 'w1', sats: 11, contribution: 50 },
+        { uid: 'winuser2', username: 'w2', sats: 38, contribution: 40 },
+        { uid: 'winuser3', username: 'w3', sats: 199, contribution: 30 },
+        { uid: 'winuser4', username: 'w4', sats: 200, contribution: 20 },
+        { uid: 'winuser5', username: 'w5', sats: 201, contribution: 10 },
+    ] };
+    ['winuser4', 'winuser5'].forEach(function (u) {
+        s['satoshiFavor/current/contributors/' + u] = { uid: u, faction: 'cyber_hornets', factionPoints: 20 };
+        s['users/' + u] = { faction: 'cyber_hornets', over18: true };
+    });
+    // Runner-up pot: same rule.
+    s['faction_race_results/' + RACE + '/breakdown/losers'] = { recipients: [
+        { uid: 'loseuser1', username: 'l', sats: 38, contribution: 900 },
+        { uid: 'loseuser2', username: 'l2', sats: 200, contribution: 800 },
+    ] };
+    s['satoshiFavor/current/contributors/loseuser2'] = { uid: 'loseuser2', faction: 'honey_badgers', factionPoints: 800 };
+    s['users/loseuser2'] = { faction: 'honey_badgers', over18: true };
+    return s;
+}
+
+test('small shares 11, 38, 199: one whole part 1 row, no part 2; 200 and 201 split; runner-up pot too; totals exact', async function () {
+    at(DEC_20);
+    resetDb(Object.assign(smallSeed(), monthDoc(1000)));
+    const res = await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+    const want = {
+        'frace_race1_winners_winuser1': [11, 0], 'frace_race1_winners_winuser2': [38, 0], 'frace_race1_winners_winuser3': [199, 0],
+        'frace_race1_winners_winuser4': [100, 100], 'frace_race1_winners_winuser5': [101, 100],
+        'frace_race1_losers_loseuser1': [38, 0], 'frace_race1_losers_loseuser2': [100, 100],
+    };
+    let sum = 0;
+    Object.keys(want).forEach(function (id) {
+        const a = W(id), b = W(id + '_p2');
+        assert.ok(a, id);
+        assert.strictEqual(a.amount, want[id][0], id + ' part 1');
+        if (want[id][1] === 0) assert.ok(!b, id + ' must have no part 2');
+        else { assert.ok(b, id + ' part 2'); assert.strictEqual(b.amount, want[id][1]); assert.strictEqual(b.status, 'scheduled'); }
+        sum += a.amount + (b ? b.amount : 0);
+    });
+    assert.strictEqual(winRows().length, 10, winRows().join(','));
+    assert.strictEqual(sum, 11 + 38 + 199 + 200 + 201 + 38 + 200, 'totals add up exactly');
+    // Small whole shares can be claimed in December, including the 11-sat share.
+    const c = await claim('winuser1', 'frace_race1_winners_winuser1');
+    assert.strictEqual(c.success, true, JSON.stringify(c));
+    assert.strictEqual(committed(), 1011);
+    resetClock();
+});
+
+test('retries with small shares: no duplicate rows and no part 2 added later', async function () {
+    at(DEC_20);
+    resetDb(smallSeed());
+    const fn = factionFn();
+    await fn.run(APPROVE, ADMIN);
+    const ids = winRows();
+    at('2027-01-03T15:00:00Z');
+    const r2 = await fn.run(APPROVE, ADMIN);
+    const r3 = await fn.run(APPROVE, ADMIN);
+    assert.ok(r2.results.concat(r3.results).every(function (r) { return r.status === 'already_approved'; }));
+    assert.deepStrictEqual(winRows(), ids);
+    ['winuser1', 'winuser2', 'winuser3'].forEach(function (u) { assert.ok(!W('frace_race1_winners_' + u + '_p2'), u); });
+    assert.ok(!W('frace_race1_losers_loseuser1_p2'));
+    resetClock();
+});
+
+test('F1: frozen winner whose profile faction changed, or whose contributor rows are gone, is still approved; abuse checks still block', async function () {
+    at(DEC_20);
+    let s = raceSeed();
+    s['users/winuser2'].faction = 'honey_badgers';
+    delete s['satoshiFavor/current/contributors/winuser3'];
+    resetDb(s);
+    let res = await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+    ['winuser2', 'winuser3'].forEach(function (u) {
+        assert.ok(W('frace_race1_winners_' + u) && W('frace_race1_winners_' + u + '_p2'), u);
+    });
+    // Contributor rows gone, but each abuse flag still blocks both parts.
+    const flags = [
+        function (s) { s['users/winuser3'].multiAccount = true; },
+        function (s) { s['account_locks/winuser3'] = { locked: true }; },
+        function (s) { s['users/winuser3'].satsDisabled = true; },
+        function (s) { s['users/winuser3'].ageUnder18 = true; },
+        function (s) { s['users/winuser3'].banned = true; },
+        function (s) { delete s['users/winuser3']; },
+    ];
+    for (const f of flags) {
+        s = raceSeed();
+        delete s['satoshiFavor/current/contributors/winuser3'];
+        f(s);
+        resetDb(s);
+        res = await factionFn().run(APPROVE, ADMIN);
+        const row = res.results.filter(function (r) { return r.id === 'frace_race1_winners_winuser3'; })[0];
+        assert.strictEqual(row.status, 'blocked', JSON.stringify(row));
+        assert.ok(!W('frace_race1_winners_winuser3') && !W('frace_race1_winners_winuser3_p2'));
+    }
+    // Faction changed AND flagged: still blocked.
+    s = raceSeed(); s['users/winuser2'].faction = 'honey_badgers'; s['users/winuser2'].multiAccount = true;
+    resetDb(s);
+    res = await factionFn().run(APPROVE, ADMIN);
+    assert.ok(!W('frace_race1_winners_winuser2'));
+    resetClock();
+});
+
+test('F2: part 2 is created as scheduled; the live gh-pages claim and mark-paid refuse it, before and after its date', async function () {
+    at(DEC_20);
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(W('frace_race1_winners_winuser1').status, 'claimable');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
+    const live = loadLiveGifting();
+    for (const when of [DEC_20, '2027-01-02T15:00:00Z']) {
+        at(when);
+        if (when !== DEC_20) fake.db.store['payout_budget_monthly/2027-01'] = { committedSats: 0, otherSats: 0, cipherCaughtUp: true };
+        const c = await live.claimCipherWin.run({ winId: 'frace_race1_winners_winuser1_p2' }, player('winuser1')).then(function (r) { return r; }, function (e) { return { thrown: true, code: e.code, error: e.message }; });
+        assert.ok(c.thrown || c.success === false, when + ' live claim must refuse: ' + JSON.stringify(c));
+        assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled', when);
+        const m = await live.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser1_p2' }, ADMIN).then(function (r) { return r; }, function (e) { return { thrown: true, code: e.code }; });
+        assert.ok(m.thrown || m.success === false, when + ' live mark-paid must refuse');
+        assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled', when);
+    }
+    assert.strictEqual(committed(), 1000);
+    // Player list returns the scheduled row (the client shows it).
+    const mine = await gifting.listMyCipherWins.run({}, player('winuser1'));
+    const p2 = mine.wins.filter(function (w) { return /_p2$/.test(w.id); })[0];
+    assert.ok(p2 && p2.status === 'scheduled' && p2.factionInstallment === 2, JSON.stringify(mine.wins));
+    const client = read('gifting.js');
+    assert.ok(/w\.status === 'scheduled' && w\.factionInstallments === 2 && w\.factionInstallment === 2/.test(client), 'client shows scheduled part 2');
+    // New claim code accepts scheduled part 2 from its date.
+    at('2027-01-01T05:00:00Z');
+    const ok = await claim('winuser1', 'frace_race1_winners_winuser1_p2');
+    assert.strictEqual(ok.success, true, JSON.stringify(ok));
+    resetClock();
+});
+
+test('F3: mark-paid refuses part 2 before 00:00 ET Jan 1 (scheduled or old claimable rows) and accepts it after', async function () {
+    at(DEC_20);
+    resetDb(Object.assign(raceSeed(), monthDoc(95000)));
+    await factionFn().run(APPROVE, ADMIN);
+    const m1 = await rejects(gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser1_p2' }, ADMIN));
+    assert.ok(m1 && m1.code === 'failed-precondition', JSON.stringify(m1));
+    assert.strictEqual(committed(), 95000, 'month unchanged');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
+    // A part 2 row written as claimable by the earlier draft is refused too.
+    W('frace_race1_winners_winuser2_p2').status = 'claimable';
+    const m2 = await rejects(gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser2_p2' }, ADMIN));
+    assert.ok(m2 && m2.code === 'failed-precondition');
+    assert.strictEqual(committed(), 95000);
+    // Admin list shows the date and flags part 2 as not open.
+    const lst = await gifting.adminListCipherWins.run({}, ADMIN);
+    const row = lst.wins.filter(function (w) { return w.id === 'frace_race1_winners_winuser1_p2'; })[0];
+    assert.ok(row && row.part2NotOpen === true && row.claimableFromMs === JAN1_ET, JSON.stringify(row));
+    const client = read('gifting.js');
+    assert.ok(/if \(!part2Waiting && \(w\.status !== 'paid' \|\| w\.announced !== true\)\)/.test(client), 'admin list hides Mark paid before the date');
+    at('2027-01-01T04:59:59Z');
+    assert.ok(await rejects(gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser1_p2' }, ADMIN)));
+    at('2027-01-01T05:00:00Z');
+    fake.db.store['payout_budget_monthly/2027-01'] = { committedSats: 0, otherSats: 0, cipherCaughtUp: true };
+    await gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser1_p2' }, ADMIN);
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'paid');
+    assert.strictEqual(fake.db.store['payout_budget_monthly/2027-01'].committedSats, 20000, 'counted in January');
+    assert.strictEqual(committed(), 95000, 'December unchanged');
+    const lst2 = await gifting.adminListCipherWins.run({}, ADMIN);
+    assert.strictEqual(lst2.wins.filter(function (w) { return w.id === 'frace_race1_winners_winuser2_p2'; })[0].part2NotOpen, false);
+    resetClock();
+});
+
+function auditRows() { return Object.keys(fake.db.store).filter(function (k) { return k.indexOf('admin_audit_log/faction_payout_approved') === 0; }).sort(); }
+
+test('F4: clearing a blocked player and approving again writes a new audit row for the rows it creates', async function () {
+    at(DEC_20);
+    const s = raceSeed();
+    s['users/winuser2'].multiAccount = true;
+    resetDb(s);
+    await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(auditRows().length, 1);
+    assert.strictEqual(fake.db.store[auditRows()[0]].created, 3);
+    // Retry with nothing new: no new audit row.
+    await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(auditRows().length, 1);
+    delete fake.db.store['users/winuser2'].multiAccount;
+    await factionFn().run(APPROVE, ADMIN);
+    assert.ok(W('frace_race1_winners_winuser2') && W('frace_race1_winners_winuser2_p2'));
+    const rows = auditRows();
+    assert.strictEqual(rows.length, 2, rows.join(','));
+    assert.strictEqual(fake.db.store[rows[0]].created, 3, 'first record kept');
+    const retry = fake.db.store[rows.filter(function (k) { return /_retry_/.test(k); })[0]];
+    assert.strictEqual(retry.created, 1);
+    assert.deepStrictEqual(retry.createdIds, ['frace_race1_winners_winuser2']);
+    assert.strictEqual(retry.retry, true);
+    resetClock();
+});
+
+test('F5: abuse flags set after approval block faction claims (part 1 and part 2); ordinary cipher wins unchanged', async function () {
+    const flags = [
+        function () { fake.db.store['users/winuser1'].multiAccount = true; },
+        function () { fake.db.store['account_locks/winuser1'] = { locked: true }; },
+        function () { fake.db.store['users/winuser1'].ageUnder18 = true; },
+        function () { fake.db.store['users/winuser1'].ageConfirmBlocked = true; },
+    ];
+    for (const f of flags) {
+        at(DEC_20);
+        resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+        await factionFn().run(APPROVE, ADMIN);
+        f();
+        at('2027-01-02T15:00:00Z');
+        fake.db.store['payout_budget_monthly/2027-01'] = { committedSats: 0, otherSats: 0, cipherCaughtUp: true };
+        const a = await claim('winuser1', 'frace_race1_winners_winuser1_p2');
+        const b = await claim('winuser1', 'frace_race1_winners_winuser1');
+        assert.ok(a.thrown || a.success === false, 'part 2 ' + JSON.stringify(a));
+        assert.ok(b.thrown || b.success === false, 'part 1 ' + JSON.stringify(b));
+        assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
+        assert.strictEqual(fake.db.store['payout_budget_monthly/2027-01'].committedSats, 0);
+    }
+    // Ordinary cipher win by a multi-account-flagged player: today's behavior.
+    at(DEC_20);
+    resetDb(Object.assign(raceSeed(), monthDoc(1000)));
+    fake.db.store['cipher_wins/plain1'] = { uid: 'winuser1', username: 'w1', amount: 100, status: 'claimable' };
+    fake.db.store['users/winuser1'].multiAccount = true;
+    const o = await claim('winuser1', 'plain1');
+    assert.strictEqual(o.success, true, JSON.stringify(o));
+    resetClock();
+});
+
+test('F6: budget month read before midnight ET Jan 1, transaction after: part 2 refused with retry, nothing charged to December', async function () {
+    at(DEC_20);
+    resetDb(Object.assign(raceSeed(), monthDoc(5000)));
+    await factionFn().run(APPROVE, ADMIN);
+    fake.db.store['payout_budget_monthly/2027-01'] = { committedSats: 0, otherSats: 0, cipherCaughtUp: true };
+    const orig = budget.prepare;
+    async function straddle(fn, before, after) {
+        at(before);
+        budget.prepare = async function () { const r = await orig.apply(this, arguments); clock = Date.parse(after); return r; };
+        try { return await fn(); } finally { budget.prepare = orig; }
+    }
+    const c = await straddle(function () { return claim('winuser1', 'frace_race1_winners_winuser1_p2'); }, '2027-01-01T04:59:59.900Z', '2027-01-01T05:00:00.100Z');
+    assert.ok(c.thrown || c.success === false, JSON.stringify(c));
+    assert.strictEqual(committed(), 5000, 'December not charged');
+    assert.strictEqual(W('frace_race1_winners_winuser1_p2').status, 'scheduled');
+    const m = await straddle(function () { return rejects(gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser2_p2' }, ADMIN)); }, '2027-01-01T04:59:59.900Z', '2027-01-01T05:00:00.100Z');
+    assert.ok(m, 'mark-paid refused across midnight');
+    assert.strictEqual(committed(), 5000);
+    // Retry after midnight charges January.
+    at('2027-01-01T05:00:01Z');
+    const ok = await claim('winuser1', 'frace_race1_winners_winuser1_p2');
+    assert.strictEqual(ok.success, true, JSON.stringify(ok));
+    assert.strictEqual(fake.db.store['payout_budget_monthly/2027-01'].committedSats, 20000);
+    assert.strictEqual(committed(), 5000);
+    resetClock();
+});
+
+test('F7: breakdown accepts a validated raceId so race1 stays readable after race2 starts; bad ids refused', async function () {
+    at(DEC_20);
+    resetDb(raceSeed());
+    await factionFn().run(APPROVE, ADMIN);
+    fake.db.store['satoshiFavor/factionTotals'] = { raceId: 'race2', cyber_hornets: 300, honey_badgers: 250 };
+    const cur = await breakdownFn().run({}, ADMIN);
+    assert.strictEqual(cur.raceId, 'race2', 'no raceId keeps current behavior');
+    const old = await breakdownFn().run({ raceId: 'race1' }, ADMIN);
+    assert.strictEqual(old.raceId, 'race1');
+    assert.strictEqual(old.dryRun, false);
+    assert.strictEqual(Object.keys(old.payouts).length, 4);
+    for (const bad of ['../x', 'a b', 'x'.repeat(41), 5]) {
+        const e = await rejects(breakdownFn().run({ raceId: bad }, ADMIN));
+        assert.ok(e && e.code === 'invalid-argument', JSON.stringify(bad));
+    }
+    const nf = await rejects(breakdownFn().run({ raceId: 'race9' }, ADMIN));
+    assert.ok(nf && nf.code === 'not-found');
+    resetClock();
+});
+
+test('F7: adminListCipherWins pages past 100 rows; default unchanged for existing callers', async function () {
+    at(DEC_20);
+    const s = raceSeed();
+    for (let i = 0; i < 230; i++) {
+        const ms = Date.UTC(2026, 10, 1) + i * 60000;
+        s['cipher_wins/w' + String(i).padStart(3, '0')] = { uid: 'u' + i, amount: 100, status: 'paid', createdAt: { ms: ms, toMillis: function () { return ms; } } };
+    }
+    resetDb(s);
+    const d = await gifting.adminListCipherWins.run({}, ADMIN);
+    assert.strictEqual(d.wins.length, 100);
+    assert.ok(d.nextCursor > 0);
+    const big = await gifting.adminListCipherWins.run({ limit: 500 }, ADMIN);
+    assert.strictEqual(big.wins.length, 230);
+    assert.strictEqual(big.nextCursor, null);
+    let all = [], cursor = null, pages = 0;
+    do {
+        const p = await gifting.adminListCipherWins.run(cursor ? { startAfterMs: cursor } : {}, ADMIN);
+        all = all.concat(p.wins.map(function (w) { return w.id; }));
+        cursor = p.nextCursor;
+        pages++;
+    } while (cursor && pages < 10);
+    assert.strictEqual(pages, 3);
+    assert.strictEqual(new Set(all).size, 230, 'every row once');
+    resetClock();
 });
 
 (async function () {

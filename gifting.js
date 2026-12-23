@@ -2513,7 +2513,7 @@ async function _renderMyWins(el) {
     try {
         var res = await _callCF('listMyCipherWins', {});
         var wins = (res.data && res.data.wins) || [];
-        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown' || (w.status === 'held_budget' && w.factionInstallments === 2); });
+        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown' || (w.status === 'held_budget' && w.factionInstallments === 2) || (w.status === 'scheduled' && w.factionInstallments === 2 && w.factionInstallment === 2); });
         if (!open.length) { el.innerHTML = ''; return; }
         el.innerHTML = '';
         var h = document.createElement('div');
@@ -2545,7 +2545,7 @@ async function _renderMyWins(el) {
                 else if (w.factionInstallment === 2 && factionLocked) {
                     var from = w.factionClaimableFromMs ? new Date(w.factionClaimableFromMs).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) : '';
                     s.textContent = share + 'Part 2 can be claimed from ' + (from || ('the 1st of ' + (monthName(w.factionSecondMonth) || 'next month'))) + ' (Eastern time).';
-                } else if (w.status === 'claimable') {
+                } else if (w.status === 'claimable' || w.status === 'scheduled') {
                     s.textContent = share + (w.factionInstallment === 1 ? 'Part 1 is ready to claim now (' + (monthName(w.factionFirstMonth) || 'this month') + '). Part 2 opens on the 1st of ' + (monthName(w.factionSecondMonth) || 'next month') + '.' : 'Part 2 is ready to claim.');
                 } else s.textContent = share + 'Phil pays this part.';
             }
@@ -2557,7 +2557,8 @@ async function _renderMyWins(el) {
             mid.appendChild(s);
             card.appendChild(mid);
             var heldReady = w.status === 'held_budget';
-            if ((w.status === 'claimable' || heldReady) && !factionLocked && window._satsDisabled !== true) {
+            var scheduledReady = w.status === 'scheduled' && w.factionInstallments === 2 && w.factionInstallment === 2;
+            if ((w.status === 'claimable' || heldReady || scheduledReady) && !factionLocked && window._satsDisabled !== true) {
                 var b = _btn('Claim');
                 b.onclick = function() { window.showCipherClaim(w); };
                 card.appendChild(b);
@@ -3958,7 +3959,16 @@ window.renderCipherWinsAdmin = async function(container) {
                 held.textContent = 'Payment not confirmed. Check the wallet before marking this paid.';
                 card.appendChild(held);
             }
-            if (w.status !== 'paid' || w.announced !== true) {
+            var part2Waiting = w.part2NotOpen === true || (w.source === 'faction_race' && Number(w.installment) === 2 && !(Number(w.claimableFromMs) > 0 && Date.now() >= Number(w.claimableFromMs)));
+            if (w.source === 'faction_race' && Number(w.installment) === 2 && w.status !== 'paid') {
+                var when = document.createElement('div');
+                when.style.cssText = 'color:var(--text-muted);margin-top:4px;';
+                when.textContent = 'Faction race prize, part 2 of 2' + (Number(w.claimableFromMs) > 0
+                    ? ': payable from ' + new Date(Number(w.claimableFromMs)).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) + ' (Eastern time).'
+                    : ': no start date, do not pay.');
+                card.appendChild(when);
+            }
+            if (!part2Waiting && (w.status !== 'paid' || w.announced !== true)) {
                 var b = _btn(w.status === 'paid' ? 'Post Nacho message' : 'Mark paid');
                 b.style.marginTop = '8px';
                 b.onclick = async function() {

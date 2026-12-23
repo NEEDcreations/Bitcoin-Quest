@@ -82,7 +82,8 @@
         (pot.recipients || []).forEach(function (r, i) {
             var st = statusById && statusById['frace_' + raceId + '_' + side + '_' + r.uid];
             var capped = Math.min(Math.floor(Number(r.sats) || 0), 100000);
-            var p2 = Math.floor(capped / 2), p1 = capped - p2;
+            // Shares under 200 sats are paid whole in part 1 (Rewards, Dec 23).
+            var p2 = capped < 200 ? 0 : Math.floor(capped / 2), p1 = capped - p2;
             var label = !st ? '—' : (st.ok ? (st.claimStatus || st.status) : '❌ ' + esc(st.error || st.status));
             if (st && st.ok && st.installmentPlan && st.installmentPlan.legacySingle) label += ' · single payment (approved before the split)';
             else if (st && st.ok && st.installments) {
@@ -92,8 +93,16 @@
             else if (st && st.ok && st.installmentPlan && !st.installmentPlan.legacySingle && !(st.installmentPlan.secondSats > 0)) label += ' · no part 2';
             h += '<tr style="border-top:1px solid var(--border)"><td>' + (i + 1) + '</td><td>' + esc(r.username) + '</td><td>' + esc(r.uidShort) + '</td><td>' + r.contribution + '</td><td>' + r.sharePct + '%</td><td>' + fmt(r.sats) + '</td><td>' + fmt(p1) + '</td><td>' + fmt(p2) + '</td><td>' + label + '</td></tr>';
         });
-        var tot2 = (pot.recipients || []).reduce(function (n, r) { var c = Math.min(Math.floor(Number(r.sats) || 0), 100000); return n + Math.floor(c / 2); }, 0);
-        h += '<tr style="border-top:2px solid var(--border);font-weight:800"><td></td><td>Total</td><td></td><td>' + pot.contributionTotal + '</td><td>100%</td><td>' + fmt(pot.satsTotal) + '</td><td>' + fmt((pot.satsTotal || 0) - tot2) + '</td><td>' + fmt(tot2) + '</td><td></td></tr></table></div>';
+        var tot1 = 0, tot2 = 0;
+        (pot.recipients || []).forEach(function (r) {
+            var st = statusById && statusById['frace_' + raceId + '_' + side + '_' + r.uid];
+            var c = Math.min(Math.floor(Number(r.sats) || 0), 100000);
+            var b = c < 200 ? 0 : Math.floor(c / 2), a = c - b;
+            if (st && st.ok && st.installmentPlan && st.installmentPlan.legacySingle) { a = Math.floor(Number(st.installmentPlan.shareSats) || c); b = 0; }
+            else if (st && st.ok && st.installments) { a = st.installments[0].sats; b = st.installments[1].sats; }
+            tot1 += a; tot2 += b;
+        });
+        h += '<tr style="border-top:2px solid var(--border);font-weight:800"><td></td><td>Total</td><td></td><td>' + pot.contributionTotal + '</td><td>100%</td><td>' + fmt(pot.satsTotal) + '</td><td>' + fmt(tot1) + '</td><td>' + fmt(tot2) + '</td><td></td></tr></table></div>';
         if ((pot.excluded || []).length) {
             h += '<details style="margin-top:4px;font-size:.7rem"><summary>Excluded (' + pot.excluded.length + ')</summary>';
             pot.excluded.forEach(function (x) { h += '<div>' + esc(x.username) + ' (' + esc(x.uidShort) + ') · ' + x.contribution + ' pts · ' + esc(x.reason) + '</div>'; });
