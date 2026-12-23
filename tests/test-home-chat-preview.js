@@ -114,10 +114,12 @@ test('preview read does nothing while the tab is hidden, and reports when Firest
 // ---- headless rails run ----
 function runRails(o) {
     o = o || {};
+    const moCbs = [];
+    const notifyClass = () => { moCbs.forEach((cb) => cb([])); };
     const els = {};
     const mk = (id) => {
         const el = { id, children: [], style: { setProperty() {} }, attrs: {},
-            classList: { s: new Set(), add(c) { this.s.add(c); }, remove(c) { this.s.delete(c); }, contains(c) { return this.s.has(c); }, toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); return !!on; } },
+            classList: { s: new Set(), add(c) { this.s.add(c); notifyClass(); }, remove(c) { this.s.delete(c); notifyClass(); }, contains(c) { return this.s.has(c); }, toggle(c, on) { if (on === undefined) on = !this.s.has(c); if (on) this.s.add(c); else this.s.delete(c); notifyClass(); return !!on; } },
             setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
             addEventListener() {}, appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
             insertBefore(c) { c.parentNode = this; this.children.push(c); return c; },
@@ -130,7 +132,11 @@ function runRails(o) {
     const docEl = mk('html'); if (!o.signedOut) docEl.classList.add('home-signed-in');
     const intervals = [];
     const listeners = {};
-    const win = { innerWidth: o.width || 1800, matchMedia() {}, addEventListener() {}, _btcData: {} };
+    const winL = {};
+    const mqL = [];
+    const win = { innerWidth: o.width || 1800, matchMedia(q) { return { media: q, addEventListener(t, f) { mqL.push(f); }, addListener(f) { mqL.push(f); } }; }, addEventListener(t, f) { (winL[t] = winL[t] || []).push(f); }, _btcData: {} };
+    const roList = [];
+    global.ResizeObserver = win.ResizeObserver = function (cb) { this.cb = cb; this.targets = []; this.observe = (el) => { this.targets.push(el); }; this.disconnect = () => {}; roList.push(this); };
     const calls = { preview: 0, tracker: 0 };
     win.refreshHomeChatPreview = function () { calls.preview++; return true; };
     win.startUnreadTracker = function () { calls.tracker++; };
@@ -145,10 +151,55 @@ function runRails(o) {
     const realNow = Date.now; let clock = realNow();
     Date.now = () => clock;
     global.setInterval = (f, ms) => { intervals.push({ f, ms }); return intervals.length; };
-    global.clearInterval = () => {}; global.setTimeout = () => 1; global.clearTimeout = () => {};
-    const MO = function () { this.observe = () => {}; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    const timeouts = []; let timeoutSeq = 1;
+    global.clearInterval = () => {};
+    global.setTimeout = (f, ms) => { const id = ++timeoutSeq; timeouts.push({ id, f, ms: ms || 0, at: clock + (ms || 0) }); return id; };
+    global.clearTimeout = (id) => { const i = timeouts.findIndex((t) => t.id === id); if (i >= 0) timeouts.splice(i, 1); };
+    const MO = function (cb) { this.cb = cb; this.observe = () => { moCbs.push(cb); }; this.disconnect = () => {}; }; win.MutationObserver = MO; global.MutationObserver = MO;
+    const authCbs = [];
+    const authObj = { currentUser: o.authUser || null, onAuthStateChanged(cb) { authCbs.push(cb); cb(this.currentUser); return () => {}; } };
+    if (o.withAuth) win.auth = authObj;
     new Function('window', 'document', rails)(win, global.document);
-    return { win, els, calls, docEl, intervals, listeners, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
+    return { win, els, calls, docEl, intervals, listeners, authCbs,
+        authChange(user) { authObj.currentUser = user; authCbs.forEach((cb) => cb(user)); }, tick(ms) { clock += ms; intervals.forEach((i) => i.f()); },
+        timeouts, winL,
+        // popup-stack.js rewrites the body/html class about every 40 ms, even when nothing changes.
+        churn() { const b = global.document.body.classList; b.toggle('btc-sheet-open', b.contains('btc-sheet-open')); },
+        roList, mqL,
+        // Width changes with no window resize event: only size observers / media queries hear it.
+        resizeNoEvent(width, mainW) {
+            win.innerWidth = width; els.main.clientWidth = mainW;
+            roList.forEach((ro) => { if (ro.targets.some((t) => t === els.main || t.id === 'sidebar')) ro.cb([], ro); });
+            mqL.forEach((f) => f({ matches: width >= 1280 }));
+        },
+        resize(width, mainW) { win.innerWidth = width; els.main.clientWidth = mainW; (winL.resize || []).forEach((f) => f()); },
+        // Advance in 10 ms steps; every 40 ms the body class is rewritten. Runs due timeouts and 30 s rail timers.
+        advanceChurn(ms) {
+            const end = clock + ms; let since = 0;
+            while (clock < end) {
+                clock = Math.min(end, clock + 10); since += 10;
+                if (since >= 40) { since = 0; this.churn(); }
+                for (let guard = 0; guard < 100; guard++) {
+                    const i = timeouts.findIndex((t) => t.at <= clock);
+                    if (i < 0) break;
+                    timeouts.splice(i, 1)[0].f();
+                }
+                if ((clock - realNow()) % 30000 === 0) intervals.forEach((iv) => iv.f());
+            }
+        },
+        // Advance the fake clock in 1 s steps, running due setTimeout callbacks and the 30 s rail timers.
+        advance(ms) {
+            const end = clock + ms;
+            while (clock < end) {
+                clock = Math.min(end, clock + 1000);
+                for (let guard = 0; guard < 100; guard++) {
+                    const i = timeouts.findIndex((t) => t.at <= clock);
+                    if (i < 0) break;
+                    timeouts.splice(i, 1)[0].f();
+                }
+                if ((clock - realNow()) % 30000 === 0) intervals.forEach((iv) => iv.f());
+            }
+        },
         restore() { Date.now = realNow; } };
 }
 
@@ -230,6 +281,289 @@ test('"Say hi" stays only as the empty state once a read found no messages', () 
 test('paintChat no longer picks the placeholder from hasUsedChat', () => {
     const paint = slice(rails, 'function paintChat()', 'function chatPreviewVisible');
     assert.ok(!paint.includes('hasUsedChat'));
+});
+
+
+// QA (Dec 17, LOW on #483): fresh sign-in on the same page left the rail Chat card
+// on "Sign in to say hi to the community." Local stubs only, no accounts.
+const REAL_USER = { uid: 'stub-user', isAnonymous: false };
+
+test('auth change to signed in re-renders the Chat card even before the signed-in class lands', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        assert.strictEqual(r.authCbs.length, 1, 'one auth listener');
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+        assert.strictEqual(r.calls.preview, 0);
+        r.authChange(REAL_USER); // class not added yet
+        const html = r.els.bqRailChat.innerHTML;
+        assert.ok(/Waiting for messages/.test(html), html);
+        assert.ok(!/Sign in to say hi/.test(html), html);
+        assert.ok(r.calls.preview >= 1, 'preview read requested on sign-in');
+        r.win._bqChatPreview = [{ name: 'Ada', text: 'hello everyone' }];
+        firePreview(r);
+        assert.ok(/hello everyone/.test(r.els.bqRailChat.innerHTML));
+    } finally { r.restore(); }
+});
+
+test('sign-out puts the guest text back, drops the old preview, and the next sign-in reads again', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        r.win._bqChatPreview = [{ name: 'Ada', text: 'old session message' }];
+        firePreview(r);
+        assert.ok(/old session message/.test(r.els.bqRailChat.innerHTML));
+        r.docEl.classList.remove('home-signed-in');
+        r.authChange(null);
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+        assert.ok(!r.win._bqChatPreview, 'previous preview dropped on sign-out');
+        const before = r.calls.preview;
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+        assert.ok(r.calls.preview > before, 'fresh read after signing back in');
+    } finally { r.restore(); }
+});
+
+test('repeated sign-ins and rail re-evaluations do not add auth or preview listeners', () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        for (let i = 0; i < 3; i++) {
+            r.authChange(REAL_USER);
+            r.win._bqRails.evaluate();
+            r.authChange(null);
+            r.win._bqRails.evaluate();
+        }
+        assert.strictEqual(r.authCbs.length, 1, 'still one auth listener');
+        assert.strictEqual((r.listeners['bq:chat-preview'] || []).length, 1, 'one preview listener');
+        assert.strictEqual((r.listeners['visibilitychange'] || []).length, 1, 'one visibility listener');
+    } finally { r.restore(); }
+});
+
+test('anonymous sessions, the authenticator hold and an account switch stay on the guest text', () => {
+    for (const setup of [
+        (r) => r.authChange({ uid: 'anon', isAnonymous: true }),
+        (r) => { r.win._btcTotpHold = true; r.authChange(REAL_USER); },
+        (r) => { r.win._btcHoldGuestUntilProfile = true; r.authChange(REAL_USER); }
+    ]) {
+        const r = runRails({ signedOut: true, withAuth: true });
+        try {
+            setup(r);
+            assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.strictEqual(r.calls.preview, 0, 'no preview read');
+        } finally { r.restore(); }
+    }
+});
+
+// L1 (#500 pre-staging, Dec 17): signing out clears the preview, so signing back in
+// inside global-chat.js's 60 s gap must not leave the card on "Waiting for messages…".
+// The stub mirrors this tree's refreshHomeChatPreview: a skipped read (60 s gap)
+// returns whatever global-chat.js returns there (false after the L1 fix, undefined before).
+const skipResult = /HOME_PREVIEW_MIN_GAP\) return false;/.test(chat) ? false : undefined;
+function throttledPreview(r, reads) {
+    let lastAt = -Infinity;
+    r.win.refreshHomeChatPreview = function () {
+        const now = Date.now();
+        if (now - lastAt < 60000) return skipResult;
+        lastAt = now;
+        reads.push(now);
+        return true;
+    };
+}
+
+for (const usedChat of [false, true]) {
+    test('sign-out and sign-in inside the 60 s gap recovers once the gap ends (hasUsedChat=' + usedChat + ')', () => {
+        const r = runRails({ signedOut: true, withAuth: true, usedChat });
+        try {
+            const reads = [];
+            throttledPreview(r, reads);
+            const deliver = (text) => { r.win._bqChatPreview = [{ name: 'Ada', text }]; firePreview(r); };
+            r.docEl.classList.add('home-signed-in');
+            r.authChange(REAL_USER);
+            assert.strictEqual(reads.length, 1, 'first sign-in reads');
+            deliver('first session message');
+            assert.ok(/first session message/.test(r.els.bqRailChat.innerHTML));
+            r.advance(20000);
+            r.docEl.classList.remove('home-signed-in');
+            r.authChange(null);
+            assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+            r.advance(10000); // 30 s after the first read
+            r.docEl.classList.add('home-signed-in');
+            r.authChange(REAL_USER);
+            assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.strictEqual(reads.length, 1, 'read inside the 60 s gap is skipped');
+            r.advance(29000); // 59 s after the first read
+            assert.strictEqual(reads.length, 1, 'still skipped before 60 s');
+            assert.ok(/Waiting for messages/.test(r.els.bqRailChat.innerHTML));
+            r.advance(6000); // past the gap: the 3 s retry gets the read through
+            assert.strictEqual(reads.length, 2, 'retry reads once the gap ends');
+            deliver('fresh message');
+            assert.ok(/fresh message/.test(r.els.bqRailChat.innerHTML), r.els.bqRailChat.innerHTML);
+            assert.ok(!/Waiting for messages/.test(r.els.bqRailChat.innerHTML));
+            r.advance(120000);
+            assert.strictEqual(reads.length, 2, 'no extra reads from leftover retries');
+        } finally { r.restore(); }
+    });
+}
+
+test('a skipped read does not pile up retries, and sign-out stops the retrying', () => {
+    const r = runRails({ signedOut: true, withAuth: true, usedChat: true });
+    try {
+        let calls = 0;
+        r.win.refreshHomeChatPreview = function () { calls++; return false; }; // always skipped
+        r.docEl.classList.add('home-signed-in');
+        r.authChange(REAL_USER);
+        const first = calls;
+        assert.ok(first >= 1);
+        r.advance(30000);
+        const after30 = calls - first;
+        assert.ok(after30 <= 11 && after30 >= 8, 'about one retry per 3 s, got ' + after30);
+        // Repeated auth events and re-evaluations do not add parallel retry chains.
+        r.authChange(REAL_USER);
+        r.win._bqRails.evaluate();
+        const before = calls;
+        r.advance(30000);
+        const delta = calls - before;
+        assert.ok(delta <= 11, 'no duplicate retry chains, got ' + delta);
+        r.docEl.classList.remove('home-signed-in');
+        r.authChange(null);
+        const signedOutAt = calls;
+        r.advance(180000);
+        assert.strictEqual(calls, signedOutAt, 'no preview calls while signed out');
+        assert.ok(/Sign in to say hi/.test(r.els.bqRailChat.innerHTML));
+    } finally { r.restore(); }
+});
+
+test('refreshHomeChatPreview reports a skipped read (gap, busy, hidden) as false', async () => {
+    const { ctx, calls } = makeChatCtx(docs);
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), true);
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), false, 'busy read reports skipped');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(ctx.window.refreshHomeChatPreview(), false, 'inside the 60 s gap reports skipped');
+    assert.strictEqual(calls.gets, 1);
+    const h = makeChatCtx(docs, { hidden: true });
+    assert.strictEqual(h.ctx.window.refreshHomeChatPreview(), false, 'hidden tab reports skipped');
+});
+
+// QA staging NO-GO on #500 (Dec 17): items 6, 7 and 11. The rails re-check layout and
+// the signed-in class through schedule(), which used to restart its 120 ms timer on
+// every class rewrite. popup-stack.js rewrites the body class about every 40 ms, so
+// evaluate() could be held off until the 3-minute refresh.
+function cardText(r) { return r.els.bqRailChat.innerHTML; }
+function deliverPreview(r, text) { r.win._bqChatPreview = [{ name: 'Ada', text }]; firePreview(r); }
+const settle = () => new Promise((res) => setImmediate(res));
+
+test('item 6: after an account switch hold ends, the card leaves the guest text even while the body class keeps changing', async () => {
+    const r = runRails({ withAuth: true });
+    try {
+        r.authChange(REAL_USER);
+        deliverPreview(r, 'account A message');
+        assert.ok(/account A message/.test(cardText(r)));
+        // A -> B: ranking clears A (guest hold, class off), then B signs in while the hold is on.
+        r.win._btcHoldGuestUntilProfile = true;
+        r.docEl.classList.remove('home-signed-in');
+        r.authChange(null);
+        r.advanceChurn(500);
+        const B = { uid: 'stub-user-b', isAnonymous: false };
+        r.authChange(B);
+        r.advanceChurn(1000);
+        assert.ok(/Sign in to say hi/.test(cardText(r)), 'guest text while the switch is pending: ' + cardText(r));
+        assert.ok(!/account A message/.test(cardText(r)), "A's preview is not shown");
+        // B's profile loads: hold cleared, signed-in class back on. No auth event for this.
+        r.win._btcHoldGuestUntilProfile = false;
+        r.docEl.classList.add('home-signed-in');
+        const before = r.calls.preview;
+        r.advanceChurn(2000);
+        assert.ok(!/Sign in to say hi/.test(cardText(r)), 'card left the guest text: ' + cardText(r));
+        assert.ok(r.calls.preview > before, 'preview read requested for B');
+        deliverPreview(r, 'account B message');
+        assert.ok(/account B message/.test(cardText(r)));
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 7: after the authenticator code passes, the card leaves the guest text even while the body class keeps changing', async () => {
+    const r = runRails({ signedOut: true, withAuth: true });
+    try {
+        // Sign-in on a 2FA account: hold starts, signed-in class stays off.
+        r.win._btcTotpHold = true;
+        r.authChange(REAL_USER);
+        r.advanceChurn(3000);
+        assert.ok(/Sign in to say hi/.test(cardText(r)), 'guest text during the hold: ' + cardText(r));
+        assert.strictEqual(r.calls.preview, 0, 'no preview read during the hold');
+        // Code passes: hold cleared, signed-in class on. No auth event.
+        r.win._btcTotpHold = false;
+        r.docEl.classList.add('home-signed-in');
+        r.advanceChurn(2000);
+        assert.ok(!/Sign in to say hi/.test(cardText(r)), 'card left the guest text: ' + cardText(r));
+        assert.ok(r.calls.preview >= 1, 'preview read requested after the code');
+        deliverPreview(r, 'after code');
+        assert.ok(/after code/.test(cardText(r)));
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 11: resizing from phone to desktop while signed in turns the rails on and reads the preview', async () => {
+    const r = runRails({ width: 390, mainW: 390, signedOut: true, withAuth: true });
+    try {
+        assert.ok(!r.win._bqRails.isActive(), 'rails off at 390');
+        r.authChange(REAL_USER);
+        r.docEl.classList.add('home-signed-in');
+        r.advanceChurn(3000);
+        assert.ok(!r.win._bqRails.isActive(), 'still off at 390 after sign-in');
+        r.resize(1440, 1120);
+        r.advanceChurn(3000);
+        assert.ok(r.win._bqRails.isActive(), 'rails on after resizing to 1440');
+        assert.ok(r.calls.preview >= 1, 'preview read requested');
+        deliverPreview(r, 'resized message');
+        assert.ok(/resized message/.test(cardText(r)), cardText(r));
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('schedule runs evaluate about 120 ms after the first trigger even with constant class rewrites', async () => {
+    const r = runRails({});
+    try {
+        r.churn();
+        const pending120 = r.timeouts.filter((t) => t.ms === 120);
+        assert.strictEqual(pending120.length, 1, 'one scheduled evaluate');
+        const first = pending120[0].id;
+        for (let i = 0; i < 5; i++) r.churn();
+        const again = r.timeouts.filter((t) => t.ms === 120);
+        assert.strictEqual(again.length, 1);
+        assert.strictEqual(again[0].id, first, 'later rewrites do not restart the timer');
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 11: phone to desktop while signed in turns the rails on even if no window resize event arrives', async () => {
+    const r = runRails({ width: 390, mainW: 390, signedOut: true, withAuth: true });
+    try {
+        r.authChange(REAL_USER);
+        r.docEl.classList.add('home-signed-in');
+        r.advanceChurn(3000);
+        assert.ok(!r.win._bqRails.isActive(), 'rails off at 390 after sign-in');
+        const observed = r.roList.some((ro) => ro.targets.includes(r.els.main));
+        assert.ok(observed || r.mqL.length > 0, 'rails watch the #main size or the 1280 px media query');
+        r.resizeNoEvent(1440, 1120);
+        r.advance(3000); // no class rewrites or other triggers afterwards
+        assert.ok(r.win._bqRails.isActive(), 'rails on after widening to 1440 without a resize event');
+        assert.ok(r.calls.preview >= 1, 'preview read requested');
+        deliverPreview(r, 'resized without event');
+        assert.ok(/resized without event/.test(cardText(r)), cardText(r));
+    } finally { r.restore(); }
+    await settle();
+});
+
+test('item 11: phone to desktop while signed out also turns the rails on without a resize event', async () => {
+    const r = runRails({ width: 390, mainW: 390, signedOut: true });
+    try {
+        r.resizeNoEvent(1440, 1120);
+        r.advance(3000);
+        assert.ok(r.win._bqRails.isActive(), 'rails on');
+        assert.strictEqual(r.calls.preview, 0, 'no preview read while signed out');
+    } finally { r.restore(); }
+    await settle();
 });
 
 Promise.all(pending).then(() => {

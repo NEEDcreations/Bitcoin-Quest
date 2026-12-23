@@ -1419,6 +1419,9 @@
         
         spinBtn.addEventListener('click', function() {
             if (isSpinning) return;
+            // The tick sound is drawn from requestAnimationFrame, which is not a
+            // user gesture. Create or resume the audio context here, inside the tap.
+            if (typeof window.unlockSpinAudio === 'function') window.unlockSpinAudio();
             isSpinning = true;
             spinBtn.disabled = true;
             spinBtn.style.opacity = '0.6';
@@ -1668,7 +1671,23 @@
                 doneBtn.type = 'button';
                 doneBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background:var(--accent);border:none;border-radius:8px;color:#1a1208;font-weight:700;cursor:pointer;font-family:inherit;min-height:44px;';
                 doneBtn.textContent = 'Awesome! 🎉';
-                doneBtn.onclick = function() { _closeSpinModal(); };
+                doneBtn.id = 'spinDoneBtn';
+                // Gifts are awarded by a second callable after the spin. Tapping
+                // Awesome before it answered used to close the wheel with nothing
+                // deferred, so Gifts only came up later from the pending-gift
+                // recheck. Close now and open Gifts the moment they arrive.
+                var giftsSettled = isBonusSpin;
+                var openGiftsWhenReady = false;
+                doneBtn.onclick = function() {
+                    if (!giftsSettled && !(window._deferredSpinGifts && window._deferredSpinGifts.length)) {
+                        openGiftsWhenReady = true;
+                        var pendingModal = document.getElementById('spinModal');
+                        if (pendingModal) pendingModal.remove();
+                        if (typeof showToast === 'function') showToast('🎁 Opening your gifts…', 2500);
+                        return;
+                    }
+                    _closeSpinModal();
+                };
                 wrap.appendChild(big);
                 wrap.appendChild(line);
                 wrap.appendChild(giftReady);
@@ -1683,8 +1702,17 @@
                 }
 
                 function paintSpinGifts(data) {
-                    if (!giftReady.parentNode) return;
+                    giftsSettled = true;
                     var gifts = data && Array.isArray(data.gifts) ? data.gifts : [];
+                    if (openGiftsWhenReady) {
+                        openGiftsWhenReady = false;
+                        window._deferredSpinGifts = null;
+                        if (data && data.giftsAdded > 0 && gifts.length && typeof window.showPostSpinGiftModal === 'function') {
+                            window.showPostSpinGiftModal(gifts);
+                        }
+                        return;
+                    }
+                    if (!giftReady.parentNode) return;
                     if (data && data.giftsAdded > 0 && gifts.length) {
                         window._deferredSpinGifts = gifts.slice();
                         giftReady.textContent = (gifts.length === 1)
@@ -5901,10 +5929,27 @@ window.nachoQuizAnswer = function(btn, correct) {
     // Daily featured channel
     (function() {
         const keys = Object.keys(CHANNELS);
-        // Use day of year as seed for deterministic daily rotation
-        const now = new Date();
-        const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-        const dailyKey = keys[dayOfYear % keys.length];
+        // Same server day (5 AM UTC offset) and rotation as explore-topic.js and
+        // functions/src/exploreTopic.js, so the card shows the channel that earns
+        // the Explore credit. The device's local date is not used.
+        // explore-topic.js loads after the bundle, so reuse its helper only when
+        // it is already there; otherwise compute the same way here.
+        let dailyKey = '';
+        if (typeof window._exploreTopicChannel === 'function') {
+            try { dailyKey = window._exploreTopicChannel() || ''; } catch (e) { dailyKey = ''; }
+        }
+        if (!dailyKey || keys.indexOf(dailyKey) === -1) {
+            let day = '';
+            try { if (typeof window.getDailyKey === 'function') day = window.getDailyKey(); } catch (e) {}
+            if (!day) day = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+            let n = 0;
+            if (m) {
+                const y = Number(m[1]);
+                n = Math.round((Date.UTC(y, Number(m[2]) - 1, Number(m[3])) - Date.UTC(y, 0, 0)) / 86400000);
+            }
+            dailyKey = (n && keys.length) ? keys[n % keys.length] : '';
+        }
         const ch = CHANNELS[dailyKey];
         window._channelOfTheDay = dailyKey;
         if (ch) {
@@ -6647,23 +6692,73 @@ if (typeof loadTweetEmbed !== 'undefined') window.loadTweetEmbed = loadTweetEmbe
 })();
 
 // ---- Spin Wheel Sound (Web Audio API — no external files needed) ----
+// The wheel used its own context, created lazily on the first tick inside
+// requestAnimationFrame (not a tap) and never resumed. Safari and iOS keep such a
+// context suspended, and any browser suspends it after the device sleeps, so the
+// spin went silent. The gain was also set through .value before an exponential
+// ramp, which WebKit ramps from time 0, so each tick faded out before it began.
+// Now: one shared context, unlocked in the SPIN tap, resumed before each sound,
+// with scheduled gain that follows the player's sound on/off and volume.
 window._spinSoundCtx = null;
-window.playSpinTick = function() {
-    if (localStorage.getItem('btc_audio') === 'false') return;
-    if (document.hidden) return; // Don't play when minimized
+window._spinSoundAllowed = function() {
     try {
-        if (!window._spinSoundCtx) window._spinSoundCtx = new (window.AudioContext || window.webkitAudioContext)();
-        var ctx = window._spinSoundCtx;
+        if (window.audioEnabled === false) return false;
+        if (localStorage.getItem('btc_audio') === 'false') return false;
+        if (typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume <= 0) return false;
+    } catch (e) {}
+    if (document.hidden) return false; // Don't play when minimized
+    return true;
+};
+window._spinSoundGain = function(base) {
+    var v = (typeof window.audioVolume === 'number' && isFinite(window.audioVolume)) ? window.audioVolume : 0.5;
+    var g = base * (v / 0.5);
+    return Math.max(base * 0.25, Math.min(base * 2, g));
+};
+window._spinAudioContext = function() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    var ctx = window._spinSoundCtx || window._sharedAudioCtx || null;
+    if (!ctx || ctx.state === 'closed') {
+        try { ctx = new AC(); } catch (e) { return null; }
+    }
+    window._spinSoundCtx = ctx;
+    if (!window._sharedAudioCtx || window._sharedAudioCtx.state === 'closed') window._sharedAudioCtx = ctx;
+    if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+        try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+    }
+    return ctx;
+};
+// Call from a tap. Creating/resuming here is what lets later ticks play.
+window.unlockSpinAudio = function() {
+    if (!window._spinSoundAllowed()) return null;
+    var ctx = window._spinAudioContext();
+    if (!ctx) return null;
+    try {
+        // A silent one-sample buffer finishes the unlock on iOS Safari.
+        var buf = ctx.createBuffer(1, 1, 22050);
+        var src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+    } catch (e) {}
+    return ctx;
+};
+window.playSpinTick = function() {
+    if (!window._spinSoundAllowed()) return;
+    try {
+        var ctx = window._spinAudioContext();
+        if (!ctx) return;
+        var t = ctx.currentTime;
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.frequency.value = 800 + Math.random() * 400;
         osc.type = 'triangle';
-        gain.gain.value = 0.08;
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-        osc.start(ctx.currentTime);
-        osc.stop(ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(window._spinSoundGain(0.08), t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        osc.start(t);
+        osc.stop(t + 0.08);
     } catch(e) {}
 };
 
@@ -6778,11 +6873,12 @@ window._updateSEO = function(id, title, desc) {
 };
 
 window.playSpinWin = function() {
-    if (localStorage.getItem('btc_audio') === 'false') return;
-    if (document.hidden) return;
+    if (!window._spinSoundAllowed()) return;
     try {
-        if (!window._spinSoundCtx) window._spinSoundCtx = new (window.AudioContext || window.webkitAudioContext)();
-        var ctx = window._spinSoundCtx;
+        var ctx = window._spinAudioContext();
+        if (!ctx) return;
+        var t0 = ctx.currentTime;
+        var level = window._spinSoundGain(0.1);
         [523, 659, 784, 1047].forEach(function(freq, i) {
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
@@ -6790,10 +6886,11 @@ window.playSpinWin = function() {
             gain.connect(ctx.destination);
             osc.frequency.value = freq;
             osc.type = 'sine';
-            gain.gain.value = 0.1;
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15 * (i + 1) + 0.3);
-            osc.start(ctx.currentTime + 0.15 * i);
-            osc.stop(ctx.currentTime + 0.15 * (i + 1) + 0.3);
+            var at = t0 + 0.15 * i;
+            gain.gain.setValueAtTime(level, at);
+            gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15 * (i + 1) + 0.3);
+            osc.start(at);
+            osc.stop(t0 + 0.15 * (i + 1) + 0.3);
         });
     } catch(e) {}
 };

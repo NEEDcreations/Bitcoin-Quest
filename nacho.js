@@ -124,7 +124,7 @@ const TIPS = [
     { pose: 'brain', text: "💡 Tip: You earn XP by visiting daily (+5) and opening a new topic (+10). The full list is in Settings → Sats." },
     { pose: 'point', text: "💡 Tip: Check the leaderboard to see how you rank against other Bitcoiners! Click your rank bar at the bottom." },
     { pose: 'fire', text: "💡 Tip: Keep a daily streak going. Streak badges pay the XP. The list is in Settings → Sats." },
-    { pose: 'point', text: "💡 Tip: There are 9 rank levels from Normie to Satoshi. What level are you? Check Settings → Data!" },
+    { pose: 'point', text: "💡 Tip: There are 19 rank levels from Normie to UTXO Hero. What level are you? Check Settings → Data!" },
     // Tickets & Rewards
     { pose: 'cheese', text: "💡 Tip: Earn Orange Tickets daily just by logging in and exploring! 🎫" },
     { pose: 'point', text: "💡 Tip: Tap Invite on the home screen to share your link with a friend." },
@@ -685,9 +685,7 @@ function createNacho() {
         }
         #nacho-bubble[data-trivia="1"] #nacho-text,
         #nacho-bubble[data-trivia="1"] button { pointer-events: auto; }
-        #nacho-bubble[data-trivia="1"].trivia-expanded {
-            max-height: min(85vh, 640px);
-        }
+        #nacho-bubble[data-trivia="1"] { max-height: min(85vh, 640px); }
         #nachoTriviaOptions button {
             display: block;
             width: 100%;
@@ -702,9 +700,6 @@ function createNacho() {
             pointer-events: auto;
             touch-action: manipulation;
         }
-        #nachoTriviaOptions:not(.is-expanded) button[data-trivia-opt].is-overflow { display: none; }
-        #nachoTriviaExpand { display: none; }
-        #nachoTriviaExpand.is-needed { display: block; }
 
         .nacho-header {
             display: flex;
@@ -1004,7 +999,7 @@ function createNacho() {
             }
             #nacho-bubble::before,
             #nacho-bubble::after { display: none !important; }
-            #nacho-bubble[data-trivia="1"].trivia-expanded {
+            #nacho-bubble[data-trivia="1"] {
                 max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
             }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
