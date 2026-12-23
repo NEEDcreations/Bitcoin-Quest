@@ -90,6 +90,15 @@ test('chat, forum, and beats uploads need an owned document', function () {
     assert.strictEqual(again.awarded, 0);
 });
 
+test('Double XP doubles a Beats upload once, and pays the base when it is off', function () {
+    const on = grant(fresh(), { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 50, trackId: 'a' }, owned({ doubleXpActive: true }));
+    assert.strictEqual(on.awarded, 100);
+    const off = grant(fresh(), { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 50, trackId: 'a' }, owned());
+    assert.strictEqual(off.awarded, 50);
+    const noProof = grant(fresh(), { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 50 }, { doubleXpActive: true });
+    assert.strictEqual(noProof.awarded, 0);
+});
+
 test('a document pays once across accounts, and deleting it does not clear the claim', function () {
     const mem = fresh();
     const first = awardActions.applyAward(mem, 'u', { action: '📝 Forum post', pts: 10, postId: 'p9' }, {
@@ -135,8 +144,15 @@ test('chat streak bonuses use the server streak', function () {
     assert.strictEqual(early.awarded, 0);
     const met = grant(fresh(), { action: '🔥 7-day chat streak!', pts: 25 }, { chatStreak: 7 });
     assert.strictEqual(met.awarded, 25);
+    // Phil, Dec 17 2026: Double XP doubles evidence-backed awards. The legacy
+    // doubled integer 200 resolves to the base 100 and is doubled once.
     const doubled = grant(fresh(), { action: '💎 30-day chat streak!', pts: 200 }, { chatStreak: 30, doubleXpActive: true });
-    assert.strictEqual(doubled.awarded, 100);
+    assert.strictEqual(doubled.awarded, 200);
+    const baseOn = grant(fresh(), { action: '💎 30-day chat streak!', pts: 100 }, { chatStreak: 30, doubleXpActive: true });
+    assert.strictEqual(baseOn.awarded, 200);
+    const legacyOff = grant(fresh(), { action: '💎 30-day chat streak!', pts: 200 }, { chatStreak: 30 });
+    assert.strictEqual(legacyOff.success, false);
+    assert.strictEqual(legacyOff.awarded, 0);
 });
 
 test('anon merge pays the anonymous account points, once, and ignores the client amount', function () {

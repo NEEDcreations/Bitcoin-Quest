@@ -38,6 +38,7 @@ const {
     UNAVAILABLE,
 } = require('./cipherSatsClaim');
 const { planCipherShare, senderFromKey, clonePrize } = require('./cipherShare');
+const cipherPeerMatch = require('./cipherPeerMatch');
 const { rollGiftReward: rollGiftRewardImpl, rollGiftCount, unmatchedLabels } = require('./giftRoll');
 const { applyDailyXp } = require('./applyDailyXp');
 const rewardNotify = require('./rewardNotify');
@@ -723,6 +724,76 @@ const sendKeys = functionsV1.https.onCall(async (data, context) => {
     } catch (e) { console.warn('[sendKeys] notification failed:', e.message); }
 
     return { success: true, keysSent: keyIds.length, xpAwarded: xpAwarded };
+});
+
+// Peer matches for the Ciphers panel and the send-keys picker. Firestore rules keep
+// keys and locked ciphers owner-only, so this reads peers' holdings with the Admin
+// SDK and returns only labels that line up with the caller's own spare keys or
+// locked ciphers, and only for accepted peers. Read-only; no rewards or writes.
+const PEER_MATCH_CACHE_MS = 15000;
+const PEER_MATCH_ROWS = 600;
+const _peerMatchRecent = new Map();
+
+const findCipherPeerMatches = functionsV1.https.onCall(async (data, context) => {
+    const uid = requireUser(context);
+    const now = Date.now();
+    const hit = _peerMatchRecent.get(uid);
+    if (hit && now - hit.at < PEER_MATCH_CACHE_MS) return hit.result;
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const peers = cipherPeerMatch.peerList(userSnap.exists ? (userSnap.data() || {}).peers : [], uid);
+    let result = { matches: [] };
+    if (peers.length) {
+        const mine = await Promise.all([
+            db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(100).get(),
+            db.collection('locked_ciphers').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(200).get(),
+        ]);
+        const myKeyLabels = labelsFromSnap(mine[0]);
+        const myCipherLabels = labelsFromSnap(mine[1]);
+        if (myKeyLabels.length || myCipherLabels.length) {
+            const reads = [];
+            cipherPeerMatch.chunk(peers, cipherPeerMatch.IN_CHUNK).forEach(function(group) {
+                if (myCipherLabels.length) {
+                    reads.push(db.collection('keys').where('ownerId', 'in', group).where('status', '==', 'inventory')
+                        .select('ownerId', 'label').limit(PEER_MATCH_ROWS).get().then(function(snap) { return { kind: 'keys', snap: snap }; }));
+                }
+                if (myKeyLabels.length) {
+                    reads.push(db.collection('locked_ciphers').where('ownerId', 'in', group).where('status', '==', 'inventory')
+                        .select('ownerId', 'label').limit(PEER_MATCH_ROWS).get().then(function(snap) { return { kind: 'ciphers', snap: snap }; }));
+                }
+            });
+            const snaps = await withTimeout(Promise.all(reads), 8000, 'findCipherPeerMatches');
+            const peerKeys = [];
+            const peerCiphers = [];
+            snaps.forEach(function(r) {
+                r.snap.docs.forEach(function(doc) {
+                    const d = doc.data() || {};
+                    (r.kind === 'keys' ? peerKeys : peerCiphers).push({ ownerId: d.ownerId, label: d.label });
+                });
+            });
+            const base = {
+                peers: peers,
+                myKeyLabels: myKeyLabels,
+                myCipherLabels: myCipherLabels,
+                peerKeys: peerKeys,
+                peerCiphers: peerCiphers,
+                allowedLabels: CIPHER_LABELS,
+            };
+            const draft = cipherPeerMatch.buildPeerMatches(base);
+            const names = {};
+            if (draft.length) {
+                const profs = await db.getAll.apply(db, draft.map(function(m) { return db.collection('public_profiles').doc(m.uid); }));
+                profs.forEach(function(s) {
+                    const p = s.exists ? (s.data() || {}) : {};
+                    names[s.id] = safeName(p.username || p.displayName || 'Bitcoiner');
+                });
+            }
+            result = { matches: cipherPeerMatch.buildPeerMatches(Object.assign({}, base, { names: names })) };
+        }
+    }
+    if (_peerMatchRecent.size > 2000) _peerMatchRecent.clear();
+    _peerMatchRecent.set(uid, { at: now, result: result });
+    return result;
 });
 
 // ─── Open a cipher with a matching key (own or peer-sent) ────────────────────
@@ -2732,6 +2803,7 @@ module.exports = {
     awardDailyGifts: awardDailyGifts,
     openGift: openGift,
     sendKeys: sendKeys,
+    findCipherPeerMatches: findCipherPeerMatches,
     decryptCipher: decryptCipher,
     ackCipherShare: ackCipherShare,
     claimCipherWin: claimCipherWin,

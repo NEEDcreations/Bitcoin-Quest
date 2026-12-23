@@ -11,6 +11,21 @@ const root = path.join(__dirname, '..');
 function read(name) { return fs.readFileSync(path.join(root, name), 'utf8'); }
 let passed = 0;
 let failed = 0;
+
+// Current cache-buster pins, read from the files instead of hardcoded, so
+// these checks survive a version bump (stale-pin fix, Dec 16).
+function swVersion() {
+    const m = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
+    assert.ok(m, 'sw.js CACHE_NAME');
+    return m[1];
+}
+function pinOf(text, file) {
+    const f = file.replace(/\./g, '\\.');
+    const m = text.match(new RegExp('(^|[/"\'\\s])' + f + '\\?v=([A-Za-z0-9_]+)'));
+    assert.ok(m, file + ' has a ?v= pin');
+    return m[2];
+}
+
 function test(name, fn) {
     try {
         const result = fn();
@@ -285,10 +300,10 @@ test('robots.txt still allows crawling and points at the sitemap', () => {
 
 // ---- Pins ----
 test('SW is v2848 and patch notes match; ranking.js is 20261209_v2846', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2867'"));
-    assert.ok(html.includes('src="/ranking.js?v=20261217_v2867"'));
-    assert.ok(read('patch-notes.html').includes('data-sw-cache="v2860"'));
-    assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">v2860<'));});
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-" + swVersion() + "'"));
+    assert.ok(html.includes('src="/ranking.js?v=' + pinOf(html, 'ranking.js')), 'ranking.js is pinned');
+    assert.ok(read('patch-notes.html').includes('data-sw-cache="' + swVersion() + '"'), 'patch notes hero matches sw.js');
+    assert.ok(read('patch-notes.html').includes('id="pnAppVersionNum">' + swVersion() + '<'), 'patch notes version number matches sw.js');});
 
 // ---- Worker: real 404s ----
 class FakeRewriter {

@@ -251,6 +251,8 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack',     emoji: '🐸', min: 2100000 },
+    { name: 'UTXO Hero',      emoji: '🦸', min: 21000000 },
 ];
 
 // Client-side QR code generation (avoids leaking payment data to third-party APIs)
@@ -1362,7 +1364,9 @@ function initRanking() {
             // Admin chrome follows the claim of the account signed in now. Any
             // auth change drops it until settleAdminClaim() re-reads the token.
             if (!user || user.isAnonymous || user.uid !== window._adminClaimUid) {
+                var wasAdminAuth = window._isAdminClaim === true;
                 window._isAdminClaim = false;
+                syncAdsAfterAdminClaim(wasAdminAuth);
                 window._adminClaimSettle = null;
                 window._adminClaimUid = (user && !user.isAnonymous) ? user.uid : null;
                 if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
@@ -3109,75 +3113,13 @@ function showPWAAuthFallback(providerName) {
     document.body.appendChild(msg);
 }
 
-// Facebook Sign-In - uses FB SDK for PWA compatibility
-var FB_APP_ID = '1400842698021858';
-
-window.fbAsyncInit = function() {
-    FB.init({ appId: FB_APP_ID, cookie: true, xfbml: false, version: 'v19.0' });
-};
-
-// Lazy-load FB SDK on first click — avoids loading a third-party tracker on every page paint
-function _loadFBSDK() {
-    return new Promise(function(resolve) {
-        if (typeof FB !== 'undefined') { resolve(); return; }
-        var s = document.createElement('script');
-        s.src = 'https://connect.facebook.net/en_US/sdk.js';
-        s.integrity = 'sha384-3oqMa0wr/MCmsCFJBDgYA0AEWQ6whqOB0l3fAGZ8mfLLQDhXBWsV2YLdRxAFYqN';
-        s.crossOrigin = 'anonymous';
-        s.async = true;
-        s.defer = true;
-        s.onload = function() { resolve(); };
-        s.onerror = function() { resolve(); }; // fall through to popup flow
-        document.head.appendChild(s);
-    });
-}
-
+// Facebook Sign-In - direct Firebase OAuth, same path as X/GitHub.
+// The Facebook JS SDK (loaded from Facebook's CDN) was removed: its
+// hardcoded SRI hash went stale whenever Facebook changed the file, so browsers
+// blocked the SDK on every load (Meta Platform Term 7.a).
 window.signInWithFacebook = async function() {
     window._captureSignupFormState();
-    await _loadFBSDK();
-    if (typeof FB !== 'undefined') {
-        try {
-            await signInWithFBSDK();
-            return;
-        } catch(fbErr) {
-            if (fbErr && fbErr.message === 'Facebook login cancelled') return;
-            if (surfaceMfaRequired(fbErr)) return;
-            console.warn('[Auth] FB SDK failed:', fbErr);
-        }
-    }
     await signInWithProvider(new firebase.auth.FacebookAuthProvider());
-}
-
-async function signInWithFBSDK() {
-    var anonUid = (auth.currentUser && auth.currentUser.isAnonymous) ? auth.currentUser.uid : null;
-    return new Promise(function(resolve, reject) {
-        FB.login(function(response) {
-            if (!response.authResponse) { reject(new Error('Facebook login cancelled')); return; }
-            var credential = firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-            var guest = auth.currentUser;
-            var chain;
-            if (guest && guest.isAnonymous && typeof guest.linkWithCredential === 'function') {
-                chain = guest.linkWithCredential(credential).then(function(linked) {
-                    try { localStorage.removeItem('btc_guest_link'); } catch (e1) {}
-                    return _handleSignInResultGlobal(linked.user, null, null).then(function() { return linked.user; });
-                }).catch(function(linkErr) {
-                    var linkCode = linkErr && linkErr.code;
-                    if (linkCode === 'auth/credential-already-in-use' || linkCode === 'auth/email-already-in-use') {
-                        var fbCred = linkErr.credential || firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-                        return auth.signInWithCredential(fbCred).then(function(signed) {
-                            return _handleSignInResultGlobal(signed.user, anonUid, null).then(function() { return signed.user; });
-                        });
-                    }
-                    throw linkErr;
-                });
-            } else {
-                chain = auth.signInWithCredential(credential).then(function(result) {
-                    return _handleSignInResultGlobal(result.user, anonUid, null).then(function() { return result.user; });
-                });
-            }
-            chain.then(resolve).catch(reject);
-        }, { scope: 'email,public_profile' });
-    });
 }
 
 // Nostr sign-in - full modal with extension/nsec/npub options
@@ -3549,7 +3491,7 @@ function isInAppBrowser() {
     return /FBAN|FBAV|Instagram|Twitter|Line\/|Snapchat|BytedanceWebview|musical_ly|TikTok|Weibo|MicroMessenger|LinkedInApp|Telegram/i.test(ua);
 }
 
-// Module-scope auth helpers (accessible from GIS, FB SDK, and signInWithProvider)
+// Module-scope auth helpers (accessible from GIS and signInWithProvider)
 async function _saveAnonDataGlobal() {
     var anonUser = auth.currentUser;
     var anonUid = null, anonData = null;
@@ -3983,8 +3925,10 @@ function loadUserLocal(uid) {
 function settleAdminClaim() {
     var user = auth && auth.currentUser;
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') {
+        var wasAdminNone = window._isAdminClaim === true;
         window._isAdminClaim = false;
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
+        syncAdsAfterAdminClaim(wasAdminNone);
         return;
     }
     // The auth listener and loadUser both settle. One pass per uid per 5s.
@@ -3996,7 +3940,9 @@ function settleAdminClaim() {
     function applyClaim(tokenResult) {
         // A late answer for an account that already signed out is dropped.
         if (!auth || auth.currentUser !== user) return;
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        syncAdsAfterAdminClaim(wasAdmin);
         // Firestore's onSnapshot often fires from cache before the claim lands,
         // so own messages render with isAdmin=false and miss the pin button.
         if (window._isAdminClaim && window._chatAllMsgs && typeof renderChatMessages === 'function') {
@@ -4010,7 +3956,9 @@ function settleAdminClaim() {
         applyClaim(tokenResult);
     }).catch(function () {
         if (!forcedLanded && auth && auth.currentUser === user) {
+            var wasAdmin = window._isAdminClaim === true;
             window._isAdminClaim = false;
+            syncAdsAfterAdminClaim(wasAdmin);
             if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         }
     });
@@ -4021,11 +3969,22 @@ function settleAdminClaim() {
     }).catch(function () {});
 }
 
+// ads.js reads window._isAdminClaim each time it decides. If ads.js decided
+// before the admin token claim settled, an admin in a holdout bucket stayed
+// hidden (reason "holdout") until the next navigation or auth event. Re-run
+// the ads decision whenever the claim flag changes, in either direction.
+function syncAdsAfterAdminClaim(wasAdmin) {
+    if ((window._isAdminClaim === true) === (wasAdmin === true)) return;
+    if (window.bqAds && typeof window.bqAds.sync === 'function') {
+        try { window.bqAds.sync(); } catch (_) {}
+    }
+}
+
 // Home-page admin shortcut. Visible only when the Firebase custom claim
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261210_v2860';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261220_v2882';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
@@ -4091,7 +4050,9 @@ function openHomeAdminTools() {
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') return;
     user.getIdTokenResult().then(function (tokenResult) {
         var ok = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = ok;
+        syncAdsAfterAdminClaim(wasAdmin);
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         if (!ok) return;
         loadHomeAdminPanel(function (loaded) {
@@ -6630,7 +6591,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -8397,6 +8358,9 @@ async function toggleLeaderboard() {
         // Quests — between Daily Streaks and Top Predictors. One stats doc per tab.
         html += '<div id="questBoard" class="quest-board"><div class="quest-lb-loading">Loading Quests...</div></div>';
 
+        // TCTV Minutes Viewed (all time) — right after Quests. One hourly stats doc.
+        html += '<div id="tctvMinutesBoard" class="quest-board tctv-minutes-board"><div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div></div>';
+
         // Top Predictors — above PVP. One stats doc holds all three periods.
         html += '<div id="predictorBoard" style="margin-top:24px;padding:16px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;">' +
             '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:8px 0;">Loading Top Predictors...</div></div>';
@@ -8431,6 +8395,7 @@ async function toggleLeaderboard() {
             }
             _loadStreakLeaderboard();
             _loadQuestLeaderboard();
+            _loadTctvMinutesLeaderboard();
             _loadPredictorLeaderboard();
             _loadPVPLeaderboard();
             _lbRankReplayAll();
@@ -9036,6 +9001,87 @@ async function _loadQuestLeaderboard() {
     }
     _renderQuestBoard();
 }
+
+// TCTV Minutes Viewed — all time. One server snapshot: stats/tctv_minutes_leaderboard.
+var TCTV_MINUTES_LB_DOC = 'tctv_minutes_leaderboard';
+
+function _tctvMinutesName(raw) {
+    var shown = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!shown || /^(anon|anonymous)$/i.test(shown) || shown.indexOf('@') !== -1) return 'Anon';
+    return shown;
+}
+
+function _renderTctvMinutesBoard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var data = (slot && slot.data) || {};
+    var rows = Array.isArray(data.rows) ? data.rows.slice() : [];
+    rows.sort(function(a, b) {
+        var bm = Number(b && b.minutes) || 0, am = Number(a && a.minutes) || 0;
+        if (bm !== am) return bm - am;
+        return (Number(b && b.seconds) || 0) - (Number(a && a.seconds) || 0);
+    });
+    var html = '<div class="quest-lb-head"><h4>📺 TCTV Minutes Viewed</h4></div>';
+    html += '<p class="quest-lb-note">All-time minutes watched on Timechain TV. Signed-in viewers only, updated hourly.</p>';
+    html += '<div id="tctvMinutesLeaderboardList">';
+    if (!slot) {
+        html += '<div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div>';
+    } else if (!rows.length) {
+        html += '<div class="quest-lb-empty">No watch time ranked yet.</div>';
+    } else {
+        var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+        var render = function (entry, i) {
+            var rank = i + 1;
+            var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
+            var shown = _tctvMinutesName(entry && entry.name);
+            var blank = shown === 'Anon';
+            var name = typeof escapeHtml === 'function' ? escapeHtml(shown) : String(shown).replace(/[&<>"']/g, '');
+            var isMe = !!(myUid && entry && entry.uid && entry.uid === myUid);
+            var minutes = Math.max(0, Math.floor(Number(entry && entry.minutes) || 0));
+            var uid = entry && typeof entry.uid === 'string' ? entry.uid.replace(/[^A-Za-z0-9_-]/g, '') : '';
+            var open = (!blank && uid && typeof showUserProfile === 'function') ? ' onclick="showUserProfile(\'' + uid + '\')"' : '';
+            return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' style="cursor:' + (open ? 'pointer' : 'default') + ';" title="' + (open ? 'View profile' : '') + '">' +
+                '<span class="lb-rank">' + medal + '</span>' +
+                (typeof _predAvatarHtml === 'function' ? _predAvatarHtml({ profilePic: entry && entry.avatar, username: shown }) : '') +
+                '<span class="lb-name">' + name + '</span>' +
+                '<span class="lb-score" title="Minutes watched">' + minutes.toLocaleString('en-US') + ' min</span>' +
+            '</div>';
+        };
+        if (typeof _lbSplitRows === 'function') {
+            var split = _lbSplitRows(rows, render);
+            html += split.html;
+            html += _lbRestMarker('tctvMinutesLeaderboardList', split, render);
+        } else {
+            rows.forEach(function(entry, i) { html += render(entry, i); });
+        }
+    }
+    html += '</div>';
+    root.innerHTML = html;
+    if (typeof _lbKickRestPaint === 'function') _lbKickRestPaint();
+}
+
+async function _loadTctvMinutesLeaderboard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var now = Date.now();
+    var fresh = slot && slot.time && (now - slot.time < 600000);
+    if (!fresh) {
+        try {
+            if (typeof db === 'undefined' || !db) {
+                window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+            } else {
+                var doc = await db.collection('stats').doc(TCTV_MINUTES_LB_DOC).get();
+                window._tctvMinutesLbCache = { data: doc.exists ? (doc.data() || {}) : {}, time: now };
+            }
+        } catch (e) {
+            window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+        }
+    }
+    _renderTctvMinutesBoard();
+}
+window._loadTctvMinutesLeaderboard = _loadTctvMinutesLeaderboard;
 
 // PVP leaderboard. One snapshot doc, already ordered by win rate. Wins and losses are on each row.
 function _renderPvpSnapshot(container, doc) {
@@ -10135,7 +10181,7 @@ function showSettingsPage(tab) {
         }
 
         // Peers / Gifts section - collapsible, above Advanced Account
-        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersGiftsBadge"></span> <span>▼</span></button>';
+        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersReqBadge" style="color:#f97316;"></span><span id="peersGiftsBadge"></span> <span>▼</span></button>';
         html += '<div id="peersSectionContent" style="display:none;margin-bottom:12px;">';
         html += '<style>@media(max-width:420px){.peer-action-row .peer-primary,.peer-action-row .peer-more{flex-basis:100%!important;}}'
             + '#peersSectionContent .peer-sent{color:#f97316;}#peersSectionContent .peer-hold{color:#c4b5fd;}#peersSectionContent .peer-remove{color:#fca5a5;}'
@@ -10667,7 +10713,7 @@ function accountDeleteRowHtml(user) {
             ? '<span style="color:#ef4444;">' + _displayAvail.toLocaleString() + ' available XP</span> <span style="font-size:0.65rem;color:#ef4444;">(claims + donations exceed current total - keep earning!)</span>'
             : _displayAvail.toLocaleString() + ' available XP (' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable)';
         html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + _availLabel + '</div>';
-        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats</div>';
+        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">' + (_satCap === Infinity ? 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' sats (Premium: no lifetime cap)' : 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats') + '</div>';
         html += '</div>';
         var cipherBal = Math.max(0, Math.floor(Number(currentUser && currentUser.cipherSatsBalance) || 0));
         var cipherReady = cipherBal >= window.CIPHER_SATS_RULES.min && !satsHeld;
@@ -10727,7 +10773,9 @@ function accountDeleteRowHtml(user) {
             { met: meetsMin, label: 'Minimum 100 sats (1,000 XP)', detail: meetsMin ? '✓ ' + satsBalance + ' sats available' : satsBalance + '/100 sats - earn ' + ((100 - satsBalance) * 10) + ' more XP' },
             { met: _reqLnOk, label: 'Lightning Address saved', detail: _reqLnOk ? '✓ Saved (locked to your account)' : 'Add one below. It cannot be changed later.' },
             { met: !onCooldown, label: '1 claim every 24 hours', detail: onCooldown ? 'Next claim in ' + cooldownStr : '✓ Ready' },
-            { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
+            lifetimeSatCap() === Infinity
+                ? { met: true, label: 'Lifetime limit: none (Premium)', detail: '✓ No lifetime cap for paid Premium' }
+                : { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
             { met: !satsHeld, label: 'Account in good standing', detail: satsHeld ? 'Withdrawals are paused on this account for now' : '✓ One account per person and device' }
         ];
         // Always show chat + TCTV rows. Grandfathered accounts (before CLAIM_REQS_START)
@@ -10781,7 +10829,9 @@ function accountDeleteRowHtml(user) {
         html += '• <strong>Min claim: 100 sats</strong> (1,000 XP)<br>';
         html += '• <strong>Max claim: 200 sats/day</strong><br>';
         html += '• <strong>1 claim per 24 hours</strong><br>';
-        html += '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
+        html += lifetimeSatCap() === Infinity
+            ? '• <strong>Lifetime max: none</strong> for paid Premium (daily and per-claim limits still apply)<br>'
+            : '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
         html += '• <strong>Daily XP:</strong> full through 500, half through 900, then a quarter until 1,000<br>';
         html += '• Unclaimed sats roll over - no expiration<br>';
         html += '• Payouts via Lightning Network ⚡<br>';
@@ -11438,6 +11488,7 @@ function accountDeleteRowHtml(user) {
         var _totalBadges = (typeof BADGE_DEFS !== 'undefined' ? BADGE_DEFS.length : 190) +
             (typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined' ? FLEX_ACTIONS.length * FLEX_BADGE_MILESTONES.length : 160);
         html += statRow('Badges Earned', _badgeCount + ' / ' + _totalBadges, '🏅');
+        html += window._badgePctPlaceholderHtml(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
 
         // Reading progress
         try {
@@ -11634,6 +11685,7 @@ function accountDeleteRowHtml(user) {
 
     html += '<span class="skip" onclick="hideUsernamePrompt()" style="color:var(--text-faint);font-size:0.85rem;margin-top:12px;cursor:pointer;display:block;text-align:center;">Close</span>';
     box.innerHTML = html;
+    if (settingsTab === 'data' && typeof window._badgePctFill === 'function') window._badgePctFill(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
     if (settingsTab === 'sats' && typeof window.syncEarnXpDisclosures === 'function') window.syncEarnXpDisclosures();
     if (settingsTab === 'prefs') {
         var modePicker = document.getElementById('experienceModePicker');
@@ -11670,7 +11722,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261217_v2867';
+            s.src = 'notifications.js?v=20261220_v2882';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -11899,13 +11951,22 @@ function accountDeleteRowHtml(user) {
                     reqHtml += '<h4 style="font-size:0.85rem;margin:0 0 8px;color:var(--text);">Incoming Requests</h4>';
                     reqSnap.forEach(function(doc) {
                         var d = doc.data();
+                        var _reqFrom = String(d.from || '');
+                        if (!/^[A-Za-z0-9_-]{4,128}$/.test(_reqFrom)) return;
+                        var _reqName = String(d.fromUsername || 'Bitcoiner');
+                        _reqName = (typeof escapeHtml === 'function') ? escapeHtml(_reqName) : _reqName.replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
                         reqHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">' +
-                            '<span style="font-size:0.85rem;">🧡 ' + (d.fromUsername || 'Bitcoiner') + '</span>' +
+                            '<span style="font-size:0.85rem;">🧡 ' + _reqName + '</span>' +
                             '<div style="display:flex;gap:6px;">' +
-                            '<button onclick="window.managePeer(\'accept\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
-                            '<button onclick="window.managePeer(\'decline\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
+                            '<button type="button" data-peer-action="accept-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
+                            '<button type="button" data-peer-action="decline-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
                             '</div></div>';
                     });
+                    // Open the collapsed Peers section so waiting requests are seen.
+                    var _peersBox = document.getElementById('peersSectionContent');
+                    if (_peersBox && reqHtml) _peersBox.style.display = 'block';
+                    var _reqBadge = document.getElementById('peersReqBadge');
+                    if (_reqBadge && reqHtml) _reqBadge.textContent = ' · ' + reqSnap.size + ' request' + (reqSnap.size === 1 ? '' : 's');
                 }
 
                 // Load current peers
@@ -12023,6 +12084,11 @@ function accountDeleteRowHtml(user) {
                         else if (action === 'more') window._togglePeerMore(btn);
                         else if (action === 'remove') window.confirmRemovePeer(uid, btn);
                         else if (action === 'profile') window._viewPeerProfile(uid);
+                        else if ((action === 'accept-req' || action === 'decline-req') && typeof window.managePeer === 'function') {
+                            Promise.resolve(window.managePeer(action === 'accept-req' ? 'accept' : 'decline', uid, btn)).then(function() {
+                                if (typeof showSettingsPage === 'function') showSettingsPage('account');
+                            });
+                        }
                     });
                 }
                 var listEl2 = document.getElementById('peersList');
@@ -12217,11 +12283,41 @@ function changeLanguage(lang) {
         bqLoadTranslateWidget(function() { triggerGoogleTranslate(saved); });
     }
     if (typeof window.addEventListener === 'function') {
-        window.addEventListener('hashchange', function() {
+        var reapply = function() {
             var cur = '';
             try { cur = localStorage.getItem('btc_lang') || ''; } catch (e) {}
-            if (bqLangOk(cur) && _bqGtReady && !bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
-        });
+            if (!bqLangOk(cur) || !_bqGtReady) return;
+            bqApplyLangDir(cur);
+            if (!bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
+        };
+        window.addEventListener('hashchange', reapply);
+        window.addEventListener('popstate', reapply);
+        // Late paints (views and lists rendered after load, or swapped in place) can come
+        // back in English without a route change. Watch for new nodes and re-apply, debounced.
+        // Google Translate's own output (<font> tags, skiptranslate nodes) is ignored so the
+        // translation itself never retriggers this.
+        if (typeof MutationObserver === 'function' && document.body && typeof setTimeout === 'function') {
+            var pending = null;
+            var fromTranslate = function(n) {
+                if (!n || n.nodeType !== 1) return true;
+                var tag = String(n.tagName || '').toUpperCase();
+                if (tag === 'FONT' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return true;
+                var cls = typeof n.className === 'string' ? n.className : '';
+                return /(^|\s)(skiptranslate|goog-te)/.test(cls) || n.id === 'gtranslateWidget';
+            };
+            var obs = new MutationObserver(function(records) {
+                var relevant = false;
+                for (var i = 0; i < records.length && !relevant; i++) {
+                    var added = records[i].addedNodes || [];
+                    for (var j = 0; j < added.length; j++) {
+                        if (!fromTranslate(added[j])) { relevant = true; break; }
+                    }
+                }
+                if (!relevant || pending) return;
+                pending = setTimeout(function() { pending = null; reapply(); }, 400);
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
     }
 })();
 /* LANG_END */
@@ -14030,7 +14126,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261217_v2867';
+    s.src = 'notifications.js?v=20261220_v2882';
     s.onload = run;
     document.body.appendChild(s);
 };
@@ -14565,7 +14661,14 @@ window._submitRecoveryCode = async function (kind) {
                 localStorage.removeItem('btc_mfa_device_' + auth.currentUser.uid);
             } catch (e) {}
         }
+        // 2FA is off now. Drop the stale local flags, then finish the shared
+        // refresh prompt so the original call and any joined calls retry
+        // instead of waiting forever.
+        window._totpChallengeRefresh = false;
+        if (window._mfaStatus && typeof window._mfaStatus === 'object') window._mfaStatus.enabled = false;
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.totpEnabled = false;
         if (typeof showToast === 'function') showToast('Two-factor authentication is off. You can turn it on again in Settings.');
+        if (typeof window._mfaRefreshResolve === 'function') window._mfaRefreshResolve();
         if (typeof loadUser === 'function' && auth && auth.currentUser) loadUser(auth.currentUser.uid);
     } catch (e) {
         if (statusEl) statusEl.textContent = _mfaFailure(e);
@@ -15299,8 +15402,11 @@ window.submitSatsClaim = async function() {
                 '<div style="font-size:2rem;font-weight:900;color:#fff;margin-bottom:8px;">' + sentAmount + ' sats</div>' +
                 '<div style="font-size:0.85rem;color:#94a3b8;line-height:1.5;margin-bottom:16px;">sent to your Lightning wallet ⚡' + (feeAmount ? '<br>' + paidAmount + ' claimed − ' + feeAmount + ' sat Lightning fee' : '') + '<br>Check your wallet to confirm!</div>' +
                 '<div style="padding:10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.2);border-radius:10px;margin-bottom:12px;">' +
-                    '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
-                    '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>' +
+                    (_claimCap === Infinity
+                        ? '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ No lifetime cap with paid Premium</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' lifetime total claimed</div>'
+                        : '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>') +
                 '</div>' +
                 '<div style="padding:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.25);border-radius:10px;margin-bottom:16px;">' +
                     '<div style="font-size:0.75rem;color:#22c55e;font-weight:700;">🧡 Thank you for learning Bitcoin with us!</div>' +
@@ -15472,14 +15578,16 @@ window.loadSatsHistory = function() {
         var summary = '<div style="margin-bottom:12px;padding:12px;background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.15);border-radius:10px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
                 '<span style="font-size:0.75rem;color:var(--text-muted);">Lifetime Claimed</span>' +
-                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + ' / ' + LIFETIME_MAX.toLocaleString() + ' sats</span>' +
+                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + (LIFETIME_MAX === Infinity ? ' sats (Premium: no lifetime cap)' : ' / ' + LIFETIME_MAX.toLocaleString() + ' sats') + '</span>' +
             '</div>' +
             '<div style="height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden;margin-bottom:6px;">' +
                 '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px;transition:width 0.5s;"></div>' +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;font-size:0.7rem;">' +
-                '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
-                '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>' +
+                (LIFETIME_MAX === Infinity
+                    ? '<span style="color:var(--text-faint);">No lifetime cap (paid Premium)</span>'
+                    : '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
+                      '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>') +
             '</div>' +
         '</div>';
         el.innerHTML = summary + rows;
@@ -15561,6 +15669,8 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'Pepe Stack': '2,100,000 XP. Stacked, rare, and unbothered. Next stop: UTXO Hero.',
+        'UTXO Hero': '21,000,000 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';
 }
@@ -15799,7 +15909,22 @@ window.managePeer = async function(action, targetUid, btnEl) {
         } catch(e) {
             var code = (e && e.code) ? String(e.code) : '';
             var msg = (e && e.message) ? String(e.message) : 'Error';
-            if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
+            // They already sent us a request: both people want this, so accept theirs.
+            if (action === 'send' && /already sent you a request/i.test(msg)) {
+                try {
+                    var acceptRes = await firebase.functions().httpsCallable('managePeer')({ action: 'accept', targetUid: targetUid });
+                    if (!(acceptRes && acceptRes.data && acceptRes.data.success)) throw new Error('Could not update peer');
+                    window._myPeers = window._myPeers || new Set();
+                    if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
+                    if (btnEl) btnEl.textContent = '🧡 Peers';
+                    if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
+                    if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
+                    return;
+                } catch (acceptErr) {
+                    msg = (acceptErr && acceptErr.message) ? String(acceptErr.message) : msg;
+                    code = '';
+                }
+            } else if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
                 if (action === 'accept' && typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
             }
@@ -15825,3 +15950,126 @@ window.managePeer = async function(action, targetUid, btnEl) {
     })();
     return job;
 };
+
+// ---- Badge community percentile rank (Jan 3) ----
+// A player's public badge count compared with the Maxi community (players with
+// 2,140+ XP, Phil's Nov 6 rule). The nightly refreshBadgeDistribution job writes
+// qualifiedBadgeCountHist to stats/badge_distribution: badge count -> number of
+// Maxi players holding that many public badges.
+// Percentile = share of Maxi players holding strictly fewer public badges.
+// Players with the same badge count get the same percentile and tier (shared
+// ties). Players with 0 badges see nothing (Phil, Dec 7).
+var BADGE_PCT_MIN_XP = 2140;
+var BADGE_PCT_TIERS = [
+    { min: 99, label: 'TOP 1%', fill: '#fde047', border: '#a16207', ink: '#1c1917' },
+    { min: 90, label: 'TOP 10%', fill: '#cbd5e1', border: '#64748b', ink: '#0f172a' },
+    { min: 80, label: 'TOP 20%', fill: '#cd7f32', border: '#7c2d12', ink: '#1c1007' }
+];
+
+function _badgePctHiddenIds() {
+    var hidden = Object.create(null);
+    var cat = (typeof window !== 'undefined' && window.BADGE_CATALOG) ? window.BADGE_CATALOG : null;
+    if (cat) Object.keys(cat).forEach(function(id) { if (cat[id] && cat[id].hidden === true) hidden[id] = true; });
+    if (typeof BADGE_DEFS !== 'undefined' && Array.isArray(BADGE_DEFS)) {
+        BADGE_DEFS.forEach(function(b) { if (b && b.hidden === true && b.id) hidden[b.id] = true; });
+    }
+    return hidden;
+}
+
+// Distinct public badges from visibleBadges and earnedBadges, minus hidden ones.
+// Mirrors the server count (badge_awards plus visibleBadges, public badges only).
+window._badgePctPublicCount = function(user, earned) {
+    var hidden = _badgePctHiddenIds();
+    var seen = Object.create(null);
+    var n = 0;
+    function add(id) {
+        if (typeof id !== 'string' || !id || hidden[id] || seen[id]) return;
+        seen[id] = true;
+        n++;
+    }
+    if (user && Array.isArray(user.visibleBadges)) user.visibleBadges.forEach(add);
+    if (earned) {
+        if (typeof earned.forEach === 'function') earned.forEach(add);
+        else if (Array.isArray(earned)) earned.forEach(add);
+    }
+    return n;
+};
+
+window._badgePctCompute = function(badgeCount, hist) {
+    var mine = Number(badgeCount);
+    if (!isFinite(mine) || mine <= 0) return null;
+    if (!hist || typeof hist !== 'object' || Array.isArray(hist)) return null;
+    var total = 0, below = 0;
+    Object.keys(hist).forEach(function(k) {
+        var c = Number(k), v = Number(hist[k]);
+        if (!isFinite(c) || !isFinite(v) || v <= 0) return;
+        total += v;
+        if (c < mine) below += v;
+    });
+    if (total <= 0) return null;
+    var pct = Math.floor((below / total) * 1000) / 10;
+    if (pct > 100) pct = 100;
+    var tier = null;
+    for (var i = 0; i < BADGE_PCT_TIERS.length; i++) {
+        if (pct >= BADGE_PCT_TIERS[i].min) { tier = BADGE_PCT_TIERS[i]; break; }
+    }
+    return { percentile: pct, tier: tier, total: total, below: below };
+};
+
+function _badgePctOrdinal(n) {
+    var v = Math.floor(n);
+    var m100 = v % 100, m10 = v % 10;
+    var suf = (m100 >= 11 && m100 <= 13) ? 'th' : (m10 === 1 ? 'st' : m10 === 2 ? 'nd' : m10 === 3 ? 'rd' : 'th');
+    return v + suf;
+}
+
+window._badgePctRowHtml = function(result) {
+    if (!result) return '';
+    var esc = function(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var tierHtml = '';
+    if (result.tier) {
+        var t = result.tier;
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+    }
+    var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
+    return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +
+        '<span style="color:var(--text-muted);font-size:0.85rem;">\uD83C\uDFC5 Badge Community Rank</span>' +
+        '<span style="color:var(--heading);font-weight:700;font-size:0.85rem;text-align:right;" title="Share of players with 2,140+ XP who hold fewer public badges than you">' + esc(shown) + ' percentile' + tierHtml + '</span></div>';
+};
+
+// Placeholder row (hidden) placed after Badges Earned. Filled after render.
+window._badgePctPlaceholderHtml = function(user, earned) {
+    try {
+        if (window._badgePctPublicCount(user, earned) <= 0) return '';
+    } catch (e) { return ''; }
+    return '<div id="bqBadgePctSlot" hidden></div>';
+};
+
+window._badgePctFill = function(user, earned) {
+    if (typeof document === 'undefined') return;
+    var slot = document.getElementById('bqBadgePctSlot');
+    if (!slot) return;
+    var count = window._badgePctPublicCount(user, earned);
+    if (count <= 0) { slot.innerHTML = ''; slot.hidden = true; return; }
+    function paint(data) {
+        var now = document.getElementById('bqBadgePctSlot');
+        if (!now) return;
+        var hist = data && data.qualifiedBadgeCountHist;
+        var res = window._badgePctCompute(count, hist);
+        now.innerHTML = window._badgePctRowHtml(res);
+        now.hidden = !res;
+    }
+    try {
+        var cached = JSON.parse(localStorage.getItem('btc_badge_pct_hist') || 'null');
+        if (cached && cached.ts && (Date.now() - cached.ts) < 6 * 60 * 60 * 1000 && cached.hist) { paint({ qualifiedBadgeCountHist: cached.hist }); return; }
+    } catch (e) {}
+    if (typeof db === 'undefined' || !db) return;
+    db.collection('stats').doc('badge_distribution').get().then(function(doc) {
+        var data = (doc && doc.exists) ? doc.data() : null;
+        if (data && data.qualifiedBadgeCountHist) {
+            try { localStorage.setItem('btc_badge_pct_hist', JSON.stringify({ ts: Date.now(), hist: data.qualifiedBadgeCountHist })); } catch (e) {}
+        }
+        paint(data);
+    }).catch(function() {});
+};
+// ---- end Badge community percentile rank ----

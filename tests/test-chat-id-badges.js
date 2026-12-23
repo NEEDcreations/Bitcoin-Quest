@@ -177,7 +177,7 @@ test('rank chips keep their labels and gold / silver / bronze fills', () => {
     const labels = ['top10', 'top25', 'top50'].map(function (t) { return Array.from(ctx.window._idBadgesFromProfile({ rankTag: t }))[0].label; });
     assert.deepStrictEqual(labels, ['TOP 10', 'TOP 25', 'TOP 50']);
     const top10 = Array.from(ctx.window._idBadgesFromProfile({ rankTag: 'top10' }))[0];
-    assert.ok(/background:#facc15/.test(top10.style), 'gold fill');
+    assert.ok(/background:#fde047/.test(top10.style), 'gold fill');
 });
 
 // Name tag change repaints chat rows in place (settings -> chat, no reload).

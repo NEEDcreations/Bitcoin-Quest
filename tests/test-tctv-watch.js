@@ -418,8 +418,8 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
     assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
-    assert.ok(html.includes('tctv-chrome.js?v=20261128_v2744'));
-    assert.ok(html.includes('tctv-drip.js?v=20261128_v2744'));
+    assert.ok(html.includes('tctv-chrome.js?v=20261220_v2873'));
+    assert.ok(html.includes('tctv-drip.js?v=20261220_v2878'));
     assert.ok(!html.includes('tctv-watch.js?v=20261102_v2464'));
     assert.ok(!html.includes('tctv-watch.js?v=20261023_v2338'));
     assert.ok(!html.includes('tctv-watch.js?v=20261022_v2301'));
@@ -433,13 +433,13 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(watchTag.includes('color:var(--text-faint)'));
     assert.strictEqual(client.includes('borderColor'), false);
     assert.strictEqual(client.includes('style.color'), false);
-    assert.ok(html.includes('timechain-tv.js?v=20261209_v2804'));
+    assert.ok(html.includes('timechain-tv.js?v=20261220_v2878'));
     assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
     assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(html.includes('features.registry.js?v=20261210_v2860'));
+    assert.ok(html.includes('features.registry.js?v=20261220_v2876'));
     assert.ok(!html.includes('features.registry.js?v=20261104_v2482'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2361'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2357'));
@@ -468,7 +468,7 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(spin >= 0 && spin < watchBtn && watchBtn < predict && predict < hi && hi < story);
     const sw = read('sw.js');
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2867'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2692'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2878'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2692'"));
     assert.ok(!sw.includes('btc-archive-v2691'));
     assert.ok(!sw.includes('btc-archive-v2690'));
     assert.ok(!sw.includes('btc-archive-v2455'));
