@@ -24,6 +24,7 @@ async function test(name, fn) {
 
 const EXPECTED = {
     onGlobalChatSeedGuard: 'global chat',
+    onGuildChatSeedGuard: 'guild chat',
     onAnnouncementsSeedGuard: 'GGs',
     onGlobalChatSeedGuardEdit: 'global chat edit',
     onDmSeedGuardEdit: 'DM edit',
@@ -72,11 +73,15 @@ async function labelsByTrigger() {
         seedGuardServer: {
             alertRetryDrop: async function (label) { labels.push(label); },
         },
+        // The guild faction-change trigger sits in this block but is not a
+        // seed guard; it returns early when the profile has no faction change.
+        guildsLib: { factionChangeFromEvent: function () { return null; } },
     };
     vm.createContext(sandbox);
     vm.runInContext(extractBlock(), sandbox);
     const out = {};
-    for (const name of Object.keys(sandbox.exports)) {
+    // Only seed guard triggers count; the guild faction-change trigger is not one.
+    for (const name of Object.keys(sandbox.exports).filter(function (n) { return n !== 'onUserGuildFactionChange'; })) {
         labels.length = 0;
         await sandbox.exports[name].handler({ time: new Date(0).toISOString() });
         out[name] = labels.length === 1 ? labels[0] : labels.slice();
