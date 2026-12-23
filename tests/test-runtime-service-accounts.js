@@ -35,26 +35,28 @@ const LIVE_APPSPOT = 'bitcoin-education-archive@appspot.gserviceaccount.com';
 const COMPUTE_HOLD = ['flushTelegramMirror', 'onAnnouncementsTelegram', 'onAnnouncementsTelegramDeleted', 'onAnnouncementsTelegramUpdated', 'onForumShoutoutDeleted', 'onForumShoutoutUpdated', 'onGlobalChatTelegram', 'onGlobalChatTelegramDeleted', 'onGlobalChatTelegramUpdated', 'onMarketplaceShoutoutDeleted', 'onMarketplaceShoutoutUpdated', 'scheduleRaidBoss', 'scheduleRaidBossCatchup'];
 const LIVE_COMPUTE = '1055248200518-compute@developer.gserviceaccount.com';
 
-test('every secret-bound function runs as its own account (live TOTP holdover excepted)', function () {
+test('every secret-bound function runs as its own account on live (both holdovers ended Dec 17)', function () {
     secretBound.forEach(function (n) {
-        const want = HOLDOVER.indexOf(n) !== -1 ? LIVE_APPSPOT
-            : COMPUTE_HOLD.indexOf(n) !== -1 ? LIVE_COMPUTE
-            : RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com';
+        const want = RUNTIME_SERVICE_ACCOUNTS[n] ? RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com' : undefined;
         assert.strictEqual(endpoints[n].serviceAccount, want, n);
+    });
+    HOLDOVER.concat(COMPUTE_HOLD).forEach(function (n) {
+        assert.notStrictEqual(endpoints[n].serviceAccount, LIVE_APPSPOT, n);
+        assert.notStrictEqual(endpoints[n].serviceAccount, LIVE_COMPUTE, n);
     });
 });
 
-test('TOTP holdover: exactly totpStepUp, totpCheck, totpSetup, regenerateRecoveryCodes, live only', function () {
-    assert.deepStrictEqual(Object.keys(DEFAULT_SA_HOLDOVER).sort(), HOLDOVER);
+test('TOTP holdover ended: list empty, the four moved functions keep their manifest entries', function () {
+    assert.deepStrictEqual(Object.keys(DEFAULT_SA_HOLDOVER), []);
     HOLDOVER.forEach(function (n) {
-        assert.deepStrictEqual(Array.from(DEFAULT_SA_HOLDOVER[n]), ['bitcoin-education-archive'], n);
+        assert.strictEqual(endpoints[n].serviceAccount, RUNTIME_SERVICE_ACCOUNTS[n].id + '@bitcoin-education-archive.iam.gserviceaccount.com', n);
         // Manifest entry stays so the plan still creates the account for the follow-up move.
         assert.ok(Object.prototype.hasOwnProperty.call(RUNTIME_SERVICE_ACCOUNTS, n), n);
         assert.ok(plan.functions[n] && /^fn-/.test(plan.functions[n].id), n);
     });
 });
 
-test('TOTP holdover keeps TOTP_ENCRYPTION_KEY bound on all four (secrets unchanged)', function () {
+test('the four moved TOTP callables keep TOTP_ENCRYPTION_KEY bound (secrets unchanged)', function () {
     HOLDOVER.forEach(function (n) {
         assert.deepStrictEqual(endpoints[n].secrets, ['TOTP_ENCRYPTION_KEY'], n);
         assert.strictEqual(endpoints[n].gen, 1, n);
@@ -62,14 +64,13 @@ test('TOTP holdover keeps TOTP_ENCRYPTION_KEY bound on all four (secrets unchang
     });
 });
 
-test('runtimeSaOrDefault: live -> appspot default for the four, own account for every other function', function () {
+test('runtimeSaOrDefault: live -> own account for every function, the four moved TOTP callables included', function () {
     const saved = process.env.GCLOUD_PROJECT;
     try {
         process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
         manifest.forEach(function (n) {
             const got = runtimeSaOrDefault(n);
-            if (HOLDOVER.indexOf(n) !== -1) assert.strictEqual(got, LIVE_APPSPOT, n);
-            else assert.strictEqual(got, runtimeSa(n), n);
+            assert.strictEqual(got, runtimeSa(n), n);
         });
         assert.strictEqual(runtimeSaOrDefault('totpVerify'), 'fn-totp-verify@bitcoin-education-archive.iam.gserviceaccount.com');
         assert.strictEqual(runtimeSaOrDefault('totpDisable'), 'fn-totp-disable@bitcoin-education-archive.iam.gserviceaccount.com');
@@ -255,12 +256,12 @@ test('no source passes a default or literal service account', function () {
     });
 });
 
-test('compute holdover: exactly the 13 Telegram/shoutout/raid functions, live only, TG_BOT_TOKEN unchanged', function () {
-    assert.deepStrictEqual(Object.keys(COMPUTE_SA_HOLDOVER).sort(), COMPUTE_HOLD);
+test('compute holdover ended: list empty, the 13 Telegram/shoutout/raid functions run as their own accounts, TG_BOT_TOKEN unchanged', function () {
+    assert.deepStrictEqual(Object.keys(COMPUTE_SA_HOLDOVER), []);
     COMPUTE_HOLD.forEach(function (n) {
-        assert.deepStrictEqual(Array.from(COMPUTE_SA_HOLDOVER[n]), ['bitcoin-education-archive'], n);
         assert.ok(Object.prototype.hasOwnProperty.call(RUNTIME_SERVICE_ACCOUNTS, n), n);
-        assert.strictEqual(runtimeSaOrCompute(n), LIVE_COMPUTE, n);
+        assert.strictEqual(runtimeSaOrCompute(n), runtimeSa(n), n);
+        assert.strictEqual(endpoints[n].serviceAccount, runtimeSa(n), n);
         assert.deepStrictEqual(endpoints[n].secrets, ['TG_BOT_TOKEN'], n);
     });
     manifest.filter(function (n) { return COMPUTE_HOLD.indexOf(n) === -1; }).forEach(function (n) {
@@ -331,6 +332,21 @@ test('runtime-sa-plan refuses BQ_BACKUP_BUCKET when the project is live', functi
     assert.strictEqual(planMod.projectIdFrom(['--project=bitcoin-education-archive'], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-education-archive');
     assert.strictEqual(planMod.projectIdFrom([], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-quest-staging');
     assert.strictEqual(planMod.projectIdFrom([], {}), 'bitcoin-education-archive');
+});
+
+test('holdover fallback logic is kept: a listed name on a listed project still maps to its default account', function () {
+    const src = fs.readFileSync(path.join(fnRoot, 'src', 'runtimeServiceAccounts.js'), 'utf8');
+    assert.ok(/function runtimeSaOrDefault\(functionName\) \{[\s\S]*?DEFAULT_SA_HOLDOVER\[functionName\]\.indexOf\(project\) === -1\) return own;[\s\S]*?return project \+ '@appspot\.gserviceaccount\.com';/.test(src), 'runtimeSaOrDefault fallback');
+    assert.ok(/function runtimeSaOrCompute\(functionName\) \{[\s\S]*?LIVE_PROJECT_NUMBERS\[project\] \+ '-compute@developer\.gserviceaccount\.com';/.test(src), 'runtimeSaOrCompute fallback');
+    // Behaviour with the lists empty: live and staging both get the own account.
+    const prev = process.env.GCLOUD_PROJECT;
+    try {
+        ['bitcoin-education-archive', 'bitcoin-quest-staging'].forEach(function (p) {
+            process.env.GCLOUD_PROJECT = p;
+            HOLDOVER.forEach(function (n) { assert.strictEqual(runtimeSaOrDefault(n), runtimeSa(n), p + ' ' + n); });
+            COMPUTE_HOLD.forEach(function (n) { assert.strictEqual(runtimeSaOrCompute(n), runtimeSa(n), p + ' ' + n); });
+        });
+    } finally { process.env.GCLOUD_PROJECT = prev; }
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
