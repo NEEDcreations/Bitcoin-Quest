@@ -88,9 +88,9 @@ function loadGg(utils) {
 }
 
 test('service worker cache is v2744 and html pins match', function() {
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2865'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
-    assert.ok(html.includes('bundle.min.js?v=20261217_v2864'));
-    assert.ok(html.includes('global-chat.js?v=20261216_v2863'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2873'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2690'"));
+    assert.ok(html.includes('bundle.min.js?v=20261220_v2872'));
+    assert.ok(html.includes('global-chat.js?v=20261219_v2871'));
     assert.strictEqual(html, html404);
 });
 

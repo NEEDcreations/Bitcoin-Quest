@@ -1157,7 +1157,7 @@ function noSeedAnywhere(store) {
         } finally { console.error = origErr; }
         const src = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
         assert.ok(/alertRetryDrop\(label\)/.test(src));
-        ['global chat', 'global chat edit', 'DM edit', 'DM preview', 'DM', 'forum post', 'forum reply', 'marketplace listing', 'marketplace message', 'notification', 'profile bio'].forEach(function (l) { assert.ok(src.indexOf("}), '" + l + "');") !== -1, l); });
+        ['global chat', 'GGs', 'global chat edit', 'DM edit', 'DM preview', 'DM', 'forum post', 'forum post edit', 'forum reply', 'forum reply edit', 'marketplace listing', 'marketplace listing edit', 'marketplace message', 'notification', 'profile bio'].forEach(function (l) { assert.ok(src.indexOf("}, '" + l + "'));") !== -1, l); });
         assert.ok(/refetchLatest: readLatest/.test(src));
     });
 
