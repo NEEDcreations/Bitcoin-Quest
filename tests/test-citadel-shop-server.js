@@ -710,8 +710,146 @@ test('status fields: open, buildOpen fail closed, owned and built per part, less
     assert.strictEqual(s.lessonGrantPending, true, 'grant follows open, not buildOpen');
     const closed = await setup({ now: Date.UTC(2026, 11, 1), config: { buildOpen: true } }).svc.status(ctx(FREE));
     assert.strictEqual(closed.open, false);
-    assert.strictEqual(closed.buildOpen, true);
+    assert.strictEqual(closed.buildOpen, false, 'building also needs the shop to be open');
     assert.strictEqual(closed.lessonGrantPending, false);
+});
+
+test('firstWindowEndMs accepts only a Monday 12:00 AM ET, across DST', function () {
+    assert.strictEqual(core.FIRST_WINDOW_END_MS, 1799643600000);
+    assert.strictEqual(core.windowEndOk(1799643600000), true, 'the planned first window end');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 2, 8, 5)), true, 'Monday before the March DST change (EST)');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 2, 15, 4)), true, 'Monday after the March DST change (EDT)');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 10, 8, 5)), true, 'Monday after the November DST change (EST)');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 0, 10, 5)), false, 'Sunday 12:00 AM');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 0, 11, 6)), false, 'Monday 1:00 AM');
+    assert.strictEqual(core.windowEndOk(Date.UTC(2027, 2, 15, 5)), false, 'Monday 1:00 AM EDT (old offset)');
+    assert.strictEqual(core.windowEndOk(1799643600000 + 60000), false, 'Monday 12:01 AM');
+    assert.strictEqual(core.windowEndOk(1799643600000 + 1), false, 'not on the minute');
+    assert.strictEqual(core.windowEndOk('1799643600000'), false, 'string');
+    assert.strictEqual(core.windowEndOk('nope'), false, 'non-number');
+    assert.strictEqual(core.windowEndOk(NaN), false);
+    assert.strictEqual(core.windowEndOk(0), false);
+    assert.strictEqual(core.windowEndOk(true), false);
+    assert.strictEqual(core.windowEndOk(undefined), true, 'missing means the default Monday weeks');
+    assert.strictEqual(core.windowEndOk(null), true);
+});
+
+test('a set but invalid firstWindowEndMs fails closed for status, buy and build', async function () {
+    const bad = [Date.UTC(2027, 0, 10, 5), Date.UTC(2027, 0, 11, 6), 'nope', 0];
+    for (const v of bad) {
+        const t = setup({ config: { firstWindowEndMs: v, buildOpen: true } });
+        t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+        const before = JSON.stringify([...t.db.store]);
+        const st = await t.svc.status(ctx(PREM));
+        assert.strictEqual(st.success, false);
+        assert.strictEqual(st.code, 'bad_window_config', String(v));
+        assert.ok(st.message && st.message.length > 0);
+        assert.strictEqual((await buy(t, PREM, 'walls', 2)).code, 'bad_window_config');
+        assert.strictEqual((await buildPart(t, PREM, 'walls', 1)).code, 'bad_window_config');
+        assert.strictEqual(JSON.stringify([...t.db.store]), before, 'no writes');
+    }
+    const okPre = setup({ config: { firstWindowEndMs: Date.UTC(2027, 2, 8, 5) } });
+    assert.strictEqual((await okPre.svc.status(ctx(PREM))).success, true, 'Monday before DST');
+    const okPost = setup({ config: { firstWindowEndMs: Date.UTC(2027, 2, 15, 4) } });
+    assert.strictEqual((await okPost.svc.status(ctx(PREM))).success, true, 'Monday after DST');
+    const missing = setup({ config: { buildOpen: true } });
+    assert.strictEqual((await buy(missing, PREM, 'walls', 1)).success, true, 'missing value keeps Monday weeks');
+});
+
+test('a set but invalid firstWindowEndMs fails closed for claimLessons with no writes', async function () {
+    const bad = [Date.UTC(2027, 0, 10, 5), Date.UTC(2027, 0, 11, 6), 'nope', 0, true];
+    for (const v of bad) {
+        const t = setup({ config: { firstWindowEndMs: v } });
+        const before = JSON.stringify([...t.db.store]);
+        const out = await t.svc.claimLessons(ctx(FREE));
+        assert.strictEqual(out.success, false, String(v));
+        assert.strictEqual(out.code, 'bad_window_config', String(v));
+        assert.ok(out.message && out.message.length > 0);
+        assert.strictEqual(JSON.stringify([...t.db.store]), before, 'no writes: ' + String(v));
+    }
+    const valid = setup({ config: { firstWindowEndMs: Date.UTC(2027, 0, 11, 5) } });
+    const a = await valid.svc.claimLessons(ctx(FREE));
+    assert.strictEqual(a.success, true, 'valid first window');
+    assert.ok(a.granted.length > 0);
+    const missing = setup();
+    const b = await missing.svc.claimLessons(ctx(FREE));
+    assert.strictEqual(b.success, true, 'missing value keeps Monday weeks');
+    assert.deepStrictEqual(b.granted.slice().sort(), a.granted.slice().sort());
+    const early = setup({ now: Date.UTC(2026, 11, 20, 17), config: { firstWindowEndMs: 'nope' } });
+    assert.strictEqual((await early.svc.claimLessons(ctx(FREE))).code, 'bad_window_config', 'checked before the open gate');
+});
+
+test('build replay matches the build type: lesson and paid requestIds do not cross', async function () {
+    const t = setup({ config: { buildOpen: true } });
+    t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 2 }, lessonParts: { lesson_keep: true } } });
+    const lesson = await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqSUBL00001' });
+    assert.strictEqual(lesson.success, true);
+    assert.strictEqual(t.get('citadel_purchases/' + PREM + '_reqSUBL00001').subtype, 'lesson');
+    const paid = await buildPart(t, PREM, 'walls', 1, 'reqSUBP00001');
+    assert.strictEqual(paid.success, true);
+    assert.strictEqual(t.get('citadel_purchases/' + PREM + '_reqSUBP00001').subtype, 'part');
+    const snap = JSON.stringify([...t.db.store]);
+    const a = await buildPart(t, PREM, 'walls', 2, 'reqSUBL00001');
+    assert.strictEqual(a.code, 'bad_request', 'paid build with a lesson-build requestId');
+    assert.strictEqual(a.repeat, undefined);
+    const b = await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqSUBP00001' });
+    assert.strictEqual(b.code, 'bad_request', 'lesson build with a paid-build requestId');
+    assert.strictEqual(b.repeat, undefined);
+    assert.strictEqual(JSON.stringify([...t.db.store]), snap, 'no writes');
+    assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqSUBL00001' })).repeat, true);
+    assert.strictEqual((await buildPart(t, PREM, 'walls', 1, 'reqSUBP00001')).repeat, true);
+    // Older rows without a subtype field are typed by their fields.
+    t.db.store.set('citadel_purchases/' + PREM + '_reqOLDL00001', { uid: PREM, kind: 'build', lessonPartId: 'lesson_keep', result: { success: true } });
+    t.db.store.set('citadel_purchases/' + PREM + '_reqOLDP00001', { uid: PREM, kind: 'build', partId: 'walls', stage: 1, result: { success: true } });
+    assert.strictEqual((await buildPart(t, PREM, 'walls', 2, 'reqOLDL00001')).code, 'bad_request');
+    assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqOLDP00001' })).code, 'bad_request');
+    assert.strictEqual((await buildPart(t, PREM, 'walls', 1, 'reqOLDP00001')).repeat, true);
+});
+
+test('a build requestId never replays as a buy', async function () {
+    const t = setup({ config: { buildOpen: true } });
+    t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 }, lessonParts: { lesson_keep: true } } });
+    assert.strictEqual((await buildPart(t, PREM, 'walls', 1, 'reqREVP00001')).success, true);
+    assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqREVL00001' })).success, true);
+    const snap = JSON.stringify([...t.db.store]);
+    const p = await buy(t, PREM, 'walls', 2, 'reqREVP00001');
+    assert.strictEqual(p.code, 'bad_request', 'paid build row replayed as a stage buy');
+    const l = await buy(t, PREM, 'walls', 2, 'reqREVL00001');
+    assert.strictEqual(l.code, 'bad_request', 'lesson build row replayed as a stage buy');
+    assert.strictEqual(JSON.stringify([...t.db.store]), snap, 'no debit, no writes');
+    assert.strictEqual(t.get('users/' + PREM).orangeTickets, 500);
+});
+
+test('account younger than 7 days cannot build', async function () {
+    const young = NOW - 3 * 86400000;
+    const t = setup({ config: { buildOpen: true }, created: { [PREM]: young } });
+    t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 }, lessonParts: { lesson_keep: true } } });
+    const before = JSON.stringify([...t.db.store]);
+    const r = await buildPart(t, PREM, 'walls', 1);
+    assert.strictEqual(r.code, 'account_age');
+    assert.strictEqual(r.message, core.MESSAGES.account_age);
+    assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'account_age');
+    const unknown = setup({ config: { buildOpen: true }, created: { [PREM]: NaN } });
+    unknown.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+    assert.strictEqual((await buildPart(unknown, PREM, 'walls', 1)).code, 'account_age', 'unknown age fails closed');
+    assert.strictEqual(JSON.stringify([...t.db.store]), before, 'no writes');
+    const old = setup({ config: { buildOpen: true }, created: { [PREM]: NOW - 8 * 86400000 } });
+    old.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+    assert.strictEqual((await buildPart(old, PREM, 'walls', 1)).success, true);
+});
+
+test('build is closed before the shop opens even with buildOpen on', async function () {
+    const before = Date.UTC(2026, 11, 1);
+    const t = setup({ now: before, config: { buildOpen: true } });
+    t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 }, lessonParts: { lesson_keep: true } } });
+    const snap = JSON.stringify([...t.db.store]);
+    assert.strictEqual((await buildPart(t, PREM, 'walls', 1)).code, 'not_open');
+    assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_open');
+    assert.strictEqual(JSON.stringify([...t.db.store]), snap, 'no writes');
+    assert.strictEqual((await t.svc.status(ctx(PREM))).buildOpen, false);
+    const early = setup({ now: before, config: { buildOpen: true, openEarly: true }, staging: true });
+    early.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+    assert.strictEqual((await buildPart(early, PREM, 'walls', 1)).success, true, 'staging openEarly opens the shop, so building follows buildOpen');
 });
 
 test('no em-dashes in server code', function () {
