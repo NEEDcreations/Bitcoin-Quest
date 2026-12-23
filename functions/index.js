@@ -217,6 +217,8 @@ const chessFlex = require('./src/chessFlex');
 const VALID_CHANNEL_IDS = new Set(["0_mining__hashing","100_sats","1_first_principles","2__solved_technical_problems","analogies","apps-tools","art-inspiration","articles-threads","austrian_school_of_economics","bip119","bitcoin_exam","bitcoin_vs_real_estate","bitvm","block_time-block-size","blockchain-timechain","books","burn_bitcoin","byzantine_generals__problem","charts","chaumian-mints","chaumian_e-cash_and_blind_signatures","coin_mixing_coinjoin_coin_control_utxo","consensus","core-source-code","cryptography","ctv-covenants","curriculum","cyles","decentralized","derivation_path","developers","difficulty-adjustment","discrete_log_contracts__dlcs","dollar-bitcoin_milkshake_theory","dominant","dust","elevator_pitches","energy","environment___energy","evidence-against-alts","extension-blocks","faith___religion","faq-glossary","fedi-ark","fedimints","feedback_loops","free_and_open_source_software__foss","fun-facts","game_theory","games","geopolitics___macroeconomics","giga-chad","governance","graphics","ham_radio","hardware","health","history","human_rights__social_justice_and_freedo","improved_incentive_structure","informational-sites","international","investment-strategy","jobs-earn","laws_of_thermodynamics","layer-2-lightning","layer-3-sidechains","lightning_node","lindy_effect","market_cap","math","mathematics","maximalism","memes-funny","mev","mining","misconceptions-fud","money","movies-tv","music","network_effects","news-adoption","nodes","nostr","one-stop-shop","op-codes","open_source","oracle","orange-pilling","ordinals","ordinals__nfts_on_bitcoin__and_block_spa","organic","peace_and_anti-war","peaceful","philosophy","podcasts","poems-stories","politics","pow-vs-pos","predictions","privacy-nonkyc","problems-of-money","programmable","projects-diy","public_key_vs_private_key","rbf","referral-links","regulation","research-theses","risks__threats__attack_vectors__weaknes","rollups","satoshi-nakamoto","sats__or__bits","scalability","scarce","secure","self-custody","sidechains","simplified_payment_verification__spv","smart-contracts","social-media","soft_vs_hard_forks","softwar","stablecoins","stratum_v2","submarine_swap","supranational","swag-merch","swaps","ta_tips","tail_emission","taproot","taro","the_future","time","time_preference","toxicity","transaction_fees","unpopular_opinions","use-cases","utxos","vbyte","videos","web5","whitepaper"]);
 
 // ===== SATS FAUCET CONFIG =====
+const paidPremiumLifetime = require('./src/paidPremiumLifetime');
+
 const FAUCET = {
     POINTS_PER_SAT: 10,
     MIN_WITHDRAWAL_SATS: 100,
@@ -2073,8 +2075,11 @@ exports.claimSats = functionsV1.runWith({
                 Math.max(userSatsWithdrawn, ledgerSatsWithdrawn),
                 tombSummary
             );
-            if (satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
-                const remaining = FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn;
+            // Paid Premium has no lifetime cap (Option A). Free, trial,
+            // referral-week and minor/Classroom accounts keep 15,000.
+            const unlimitedLifetime = await paidPremiumLifetime.unlimitedLifetimeInTx(t, db, uid, user, Date.now());
+            if (!unlimitedLifetime && satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
+                const remaining = Math.max(0, FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn);
                 deny('Lifetime cap reached. You can withdraw ' + remaining + ' more sats.');
             }
 

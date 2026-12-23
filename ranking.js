@@ -251,6 +251,8 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack',     emoji: '🐸', min: 2100000 },
+    { name: 'UTXO Hero',      emoji: '🦸', min: 21000000 },
 ];
 
 // Client-side QR code generation (avoids leaking payment data to third-party APIs)
@@ -1362,7 +1364,9 @@ function initRanking() {
             // Admin chrome follows the claim of the account signed in now. Any
             // auth change drops it until settleAdminClaim() re-reads the token.
             if (!user || user.isAnonymous || user.uid !== window._adminClaimUid) {
+                var wasAdminAuth = window._isAdminClaim === true;
                 window._isAdminClaim = false;
+                syncAdsAfterAdminClaim(wasAdminAuth);
                 window._adminClaimSettle = null;
                 window._adminClaimUid = (user && !user.isAnonymous) ? user.uid : null;
                 if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
@@ -3921,8 +3925,10 @@ function loadUserLocal(uid) {
 function settleAdminClaim() {
     var user = auth && auth.currentUser;
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') {
+        var wasAdminNone = window._isAdminClaim === true;
         window._isAdminClaim = false;
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
+        syncAdsAfterAdminClaim(wasAdminNone);
         return;
     }
     // The auth listener and loadUser both settle. One pass per uid per 5s.
@@ -3934,7 +3940,9 @@ function settleAdminClaim() {
     function applyClaim(tokenResult) {
         // A late answer for an account that already signed out is dropped.
         if (!auth || auth.currentUser !== user) return;
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        syncAdsAfterAdminClaim(wasAdmin);
         // Firestore's onSnapshot often fires from cache before the claim lands,
         // so own messages render with isAdmin=false and miss the pin button.
         if (window._isAdminClaim && window._chatAllMsgs && typeof renderChatMessages === 'function') {
@@ -3948,7 +3956,9 @@ function settleAdminClaim() {
         applyClaim(tokenResult);
     }).catch(function () {
         if (!forcedLanded && auth && auth.currentUser === user) {
+            var wasAdmin = window._isAdminClaim === true;
             window._isAdminClaim = false;
+            syncAdsAfterAdminClaim(wasAdmin);
             if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         }
     });
@@ -3959,11 +3969,22 @@ function settleAdminClaim() {
     }).catch(function () {});
 }
 
+// ads.js reads window._isAdminClaim each time it decides. If ads.js decided
+// before the admin token claim settled, an admin in a holdout bucket stayed
+// hidden (reason "holdout") until the next navigation or auth event. Re-run
+// the ads decision whenever the claim flag changes, in either direction.
+function syncAdsAfterAdminClaim(wasAdmin) {
+    if ((window._isAdminClaim === true) === (wasAdmin === true)) return;
+    if (window.bqAds && typeof window.bqAds.sync === 'function') {
+        try { window.bqAds.sync(); } catch (_) {}
+    }
+}
+
 // Home-page admin shortcut. Visible only when the Firebase custom claim
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261210_v2860';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261220_v2882';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
@@ -4029,7 +4050,9 @@ function openHomeAdminTools() {
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') return;
     user.getIdTokenResult().then(function (tokenResult) {
         var ok = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = ok;
+        syncAdsAfterAdminClaim(wasAdmin);
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         if (!ok) return;
         loadHomeAdminPanel(function (loaded) {
@@ -6568,7 +6591,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -10158,7 +10181,7 @@ function showSettingsPage(tab) {
         }
 
         // Peers / Gifts section - collapsible, above Advanced Account
-        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersGiftsBadge"></span> <span>▼</span></button>';
+        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersReqBadge" style="color:#f97316;"></span><span id="peersGiftsBadge"></span> <span>▼</span></button>';
         html += '<div id="peersSectionContent" style="display:none;margin-bottom:12px;">';
         html += '<style>@media(max-width:420px){.peer-action-row .peer-primary,.peer-action-row .peer-more{flex-basis:100%!important;}}'
             + '#peersSectionContent .peer-sent{color:#f97316;}#peersSectionContent .peer-hold{color:#c4b5fd;}#peersSectionContent .peer-remove{color:#fca5a5;}'
@@ -10690,7 +10713,7 @@ function accountDeleteRowHtml(user) {
             ? '<span style="color:#ef4444;">' + _displayAvail.toLocaleString() + ' available XP</span> <span style="font-size:0.65rem;color:#ef4444;">(claims + donations exceed current total - keep earning!)</span>'
             : _displayAvail.toLocaleString() + ' available XP (' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable)';
         html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + _availLabel + '</div>';
-        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats</div>';
+        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">' + (_satCap === Infinity ? 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' sats (Premium: no lifetime cap)' : 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats') + '</div>';
         html += '</div>';
         var cipherBal = Math.max(0, Math.floor(Number(currentUser && currentUser.cipherSatsBalance) || 0));
         var cipherReady = cipherBal >= window.CIPHER_SATS_RULES.min && !satsHeld;
@@ -10750,7 +10773,9 @@ function accountDeleteRowHtml(user) {
             { met: meetsMin, label: 'Minimum 100 sats (1,000 XP)', detail: meetsMin ? '✓ ' + satsBalance + ' sats available' : satsBalance + '/100 sats - earn ' + ((100 - satsBalance) * 10) + ' more XP' },
             { met: _reqLnOk, label: 'Lightning Address saved', detail: _reqLnOk ? '✓ Saved (locked to your account)' : 'Add one below. It cannot be changed later.' },
             { met: !onCooldown, label: '1 claim every 24 hours', detail: onCooldown ? 'Next claim in ' + cooldownStr : '✓ Ready' },
-            { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
+            lifetimeSatCap() === Infinity
+                ? { met: true, label: 'Lifetime limit: none (Premium)', detail: '✓ No lifetime cap for paid Premium' }
+                : { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
             { met: !satsHeld, label: 'Account in good standing', detail: satsHeld ? 'Withdrawals are paused on this account for now' : '✓ One account per person and device' }
         ];
         // Always show chat + TCTV rows. Grandfathered accounts (before CLAIM_REQS_START)
@@ -10804,7 +10829,9 @@ function accountDeleteRowHtml(user) {
         html += '• <strong>Min claim: 100 sats</strong> (1,000 XP)<br>';
         html += '• <strong>Max claim: 200 sats/day</strong><br>';
         html += '• <strong>1 claim per 24 hours</strong><br>';
-        html += '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
+        html += lifetimeSatCap() === Infinity
+            ? '• <strong>Lifetime max: none</strong> for paid Premium (daily and per-claim limits still apply)<br>'
+            : '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
         html += '• <strong>Daily XP:</strong> full through 500, half through 900, then a quarter until 1,000<br>';
         html += '• Unclaimed sats roll over - no expiration<br>';
         html += '• Payouts via Lightning Network ⚡<br>';
@@ -11695,7 +11722,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261218_v2868';
+            s.src = 'notifications.js?v=20261220_v2882';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -11924,13 +11951,22 @@ function accountDeleteRowHtml(user) {
                     reqHtml += '<h4 style="font-size:0.85rem;margin:0 0 8px;color:var(--text);">Incoming Requests</h4>';
                     reqSnap.forEach(function(doc) {
                         var d = doc.data();
+                        var _reqFrom = String(d.from || '');
+                        if (!/^[A-Za-z0-9_-]{4,128}$/.test(_reqFrom)) return;
+                        var _reqName = String(d.fromUsername || 'Bitcoiner');
+                        _reqName = (typeof escapeHtml === 'function') ? escapeHtml(_reqName) : _reqName.replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
                         reqHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">' +
-                            '<span style="font-size:0.85rem;">🧡 ' + (d.fromUsername || 'Bitcoiner') + '</span>' +
+                            '<span style="font-size:0.85rem;">🧡 ' + _reqName + '</span>' +
                             '<div style="display:flex;gap:6px;">' +
-                            '<button onclick="window.managePeer(\'accept\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
-                            '<button onclick="window.managePeer(\'decline\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
+                            '<button type="button" data-peer-action="accept-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
+                            '<button type="button" data-peer-action="decline-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
                             '</div></div>';
                     });
+                    // Open the collapsed Peers section so waiting requests are seen.
+                    var _peersBox = document.getElementById('peersSectionContent');
+                    if (_peersBox && reqHtml) _peersBox.style.display = 'block';
+                    var _reqBadge = document.getElementById('peersReqBadge');
+                    if (_reqBadge && reqHtml) _reqBadge.textContent = ' · ' + reqSnap.size + ' request' + (reqSnap.size === 1 ? '' : 's');
                 }
 
                 // Load current peers
@@ -12048,6 +12084,11 @@ function accountDeleteRowHtml(user) {
                         else if (action === 'more') window._togglePeerMore(btn);
                         else if (action === 'remove') window.confirmRemovePeer(uid, btn);
                         else if (action === 'profile') window._viewPeerProfile(uid);
+                        else if ((action === 'accept-req' || action === 'decline-req') && typeof window.managePeer === 'function') {
+                            Promise.resolve(window.managePeer(action === 'accept-req' ? 'accept' : 'decline', uid, btn)).then(function() {
+                                if (typeof showSettingsPage === 'function') showSettingsPage('account');
+                            });
+                        }
                     });
                 }
                 var listEl2 = document.getElementById('peersList');
@@ -14085,7 +14126,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261218_v2868';
+    s.src = 'notifications.js?v=20261220_v2882';
     s.onload = run;
     document.body.appendChild(s);
 };
@@ -14620,7 +14661,14 @@ window._submitRecoveryCode = async function (kind) {
                 localStorage.removeItem('btc_mfa_device_' + auth.currentUser.uid);
             } catch (e) {}
         }
+        // 2FA is off now. Drop the stale local flags, then finish the shared
+        // refresh prompt so the original call and any joined calls retry
+        // instead of waiting forever.
+        window._totpChallengeRefresh = false;
+        if (window._mfaStatus && typeof window._mfaStatus === 'object') window._mfaStatus.enabled = false;
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.totpEnabled = false;
         if (typeof showToast === 'function') showToast('Two-factor authentication is off. You can turn it on again in Settings.');
+        if (typeof window._mfaRefreshResolve === 'function') window._mfaRefreshResolve();
         if (typeof loadUser === 'function' && auth && auth.currentUser) loadUser(auth.currentUser.uid);
     } catch (e) {
         if (statusEl) statusEl.textContent = _mfaFailure(e);
@@ -15354,8 +15402,11 @@ window.submitSatsClaim = async function() {
                 '<div style="font-size:2rem;font-weight:900;color:#fff;margin-bottom:8px;">' + sentAmount + ' sats</div>' +
                 '<div style="font-size:0.85rem;color:#94a3b8;line-height:1.5;margin-bottom:16px;">sent to your Lightning wallet ⚡' + (feeAmount ? '<br>' + paidAmount + ' claimed − ' + feeAmount + ' sat Lightning fee' : '') + '<br>Check your wallet to confirm!</div>' +
                 '<div style="padding:10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.2);border-radius:10px;margin-bottom:12px;">' +
-                    '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
-                    '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>' +
+                    (_claimCap === Infinity
+                        ? '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ No lifetime cap with paid Premium</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' lifetime total claimed</div>'
+                        : '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>') +
                 '</div>' +
                 '<div style="padding:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.25);border-radius:10px;margin-bottom:16px;">' +
                     '<div style="font-size:0.75rem;color:#22c55e;font-weight:700;">🧡 Thank you for learning Bitcoin with us!</div>' +
@@ -15527,14 +15578,16 @@ window.loadSatsHistory = function() {
         var summary = '<div style="margin-bottom:12px;padding:12px;background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.15);border-radius:10px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
                 '<span style="font-size:0.75rem;color:var(--text-muted);">Lifetime Claimed</span>' +
-                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + ' / ' + LIFETIME_MAX.toLocaleString() + ' sats</span>' +
+                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + (LIFETIME_MAX === Infinity ? ' sats (Premium: no lifetime cap)' : ' / ' + LIFETIME_MAX.toLocaleString() + ' sats') + '</span>' +
             '</div>' +
             '<div style="height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden;margin-bottom:6px;">' +
                 '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px;transition:width 0.5s;"></div>' +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;font-size:0.7rem;">' +
-                '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
-                '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>' +
+                (LIFETIME_MAX === Infinity
+                    ? '<span style="color:var(--text-faint);">No lifetime cap (paid Premium)</span>'
+                    : '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
+                      '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>') +
             '</div>' +
         '</div>';
         el.innerHTML = summary + rows;
@@ -15616,6 +15669,8 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'Pepe Stack': '2,100,000 XP. Stacked, rare, and unbothered. Next stop: UTXO Hero.',
+        'UTXO Hero': '21,000,000 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';
 }
@@ -15854,7 +15909,22 @@ window.managePeer = async function(action, targetUid, btnEl) {
         } catch(e) {
             var code = (e && e.code) ? String(e.code) : '';
             var msg = (e && e.message) ? String(e.message) : 'Error';
-            if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
+            // They already sent us a request: both people want this, so accept theirs.
+            if (action === 'send' && /already sent you a request/i.test(msg)) {
+                try {
+                    var acceptRes = await firebase.functions().httpsCallable('managePeer')({ action: 'accept', targetUid: targetUid });
+                    if (!(acceptRes && acceptRes.data && acceptRes.data.success)) throw new Error('Could not update peer');
+                    window._myPeers = window._myPeers || new Set();
+                    if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
+                    if (btnEl) btnEl.textContent = '🧡 Peers';
+                    if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
+                    if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
+                    return;
+                } catch (acceptErr) {
+                    msg = (acceptErr && acceptErr.message) ? String(acceptErr.message) : msg;
+                    code = '';
+                }
+            } else if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
                 if (action === 'accept' && typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
             }
@@ -15959,7 +16029,7 @@ window._badgePctRowHtml = function(result) {
     var tierHtml = '';
     if (result.tier) {
         var t = result.tier;
-        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
     }
     var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
     return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +
