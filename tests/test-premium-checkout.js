@@ -2930,6 +2930,122 @@ test("Phil Dec 17: public /premium needs the I'm 18 or older box (server-side), 
     assert.strictEqual(c.db.store.get('premium_orders/' + o.orderId).ageSelfConfirmed18AtMs, null);
 });
 
+
+// ---------- Red Team #322 review (Dec 23): F-1 paid-invoice proof, F-2 revoke at claim,
+// Phil Dec 23: canceled card subscribers keep the perk until the paid period ends,
+// and bitcoin checkout can be switched off on its own (lightningEnabled).
+const paidLifetime = require('../functions/src/paidPremiumLifetime');
+const ADULT_RT1223 = { over18: true };
+
+test('F-1: a trial that ends without a paid first invoice keeps the 15,000 lifetime cap through the grace days', async function () {
+    const a = setup({ config: { trialsEnabled: true, trialDays: 7 } });
+    const out = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('new'));
+    assert.strictEqual((await stripePost(a, completed(out.orderId, 'cs_test_1', { amount_total: 0, payment_status: 'no_payment_required' }))).body.outcome, 'granted');
+    const trialEnd = T0 + 7 * 86400000;
+    let ent = a.db.store.get('premium_entitlements/new');
+    assert.ok(!(Number(ent.firstPaidInvoiceAtMs) > 0), 'no paid invoice proof during the trial');
+    assert.strictEqual(paidLifetime.isPaidPremium(ent, ADULT_RT1223, T0 + 86400000), false, 'trial itself is not paid');
+    // Trial ended, first charge not settled: still inside the 3-day grace.
+    a.clock.now = trialEnd + 12 * 3600000;
+    ent = a.db.store.get('premium_entitlements/new');
+    assert.ok(ent.subscriptionUntilMs > a.clock.now, 'grace keeps Premium access');
+    assert.strictEqual(paidLifetime.isPaidPremium(ent, ADULT_RT1223, a.clock.now), false, 'unpaid grace after a trial is not paid Premium');
+    assert.strictEqual(a.db.store.get('users/new').premium.cardPaidProven, false, 'mirror tells the client');
+    // The first charge fails: still not paid.
+    const pf = { id: 'evt_pf_t', type: 'invoice.payment_failed', livemode: false, data: { object: { id: 'in_pf_t', customer: 'cus_1', amount_due: 500, attempt_count: 1, parent: { subscription_details: { subscription: 'sub_1', metadata: { orderId: out.orderId } } } } } };
+    await stripePost(a, pf);
+    assert.strictEqual(paidLifetime.isPaidPremium(a.db.store.get('premium_entitlements/new'), ADULT_RT1223, a.clock.now), false);
+    // The first charge settles (amount_paid > 0): proof stored, perk applies.
+    const paidInv = invoicePaid(out.orderId, 500, { billing_reason: 'subscription_cycle' });
+    assert.strictEqual((await stripePost(a, paidInv)).body.outcome, 'granted');
+    ent = a.db.store.get('premium_entitlements/new');
+    assert.ok(Number(ent.firstPaidInvoiceAtMs) > 0, 'paid invoice proof stored');
+    assert.strictEqual(paidLifetime.isPaidPremium(ent, ADULT_RT1223, a.clock.now), true);
+    assert.strictEqual(a.db.store.get('users/new').premium.cardPaidProven, true);
+});
+
+test('F-1: a $0 trial opening invoice is not proof; a paid card subscription is proven and Founders/prepaid need no proof', async function () {
+    const a = setup({ config: { trialsEnabled: true, trialDays: 7 } });
+    const o1 = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('old', { email: 'one@example.com' }));
+    const inv0 = invoicePaid(o1.orderId, 0, { billing_reason: 'subscription_create' });
+    assert.strictEqual((await stripePost(a, inv0)).body.outcome, 'granted');
+    assert.ok(!(Number(a.db.store.get('premium_entitlements/old').firstPaidInvoiceAtMs) > 0));
+    const b = setup();
+    const o2 = await b.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    await stripePost(b, completed(o2.orderId, 'cs_test_1'));
+    await stripePost(b, invoicePaid(o2.orderId, 4750, { billing_reason: 'subscription_create' }));
+    const e2 = b.db.store.get('premium_entitlements/old');
+    assert.ok(Number(e2.firstPaidInvoiceAtMs) > 0);
+    assert.strictEqual(paidLifetime.isPaidPremium(e2, ADULT_RT1223, b.clock.now), true);
+    // A card subscription with no proof at all (e.g. session completed, invoice not paid) is not paid Premium.
+    assert.strictEqual(paidLifetime.isPaidPremium({ subscriptionUntilMs: b.clock.now + 86400000 }, ADULT_RT1223, b.clock.now), false);
+    assert.strictEqual(paidLifetime.isPaidPremium({ founders: true }, ADULT_RT1223, b.clock.now), true);
+    assert.strictEqual(paidLifetime.isPaidPremium({ prepaidUntilMs: b.clock.now + 86400000 }, ADULT_RT1223, b.clock.now), true);
+});
+
+test('Phil Dec 23: a canceled card subscriber keeps the no-lifetime-cap perk until the paid period ends', async function () {
+    const a = setup();
+    const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    await stripePost(a, completed(out.orderId, 'cs_test_1'));
+    await stripePost(a, invoicePaid(out.orderId, 4750, { billing_reason: 'subscription_create' }));
+    const until = a.db.store.get('premium_entitlements/old').subscriptionUntilMs;
+    const upd = { id: 'evt_cx_perk', type: 'customer.subscription.updated', livemode: false, data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: true, metadata: { orderId: out.orderId } } } };
+    assert.strictEqual((await stripePost(a, upd)).body.outcome, 'not_renewing');
+    const e = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(e.autoRenew, false);
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, a.clock.now), true, 'canceled but paid: perk kept');
+    const periodEnd = until - 3 * 86400000;
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, periodEnd - 1000), true, 'kept up to the end of the paid period');
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, until + 1000), false, 'ends after the paid period and grace');
+});
+
+test('F-2: claiming by email keeps a manual revoke on the unclaimed purchase', async function () {
+    const b = setup();
+    const pr = await publicPost(b, { plan: 'monthly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'ok-token' });
+    assert.strictEqual(pr.code, 200);
+    const order = Array.from(b.db.store.entries()).find(function (e) { return e[0].indexOf('premium_orders/') === 0; });
+    const orderId = order[0].split('/')[1];
+    assert.strictEqual((await stripePost(b, completed(orderId, order[1].providerSessionId, { amount_total: order[1].expectedTotalCents }))).body.outcome, 'granted');
+    const ek = premium.emailKey('buyer@example.com', FAKE_ENV.PREMIUM_HASH_KEY);
+    const heldPath = 'premium_email_entitlements/' + ek;
+    const held = b.db.store.get(heldPath);
+    assert.ok(held && held.active === true, 'held purchase exists');
+    b.db.store.set(heldPath, Object.assign({}, held, { revoked: true, revokedAtMs: T0 }));
+    b.db.store.set('users/buyer', { over18: true });
+    await b.h.claimPremiumByEmail({}, ctx('buyer', { email: 'buyer@example.com' }));
+    const claimed = b.db.store.get('premium_entitlements/buyer');
+    assert.strictEqual(claimed.revoked, true, 'revoke survives the claim');
+    assert.strictEqual(premium.isPremiumActive(claimed, b.clock.now), false);
+    assert.strictEqual(paidLifetime.isPaidPremium(claimed, ADULT_RT1223, b.clock.now), false);
+    assert.strictEqual(b.db.store.get('users/buyer').premium.active, false);
+});
+
+test('Bitcoin switch: lightningEnabled (default false) turns bitcoin off alone; card checkout still works', async function () {
+    assert.strictEqual(pricing.DEFAULT_CONFIG.lightningEnabled, false);
+    const a = setup({ config: { lightningEnabled: false } });
+    for (const plan of ['yearly', 'founders']) {
+        await rejects(a.h.createPremiumCheckout({ plan: plan, rail: 'lightning' }, ctx('old')), 'lightning_closed');
+    }
+    const pub = await publicPost(a, { plan: 'yearly', rail: 'lightning', email: 'buyer@example.com', turnstileToken: 'ok-token' });
+    assert.notStrictEqual(pub.code, 200, 'public bitcoin order refused');
+    assert.strictEqual(Object.keys(a.btcInvoices).length, 0, 'no BTCPay invoice created');
+    const st = await a.h.getPremiumStatus({}, ctx('old'));
+    assert.strictEqual(st.lightningOpen, false);
+    assert.strictEqual(st.btcpayHost, null);
+    assert.ok(st.offers.length > 0 && st.offers.every(function (o) { return o.rail === 'card'; }));
+    const card = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('new'));
+    assert.ok(card.url && card.url.indexOf('https://checkout.stripe.test/') === 0, 'card checkout still opens');
+    // Missing field in the settings doc also means off.
+    const c = setup({ config: { lightningEnabled: undefined } });
+    await rejects(c.h.createPremiumCheckout({ plan: 'yearly', rail: 'lightning' }, ctx('old')), 'lightning_closed');
+    // Error copy shown on a card-only launch does not mention bitcoin.
+    const fs2 = require('fs');
+    for (const f of ['premium.js', 'premium-buy.js']) {
+        const src = fs2.readFileSync(path.join(__dirname, '..', f), 'utf8');
+        assert.ok(src.indexOf('or pay in bitcoin') === -1, f + ' auto-renew hint mentions bitcoin');
+    }
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }

@@ -46,6 +46,7 @@
 
 const crypto = require('crypto');
 const pricing = require('./premiumPricing');
+const paidPremiumLifetime = require('./paidPremiumLifetime');
 const age18Sats = require('./age18Sats');
 
 // Same field test as sats claims (age18Sats.assess). Premium copy only.
@@ -460,6 +461,11 @@ function mergeEntitlements(a, b, nowMs) {
     });
     if (y.autoRenew === true) x.autoRenew = true;
     if (y.trialUsed === true) x.trialUsed = true;
+    // Keep the paid-invoice proof from either side (Red Team #322 F-1).
+    if (Number(y.firstPaidInvoiceAtMs) > 0 && !(Number(x.firstPaidInvoiceAtMs) > 0)) {
+        x.firstPaidInvoiceAtMs = Number(y.firstPaidInvoiceAtMs);
+        x.firstPaidInvoiceId = y.firstPaidInvoiceId || null;
+    }
     if (y.trialUntilMs) x.trialUntilMs = Math.max(Number(x.trialUntilMs) || 0, Number(y.trialUntilMs));
     // Keep the earlier start of the two; a missing start means already running.
     if (!xRunning) x.startsAtMs = Number(y.startsAtMs) || null;
@@ -1329,7 +1335,9 @@ function createPremiumHandlers(deps) {
         r.ent.updatedAtMs = r.nowMs;
         tx.set(r.entRef, r.ent);
         if (r.userExists && r.uid) {
-            tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial, updatedAtMs: r.nowMs } }, { merge: true });
+            tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial,
+                // Display only (utils.js lifetime cap). The server decides from the entitlement doc.
+                cardPaidProven: paidPremiumLifetime.cardPaidProven(r.ent), updatedAtMs: r.nowMs } }, { merge: true });
         }
     }
 
@@ -1963,6 +1971,13 @@ function createPremiumHandlers(deps) {
                 r.ent.subscriptionPlan = o.plan;
                 r.ent.subscriptionOrderId = orderId;
                 r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, periodEnd * 1000 + SUB_GRACE_MS);
+                // Red Team #322 F-1: proof that a card invoice was actually paid
+                // (amount_paid > 0). The lifetime-cap exemption needs it for card
+                // subscriptions, so the unpaid 3-day grace after a trial never counts.
+                if (Number(obj.amount_paid) > 0) {
+                    r.ent.firstPaidInvoiceAtMs = Number(r.ent.firstPaidInvoiceAtMs) || r.nowMs;
+                    r.ent.firstPaidInvoiceId = r.ent.firstPaidInvoiceId || obj.id || null;
+                }
                 writeEntitlement(tx, r);
                 if (o.status !== 'paid') Object.assign(invoicePatch, { status: 'paid', paidAtMs: r.nowMs, stripeSubscriptionId: subId });
                 tx.update(r.orderRef, invoicePatch);
@@ -2363,6 +2378,9 @@ function createPremiumHandlers(deps) {
             if (held.claimedByUid === auth.uid) return { claimed: true, already: true };
             const r = { tx: tx, nowMs: nowMs, uid: auth.uid, entRef: aRef, userExists: u.exists, ent: mergeEntitlements(a.exists ? a.data() : {}, held, nowMs) };
             if (held.frozen === true) { r.ent.frozen = true; r.ent.frozenAtMs = held.frozenAtMs || nowMs; r.ent.frozenReason = held.frozenReason || null; }
+            // Red Team #322 F-2: a manual revoke on the unclaimed email-held doc
+            // (runbook) must survive the claim, like frozen.
+            if (held.revoked === true) { r.ent.revoked = true; r.ent.revokedAtMs = held.revokedAtMs || nowMs; }
             writeEntitlement(tx, r);
             tx.update(eRef, { claimedByUid: auth.uid, claimedAtMs: nowMs });
             const s = summarize(r.ent, nowMs);
