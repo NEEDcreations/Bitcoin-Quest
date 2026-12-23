@@ -215,10 +215,12 @@
             '<div><h3>' + p.name + '</h3><div class="cs-sub">' + sub + '</div></div></div>' + btn + bb + '</article>';
     }
 
+    var v0signedIn = true;
     function lessonRow(l) {
         var right;
-        if (!l.owned) right = '<span class="cs-dim">Pass \u201c' + l.title + '\u201d to earn it</span>' +
-            (l.quiz ? '<button class="cs-btn cs-owned cs-small" type="button" data-cs-quiz="' + l.id + '">Take the check</button>' : '');
+        if (!l.owned) right = '<span class="cs-dim">Finish ' + l.check + ', then pass the lesson check (4 of 5) to earn it.</span>' +
+            (l.quiz ? '<button class="cs-btn cs-owned cs-small" type="button" data-cs-quiz="' + l.id + '">Take the check</button>'
+                : (!v0signedIn ? '<span class="cs-dim">Sign in to take the check</span>' : ''));
         else if (l.action === 'built') right = '<div class="cs-btn cs-owned cs-small">' + icon('check', 16) + ' Built</div>';
         else if (l.action === 'soon') right = '<button class="cs-btn cs-locked cs-small" type="button" disabled aria-disabled="true" data-reason="not_build_open">Building opens later</button>';
         else if (l.action === 'build') right = '<button class="cs-btn cs-buy cs-small" type="button" data-cs-build="' + l.id + '">Build</button>';
@@ -228,6 +230,7 @@
     }
 
     function renderHtml(v) {
+        v0signedIn = v.signedIn !== false;
         var h = '<div class="bq-cshop">';
         if (!v.open) h += '<div class="cs-banner" data-cs-closed="1" role="status">Start collecting parts Jan 3, 2027. Building opens later.</div>';
         else if (!v.buildOpen) h += '<div class="cs-banner" data-cs-build-closed="1" role="status">Building opens later.</div>';
@@ -261,6 +264,7 @@
             '<section class="cs-panel cs-list">' + v.lessons.map(lessonRow).join('') +
             (v.premium ? '' : '<p class="cs-note">Building with lesson parts needs Premium. <button class="cs-link" type="button" data-cs-premium="1">Get Premium</button></p>') + '</section>';
 
+        h += '<p class="cs-note" data-cs-art-note="1">Part pictures are subject to change.</p>';
         h += '<div class="cs-head"><h2>Parts shop</h2><span class="cs-hint">Draft prices \u00b7 OrangeTix</span></div>' +
             '<div class="cs-grid">' + v.parts.map(partCard).join('') + '</div>';
 
@@ -572,21 +576,51 @@
             var d = r && r.data;
             applyStatus(d);
             draw();
-            var real = typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
-            var grant = (d && d.lessonGrantPending === true && real && live()) ? callable(CALLABLES.grant) : null;
-            if (grant) return grant({}).then(function (g) { applyStatus(g && g.data); draw(); });
         }).catch(function () {});
     }
 
-    function render(body) {
+    // Asks the server once whether the shop is open, without drawing anything.
+    // quests.js calls this before it swaps the Citadel Spark view for the shop.
+    var _status = null;
+    function probe() {
+        var u = user();
+        var status = u ? callable(CALLABLES.status) : null;
+        if (!status) return Promise.resolve(null);
+        return status({}).then(function (r) {
+            var d = r && r.data;
+            if (!d || d.success !== true) { _status = { open: false }; return _status; }
+            applyStatus(d);
+            _lastStatus = d;
+            _status = { open: d.open === true };
+            return _status;
+        }).catch(function () { _status = { open: false }; return _status; });
+    }
+    var _lastStatus = null;
+
+    function render(body, opt) {
         if (!body) return;
         ensureStyle();
         var root = document.createElement('div');
         root.addEventListener('click', onClick);
         body.innerHTML = '';
+        // From Jan 3 the Citadel Spark view stays above the parts shop, which is
+        // its own section below it.
+        if (opt && opt.keepContent && typeof _citadelSparkView === 'function') {
+            var top = document.createElement('div');
+            body.appendChild(top);
+            try { _citadelSparkView(top); } catch (e) { /* spark view optional */ }
+        }
         body.appendChild(root);
         _root = root;
         draw();
+        if (opt && opt.guestOpen && !user()) { shopOpen = true; draw(); return Promise.resolve(); }
+        if (_lastStatus) {
+            var d = _lastStatus;
+            _lastStatus = null;
+            applyStatus(d);
+            draw();
+            return Promise.resolve();
+        }
         return refresh();
     }
 
@@ -600,6 +634,8 @@
         LESSON_PARTS: LESSON_PARTS,
         CALLABLES: CALLABLES,
         openPremium: openPremium,
+        probe: probe,
+        get status() { return _status; },
         openQuiz: openQuiz,
         closeQuiz: closeQuiz,
         retryText: retryText

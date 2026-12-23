@@ -953,6 +953,24 @@ function auth(uid, extras) {
         assert.ok(src.includes("deleteIdPrefix(db, batcher, 'citadel_purchases'"));
     });
 
+    await testAsync('citadel lesson check sets and state are removed for the deleted uid only', async function() {
+        const data = {
+            'users/u4': { username: 'Dee' },
+            'citadel_quiz_sets/aaaa0000000000000000000000000001': { uid: 'u4', lessonPartId: 'lesson_walls' },
+            'citadel_quiz_sets/bbbb0000000000000000000000000002': { uid: 'u5', lessonPartId: 'lesson_walls' },
+            'citadel_quiz_state/u4_lesson_walls': { uid: 'u4', retryAtMs: 1 },
+            'citadel_quiz_state/u4_issues': { issues: [] },
+            'citadel_quiz_state/u5_lesson_walls': { uid: 'u5', retryAtMs: 1 },
+        };
+        const db = createFakeDb(data);
+        await del.purgeAccount({ db: db, bucket: createBucket([]), authApi: okAuth(), uid: 'u4', documentIdField: '__name__' });
+        assert.strictEqual(db.docs.has('citadel_quiz_sets/aaaa0000000000000000000000000001'), false);
+        assert.strictEqual(db.docs.has('citadel_quiz_state/u4_lesson_walls'), false);
+        assert.strictEqual(db.docs.has('citadel_quiz_state/u4_issues'), false, 'prefix delete covers the rate doc without a uid field');
+        assert.ok(db.docs.has('citadel_quiz_sets/bbbb0000000000000000000000000002'));
+        assert.ok(db.docs.has('citadel_quiz_state/u5_lesson_walls'));
+    });
+
     await testAsync('a missing username reservation and a second empty account still succeed', async function() {
         const db = createFakeDb({
             'users/u4': { points: 1 },

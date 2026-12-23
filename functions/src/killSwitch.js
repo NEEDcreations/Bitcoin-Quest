@@ -130,6 +130,9 @@ const GATED = Object.freeze({
         'buyCitadelStage',
         'buildCitadelPart',
         'claimLessonParts',
+        // Citadel lesson check: grants a lesson part on a pass.
+        'issueLessonQuiz',
+        'submitLessonQuiz',
         'submitSurvey',
     ]),
     // Scheduled jobs that should skip (not fail) while offline. Queued work

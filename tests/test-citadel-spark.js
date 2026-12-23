@@ -174,7 +174,8 @@ test('index.html and 404.html load citadel-spark.js and tag the Citadel row', ()
         assert.ok(h.includes('id="todayCitadelBtn" class="today-more-item"'), f);
     });
     const q = read('quests.js');
-    assert.ok(/function _renderCitadelTab\(body\) \{\s*\/\/[^\n]*\n\s*if \(window\.CitadelSpark/.test(q));
+    assert.ok(/function _citadelSparkView\(body\) \{\s*\/\/[^\n]*\n\s*if \(window\.CitadelSpark/.test(q), "live Spark view kept in _citadelSparkView");
+    assert.ok(q.slice(q.indexOf("function _renderCitadelTab(body)")).includes("_citadelSparkView(body);"), "Citadel tab still draws the Spark view");
     assert.ok(q.includes('>Coming Soon<'), 'pre-launch label kept');
 });
 

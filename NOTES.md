@@ -369,3 +369,24 @@ No email, IP or wallet fields. Logs use masked uids.
   comes from the browser, so Phil may want the check to replace it.
 - Mapping: the check uses the Learn file's lesson pairs; the `lqPassed` grant
   still uses the older one-lesson map. They should be made to match.
+
+## Dec 23, 2026 update (branch feat/citadel-parts-shop-1223, draft)
+
+- Base: `feat/citadel-lesson-quiz-1119` (local, includes collect-build and the
+  server-graded lesson check) plus local `fix/citadel-followups-1119`, then
+  merged with live gh-pages `ca3b89cb9` (SW v2884). SW is now v2885.
+- Hidden until Jan 3, 2027 12:00 AM ET: the Citadel tab keeps the live Citadel
+  Spark view. Before the open time the shop file is not requested on live. After
+  it, a signed-in player sees the shop below the Spark view only when
+  `getCitadelShopStatus.open` is true (server clock). Signed-out visitors see it
+  from the device clock after the open time; every action still needs sign-in.
+- Lesson parts come only from the server-graded lesson check
+  (`issueLessonQuiz` / `submitLessonQuiz`, 5 questions, pass 4, 10-minute retry).
+  `claimLessonParts` no longer grants from `lqPassed`; it returns the parts the
+  player already has. The client no longer calls it.
+- Admin claim (`context.auth.token.admin === true`) counts as Premium for the
+  shop, matching #506. An admin with a trial record still follows that record.
+- Account deletion also removes `citadel_quiz_sets` and `citadel_quiz_state`.
+- `issueLessonQuiz` and `submitLessonQuiz` are on the kill-switch rewards list.
+- Part pictures are not made yet; the shop uses its icon placeholders and says
+  "Part pictures are subject to change."

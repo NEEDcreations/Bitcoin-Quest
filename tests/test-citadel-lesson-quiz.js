@@ -355,12 +355,17 @@ test('a lesson part is granted once; a second pass grants nothing', async functi
     assert.strictEqual(again.code, 'already_owned');
 });
 
-test('a part already granted from lqPassed cannot be quizzed again, and claimLessonParts is unchanged', async function () {
+test('lqPassed alone never grants a part, and an owned part cannot be quizzed again', async function () {
     const t = setup({ users: { [A]: { orangeTickets: 100, lqPassed: ['lq_what_is_bitcoin'] } } });
     const c = await t.shop.claimLessons(ctx(A));
-    assert.deepStrictEqual(clone(c.granted), ['lesson_walls']);
+    assert.deepStrictEqual(clone(c.granted), []);
+    assert.strictEqual(t.get('users/' + A).citadel, undefined);
     const r = await issue(t, A, 'lesson_walls');
-    assert.strictEqual(r.code, 'already_owned');
+    assert.strictEqual(r.success, true, 'lqPassed does not block or grant the check');
+    const u = t.get('users/' + A);
+    u.citadel = { lessonParts: { lesson_walls: true } };
+    t.db.store.set('users/' + A, u);
+    assert.strictEqual((await issue(t, A, 'lesson_walls')).code, 'already_owned');
     const c2 = await t.shop.claimLessons(ctx(A));
     assert.deepStrictEqual(clone(c2.granted), []);
 });

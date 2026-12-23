@@ -158,7 +158,7 @@ test('purchase and counter rows carry no email, IP or wallet fields', async func
 test('logs use masked uids', async function () {
     const t = setup();
     await buy(t, PREM, 'walls', 1);
-    await t.svc.claimLessons(ctx(FREE));
+    await buy(t, PREM, 'walls', 2);
     assert.ok(t.logs.length >= 2);
     t.logs.forEach(function (l) {
         assert.ok(l.indexOf(PREM) === -1 && l.indexOf(FREE) === -1, 'raw uid in log: ' + l);
@@ -320,7 +320,9 @@ test('lesson grant is closed before Jan 3 too; status reports no pending grant',
     assert.strictEqual(st.lessonGrantPending, false);
     assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).code, 'not_open', 'live ignores openEarly for grants');
     const s2 = setup({ now: before, config: { openEarly: true }, staging: true });
-    assert.deepStrictEqual((await s2.svc.claimLessons(ctx(FREE))).granted.sort(), ['lesson_tower', 'lesson_walls']);
+    // lqPassed never grants: claimLessonParts is read-only now.
+    assert.deepStrictEqual((await s2.svc.claimLessons(ctx(FREE))).granted, []);
+    assert.strictEqual(s2.get('users/' + FREE).citadel, undefined, 'no grant written');
 });
 
 test('a purchase row owned by another uid is never replayed', async function () {
@@ -370,23 +372,28 @@ test('trial Premium cannot buy (TRIAL_CAN_BUY false)', async function () {
 });
 
 // ---------- lesson parts ----------
-test('grant reads lqPassed, works for free players, and running twice grants once', async function () {
+test('claimLessonParts never grants from the browser lqPassed flag', async function () {
     const t = setup();
+    const before = JSON.stringify([...t.db.store]);
     const a = await t.svc.claimLessons(ctx(FREE));
-    assert.deepStrictEqual(a.granted.sort(), ['lesson_tower', 'lesson_walls']);
-    const b = await t.svc.claimLessons(ctx(FREE));
-    assert.deepStrictEqual(b.granted, []);
-    assert.deepStrictEqual(Object.keys(b.lessonParts).sort(), ['lesson_tower', 'lesson_walls']);
+    assert.strictEqual(a.success, true);
+    assert.deepStrictEqual(a.granted, []);
+    assert.deepStrictEqual(a.lessonParts, {});
+    assert.strictEqual(JSON.stringify([...t.db.store]), before, 'no writes');
     const u = t.get('users/' + FREE);
-    assert.deepStrictEqual(u.citadel.lessonParts, { lesson_walls: true, lesson_tower: true });
+    u.citadel = { lessonParts: { lesson_keep: true } };
+    t.db.store.set('users/' + FREE, u);
+    const b = await t.svc.claimLessons(ctx(FREE));
+    assert.deepStrictEqual(b.lessonParts, { lesson_keep: true }, 'returns parts already earned by the lesson check');
     assert.strictEqual(u.orangeTickets, 500);
 });
 
-test('grant in parallel twice still grants once', async function () {
+test('claimLessonParts in parallel grants nothing', async function () {
     const t = setup();
     const out = await Promise.all([t.svc.claimLessons(ctx(FREE)), t.svc.claimLessons(ctx(FREE))]);
     const total = out.reduce(function (n, r) { return n + r.granted.length; }, 0);
-    assert.strictEqual(total, 2);
+    assert.strictEqual(total, 0);
+    assert.strictEqual(t.get('users/' + FREE).citadel, undefined);
 });
 
 test('grant ignores client lqProgress', async function () {
@@ -398,7 +405,7 @@ test('grant ignores client lqProgress', async function () {
 test('status reports pending grant, week, flags and Premium', async function () {
     const t = setup();
     const s = await t.svc.status(ctx(FREE));
-    assert.strictEqual(s.lessonGrantPending, true);
+    assert.strictEqual(s.lessonGrantPending, false);
     assert.strictEqual(s.premiumActive, false);
     assert.strictEqual(s.weekCap, 120);
     assert.strictEqual(s.weekSpent, 0);
@@ -413,14 +420,18 @@ test('status reports pending grant, week, flags and Premium', async function () 
 test('build: Premium only, owned lesson part only, once, no OrangeTix', async function () {
     const t = setup({ config: { buildOpen: true } });
     assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_owned');
-    await t.svc.claimLessons(ctx(PREM));
+    const pu = t.get('users/' + PREM);
+    pu.citadel = { lessonParts: { lesson_keep: true } }; // earned by the lesson check
+    t.db.store.set('users/' + PREM, pu);
     const r = await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqBUILD0001' });
     assert.strictEqual(r.success, true);
     const again = await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: 'reqBUILD0001' });
     assert.strictEqual(again.repeat, true);
     assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'already_built');
     assert.strictEqual(t.get('users/' + PREM).orangeTickets, 500);
-    await t.svc.claimLessons(ctx(FREE));
+    const fu = t.get('users/' + FREE);
+    fu.citadel = { lessonParts: { lesson_walls: true } };
+    t.db.store.set('users/' + FREE, fu);
     assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).code, 'not_premium');
 });
 
@@ -451,11 +462,11 @@ test('index exports the four callables; wiring uses guestGate, kill switch, seco
 
 test('rules: citadel_* collections and users.citadel are server-write-only', function () {
     const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
-    ['citadel_weekly', 'citadel_purchases'].forEach(function (c) {
+    ['citadel_weekly', 'citadel_purchases', 'citadel_quiz_sets', 'citadel_quiz_state'].forEach(function (c) {
         assert.ok(new RegExp('match /' + c + '/\\{docId\\} \\{\\s*allow read, write: if false;\\s*\\}').test(rules), c);
     });
     const serverOnly = rules.slice(rules.indexOf('function userProfileServerOnlyKeys()'));
-    assert.ok(/'citadel'\s*\n\s*\];/.test(serverOnly.slice(0, serverOnly.indexOf('];') + 2)));
+    assert.ok(/\n\s*'citadel',\s*\n/.test(serverOnly.slice(0, serverOnly.indexOf('];') + 2)));
     const src = fs.readFileSync(path.join(root, 'functions/src/citadelShop.js'), 'utf8');
     const cols = src.match(/collection\('citadel_[a-z_]+'\)/g) || [];
     cols.forEach(function (c) { assert.ok(rules.includes('match /' + c.slice(12, -2) + '/'), c); });
@@ -707,7 +718,7 @@ test('status fields: open, buildOpen fail closed, owned and built per part, less
     assert.deepStrictEqual(s.parts.walls, { owned: 3, built: 1, total: 4 });
     assert.deepStrictEqual(s.parts.keep, { owned: 1, built: 0, total: 4 });
     assert.deepStrictEqual(s.parts.vault, { owned: 0, built: 0, total: 2 });
-    assert.strictEqual(s.lessonGrantPending, true, 'grant follows open, not buildOpen');
+    assert.strictEqual(s.lessonGrantPending, false, 'lesson parts come only from the lesson check');
     const closed = await setup({ now: Date.UTC(2026, 11, 1), config: { buildOpen: true } }).svc.status(ctx(FREE));
     assert.strictEqual(closed.open, false);
     assert.strictEqual(closed.buildOpen, false, 'building also needs the shop to be open');
@@ -770,7 +781,7 @@ test('a set but invalid firstWindowEndMs fails closed for claimLessons with no w
     const valid = setup({ config: { firstWindowEndMs: Date.UTC(2027, 0, 11, 5) } });
     const a = await valid.svc.claimLessons(ctx(FREE));
     assert.strictEqual(a.success, true, 'valid first window');
-    assert.ok(a.granted.length > 0);
+    assert.deepStrictEqual(a.granted, []);
     const missing = setup();
     const b = await missing.svc.claimLessons(ctx(FREE));
     assert.strictEqual(b.success, true, 'missing value keeps Monday weeks');

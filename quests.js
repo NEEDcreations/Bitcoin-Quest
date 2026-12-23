@@ -4983,7 +4983,15 @@ function _renderNookHistory() {
 }
 
 // ── CITADEL TAB ──
-function _renderCitadelTab(body) {
+// Citadel parts shop (citadel-shop.js). Hidden until Jan 3, 2027 12:00 AM ET:
+// before then the tab is exactly the live Citadel Spark view and the shop file
+// is not requested. The device clock only decides whether to ask; the server's
+// open flag (getCitadelShopStatus, server clock) decides whether the shop shows,
+// so a wrong device clock cannot reveal it early. Staging can open early with
+// the server flag; a device cannot.
+var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2885';
+function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
         try { if (window.CitadelSpark.renderTab(body)) return; } catch (e) { console.warn('[CitadelSpark]', e); }
@@ -4997,6 +5005,52 @@ function _renderCitadelTab(body) {
         '<div style="font-size:0.85rem;color:var(--text-muted);line-height:1.5;">Spend your hard-earned XP to build, upgrade, and defend your own Bitcoin citadel. Stack XP now — construction begins soon.</div>' +
         '</div>' +
         '</div>';
+}
+function _renderCitadelTab(body) {
+    var host = String((window.location && window.location.hostname) || '');
+    var stagingHost = /(^|\.)bq-staging\.pages\.dev$/.test(host) || host === 'bitcoin-quest-staging.web.app' || host === 'bitcoin-quest-staging.firebaseapp.com' || host === 'localhost';
+    var mayAsk = Date.now() >= CITADEL_SHOP_OPENS_AT_MS || stagingHost;
+    var signedIn = typeof auth !== 'undefined' && auth && auth.currentUser;
+    if (!mayAsk) { _citadelSparkView(body); return; }
+    // Signed-out visitors cannot call the server, so after the open time they
+    // see the shop from the device clock; every action still needs a real sign-in.
+    if (!signedIn) {
+        _citadelSparkView(body);
+        if (Date.now() < CITADEL_SHOP_OPENS_AT_MS) return;
+        var loadGuest = function () {
+            if (body.isConnected === false || window._questHubTab !== 'citadel' || !window.CitadelShop) return;
+            window.CitadelShop.render(body, { keepContent: true, guestOpen: true });
+        };
+        if (window.CitadelShop) { loadGuest(); return; }
+        var gs = document.createElement('script');
+        gs.src = CITADEL_SHOP_SRC; gs.async = true;
+        gs.addEventListener('load', loadGuest);
+        document.body.appendChild(gs);
+        return;
+    }
+    var show = function () {
+        var st = window.CitadelShop && window.CitadelShop.status;
+        if (body.isConnected === false || window._questHubTab !== 'citadel') return;
+        if (st && st.open === true && typeof window.CitadelShop.render === 'function') {
+            window.CitadelShop.render(body, { keepContent: true });
+        }
+    };
+    _citadelSparkView(body);
+    if (window.CitadelShop) {
+        if (window.CitadelShop.status) { show(); return; }
+        window.CitadelShop.probe().then(show).catch(function () {});
+        return;
+    }
+    var s = document.querySelector('script[src="' + CITADEL_SHOP_SRC + '"]');
+    if (!s) {
+        s = document.createElement('script');
+        s.src = CITADEL_SHOP_SRC;
+        s.async = true;
+        document.body.appendChild(s);
+    }
+    s.addEventListener('load', function () {
+        if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () {});
+    });
 }
 
 // ── CHARITY TAB ──

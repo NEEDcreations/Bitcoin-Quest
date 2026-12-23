@@ -36,6 +36,7 @@ const TESTS = [
     { name: 'Citadel shop client', file: 'test-citadel-shop.js' },
     { name: 'Citadel shop server', file: 'test-citadel-shop-server.js' },
     { name: 'Citadel lesson check', file: 'test-citadel-lesson-quiz.js' },
+    { name: 'Citadel parts shop Jan 3', file: 'test-citadel-parts-shop-1223.js' },
     { name: 'Optimistic profile', file: 'test-optimistic-profile.js' },
     { name: '2FA hold release', file: 'test-totp-hold.js' },
     { name: 'Profile paint and trivia status', file: 'test-trivia-xp-status.js' },

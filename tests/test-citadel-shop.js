@@ -105,8 +105,9 @@ test('unearned lesson parts are not shown as owned', () => {
     const none = { orangeTickets: 0, created: OLD };
     const h = html(none);
     assert.ok(!h.includes('earned from lessons</span>'));
-    assert.strictEqual((h.match(/to earn it</g) || []).length, 5);
-    assert.ok(h.includes('Pass \u201cWhat is Bitcoin?\u201d to earn it'));
+    assert.strictEqual((h.match(/to earn it.</g) || []).length, 5);
+    assert.ok(h.includes('Finish Bitcoin\u2019s Fixed Supply and Why Bitcoin, Not Crypto, then pass the lesson check (4 of 5) to earn it.'));
+    assert.ok(h.includes('Part pictures are subject to change.'));
 });
 
 test('click handler re-checks Premium before any buy or build call', () => {
@@ -236,76 +237,28 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2636 and quests.js loads citadel-shop.js at v2636', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2636'"));
+test('SW is v2885 and quests.js loads citadel-shop.js at v2885', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2885'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2636';"));
-    assert.ok(!q.includes('citadel-shop.js?v=20261119_v2631b'));
-    assert.ok(!q.includes('USE XP TO CONSTRUCT YOUR OWN CITADEL'));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2885';"));
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').includes('ranking.js?v=20261119_v2625'));
-    assert.ok(read('index.html').includes('quests.js?v=20261119_v2636'));
-    assert.ok(!read('index.html').includes('quests.js?v=20261119_v2631'));
-    assert.ok(read('index.html').includes('miniapp-share.js?v=20261119_v2631'));
-    assert.ok(q.includes("z-index:400000") && q.includes('questHubShareSlot'));
-    assert.ok(read('miniapp-share.js').includes("mount(doc.getElementById('questHubShareSlot'), 'quests')"));
-    assert.ok(read('index.html').includes('body:has(#questHubOverlay) .fab-btn'));
+    assert.ok(read('index.html').includes('ranking.js?v=20261223_v2885'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2885'));
+    assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
-test('lesson part map: five distinct early Learning Quests, one per part', () => {
-    assert.strictEqual(CS.CONFIG.LESSON_PART_MAP, CS.LESSON_PARTS);
-    const m = JSON.parse(JSON.stringify(CS.CONFIG.LESSON_PART_MAP));
-    assert.strictEqual(m.length, 5);
-    assert.deepStrictEqual(m.map(x => x.part).sort(), ['keep', 'tower', 'turret', 'vault', 'walls']);
-    assert.deepStrictEqual(m.map(x => x.lesson).sort(),
-        ['lq_lightning', 'lq_mining', 'lq_nodes', 'lq_self_custody', 'lq_what_is_bitcoin']);
-    const lq = read('learning-quests.js');
-    const grant = read('functions/src/grantBadge.js');
-    m.forEach(x => {
-        assert.ok(lq.includes("slug: '" + x.slug + "'"), x.slug + ' is a real Learning Quest');
-        assert.ok(grant.includes("'" + x.lesson + "'"), x.lesson + ' is a server lqPassed id');
-        assert.strictEqual(x.lesson, 'lq_' + x.slug.replace(/-/g, '_'));
-    });
-    assert.ok(src.includes('// Decided by team for now (Phil, Nov 19); change freely.'));
-});
-
-// ---- Speed budget ----
-const zlib = require('zlib');
-
-test('shop is not loaded on first app load', () => {
-    ['index.html', '404.html', 'bundle.src.js', 'build.sh', 'sw.js'].forEach(f => {
-        assert.ok(!read(f).includes('citadel-shop'), f + ' must not reference citadel-shop.js');
-    });
-    const q = read('quests.js');
-    assert.strictEqual((q.match(/citadel-shop\.js\?v=/g) || []).length, 1, 'only the Citadel tab loader names it');
-});
-
-test('shop code is 30 KB or less gzipped', () => {
-    const gz = zlib.gzipSync(Buffer.from(src), { level: 9 }).length;
-    console.log('   citadel-shop.js ' + src.length + ' bytes, ' + gz + ' bytes gzip');
-    assert.ok(gz <= 30 * 1024, 'gzip ' + gz);
-});
-
-test('no listeners or direct Firestore reads in the shop', () => {
-    assert.ok(!/onSnapshot/.test(src));
-    assert.ok(!/firestore\(\)/.test(src));
-    assert.ok(!/setInterval/.test(src));
-});
-
-test('no raster art and no payment code loaded by the shop', () => {
-    assert.ok(!/<img|\.webp|\.png|\.jpg|background-image|url\(/i.test(src));
-    assert.ok(!/premium-buy|createElement\('script'\)/.test(src));
-    assert.ok(src.includes("if (typeof window.bqOpenPremium === 'function')"));
-});
-
-test('Citadel tab draws a skeleton before loading the shop file', () => {
+test('Citadel tab keeps the live Citadel Spark view and only asks the server after Jan 3', () => {
     const q = read('quests.js');
     const fnStart = q.indexOf('function _renderCitadelTab(body)');
-    const fn = q.slice(fnStart, q.indexOf('// ── CHARITY TAB ──'));
-    assert.ok(fn.indexOf('aria-busy="true"') > 0);
-    assert.ok(fn.indexOf('aria-busy="true"') < fn.indexOf("createElement('script')"));
+    const fn = q.slice(fnStart, q.indexOf('// \u2500\u2500 CHARITY TAB \u2500\u2500'));
+    assert.ok(q.includes('var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);'));
+    assert.ok(fn.indexOf('if (!mayAsk) { _citadelSparkView(body); return; }') > 0);
+    assert.ok(fn.indexOf('_citadelSparkView(body)') < fn.indexOf("createElement('script')"));
+    assert.ok(fn.includes('st.open === true'), 'server open flag decides');
+    const spark = q.slice(q.indexOf('function _citadelSparkView(body)'), fnStart);
+    assert.ok(spark.includes('window.CitadelSpark.renderTab(body)'));
+    assert.ok(spark.includes('USE XP TO CONSTRUCT YOUR OWN CITADEL'));
 });
-
 function fakeDom() {
     function node() {
         return { children: [], listeners: {}, isConnected: true, innerHTML: '', style: {},

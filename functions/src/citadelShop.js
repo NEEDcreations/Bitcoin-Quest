@@ -298,8 +298,22 @@ function createCitadelShopService(deps) {
         return null;
     }
 
-    function premiumGate(ent, flags, nowMs, buying) {
+    // Admin accounts (verified token claim admin === true, never a user-doc
+    // field) count as active Premium for the shop, as in #506 where the admin
+    // claim grants every perk except No Ads and sats claims. An admin whose
+    // own Premium record is a trial or referral week still follows that record.
+    function isAdminCaller(context) {
+        const t = context && context.auth && context.auth.token;
+        return !!(t && typeof t === 'object' && t.admin === true);
+    }
+    function premiumState(ent, nowMs, context) {
         const s = summary(ent, nowMs);
+        if (s.active || !isAdminCaller(context)) return s;
+        return { active: true, inTrial: false, inReferralWeek: false };
+    }
+
+    function premiumGate(ent, flags, nowMs, buying, context) {
+        const s = premiumState(ent, nowMs, context);
         if (!s.active) return 'not_premium';
         if (buying && s.inTrial && !TRIAL_CAN_BUY) return 'trial';
         if (buying && s.inReferralWeek && flags.referralWeekPremiumBuy !== true) return 'flag_off';
@@ -322,7 +336,7 @@ function createCitadelShopService(deps) {
         const guest = await deps.isGuest(context);
         return {
             success: true,
-            premiumActive: summary(ent, nowMs).active,
+            premiumActive: premiumState(ent, nowMs, context).active,
             flags: { referralWeekPremiumBuy: flags.referralWeekPremiumBuy },
             open: isOpen(flags, nowMs),
             buildOpen: isBuildOpen(flags, nowMs),
@@ -331,7 +345,8 @@ function createCitadelShopService(deps) {
             parts: partsSummary(st),
             lessonParts: st.lessonParts,
             lessonBuilt: st.lessonBuilt,
-            lessonGrantPending: !guest && isOpen(flags, nowMs) && pendingLessons(user).length > 0,
+            // Always false: lesson parts come only from the lesson check.
+            lessonGrantPending: false,
             weekSpent: week.weekKey === wk.key ? Math.max(0, Number(week.spent) || 0) : 0,
             weekCap: WEEKLY_CAP_OT,
             weekResetsAt: wk.endMs,
@@ -363,7 +378,7 @@ function createCitadelShopService(deps) {
             if (!s[1].exists) return fail('no_profile');
             const user = s[1].data() || {};
             if (rewardBlocked(user, s[4].exists ? (s[4].data() || {}) : {})) return fail('banned');
-            const pg = premiumGate(s[3].exists ? s[3].data() : null, flags, nowMs, true);
+            const pg = premiumGate(s[3].exists ? s[3].data() : null, flags, nowMs, true, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
             const st = stateFrom(user);
@@ -433,7 +448,7 @@ function createCitadelShopService(deps) {
             if (s[0].exists) return replayOf(s[0].data(), uid, 'build', subtype);
             if (!s[1].exists) return fail('no_profile');
             if (rewardBlocked(s[1].data() || {}, s[3].exists ? (s[3].data() || {}) : {})) return fail('banned');
-            const pg = premiumGate(s[2].exists ? s[2].data() : null, flags, nowMs, false);
+            const pg = premiumGate(s[2].exists ? s[2].data() : null, flags, nowMs, false, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
             const st = stateFrom(s[1].data() || {});
@@ -473,8 +488,11 @@ function createCitadelShopService(deps) {
         return out;
     }
 
-    // Lesson parts: free and Premium alike, from server-only lqPassed. Each part
-    // is granted at most once per uid; a repeat call grants nothing.
+    // Lesson parts are granted only by the server-graded lesson check
+    // (citadelLessonQuiz.js submitLessonQuiz), once per uid. The browser's
+    // lesson "passed" flag (lqPassed) never grants a part (spec: never trust
+    // the browser's passed flag). claimLessonParts is kept as a read-only
+    // reply so older clients get their current lesson parts and nothing else.
     // Checks shared by every lesson-part grant path (claimLessons here and the
     // lesson quiz in citadelLessonQuiz.js): signed in, not a guest, kill switch
     // off, shop open, account age. Returns { fail } or { uid, nowMs }. The ban
@@ -499,24 +517,12 @@ function createCitadelShopService(deps) {
         const pre = await lessonGrantPrecheck(context);
         if (pre.fail) return pre.fail;
         const uid = pre.uid;
-        const userRef = db.collection('users').doc(uid);
-        const ledgerRef = db.collection('faucet_ledger').doc(uid);
-        const out = await db.runTransaction(async function (tx) {
-            const snap = await tx.get(userRef);
-            const ledgerSnap = await tx.get(ledgerRef);
-            if (!snap.exists) return fail('no_profile');
-            const user = snap.data() || {};
-            if (lessonGrantBlocked(user, ledgerSnap.exists ? (ledgerSnap.data() || {}) : {})) return fail('banned');
-            const grant = pendingLessons(user);
-            const lessonParts = Object.assign({}, stateFrom(user).lessonParts);
-            if (!grant.length) return { success: true, granted: [], lessonParts: lessonParts };
-            const patch = {};
-            grant.forEach(function (id) { patch[id] = true; lessonParts[id] = true; });
-            tx.set(userRef, { citadel: { lessonParts: patch } }, { merge: true });
-            return { success: true, granted: grant, lessonParts: lessonParts };
-        });
-        if (out.success && out.granted.length) log('[citadel] lesson parts granted uid=' + maskUid(uid) + ' n=' + out.granted.length);
-        return out;
+        const snap = await db.collection('users').doc(uid).get();
+        if (!snap.exists) return fail('no_profile');
+        const ledgerSnap = await db.collection('faucet_ledger').doc(uid).get();
+        if (lessonGrantBlocked(snap.data() || {}, ledgerSnap.exists ? (ledgerSnap.data() || {}) : {})) return fail('banned');
+        const lessonParts = Object.assign({}, stateFrom(snap.data() || {}).lessonParts);
+        return { success: true, granted: [], lessonParts: lessonParts, grantBy: 'lesson_check' };
     }
 
     return { status: status, buy: buy, build: build, claimLessons: claimLessons, lessonGrantPrecheck: lessonGrantPrecheck };
