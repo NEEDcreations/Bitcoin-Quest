@@ -332,7 +332,9 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         assert.ok(!/premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
     });
     // claimSats and the other sats claim paths in functions/index.js read no
-    // Premium status at all (no premium entitlement, mirror or admin perk).
+    // Premium status except the live #543 paid-Premium lifetime check
+    // (paidPremiumLifetime, which reads premium_entitlements and adds nothing
+    // for the admin claim). No admin perk helper or getPremiumStatus.
     const idx = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
     ['claimSats'].concat((idx.match(/exports\.\w*(?:Sats|withdraw|payout|Faucet)\w*/gi) || [])).forEach(function (name) {
         const n = name.replace(/^exports\./, '');
@@ -341,13 +343,19 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         // Body: up to the next top-level exports. assignment.
         const next = idx.indexOf('\nexports.', at + 10);
         const body = idx.slice(at, next === -1 ? idx.length : next);
-        assert.ok(!/premium/i.test(body.replace(/\/\/.*$/gm, '')), n + ' must not read Premium status');
+        const code = body.replace(/\/\/.*$/gm, '');
+        assert.ok(!/premium/i.test(code.replace(/paidPremiumLifetime(\.\w+)?/g, '')), n + ' must not read Premium status');
+        if (/paidPremiumLifetime/.test(code)) {
+            assert.ok(/paidPremiumLifetime\.unlimitedLifetimeInTx\(/.test(code), n + ' uses only the paid-Premium lifetime check');
+        }
     });
     // summarize()/isPremiumActive stay paid-only (no admin input).
     const src = fs.readFileSync(path.join(root, 'functions/src/premium.js'), 'utf8');
     const sum = src.slice(src.indexOf('function summarize('), src.indexOf('function manageBillingFor('));
     assert.ok(!/admin/i.test(sum), 'summarize stays paid-only');
     assert.ok(/function isPremiumActive\(ent, nowMs\) \{ return summarize\(ent, nowMs\)\.active; \}/.test(src));
+    const paidLifetime = fs.readFileSync(path.join(root, 'functions/src/paidPremiumLifetime.js'), 'utf8').replace(/\/\/.*$/gm, '');
+    assert.ok(!/admin/i.test(paidLifetime), 'paid-Premium lifetime check never reads the admin claim');
 });
 
 // ---------- client
