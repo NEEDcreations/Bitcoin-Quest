@@ -293,7 +293,10 @@ test('CSP allows the Cloudflare Stream hosts Phil approved (Dec 17): worker and 
 
 test('the entitlement helper matches utils.js isPremium() from #322', function () {
     const utils = read('utils.js');
-    assert.ok(utils.includes('currentUser && currentUser.premium && currentUser.premium.active === true'));
+    // #322 form, or the #506 form where isPremium() = hasPremiumPerk() and the
+    // paid mirror check moved to isPaidPremium().
+    assert.ok(utils.includes('currentUser && currentUser.premium && currentUser.premium.active === true') ||
+        (utils.includes('function isPaidPremium(user)') && utils.includes('return !!(u && u.premium && u.premium.active === true);')));
     assert.ok(ch22.includes('user.premium && user.premium.active === true'));
     assert.ok(ch22.includes('typeof isPremium === \'function\' && isPremium()'));
 });

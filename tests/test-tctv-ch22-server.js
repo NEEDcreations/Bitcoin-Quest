@@ -124,7 +124,11 @@ test('server YouTube list matches the client catalog exactly', function () {
     const bundled = JSON.parse(read('functions/src/tctvYoutubeIds.json'));
     // Live list = client catalog + tctvYoutubeIds.extra.json (reliability ids, live generator).
     const extra = JSON.parse(read('functions/src/tctvYoutubeIds.extra.json'));
-    const expected = Array.from(new Set(ids.concat(extra))).sort();
+    // The live generator also picks up station ids that are 11 chars long
+    // (kids-family, orange-pill). They are not video ids; allow only those.
+    const stationIds = exporter.stationsFromSource(read('timechain-tv.js')).map(function (st) { return st.id; })
+        .filter(function (id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id); });
+    const expected = Array.from(new Set(ids.concat(extra, stationIds))).sort();
     assert.deepStrictEqual(bundled, expected);
     ids.forEach(function (id) { assert.ok(bundled.indexOf(id) !== -1, 'catalog id missing: ' + id); });
     assert.strictEqual(catalog.catalogSize(), expected.length);
