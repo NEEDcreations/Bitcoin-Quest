@@ -300,7 +300,7 @@ test('faction approve: creates claimable cipher_wins rows for claimCipherWin, pa
     assert.strictEqual(rows.length, 4, 'two recipients, two parts each (two-month split)');
     rows.forEach(function (k) {
         const r = fake.db.store[k];
-        assert.strictEqual(r.status, 'claimable');
+        assert.strictEqual(r.status, /_p2$/.test(k) ? 'scheduled' : 'claimable', k + ' (part 2 is scheduled until its date)');
         assert.strictEqual(r.source, 'faction_race');
         assert.strictEqual(r.adminApproved, true);
         assert.ok(!r.sharedBudgetMonth);
@@ -407,7 +407,7 @@ test('R2: cipher_wins rows and the audit row commit in one transaction; a failed
     const jobs = read('functions/src/factionRaceJobs.js');
     const body = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'), jobs.indexOf('return { onFactionTotalsWritten'));
     assert.strictEqual((body.match(/db\.runTransaction\(/g) || []).length, 1, 'one transaction');
-    assert.ok(/t\.create\(auditRef/.test(body) && /t\.create\(db\.collection\('cipher_wins'\)/.test(body), 'both creates inside the transaction');
+    assert.ok(/t\.create\(rowRef/.test(body) && /const rowRef = auditSnap\.exists[\s\S]*?: auditRef;/.test(body) && /t\.create\(db\.collection\('cipher_wins'\)/.test(body), 'both creates inside the transaction');
     assert.ok(!/winRef\.create|admin_audit_log'\)\.doc\([^)]*\)\.create/.test(body), 'no create outside the transaction');
     // Audit row pre-exists but is unreadable as missing? Simulate failure: make the audit create throw.
     resetDb(Object.assign(raceSeed(), monthDoc(1000)));
@@ -490,12 +490,13 @@ test('L1: approval is split into batches of at most 200 recipients, each transac
     const audits = Object.keys(fake.db.store).filter(function (k) { return k.indexOf('admin_audit_log/faction_payout_approved_') === 0; }).sort();
     assert.deepStrictEqual(audits, [1, 2, 3].map(function (n) { return 'admin_audit_log/faction_payout_approved_' + RACE + '_b' + n; }));
     assert.strictEqual(audits.reduce(function (n, k) { return n + fake.db.store[k].created; }, 0), 451);
-    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451 * 2, 'two parts per recipient');
+    // 10-sat loser shares are under 200, so each is paid whole in part 1 (no part 2).
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451 + 1, 'part 1 for all 451, part 2 only for the capped winner share');
     // Retry: no duplicates, every row already_approved, audit rows kept.
     fake.db.store[audits[1]].adminUid = 'first-admin';
     const res2 = await fn.run(APPROVE, ADMIN);
     assert.ok(res2.results.every(function (r) { return r.status === 'already_approved'; }));
-    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf('cipher_wins/') === 0; }).length, 451 * 2);
+    assert.strictEqual(Object.keys(fake.db.store).filter(function (k) { return k.indexOf("cipher_wins/") === 0; }).length, 451 + 1, "retry adds nothing");
     assert.strictEqual(fake.db.store[audits[1]].adminUid, 'first-admin');
 });
 
