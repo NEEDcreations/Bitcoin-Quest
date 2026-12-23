@@ -807,11 +807,86 @@ window.beatsTab = function(tab) {
     }
 };
 
+// ---- Per-tab/filter in-memory list cache (avoid "Loading..." flashes on repeat views) ----
+var _beatsListCache = {};
+function _beatsListCacheKey(tab) {
+    var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+    var key = String(tab || 'discover') + '|u:' + uid;
+    if (!tab || tab === 'discover') {
+        key += '|s:' + (window._beatsDiscoverSort || 'newest') + '|g:' + (window._beatsGenreFilter || '') +
+            '|ai:' + (window._beatsHideAI ? '1' : '0') + '|src:' + (window._beatsSourceFilter || '');
+    }
+    if (tab === 'likes') {
+        try { key += '|l:' + safeJSON('btc_beats_liked', []).slice(0, 30).join(','); } catch (e) {}
+    }
+    return key;
+}
+function _beatsListHasRows(listEl) {
+    return !!(listEl && listEl.querySelector && listEl.querySelector('.beats-track-row'));
+}
+function _beatsListBusy(listEl, busy) {
+    if (!listEl) return;
+    if (busy) {
+        listEl.style.opacity = '0.65';
+        listEl.style.transition = 'opacity 0.15s';
+        listEl.setAttribute('aria-busy', 'true');
+    } else {
+        listEl.style.opacity = '';
+        listEl.removeAttribute('aria-busy');
+    }
+}
+// Show cached rows for this tab/filter right away, or keep the rows already on
+// screen, instead of replacing the list with "Loading...".
+function _beatsListShowCachedOrKeep(listEl, tab) {
+    if (!listEl) return false;
+    var cached = _beatsListCache[_beatsListCacheKey(tab)];
+    if (cached && cached.indexOf('beats-track-row') !== -1) {
+        if (listEl.innerHTML !== cached) listEl.innerHTML = cached;
+        _beatsListBusy(listEl, true);
+        return true;
+    }
+    if (_beatsListHasRows(listEl)) {
+        _beatsListBusy(listEl, true);
+        return true;
+    }
+    return false;
+}
+// Watch the track list: once a load paints real content (or an empty/error
+// state) clear the busy state and remember the HTML for this tab/filter.
+var _beatsListWatchTab = null;
+function _beatsListIsLoadingPlaceholder(html) {
+    return html.indexOf('beats-track-row') === -1 && html.indexOf('Loading...') !== -1 && html.length < 200;
+}
+function _beatsListWatch(listEl, tab) {
+    _beatsListWatchTab = tab;
+    if (!listEl || listEl._beatsWatching || typeof MutationObserver === 'undefined') return;
+    listEl._beatsWatching = true;
+    var mo = new MutationObserver(function() {
+        var el = document.getElementById('beatsTrackList');
+        if (!el) return;
+        if (el.getAttribute('aria-busy') === 'true') {
+            if (_beatsListIsLoadingPlaceholder(el.innerHTML || '')) return;
+            _beatsListBusy(el, false);
+        }
+        _beatsListStore(el);
+    });
+    mo.observe(listEl, { childList: true });
+}
+function _beatsListStore(el) {
+    if (_beatsListWatchTab == null) return;
+    var html = el.innerHTML || '';
+    if (_beatsListIsLoadingPlaceholder(html) || html.indexOf('Firebase not ready') !== -1) return;
+    _beatsListCache[_beatsListCacheKey(_beatsListWatchTab)] = html;
+}
+
 // ---- Load tracks from Firestore ----
 window.beatsLoadTracks = function(tab) {
     var listEl = document.getElementById('beatsTrackList');
     if (!listEl) return;
-    listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+    if (typeof _beatsListWatch === 'function') _beatsListWatch(listEl, tab);
+    if (!(typeof _beatsListShowCachedOrKeep === 'function' && _beatsListShowCachedOrKeep(listEl, tab))) {
+        listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+    }
 
     if (typeof db === 'undefined') {
         listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Firebase not ready. Please wait...</div>';
@@ -2733,14 +2808,28 @@ window.beatsShowComments = function(trackId) {
 };
 
 if (!window._beatsCommentGen) window._beatsCommentGen = 0;
-window.beatsLoadComments = function(trackId) {
+window.beatsLoadComments = function(trackId, opts) {
     var listEl = document.getElementById('beatsCommentsList');
     if (!listEl || typeof db === 'undefined') return;
 
     // Generation counter — stale async responses from a previous track are discarded
     var gen = ++window._beatsCommentGen;
 
-    listEl.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading comments...</div>';
+    // { silent: true } (after posting/deleting a comment): keep the current
+    // comments visible and swap them when fresh data arrives.
+    var silent = !!(opts && opts.silent) && window._beatsCommentsShownFor === trackId &&
+        (listEl.textContent || '').indexOf('Loading comments...') === -1;
+    if (silent) {
+        listEl.style.opacity = '0.7';
+        listEl.setAttribute('aria-busy', 'true');
+    } else {
+        listEl.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading comments...</div>';
+    }
+    function _done() {
+        var el = document.getElementById('beatsCommentsList');
+        if (el) { el.style.opacity = ''; el.removeAttribute('aria-busy'); }
+        window._beatsCommentsShownFor = trackId;
+    }
 
     // Determine if current user is admin
     var _cu = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
@@ -2754,6 +2843,7 @@ window.beatsLoadComments = function(trackId) {
             if (gen !== window._beatsCommentGen) return;
             var listEl2 = document.getElementById('beatsCommentsList');
             if (!listEl2) return;
+            _done();
             if (snap.empty) {
                 listEl2.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">No comments yet. Be the first! 🎵</div>';
                 return;
@@ -2780,7 +2870,9 @@ window.beatsLoadComments = function(trackId) {
         })
         .catch(function(e) {
             if (gen !== window._beatsCommentGen) return;
+            _done();
             console.error('Load comments error:', e);
+            if (silent) return;
             var listEl3 = document.getElementById('beatsCommentsList');
             if (listEl3) listEl3.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Error loading comments</div>';
         });
@@ -2826,7 +2918,7 @@ window.beatsPostComment = function(trackId) {
     }).then(function(ref) {
         input.value = '';
         input.disabled = false;
-        beatsLoadComments(trackId);
+        beatsLoadComments(trackId, { silent: true });
         try { var _bcc = parseInt(localStorage.getItem('btc_beats_comments') || '0') + 1; localStorage.setItem('btc_beats_comments', _bcc.toString()); } catch(e) {}
         // Award points for commenting
         if (typeof awardPoints === 'function') {
@@ -2884,7 +2976,7 @@ window.beatsDeleteComment = function(trackId, commentId) {
                 commentCount: firebase.firestore.FieldValue.increment(-1)
             }).catch(function() {});
             // Reload comments
-            beatsLoadComments(trackId);
+            beatsLoadComments(trackId, { silent: true });
         })
         .catch(function(e) {
             console.error('Delete comment error:', e);
@@ -3017,8 +3109,12 @@ window.beatsSetGenre = function(genre) {
         }
         if (typeof beatsRenderSourceFilters === 'function') beatsRenderSourceFilters();
 
-        listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+        if (typeof _beatsListWatch === 'function') _beatsListWatch(listEl, tab);
+    if (!(typeof _beatsListShowCachedOrKeep === 'function' && _beatsListShowCachedOrKeep(listEl, tab))) {
+            listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+        }
         if (typeof db === 'undefined') {
+            _beatsListBusy(listEl, false);
             listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Firebase not ready.</div>';
             return;
         }
