@@ -8,6 +8,8 @@ var CHAT_COLLECTION = 'global_chat';
 var ANNOUNCEMENTS_COLLECTION = 'announcements';
 var MAX_MSG_LENGTH = 300;
 var RATE_LIMIT_MS = 3000; // 3 seconds between messages
+// At most this many @mentions in one message send a notification.
+var CHAT_MENTION_NOTIFY_CAP = 5;
 var MAX_MSGS_DISPLAY = 100; // Fetch from Firestore
 // Telegram forwarding is the server onCreate mirror. The client does not post.
 var CHAT_INITIAL_SHOW = 20; // Render initially (reduced to save Firestore reads)
@@ -152,6 +154,14 @@ if (typeof document !== 'undefined') {
     });
 }
 var _lastSendTime = 0;
+// Send cooldown. Admins (verified admin custom claim, read from the ID token)
+// are not rate limited. Chat posts have no server-side post limit, so this
+// client check is the only one to exempt.
+function _gcSendTooSoon(now) {
+    if (window._isAdminClaim === true) return false;
+    return now - _lastSendTime < RATE_LIMIT_MS;
+}
+window._gcSendTooSoon = _gcSendTooSoon;
 
 // ---- Reaction Tooltip (who reacted) ----
 var _reactTipEl = null;
@@ -966,7 +976,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261210_v2860';
+        s.src = 'quests.js?v=20261220_v2882';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;
@@ -1205,6 +1215,20 @@ function attachOfficialChatCtas(root, msgs) {
     }
 }
 
+// Tip wallet invite from the Tip screen: "Hey @x, @y wants to tip you, add a lightning wallet".
+// The fixed closing words become a link to the Lightning wallet screen. The link
+// markup is a constant; no message text is ever placed inside it.
+var TIP_WALLET_INVITE_WORDS = 'add a lightning wallet';
+var TIP_WALLET_INVITE_TAIL = ' wants to tip you, ' + TIP_WALLET_INVITE_WORDS;
+var TIP_WALLET_INVITE_LINK = '<a href="#lightning" data-bq-ln-setup="1" onclick="event.preventDefault();if(window._chatOverlayOpen&&typeof toggleChatOverlay===\'function\')toggleChatOverlay();if(typeof go===\'function\')go(\'lightning\');" style="color:#6366f1;font-weight:700;text-decoration:underline;cursor:pointer;">' + TIP_WALLET_INVITE_WORDS + '</a>';
+function _gcWalletInviteLink(text, links) {
+    if (typeof text !== 'string' || text.lastIndexOf('Hey @', 0) !== 0) return text;
+    var tail = TIP_WALLET_INVITE_TAIL;
+    if (text.length <= tail.length || text.slice(-tail.length) !== tail) return text;
+    var placeholder = '%%INAPPLINK_' + links.length + '%%';
+    links.push(TIP_WALLET_INVITE_LINK);
+    return text.slice(0, text.length - TIP_WALLET_INVITE_WORDS.length) + placeholder;
+}
 function formatChatText(text, mentionUid) {
     // Inline images/GIFs: render as image if it's a direct image URL
     text = text.replace(/(https?:\/\/[^\s<]+\.(?:gif|png|jpg|jpeg|webp)(?:\?[^\s<]*)?)/gi, function(url) {
@@ -1251,6 +1275,7 @@ function formatChatText(text, mentionUid) {
         _inAppLinks.push('<a href="#' + route + '" onclick="' + _action + '" style="color:#6366f1;font-weight:700;text-decoration:none;cursor:pointer;white-space:nowrap;">' + label + '</a>');
         return placeholder;
     });
+    text = _gcWalletInviteLink(text, _inAppLinks);
     // #channel tags — skip matches inside HTML attributes (href, onclick, style, etc.)
     // Special routes: faq → showFAQ(); sats/wallet → showSettingsPage('sats'); scholar → showSettingsPage('scholar')
     // IMPORTANT: store as placeholders so the post-transform on* sanitizer does NOT strip the onclick
@@ -1680,7 +1705,7 @@ window.sendGlobalChat = function() {
 
     // Rate limit
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down! Wait a moment before sending again.');
         return;
     }
@@ -1746,7 +1771,7 @@ window.sendGlobalChat = function() {
     // User messages do not store a tagged profile id. Chat create rules
     // reject unknown keys, and the server push keeps its own check.
     var _mentionTargets = _chatMentionTargets(text);
-    for (var _mti = 0; _mti < _mentionTargets.length; _mti++) {
+    for (var _mti = 0; _mti < _mentionTargets.length && _mti < CHAT_MENTION_NOTIFY_CAP; _mti++) {
         if (typeof notifyChatMention === 'function') {
             notifyChatMention(_mentionTargets[_mti].uid, username, text.substring(0, 60));
         }
@@ -3010,7 +3035,7 @@ window.sendGifMessage = function(url, caption) {
 
     // Rate limit
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down!');
         return;
     }
@@ -3459,7 +3484,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
     }
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Anon';
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down!');
         return;
     }
@@ -6210,8 +6235,8 @@ function _renderPinnedBanner(pin) {
     banner.innerHTML =
         '<span style="font-size:0.75rem;flex-shrink:0;">📌</span>' +
         '<div style="flex:1;min-width:0;overflow:hidden;">' +
-            '<span style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
-            '<span style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
         '</div>' +
         (isAdmin ? '<button onclick="event.stopPropagation();unpinChatMessage()" title="Unpin" style="flex-shrink:0;background:none;border:none;color:var(--text-faint);font-size:0.8rem;cursor:pointer;padding:2px 6px;opacity:0.6;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.6">✕</button>' : '');
 

@@ -255,8 +255,8 @@ test('pages pin the new helpers and keep index identical to 404', function () {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     assert.ok(html.includes('miniapp-share.js?v=20261128_v2744'));
-    assert.ok(html.includes('timechain-tv.js?v=20261209_v2804'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2866'"));});
+    assert.ok(html.includes('timechain-tv.js?v=20261220_v2878'));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2878'"));});
 
 Promise.all(pending).then(function () {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

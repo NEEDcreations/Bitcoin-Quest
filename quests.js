@@ -2066,6 +2066,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2162,6 +2177,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
@@ -2663,7 +2683,7 @@ function _renderFavorTab(body) {
                 '<td style=""></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalBlocks">…</span></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalHashes">…</span></td>' +
-                '<td style=""></td>' +
+                '<td style="text-align:right;font-weight:700;color:var(--text-muted);white-space:nowrap;"><span id="sfTotalLuck">…</span></td>' +
             '</tr>';
         var _nextEpoch = (typeof window !== 'undefined' && Math.floor(Number(window.SF_DIFFICULTY_NEXT_RETARGET_EPOCH))) || 0;
         var _nextTxt = '<div style="margin-top:6px;font-size:0.68rem;color:var(--text-faint);">Next difficulty adjustment: ' +
@@ -3161,6 +3181,48 @@ function _sfDhPaintBlocks(dh, counts) {
     if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
 }
 
+// Overall luck for the Total row: the same formula as each row,
+// (expected hashes for the blocks found) / (actual hashes) * 100, summed over every
+// period whose hashes are known. Returns null when there is nothing to divide.
+function _sfDhOverallLuck(parts) {
+    var hashes = 0;
+    var expected = 0;
+    (parts || []).forEach(function(p) {
+        var h = Number(p && p.hashes);
+        var e = Number(p && p.expected);
+        if (!(h > 0) || !isFinite(h)) return;
+        hashes += h;
+        if (e > 0 && isFinite(e)) expected += e;
+    });
+    if (!(hashes > 0) || !(expected > 0)) return null;
+    return expected / hashes * 100;
+}
+// Expected hashes for one row: a frozen luck value wins (it is what the row shows),
+// otherwise blocks x (100,000,000 / target), the formula the live rows use.
+function _sfDhExpectedHashes(row, hashes, blocks) {
+    var h = Number(hashes) || 0;
+    if (row && row.luck != null && isFinite(parseFloat(row.luck))) return parseFloat(row.luck) / 100 * h;
+    var t = Number(row && row.target);
+    var b = Number(blocks) || 0;
+    if (!(t > 0) || !(b > 0)) return 0;
+    return b * (100000000 / t);
+}
+function _sfDhPaintTotalLuck(lv) {
+    var el = document.getElementById('sfTotalLuck');
+    if (!el) return;
+    if (lv == null || !isFinite(lv)) {
+        el.textContent = '\u2014';
+        el.style.color = 'var(--text-faint)';
+        return;
+    }
+    el.textContent = lv.toFixed(1) + '%';
+    el.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+}
+if (typeof window !== 'undefined') {
+    window._sfDhOverallLuck = _sfDhOverallLuck;
+    window._sfDhExpectedHashes = _sfDhExpectedHashes;
+}
+
 function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
@@ -3199,9 +3261,14 @@ function _startDifficultyCurrentListener(seedStats) {
         var _tCount = {};
         _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
         var pastHashSum = 0;
+        var luckParts = [];
         for (var _pi = 0; _pi < currentIdx; _pi++) {
             var _row = _dh[_pi];
-            if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
+            if (_row.hashes != null) {
+                pastHashSum += _row.hashes;
+                luckParts.push({ hashes: _row.hashes, expected: _sfDhExpectedHashes(_row, _row.hashes, haveCounts ? counts[_pi] : 0) });
+                continue;
+            }
             if (!_row.liveStats) continue;
             var _hEl = document.getElementById('sfHashesRow' + _pi);
             var _lEl = document.getElementById('sfLuckRow' + _pi);
@@ -3211,6 +3278,7 @@ function _startDifficultyCurrentListener(seedStats) {
             pastHashSum += _h;
             if (_hEl) _hEl.textContent = _sfCompactNum(_h);
             var _b = (haveCounts && counts[_pi]) || 0;
+            luckParts.push({ hashes: _h, expected: _sfDhExpectedHashes({ target: _row.target }, _h, _b) });
             if (_lEl && haveCounts) {
                 if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
                 else {
@@ -3222,6 +3290,10 @@ function _startDifficultyCurrentListener(seedStats) {
         }
         var totalHashEl = document.getElementById('sfTotalHashes');
         if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+        if (haveCounts) {
+            luckParts.push({ hashes: eraHashes, expected: _sfDhExpectedHashes({ target: curRow.target }, eraHashes, blocksFoundForCurrentPeriod) });
+            _sfDhPaintTotalLuck(_sfDhOverallLuck(luckParts));
+        }
 
         var luckEl = document.getElementById('sfLuckRow' + currentIdx);
         if (!luckEl || !haveCounts) return;
@@ -6940,6 +7012,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -7041,8 +7115,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -7055,7 +7141,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -7116,7 +7211,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -7127,6 +7226,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
