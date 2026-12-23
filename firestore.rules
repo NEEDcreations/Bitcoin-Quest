@@ -3337,6 +3337,9 @@ service cloud.firestore {
     match /config/{docId} {
       allow read: if docId == 'killSwitch';
       allow read: if docId == 'survey';
+      // Lapsed-player win-back switch (lapsed-winback.js). Public read of
+      // two booleans; off unless enabled == true. Admin SDK writes only.
+      allow read: if docId == 'lapsedWinback';
       allow read: if docId == 'killSwitchAdmin' && isAdmin();
       allow write: if false;
     }
