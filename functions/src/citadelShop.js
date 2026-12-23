@@ -73,7 +73,7 @@ const MESSAGES = {
     account_age: 'Parts buying opens when your account is ' + MIN_ACCOUNT_AGE_DAYS + ' days old.',
     no_profile: 'Profile not found.',
     already_owned: 'That part is already complete.',
-    wrong_stage: 'That stage is not next. Refresh the shop and try again.',
+    wrong_stage: 'That part is not next. Refresh the shop and try again.',
     weekly_cap: 'That would go over this week\u2019s ' + WEEKLY_CAP_OT + ' OrangeTix limit for parts.',
     balance: 'Not enough OrangeTix.',
     not_owned: 'You have not earned that lesson part yet.',
@@ -144,10 +144,12 @@ function etDateKey(ms) {
 // reset. Callers pass it only after windowEndOk accepts it (readFlags); a set
 // but invalid value never reaches here, because status, buy, build and
 // claimLessons fail closed with bad_window_config first. Unset leaves the
-// Monday-week behavior unchanged.
+// Monday-week behavior unchanged. Since Dec 23, 2026 an unset value means the
+// planned first window, Jan 3 to Jan 11, 2027 12:00 AM ET (FIRST_WINDOW_END_MS),
+// so the first window has one 120 OrangeTix cap without a config write.
 function weekInfo(nowMs, firstWindowEndMs) {
-    const firstEnd = Number(firstWindowEndMs);
-    if (Number.isFinite(firstEnd) && firstEnd > OPENS_AT_MS && nowMs < firstEnd) {
+    const firstEnd = firstWindowEndMs === undefined || firstWindowEndMs === null ? FIRST_WINDOW_END_MS : Number(firstWindowEndMs);
+    if (Number.isFinite(firstEnd) && firstEnd > OPENS_AT_MS && nowMs >= OPENS_AT_MS && nowMs < firstEnd) {
         return { key: etDateKey(OPENS_AT_MS), endMs: firstEnd };
     }
     const p = etParts(nowMs);
@@ -279,7 +281,10 @@ function createCitadelShopService(deps) {
             badWindow: !windowOk,
             referralWeekPremiumBuy: d.referralWeekPremiumBuy === true,
             openEarly: d.openEarly === true && !!(deps.isStaging && deps.isStaging()),
-            firstWindowEndMs: windowOk && Number.isFinite(firstEnd) && firstEnd > 0 ? firstEnd : undefined,
+            // Unset: the planned Jan 11, 2027 end (one 120 cap for Jan 3-11).
+            firstWindowEndMs: !windowOk ? undefined
+                : (d.firstWindowEndMs === undefined || d.firstWindowEndMs === null) ? FIRST_WINDOW_END_MS
+                : firstEnd,
             // Fail closed: only a literal true opens building. Not tied to
             // openEarly or the Jan 3 open time.
             buildOpen: d.buildOpen === true,
@@ -321,7 +326,14 @@ function createCitadelShopService(deps) {
     }
 
     async function status(context) {
-        if (!context || !context.auth || !context.auth.uid) return fail('unauthenticated');
+        // Signed-out visitors get only the open state, so the client shows the
+        // shop only when the server says it is open. No player data.
+        if (!context || !context.auth || !context.auth.uid) {
+            const f = await readFlags();
+            if (f.badWindow) return { success: true, open: false, buildOpen: false, signedOut: true };
+            const t = now();
+            return { success: true, open: isOpen(f, t), buildOpen: isBuildOpen(f, t), signedOut: true };
+        }
         const uid = context.auth.uid;
         const nowMs = now();
         const flags = await readFlags();

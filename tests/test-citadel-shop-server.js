@@ -539,12 +539,13 @@ test('frozen, revoked and pending-start entitlements cannot buy or build', async
     await notPremium({ startsAtMs: NOW + 86400000 });
 });
 
-test('firstWindowEndMs is off by default and stretches the first week when set', async function () {
+test('first window is Jan 3 to Jan 11 by default, one 120 cap, then Monday weeks', async function () {
     const openAfternoon = Date.UTC(2027, 0, 3, 17); // Sunday Jan 3, 2027, 12:00 PM ET
     const defaultEnd = Date.UTC(2027, 0, 4, 5); // Monday 12:00 AM ET
     const jan11 = Date.UTC(2027, 0, 11, 5);
-    assert.strictEqual(core.weekInfo(openAfternoon).key, '2026-12-28');
-    assert.strictEqual(core.weekInfo(openAfternoon).endMs, defaultEnd);
+    assert.strictEqual(core.weekInfo(openAfternoon).key, '2027-01-03', 'default first window starts Jan 3');
+    assert.strictEqual(core.weekInfo(openAfternoon).endMs, jan11, 'default first window ends Jan 11');
+    assert.strictEqual(defaultEnd < jan11, true);
     assert.strictEqual(core.weekInfo(openAfternoon, 0).key, '2026-12-28');
     assert.strictEqual(core.weekInfo(openAfternoon, 'nope').key, '2026-12-28');
     const hooked = core.weekInfo(openAfternoon, jan11);
@@ -564,14 +565,22 @@ test('firstWindowEndMs is off by default and stretches the first week when set',
     assert.strictEqual(st.weekResetsAt, jan11);
     assert.strictEqual(st.weekSpent, 75);
 
-    const plain = setup({ now: openAfternoon });
-    assert.strictEqual((await buy(plain, PREM, 'walls', 1)).success, true);
-    const later = setup({ now: mid });
-    later.db.store.forEach(function (v, k) { later.db.store.delete(k); });
-    plain.db.store.forEach(function (v, k) { later.db.store.set(k, clone(v)); });
-    const nextWeek = await buy(later, PREM, 'walls', 2);
-    assert.strictEqual(nextWeek.success, true, 'without the hook, Jan 5 is a new week');
-    assert.strictEqual(nextWeek.weekSpent, 75);
+    // Default (nothing set): Jan 3 spend still counts on Jan 5, and the
+    // window resets Jan 11, 12:00 AM ET.
+    const dflt = setup({ now: openAfternoon });
+    assert.strictEqual((await buy(dflt, PREM, 'walls', 1)).success, true);
+    const dlater = setup({ now: mid });
+    dlater.db.store.forEach(function (v, k) { dlater.db.store.delete(k); });
+    dflt.db.store.forEach(function (v, k) { dlater.db.store.set(k, clone(v)); });
+    const same = await buy(dlater, PREM, 'walls', 2);
+    assert.strictEqual(same.code, 'weekly_cap', 'by default, Jan 3 spend still counts on Jan 5');
+    assert.strictEqual((await dlater.svc.status(ctx(PREM))).weekResetsAt, jan11);
+    const after = setup({ now: jan11 });
+    after.db.store.forEach(function (v, k) { after.db.store.delete(k); });
+    dflt.db.store.forEach(function (v, k) { after.db.store.set(k, clone(v)); });
+    const fresh = await buy(after, PREM, 'walls', 2);
+    assert.strictEqual(fresh.success, true, 'a new 120 cap starts Jan 11, 12:00 AM ET');
+    assert.strictEqual(fresh.weekSpent, 75);
 });
 
 // ---------- collect now, build later (Phil, Nov 18) ----------
@@ -741,7 +750,7 @@ test('firstWindowEndMs accepts only a Monday 12:00 AM ET, across DST', function 
     assert.strictEqual(core.windowEndOk(NaN), false);
     assert.strictEqual(core.windowEndOk(0), false);
     assert.strictEqual(core.windowEndOk(true), false);
-    assert.strictEqual(core.windowEndOk(undefined), true, 'missing means the default Monday weeks');
+    assert.strictEqual(core.windowEndOk(undefined), true, 'missing means the default Jan 11 end');
     assert.strictEqual(core.windowEndOk(null), true);
 });
 
@@ -861,6 +870,37 @@ test('build is closed before the shop opens even with buildOpen on', async funct
     const early = setup({ now: before, config: { buildOpen: true, openEarly: true }, staging: true });
     early.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
     assert.strictEqual((await buildPart(early, PREM, 'walls', 1)).success, true, 'staging openEarly opens the shop, so building follows buildOpen');
+});
+
+
+test('first window edges: opens Jan 3 12:00 AM ET, stays one window until Jan 11 12:00 AM ET', async function () {
+    const open = Date.UTC(2027, 0, 3, 5), jan11 = Date.UTC(2027, 0, 11, 5);
+    assert.strictEqual(core.weekInfo(open - 1).key, '2026-12-28', 'before open is the plain Monday week');
+    assert.strictEqual(core.weekInfo(open).key, '2027-01-03', 'open instant starts the first window');
+    assert.strictEqual(core.weekInfo(open).endMs, jan11);
+    assert.strictEqual(core.weekInfo(jan11 - 1).key, '2027-01-03', 'one ms before Jan 11 is still the first window');
+    assert.strictEqual(core.weekInfo(jan11 - 1).endMs, jan11);
+    assert.strictEqual(core.weekInfo(jan11).key, '2027-01-11', 'Jan 11 12:00 AM ET starts a normal Monday week');
+    assert.strictEqual(core.weekInfo(Date.UTC(2027, 0, 18, 5)).key, '2027-01-18');
+    const beforeOpen = setup({ now: open - 1 });
+    const r = await buy(beforeOpen, PREM, 'walls', 1);
+    assert.strictEqual(r.code, 'not_open', 'buy refused one ms before open');
+    const lastMs = setup({ now: jan11 - 1 });
+    assert.strictEqual((await lastMs.svc.status(ctx(PREM))).weekResetsAt, jan11);
+    const atEnd = setup({ now: jan11 });
+    assert.strictEqual((await atEnd.svc.status(ctx(PREM))).weekResetsAt, Date.UTC(2027, 0, 18, 5));
+});
+
+test('signed-out status returns only the open state', async function () {
+    const before = Date.UTC(2026, 11, 23, 17);
+    const closed = await setup({ now: before }).svc.status({});
+    assert.deepStrictEqual(closed, { success: true, open: false, buildOpen: false, signedOut: true });
+    const early = await setup({ now: before, config: { openEarly: true }, staging: true }).svc.status({ auth: null });
+    assert.strictEqual(early.open, true, 'staging early-open flag shows for signed-out visitors');
+    const after = await setup({ now: Date.UTC(2027, 0, 3, 17) }).svc.status({});
+    assert.deepStrictEqual(after, { success: true, open: true, buildOpen: false, signedOut: true });
+    const bad = await setup({ now: Date.UTC(2027, 0, 3, 17), config: { firstWindowEndMs: 12345 } }).svc.status({});
+    assert.strictEqual(bad.open, false, 'broken window config keeps the shop closed for signed-out visitors');
 });
 
 test('no em-dashes in server code', function () {

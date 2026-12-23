@@ -63,7 +63,7 @@ test('Premium sees buy buttons and no Get Premium', () => {
     assert.ok(!hf.includes('data-cs-buy="keep"'), 'keep stage is 115, over the 105 left');
     assert.ok(!hf.includes('data-cs-buy="vault"'), 'vault stage is 120, over the 105 left');
     assert.ok(!h.includes('data-cs-buy="walls"'), 'complete part has no buy');
-    assert.ok(h.includes('7 / 15 stages'));
+    assert.ok(h.includes('7 / 15 parts'));
     assert.ok(h.includes('45 / 120 used this week'));
     assert.ok(h.includes('data-cs-remaining="75"'));
 });
@@ -122,8 +122,8 @@ test('callable stubs use httpsCallable names', () => {
 });
 
 test('TODO(phil) toggles are present with spec defaults', () => {
-    assert.strictEqual((src.match(/\/\/ TODO\(phil\):/g) || []).length, 5);
-    assert.strictEqual(CS.CONFIG.PROGRESS_LABEL_MODE, 'stages');
+    assert.strictEqual((src.match(/\/\/ TODO\(phil\):/g) || []).length, 4);
+    assert.strictEqual(CS.CONFIG.PROGRESS_LABEL_MODE, 'parts_built');
     assert.strictEqual(CS.CONFIG.LAPSED_PARTS_MODE, 'keep_paused');
     assert.strictEqual(CS.CONFIG.PRE_JAN3_OT_SPENDABLE, true);
     assert.strictEqual(CS.CONFIG.MIN_ACCOUNT_AGE_DAYS, 7);
@@ -181,7 +181,7 @@ test('open but building closed: buy works, banner and locked Build say Building 
     assert.ok(h.includes('data-cs-buy="walls" data-stage="4"'), 'next buy follows collected stages');
     assert.ok(!h.includes('data-cs-build-part=') && !h.includes('data-cs-build='), 'no live build buttons');
     assert.ok(h.includes('data-reason="not_build_open">' ) && h.includes('Building opens later</button>'));
-    assert.ok(h.includes('All stages collected'), 'turret fully collected, not built');
+    assert.ok(h.includes('All parts collected'), 'turret fully collected, not built');
 });
 
 test('building open: no banner, Build buttons for the next collected stage and lesson parts', () => {
@@ -201,7 +201,7 @@ test('inventory shows collected but unbuilt stages; progress counts built', () =
     assert.strictEqual(v.collected, 5);
     assert.strictEqual(v.waiting, 4);
     const h = CS.renderHtml(v);
-    assert.ok(h.includes('1 / 15 stages'));
+    assert.ok(h.includes('1 / 15 parts'));
     assert.ok(h.includes('data-cs-waiting="4"'));
     assert.ok(h.includes('data-cs-unbuilt="2">2 collected, not built yet'));
     assert.ok(h.includes('3 / 4 collected · 1 built'));
@@ -237,13 +237,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2885 and quests.js loads citadel-shop.js at v2885', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2885'"));
+test('SW is v2885 and quests.js loads citadel-shop.js at v2887', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2887'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2885';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2887';"));
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').includes('ranking.js?v=20261223_v2885'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2885'));
+    assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2887'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
@@ -292,6 +292,58 @@ test('one server call on open, saved Premium first, server confirms', async () =
     assert.ok(!root.innerHTML.includes('data-cs-premium'), 'server confirmed Premium');
     assert.strictEqual((root.listeners.click || []).length, 1);
     assert.ok(!body.listeners.click, 'no listener on the shared hub body');
+});
+
+
+test('Phil Dec 23 wording: players see parts, not stages; names kept; Wall Banner line', () => {
+    const server = read('functions/src/citadelShop.js');
+    const cases = [html(prem), CS.renderHtml(view(collector, null, { buildOpen: false })), CS.renderHtml(view(collector, null, { buildOpen: true }))];
+    cases.forEach((h) => {
+        const text = h.replace(/<[^>]*>/g, ' ').replace(/Build stage \d+/g, '');
+        const labels = (h.match(/aria-label="[^"]*"/g) || []).join(' ').replace('Citadel stages built', '');
+        assert.ok(!/\bstages?\b/i.test(text), 'no "stage" in visible shop copy: ' + (text.match(/.{0,30}\bstages?\b.{0,30}/i) || [''])[0]);
+        assert.ok(!/\bstages?\b/i.test(labels), 'no "stage" in aria-labels except building progress');
+    });
+    assert.ok(cases[1].includes('4 collected parts waiting to be built'), 'waiting copy uses parts');
+    const fresh = JSON.parse(JSON.stringify(prem)); fresh.citadel.ownedStages = {};
+    assert.ok(html(fresh).includes('part 1 of 4'), 'card says part N of M');
+    assert.ok(html(prem).includes('A basic Citadel is 15 parts across five buildings.'));
+    assert.ok(html(prem).includes('Node Tower') && html(prem).includes('Lightning Turret'), 'names kept');
+    assert.strictEqual((html(prem).match(/data-cs-desc=/g) || []).length, 1, 'only one description line');
+    assert.ok(html(prem).includes('data-cs-desc="lesson_walls">A glowing orange banner for players who know why supply matters.</div>'));
+    assert.ok(server.includes("wrong_stage: 'That part is not next. Refresh the shop and try again.'"), 'server message players see uses part');
+    assert.ok(read('functions/index.js').includes('exports.buyCitadelStage'), 'callable name unchanged');
+});
+
+test('part art: 90 files, 128 in lists, lazy, alt text, icon fallback, note kept', () => {
+    const fs2 = require('fs');
+    const paid = ['01-stone-footing','02-wall-blocks','03-battlement-crown','04-iron-gate','05-turret-base','06-bolt-cannon','07-vault-frame','08-vault-door','09-tower-footing','10-tower-shaft','11-lookout-deck','12-keep-foundation','13-great-hall','14-corner-towers','15-keep-roof-and-banner'];
+    const lesson = ['16-wall-banner','17-turret-coil','18-vault-seal','19-tower-lens','20-keep-cornerstone'];
+    const want = new Set();
+    paid.forEach((f) => ['', '-locked'].forEach((v) => want.add('citadel-part-' + f + v + '.png')));
+    lesson.forEach((f) => ['', '-locked', '-lesson'].forEach((v) => want.add('citadel-part-' + f + v + '.png')));
+    [128, 512].forEach((sz) => {
+        const got = fs2.readdirSync(path.join(root, 'assets/citadel-parts/' + sz));
+        assert.strictEqual(got.length, 45, sz + ' has 45 files');
+        got.forEach((g) => assert.ok(want.has(g), 'unexpected file ' + g));
+    });
+    const h = html(prem);
+    function cases_states() { const c = JSON.parse(JSON.stringify(prem)); c.citadel = { ownedStages: { walls: 2 } }; return html(c) + html(prem); }
+    const imgs = h.match(/<img class="cs-art"[^>]*>/g) || [];
+    assert.ok(imgs.length >= 20, 'shop lists show part pictures');
+    imgs.forEach((i) => {
+        assert.ok(i.includes('/assets/citadel-parts/128/'), 'lists use the 128 size');
+        assert.ok(i.includes('loading="lazy"'), 'lazy');
+        assert.ok(/alt="[^"]+"/.test(i), 'alt text');
+    });
+    assert.ok(!h.includes('/assets/citadel-parts/512/'), 'the 512 size is not in the list markup');
+    assert.ok(src.includes("artSrc(x.file, x.state, 512)"), 'detail view loads 512');
+    const states = cases_states();
+    ['owned', 'locked', 'lesson'].forEach((st) => assert.ok(states.includes('data-cs-art-state="' + st + '"'), st + ' state'));
+    assert.ok(h.includes('data-cs-all-parts="20"'), 'all 20 parts');
+    assert.ok(src.includes("t.classList.contains('cs-art') && t.parentNode) t.parentNode.removeChild(t)"), 'missing picture falls back to icon');
+    assert.ok(h.includes('Part pictures are subject to change.'));
+    ['index.html', 'quests.js'].forEach((f) => assert.ok(!read(f).includes('assets/citadel-parts'), f + ' does not preload part pictures'));
 });
 
 (async () => {

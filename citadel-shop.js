@@ -10,9 +10,10 @@
     var CONFIG = {
         WEEKLY_CAP_OT: 120,
         BATTLE_LINE: 'Paying never changes who wins a battle.',
-        // TODO(phil): progress label. 'stages' shows "7 / 15 stages" (spec
-        // default); 'parts' shows complete part types, "3 / 5 parts".
-        PROGRESS_LABEL_MODE: 'stages',
+        // Phil, Dec 23, 2026: players see "parts", not "stages". The label
+        // shows built parts out of 15, e.g. "7 / 15 parts". "Stages" is kept
+        // only for the later building feature.
+        PROGRESS_LABEL_MODE: 'parts_built',
         // TODO(phil): parts after Premium lapses. 'keep_paused' keeps bought
         // stages on show with buying paused until renewal (spec recommends);
         // 'hide' hides bought stages while lapsed.
@@ -35,7 +36,10 @@
             { id: 'lesson_tower',  part: 'tower',  name: 'Tower Lens',       lesson: 'lq_nodes',  slug: 'nodes', title: 'Nodes & Decentralization', check: 'Nodes & Decentralization and Mining & Proof of Work' },
             { id: 'lesson_vault',  part: 'vault',  name: 'Vault Seal',       lesson: 'lq_self_custody', slug: 'self-custody', title: 'Self-Custody & Your Keys', check: 'Self-Custody & Your Keys and Privacy & Sovereignty' },
             { id: 'lesson_turret', part: 'turret', name: 'Turret Coil',      lesson: 'lq_lightning', slug: 'lightning', title: 'The Lightning Network', check: 'The Lightning Network and running a Lightning node' }
-        ]
+        ],
+        // Phil, Dec 23, 2026: description lines shown under a lesson part's name.
+        // Only Wall Banner has one; the others get no invented line.
+        LESSON_PART_DESC: { lesson_walls: 'A glowing orange banner for players who know why supply matters.' },
         // Names and `check` (lesson check topics) follow
         // /workspace/learn/citadel-lesson-parts.md (Nov 19). `lesson`/`slug`/`title`
         // are the older lqPassed grant used by claimLessonParts, left unchanged.
@@ -174,13 +178,62 @@
             referralWeek: f.referralWeekPremiumBuy === true,
             built: built, collected: collected, waiting: collected - built, partsDone: partsDone,
             progressLabel: CONFIG.PROGRESS_LABEL_MODE === 'parts'
-                ? (partsDone + ' / ' + PARTS.length + ' parts')
-                : (built + ' / ' + TOTAL_STAGES + ' stages'),
+                ? (partsDone + ' / ' + PARTS.length + ' part types')
+                : (built + ' / ' + TOTAL_STAGES + ' parts'),
             pct: Math.round(built / TOTAL_STAGES * 100),
             cap: cap, spent: spent, remaining: remaining, atCap: remaining <= 0,
             balance: balance, tooNew: tooNew,
             parts: parts, lessons: lessons
         };
+    }
+
+    // Part pictures from Citadels (Dec 23, 2026), in assets/citadel-parts/.
+    // The 15 paid parts are the stages of the five buildings, in this order.
+    var ART_PAID = {
+        walls: ['01-stone-footing', '02-wall-blocks', '03-battlement-crown', '04-iron-gate'],
+        turret: ['05-turret-base', '06-bolt-cannon'],
+        vault: ['07-vault-frame', '08-vault-door'],
+        tower: ['09-tower-footing', '10-tower-shaft', '11-lookout-deck'],
+        keep: ['12-keep-foundation', '13-great-hall', '14-corner-towers', '15-keep-roof-and-banner']
+    };
+    var ART_LESSON = { lesson_walls: '16-wall-banner', lesson_turret: '17-turret-coil', lesson_vault: '18-vault-seal', lesson_tower: '19-tower-lens', lesson_keep: '20-keep-cornerstone' };
+    function artTitle(file) {
+        return file.slice(3).split('-').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' ');
+    }
+    function artSrc(file, state, size) {
+        return '/assets/citadel-parts/' + size + '/citadel-part-' + file + (state === 'owned' ? '' : '-' + state) + '.png';
+    }
+    // Small (128) picture for lists. loading=lazy, and it is only in the page
+    // once the shop itself is drawn, so nothing loads before the shop opens.
+    // If a picture fails, the icon placeholder stays.
+    function artImg(file, state, label, fallbackIcon, px) {
+        if (!file) return icon(fallbackIcon, Math.round(px / 2));
+        return icon(fallbackIcon, Math.round(px / 2)) + '<img class="cs-art" src="' + artSrc(file, state, 128) + '" width="' + px + '" height="' + px +
+            '" loading="lazy" decoding="async" alt="' + label + '" data-cs-art="' + file + '" data-cs-art-state="' + state + '">';
+    }
+    // All 20 parts: 15 paid stages plus 5 lesson parts.
+    function allParts(v) {
+        var out = [];
+        v.parts.forEach(function (p) {
+            (ART_PAID[p.id] || []).forEach(function (file, i) {
+                var stage = i + 1;
+                var owned = p.have >= stage;
+                out.push({ file: file, name: artTitle(file), group: p.name, state: owned ? 'owned' : 'locked', lesson: false,
+                    note: owned ? 'Collected' : 'Not collected yet · ' + p.price + ' OrangeTix · part ' + stage + ' of ' + p.stages });
+            });
+        });
+        v.lessons.forEach(function (l) {
+            var file = ART_LESSON[l.id];
+            out.push({ file: file, name: l.name, group: 'Lesson part', state: l.owned ? 'owned' : 'lesson', lesson: true,
+                note: l.owned ? 'Earned from lessons' : 'Earned by finishing ' + l.check + ' and passing the lesson check' });
+        });
+        return out;
+    }
+    function artStateText(x) { return x.state === 'owned' ? 'collected' : (x.state === 'lesson' ? 'not earned yet, earned from lessons' : 'locked, not collected yet'); }
+    function artTile(x, i) {
+        return '<button type="button" class="cs-tile" data-cs-art-open="' + i + '" aria-label="' + x.name + ', ' + artStateText(x) + '. Open picture">' +
+            '<span class="cs-tile-img cs-part-icon">' + artImg(x.file, x.state, x.name + ' (' + artStateText(x) + ')', x.lesson ? 'book' : 'brick', 64) + '</span>' +
+            '<span class="cs-tile-name">' + x.name + '</span></button>';
     }
 
     function buildBtn(p) {
@@ -194,7 +247,7 @@
 
     function partCard(p) {
         var sub = p.done ? (p.price * p.stages) + ' OrangeTix total \u00b7 all collected'
-            : p.price + ' OrangeTix \u00b7 stage ' + (p.have + 1) + ' of ' + p.stages + ' \u00b7 ' + (p.price * p.stages) + ' total';
+            : p.price + ' OrangeTix \u00b7 part ' + (p.have + 1) + ' of ' + p.stages + ' \u00b7 ' + (p.price * p.stages) + ' total';
         if (p.have > 0) sub += ' \u00b7 ' + p.built + ' of ' + p.stages + ' built';
         var btn;
         if (p.action === 'locked') {
@@ -202,7 +255,7 @@
         } else if (p.action === 'complete') {
             btn = p.built >= p.stages
                 ? '<div class="cs-btn cs-owned">' + icon('check', 18) + ' Complete</div>'
-                : '<div class="cs-btn cs-owned" data-cs-collected="1">' + icon('check', 18) + ' All stages collected</div>';
+                : '<div class="cs-btn cs-owned" data-cs-collected="1">' + icon('check', 18) + ' All parts collected</div>';
         } else if (p.action === 'disabled') {
             var why = p.reason === 'not_open' ? 'Opens Jan 3, 2027' : p.reason === 'weekly_cap' ? 'Weekly limit reached' : p.reason === 'account_age' ? 'Account too new' : 'Not enough OrangeTix';
             btn = '<button class="cs-btn cs-locked" type="button" disabled aria-disabled="true" data-reason="' + p.reason + '">' + why + '</button>';
@@ -211,7 +264,13 @@
         }
         // A locked "Premium only" build button would repeat the buy one.
         var bb = p.buildAction === 'locked' && p.action === 'locked' ? '' : buildBtn(p);
-        return '<article class="cs-card" data-part="' + p.id + '"><div class="cs-card-top"><div class="cs-part-icon">' + icon(p.icon, 22) + '</div>' +
+        return '<article class="cs-card" data-part="' + p.id + '"><div class="cs-card-top"><div class="cs-part-icon cs-art-box">' + (function () {
+                var list = ART_PAID[p.id] || [];
+                var idx = Math.min(p.have, p.stages - 1);
+                var file = list[idx];
+                var st = p.have > idx ? 'owned' : 'locked';
+                return artImg(file, st, (file ? artTitle(file) : p.name) + (st === 'owned' ? ' (collected)' : ' (locked, not collected yet)'), p.icon, 44);
+            })() + '</div>' +
             '<div><h3>' + p.name + '</h3><div class="cs-sub">' + sub + '</div></div></div>' + btn + bb + '</article>';
     }
 
@@ -225,8 +284,8 @@
         else if (l.action === 'soon') right = '<button class="cs-btn cs-locked cs-small" type="button" disabled aria-disabled="true" data-reason="not_build_open">Building opens later</button>';
         else if (l.action === 'build') right = '<button class="cs-btn cs-buy cs-small" type="button" data-cs-build="' + l.id + '">Build</button>';
         else right = '<button class="cs-btn cs-locked cs-small" type="button" disabled aria-disabled="true">' + icon('lock', 16) + ' Premium only</button>';
-        return '<div class="cs-row" data-lesson="' + l.id + '"><div class="cs-part-icon cs-sm">' + icon('book', 18) + '</div>' +
-            '<div class="cs-row-name">' + l.name + (l.owned ? '<span class="cs-tag" data-earned="1">Owned, earned from lessons</span>' : '') + '</div>' + right + '</div>';
+        return '<div class="cs-row" data-lesson="' + l.id + '"><div class="cs-part-icon cs-sm cs-art-box">' + artImg(ART_LESSON[l.id], l.owned ? 'owned' : 'lesson', l.name + (l.owned ? ' (earned)' : ' (not earned yet, earned from lessons)'), 'book', 36) + '</div>' +
+            '<div class="cs-row-name">' + l.name + (l.owned ? '<span class="cs-tag" data-earned="1">Owned, earned from lessons</span>' : '') + (CONFIG.LESSON_PART_DESC[l.id] ? '<div class="cs-desc" data-cs-desc="' + l.id + '">' + CONFIG.LESSON_PART_DESC[l.id] + '</div>' : '') + '</div>' + right + '</div>';
     }
 
     function renderHtml(v) {
@@ -239,10 +298,10 @@
                 ? fmt(v.balance) + ' OrangeTix \u00b7 ' + v.spent + ' / ' + v.cap + ' used this week'
                 : 'Premium unlocks buying') + '</div></div>' +
             '<div class="cs-track" role="progressbar" aria-valuemin="0" aria-valuemax="' + TOTAL_STAGES + '" aria-valuenow="' + v.built + '" aria-label="Citadel stages built"><div class="cs-fill" style="width:' + v.pct + '%"></div></div>';
-        if (v.waiting > 0) h += '<p class="cs-note" data-cs-waiting="' + v.waiting + '">' + v.waiting + ' collected ' + (v.waiting === 1 ? 'stage' : 'stages') + ' waiting to be built.</p>';
+        if (v.waiting > 0) h += '<p class="cs-note" data-cs-waiting="' + v.waiting + '">' + v.waiting + ' collected ' + (v.waiting === 1 ? 'part' : 'parts') + ' waiting to be built.</p>';
         if (v.premium || v.collected > 0) {
             h += '<div class="cs-breakdown">' + v.parts.map(function (p) { return '<div><b>' + p.name + '</b> ' + p.built + ' / ' + p.stages + '</div>'; }).join('') + '</div>' +
-                '<p class="cs-note">A basic Citadel is 15 stages across five parts. Parts are paid with OrangeTix you\u2019ve earned. Paying never speeds up collecting parts.</p>';
+                '<p class="cs-note">A basic Citadel is 15 parts across five buildings. Parts are paid with OrangeTix you\u2019ve earned. Paying never speeds up collecting parts.</p>';
         }
         if (v.premium) {
             h += '<p class="cs-note" data-cs-remaining="' + v.remaining + '">' + (v.atCap
@@ -264,17 +323,25 @@
             '<section class="cs-panel cs-list">' + v.lessons.map(lessonRow).join('') +
             (v.premium ? '' : '<p class="cs-note">Building with lesson parts needs Premium. <button class="cs-link" type="button" data-cs-premium="1">Get Premium</button></p>') + '</section>';
 
-        h += '<p class="cs-note" data-cs-art-note="1">Part pictures are subject to change.</p>';
+        var all = allParts(v);
+        _allParts = all;
+        h += '<div class="cs-head"><h2>All 20 parts</h2><span class="cs-hint">15 bought with OrangeTix · 5 from lessons</span></div>' +
+            '<section class="cs-panel"><div class="cs-tiles" data-cs-all-parts="' + all.length + '">' + all.map(artTile).join('') + '</div>' +
+            '<p class="cs-note" data-cs-art-note="1">Part pictures are subject to change.</p></section>';
         h += '<div class="cs-head"><h2>Parts shop</h2><span class="cs-hint">Draft prices \u00b7 OrangeTix</span></div>' +
             '<div class="cs-grid">' + v.parts.map(partCard).join('') + '</div>';
 
-        h += '<div class="cs-head"><h2>Parts inventory</h2><span class="cs-hint">Collected and built stages</span></div><section class="cs-panel cs-inv">';
+        h += '<div class="cs-head"><h2>Parts inventory</h2><span class="cs-hint">Collected and built parts</span></div><section class="cs-panel cs-inv">';
         if (v.collected === 0) {
-            h += '<div class="cs-empty"><strong>No parts yet</strong>When you buy a stage with OrangeTix you\u2019ve earned, it will show up here.</div>';
+            h += '<div class="cs-empty"><strong>No parts yet</strong>When you buy a part with OrangeTix you\u2019ve earned, it will show up here.</div>';
         } else {
             h += '<div class="cs-list">' + v.parts.map(function (p) {
                 var tag = p.toBuild > 0 ? '<span class="cs-tag" data-cs-unbuilt="' + p.toBuild + '">' + p.toBuild + ' collected, not built yet</span>' : '';
-                return '<div class="cs-row" data-inv="' + p.id + '"><div class="cs-part-icon cs-sm">' + icon(p.icon, 18) + '</div><div class="cs-row-name">' + p.name + tag + '</div>' +
+                return '<div class="cs-row" data-inv="' + p.id + '"><div class="cs-part-icon cs-sm cs-art-box">' + (function () {
+                    var list = ART_PAID[p.id] || [];
+                    var file = list[Math.max(0, Math.min(p.have, p.stages) - 1)];
+                    return artImg(file, p.have > 0 ? 'owned' : 'locked', (file ? artTitle(file) : p.name), p.icon, 36);
+                })() + '</div><div class="cs-row-name">' + p.name + tag + '</div>' +
                     '<div class="cs-count">' + p.have + ' / ' + p.stages + ' collected \u00b7 ' + p.built + ' built</div></div>';
             }).join('') + '</div>';
         }
@@ -312,8 +379,25 @@
         '.bq-cshop .cs-card-top{display:flex;align-items:flex-start;gap:10px;}',
         '.bq-cshop .cs-card h3{font-size:1rem;font-weight:800;color:var(--heading);margin:0;}',
         '.bq-cshop .cs-sub{font-size:0.75rem;color:var(--cs-dim);margin-top:2px;}',
+        '.bq-cshop .cs-desc{font-size:0.78rem;font-weight:500;color:var(--cs-dim);margin-top:2px;line-height:1.35;}',
         '.bq-cshop .cs-part-icon{width:44px;height:44px;border-radius:12px;background:var(--cs-bg);border:1px solid var(--border);color:var(--cs-dim);display:flex;align-items:center;justify-content:center;flex-shrink:0;}',
         '.bq-cshop .cs-part-icon.cs-sm{width:36px;height:36px;border-radius:10px;}',
+        '.bq-cshop .cs-art-box{position:relative;overflow:hidden;}',
+        '.bq-cshop .cs-art{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}',
+        '.bq-cshop .cs-art-box .cs-art ~ .cs-icon,.bq-cshop .cs-art-box:has(.cs-art) > .cs-icon{display:none;}',
+        '.bq-cshop .cs-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}',
+        '@media (min-width:901px){.bq-cshop .cs-tiles{grid-template-columns:repeat(5,minmax(0,1fr));}}',
+        '.bq-cshop .cs-tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 2px;min-height:44px;background:none;border:none;color:var(--text);font:inherit;cursor:pointer;min-width:0;}',
+        '.bq-cshop .cs-tile-img{position:relative;overflow:hidden;width:64px;height:64px;}',
+        '.bq-cshop .cs-tile-img:has(.cs-art) > .cs-icon{display:none;}',
+        '.bq-cshop .cs-tile-name{font-size:0.68rem;font-weight:700;text-align:center;line-height:1.2;overflow-wrap:anywhere;}',
+        '.cs-art-overlay{position:fixed;inset:0;z-index:10060;background:rgba(0,0,0,0.7);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;}',
+        '.cs-art-box2{width:100%;max-width:420px;box-sizing:border-box;background:var(--bg-side,#111827);color:var(--text,#e5e7eb);border:1px solid var(--border,#374151);border-radius:16px;padding:14px;text-align:center;}',
+        '.cs-art-big{position:relative;width:min(256px,70vw);height:min(256px,70vw);margin:8px auto;display:flex;align-items:center;justify-content:center;}',
+        '.cs-art-big img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;}',
+        '.cs-art-name{font-size:1.05rem;font-weight:800;margin:6px 0 2px;}',
+        '.cs-art-note2{font-size:0.8rem;opacity:0.8;margin:2px 0;}',
+        '.cs-art-close{min-height:44px;margin-top:10px;width:100%;border-radius:12px;border:none;font:inherit;font-weight:800;background:#f7931a;color:#111827;cursor:pointer;}',
         '.bq-cshop .cs-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:44px;padding:10px 14px;border-radius:12px;font:inherit;font-weight:800;font-size:0.875rem;box-sizing:border-box;}',
         '.bq-cshop .cs-btn.cs-small{width:auto;flex-shrink:0;}',
         '.bq-cshop .cs-locked{background:var(--cs-bg);color:var(--text);border:1px solid var(--border);cursor:not-allowed;}',
@@ -550,7 +634,61 @@
         }).catch(function (err) { quizResult({ success: false, message: err && err.message }, ''); });
     }
 
+    // Detail view: the large (512) picture loads only when a part is opened.
+    var _allParts = [];
+    var _detail = null;
+    function closeDetail() {
+        if (_detail && _detail.parentNode) _detail.parentNode.removeChild(_detail);
+        _detail = null;
+        if (window.btcSheet && window.btcSheet.sync) window.btcSheet.sync();
+    }
+    function openDetail(i) {
+        var x = _allParts[i];
+        if (!x) return;
+        closeDetail();
+        ensureStyle();
+        var ov = el('div', 'cs-art-overlay');
+        ov.id = 'csArtOverlay';
+        ov.setAttribute('data-btc-sheet', '1');
+        var box = el('div', 'cs-art-box2');
+        box.setAttribute('role', 'dialog');
+        box.setAttribute('aria-modal', 'true');
+        var big = el('div', 'cs-art-big');
+        var img = document.createElement('img');
+        img.src = artSrc(x.file, x.state, 512);
+        img.width = 512; img.height = 512;
+        img.alt = x.name + ' (' + artStateText(x) + ')';
+        img.decoding = 'async';
+        big.appendChild(img);
+        box.appendChild(big);
+        box.appendChild(el('div', 'cs-art-name', x.name));
+        box.appendChild(el('div', 'cs-art-note2', x.group + ' · ' + x.note));
+        box.appendChild(el('div', 'cs-art-note2', 'Part pictures are subject to change.'));
+        var c = el('button', 'cs-art-close', 'Close');
+        c.type = 'button';
+        c.addEventListener('click', closeDetail);
+        box.appendChild(c);
+        ov.appendChild(box);
+        ov.addEventListener('click', function (e) { if (e.target === ov) closeDetail(); });
+        document.body.appendChild(ov);
+        _detail = ov;
+        if (window.btcSheet) {
+            if (window.btcSheet.setCloser) window.btcSheet.setCloser(ov, closeDetail);
+            if (window.btcSheet.sync) window.btcSheet.sync();
+        }
+        try { c.focus(); } catch (e) { /* focus optional */ }
+    }
+    // A missing picture falls back to the icon placeholder.
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        document.addEventListener('error', function (e) {
+            var t = e && e.target;
+            if (t && t.tagName === 'IMG' && t.classList && t.classList.contains('cs-art') && t.parentNode) t.parentNode.removeChild(t);
+        }, true);
+    }
+
     function onClick(e) {
+        var a = e.target && e.target.closest ? e.target.closest('[data-cs-art-open]') : null;
+        if (a && live()) { openDetail(Number(a.getAttribute('data-cs-art-open'))); return; }
         var t = e.target && e.target.closest ? e.target.closest('[data-cs-premium],[data-cs-buy],[data-cs-build],[data-cs-build-part],[data-cs-quiz]') : null;
         if (!t || !live()) return;
         if (t.hasAttribute('data-cs-quiz')) { openQuiz(t.getAttribute('data-cs-quiz')); return; }
@@ -570,7 +708,7 @@
     // says a lesson grant is pending (rare, idempotent on the server).
     function refresh() {
         var u = user();
-        var status = u ? callable(CALLABLES.status) : null;
+        var status = callable(CALLABLES.status);
         if (!status) return Promise.resolve();
         return status({}).then(function (r) {
             var d = r && r.data;
@@ -584,7 +722,7 @@
     var _status = null;
     function probe() {
         var u = user();
-        var status = u ? callable(CALLABLES.status) : null;
+        var status = callable(CALLABLES.status);
         if (!status) return Promise.resolve(null);
         return status({}).then(function (r) {
             var d = r && r.data;
@@ -613,7 +751,6 @@
         body.appendChild(root);
         _root = root;
         draw();
-        if (opt && opt.guestOpen && !user()) { shopOpen = true; draw(); return Promise.resolve(); }
         if (_lastStatus) {
             var d = _lastStatus;
             _lastStatus = null;

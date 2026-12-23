@@ -4990,7 +4990,7 @@ function _renderNookHistory() {
 // so a wrong device clock cannot reveal it early. Staging can open early with
 // the server flag; a device cannot.
 var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2885';
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2887';
 function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
@@ -5010,24 +5010,10 @@ function _renderCitadelTab(body) {
     var host = String((window.location && window.location.hostname) || '');
     var stagingHost = /(^|\.)bq-staging\.pages\.dev$/.test(host) || host === 'bitcoin-quest-staging.web.app' || host === 'bitcoin-quest-staging.firebaseapp.com' || host === 'localhost';
     var mayAsk = Date.now() >= CITADEL_SHOP_OPENS_AT_MS || stagingHost;
-    var signedIn = typeof auth !== 'undefined' && auth && auth.currentUser;
     if (!mayAsk) { _citadelSparkView(body); return; }
-    // Signed-out visitors cannot call the server, so after the open time they
-    // see the shop from the device clock; every action still needs a real sign-in.
-    if (!signedIn) {
-        _citadelSparkView(body);
-        if (Date.now() < CITADEL_SHOP_OPENS_AT_MS) return;
-        var loadGuest = function () {
-            if (body.isConnected === false || window._questHubTab !== 'citadel' || !window.CitadelShop) return;
-            window.CitadelShop.render(body, { keepContent: true, guestOpen: true });
-        };
-        if (window.CitadelShop) { loadGuest(); return; }
-        var gs = document.createElement('script');
-        gs.src = CITADEL_SHOP_SRC; gs.async = true;
-        gs.addEventListener('load', loadGuest);
-        document.body.appendChild(gs);
-        return;
-    }
+    // Everyone, signed out included, asks the server. getCitadelShopStatus
+    // answers signed-out visitors with only the open state. The shop shows only
+    // when the server says open; otherwise the Citadel Spark view stays.
     var show = function () {
         var st = window.CitadelShop && window.CitadelShop.status;
         if (body.isConnected === false || window._questHubTab !== 'citadel') return;
