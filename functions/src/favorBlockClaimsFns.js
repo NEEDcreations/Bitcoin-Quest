@@ -210,7 +210,7 @@ function factory(functionsV1, deps) {
     });
 
     // Admin: switches and caps. Fresh admin 2FA every time.
-    const adminSetFavorClaims = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async function (data, context) {
+    const adminSetFavorClaims = functionsV1.runWith({ enforceAppCheck: true, serviceAccount: runtimeSa('adminSetFavorClaims') }).https.onCall(async function (data, context) {
         requireAdmin(context);
         const secondFactor = require('./secondFactor');
         await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminSetFavorClaims');
@@ -260,7 +260,7 @@ function factory(functionsV1, deps) {
 
     // Admin: freeze (backfill) one closed epoch's per-block result from
     // sfPoolHistory. Create-only; never touches sfPoolHistory. dryRun shows it.
-    const adminFreezeFavorEpoch = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async function (data, context) {
+    const adminFreezeFavorEpoch = functionsV1.runWith({ enforceAppCheck: true, serviceAccount: runtimeSa('adminFreezeFavorEpoch') }).https.onCall(async function (data, context) {
         requireAdmin(context);
         const secondFactor = require('./secondFactor');
         await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminFreezeFavorEpoch');
@@ -283,6 +283,7 @@ function factory(functionsV1, deps) {
     const adminResolveFavorReview = functionsV1.runWith({
         enforceAppCheck: true,
         timeoutSeconds: 60,
+        serviceAccount: runtimeSa('adminResolveFavorReview'),
     }).https.onCall(async function (data, context) {
         requireAdmin(context);
         const secondFactor = require('./secondFactor');
