@@ -335,6 +335,115 @@ function createFactionChatHandlers(deps) {
         } catch (e) { console.warn('[factionChats] preview flag write failed'); }
     }
 
+    // ---- account deletion ----
+    // Called by deleteAccount (purgeAccount) before the profile doc is
+    // deleted. Safe to run twice. Uses deleteAccount's batcher (400 writes
+    // per commit) and its "[deleted]" label. The two faction message
+    // collections are read directly, so no other "messages" collection is
+    // touched and no collection-group index is needed.
+    const RATE_BUCKETS = Object.keys(RATES);
+    const FACTIONS = Object.keys(FACTION_IDS);
+
+    async function allDocs(query) {
+        const snap = await query.get();
+        return snap && snap.docs ? snap.docs : [];
+    }
+
+    async function purgeDeletedAccount(uid, username, batcher, helpers) {
+        const h = helpers || {};
+        const label = h.deletedLabel || '[deleted]';
+        const out = { messages: 0, quotes: 0, reactions: 0, pins: 0, leadership: 0 };
+        if (typeof uid !== 'string' || !uid) return out;
+        const myName = typeof username === 'string' ? username.trim() : '';
+        for (let f = 0; f < FACTIONS.length; f++) {
+            const faction = FACTIONS[f];
+            const col = msgs(faction);
+            const all = await allDocs(col);
+            const mineIds = new Set();
+            all.forEach(function (d) { if ((d.data() || {}).uid === uid) mineIds.add(d.id); });
+            // Pins of their messages go before the messages, so a retry
+            // still knows which pin belonged to them.
+            const chatRef = chatDoc(faction);
+            const chat = snapData(await chatRef.get());
+            const pinOrphan = chat && chat.pin && chat.pin.msgId && myName && chat.pin.name === myName
+                && !all.some(function (d) { return d.id === chat.pin.msgId; });
+            if (chat && chat.pin && (mineIds.has(chat.pin.msgId) || pinOrphan)) {
+                await batcher.update(chatRef, { pin: null });
+                out.pins++;
+            }
+            const ids = new Set(all.map(function (d) { return d.id; }));
+            // Quotes and reactions first, then the messages, so a retry
+            // after a crash can still find the quoted message ids. A quote
+            // of a message that is already gone and carries the deleted
+            // player's name is tombstoned too (usernames are unique).
+            const mineNames = new Set();
+            all.forEach(function (d) { const m = d.data() || {}; if (m.uid === uid && m.name) mineNames.add(m.name); });
+            if (myName) mineNames.add(myName);
+            for (let i = 0; i < all.length; i++) {
+                const d = all[i];
+                const m = d.data() || {};
+                if (m.uid === uid) continue;
+                const patch = {};
+                const quotedMine = m.replyTo && (mineIds.has(m.replyTo)
+                    || (!ids.has(m.replyTo) && m.replyToName && mineNames.has(m.replyToName)));
+                if (quotedMine && (m.replyToName !== label || m.replyToText !== label)) {
+                    patch.replyToName = label;
+                    patch.replyToText = label;
+                    out.quotes++;
+                }
+                const reactions = m.reactions && typeof m.reactions === 'object' && !Array.isArray(m.reactions) ? m.reactions : null;
+                if (reactions) {
+                    const next = {};
+                    let changed = false;
+                    Object.keys(reactions).forEach(function (emoji) {
+                        const list = reactions[emoji];
+                        if (!Array.isArray(list)) { next[emoji] = list; return; }
+                        const kept = list.filter(function (u) { return u !== uid; });
+                        if (kept.length !== list.length) changed = true;
+                        if (kept.length) next[emoji] = kept;
+                    });
+                    if (changed) { patch.reactions = next; out.reactions++; }
+                }
+                if (Object.keys(patch).length) await batcher.update(d.ref, patch);
+            }
+            await batcher.flush();
+            for (let i = 0; i < all.length; i++) {
+                if (!mineIds.has(all[i].id)) continue;
+                await batcher.remove(all[i].ref);
+                out.messages++;
+            }
+        }
+        // Leadership: a deleted Leader leaves the month without a Leader
+        // (an admin can name a new one); a deleted Officer is dropped.
+        const leads = await allDocs(db.collection('faction_leadership'));
+        for (let i = 0; i < leads.length; i++) {
+            const ref = leads[i].ref;
+            await db.runTransaction(async function (t) {
+                const lead = snapData(await t.get(ref));
+                if (!lead) return;
+                const patch = {};
+                if (lead.leaderUid === uid) {
+                    patch.leaderUid = '';
+                    patch.leaderName = label;
+                }
+                const officers = Array.isArray(lead.officers) ? lead.officers : [];
+                const officerUids = Array.isArray(lead.officerUids) ? lead.officerUids : [];
+                if (officers.some(function (o) { return o && o.uid === uid; }) || officerUids.indexOf(uid) !== -1) {
+                    const kept = officers.filter(function (o) { return !(o && o.uid === uid); });
+                    patch.officers = kept;
+                    patch.officerUids = officerUids.filter(function (u) { return u !== uid; });
+                }
+                if (!Object.keys(patch).length) return;
+                t.update(ref, patch);
+                out.leadership++;
+            });
+        }
+        for (let b = 0; b < RATE_BUCKETS.length; b++) {
+            await batcher.remove(db.collection('rate_limits').doc('fchat_' + RATE_BUCKETS[b] + '_' + uid));
+        }
+        return out;
+    }
+
     // ---- actions ----
 
     async function actStatus(uid, data, context) {
@@ -663,7 +772,7 @@ function createFactionChatHandlers(deps) {
         return ACTIONS[action](uid, body, context);
     }
 
-    return { factionChatAction: factionChatAction };
+    return { factionChatAction: factionChatAction, purgeDeletedAccount: purgeDeletedAccount };
 }
 
 function bindFactionChats(functionsV1, deps) {
