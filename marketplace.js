@@ -24,8 +24,9 @@ var MARKETPLACE_RULES = [
 ];
 
 function showMarketRules(force) {
-    var html = '<div style="position:fixed;inset:0;background:rgba(0,0,0,0.7);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
-        '<div style="background:rgba(15,23,42,0.85);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,0.1);border-radius:24px;padding:24px;max-width:480px;width:100%;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.5);animation:fadeSlideIn 0.3s;-webkit-overflow-scrolling:touch;">' +
+    if (typeof window._bqEnsureRulesSheetCss === 'function') window._bqEnsureRulesSheetCss();
+    var html = '<div class="bq-rules-overlay" role="dialog" aria-modal="true" onclick="if(event.target===this){this.parentNode&&this.parentNode.remove()}">' +
+        '<div class="bq-rules-card"><div class="bq-rules-scroll">' +
             '<div style="text-align:center;margin-bottom:16px;">' +
                 '<div style="font-size:2rem;margin-bottom:6px;">⚡</div>' +
                 '<h2 style="color:var(--heading);font-size:1.2rem;font-weight:800;margin:0 0 4px;">LightningMart Rules</h2>' +
@@ -43,7 +44,7 @@ function showMarketRules(force) {
         '</div>';
     }
 
-    html += '<button onclick="acceptMarketRules()" style="width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;margin-top:8px;touch-action:manipulation;">I Understand — Let\'s Trade! ⚡</button>';
+    html += '</div><div class="bq-rules-footer"><button type="button" class="bq-rules-accept" onclick="acceptMarketRules()">I Understand — Let\'s Trade! ⚡</button></div>';
     html += '</div></div>';
 
     var div = document.createElement('div');
@@ -285,20 +286,84 @@ window.renderMarketplace = function(options) {
     // Start preloading iframes in background on first marketplace visit
     _preloadMarketIframes();
 
-    // Show skeleton while loading
-    if (typeof showSkeletonLoader === 'function' && !options.listingId && !options.search) {
+    // Remember / restore the browse view (section, category, sort, search) so
+    // refreshes (back button, post/edit/delete, save) don't reset the user's filters.
+    options = _mktApplyBrowseMemory(options, container);
+
+    // No forced delay. Only show the full-page skeleton on a first/cold load;
+    // if the Mart is already on screen keep the current DOM visible.
+    var alreadyRendered = !!container.querySelector('[data-mkt-root]');
+    if (!alreadyRendered && typeof showSkeletonLoader === 'function' && !options.listingId && !options.search) {
         showSkeletonLoader('forumContainer');
-        setTimeout(() => _actualRenderMarketplace(options), 300);
-        return;
     }
     _actualRenderMarketplace(options);
 };
+
+// Last browse state the user saw (null until the Mart has rendered once).
+var _mktLastBrowse = null;
+
+function _mktApplyBrowseMemory(options, container) {
+    if (options.listingId) return options;
+    var explicit = ('section' in options) || ('category' in options) || ('sort' in options) || ('search' in options);
+    if (!explicit && _mktLastBrowse) {
+        // Bare refresh: restore what the user was looking at.
+        options = Object.assign({}, options, {
+            section: _mktLastBrowse.section,
+            category: _mktLastBrowse.category,
+            sort: _mktLastBrowse.sort,
+            search: _mktLastBrowse.search
+        });
+    } else if (!('section' in options) && _mktLastBrowse && _mktLastBrowse.section) {
+        // e.g. search input passes category/sort but not section
+        options = Object.assign({}, options, { section: _mktLastBrowse.section });
+    }
+    return options;
+}
+
+function _mktRememberBrowse(section, category, search, sort) {
+    _mktLastBrowse = { section: section || 'plebshop', category: category || 'all', search: search || '', sort: sort || 'newest' };
+}
+
+// Lightweight busy state on the listings grid (no skeleton swap).
+function _mktGridBusy(grid, busy) {
+    if (!grid) return;
+    if (busy) {
+        grid.style.opacity = '0.6';
+        grid.style.transition = 'opacity 0.15s';
+        grid.setAttribute('aria-busy', 'true');
+    } else {
+        grid.style.opacity = '';
+        grid.removeAttribute('aria-busy');
+    }
+}
+
+// Grid HTML to carry over into a rebuilt Mart shell, so refreshes don't flash skeletons.
+var _mktCarryGridHtml = null;
+var _mktCarryKey = null;
+var _mktLastGridHtml = null;
+var _mktLastGridKey = null;
+function _mktGridKey(category, search, sort, section) {
+    return [section || '', category || '', search || '', sort || ''].join('|');
+}
 
 function _actualRenderMarketplace(options) {
     var container = document.getElementById('forumContainer');
     if (!container) return;
 
     container.style.display = 'block';
+    // Keep the currently shown listings so a rebuild can put them back instead of skeletons.
+    var _prevGrid = container.querySelector('#marketListings');
+    if (_prevGrid) {
+        _mktCarryGridHtml = (_prevGrid.children.length && !_prevGrid.querySelector('.skeleton')) ? _prevGrid.innerHTML : null;
+        _mktCarryKey = _mktCarryGridHtml ? (_prevGrid.getAttribute('data-mkt-key') || null) : null;
+    } else if (!container.querySelector('[data-mkt-root]')) {
+        // Came back from a listing detail / my listings / another page: reuse last painted grid.
+        _mktCarryGridHtml = _mktLastGridHtml;
+        _mktCarryKey = _mktLastGridKey;
+    } else {
+        _mktCarryGridHtml = null;
+        _mktCarryKey = null;
+    }
     container.innerHTML = '';
 
     var activeCategory = options.category || 'all';
@@ -477,6 +542,21 @@ function _actualRenderMarketplace(options) {
 
     html += '</div>';
     container.innerHTML = html;
+    _mktRememberBrowse(activeSection, activeCategory, searchQuery, sortBy);
+
+    // If listings were already on screen, keep them visible while the refresh runs.
+    var _wantKey = _mktGridKey(activeCategory, searchQuery, sortBy, activeSection);
+    // Carried listings (same view or the previous filter) stay visible until fresh results swap in.
+    if (_mktCarryGridHtml) {
+        var _newGrid = document.getElementById('marketListings');
+        if (_newGrid) {
+            _newGrid.innerHTML = _mktCarryGridHtml;
+            _newGrid.setAttribute('data-mkt-key', _wantKey);
+            _mktGridBusy(_newGrid, true);
+        }
+    }
+    _mktCarryGridHtml = null;
+    _mktCarryKey = null;
 
     // Load listings from Firestore
     loadMarketListings(activeCategory, searchQuery, sortBy, activeSection);
@@ -504,7 +584,13 @@ function loadMarketListings(category, search, sort, section) {
         '</div>';
     }
     skeletonHtml += '</div>';
-    grid.innerHTML = skeletonHtml;
+    // Only show skeleton cards when there is nothing to keep on screen.
+    var _gridHasContent = grid.children.length > 0 && !grid.querySelector('.skeleton');
+    if (_gridHasContent) {
+        _mktGridBusy(grid, true);
+    } else {
+        grid.innerHTML = skeletonHtml;
+    }
 
     var query = db.collection('marketplace').where('status', '==', 'active');
     if (category && category !== 'all') {
@@ -518,9 +604,21 @@ function loadMarketListings(category, search, sort, section) {
     else query = query.orderBy('createdAt', 'desc');
 
     query.limit(50).get().then(function(snap) {
+        grid = document.getElementById('marketListings') || grid;
+        _mktGridBusy(grid, false);
+        var _k = _mktGridKey(category, search, sort, section);
+        try { grid.setAttribute('data-mkt-key', _k); } catch (e) {}
+        // Remember after paint (next tick so innerHTML is final)
+        setTimeout(function() {
+            var g = document.getElementById('marketListings');
+            if (g && g.getAttribute('data-mkt-key') === _k && g.children.length && !g.querySelector('.skeleton')) {
+                _mktLastGridHtml = g.innerHTML;
+                _mktLastGridKey = _k;
+            }
+        }, 0);
         var listings = [];
         snap.forEach(function(doc) {
-            listings.push({ id: doc.id, ...doc.data() });
+            listings.push({ ...doc.data(), id: doc.id });
         });
 
         // Client-side section filter
@@ -550,6 +648,7 @@ function loadMarketListings(category, search, sort, section) {
         }
 
         var savedItems = safeJSON('btc_market_saved', []);
+        mktNoteGridPay(listings);
 
         grid.innerHTML = listings.map(function(l) {
             var isSaved = savedItems.indexOf(l.id) !== -1;
@@ -583,6 +682,7 @@ function loadMarketListings(category, search, sort, section) {
             '</div>';
         }).join('');
     }).catch(function(e) {
+        _mktGridBusy(document.getElementById('marketListings') || grid, false);
         console.error('Marketplace load error:', e);
         if (grid) {
             if (e.code === 'failed-precondition') {
@@ -618,6 +718,31 @@ function loadMarketListings(category, search, sort, section) {
 // [AUDIT FIX] escapeHtml moved to utils.js
 
 // ---- Single Listing Detail ----
+// Pay data for the open listing and the grid, taken from the loaded docs
+// (not the page markup). The viewer's own listings are left out.
+var _mktPayCur = null;
+var _mktGridPay = new Map();
+function mktPayEntry(l) {
+    return { sellerUid: l.sellerUid, sellerName: l.sellerName, priceSats: l.priceSats };
+}
+function mktNoteGridPay(listings) {
+    _mktGridPay = new Map();
+    listings.forEach(function(l) {
+        if (l && typeof l.id === 'string') _mktGridPay.set(l.id, mktPayEntry(l));
+    });
+}
+window._mktListingPay = function(id) {
+    if (typeof id !== 'string') return null;
+    var c = (_mktPayCur && id === _mktPayCur.id) ? _mktPayCur : (_mktGridPay.has(id) ? _mktGridPay.get(id) : null);
+    var me = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+    if (!c || (me && c.sellerUid === me)) return null;
+    return {
+        sellerUid: typeof c.sellerUid === 'string' ? c.sellerUid : '',
+        sellerName: typeof c.sellerName === 'string' ? c.sellerName : '',
+        priceSats: c.priceSats,
+    };
+};
+
 function renderListingDetail(container, listingId) {
     container.innerHTML = '<div style="max-width:600px;margin:0 auto;padding:16px;"><div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div></div>';
 
@@ -626,7 +751,7 @@ function renderListingDetail(container, listingId) {
             container.innerHTML = '<div style="max-width:600px;margin:0 auto;padding:16px;text-align:center;"><div style="font-size:2rem;margin-bottom:8px;">😕</div><div style="color:var(--text-muted);">Listing not found</div><button onclick="history.back()" style="margin-top:12px;padding:10px 20px;background:var(--accent);color:#fff;border:none;border-radius:10px;cursor:pointer;font-family:inherit;font-weight:700;">← Back to LightningMart</button></div>';
             return;
         }
-        var l = { id: doc.id, ...doc.data() };
+        var l = { ...doc.data(), id: doc.id };
         var cond = CONDITIONS.find(function(c) { return c.id === l.condition; });
         var condLabel = cond ? cond.label : '';
         var condColor = cond ? cond.color : 'var(--text-faint)';
@@ -636,6 +761,7 @@ function renderListingDetail(container, listingId) {
         var isSaved = savedItems.indexOf(l.id) !== -1;
         var isOwner = (typeof auth !== 'undefined' && auth.currentUser && auth.currentUser.uid === l.sellerUid);
         var isAdmin = isMarketAdmin();
+        _mktPayCur = Object.assign({ id: l.id }, mktPayEntry(l));
 
         // Format price
         var priceDisplay = l.priceSats >= 1000000 ? (l.priceSats / 1000000).toFixed(2) + 'M sats' :
@@ -891,6 +1017,7 @@ window.submitListing = function() {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     if (!auth || !auth.currentUser) {
         if (typeof showToast === 'function') showToast('🔒 Sign in to create a listing!');
@@ -1005,10 +1132,22 @@ window.toggleMarketSave = function(listingId) {
     if (typeof db !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
         db.collection('users').doc(auth.currentUser.uid).update({ marketSaved: saved }).catch(function(e) { console.error('[marketplace] Error:', e); });
     }
-    // Refresh current view
-    var container = document.getElementById('forumContainer');
-    if (container && container.innerHTML.includes('marketListings')) {
-        renderMarketplace();
+    // Update the save heart(s) in place — no Mart re-render, so section,
+    // category, sort and scroll position stay exactly as the user left them.
+    var nowSaved = saved.indexOf(listingId) !== -1;
+    var hearts = document.querySelectorAll('[data-mkt-action="save"]');
+    var touched = false;
+    for (var hi = 0; hi < hearts.length; hi++) {
+        if (hearts[hi].getAttribute('data-listing-id') === listingId) {
+            hearts[hi].textContent = nowSaved ? '❤️' : '🤍';
+            touched = true;
+        }
+    }
+    if (!touched) {
+        var container = document.getElementById('forumContainer');
+        if (container && container.innerHTML.includes('marketListings')) {
+            renderMarketplace();
+        }
     }
 };
 
@@ -1024,7 +1163,7 @@ window.contactSeller = function(listingId, sellerName) {
     var html = '<div id="contactSellerOverlay" style="position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)this.remove()">' +
         '<div style="background:var(--bg-side);border:2px solid var(--accent);border-radius:20px;padding:24px;max-width:400px;width:100%;">' +
         '<div style="font-size:1.1rem;font-weight:800;color:var(--heading);margin-bottom:12px;">💬 Message ' + escapeHtml(sellerName) + '</div>' +
-        '<textarea id="mktMessage" rows="4" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
+        '<textarea id="mktMessage" rows="4" maxlength="1000" placeholder="Hi! I\'m interested in your listing..." style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:12px;box-sizing:border-box;resize:vertical;"></textarea>' +
         '<button data-mkt-action="message" data-listing-id="' + escapeHtml(listingId) + '" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;">Send Message ⚡</button>' +
         '</div></div>';
     var div = document.createElement('div');
@@ -1035,6 +1174,11 @@ window.contactSeller = function(listingId, sellerName) {
 window.sendMarketMessage = function(listingId) {
     var msg = (document.getElementById('mktMessage').value || '').trim();
     if (!msg) { showToast('Please write a message'); return; }
+    if (msg.length > 1000) {
+        showToast('Messages can be up to 1000 characters');
+        msg = msg.substring(0, 1000);
+    }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([msg])) return;
 
     var buyerName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Buyer';
 
@@ -1143,7 +1287,7 @@ function loadMyMessages() {
                 var d = doc.data();
                 // Show if I'm the buyer or need to check if I'm the seller
                 if (d.buyerUid === myUid) {
-                    messages.push({ id: doc.id, ...d, role: 'buyer' });
+                    messages.push({ ...d, id: doc.id, role: 'buyer' });
                 }
             });
 
@@ -1155,7 +1299,7 @@ function loadMyMessages() {
                 snap.forEach(function(doc) {
                     var d = doc.data();
                     if (myListingIds.indexOf(d.listingId) !== -1 && d.buyerUid !== myUid) {
-                        messages.push({ id: doc.id, ...d, role: 'seller' });
+                        messages.push({ ...d, id: doc.id, role: 'seller' });
                     }
                 });
 
@@ -1252,6 +1396,7 @@ window.updateExistingListing = function(listingId) {
 
     if (!title || title.length < 3) { showToast('Please enter a title (3+ characters)'); return; }
     if (!price || price < 1 || price > 100000000000) { showToast('Price must be between 1 and 100B sats'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, desc])) return;
 
     var updateData = {
         title: title.substring(0, 80),

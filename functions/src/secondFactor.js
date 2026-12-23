@@ -34,6 +34,11 @@ const FRESH_ACTIONS = {
     adminSetFavorClaims: true,
     adminFreezeFavorEpoch: true,
     adminResolveFavorReview: true,
+    adminSetSitewideCaps: true,
+    adminGetSitewideCaps: true,
+    adminUnconfirmAge18: true,
+    adminResetAge18: true,
+    adminAccountLocks: true,
 };
 const RECOVERY_COUNT = 10;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -390,9 +395,8 @@ function initSecondFactor(deps) {
         return { sessionId: sessionId, expiresAtMs: expiresAtMs };
     }
 
-    async function deviceByToken(token) {
-        const tokenHash = hashDeviceToken(token);
-        if (!tokenHash) return null;
+    async function deviceByTokenHash(tokenHash) {
+        if (typeof tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(tokenHash)) return null;
         const snap = await db.collection('trusted_devices').where('tokenHash', '==', tokenHash).limit(2).get();
         if (snap.size !== 1) return null;
         let found = null;
@@ -400,6 +404,10 @@ function initSecondFactor(deps) {
             found = { ref: doc.ref, id: doc.id, row: doc.data() || {}, tokenHash: tokenHash };
         });
         return found;
+    }
+
+    async function deviceByToken(token) {
+        return deviceByTokenHash(hashDeviceToken(token));
     }
 
     // exceptHash keeps one device (sign out others). Empty revokes every device.
@@ -1444,17 +1452,27 @@ function initSecondFactor(deps) {
     const totpRevokeDevice = onCallApp(async function (data, context) {
         const uid = requireUser(context);
         const nowMs = currentNow();
-        const token = data && typeof data.deviceToken === 'string' ? data.deviceToken.trim() : '';
-        if (/^[0-9a-f]{64}$/.test(token)) {
-            const found = await deviceByToken(token);
+        // A client-supplied uid or targetUid is ignored. Only devices
+        // belonging to the signed-in account can be revoked.
+        async function revokeFound(found) {
             if (!found || found.row.uid !== uid) throw httpError('permission-denied', 'Device is not trusted.');
+            if (found.row.revoked === true) return { success: true, alreadyRevoked: true };
             await found.ref.update({ revoked: true, revokedAtMs: nowMs });
             return { success: true };
+        }
+        const token = data && typeof data.deviceToken === 'string' ? data.deviceToken.trim() : '';
+        if (/^[0-9a-f]{64}$/.test(token)) {
+            return revokeFound(await deviceByToken(token));
+        }
+        const tokenHash = data && typeof data.deviceTokenHash === 'string' ? data.deviceTokenHash.trim().toLowerCase() : '';
+        if (/^[0-9a-f]{64}$/.test(tokenHash)) {
+            return revokeFound(await deviceByTokenHash(tokenHash));
         }
         const deviceId = data && typeof data.deviceId === 'string' ? data.deviceId.trim() : '';
         if (!/^[a-f0-9]{32}$/.test(deviceId)) throw httpError('invalid-argument', 'Device is not trusted.');
         const snap = await db.collection('trusted_devices').doc(deviceId).get();
         if (!snap.exists || (snap.data() || {}).uid !== uid) throw httpError('permission-denied', 'Device is not trusted.');
+        if ((snap.data() || {}).revoked === true) return { success: true, alreadyRevoked: true };
         await snap.ref.update({ revoked: true, revokedAtMs: nowMs });
         return { success: true };
     });

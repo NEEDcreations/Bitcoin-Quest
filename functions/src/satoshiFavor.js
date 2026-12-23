@@ -464,7 +464,7 @@ exports.SOLVER_NAME_RE = SOLVER_NAME_RE;
 const LEVEL_TIERS = {
   'level_up': ['Pleb','Pleb II','Pleb III','Stacker','Stacker II','Stacker III'],
   'level_up_5': ['Maxi','Maxi II','Maxi III'],
-  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'],
+  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'],
 };
 
 // Minimum XP thresholds per level (must match client LEVELS array)
@@ -474,7 +474,7 @@ const LEVEL_MIN_POINTS = {
   'Stacker': 500, 'Stacker II': 1913, 'Stacker III': 2016,
   'Maxi': 2140, 'Maxi II': 6102, 'Maxi III': 8888,
   'Papa John': 10000, 'Full Node': 18333, 'Whale': 50000,
-  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000,
+  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000, 'Pepe Stack': 2100000, 'UTXO Hero': 21000000,
 };
 
 // Normie and Curious stay off LEVEL_TIERS because they award 0.
@@ -964,31 +964,47 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     console.warn('[FAVOR] session_hashes write failed:', e.message);
   }
 
-  // Feature 4A: Increment community totalHashes counter + track lowest hash this window
+  // Hash totals stay off satoshiFavor/current. A per-hash write there wakes every
+  // Favor listener and the live-announce trigger. Shards absorb the increment.
+  // foldFavorCounters (the minute reset cron) copies the sums back onto current
+  // and difficultyStats. Lowest-hash still updates current, and only on a new low.
   try {
-    const currentDoc = await stateRef.get();
-    const currentLowest = currentDoc.exists ? (currentDoc.data().lowestHashThisWindow || Infinity) : Infinity;
-    const updatePayload = { totalHashes: admin.firestore.FieldValue.increment(1), eraHashes: admin.firestore.FieldValue.increment(1) };
-    if (value < currentLowest) {
-      updatePayload.lowestHashThisWindow = value;
-      updatePayload.lowestHashThisWindowUid = uid;
-      updatePayload.lowestHashThisWindowUsername = username || null;
-    }
-    await stateRef.update(updatePayload);
+    const scaling = require('./scalingCounters');
+    const shardId = scaling.shardIndex(String(hashDoc.id || uid));
+    const shardRef = db.collection('counter_shards').doc('favor_' + shardId);
+    const inc = admin.firestore.FieldValue.increment(1);
+    const shardPatch = {};
+    scaling.favorShardFields(stateData.currentCycleId || '', LIVE_TARGET).forEach(function (field) {
+      shardPatch[field] = inc;
+    });
+    // merge + increment. No transaction, so a retry cannot drop the count
+    // and a set() cannot replace the shard.
+    await shardRef.set(shardPatch, { merge: true });
   } catch (e) {
-    console.warn('[FAVOR] totalHashes/lowestHash update failed:', e.message);
+    console.warn('[FAVOR] hash shard failed:', e.message);
   }
 
-  // Feature 4A-ext: Increment cumulative hashes per difficulty in a SEPARATE doc that is
-  // never overwritten by transaction.set() — survives all window resets/activations safely
   try {
-    const diffStatsRef = db.collection('satoshiFavor').doc('difficultyStats');
-    await diffStatsRef.set(
-      { ['target_' + LIVE_TARGET]: admin.firestore.FieldValue.increment(1) },
-      { merge: true }
-    );
+    const knownLow = stateData.lowestHashThisWindow;
+    const knownNumber = typeof knownLow === 'number' && isFinite(knownLow);
+    if (!knownNumber || value < knownLow) {
+      await db.runTransaction(async function (t) {
+        const snap = await t.get(stateRef);
+        const data = snap.exists ? (snap.data() || {}) : {};
+        const lowest = typeof data.lowestHashThisWindow === 'number' && isFinite(data.lowestHashThisWindow)
+          ? data.lowestHashThisWindow
+          : Infinity;
+        if (value < lowest) {
+          t.update(stateRef, {
+            lowestHashThisWindow: value,
+            lowestHashThisWindowUid: uid,
+            lowestHashThisWindowUsername: username || null,
+          });
+        }
+      });
+    }
   } catch (e) {
-    console.warn('[FAVOR] difficultyStats increment failed:', e.message);
+    console.warn('[FAVOR] lowestHash update failed:', e.message);
   }
 
   // Increment per-user lifetime hash counter + stamp firstHashAt on first ever hash + track wins

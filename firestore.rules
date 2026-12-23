@@ -27,6 +27,14 @@ service cloud.firestore {
     function clientWritesOk() {
       return isAdmin() || !appIsOffline();
     }
+    // Seed phrase guard: an account locked by the server (account_locks/{uid},
+    // server-only writes) cannot post in chat, DMs, the forum, the marketplace,
+    // notifications, or a bio until an admin unlocks it.
+    function seedLockFree() {
+      return request.auth != null
+        && !(exists(/databases/$(database)/documents/account_locks/$(request.auth.uid))
+             && get(/databases/$(database)/documents/account_locks/$(request.auth.uid)).data.get('locked', false) == true);
+    }
 
     // Client-created notification ids. Server Admin SDK writes are not checked here.
     function notifIdOk(v) {
@@ -203,7 +211,12 @@ service cloud.firestore {
         'explorationMilestone_75', 'explorationMilestone_100',
         'pendingLeaderboardReward',
         'experienceMode', 'pvpAlertsMuted', 'pvpPushEnabled', 'pvpPushShard',
-        'shareCardsShown'
+        'shareCardsShown',
+        // Which earned tag shows next to the name. Value shape checked in
+        // profileShapeOk; syncPublicProfile mirrors it only while it is held.
+        'shownTag',
+        // Settings language (Google Translate code). Value checked in profileShapeOk.
+        'btc_lang'
       ];
     }
 
@@ -221,8 +234,8 @@ service cloud.firestore {
         'lastTriviaDate', 'lastPollDate', 'lastQuestDate', 'triviaStreak',
         'purpleTickets', 'blueTickets', 'pollDays',
         'chatCount', 'dmCount', 'beatsUploads', 'articlesPublished',
-        'pvpPlayed', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
-        'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'giftsSent', 'onboardingComplete',
+        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
+        'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'sparkCitizenCount', 'giftsSent', 'onboardingComplete',
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',
         'questsPassed', 'lqPassed', 'spinDays', 'spinStreak', 'spinHitRare',
@@ -241,17 +254,24 @@ service cloud.firestore {
         'examSlotId_prop', 'examSlotId_tech', 'certId_prop', 'certId_tech',
         'scholar_exam_passed', 'scholar_tech_passed', 'scholar_tech_score',
         'email', 'emailHash', 'satsHold', 'emailHistory', 'emailHistoryHashes',
-        'providersHash', 'providerHashes',
+        'providersHash', 'providerHashes', 'realAccountAt',
         'claimReq',
         // BIP Breakthrough (server-only; dailySpin awards)
         'bipBreakthroughLastDay', 'bipBreakthroughWeekKey', 'bipBreakthroughStreak',
         'bipBreakthroughBipId', 'bipBreakthroughClaimedWeek', 'bipBreakthroughClaimedAt',
         'bipBreakthroughClaimedBipId', 'bipBadges',
         'coreContributorUntil', 'coreContributorTitle',
+        // Leaderboard rank tag (top10/top25/top50). refreshXpAllPvpRaidBoards only.
+        'rankTag',
         // Faction race end prizes (server-only; onFactionTotalsWritten awards)
         'factionRaceBadges', 'factionChampionUntil', 'factionChampionFlair',
         // Citadel shop state { stages, lessonParts, lessonBuilt }. citadelShop callables only.
-        'citadel'
+        'citadel',
+        // Age confirmation. confirmAge18 / confirmAgeUnder18 callables only.
+        'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
+        'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
+        // One-time daily-streak restore flag (server only; RLDA-92).
+        'outageStreakRestoredAt'
       ];
     }
 
@@ -272,6 +292,10 @@ service cloud.firestore {
       // Server-managed economy fields (points, streak, sats, tickets, etc.) default to 0 / empty
       // and must never be supplied by the client.
       allow create: if request.auth != null
+                        && ((!('lightning' in request.resource.data) || request.resource.data.lightning == '')
+                            && (!('lightningAddress' in request.resource.data) || request.resource.data.lightningAddress == '')
+                            && (!('lnAddress' in request.resource.data) || request.resource.data.lnAddress == '')
+                            || seedLockFree() || isAdmin())
                     && request.auth.uid == userId
                     && clientWritesOk()
                     && request.resource.data.keys().hasOnly([
@@ -388,10 +412,13 @@ service cloud.firestore {
                         'anonBadgesMerged',
                         // Premium — must never be client-writable (self-grant exploit)
                         'premium',
+                        // Age confirmation. confirmAge18 / confirmAgeUnder18 callables only.
+                        'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
+                        'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
                         // Daily quest gating (CF)
                         'dailyAllThreeDate', 'dailyQuizDone', 'dailyTriviaDone', 'dailyPollDone',
                         // Admin / anti-fraud fields — NEVER writable by clients
-                        'isAdmin', 'role', 'admin',
+                        'isAdmin', 'role', 'admin', 'rankTag',
                         'banned', 'ban_reason', 'flagged', 'flag_reason',
                         'withdrawals_disabled', 'satsDisabled',
                         'known_ips', 'fingerprint', 'fraudScore',
@@ -461,6 +488,9 @@ service cloud.firestore {
       function profileShapeOk() {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
         return changed.hasOnly(profileClientFields())
+          && (!changed.hasAny(['shownTag'])
+            || !('shownTag' in request.resource.data)
+            || request.resource.data.shownTag in ['id', 'rank', 'core', 'none'])
           && (!changed.hasAny(['username'])
             || !('username' in request.resource.data)
             || (request.resource.data.username is string
@@ -493,6 +523,10 @@ service cloud.firestore {
             || request.resource.data.inviteCard == 'open'
             || request.resource.data.inviteCard == 'min'
             || request.resource.data.inviteCard == 'off')
+          // Language pick. Owner may only store a known Google Translate code. Delete is allowed.
+          && (!changed.hasAny(['btc_lang'])
+            || !('btc_lang' in request.resource.data)
+            || request.resource.data.btc_lang in ['es', 'pt', 'fr', 'de', 'it', 'nl', 'ru', 'uk', 'ar', 'zh-CN', 'zh-TW', 'ja', 'ko', 'hi', 'th', 'vi', 'tr', 'pl', 'sv', 'cs'])
           // Experience Mode. Owner may only store the four whitelisted mode ids.
           && (!changed.hasAny(['experienceMode'])
             || !('experienceMode' in request.resource.data)
@@ -500,6 +534,18 @@ service cloud.firestore {
             || request.resource.data.experienceMode == 'beginner'
             || request.resource.data.experienceMode == 'intermediate'
             || request.resource.data.experienceMode == 'advanced')
+          // PvP lobby prefs: booleans, and a 0..9 shard. Delete is allowed.
+          && (!changed.hasAny(['pvpAlertsMuted'])
+            || !('pvpAlertsMuted' in request.resource.data)
+            || request.resource.data.pvpAlertsMuted is bool)
+          && (!changed.hasAny(['pvpPushEnabled'])
+            || !('pvpPushEnabled' in request.resource.data)
+            || request.resource.data.pvpPushEnabled is bool)
+          && (!changed.hasAny(['pvpPushShard'])
+            || !('pvpPushShard' in request.resource.data)
+            || (request.resource.data.pvpPushShard is int
+                && request.resource.data.pvpPushShard >= 0
+                && request.resource.data.pvpPushShard <= 9))
           // Favorite apps. Owner may only store a list of up to 2 whitelisted Explore App ids.
           && (!changed.hasAny(['favoriteApps'])
             || !('favoriteApps' in request.resource.data)
@@ -508,7 +554,8 @@ service cloud.firestore {
             || !('beatsShowUncensored' in request.resource.data)
             || request.resource.data.beatsShowUncensored == true
             || request.resource.data.beatsShowUncensored == false)
-          && (!changed.hasAny(['lightning', 'lightningAddress', 'lnAddress']) || (true && lightningLockOk()))
+          && (!changed.hasAny(['lightning', 'lightningAddress', 'lnAddress']) || (true && lightningLockOk() && (seedLockFree() || isAdmin())))
+          && (!changed.hasAny(['bio', 'artistProfile']) || seedLockFree() || isAdmin())
           && (!changed.hasAny(['shareCardsShown']) || shareCardsShownOk())
           && (!changed.hasAny(['notificationPrefs']) || notificationPrefsOk())
           && (!changed.hasAny(['notifPrompt']) || notifPromptOk())
@@ -648,6 +695,8 @@ service cloud.firestore {
       // stats/quest_leaderboard_alltime, stats/quest_leaderboard_week, and
       // stats/quest_leaderboard_month are written by refreshQuestLeaderboard.
       // No write rule matches those ids. Clients only read them.
+      // stats/tctv_minutes_leaderboard is written only by
+      // refreshTctvMinutesLeaderboard (Admin SDK). No write rule matches it.
       // Read for these ids stays open: they do not match lb_*.
       // stats/lb_xp_alltime, stats/lb_xp_week, stats/lb_xp_month, stats/lb_pvp,
       // stats/lb_favor_hashers, stats/lb_raid_alltime, and stats/lb_dirty are
@@ -714,6 +763,57 @@ service cloud.firestore {
     // recordNachoAnalytics writes them. Clients cannot read or write them.
     match /analytics/{docId} {
       allow read, write: if false;
+    }
+
+    // UTC calendar day as YYYY-MM-DD. Timestamp parts are UTC.
+    function adsHoldoutUtcYmd(ts) {
+      return string(ts.year())
+        + '-' + (ts.month() < 10 ? '0' : '') + string(ts.month())
+        + '-' + (ts.day() < 10 ? '0' : '') + string(ts.day());
+    }
+
+    // Client keys are America/New_York days. ET is UTC-5/-4, so "today or
+    // yesterday" in ET can fall on UTC today, yesterday, or two days ago.
+    // Writes for any other day (further past or future) are denied.
+    function adsHoldoutDayOk(day) {
+      return day is string
+        && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && (
+          day == adsHoldoutUtcYmd(request.time)
+          || day == adsHoldoutUtcYmd(request.time - duration.value(1, 'd'))
+          || day == adsHoldoutUtcYmd(request.time - duration.value(2, 'd'))
+        );
+    }
+
+    // Ad holdout vs ads experiment (RLDA-40). Aggregate daily-active and
+    // next-day-return counts only. Clients may increment exactly one of
+    // holdoutDau, adsDau, holdoutReturned, adsReturned by +1. No user or
+    // device ids are stored. Cosmetic/directional metrics; no sats or access.
+    // Day must be today or yesterday (ET), enforced via a UTC 3-day window.
+    match /ads_holdout_stats/{day} {
+      allow read: if request.auth != null;
+      allow create: if clientWritesOk()
+                    && adsHoldoutDayOk(day)
+                    && request.resource.data.keys().hasOnly(['holdoutDau','adsDau','holdoutReturned','adsReturned'])
+                    && request.resource.data.keys().size() == 1
+                    && request.resource.data.values()[0] is int
+                    && request.resource.data.values()[0] == 1;
+      allow update: if clientWritesOk()
+                    && adsHoldoutDayOk(day)
+                    && request.resource.data.diff(resource.data).affectedKeys().size() == 1
+                    && (
+                      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['holdoutDau'])
+                        && request.resource.data.holdoutDau == resource.data.get('holdoutDau', 0) + 1)
+                      ||
+                      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adsDau'])
+                        && request.resource.data.adsDau == resource.data.get('adsDau', 0) + 1)
+                      ||
+                      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['holdoutReturned'])
+                        && request.resource.data.holdoutReturned == resource.data.get('holdoutReturned', 0) + 1)
+                      ||
+                      (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adsReturned'])
+                        && request.resource.data.adsReturned == resource.data.get('adsReturned', 0) + 1)
+                    );
     }
 
     // Active predictions (for server-side resolution)
@@ -989,13 +1089,17 @@ service cloud.firestore {
     function serverCountersUnchanged() {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(['plays', 'replyCount']);
     }
-    function forumAuthorMayUpdate(maxBody) {
+    // Ordinary author edits. Posts: the editor in ux-patches.js writes title,
+    // body, editedAt, and edited. Replies have no editor; a body edit uses the
+    // same three keys. Upvotes and admin hides are separate branches.
+    function forumAuthorMayUpdate(maxBody, postEdit) {
       return resource.data.authorId == request.auth.uid
+        && seedLockFree()
         && serverCountersUnchanged()
         && (
-          !forumMirroredDoc()
-          || (
-            resource.data.get('hidden', false) != true
+          (
+            forumMirroredDoc()
+            && resource.data.get('hidden', false) != true
             && resource.data.get('deleted', false) != true
             && request.resource.data.get('hidden', false) == resource.data.get('hidden', false)
             && request.resource.data.get('deleted', false) == resource.data.get('deleted', false)
@@ -1004,20 +1108,44 @@ service cloud.firestore {
             && request.resource.data.body.size() >= 2
             && request.resource.data.body.size() <= maxBody
           )
+          || (
+            !forumMirroredDoc()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(postEdit
+                 ? ['title', 'body', 'editedAt', 'edited']
+                 : ['body', 'editedAt', 'edited'])
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['title'])
+                || (request.resource.data.title is string
+                    && request.resource.data.title.size() >= 5
+                    && request.resource.data.title.size() <= 120))
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['body'])
+                || (request.resource.data.body is string
+                    && request.resource.data.body.size() <= maxBody
+                    && (postEdit || request.resource.data.body.size() >= 2)))
+            && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['edited'])
+                || request.resource.data.edited == true)
+          )
         );
     }
 
     match /forum_posts/{postId} {
       allow read: if true;
       allow create: if clientWritesOk() && (request.auth != null
+                    && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['title', 'body', 'link', 'category', 'authorId', 'authorName', 'authorFaction', 'authorPoints', 'upvotes', 'voters', 'replyCount', 'createdAt'])
                     && request.resource.data.keys().hasAll(['title', 'authorId', 'authorName', 'createdAt'])
                     && request.resource.data.title is string
                     && request.resource.data.title.size() >= 5
                     && request.resource.data.title.size() <= 120
                     && request.resource.data.authorId == request.auth.uid
+                    && request.resource.data.authorName is string
+                    && request.resource.data.authorName.size() >= 1
+                    && request.resource.data.authorName.size() <= 40
+                    && (!('body' in request.resource.data) || (request.resource.data.body is string && request.resource.data.body.size() <= 2000))
+                    && (!('link' in request.resource.data) || request.resource.data.link == null || (request.resource.data.link is string && request.resource.data.link.size() <= 500))
                     && forumMirrorFieldsAbsent()
                     && (!('replyCount' in request.resource.data) || request.resource.data.replyCount == 0));
       allow update: if clientWritesOk() && (request.auth != null
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seedBlocked', 'seedBlockedAt'])
                     && evidenceAuthorFrozen()
                     && (
                       isAdmin()
@@ -1039,13 +1167,13 @@ service cloud.firestore {
                        && request.resource.data.voters.size() == resource.data.get('voters', []).size() - 1
                        && !(request.auth.uid in request.resource.data.voters)
                       )
-                      || forumAuthorMayUpdate(2000)
+                      || forumAuthorMayUpdate(2000, true)
                         )
                       )
                     ));
       allow delete: if clientWritesOk() && (request.auth != null
-                    && (resource.data.authorId == request.auth.uid
-                        || isAdmin()));
+                    && (isAdmin()
+                        || (resource.data.authorId == request.auth.uid && seedLockFree())));
     }
 
     // =============================================
@@ -1054,13 +1182,20 @@ service cloud.firestore {
     match /forum_replies/{replyId} {
       allow read: if true;
       allow create: if clientWritesOk() && (request.auth != null
+                    && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['postId', 'body', 'authorId', 'authorName', 'authorFaction', 'authorPoints', 'upvotes', 'voters', 'createdAt', 'parentReplyId', 'parentAuthorName'])
                     && request.resource.data.keys().hasAll(['postId', 'body', 'authorId', 'authorName', 'createdAt'])
                     && request.resource.data.body is string
                     && request.resource.data.body.size() >= 2
                     && request.resource.data.body.size() <= 1000
                     && request.resource.data.authorId == request.auth.uid
+                    && request.resource.data.authorName is string
+                    && request.resource.data.authorName.size() >= 1
+                    && request.resource.data.authorName.size() <= 40
+                    && (!('parentAuthorName' in request.resource.data) || (request.resource.data.parentAuthorName is string && request.resource.data.parentAuthorName.size() <= 40))
                     && forumMirrorFieldsAbsent());
       allow update: if clientWritesOk() && (request.auth != null
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seedBlocked', 'seedBlockedAt'])
                     && evidenceAuthorFrozen()
                     && (
                       isAdmin()
@@ -1072,13 +1207,13 @@ service cloud.firestore {
                        && request.resource.data.upvotes == resource.data.get('upvotes', 0) + 1
                        && request.resource.data.voters.size() == resource.data.get('voters', []).size() + 1
                        && request.auth.uid in request.resource.data.voters)
-                      || forumAuthorMayUpdate(1000)
+                      || forumAuthorMayUpdate(1000, false)
                         )
                       )
                     ));
       allow delete: if clientWritesOk() && (request.auth != null
-                    && (resource.data.authorId == request.auth.uid
-                        || isAdmin()));
+                    && (isAdmin()
+                        || (resource.data.authorId == request.auth.uid && seedLockFree())));
     }
 
     // Listing photo: https URL, or a jpeg/png/webp data URL. Blocks javascript: and other schemes.
@@ -1217,6 +1352,7 @@ service cloud.firestore {
       // Client payload from marketplace.js submitListing(). sellerName is the
       // profile username (or empty when that username is missing).
       allow create: if clientWritesOk() && (request.auth != null
+                    && seedLockFree()
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                     && listingId.matches('^[A-Za-z0-9]{20}$')
                     && request.resource.data.keys().hasOnly(['title','description','priceSats','category','condition','imageUrl','lightningAddress','shipping','localPickup','sellerUid','sellerName','sellerRank','status','views','saves','createdAt'])
@@ -1246,12 +1382,12 @@ service cloud.firestore {
                     && request.resource.data.get('sellerRank', '') is string
                     && request.resource.data.get('sellerRank', '').size() <= 40);
       allow update: if clientWritesOk() && (request.auth != null
-                    && (marketOwnerEdit()
+                    && ((marketOwnerEdit() && seedLockFree())
                         || isAdmin()
                         || marketViewBump()
                         || marketSaveToggle()));
       allow delete: if clientWritesOk() && (request.auth != null
-                    && (marketOwnerHardDelete()
+                    && ((marketOwnerHardDelete() && seedLockFree())
                         || isAdmin()));
     }
 
@@ -1263,8 +1399,24 @@ service cloud.firestore {
                   && (resource.data.buyerUid == request.auth.uid
                       || resource.data.sellerUid == request.auth.uid);
       allow create: if clientWritesOk() && (request.auth != null
+                    && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
+                    && seedLockFree()
+                    && request.resource.data.keys().hasOnly(['buyerUid', 'sellerUid', 'listingId', 'message', 'buyerName', 'createdAt', 'read'])
+                    && request.resource.data.keys().hasAll(['buyerUid', 'sellerUid', 'listingId', 'message'])
                     && request.resource.data.buyerUid == request.auth.uid
-                    && request.resource.data.keys().hasAll(['buyerUid', 'sellerUid', 'listingId', 'message']));
+                    && request.resource.data.sellerUid is string
+                    && request.resource.data.sellerUid != request.resource.data.buyerUid
+                    && request.resource.data.listingId is string
+                    && request.resource.data.listingId.matches('^[A-Za-z0-9]{20}$')
+                    && exists(/databases/$(database)/documents/marketplace/$(request.resource.data.listingId))
+                    && get(/databases/$(database)/documents/marketplace/$(request.resource.data.listingId)).data.sellerUid == request.resource.data.sellerUid
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() >= 1
+                    && request.resource.data.message.size() <= 1000
+                    && (!('buyerName' in request.resource.data) || (request.resource.data.buyerName is string && request.resource.data.buyerName.size() <= 40))
+                    && (!('read' in request.resource.data) || request.resource.data.read == false)
+                    && (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time));
+      allow update, delete: if false;
     }
 
     // =============================================
@@ -1293,6 +1445,9 @@ service cloud.firestore {
                     && dmConvoShapeOk(convoId, request.resource.data)
                     && request.auth.uid in request.resource.data.participants
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
+                    && seedLockFree()
+                    // #452 N3: the DM preview names its writer, never someone else.
+                    && (!('lastMessage' in request.resource.data) || request.resource.data.get('lastSenderUid', '') == request.auth.uid)
                     // participantNames values must be strings ≤ 60 chars; no injecting arbitrary values
                     && (!('participantNames' in request.resource.data)
                         || (request.resource.data.participantNames is map
@@ -1305,7 +1460,11 @@ service cloud.firestore {
       allow update: if clientWritesOk() && (request.auth != null
                     && request.auth.uid in resource.data.participants
                     && dmConvoShapeOk(convoId, resource.data)
-                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['participants', 'participantNames', 'createdAt']));
+                    && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['participants', 'participantNames', 'createdAt'])
+                    // #452 N3: whoever changes the preview (lastMessage or
+                    // lastSenderUid) must name themselves as lastSenderUid.
+                    && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lastMessage', 'lastSenderUid'])
+                        || (seedLockFree() && request.resource.data.get('lastSenderUid', '') == request.auth.uid)));
 
       // Caller is a member of this conversation AND the conversation has the
       // valid shape (2 different uids, id == sorted pair). One get(), cached.
@@ -1337,11 +1496,16 @@ service cloud.firestore {
         allow create: if clientWritesOk() && (request.auth != null
                       && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                       && dmMemberOfValidConvo()
+                      && seedLockFree()
                       && request.resource.data.senderUid == request.auth.uid
                       && request.resource.data.text is string
                       && request.resource.data.text.size() <= 1000
                       && !('isNachoAuto' in request.resource.data)
                       && (request.resource.data.text.size() >= 1 || 'imageUrl' in request.resource.data)
+                      && request.resource.data.keys().hasOnly(['senderUid', 'senderName', 'text', 'imageUrl', 'isGif', 'createdAt'])
+                      // #452 N6: server time only, so a sender cannot backdate a
+                      // message out of the cross-message seed phrase window.
+                      && request.resource.data.createdAt == request.time
                       && dmImageUrlOk(request.resource.data));
       }
     }
@@ -1550,6 +1714,53 @@ service cloud.firestore {
                             && request.resource.data.lastTaunt.ts is number)));
     }
 
+    // V4V splits (tips follow-up N2, Red Team FINAL GO 83/83). Optional list of
+    // at most 10 maps; each split is 0 or a whole number >= 1 and < 1000000000.
+    function v4vSplitEntryOk(entry) {
+      return entry is map
+        && 'split' in entry
+        && (((entry.split is int || (entry.split is float && entry.split == math.floor(entry.split))) && entry.split >= 1 && entry.split < 1000000000) || entry.split == 0);
+    }
+
+    function v4vSplitsListOk(list) {
+      return list is list
+        && list.size() <= 10
+        && (list.size() < 1 || v4vSplitEntryOk(list[0]))
+        && (list.size() < 2 || v4vSplitEntryOk(list[1]))
+        && (list.size() < 3 || v4vSplitEntryOk(list[2]))
+        && (list.size() < 4 || v4vSplitEntryOk(list[3]))
+        && (list.size() < 5 || v4vSplitEntryOk(list[4]))
+        && (list.size() < 6 || v4vSplitEntryOk(list[5]))
+        && (list.size() < 7 || v4vSplitEntryOk(list[6]))
+        && (list.size() < 8 || v4vSplitEntryOk(list[7]))
+        && (list.size() < 9 || v4vSplitEntryOk(list[8]))
+        && (list.size() < 10 || v4vSplitEntryOk(list[9]));
+    }
+
+    function v4vSplitsFieldOk(data) {
+      return !('v4vSplits' in data)
+        || v4vSplitsListOk(data.v4vSplits);
+    }
+
+    // Like and unlike must move likes and likedBy together, by exactly one.
+    function beatsLikeOk() {
+      return request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likedBy'])
+        && resource.data.get('likes', 0) is int
+        && request.resource.data.likes == resource.data.get('likes', 0) + 1
+        && !(request.auth.uid in resource.data.get('likedBy', []))
+        && request.resource.data.likedBy == resource.data.get('likedBy', []).concat([request.auth.uid]);
+    }
+    function beatsUnlikeOk() {
+      return request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likedBy'])
+        && resource.data.get('likes', 0) is int
+        && resource.data.get('likes', 0) > 0
+        && request.auth.uid in resource.data.get('likedBy', [])
+        && request.resource.data.likes == resource.data.get('likes', 0) - 1
+        && request.resource.data.likedBy == resource.data.get('likedBy', []).removeAll([request.auth.uid]);
+    }
+
     // =============================================
     // BITCOIN BEATS — TRACKS
     // =============================================
@@ -1582,13 +1793,17 @@ service cloud.firestore {
                         || (request.resource.data.releaseDate is string
                             && request.resource.data.releaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')))
                     && (!('plays' in request.resource.data) || request.resource.data.plays == 0)
-                    && (!('likes' in request.resource.data) || request.resource.data.likes == 0));
+                    && (!('likes' in request.resource.data) || request.resource.data.likes == 0)
+                    && (!('likedBy' in request.resource.data) || request.resource.data.likedBy == [])
+                    && v4vSplitsFieldOk(request.resource.data));
       allow update: if clientWritesOk() && (request.auth != null
                     && evidenceAuthorFrozen()
                     && (
                       // Author can update their own track (with coverUrl + XSS validation)
                       (resource.data.authorId == request.auth.uid
                         && serverCountersUnchanged()
+                        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['likes', 'likedBy'])
+                        && v4vSplitsFieldOk(request.resource.data)
                         && (!('coverUrl' in request.resource.data)
                             || request.resource.data.coverUrl == ''
                             || request.resource.data.coverUrl == null
@@ -1603,15 +1818,10 @@ service cloud.firestore {
                             || request.resource.data.releaseDate == ''
                             || (request.resource.data.releaseDate is string
                                 && request.resource.data.releaseDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))
-                      // Social interactions: plays/likes only
-                      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likedBy'])
-                          && request.resource.data.likes <= resource.data.get('likes', 0) + 1
-                          && (!request.resource.data.keys().hasAny(['likedBy']) || (
-                              request.resource.data.likedBy is list
-                              && request.resource.data.likedBy.size() <= resource.data.get('likedBy', []).size() + 1
-                              && request.resource.data.likedBy.hasAll(resource.data.get('likedBy', []))
-                              && !(resource.data.get('likedBy', []).hasAny([request.auth.uid]))
-                          )))
+                      // Like: +1 and the caller's uid appended.
+                      // Unlike: -1 and only the caller's uid removed.
+                      || beatsLikeOk()
+                      || beatsUnlikeOk()
                     )
                     // Moderated tracks stay hidden. A partial update (plays, likes,
                     // title) still sees the existing flag. A rewrite that drops it,
@@ -1675,6 +1885,78 @@ service cloud.firestore {
     // =============================================
     // ARTICLES
     // =============================================
+    // Counters (upvotes, voters, tipTotal, saves, savedBy) and pinned are not
+    // author-editable. Votes have their own branch; pinned is admin only.
+    function articleCreateKeysOk(d) {
+      return d.keys().hasOnly([
+        'title', 'subtitle', 'body', 'tags', 'wordCount', 'readTime',
+        'authorId', 'authorName', 'authorPoints', 'authorPic',
+        'upvotes', 'voters', 'replyCount', 'tipTotal', 'status', 'pinned',
+        'agreedToTerms', 'createdAt', 'updatedAt', 'coverUrl'
+      ]);
+    }
+    // Shape checks shared by create and author edit. Optional fields are
+    // checked only when present. Title and body size checks stay inline in
+    // the match block so test-article-publish-xp still sees the literals.
+    function articleTagsOk(tags) {
+      return tags is list
+        && tags.size() <= 3
+        && (tags.size() < 1 || (tags[0] is string && tags[0].size() <= 30))
+        && (tags.size() < 2 || (tags[1] is string && tags[1].size() <= 30))
+        && (tags.size() < 3 || (tags[2] is string && tags[2].size() <= 30));
+    }
+    // Empty, an https URL, or a png/jpeg/webp data URL. Firestore matches()
+    // is a full-string match, so the regex covers the rest of the value.
+    // R4: payload is one or more base64 chars, with optional padding only at the end.
+    function articlePicOk(u) {
+      return u is string
+        && (u.size() == 0
+            || (u.size() <= 2048 && u.matches('^https://.*'))
+            || (u.size() <= 20000
+                && u.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$')));
+    }
+    function articleCoverOk(u) {
+      return u is string
+        && u.size() <= 2048
+        && (u == '' || u.matches('^https://.*'));
+    }
+    function articleAuthorShapeOk(d) {
+      return d.get('authorName', '') is string
+        && d.get('authorName', '').size() <= 40
+        && d.get('authorPoints', 0) is int
+        && d.get('authorPoints', 0) >= 0
+        && articlePicOk(d.get('authorPic', ''));
+    }
+    // Content fields checked on create and on every author update after-image
+    // (including an unchanged leftover coverUrl).
+    function articleContentShapeOk(d) {
+      return d.get('wordCount', 0) is int
+        && d.get('wordCount', 0) >= 0
+        && d.get('wordCount', 0) <= 100000
+        && d.get('readTime', 0) is int
+        && d.get('readTime', 0) >= 0
+        && d.get('subtitle', '') is string
+        && d.get('subtitle', '').size() <= 200
+        && articleTagsOk(d.get('tags', []))
+        && articleCoverOk(d.get('coverUrl', ''));
+    }
+    function articleShapeOk(d) {
+      return articleContentShapeOk(d)
+        && articleAuthorShapeOk(d);
+    }
+    // R1: on author update, check authorPic/authorPoints/authorName only
+    // when those keys are in the changed set. Create still uses articleShapeOk.
+    function articleAuthorChangedOk(d, changed) {
+      return (!changed.hasAny(['authorName'])
+              || (d.get('authorName', '') is string && d.get('authorName', '').size() <= 40))
+        && (!changed.hasAny(['authorPoints'])
+            || (d.get('authorPoints', 0) is int && d.get('authorPoints', 0) >= 0))
+        && (!changed.hasAny(['authorPic'])
+            || articlePicOk(d.get('authorPic', '')));
+    }
+    function articleLockedKeys() {
+      return ['upvotes', 'voters', 'tipTotal', 'saves', 'savedBy', 'pinned'];
+    }
     match /articles/{articleId} {
       allow read: if true;
       allow create: if clientWritesOk() && (request.auth != null
@@ -1686,46 +1968,59 @@ service cloud.firestore {
                     && request.resource.data.body is string
                     && request.resource.data.body.size() <= 50000
                     && request.resource.data.agreedToTerms == true
-                    && (!('replyCount' in request.resource.data) || request.resource.data.replyCount == 0));
+                    && request.resource.data.status == 'published'
+                    && articleCreateKeysOk(request.resource.data)
+                    && articleShapeOk(request.resource.data)
+                    && request.resource.data.get('upvotes', 0) == 0
+                    && request.resource.data.get('tipTotal', 0) == 0
+                    && request.resource.data.get('replyCount', 0) == 0
+                    && request.resource.data.get('voters', []) is list
+                    && request.resource.data.get('voters', []).size() == 0
+                    && request.resource.data.get('pinned', false) == false);
       allow update: if clientWritesOk() && (request.auth != null
                     && evidenceAuthorFrozen()
                     && (
-                      // Author can edit their own article. replyCount stays server-owned.
+                      // Author edit. Counters, voters and pinned are locked;
+                      // replyCount/plays stay server-owned.
+                      // Title/body size lines stay inline for test-article-publish-xp.
                       (resource.data.authorId == request.auth.uid
                         && request.resource.data.authorId == resource.data.authorId
-                        && request.resource.data.body is string
-                        && request.resource.data.body.size() <= 50000
                         && request.resource.data.title is string
                         && request.resource.data.title.size() >= 10
                         && request.resource.data.title.size() <= 120
-                        && serverCountersUnchanged())
-                      // Upvotes/tips/saves: anyone authenticated
-                      // [SECURITY FIX] Each branch now freezes the fields it does NOT own.
-                      // Previously the OR logic let any branch pass while the caller freely
-                      // wrote the other fields: e.g. tip branch only checked tipTotal > current,
-                      // so an attacker could include tipTotal+1 AND zero out upvotes/voters/saves.
+                        && request.resource.data.body is string
+                        && request.resource.data.body.size() <= 50000
+                        && articleContentShapeOk(request.resource.data)
+                        && articleAuthorChangedOk(request.resource.data, request.resource.data.diff(resource.data).affectedKeys())
+                        && serverCountersUnchanged()
+                        && request.resource.data.diff(resource.data).affectedKeys().hasAny(articleLockedKeys()) == false
+                        // OPTIONAL (recommended): only what articleUpdate writes.
+                        && request.resource.data.diff(resource.data).affectedKeys()
+                             .hasOnly(['title', 'subtitle', 'body', 'tags', 'wordCount', 'readTime', 'updatedAt', 'coverUrl']))
+                      // Vote on: +1 and the caller's uid appended.
                       || (
-                          // Upvote: only upvotes + voters change
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters'])
+                          request.auth.token.firebase.sign_in_provider != 'anonymous'
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters'])
+                          && resource.data.get('upvotes', 0) is int
                           && !(request.auth.uid in resource.data.get('voters', []))
                           && request.resource.data.upvotes == resource.data.get('upvotes', 0) + 1
-                          && request.resource.data.voters.size() == resource.data.get('voters', []).size() + 1
-                          && request.auth.uid in request.resource.data.voters
+                          && request.resource.data.voters == resource.data.get('voters', []).concat([request.auth.uid])
                       )
+                      // Vote off: -1 and only the caller's uid removed.
+                      // upvotes > 0 is required on the current doc so the
+                      // result cannot go negative.
                       || (
-                          // Save: only saves + savedBy change
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['saves', 'savedBy'])
-                          && !(request.auth.uid in resource.data.get('savedBy', []))
-                          && request.resource.data.saves == resource.data.get('saves', 0) + 1
-                          && request.resource.data.savedBy.size() == resource.data.get('savedBy', []).size() + 1
-                          && request.auth.uid in request.resource.data.savedBy
+                          request.auth.token.firebase.sign_in_provider != 'anonymous'
+                          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['upvotes', 'voters'])
+                          && resource.data.get('upvotes', 0) is int
+                          && resource.data.get('upvotes', 0) > 0
+                          && request.auth.uid in resource.data.get('voters', [])
+                          && request.resource.data.upvotes == resource.data.get('upvotes', 0) - 1
+                          && request.resource.data.voters == resource.data.get('voters', []).removeAll([request.auth.uid])
                       )
-                      || (
-                          // Tip: only tipTotal changes, must strictly increase
-                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tipTotal'])
-                          && request.resource.data.tipTotal > resource.data.get('tipTotal', 0)
-                      )
-                      // Admin
+                      // Save and tip branches removed: no client writes them
+                      // (section 1). tipTotal/saves/savedBy become admin/server only.
+                      // Admin (pin/unpin, moderation edits).
                       || isAdmin()
                     ));
       allow delete: if clientWritesOk() && (request.auth != null
@@ -1762,7 +2057,10 @@ service cloud.firestore {
     // PRESENCE (online users)
     // =============================================
     match /presence/{userId} {
-      allow read: if true;
+      // One-doc reads for a profile or leaderboard dot. Listing the
+      // collection is what made the old online counter scale with N².
+      allow get: if true;
+      allow list: if false;
       allow create, update: if clientWritesOk() && (request.auth != null
                             && request.auth.uid == userId);
       allow delete: if clientWritesOk() && (request.auth != null
@@ -1781,6 +2079,23 @@ service cloud.firestore {
       allow write: if clientWritesOk() && (request.auth != null
                    && request.resource.data.keys().hasOnly(['typing'])
                    && request.resource.data.typing is map);
+
+      // One doc per typer so keystrokes do not pile onto a single hot doc.
+      // A player can write only their own doc, and only with a fresh timestamp.
+      match /typers/{uid} {
+        allow read: if true;
+        allow create, update: if clientWritesOk() && request.auth != null
+                   && request.auth.uid == uid
+                   && request.resource.data.keys().hasOnly(['username', 'at'])
+                   && request.resource.data.username is string
+                   && request.resource.data.username.size() >= 1
+                   && request.resource.data.username.size() <= 40
+                   && request.resource.data.at is int
+                   && request.resource.data.at <= request.time.toMillis() + 15000
+                   && request.resource.data.at >= request.time.toMillis() - 20000;
+        allow delete: if clientWritesOk() && request.auth != null
+                   && request.auth.uid == uid;
+      }
     }
 
     match /global_chat_meta/pinned {
@@ -1886,6 +2201,15 @@ service cloud.firestore {
     // =============================================
     // GLOBAL CHAT
     // =============================================
+    // account_lock_history (server-only) falls under the default deny below:
+    // no client can read, change or delete it. The Admin SDK can, so it is
+    // append-only by convention; see the PR notes.
+    // Seed phrase guard locks. Server (Admin SDK) writes only; the owner may
+    // read their own lock so the app can explain it. Admins use adminAccountLocks.
+    match /account_locks/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
+
     match /global_chat/{msgId} {
       // Flair on a message must be the flair the server equipped on the sender's
       // profile, or the plain Nook flame for a chat_flair owner.
@@ -1944,6 +2268,8 @@ service cloud.firestore {
                     // Reply fields: length-cap so they can't carry large payloads
                     && (!('replyToName' in request.resource.data) || (request.resource.data.replyToName is string && request.resource.data.replyToName.size() <= 60))
                     && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 300))
+                    // Caption: length cap so it can't carry large payloads
+                    && (!('caption' in request.resource.data) || (request.resource.data.caption is string && request.resource.data.caption.size() <= 2000))
                     && (!('replyTo' in request.resource.data) || (
                         request.resource.data.replyTo is string
                         && request.resource.data.replyTo.size() >= 8
@@ -1954,6 +2280,7 @@ service cloud.firestore {
                     && (request.resource.data.uid == request.auth.uid
                         || ((request.resource.data.uid == 'nacho-bot' || request.resource.data.uid == 'system')
                             && isAdmin()))
+                    && seedLockFree()
                     && chatFlairOk(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
                     ) || (
                     // Telegram bridge messages — admin/service account only
@@ -1979,15 +2306,20 @@ service cloud.firestore {
                       ||
                       // Message edit: own message, text only, max 2 edits
                       (resource.data.uid == request.auth.uid
+                       && seedLockFree()
+                       && resource.data.get('seedBlocked', false) != true
                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editCount','edited'])
                        && request.resource.data.text is string
                        && request.resource.data.text.size() >= 1
                        && request.resource.data.text.size() <= 300
                        && resource.data.get('editCount', 0) < 2)
                     ));
-      // Own messages or admin can delete
+      // Own messages or admin can delete. #452: a locked account cannot delete,
+      // and nobody but an admin deletes a message the seed guard hid.
       allow delete: if clientWritesOk() && (request.auth != null
-                    && (resource.data.uid == request.auth.uid
+                    && ((resource.data.uid == request.auth.uid
+                         && seedLockFree()
+                         && resource.data.get('seedBlocked', false) != true)
                         || isAdmin()));
     }
 
@@ -2005,6 +2337,7 @@ service cloud.firestore {
       // targetType is a fixed list. targetId, giftId, fromUid, and the doc id
       // must match ^[A-Za-z0-9_-]{1,64}$. senderId must be the signed-in user.
       allow create: if clientWritesOk() && (request.auth != null
+                    && seedLockFree()
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                     && notifIdOk(notifId)
                     && request.resource.data.keys().hasOnly(['recipientId', 'senderId', 'senderName', 'type', 'message', 'targetType', 'targetId', 'giftId', 'fromUid', 'read', 'createdAt'])
@@ -2772,6 +3105,11 @@ service cloud.firestore {
       allow read, write: if false; // Cloud Function (Admin SDK) only
     }
 
+    // Per-uid 18+ confirm throttle. Server only.
+    match /age_confirm_throttle/{uid} {
+      allow read, write: if false;
+    }
+
     // One-time withdrawal-address reset. Server only, including the marker.
     match /ln_resets/{uid} {
       allow read, write: if false;
@@ -2901,6 +3239,12 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /spark_citizen/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
     // Live topic comments. Public read so guests can follow a thread.
     // Every create, hide, delete, and report goes through a callable.
     match /topic_discussions/{channelId} {
@@ -2980,8 +3324,21 @@ service cloud.firestore {
     // before sign-in. Only the Admin SDK (adminSetKillSwitch) may write.
     // Public flag: only enabled, mode, message, since, autoReenableAt.
     // Reason, actor and snapshot live on killSwitchAdmin (admins only).
+    // In-app survey. submitSurvey (Admin SDK) is the only writer. Answers
+    // and the grant audit are admin-only reads; players never read them,
+    // not even their own. config/survey holds only { openedAt, closed }.
+    match /survey_responses/{uid} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+    match /survey_audit/{docId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     match /config/{docId} {
       allow read: if docId == 'killSwitch';
+      allow read: if docId == 'survey';
       allow read: if docId == 'killSwitchAdmin' && isAdmin();
       allow write: if false;
     }
@@ -3009,6 +3366,27 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /citadel_quiz_state/{docId} {
+      allow read, write: if false;
+    }
+
+    // Evolved companion app (Phil approved Dec 2, 5:22 PM ET). Owner read; all client writes denied.
+    match /evolved_players/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+
+    // Evolved hardening v4 (Phil approved Dec 3, 10:33 AM ET). Admin SDK only; all client access denied.
+    match /evolved_rate/{uid} {
+      allow read, write: if false;
+    }
+
+    match /evolved_config/{docId} {
+      allow read, write: if false;
+    }
+
+    // One-time server list for the Dec 2026 daily-streak restore (RLDA-92).
+    // Admin SDK only. Clients cannot read or write. Docs expire after Dec 31.
+    match /streak_restore_qualifiers/{uid} {
       allow read, write: if false;
     }
 

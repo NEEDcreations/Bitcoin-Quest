@@ -1512,18 +1512,48 @@ function _renderGold(goldPricePerOz, btcMktCapT, btcSupply) {
 }
 
 // ── Live Treasury Data (CoinGecko API + government estimates) ──
+// Last good company treasury from the snapshot. Shown with an "as of" line when the
+// live snapshot comes back without companies, so the card is not an empty error.
+var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';
+
+function _treasuryHasCompanies(t) {
+    return !!(t && Array.isArray(t.companies) && t.companies.length);
+}
+
+function _treasuryAsOfText(ms) {
+    var d = new Date(ms);
+    if (!isFinite(d.getTime())) return '';
+    var when = d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    return 'Company data as of ' + when + ' · live feed unavailable';
+}
+
 function _renderTreasuryFromSnapshot(treasury, btcPrice) {
     var container = document.getElementById('treasuryData');
     if (!container) return;
-    if (!treasury || !treasury.companies || !treasury.companies.length) {
-        container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
-        return;
+    var asOf = 0;
+    if (_treasuryHasCompanies(treasury)) {
+        var at = Number(treasury.asOf) || Date.now();
+        try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: treasury, at: at })); } catch (e) {}
+        if (treasury.stale) asOf = at;
+    } else {
+        var saved = null;
+        try { saved = JSON.parse(localStorage.getItem(TREASURY_LAST_GOOD_KEY) || 'null'); } catch (e) { saved = null; }
+        if (!saved || !_treasuryHasCompanies(saved.treasury)) {
+            container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
+            return;
+        }
+        treasury = saved.treasury;
+        asOf = Number(saved.at) || Number(treasury.asOf) || 0;
     }
     _renderTreasury(container, {
         companies: treasury.companies,
         total_holdings: treasury.totalHoldings,
         total_value_usd: treasury.totalValueUsd
     }, btcPrice);
+    var note = asOf ? _treasuryAsOfText(asOf) : '';
+    if (note) {
+        container.innerHTML += '<div class="treasury-asof" style="text-align:center;margin-top:6px;font-size:0.65rem;color:var(--text-faint);">' + note + '</div>';
+    }
 }
 
 // Government holdings (updated from bitcointreasuries.net — no free API, so semi-static)

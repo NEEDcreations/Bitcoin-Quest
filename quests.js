@@ -2066,6 +2066,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2162,6 +2177,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
@@ -2663,7 +2683,7 @@ function _renderFavorTab(body) {
                 '<td style=""></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalBlocks">…</span></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalHashes">…</span></td>' +
-                '<td style=""></td>' +
+                '<td style="text-align:right;font-weight:700;color:var(--text-muted);white-space:nowrap;"><span id="sfTotalLuck">…</span></td>' +
             '</tr>';
         var _nextEpoch = (typeof window !== 'undefined' && Math.floor(Number(window.SF_DIFFICULTY_NEXT_RETARGET_EPOCH))) || 0;
         var _nextTxt = '<div style="margin-top:6px;font-size:0.68rem;color:var(--text-faint);">Next difficulty adjustment: ' +
@@ -3113,7 +3133,97 @@ function _renderPBHTML(val) {
 // Live listener on satoshiFavor/current — updates current-period hashes + luck in real time
 var _difficultyCurrentUnsub = null;
 
-function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockCounts) {
+// Block counts per period (from the winner query, or the saved copy until it returns) and a
+// repaint hook. The hashes listener starts at once; luck fills in when the counts land.
+var _sfDhCounts = null;
+var _sfDhRepaint = null;
+var SF_DH_CACHE_KEY = 'bq_sf_dh_cache_v1';
+var _sfDhCacheAt = 0;
+
+function _sfDhTargetStats(data) {
+    var out = {};
+    Object.keys(data || {}).forEach(function(k) {
+        var v = Number(data[k]);
+        if (/^target_[0-9.]+$/.test(k) && v >= 0 && isFinite(v)) out[k] = v;
+    });
+    return out;
+}
+// Last known values from the previous visit, so a returning player never waits on "...".
+function _sfDhCacheRead(rows) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) return null;
+        var counts = null;
+        if (Array.isArray(o.counts) && o.counts.length === rows) {
+            counts = o.counts.map(function(n) { n = Number(n); return n > 0 && isFinite(n) ? Math.floor(n) : 0; });
+        }
+        return { counts: counts, stats: (o.stats && typeof o.stats === 'object') ? _sfDhTargetStats(o.stats) : null };
+    } catch (e) { return null; }
+}
+function _sfDhCacheWrite(rows, patch) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) o = { rows: rows };
+        Object.keys(patch).forEach(function(k) { o[k] = patch[k]; });
+        localStorage.setItem(SF_DH_CACHE_KEY, JSON.stringify(o));
+    } catch (e) {}
+}
+// Blocks cells for every row plus the running total.
+function _sfDhPaintBlocks(dh, counts) {
+    var totalBlocks = 0;
+    dh.forEach(function(row, i) {
+        var el = document.getElementById('sfBlocksRow' + i);
+        var n = counts[i] || 0;
+        if (el) el.textContent = n.toString();
+        totalBlocks += n;
+    });
+    var totalBlocksEl = document.getElementById('sfTotalBlocks');
+    if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
+}
+
+// Overall luck for the Total row: the same formula as each row,
+// (expected hashes for the blocks found) / (actual hashes) * 100, summed over every
+// period whose hashes are known. Returns null when there is nothing to divide.
+function _sfDhOverallLuck(parts) {
+    var hashes = 0;
+    var expected = 0;
+    (parts || []).forEach(function(p) {
+        var h = Number(p && p.hashes);
+        var e = Number(p && p.expected);
+        if (!(h > 0) || !isFinite(h)) return;
+        hashes += h;
+        if (e > 0 && isFinite(e)) expected += e;
+    });
+    if (!(hashes > 0) || !(expected > 0)) return null;
+    return expected / hashes * 100;
+}
+// Expected hashes for one row: a frozen luck value wins (it is what the row shows),
+// otherwise blocks x (100,000,000 / target), the formula the live rows use.
+function _sfDhExpectedHashes(row, hashes, blocks) {
+    var h = Number(hashes) || 0;
+    if (row && row.luck != null && isFinite(parseFloat(row.luck))) return parseFloat(row.luck) / 100 * h;
+    var t = Number(row && row.target);
+    var b = Number(blocks) || 0;
+    if (!(t > 0) || !(b > 0)) return 0;
+    return b * (100000000 / t);
+}
+function _sfDhPaintTotalLuck(lv) {
+    var el = document.getElementById('sfTotalLuck');
+    if (!el) return;
+    if (lv == null || !isFinite(lv)) {
+        el.textContent = '\u2014';
+        el.style.color = 'var(--text-faint)';
+        return;
+    }
+    el.textContent = lv.toFixed(1) + '%';
+    el.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+}
+if (typeof window !== 'undefined') {
+    window._sfDhOverallLuck = _sfDhOverallLuck;
+    window._sfDhExpectedHashes = _sfDhExpectedHashes;
+}
+
+function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
     var _dh = (typeof window !== 'undefined' && window.SF_DIFFICULTY_HISTORY) || [];
@@ -3124,63 +3234,96 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
     // statsTarget overrides target for difficultyStats key lookup
     // (used when deployed function lags behind a difficulty change and writes to old key)
     var curTarget = curRow.statsTarget || curRow.target;
+    var lastDoc = null;
+
+    function paint(doc) {
+        if (!document.getElementById('sfDifficultyHistoryBody')) {
+            // Table gone, clean up
+            if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
+            _sfDhRepaint = null;
+            return;
+        }
+        var data = doc.exists ? doc.data() : {};
+        var counts = _sfDhCounts;
+        var haveCounts = Array.isArray(counts);
+        var blocksFoundForCurrentPeriod = haveCounts ? (counts[currentIdx] || 0) : 0;
+        // Read cumulative hashes for current difficulty target from the dedicated stats doc.
+        // Subtract eraHashOffset if set, which handles cases where the same target value existed
+        // in a prior period (e.g. 10,000 in July AND August).
+        var rawEraHashes = data['target_' + curTarget] || 0;
+        var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
+        var eraHashes = Math.max(0, rawEraHashes - offset);
+        var hashEl = document.getElementById('sfHashesRow' + currentIdx);
+        if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
+
+        // Past rows without frozen hashes (liveStats) read the per-target counter,
+        // when that target value appears only once in the history.
+        var _tCount = {};
+        _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
+        var pastHashSum = 0;
+        var luckParts = [];
+        for (var _pi = 0; _pi < currentIdx; _pi++) {
+            var _row = _dh[_pi];
+            if (_row.hashes != null) {
+                pastHashSum += _row.hashes;
+                luckParts.push({ hashes: _row.hashes, expected: _sfDhExpectedHashes(_row, _row.hashes, haveCounts ? counts[_pi] : 0) });
+                continue;
+            }
+            if (!_row.liveStats) continue;
+            var _hEl = document.getElementById('sfHashesRow' + _pi);
+            var _lEl = document.getElementById('sfLuckRow' + _pi);
+            var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
+            if (_raw == null) { if (_hEl) _hEl.textContent = '\u2014'; if (_lEl) _lEl.textContent = '\u2014'; continue; }
+            var _h = Math.max(0, Number(_raw) || 0);
+            pastHashSum += _h;
+            if (_hEl) _hEl.textContent = _sfCompactNum(_h);
+            var _b = (haveCounts && counts[_pi]) || 0;
+            luckParts.push({ hashes: _h, expected: _sfDhExpectedHashes({ target: _row.target }, _h, _b) });
+            if (_lEl && haveCounts) {
+                if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
+                else {
+                    var _lv = _b * (100000000 / _row.target) / _h * 100;
+                    _lEl.textContent = _lv.toFixed(1) + '%';
+                    _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
+                }
+            }
+        }
+        var totalHashEl = document.getElementById('sfTotalHashes');
+        if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+        if (haveCounts) {
+            luckParts.push({ hashes: eraHashes, expected: _sfDhExpectedHashes({ target: curRow.target }, eraHashes, blocksFoundForCurrentPeriod) });
+            _sfDhPaintTotalLuck(_sfDhOverallLuck(luckParts));
+        }
+
+        var luckEl = document.getElementById('sfLuckRow' + currentIdx);
+        if (!luckEl || !haveCounts) return;
+        if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
+            luckEl.textContent = '\u2014';
+            luckEl.style.color = 'var(--text-faint)';
+        } else {
+            var expectedPerBlock = 100000000 / curRow.target;
+            var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
+            luckEl.textContent = lv.toFixed(1) + '%';
+            luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+        }
+    }
+    _sfDhRepaint = function() { if (lastDoc) paint(lastDoc); };
+
+    // Saved values from the last visit paint first; the live snapshot replaces them.
+    if (seedStats) {
+        lastDoc = { exists: true, data: function() { return seedStats; } };
+        paint(lastDoc);
+    }
+
     // Listen to difficultyStats (separate doc that only ever receives merge+increment, never overwritten)
     _difficultyCurrentUnsub = db.collection('satoshiFavor').doc('difficultyStats')
         .onSnapshot(function(doc) {
-            if (!document.getElementById('sfDifficultyHistoryBody')) {
-                // Table gone — clean up
-                if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
-                return;
-            }
-            var data = doc.exists ? doc.data() : {};
-            // Read cumulative hashes for current difficulty target from the dedicated stats doc.
-            // Subtract eraHashOffset if set — handles cases where the same target value existed
-            // in a prior period (e.g. 10,000 in July AND August).
-            var rawEraHashes = data['target_' + curTarget] || 0;
-            var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
-            var eraHashes = Math.max(0, rawEraHashes - offset);
-            var hashEl = document.getElementById('sfHashesRow' + currentIdx);
-            if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
-
-            // Past rows without frozen hashes (liveStats) read the per-target counter,
-            // when that target value appears only once in the history.
-            var _tCount = {};
-            _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
-            var pastHashSum = 0;
-            for (var _pi = 0; _pi < currentIdx; _pi++) {
-                var _row = _dh[_pi];
-                if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
-                if (!_row.liveStats) continue;
-                var _hEl = document.getElementById('sfHashesRow' + _pi);
-                var _lEl = document.getElementById('sfLuckRow' + _pi);
-                var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
-                if (_raw == null) { if (_hEl) _hEl.textContent = '—'; if (_lEl) _lEl.textContent = '—'; continue; }
-                var _h = Math.max(0, Number(_raw) || 0);
-                pastHashSum += _h;
-                if (_hEl) _hEl.textContent = _sfCompactNum(_h);
-                var _b = (pastBlockCounts && pastBlockCounts[_pi]) || 0;
-                if (_lEl) {
-                    if (!_h || !_b) { _lEl.textContent = '—'; _lEl.style.color = 'var(--text-faint)'; }
-                    else {
-                        var _lv = _b * (100000000 / _row.target) / _h * 100;
-                        _lEl.textContent = _lv.toFixed(1) + '%';
-                        _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
-                    }
-                }
-            }
-            var totalHashEl = document.getElementById('sfTotalHashes');
-            if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
-
-            var luckEl = document.getElementById('sfLuckRow' + currentIdx);
-            if (!luckEl) return;
-            if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
-                luckEl.textContent = '—';
-                luckEl.style.color = 'var(--text-faint)';
-            } else {
-                var expectedPerBlock = 100000000 / curRow.target;
-                var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
-                luckEl.textContent = lv.toFixed(1) + '%';
-                luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+            lastDoc = doc;
+            paint(doc);
+            var now = Date.now();
+            if (doc.exists && now - _sfDhCacheAt > 5000) {
+                _sfDhCacheAt = now;
+                _sfDhCacheWrite(_dh.length, { stats: _sfDhTargetStats(doc.data()) });
             }
         }, function() {
             var hashEl = document.getElementById('sfHashesRow' + currentIdx);
@@ -3266,6 +3409,13 @@ function _loadDifficultyHistoryBlocks() {
         return result;
     }
 
+    // Paint the last known counts and hashes first, then start the live hashes + luck
+    // listener right away. It no longer waits for the winner query below.
+    var cached = _sfDhCacheRead(_dh.length);
+    _sfDhCounts = (cached && cached.counts) ? cached.counts : null;
+    if (_sfDhCounts) _sfDhPaintBlocks(_dh, _sfDhCounts);
+    _startDifficultyCurrentListener(cached && cached.stats);
+
     // Query all winner hashes to get block counts per difficulty period
     // Use timestamp ranges so repeated targets (e.g. 10,000 in July and August) are counted separately
     db.collection('satoshiFavor').doc('current').collection('hashes')
@@ -3278,22 +3428,15 @@ function _loadDifficultyHistoryBlocks() {
                 counts[_sfAssignDifficultyPeriod(_dh, doc.data())]++;
             });
 
-            // Update Blocks cells for all rows + running total
-            var totalBlocks = 0;
-            _dh.forEach(function(row, i) {
-                var el = document.getElementById('sfBlocksRow' + i);
-                var n = counts[i] || 0;
-                if (el) el.textContent = n.toString();
-                totalBlocks += n;
-            });
-            var totalBlocksEl = document.getElementById('sfTotalBlocks');
-            if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
-
-            // Start live listener on current doc for hashes + luck (uses eraHashes field)
-            var curBlocksFound = currentIdx >= 0 ? (counts[currentIdx] || 0) : 0;
-            _startDifficultyCurrentListener(curBlocksFound, counts);
+            // Update Blocks cells for all rows + running total, save them for the next visit,
+            // then let the already running listener refresh luck with the real counts.
+            _sfDhCounts = counts;
+            _sfDhCacheWrite(_dh.length, { counts: counts });
+            _sfDhPaintBlocks(_dh, counts);
+            if (typeof _sfDhRepaint === 'function') _sfDhRepaint();
         })
         .catch(function() {
+            if (_sfDhCounts) return; // keep the saved counts on screen
             _dh.forEach(function(_, i) {
                 var el = document.getElementById('sfBlocksRow' + i);
                 if (el) el.textContent = '?';
@@ -3585,6 +3728,8 @@ function _loadPoolEpoch() {
     }
     function _sfDoClaim(winId, epochNum, btn, blockNum) {
         if (!winId || typeof firebase === 'undefined' || !firebase.functions) return;
+        // Sats need a confirmed 18+ answer. Re-shows the age prompt when it is not.
+        if (typeof window.bqSatsAge18Check === 'function' && !window.bqSatsAge18Check((typeof currentUser !== 'undefined' ? currentUser : null))) return;
         if (btn) { btn.disabled = true; btn.textContent = 'Paying\u2026'; }
         // Only { epoch, block } go to the server. It decides who won from its own records.
         var payload = { epoch: epochNum, block: blockNum };
@@ -3615,7 +3760,8 @@ function _loadPoolEpoch() {
                 }
                 _sfClaimByEpoch[epochNum] = list;
             }
-            if (typeof showToast === 'function') showToast(d.success ? '\u26a1 Favor sats sent!' : (d.error || 'Claim failed. Your block is saved.'));
+            var _ageAsked = !d.success && typeof window.bqSatsAge18Handle === 'function' && window.bqSatsAge18Handle(d, (typeof currentUser !== 'undefined' ? currentUser : null));
+            if (!_ageAsked && typeof showToast === 'function') showToast(d.success ? '\u26a1 Favor sats sent!' : (d.error || 'Claim failed. Your block is saved.'));
             if (!d.success && btn) { btn.disabled = false; btn.textContent = '\u26a1 Claim'; }
             var inner = document.getElementById('sfPoolEpochInner');
             if (inner && inner._sfRepaint) inner._sfRepaint();
@@ -3900,33 +4046,52 @@ function _ensureQuestScreen() {
 
     var overlay = document.createElement('div');
     overlay.id = 'questHubOverlay';
+    var narrow = window.innerWidth <= 430;
     var align = window.innerWidth <= 900 ? 'flex-start' : 'center';
-    var pad = window.innerWidth <= 900 ? '12px 12px 140px' : '20px';
-    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;box-sizing:border-box;background:rgba(0,0,0,0.88);z-index:400000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';animation:nachoPop 0.25s ease;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;';
+    var pad = narrow ? '56px 12px 140px' : (window.innerWidth <= 900 ? '12px 12px 140px' : '20px');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
     overlay.onclick = function(e) {
         if (e.target === overlay && !window._flexJustCompleted) _closeQuestScreen();
     };
 
     var modal = document.createElement('div');
+    modal.id = 'questHubModal';
     var maxH = window.innerWidth <= 900 ? 'calc(100vh - 140px)' : '85vh';
-    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:min(520px,100%);min-width:0;max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-sizing:border-box;';
+    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:' + (narrow ? 'none' : '520px') + ';max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-sizing:border-box;';
 
     var header = document.createElement('div');
     header.id = 'questHubHeader';
-    header.style.cssText = 'padding:20px 24px 0;flex-shrink:0;';
-    header.innerHTML = '<div style="display:flex;align-items:center;margin-bottom:16px;gap:12px;">' +
-        '<h2 id="questHubTitle" style="margin:0;color:var(--heading);font-size:1.3rem;flex:1;min-width:0;">' + _questScreenTitle(window._questHubTab) + '</h2>' +
-        '<span id="questHubShareSlot" style="flex-shrink:0;display:flex;align-items:center;"></span>' +
-        '<button type="button" aria-label="Close" onclick="if(window._closeQuestScreen)window._closeQuestScreen()" style="background:none;border:none;color:var(--text-muted);font-size:1.5rem;cursor:pointer;padding:4px;min-width:44px;min-height:44px;">✕</button></div>';
+    header.style.cssText = narrow ? 'padding:16px 12px 0;flex-shrink:0;' : 'padding:20px 24px 0;flex-shrink:0;';
+    header.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px;">' +
+        '<h2 id="questHubTitle" style="margin:0;color:var(--heading);font-size:1.3rem;">' + _questScreenTitle(window._questHubTab) + '</h2>' +
+        '<button type="button" aria-label="Close" onclick="if(window._closeQuestScreen)window._closeQuestScreen()" style="background:none;border:none;color:var(--text-muted);font-size:1.5rem;cursor:pointer;padding:4px;">✕</button></div>';
 
     var body = document.createElement('div');
     body.id = 'questHubBody';
-    body.style.cssText = 'padding:0 24px 24px;overflow-x:hidden;overflow-y:auto;flex:1;min-width:0;box-sizing:border-box;';
+    body.style.cssText = narrow ? 'padding:0 0 16px;overflow-y:auto;flex:1;box-sizing:border-box;' : 'padding:0 24px 24px;overflow-y:auto;flex:1;box-sizing:border-box;';
 
     modal.appendChild(header);
     modal.appendChild(body);
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+    if (!document.getElementById('questHubResponsiveCss')) {
+        var qhCss = document.createElement('style');
+        qhCss.id = 'questHubResponsiveCss';
+        qhCss.textContent =
+            '#questHubOverlay,#questHubModal,#questHubBody{box-sizing:border-box;}' +
+            '@media (max-width:430px){' +
+            '#questHubOverlay{flex-direction:column!important;align-items:stretch!important;padding:56px 12px 140px!important;box-sizing:border-box!important;}' +
+            '#questHubModal{flex:1 1 100%!important;min-width:0!important;width:100%!important;max-width:none!important;box-sizing:border-box!important;}' +
+            '#questHubOverlay>[data-mini-share]{position:absolute!important;top:8px!important;right:12px!important;z-index:2;min-width:44px;min-height:44px;flex:none;}' +
+            '#questHubHeader{padding:16px 12px 0!important;}' +
+            '#questHubBody{padding:0 0 16px!important;}' +
+            '#questHubBody .flex-card{padding-left:0;padding-right:0;}' +
+            '#questHubBody .flex-card>:not(.cf-wrap){padding-left:12px;padding-right:12px;box-sizing:border-box;}' +
+            '#questHubBody .cf-wrap{width:100%;max-width:none;margin:0 auto;}' +
+            '#questHubBody .cf-board{width:100%;}' +
+            '}';
+        document.head.appendChild(qhCss);
+    }
 
     window._qhReturnPath = window.location.pathname + (window.location.hash !== '#questhub' ? window.location.hash : '');
     if (window.location.hash !== '#questhub') {
@@ -4257,6 +4422,23 @@ function _nookLoadCatalog() {
     } catch (e) { window._nookCatalogLoading = false; }
 }
 
+function _nookShopSortKey(name, isBundle) {
+    var n = String(name || '');
+    var base = n.replace(/^\d+\s*[x×]\s+/i, '');
+    return base.toLowerCase() + '\0' + (isBundle ? '1' : '0') + '\0' + n.toLowerCase();
+}
+function _nookShopSort(items) {
+    return (items || []).slice().sort(function(a, b) {
+        var ka = _nookShopSortKey(a.name, a.bundle);
+        var kb = _nookShopSortKey(b.name, b.bundle);
+        if (ka < kb) return -1;
+        if (ka > kb) return 1;
+        return 0;
+    });
+}
+window._nookShopSortKey = _nookShopSortKey;
+window._nookShopSort = _nookShopSort;
+
 function _renderNookShop() {
     _nookLoadCatalog();
     var el = document.getElementById('nookTabContent');
@@ -4298,54 +4480,51 @@ function _renderNookShop() {
 
     var html = xpPanel;
 
-    // ─── Consumables ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Consumables ───</div>';
+    // Shop items A–Z (bundles stay with their base item). XP/Ticket exchange
+    // stays above this list; the monthly raffle stays below Cosmetics.
+    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Shop ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
-    html += itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy'));
-    html += itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle'));
-    html += itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy'))
-    html += itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle'));
-    html += itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy'));
-    html += itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle'));
+    var shopRows = [];
+    function addShopRow(name, isBundle, rowHtml) {
+        shopRows.push({ name: name, bundle: !!isBundle, html: rowHtml });
+    }
+
+    addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
+    addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
+    addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
+    addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
     var dxUntil = (typeof window._doubleXpUntilMs === 'function') ? window._doubleXpUntilMs(u) : 0;
     var dxLeft = dxUntil > Date.now() ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
     var dxLabel = dxLeft > 0 ? ('Extend +60 min (' + dxLeft + ' min left)') : 'Buy';
-    html += itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel))
-    html += itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy'));
-    html += itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy'))
-    html += itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle'));
-    html += '</div>';
-
-    // ─── Mining Upgrades ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── ⛏️ Mining Upgrades ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Double XP (60 min)', false, itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel)));
+    addShopRow('Double XP (3 hours)', false, itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy')));
+    addShopRow('Bonus Spin', false, itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy')));
+    addShopRow('3× Bonus Spins', true, itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle')));
     var rigCharges = u.secondRigCharges || 0;
     var rigBtnHtml = (rigCharges > 0
         ? '<span style="font-size:0.72rem;color:#22c55e;font-weight:700;margin-right:6px;">' + rigCharges + ' charge' + (rigCharges !== 1 ? 's' : '') + ' left</span>'
         : '') + buyBtn('second_rig', _nookPrice('second_rig'), 1, 'Buy');
-    html += itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml);
-    html += itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle'));
+    addShopRow('Second Mining Rig', false, itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml));
+    addShopRow('3× Second Mining Rig', true, itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle')));
     var spamHeld = u.spamHasherCharges || 0;
-    html += itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
-        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy'));
-    html += '</div>';
-
-    // ─── Gifts ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── 🎁 Gifting ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Spam Hasher', false, itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
+        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy')));
     var giftOwnsGiftBag = ownedCosmetics.indexOf('gift_bag') !== -1;
     if (giftOwnsGiftBag) {
-        html += itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', '');
+        addShopRow('Gift Bag', false, itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', ''));
     }
-    html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
+    addShopRow('Keys & locked ciphers', false, '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
         '<div style="font-size:1.4rem;">🔑</div>' +
         '<div style="flex:1;min-width:0;"><div style="font-size:0.85rem;font-weight:700;color:var(--heading);">Keys &amp; locked ciphers</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);">Open gifts as the wheel gives them. Matching keys and ciphers are in Inventory. If a peer opens a cipher with your key, you both win the same prize.</div></div>' +
         '<button onclick="window._nookSubTab=\'inventory\';if(typeof _renderNookSubTabs===\'function\')_renderNookSubTabs();" style="padding:7px 14px;border-radius:8px;border:1px solid #f7931a;background:rgba(247,147,26,0.1);color:#f7931a;font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;">Open Inventory</button>' +
-    '</div>';
+    '</div>');
+    _nookShopSort(shopRows).forEach(function(row) { html += row.html; });
     html += '</div>';
 
-    // ─── Cosmetics ───
+    // ─── Cosmetics (ABC) ───
     html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Cosmetics (Permanent) ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
     var cosmetics = [
@@ -4354,6 +4533,7 @@ function _renderNookShop() {
         { id:'pinned_badge', icon:'📌', name:'Pinned Badge', desc:'Showcase a permanent achievement badge', cost:_nookPrice('pinned_badge') },
         { id:'nacho_skin_nook', icon:'🦌', name:'Exclusive Nacho Skin', desc:'Rare Nacho avatar — Nook exclusive!', cost:_nookPrice('nacho_skin_nook') },
     ];
+    cosmetics = _nookShopSort(cosmetics);
     cosmetics.forEach(function(c) {
         var owned = ownedCosmetics.indexOf(c.id) !== -1;
         var btnHtml = owned
@@ -4395,6 +4575,7 @@ function _renderNookShop() {
         '<div style="font-size:0.72rem;color:#f7931a;font-weight:800;margin-top:2px;">⚡ Prize: 21,000 sats</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Your entries this month: <strong style="color:#eab308;">' + raffleEntries + '</strong></div>' +
         '<div id="_raffleCommTotal" style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;"><span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span> Community entries this month: ...</div>' +
+        '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">No purchase necessary. <a href="/raffle-rules.html" target="_blank" rel="noopener" style="color:#f7931a;text-decoration:underline;">Official Rules</a></div>' +
         '</div>' +
         '<div style="text-align:right;flex-shrink:0;">' +
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;"><input type="number" id="raffleQtyInput" min="1" max="10" value="1" oninput="window._updateRaffleCost()" style="width:52px;padding:4px 6px;background:var(--input-bg,rgba(255,255,255,0.05));border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;font-weight:700;text-align:center;font-family:inherit;" /><span id="raffleCostLabel" style="font-size:0.75rem;color:#f7931a;font-weight:800;">10 <span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span></span></div>' +
@@ -4709,6 +4890,22 @@ window._nookActivateDoubleXP = function(btnEl) {
     });
 };
 
+// Use can be tapped in Inventory or the Quest Hub, which may sit far above the
+// wheel's 110000 (450000 from Settings, 480000+ over a gift screen). Lift the
+// wheel over whichever is open; the screen under it is still there on close.
+function _raiseSpinOverOpenLayers() {
+    var modal = document.getElementById('spinModal');
+    if (!modal) return;
+    var top = 110000;
+    ['questHubOverlay', 'inventorySheetOverlay', 'postSpinGiftOverlay'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        if (z >= top) top = z + 2;
+    });
+    modal.style.zIndex = String(top);
+}
+
 window._nookUseBonusSpin = function(btnEl) {
     if (!btnEl) return;
     btnEl.disabled = true;
@@ -4727,6 +4924,7 @@ window._nookUseBonusSpin = function(btnEl) {
                 if (typeof showSpinWheel === 'function') {
                     window._bonusSpinActive = true;
                     showSpinWheel();
+                    _raiseSpinOverOpenLayers();
                 }
             }, 400);
         }
@@ -4785,31 +4983,20 @@ function _renderNookHistory() {
 }
 
 // ── CITADEL TAB ──
-// The Citadel shop lives in citadel-shop.js, loaded the first time this tab opens.
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261119_v2636';
 function _renderCitadelTab(body) {
-    if (window.CitadelShop && typeof window.CitadelShop.render === 'function') {
-        window.CitadelShop.render(body);
-        return;
+    // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
+    if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
+        try { if (window.CitadelSpark.renderTab(body)) return; } catch (e) { console.warn('[CitadelSpark]', e); }
     }
-    // Skeleton drawn synchronously on the tap, same blocks and heights as the shop.
-    var sk = 'background:var(--card-bg);border:1px solid var(--border);border-radius:16px;margin-bottom:16px;';
-    body.innerHTML = '<div aria-busy="true" aria-label="Loading Citadel" style="padding:4px 0 16px;">' +
-        '<div style="' + sk + 'height:76px;"></div><div style="' + sk + 'height:190px;"></div>' +
-        '<div style="' + sk + 'height:300px;"></div><div style="' + sk + 'height:150px;"></div></div>';
-    var s = document.querySelector('script[src="' + CITADEL_SHOP_SRC + '"]');
-    if (!s) {
-        s = document.createElement('script');
-        s.src = CITADEL_SHOP_SRC;
-        s.async = true;
-        document.body.appendChild(s);
-    }
-    s.addEventListener('load', function () {
-        if (body.isConnected !== false && window._questHubTab === 'citadel' && window.CitadelShop) window.CitadelShop.render(body);
-    });
-    s.addEventListener('error', function () {
-        body.innerHTML = '<div style="text-align:center;padding:32px 16px;color:var(--text-muted);font-size:0.85rem;">Citadel could not load. Please try again.</div>';
-    });
+    body.innerHTML =
+        '<div style="text-align:center;padding:32px 16px;">' +
+        '<div style="font-size:3rem;margin-bottom:16px;">🏰</div>' +
+        '<div style="display:inline-block;background:linear-gradient(135deg,#f59e0b22,#d9770622);border:1px solid #f59e0b55;border-radius:16px;padding:24px 28px;max-width:360px;">' +
+        '<div style="font-size:0.7rem;font-weight:900;letter-spacing:2px;color:#f59e0b;text-transform:uppercase;margin-bottom:10px;">Coming Soon</div>' +
+        '<div style="font-size:1.15rem;font-weight:800;color:var(--heading);line-height:1.4;margin-bottom:12px;">USE XP TO CONSTRUCT YOUR OWN CITADEL!</div>' +
+        '<div style="font-size:0.85rem;color:var(--text-muted);line-height:1.5;">Spend your hard-earned XP to build, upgrade, and defend your own Bitcoin citadel. Stack XP now — construction begins soon.</div>' +
+        '</div>' +
+        '</div>';
 }
 
 // ── CHARITY TAB ──
@@ -6218,10 +6405,35 @@ window._cleanupRaidBoss = function() {
     window._raidHistoryLoading = false;
 };
 
+// The attack clip and Nacho pop-up live in raid-presentation.js.
+// Fetch it when the Raid tab opens or when a hit lands, not on first paint.
+window._ensureRaidPresentation = function (done) {
+    if (typeof done !== 'function') done = function () {};
+    if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+    var src = '/raid-presentation.js?v=20261210_v2860';
+    var existing = document.querySelector('script[data-raid-presentation="1"]');
+    if (existing) {
+        if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+        existing.addEventListener('load', done);
+        existing.addEventListener('error', done);
+        return;
+    }
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-raid-presentation', '1');
+    s.onload = done;
+    s.onerror = done;
+    (document.head || document.documentElement).appendChild(s);
+};
+
 function _renderRaidTab(body) {
     body.innerHTML = '<div id="raidBossContent" style="text-align:center;color:var(--text-muted);padding:20px;">' +
         '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Loading Raid Boss...</div>';
-    window._loadRaidBoss();
+    window._ensureRaidPresentation(function () {
+        if (!document.getElementById('raidBossContent')) return;
+        window._loadRaidBoss();
+    });
 }
 
 window._loadRaidBoss = function() {
@@ -6343,6 +6555,7 @@ var RAID_BOSS_IMAGES = {
     'XP-Hoarder': 'https://assets.bitcoineducation.quest/images/raid-bosses/xp-hoarder.png',
     'Poll-Patroller': 'https://assets.bitcoineducation.quest/images/raid-bosses/poll-patroller.png',
     'Chat-Charger': 'https://assets.bitcoineducation.quest/images/raid-bosses/chat-charger.png',
+    'Cipher-Cracker': 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png',
     'Badge-Builder': 'https://assets.bitcoineducation.quest/images/raid-bosses/badge-builder.png',
     'Streak-Sage': 'https://assets.bitcoineducation.quest/images/raid-bosses/streak-sage.png',
     'Topic-Explorer': 'https://assets.bitcoineducation.quest/images/raid-bosses/topic-explorer.png',
@@ -6682,7 +6895,20 @@ function _renderRaidBossCard(container, boss) {
     var target = stats.maxHp;
     var bossName = typeof escapeHtml === 'function' ? escapeHtml(boss.name || 'Raid Boss') : (boss.name || 'Raid Boss');
     var bossDesc = typeof escapeHtml === 'function' ? escapeHtml(boss.description || '') : (boss.description || '');
-    var activeImgHtml = bossImage ? '<img src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    // Video src stays empty until raidMountAttackClips runs below, and only
+    // for a boss that has a clip. Reduced motion and everyone else keep the still.
+    var activeImgHtml = '';
+    if (window.raidBossAttackHtml) {
+        activeImgHtml = window.raidBossAttackHtml(boss, {
+            poster: bossImage,
+            alt: boss.name || 'Raid Boss',
+            reducedMotion: window.raidPrefersReducedMotion ? window.raidPrefersReducedMotion() : false,
+            mount: false
+        });
+    }
+    if (!activeImgHtml) {
+        activeImgHtml = bossImage ? '<img class="raid-boss-still" src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    }
     var hpMeter = '';
     if (stats.hasMax) {
         hpMeter = '<div style="display:flex;justify-content:space-between;margin-bottom:6px;">' +
@@ -6730,6 +6956,9 @@ function _renderRaidBossCard(container, boss) {
             '<div id="raidParticipants" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">Loading...</div>' +
         '</div>' +
     '</div>';
+
+    // The raid tab is open. Attach the clip now; the home card never reaches this.
+    if (window.raidMountAttackClips) window.raidMountAttackClips(container);
 
     // Add shimmer animation
     if (!document.getElementById('raidShimmerStyle')) {
@@ -6783,6 +7012,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -6884,8 +7115,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -6898,7 +7141,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -6959,7 +7211,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -6970,6 +7226,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
@@ -7247,6 +7505,16 @@ window._raidContribute = function(metric, amount, detail) {
                 }
                 // Patch HP bar in real-time from response — works from any tab
                 if (r.data.success && r.data.damage > 0) {
+                    var _hitBoss = window._currentRaidBoss;
+                    var _hitResult = { current: r.data.current, target: r.data.target, damage: r.data.damage, success: true };
+                    var _hitPoster = (typeof _getRaidBossImage === 'function') ? _getRaidBossImage(_hitBoss) : (_hitBoss && _hitBoss.image);
+                    if (window._ensureRaidPresentation) {
+                        window._ensureRaidPresentation(function () {
+                            if (window.raidNachoOnDamage) {
+                                window.raidNachoOnDamage({ boss: _hitBoss, result: _hitResult, poster: _hitPoster });
+                            }
+                        });
+                    }
                     var _cur = r.data.current || 0;
                     var _tgt = r.data.target || (window._currentRaidBoss && (window._currentRaidBoss.target || window._currentRaidBoss.targetHP)) || 0;
                     var _stats = window.raidBossStats({ current: _cur, target: _tgt });
@@ -7436,7 +7704,7 @@ function _flexGetAllTimeCount(actionId) {
     return (s[actionId] && s[actionId].total) || 0;
 }
 
-function _flexMarkDone(actionId, onDone) {
+function _flexMarkDone(actionId, onDone, extra) {
     if (_flexDoneToday(actionId)) return;
     var s = _flexGetState();
     if (!s[actionId]) s[actionId] = { total: 0 };
@@ -7446,7 +7714,7 @@ function _flexMarkDone(actionId, onDone) {
     var action = FLEX_ACTIONS.find(function(a) { return a.id === actionId; });
     var award = null;
     if (action && typeof awardPoints === 'function') {
-        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, { actionKey: 'flex_action', flexActionId: actionId });
+        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, Object.assign({}, extra || {}, { actionKey: 'flex_action', flexActionId: actionId }));
     }
     if (award && typeof award.then === 'function') {
         award.then(function (result) {
@@ -7458,6 +7726,14 @@ function _flexMarkDone(actionId, onDone) {
             if (typeof data.flexFullDays === 'number') window._flexFullDays = data.flexFullDays;
             if (data.flexDayComplete) _flexClaimDayRewards(data);
             if (typeof window._paintFlexHubGoal === 'function') window._paintFlexHubGoal();
+            // Merge badge ids/counters from the callable result (and an
+            // optimistic Checkmate increment when the result has none) so
+            // an open Arena modal updates without waiting on a server get.
+            // Keep the get as a backup; it cannot overwrite a newer paint.
+            if (typeof window.applyBadgeAwardResult === 'function') {
+                window.applyBadgeAwardResult(data, { chessMate: !!(extra && extra.chessMove) });
+            }
+            if (typeof window.refreshOpenBadgeTiers === 'function') window.refreshOpenBadgeTiers();
         }).catch(function () {});
     }
     // Persist lifetime total to Firestore so it survives localStorage wipes
@@ -8075,12 +8351,14 @@ function _renderFlexInteraction(action) {
     }
     if (action.type === 'chess') {
         var _cpuzzle = _chessDailyPuzzle(action.id);
-        return '<div id="chess-wrap-' + action.id + '" data-id="' + action.id + '" style="text-align:center;">' +
-            '<div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint);margin-bottom:6px;">' + (_cpuzzle.label || 'Checkmate in 1') + ' · tap a piece, then its square</div>' +
-            '<div id="chess-board-' + action.id + '" style="display:inline-block;border:2px solid var(--border);border-radius:4px;overflow:hidden;"></div>' +
-            '<div id="chess-msg-' + action.id + '" style="font-size:0.75rem;font-weight:700;margin-top:6px;min-height:18px;"></div>' +
-            '<div style="font-size:0.65rem;color:var(--text-faint);margin-top:4px;">Tap a piece, then tap where it goes</div>' +
-            '<button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')" style="margin-top:8px;padding:6px 12px;font-size:0.7rem;">Flip board</button>' +
+        var _cturn = _cpuzzle.turn === 'b' ? 'Black' : 'White';
+        return '<div id="chess-wrap-' + action.id + '" class="cf-wrap" data-id="' + action.id + '">' +
+            '<div class="cf-head"><span class="cf-turn" style="background:' + (_cpuzzle.turn === 'b' ? '#151515' : '#fff') + ';"></span>Mate in 1 · ' + _cturn + ' to move</div>' +
+            '<div id="chess-board-' + action.id + '" class="cf-board" role="grid" aria-label="Chess board"></div>' +
+            '<div id="chess-promo-' + action.id + '" class="cf-promo" style="display:none;" aria-label="Choose a promotion piece"></div>' +
+            '<div id="chess-msg-' + action.id + '" class="cf-msg" aria-live="polite"></div>' +
+            '<div class="cf-tip">Tap a piece, then tap where it goes. Any checkmating move counts.</div>' +
+            '<div class="cf-row"><button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')">Flip board</button></div>' +
             '</div>';
     }
     if (action.type === 'blackjack') {
@@ -8834,493 +9112,791 @@ window._flexPatternPick = function(btn) {
     }
 };
 
-// ---- Chess checkmate-in-1 puzzles ----
-// Source: Lichess Open Puzzle Database (database.lichess.org)
-// All puzzles: white to move, verified mateIn1 tag, no promotions, no castling.
-// Puzzle IDs reference https://lichess.org/training/<id>
-var CHESS_PUZZLES = [
-    // lichess.org/training/000rZ
-    { id:'p01', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/001gi
-    { id:'p02', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/001pC
-    { id:'p03', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"h3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/001wb
-    { id:'p04', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"g6","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/002CP
-    { id:'p05', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{"from":"g6","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/002HE
-    { id:'p06', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{"from":"b8","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002Q2
-    { id:'p07', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002vV
-    { id:'p08', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{"from":"a1","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/003IX
-    { id:'p09', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{"from":"e4","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/003YF
-    { id:'p10', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/004JD
-    { id:'p11', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{"from":"a3","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/004WZ
-    { id:'p12', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{"from":"c6","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/004yJ
-    { id:'p13', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/005wJ
-    { id:'p14', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"c7","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/005x9
-    { id:'p15', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{"from":"e2","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00656
-    { id:'p16', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/007AH
-    { id:'p17', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/007HB
-    { id:'p18', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/008LD
-    { id:'p19', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{"from":"f3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/008cl
-    { id:'p20', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009L0
-    { id:'p21', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{"from":"c1","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/009bn
-    { id:'p22', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009eX
-    { id:'p23', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{"from":"f4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/009fH
-    { id:'p24', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{"from":"d4","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00A9Q
-    { id:'p25', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"e4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00B2k
-    { id:'p26', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00BQD
-    { id:'p27', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Bm8
-    { id:'p28', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00C7m
-    { id:'p29', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{"from":"b4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/00C8Y
-    { id:'p30', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"g5","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00DPQ
-    { id:'p31', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{"from":"g3","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00DWo
-    { id:'p32', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e4","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Dlt
-    { id:'p33', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"d3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00EDa
-    { id:'p34', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{"from":"g5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EUB
-    { id:'p35', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{"from":"d6","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EWi
-    { id:'p36', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{"from":"f6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00EdH
-    { id:'p37', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Enl
-    { id:'p38', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"c2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00FH6
-    { id:'p39', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{"from":"h5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/00FaB
-    { id:'p40', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00G0z
-    { id:'p41', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00GoO
-    { id:'p42', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00H9n
-    { id:'p43', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00HHN
-    { id:'p44', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HPz
-    { id:'p45', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{"from":"c6","to":"c5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hk4
-    { id:'p46', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"b2","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HnR
-    { id:'p47', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"a8","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hut
-    { id:'p48', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/00IPp
-    { id:'p49', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{"from":"e3","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00KYE
-    { id:'p50', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LUZ
-    { id:'p51', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LWX
-    { id:'p52', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{"from":"c8","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00O2z
-    { id:'p53', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{"from":"h5","to":"h3"}, hint:'Find checkmate' },
-    // lichess.org/training/00QBx
-    { id:'p54', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"e3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00QOp
-    { id:'p55', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{"from":"e7","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QY3
-    { id:'p56', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{"from":"h3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QZV
-    { id:'p57', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Qqp
-    { id:'p58', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{"from":"h2","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00R0m
-    { id:'p59', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{"from":"a4","to":"e4"}, hint:'Find checkmate' },
-    // lichess.org/training/00RoG
-    { id:'p60', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{"from":"g4","to":"g1"}, hint:'Find checkmate' },
-    // lichess.org/training/00SOy
-    { id:'p61', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h4","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00V59
-    { id:'p62', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00VIe
-    { id:'p63', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{"from":"a2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00ViT
-    { id:'p64', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{"from":"g7","to":"g5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Vv9
-    { id:'p65', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{"from":"b2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00WAp
-    { id:'p66', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{"from":"f3","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00X5a
-    { id:'p67', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{"from":"d5","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/00X66
-    { id:'p68', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xiu
-    { id:'p69', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{"from":"h4","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xn1
-    { id:'p70', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{"from":"d8","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Yfi
-    { id:'p71', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{"from":"e6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00YqR
-    { id:'p72', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{"from":"h5","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00ad3
-    { id:'p73', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00b58
-    { id:'p74', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"c7","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bJi
-    { id:'p75', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{"from":"h2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bSy
-    { id:'p76', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00beo
-    { id:'p77', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bzC
-    { id:'p78', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00c0D
-    { id:'p79', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{"from":"g4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00cZ4
-    { id:'p80', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' }
-];
+// ---- Chess Flex: mate-in-one puzzles ----
+// Engine and puzzle list come from functions/src/chessFlex.js (the server uses
+// the same file to check a solve). Do not edit the block below by hand; run
+// node functions/scripts/sync-chess-flex.js after changing chessFlex.js.
+// <chess-flex-engine>
+var ChessFlex = (function () {
+    var FILES = 'abcdefgh';
+    var PROMOS = ['Q', 'R', 'B', 'N'];
+    var KNIGHT = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+    var KING = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var ORTHO = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-
-
-
-
-// Note: hints only shown after a wrong attempt, not on initial load
-
-var _CHESS_FILES = ['a','b','c','d','e','f','g','h'];
-var _CHESS_RANKS = ['8','7','6','5','4','3','2','1']; // top-to-bottom display
-
-var _CHESS_GLYPHS = {
-    wK:'\u2654', wQ:'\u2655', wR:'\u2656', wB:'\u2657', wN:'\u2658', wP:'\u2659',
-    bK:'\u265a', bQ:'\u265b', bR:'\u265c', bB:'\u265d', bN:'\u265e', bP:'\u265f'
-};
-
-
-// ---- Chess rules helper (mate-in-1 Flex puzzles) ----
-function _chessSqXY(sq) {
-    return [_CHESS_FILES.indexOf(sq[0]), parseInt(sq[1], 10) - 1];
-}
-function _chessXYSq(x, y) {
-    if (x < 0 || x > 7 || y < 0 || y > 7) return null;
-    return _CHESS_FILES[x] + (y + 1);
-}
-function _chessFindKing(pieces, color) {
-    var want = color + 'K';
-    for (var sq in pieces) { if (pieces[sq] === want) return sq; }
-    return null;
-}
-function _chessRayHits(pieces, from, color, deltas, oneStep) {
-    var xy = _chessSqXY(from), hits = [];
-    for (var d = 0; d < deltas.length; d++) {
-        var dx = deltas[d][0], dy = deltas[d][1];
-        var x = xy[0] + dx, y = xy[1] + dy;
-        while (x >= 0 && x <= 7 && y >= 0 && y <= 7) {
-            var sq = _chessXYSq(x, y);
-            var occ = pieces[sq];
-            if (occ) {
-                if (occ[0] !== color) hits.push(sq);
-                break;
-            }
-            hits.push(sq);
-            if (oneStep) break;
-            x += dx; y += dy;
-        }
+    function sqXY(sq) {
+        if (typeof sq !== 'string' || sq.length !== 2) return null;
+        var x = FILES.indexOf(sq[0]), y = sq.charCodeAt(1) - 49;
+        if (x < 0 || y < 0 || y > 7) return null;
+        return [x, y];
     }
-    return hits;
-}
-function _chessAttacksFrom(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from), out = [];
-        for (var i = 0; i < 2; i++) {
-            var sq = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (sq && pieces[sq] && pieces[sq][0] !== color) out.push(sq);
+    function xySq(x, y) {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return null;
+        return FILES[x] + (y + 1);
+    }
+    function other(c) { return c === 'w' ? 'b' : 'w'; }
+    function copyPieces(p) {
+        var o = {};
+        for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) o[k] = p[k];
+        return o;
+    }
+    function findKing(pieces, color) {
+        for (var sq in pieces) if (pieces[sq] === color + 'K') return sq;
+        return null;
+    }
+
+    // Is square sq attacked by any piece of color byColor?
+    function attacked(pieces, sq, byColor) {
+        var xy = sqXY(sq);
+        if (!xy) return false;
+        var x = xy[0], y = xy[1], i, s, p;
+        // Pawns: a white pawn on (x±1, y-1) attacks (x, y).
+        var py = byColor === 'w' ? y - 1 : y + 1;
+        for (i = -1; i <= 1; i += 2) {
+            s = xySq(x + i, py);
+            if (s && pieces[s] === byColor + 'P') return true;
+        }
+        for (i = 0; i < 8; i++) {
+            s = xySq(x + KNIGHT[i][0], y + KNIGHT[i][1]);
+            if (s && pieces[s] === byColor + 'N') return true;
+            s = xySq(x + KING[i][0], y + KING[i][1]);
+            if (s && pieces[s] === byColor + 'K') return true;
+        }
+        function ray(dirs, kinds) {
+            for (var d = 0; d < dirs.length; d++) {
+                var cx = x + dirs[d][0], cy = y + dirs[d][1];
+                while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                    p = pieces[xySq(cx, cy)];
+                    if (p) {
+                        if (p[0] === byColor && kinds.indexOf(p[1]) !== -1) return true;
+                        break;
+                    }
+                    cx += dirs[d][0]; cy += dirs[d][1];
+                }
+            }
+            return false;
+        }
+        return ray(DIAG, 'BQ') || ray(ORTHO, 'RQ');
+    }
+
+    function inCheck(pos, color) {
+        var k = findKing(pos.pieces, color);
+        return !k || attacked(pos.pieces, k, other(color));
+    }
+
+    function pseudoMoves(pos, from) {
+        var pieces = pos.pieces, p = pieces[from], out = [];
+        if (!p || p[0] !== pos.turn) return out;
+        var color = p[0], type = p[1], xy = sqXY(from), x = xy[0], y = xy[1], i, s;
+        function add(to, flag) {
+            var ty = sqXY(to)[1];
+            if (type === 'P' && (ty === 7 || ty === 0)) {
+                for (var q = 0; q < PROMOS.length; q++) out.push({ from: from, to: to, promo: PROMOS[q], flag: flag || '' });
+            } else {
+                out.push({ from: from, to: to, promo: '', flag: flag || '' });
+            }
+        }
+        if (type === 'P') {
+            var dir = color === 'w' ? 1 : -1, start = color === 'w' ? 1 : 6;
+            var one = xySq(x, y + dir);
+            if (one && !pieces[one]) {
+                add(one);
+                var two = xySq(x, y + 2 * dir);
+                if (y === start && two && !pieces[two]) add(two, 'double');
+            }
+            for (i = -1; i <= 1; i += 2) {
+                s = xySq(x + i, y + dir);
+                if (!s) continue;
+                if (pieces[s] && pieces[s][0] !== color) add(s);
+                else if (!pieces[s] && pos.ep === s) add(s, 'ep');
+            }
+            return out;
+        }
+        if (type === 'N' || type === 'K') {
+            var steps = type === 'N' ? KNIGHT : KING;
+            for (i = 0; i < 8; i++) {
+                s = xySq(x + steps[i][0], y + steps[i][1]);
+                if (s && (!pieces[s] || pieces[s][0] !== color)) add(s);
+            }
+            if (type === 'K') castles(pos, from, out);
+            return out;
+        }
+        var dirs = type === 'B' ? DIAG : type === 'R' ? ORTHO : DIAG.concat(ORTHO);
+        for (var d = 0; d < dirs.length; d++) {
+            var cx = x + dirs[d][0], cy = y + dirs[d][1];
+            while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                s = xySq(cx, cy);
+                if (pieces[s]) {
+                    if (pieces[s][0] !== color) add(s);
+                    break;
+                }
+                add(s);
+                cx += dirs[d][0]; cy += dirs[d][1];
+            }
         }
         return out;
     }
-    if (type === 'N') return _chessRayHits(pieces, from, color, [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]], true);
-    if (type === 'K') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], true);
-    if (type === 'B') return _chessRayHits(pieces, from, color, [[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    if (type === 'R') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1]], false);
-    if (type === 'Q') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    return [];
-}
-function _chessIsAttacked(pieces, sq, byColor) {
-    for (var from in pieces) {
-        if (pieces[from][0] !== byColor) continue;
-        var hits = _chessAttacksFrom(pieces, from);
-        if (hits.indexOf(sq) !== -1) return true;
-    }
-    return false;
-}
-function _chessLegalDests(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1], dests = [];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from);
-        var one = _chessXYSq(xy[0], xy[1] + dir);
-        if (one && !pieces[one]) dests.push(one);
-        if ((color === 'w' && xy[1] === 1) || (color === 'b' && xy[1] === 6)) {
-            var two = _chessXYSq(xy[0], xy[1] + 2 * dir);
-            if (one && !pieces[one] && two && !pieces[two]) dests.push(two);
+
+    function castles(pos, from, out) {
+        var rights = pos.castling || '', color = pos.turn, pieces = pos.pieces;
+        var rank = color === 'w' ? '1' : '8', enemy = other(color);
+        if (from !== 'e' + rank || pieces[from] !== color + 'K') return;
+        if (attacked(pieces, from, enemy)) return;
+        var sides = [
+            { flag: color === 'w' ? 'K' : 'k', rook: 'h', empty: ['f', 'g'], safe: ['f', 'g'], to: 'g' },
+            { flag: color === 'w' ? 'Q' : 'q', rook: 'a', empty: ['b', 'c', 'd'], safe: ['d', 'c'], to: 'c' }
+        ];
+        for (var i = 0; i < sides.length; i++) {
+            var sd = sides[i], ok = rights.indexOf(sd.flag) !== -1 && pieces[sd.rook + rank] === color + 'R';
+            for (var e = 0; ok && e < sd.empty.length; e++) if (pieces[sd.empty[e] + rank]) ok = false;
+            for (var f = 0; ok && f < sd.safe.length; f++) if (attacked(pieces, sd.safe[f] + rank, enemy)) ok = false;
+            if (ok) out.push({ from: from, to: sd.to + rank, promo: '', flag: 'castle' });
         }
-        for (var i = 0; i < 2; i++) {
-            var cap = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (cap && pieces[cap] && pieces[cap][0] !== color) dests.push(cap);
+    }
+
+    // Play a move (assumed pseudo-legal) and return the new position.
+    function apply(pos, mv) {
+        var pieces = copyPieces(pos.pieces), p = pieces[mv.from], color = p[0];
+        var fxy = sqXY(mv.from), txy = sqXY(mv.to);
+        delete pieces[mv.from];
+        if (mv.flag === 'ep') delete pieces[xySq(txy[0], fxy[1])];
+        pieces[mv.to] = mv.promo ? color + mv.promo : p;
+        if (mv.flag === 'castle') {
+            var rank = mv.to[1], kingSide = mv.to[0] === 'g';
+            var rFrom = (kingSide ? 'h' : 'a') + rank, rTo = (kingSide ? 'f' : 'd') + rank;
+            pieces[rTo] = pieces[rFrom];
+            delete pieces[rFrom];
         }
-    } else {
-        dests = _chessAttacksFrom(pieces, from);
+        var rights = pos.castling || '';
+        if (p[1] === 'K') rights = rights.replace(color === 'w' ? /[KQ]/g : /[kq]/g, '');
+        [['a1', 'Q'], ['h1', 'K'], ['a8', 'q'], ['h8', 'k']].forEach(function (c) {
+            if (mv.from === c[0] || mv.to === c[0]) rights = rights.replace(c[1], '');
+        });
+        return {
+            pieces: pieces,
+            turn: other(color),
+            castling: rights,
+            ep: mv.flag === 'double' ? xySq(fxy[0], (fxy[1] + txy[1]) / 2) : null
+        };
     }
-    var out = [];
-    for (var d = 0; d < dests.length; d++) {
-        var to = dests[d];
-        if (pieces[to] && pieces[to][0] === color) continue;
-        var next = Object.assign({}, pieces);
-        delete next[from];
-        next[to] = p;
-        var k = _chessFindKing(next, color);
-        if (!k) continue;
-        if (!_chessIsAttacked(next, k, color === 'w' ? 'b' : 'w')) out.push(to);
+
+    function legalMoves(pos, from) {
+        var froms = from ? [from] : Object.keys(pos.pieces), out = [];
+        for (var i = 0; i < froms.length; i++) {
+            var list = pseudoMoves(pos, froms[i]);
+            for (var j = 0; j < list.length; j++) {
+                if (!inCheck(apply(pos, list[j]), pos.turn)) out.push(list[j]);
+            }
+        }
+        return out;
     }
-    return out;
-}
-function _chessInCheck(pieces, color) {
-    var k = _chessFindKing(pieces, color);
-    if (!k) return true;
-    return _chessIsAttacked(pieces, k, color === 'w' ? 'b' : 'w');
-}
-function _chessIsMate(pieces, colorToMove) {
-    if (!_chessInCheck(pieces, colorToMove)) return false;
-    for (var from in pieces) {
-        if (pieces[from][0] !== colorToMove) continue;
-        if (_chessLegalDests(pieces, from).length) return false;
+
+    function isCheckmate(pos) {
+        return inCheck(pos, pos.turn) && legalMoves(pos).length === 0;
     }
-    return true;
+
+    function positionOf(puzzle) {
+        return {
+            pieces: copyPieces(puzzle.pieces || {}),
+            turn: puzzle.turn === 'b' ? 'b' : 'w',
+            castling: puzzle.castling || '',
+            ep: puzzle.ep || null
+        };
+    }
+
+    function moveKey(mv) { return mv.from + mv.to + (mv.promo ? mv.promo.toLowerCase() : ''); }
+
+    // Every legal move that checkmates, as from/to/promo objects.
+    function matingMoves(puzzle) {
+        var pos = positionOf(puzzle);
+        return legalMoves(pos).filter(function (mv) { return isCheckmate(apply(pos, mv)); });
+    }
+
+    // Find the legal move matching from/to (and promo when the pawn promotes).
+    function findMove(puzzle, from, to, promo) {
+        var want = String(promo || '').toUpperCase();
+        var list = legalMoves(positionOf(puzzle), from);
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].to !== to) continue;
+            if (list[i].promo) {
+                if (list[i].promo !== want) continue;
+            } else if (want) {
+                continue;
+            }
+            return list[i];
+        }
+        return null;
+    }
+
+    // The puzzle assigned to this user on this 5 AM UTC offset day.
+    // Same hash the client uses; no secret, so the board can pick it locally.
+    function dailyPuzzle(day, uid, salt) {
+        if (!PUZZLES.length) return null;
+        var d = String(day || '') + String(uid || '') + String(salt || 'lightning_chess');
+        var h = 0;
+        for (var i = 0; i < d.length; i++) { h = (Math.imul(31, h) + d.charCodeAt(i)) | 0; }
+        return PUZZLES[Math.abs(h) % PUZZLES.length];
+    }
+
+    function isMatingMove(puzzle, from, to, promo) {
+        var mv = findMove(puzzle, from, to, promo);
+        if (!mv) return false;
+        return isCheckmate(apply(positionOf(puzzle), mv));
+    }
+
+    // Structural checks plus "has at least one mate in one".
+    function validate(puzzle) {
+        var errors = [], pos = positionOf(puzzle), counts = { wK: 0, bK: 0 };
+        for (var sq in pos.pieces) {
+            var pc = pos.pieces[sq];
+            if (!sqXY(sq)) errors.push('bad square ' + sq);
+            if (!/^[wb][KQRBNP]$/.test(pc)) errors.push('bad piece ' + pc + ' on ' + sq);
+            if (pc === 'wK' || pc === 'bK') counts[pc]++;
+            if (pc && pc[1] === 'P' && (sq[1] === '1' || sq[1] === '8')) errors.push('pawn on back rank ' + sq);
+        }
+        if (counts.wK !== 1 || counts.bK !== 1) errors.push('needs exactly one king per side');
+        if (!errors.length && inCheck(pos, other(pos.turn))) errors.push('side not to move is in check');
+        var mates = errors.length ? [] : matingMoves(puzzle).map(moveKey);
+        if (!errors.length && !mates.length) errors.push('no mate in one');
+        if (!errors.length && puzzle.solution && mates.indexOf(puzzle.solution.from + puzzle.solution.to + (puzzle.solution.promo || '').toLowerCase()) === -1) {
+            errors.push('stored answer is not a mate');
+        }
+        return { id: puzzle.id, ok: errors.length === 0, errors: errors, mates: mates };
+    }
+
+    // Puzzle ids p01-p80 have long been listed as 0-XP entries in the badge
+    // catalog (buildBadgeCatalog scans quests.js for id: '...'). Newer puzzles
+    // quote the key ('id':) so the catalog does not grow phantom badges.
+    var PUZZLES = [
+        // lichess.org/training/000rZ
+        { id:'p01', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/001gi
+        { id:'p02', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/001pC
+        { id:'p03', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'h3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/001wb
+        { id:'p04', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'g6',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/002CP
+        { id:'p05', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{from:'g6',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/002HE
+        { id:'p06', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{from:'b8',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002Q2
+        { id:'p07', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002vV
+        { id:'p08', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{from:'a1',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/003IX
+        { id:'p09', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{from:'e4',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/003YF
+        { id:'p10', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/004JD
+        { id:'p11', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{from:'a3',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/004WZ
+        { id:'p12', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{from:'c6',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/004yJ
+        { id:'p13', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/005wJ
+        { id:'p14', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'c7',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/005x9
+        { id:'p15', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{from:'e2',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00656
+        { id:'p16', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h5',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/007AH
+        { id:'p17', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/007HB
+        { id:'p18', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/008LD
+        { id:'p19', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{from:'f3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/008cl
+        { id:'p20', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'h5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009L0
+        { id:'p21', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{from:'c1',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/009bn
+        { id:'p22', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009eX
+        { id:'p23', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{from:'f4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/009fH
+        { id:'p24', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{from:'d4',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00A9Q
+        { id:'p25', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'e4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00B2k
+        { id:'p26', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00BQD
+        { id:'p27', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Bm8
+        { id:'p28', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00C7m
+        { id:'p29', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{from:'b4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/00C8Y
+        { id:'p30', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'g5',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00DPQ
+        { id:'p31', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{from:'g3',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00DWo
+        { id:'p32', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e4',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Dlt
+        { id:'p33', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'d3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00EDa
+        { id:'p34', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{from:'g5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EUB
+        { id:'p35', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{from:'d6',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EWi
+        { id:'p36', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{from:'f6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00EdH
+        { id:'p37', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Enl
+        { id:'p38', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{from:'c2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00FH6
+        { id:'p39', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{from:'h5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/00FaB
+        { id:'p40', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00G0z
+        { id:'p41', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00GoO
+        { id:'p42', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00H9n
+        { id:'p43', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00HHN
+        { id:'p44', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HPz
+        { id:'p45', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{from:'c6',to:'c5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hk4
+        { id:'p46', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'b2',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HnR
+        { id:'p47', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{from:'a8',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hut
+        { id:'p48', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/00IPp
+        { id:'p49', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{from:'e3',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00KYE
+        { id:'p50', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LUZ
+        { id:'p51', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LWX
+        { id:'p52', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{from:'c8',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00O2z
+        { id:'p53', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{from:'h5',to:'h3'}, hint:'Find checkmate' },
+        // lichess.org/training/00QBx
+        { id:'p54', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'e3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00QOp
+        { id:'p55', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{from:'e7',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QY3
+        { id:'p56', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{from:'h3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QZV
+        { id:'p57', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Qqp
+        { id:'p58', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{from:'h2',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00R0m
+        { id:'p59', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{from:'a4',to:'e4'}, hint:'Find checkmate' },
+        // lichess.org/training/00RoG
+        { id:'p60', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{from:'g4',to:'g1'}, hint:'Find checkmate' },
+        // lichess.org/training/00SOy
+        { id:'p61', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h4',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00V59
+        { id:'p62', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00VIe
+        { id:'p63', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{from:'a2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00ViT
+        { id:'p64', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{from:'g7',to:'g5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Vv9
+        { id:'p65', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{from:'b2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00WAp
+        { id:'p66', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{from:'f3',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00X5a
+        { id:'p67', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{from:'d5',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/00X66
+        { id:'p68', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xiu
+        { id:'p69', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{from:'h4',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xn1
+        { id:'p70', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{from:'d8',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Yfi
+        { id:'p71', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{from:'e6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00YqR
+        { id:'p72', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{from:'h5',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00ad3
+        { id:'p73', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00b58
+        { id:'p74', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'c7',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bJi
+        { id:'p75', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{from:'h2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bSy
+        { id:'p76', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00beo
+        { id:'p77', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bzC
+        { id:'p78', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00c0D
+        { id:'p79', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{from:'g4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00cZ4
+        { id:'p80', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): back-rank mate
+        { 'id':'p81', turn:'w', pieces:{"g8":"bK","f7":"bP","g7":"bP","h7":"bP","a1":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'a1',to:'a8'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): promotion mate, queen or rook both mate
+        { 'id':'p82', turn:'w', pieces:{"h8":"bK","f7":"wP","g6":"wK"}, solution:{from:'f7',to:'f8',promo:'q'} },
+        // Added Dec 2 2026 (white to move): smothered mate
+        { 'id':'p83', turn:'w', pieces:{"h8":"bK","g8":"bR","g7":"bP","h7":"bP","g5":"wN","a1":"wK"}, solution:{from:'g5',to:'f7'}, hint:'Find checkmate' }
+    ];
+
+    var BY_ID = {};
+    for (var pi = 0; pi < PUZZLES.length; pi++) BY_ID[PUZZLES[pi].id] = PUZZLES[pi];
+
+    function puzzleById(id) {
+        return Object.prototype.hasOwnProperty.call(BY_ID, String(id)) ? BY_ID[String(id)] : null;
+    }
+
+    return {
+        PUZZLES: PUZZLES,
+        puzzleById: puzzleById,
+        positionOf: positionOf,
+        legalMoves: legalMoves,
+        apply: apply,
+        inCheck: inCheck,
+        isCheckmate: isCheckmate,
+        matingMoves: matingMoves,
+        findMove: findMove,
+        isMatingMove: isMatingMove,
+        moveKey: moveKey,
+        validate: validate,
+        dailyPuzzle: dailyPuzzle,
+        sqXY: sqXY,
+        xySq: xySq
+    };
+})();
+// </chess-flex-engine>
+
+var CHESS_PUZZLES = ChessFlex.PUZZLES;
+
+// Solid glyphs for both colors (colored by CSS) with U+FE0E so phones draw
+// text, not the emoji pawn, and every square keeps the same size.
+var _CHESS_GLYPHS = { K:'\u265a\ufe0e', Q:'\u265b\ufe0e', R:'\u265c\ufe0e', B:'\u265d\ufe0e', N:'\u265e\ufe0e', P:'\u265f\ufe0e' };
+var _CHESS_NAMES = { K:'king', Q:'queen', R:'rook', B:'bishop', N:'knight', P:'pawn' };
+var _CHESS_PROMO_ORDER = ['Q', 'R', 'B', 'N'];
+
+function _chessCss() {
+    if (document.getElementById('chessFlexCss')) return;
+    var st = document.createElement('style');
+    st.id = 'chessFlexCss';
+    st.textContent =
+        '.cf-wrap{width:100%;max-width:400px;margin:0 auto;text-align:center;}' +
+        '@media (max-width:430px){.cf-wrap{max-width:none;}}' +
+        '.cf-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;aspect-ratio:1/1;margin:0 auto;border:2px solid var(--border,#444);border-radius:6px;overflow:hidden;box-sizing:border-box;touch-action:manipulation;user-select:none;-webkit-user-select:none;}' +
+        '.cf-sq{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;width:100%;height:100%;padding:0;margin:0;border:0;border-radius:0;font:inherit;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;}' +
+        '.cf-sq:focus-visible{box-shadow:inset 0 0 0 3px #3b82f6;}' +
+        '.cf-l{background:#f0d9b5;}.cf-d{background:#b58863;}' +
+        '.cf-last.cf-l{background:#f6e27a;}.cf-last.cf-d{background:#d9b94a;}' +
+        '.cf-sel{box-shadow:inset 0 0 0 4px #f7931a;}' +
+        '.cf-check{background:radial-gradient(circle,#ef4444 0%,rgba(239,68,68,.55) 45%,transparent 75%),#b58863;}' +
+        '.cf-dest::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:rgba(22,101,52,.5);pointer-events:none;}' +
+        '.cf-cap::after{content:"";position:absolute;inset:4%;border-radius:50%;border:4px solid rgba(22,101,52,.55);box-sizing:border-box;pointer-events:none;}' +
+        '.cf-hint{box-shadow:inset 0 0 0 4px #22c55e;}' +
+        '.cf-own{touch-action:none;}' +
+        '.cf-pc.cf-drag{position:relative;z-index:5;transition:none;}' +
+        '.cf-pc{font-size:min(8vw,36px);pointer-events:none;font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Noto Sans Symbols","DejaVu Sans","Arial Unicode MS",serif;font-variant-emoji:text;}' +
+        '.cf-w{color:#fff;-webkit-text-stroke:1px #222;text-shadow:0 1px 2px rgba(0,0,0,.6);}' +
+        '.cf-b{color:#151515;}' +
+        '.cf-co{position:absolute;font-size:9px;font-weight:700;line-height:1;pointer-events:none;opacity:.8;}' +
+        '.cf-l .cf-co{color:#b58863;}.cf-d .cf-co{color:#f0d9b5;}' +
+        '.cf-rk{top:2px;left:2px;}.cf-fl{bottom:2px;right:3px;}' +
+        '.cf-head{font-size:.7rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint,#999);margin-bottom:6px;}' +
+        '.cf-turn{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid #666;margin-right:6px;vertical-align:-1px;}' +
+        '.cf-msg{font-size:.8rem;font-weight:700;margin-top:8px;min-height:20px;}' +
+        '.cf-tip{font-size:.7rem;color:var(--text-faint,#999);margin-top:4px;}' +
+        '.cf-row{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap;}' +
+        '.cf-row .flex-btn{min-height:44px;padding:8px 14px;font-size:.75rem;}' +
+        '.cf-promo{display:flex;gap:8px;justify-content:center;margin-top:8px;}' +
+        '.cf-promo button{width:52px;height:52px;border-radius:10px;border:2px solid var(--accent,#f7931a);background:#f0d9b5;cursor:pointer;padding:0;}' +
+        '.cf-promo .cf-pc{font-size:34px;}';
+    document.head.appendChild(st);
 }
-function _chessApply(pieces, from, to) {
-    var next = Object.assign({}, pieces);
-    var p = next[from];
-    delete next[from];
-    next[to] = p;
-    return next;
-}
-function _chessIsMatingMove(pieces, turn, from, to) {
-    var p = pieces[from];
-    if (!p || p[0] !== turn) return false;
-    if (_chessLegalDests(pieces, from).indexOf(to) === -1) return false;
-    var after = _chessApply(pieces, from, to);
-    return _chessIsMate(after, turn === 'b' ? 'w' : 'b');
+
+function _chessUid() {
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser) return auth.currentUser.uid || '';
+    } catch (e) {}
+    return '';
 }
 
 function _chessDailyPuzzle(actionId) {
-    var seed = _flexDailySeed(actionId + '_chess');
-    return CHESS_PUZZLES[Math.abs(seed) % CHESS_PUZZLES.length];
+    // Same assignment the server checks: offset day + signed-in user.
+    var salt = (actionId || 'lightning') + '_chess';
+    return ChessFlex.dailyPuzzle(_flexTodayKey(), _chessUid(), salt);
+}
+
+// Kept for callers and tests: true when from→to (and promo) is a legal mate.
+function _chessIsMatingMove(pieces, turn, from, to, promo) {
+    return ChessFlex.isMatingMove({ pieces: pieces, turn: turn }, from, to, promo);
+}
+
+function _chessState(id) {
+    var wrap = document.getElementById('chess-wrap-' + id);
+    if (!wrap) return null;
+    var uid = _chessUid();
+    if (wrap._chess && wrap._chess.uid !== uid) wrap._chess = null;
+    if (!wrap._chess) {
+        var puzzle = _chessDailyPuzzle(id);
+        wrap._chess = {
+            puzzle: puzzle,
+            uid: uid,
+            pieces: Object.assign({}, puzzle.pieces),
+            selected: null,
+            legal: [],
+            flip: puzzle.turn === 'b',
+            last: null,
+            pending: null,
+            misses: 0,
+            hint: null,
+            solved: false,
+            busy: false
+        };
+    }
+    return wrap._chess;
+}
+
+function _chessSqLabel(sq, piece) {
+    if (!piece) return sq + ', empty';
+    return sq + ', ' + (piece[0] === 'w' ? 'white ' : 'black ') + _CHESS_NAMES[piece[1]];
 }
 
 function _chessRender(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    var selected = wrap._chessSelected || null;
-    var legal = wrap._chessLegal || [];
-    var pieces = Object.assign({}, puzzle.pieces);
-    if (wrap._chessPieces) pieces = wrap._chessPieces;
-    var flip = (typeof wrap._chessFlip === 'boolean') ? wrap._chessFlip : (puzzle.turn === 'b');
-    wrap._chessFlip = flip;
-    var ranks = flip ? ['1','2','3','4','5','6','7','8'] : _CHESS_RANKS.slice();
-    var files = flip ? _CHESS_FILES.slice().reverse() : _CHESS_FILES.slice();
-
-    var html = '<table style="border-collapse:collapse;margin:0 auto;user-select:none;touch-action:none;"><tbody>';
-    ranks.forEach(function(rank) {
-        html += '<tr>';
-        files.forEach(function(file) {
-            var sq = file + rank;
-            var fi = _CHESS_FILES.indexOf(file);
-            var ri = 8 - parseInt(rank, 10);
-            var light = (fi + ri) % 2 === 0;
-            var bg = selected === sq ? '#f7931a' :
-                     (legal.indexOf(sq) !== -1 ? (light ? '#cdd26a' : '#aaa23a') :
-                     (light ? '#f0d9b5' : '#b58863'));
-            var piece = pieces[sq];
-            var glyph = piece ? _CHESS_GLYPHS[piece] : '';
-            var color = piece ? (piece[0]==='w' ? '#fff' : '#000') : 'transparent';
-            var shadow = piece && piece[0]==='w' ? 'text-shadow:0 1px 2px rgba(0,0,0,0.8);' : '';
-            html += '<td data-sq="' + sq + '" style="width:40px;height:40px;text-align:center;vertical-align:middle;background:' + bg + ';font-size:1.55rem;line-height:40px;cursor:pointer;-webkit-tap-highlight-color:transparent;"><span style="color:' + color + ';' + shadow + 'pointer-events:none;">' + glyph + '</span></td>';
-        });
-        html += '</tr>';
-    });
-    html += '</tbody></table>';
+    var st = _chessState(id);
     var board = document.getElementById('chess-board-' + id);
-    if (board) board.innerHTML = html;
-
+    if (!st || !board) return;
+    _chessCss();
+    var turn = st.puzzle.turn;
+    var checkSq = null;
+    if (st.solved) {
+        var loser = turn === 'w' ? 'b' : 'w';
+        for (var k in st.pieces) if (st.pieces[k] === loser + 'K') checkSq = k;
+    }
+    var dests = {};
+    st.legal.forEach(function (mv) { dests[mv.to] = true; });
+    var html = '';
+    for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+            var x = st.flip ? 7 - c : c, y = st.flip ? r : 7 - r;
+            var sq = ChessFlex.xySq(x, y);
+            var piece = st.pieces[sq];
+            var cls = 'cf-sq ' + ((x + y) % 2 === 0 ? 'cf-d' : 'cf-l');
+            if (st.last && (st.last.from === sq || st.last.to === sq)) cls += ' cf-last';
+            if (st.selected === sq) cls += ' cf-sel';
+            if (st.hint === sq) cls += ' cf-hint';
+            if (checkSq === sq) cls += ' cf-check';
+            if (dests[sq]) cls += piece ? ' cf-cap' : ' cf-dest';
+            if (piece && piece[0] === turn && !st.solved) cls += ' cf-own';
+            html += '<button type="button" class="' + cls + '" data-sq="' + sq + '" aria-label="' + _chessSqLabel(sq, piece) + '"' + (st.solved ? ' disabled' : '') + '>';
+            if (c === 0) html += '<span class="cf-co cf-rk">' + (y + 1) + '</span>';
+            if (r === 7) html += '<span class="cf-co cf-fl">' + 'abcdefgh'[x] + '</span>';
+            if (piece) html += '<span class="cf-pc ' + (piece[0] === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[piece[1]] + '</span>';
+            html += '</button>';
+        }
+    }
+    board.innerHTML = html;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (promo) {
+        if (st.pending) {
+            promo.style.display = 'flex';
+            promo.innerHTML = _CHESS_PROMO_ORDER.map(function (p) {
+                return '<button type="button" data-promo="' + p + '" aria-label="Promote to ' + _CHESS_NAMES[p] + '"><span class="cf-pc ' + (turn === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[p] + '</span></button>';
+            }).join('');
+        } else {
+            promo.style.display = 'none';
+            promo.innerHTML = '';
+        }
+    }
     _chessWireBoard(id);
+}
+
+function _chessSelect(id, sq) {
+    var st = _chessState(id);
+    if (!st || st.solved || st.busy || !sq) return;
+    var piece = st.pieces[sq];
+    var turn = st.puzzle.turn;
+    if (st.pending) { st.pending = null; }
+    if (st.selected && st.selected !== sq) {
+        var moves = st.legal.filter(function (mv) { return mv.to === sq; });
+        if (moves.length) {
+            var from = st.selected;
+            st.selected = null;
+            st.legal = [];
+            if (moves[0].promo) {
+                st.pending = { from: from, to: sq };
+                _chessRender(id);
+                return;
+            }
+            _chessTryMove(id, from, sq, '');
+            return;
+        }
+    }
+    if (piece && piece[0] === turn && st.selected !== sq) {
+        st.selected = sq;
+        st.legal = ChessFlex.legalMoves({ pieces: st.pieces, turn: turn, castling: st.puzzle.castling || '', ep: st.puzzle.ep || null }, sq);
+        if (!st.legal.length) _chessSay(id, 'That piece has no legal moves.', 'var(--text-muted)');
+    } else {
+        st.selected = null;
+        st.legal = [];
+    }
+    _chessRender(id);
 }
 
 function _chessWireBoard(id) {
     var board = document.getElementById('chess-board-' + id);
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!board || !wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    if (!wrap._chessPieces) wrap._chessPieces = Object.assign({}, puzzle.pieces);
-
-    // Replace the board node so each render starts with clean listeners
-    var fresh = board.cloneNode(true);
-    board.parentNode.replaceChild(fresh, board);
-    board = fresh;
-
-    function sqOf(td) { return td ? td.getAttribute('data-sq') : null; }
-    function tdFromEvent(e) {
-        var el = e.target;
-        while (el && el.tagName !== 'TD') el = el.parentElement;
-        return el;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (!board || board._chessWired) return;
+    board._chessWired = true;
+    function sqAt(el) {
+        while (el && el !== board && !(el.getAttribute && el.getAttribute('data-sq'))) el = el.parentNode;
+        return el && el !== board && el.getAttribute ? el.getAttribute('data-sq') : null;
     }
-
-    function onSelect(sq) {
-        if (!sq) return;
-        var piece = wrap._chessPieces[sq];
-        var movingColor = puzzle.turn || 'w';
-        if (piece && piece[0] === movingColor) {
-            wrap._chessSelected = sq;
-            wrap._chessLegal = _chessLegalDests(wrap._chessPieces, sq);
-            _chessRender(id);
-            return;
-        }
-        if (wrap._chessSelected && wrap._chessLegal && wrap._chessLegal.indexOf(sq) !== -1) {
-            var from = wrap._chessSelected;
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessTryMove(id, from, sq);
-            return;
-        }
-        // Tap empty/enemy with no legal target: clear selection
-        if (wrap._chessSelected) {
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessRender(id);
-        }
-    }
-
-    board.addEventListener('click', function(e) {
-        var td = tdFromEvent(e);
-        if (!td) return;
-        onSelect(sqOf(td));
+    board.addEventListener('click', function (e) {
+        if (board._chessDragged) { board._chessDragged = false; return; }
+        _chessSelect(id, sqAt(e.target));
     });
-
-    // Touch: treat as tap-to-move (more reliable than drag on phones)
-    var touchSq = null, touchMoved = false, touchX = 0, touchY = 0;
-    board.addEventListener('touchstart', function(e) {
-        var t = e.touches[0];
-        touchX = t.clientX; touchY = t.clientY; touchMoved = false;
-        var el = document.elementFromPoint(t.clientX, t.clientY);
-        var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-        touchSq = sqOf(td);
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchmove', function(e) {
-        var t = e.touches[0];
-        if (Math.abs(t.clientX - touchX) > 12 || Math.abs(t.clientY - touchY) > 12) touchMoved = true;
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchend', function(e) {
-        e.preventDefault();
-        if (touchMoved) {
-            // Allow short drag onto a destination square
-            var t = e.changedTouches[0];
-            var el = document.elementFromPoint(t.clientX, t.clientY);
-            var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-            var toSq = sqOf(td);
-            if (touchSq && toSq && touchSq !== toSq) {
-                wrap._chessSelected = touchSq;
-                wrap._chessLegal = _chessLegalDests(wrap._chessPieces, touchSq);
-                onSelect(toSq);
-            }
-        } else if (touchSq) {
-            onSelect(touchSq);
+    // Drag: the piece follows the pointer (mouse or touch), snaps to a legal
+    // square on release and slides back otherwise. Taps still work. Only your
+    // own pieces take the touch (touch-action:none), so the page still scrolls
+    // from empty squares and the other side's pieces.
+    var drag = null;
+    function pieceEl(sq) {
+        return board.querySelector('[data-sq="' + sq + '"] .cf-pc');
+    }
+    function dropDrag() {
+        if (drag && drag.el) { drag.el.classList.remove('cf-drag'); drag.el.style.transform = ''; }
+        drag = null;
+    }
+    board.addEventListener('pointerdown', function (e) {
+        var st = _chessState(id);
+        var sq = sqAt(e.target);
+        drag = null;
+        if (!st || st.solved || st.busy || !sq || !st.pieces[sq] || st.pieces[sq][0] !== st.puzzle.turn) return;
+        drag = { sq: sq, x: e.clientX, y: e.clientY, el: null };
+        try { board.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    board.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.el) {
+            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            var st = _chessState(id);
+            if (st && st.selected !== drag.sq) _chessSelect(id, drag.sq);
+            drag.el = pieceEl(drag.sq);
+            if (!drag.el) { drag = null; return; }
+            drag.el.classList.add('cf-drag');
         }
-        touchSq = null;
-    }, {passive: false});
+        drag.el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    board.addEventListener('pointercancel', dropDrag);
+    board.addEventListener('pointerup', function (e) {
+        if (!drag) return;
+        var from = drag.sq, moved = !!drag.el, el = drag.el;
+        drag = null;
+        var hit = document.elementFromPoint(e.clientX, e.clientY);
+        var upSq = hit && board.contains(hit) ? sqAt(hit) : null;
+        if (!upSq || upSq === from) {
+            if (moved) {
+                board._chessDragged = true;
+                setTimeout(function () { board._chessDragged = false; }, 0);
+                el.classList.remove('cf-drag');
+                el.style.transition = 'transform .15s ease';
+                el.style.transform = '';
+            }
+            return;
+        }
+        var st = _chessState(id);
+        if (!st) return;
+        board._chessDragged = true;
+        setTimeout(function () { board._chessDragged = false; }, 0);
+        if (st.selected !== from) _chessSelect(id, from);
+        var legal = st.legal.some(function (mv) { return mv.to === upSq; });
+        if (!legal && el && el.isConnected) {
+            // Illegal square: slide back and keep the piece selected.
+            el.classList.remove('cf-drag');
+            el.style.transition = 'transform .15s ease';
+            el.style.transform = '';
+            return;
+        }
+        _chessSelect(id, upSq);
+    });
+    if (promo) {
+        promo.addEventListener('click', function (e) {
+            var el = e.target;
+            while (el && el !== promo && !(el.getAttribute && el.getAttribute('data-promo'))) el = el.parentNode;
+            var p = el && el !== promo ? el.getAttribute('data-promo') : null;
+            var st = _chessState(id);
+            if (!p || !st || !st.pending) return;
+            var mv = st.pending;
+            st.pending = null;
+            _chessTryMove(id, mv.from, mv.to, p);
+        });
+    }
 }
 
-function _chessTryMove(id, from, to) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
+function _chessSay(id, text, color) {
     var msgEl = document.getElementById('chess-msg-' + id);
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.style.color = color || 'var(--text-muted)';
+}
+
+function _chessTryMove(id, from, to, promo) {
+    var st = _chessState(id);
+    if (!st || st.solved) return;
+    var puzzle = st.puzzle;
     var turn = puzzle.turn || 'w';
-    var pieces = wrap._chessPieces || puzzle.pieces;
-    var isCorrect = _chessIsMatingMove(pieces, turn, from, to);
-    // Still accept the authored solution if the light engine ever disagrees
-    if (!isCorrect && from === puzzle.solution.from && to === puzzle.solution.to) isCorrect = true;
-    if (isCorrect) {
-        wrap._chessPieces[to] = wrap._chessPieces[from];
-        delete wrap._chessPieces[from];
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        _chessRender(id);
-        var winGlyph = (turn === 'b') ? '\u265a' : '\u2654';
-        if (msgEl) { msgEl.textContent = winGlyph + ' Checkmate! +5 XP'; msgEl.style.color = '#22c55e'; }
-        setTimeout(function() { _flexMarkDone(id, function() { _flexCardSuccess(id); }); }, 600);
-    } else {
-        var legal = _chessLegalDests(pieces, from);
-        if (msgEl) {
-            msgEl.textContent = legal.indexOf(to) === -1 ? 'That move is not legal — try again!' : 'Not checkmate — try again!';
-            msgEl.style.color = '#ef4444';
-        }
-        wrap._chessPieces = Object.assign({}, puzzle.pieces);
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        var board = document.getElementById('chess-board-' + id);
-        if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function() { board.style.animation = ''; }, 400); }
-        setTimeout(function() {
-            _chessRender(id);
-            if (msgEl) { msgEl.textContent = puzzle.hint ? 'Hint: ' + puzzle.hint : 'Find the checkmate in one move.'; msgEl.style.color = 'var(--text-muted)'; }
-        }, 450);
+    var legal = ChessFlex.findMove(puzzle, from, to, promo);
+    var isCorrect = !!legal && ChessFlex.isMatingMove(puzzle, from, to, promo);
+    var pos = ChessFlex.positionOf(puzzle);
+    if (legal) {
+        st.pieces = ChessFlex.apply(pos, legal).pieces;
+        st.last = { from: from, to: to };
     }
+    st.selected = null;
+    st.legal = [];
+    if (isCorrect) {
+        st.solved = true;
+        st.hint = null;
+        _chessRender(id);
+        _chessSay(id, (turn === 'b' ? '\u265a\ufe0e' : '\u2654\ufe0e') + ' Checkmate! +5 XP', '#22c55e');
+        var claim = { chessMove: { puzzleId: puzzle.id, from: from, to: to, promo: promo ? String(promo).toLowerCase() : '' } };
+        setTimeout(function () { _flexMarkDone(id, function () { _flexCardSuccess(id); }, claim); }, 900);
+        return;
+    }
+    st.misses++;
+    st.busy = true;
+    _chessRender(id);
+    var check = legal && ChessFlex.inCheck(ChessFlex.apply(pos, legal), turn === 'w' ? 'b' : 'w');
+    _chessSay(id, !legal ? 'That move is not legal. Try again!' : (check ? 'Check, but the king can escape. Try again!' : 'Not checkmate. Try again!'), '#ef4444');
+    var board = document.getElementById('chess-board-' + id);
+    if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function () { board.style.animation = ''; }, 400); }
+    setTimeout(function () {
+        st.busy = false;
+        st.pieces = Object.assign({}, puzzle.pieces);
+        st.last = null;
+        // After two misses, outline the piece that delivers mate.
+        if (st.misses >= 2) {
+            var mates = ChessFlex.matingMoves(puzzle);
+            if (mates.length) st.hint = mates[0].from;
+        }
+        _chessRender(id);
+        _chessSay(id, st.hint ? 'Hint: the outlined piece gives checkmate.' : 'Look for a check that leaves the king no escape.', 'var(--text-muted)');
+    }, 900);
 }
 
 function _chessToggleFlip(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    wrap._chessFlip = !(wrap._chessFlip === true);
-    wrap._chessSelected = null;
-    wrap._chessLegal = null;
+    var st = _chessState(id);
+    if (!st) return;
+    st.flip = !st.flip;
+    st.selected = null;
+    st.legal = [];
     _chessRender(id);
 }
 
 function _chessStart(id) {
     var wrap = document.getElementById('chess-wrap-' + id);
     if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    wrap._chessPieces = Object.assign({}, puzzle.pieces);
-    wrap._chessSelected = null;
+    wrap._chess = null;
+    var st = _chessState(id);
     _chessRender(id);
-    var msgEl = document.getElementById('chess-msg-' + id);
-    // hint shown only after wrong move, not on load
+    _chessSay(id, (st.puzzle.turn === 'b' ? 'Black' : 'White') + ' to move. Find checkmate in one.', 'var(--text-muted)');
 }
 
 function _flexWireInteractions() {
