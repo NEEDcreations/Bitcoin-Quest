@@ -112,7 +112,9 @@ test('callable reads premium_entitlements only on bq-originals and gates daily +
     assert.ok(src.includes('ch22Gate.ch22CreditCheck('));
     assert.strictEqual((src.match(/presenceFresh: freshOk && stationOk && ch22Ok/g) || []).length, 2);
     assert.strictEqual((src.match(/creditOk: creditOk && ch22Ok/g) || []).length, 2);
-    assert.ok(src.includes('youtubeCatalog.youtubeCredit(videoId)'));
+    // Live gh-pages allowlist (enforced) replaced #507's log-only catalog check.
+    assert.ok(src.includes('youtubeAllow.isAllowed(videoId)'));
+    assert.ok(!src.includes('youtubeCatalog.youtubeCredit(videoId)'));
     // Never trust the users mirror for the server decision.
     assert.strictEqual(/user\.premium\s*&&\s*user\.premium\.active/.test(src), false);
 });
@@ -120,8 +122,12 @@ test('callable reads premium_entitlements only on bq-originals and gates daily +
 test('server YouTube list matches the client catalog exactly', function () {
     const ids = exporter.youtubeIdsFromSource(read('timechain-tv.js'));
     const bundled = JSON.parse(read('functions/src/tctvYoutubeIds.json'));
-    assert.deepStrictEqual(bundled, ids);
-    assert.strictEqual(catalog.catalogSize(), ids.length);
+    // Live list = client catalog + tctvYoutubeIds.extra.json (reliability ids, live generator).
+    const extra = JSON.parse(read('functions/src/tctvYoutubeIds.extra.json'));
+    const expected = Array.from(new Set(ids.concat(extra))).sort();
+    assert.deepStrictEqual(bundled, expected);
+    ids.forEach(function (id) { assert.ok(bundled.indexOf(id) !== -1, 'catalog id missing: ' + id); });
+    assert.strictEqual(catalog.catalogSize(), expected.length);
     assert.ok(ids.length > 7000);
 });
 

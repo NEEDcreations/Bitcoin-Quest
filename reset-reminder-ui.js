@@ -258,7 +258,7 @@
             return waitForPush(4000);
         }
         var s = document.createElement('script');
-        s.src = '/notifications.js?v=20261210_v2860';
+        s.src = '/notifications.js?v=20261220_v2882';
         s.async = true;
         document.body.appendChild(s);
         return waitForPush(4000);

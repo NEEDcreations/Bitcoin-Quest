@@ -1,7 +1,16 @@
 // Seasonal / event background themes for the Bitcoin Quest homepage.
-// Date-gated in America/New_York. Only the Christmas tree is implemented
-// today (Dec 1–31). Jan 3 (Genesis block / whitepaper) is reserved in the
-// map for a later pass — do not apply it yet.
+// Date-gated in America/New_York. The Christmas tree runs Dec 1-31, and the
+// Genesis Block Day whitepaper theme runs on Jan 3.
+//
+// Genesis Block Day theme (Jan 3, every year):
+//  - Faint typeset Bitcoin whitepaper excerpt (inline SVG, no network) behind
+//    the homepage content. z-index -1 inside the isolated #home, so it never
+//    covers the daily UI or Satoshi's Favor banner; pointer-events: none.
+//  - Compact Genesis Block Day badge in the seasonal slot above Today:
+//    "Genesis Block Day: Jan 3, 2009 → Jan 3, <year> (<n>th anniversary of
+//    the Genesis Block)". Static, no animation.
+//  - ?theme=genesis forces the theme on any date (staging preview). It wins
+//    over the Christmas tree in December.
 //
 // Christmas theme:
 //  - Compact inline SVG tree (fully visible, ~140–180px on mobile) in the
@@ -27,6 +36,10 @@
     var ROOT_ID = 'seasonalThemeRoot';
     var CONTROLS_ID = 'seasonalThemeControls';
     var SNOW_ID = 'seasonalSnow';
+    var GENESIS_BG_ID = 'genesisWhitepaperBg';
+    var GENESIS_BADGE_ID = 'genesisDayBadge';
+    var GENESIS_CLASS = 'has-genesis-theme';
+    var GENESIS_YEAR = 2009;
     var COUNT_ID = 'seasonalCountdown';
     var TOGGLE_ID = 'seasonalMelodyToggle';
     var MUTE_KEY = 'bq_seasonal_melody_muted';
@@ -52,14 +65,14 @@
             apply: applyChristmasTree
         },
         {
-            // Reserved for a later pass: faint Bitcoin whitepaper behind the
-            // homepage on Genesis Block day (January 3). Not implemented.
+            // Faint Bitcoin whitepaper behind the homepage on Genesis Block
+            // Day (January 3, every year), plus the anniversary badge.
             id: 'genesis-whitepaper',
             name: 'Genesis Block',
             start: { month: 1, day: 3 },
             end: { month: 1, day: 3 },
             timeZone: TZ,
-            apply: null
+            apply: applyGenesisWhitepaper
         }
     ];
 
@@ -204,6 +217,28 @@
         '}',
         '@media (min-width:1280px){',
         '#bqPhoneLogo{display:none !important;}',
+        '}',
+        /* Genesis Block Day (Jan 3): whitepaper layer behind homepage content. */
+        '#home.' + GENESIS_CLASS + '{position:relative;isolation:isolate;}',
+        '#' + GENESIS_BG_ID + '{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden;',
+        'display:flex;justify-content:center;align-items:flex-start;contain:paint;}',
+        '#' + GENESIS_BG_ID + ' svg{display:block;width:min(760px,96%);height:auto;margin-top:8px;opacity:.10;}',
+        '#' + GENESIS_BG_ID + ' text{fill:#f8fafc;}',
+        '[data-theme="light"] #' + GENESIS_BG_ID + ' svg{opacity:.11;}',
+        '[data-theme="light"] #' + GENESIS_BG_ID + ' text{fill:#1e293b;}',
+        '.oled-theme #' + GENESIS_BG_ID + ' svg{opacity:.09;}',
+        '#' + GENESIS_BADGE_ID + '{',
+        'display:inline-block;max-width:100%;margin:0;padding:5px 12px;border-radius:999px;box-sizing:border-box;',
+        'background:#1c1206;color:#ffd9a3;border:1px solid #F7931A;',
+        'font-weight:800;font-size:0.8rem;line-height:1.35;letter-spacing:.01em;',
+        'font-family:Segoe UI,system-ui,sans-serif;text-align:center;pointer-events:none;',
+        'box-shadow:0 2px 10px rgba(247,147,26,.22);}',
+        '[data-theme="light"] #' + GENESIS_BADGE_ID + '{background:#fff4e3;color:#5a2e00;border-color:#c86a00;}',
+        '@media (max-width:420px){',
+        '#' + GENESIS_BADGE_ID + '{font-size:0.72rem;padding:4px 10px;}',
+        '}',
+        '@media (prefers-reduced-motion:reduce){',
+        '#' + GENESIS_BG_ID + ',#' + GENESIS_BG_ID + ' *,#' + GENESIS_BADGE_ID + '{animation:none!important;transition:none!important;}',
         '}'
     ].join('');
 
@@ -467,8 +502,14 @@
         return false;
     }
 
+    // Set once the player presses the Christmas bell to unmute while the
+    // app-wide sound is off. That press is an explicit request for the
+    // Christmas music, so it plays for this page visit without turning the
+    // app sound setting back on. A fresh page load follows the app setting.
+    var bellOverride = false;
+
     function melodyMuted() {
-        if (appAudioOff()) return true;
+        if (appAudioOff() && !bellOverride) return true;
         try {
             return typeof localStorage !== 'undefined' && localStorage.getItem(MUTE_KEY) === '1';
         } catch (e) {
@@ -526,15 +567,22 @@
             btn.addEventListener('click', function (ev) {
                 ev.preventDefault();
                 ev.stopPropagation();
-                audio.unlocked = true;
-                if (melodyMuted()) setMelodyMuted(false);
-                else if (!audio.playing) startMelody();
-                else setMelodyMuted(true);
+                onTogglePress();
             });
         }
         if (parent && parent.appendChild) parent.appendChild(btn);
         paintToggle(doc);
         return btn;
+    }
+
+    function onTogglePress() {
+        audio.unlocked = true;
+        if (melodyMuted()) {
+            if (appAudioOff()) bellOverride = true;
+            setMelodyMuted(false);
+        }
+        else if (!audio.playing) startMelody();
+        else setMelodyMuted(true);
     }
 
     function ensureAudio() {
@@ -797,6 +845,150 @@
         return { parent: home, before: null };
     }
 
+
+    function ordinal(n) {
+        var m100 = n % 100;
+        var m10 = n % 10;
+        if (m100 >= 11 && m100 <= 13) return n + 'th';
+        if (m10 === 1) return n + 'st';
+        if (m10 === 2) return n + 'nd';
+        if (m10 === 3) return n + 'rd';
+        return n + 'th';
+    }
+
+    // Year of the Jan 3 the badge talks about: the current year up to and
+    // including Jan 3 (ET), otherwise the coming Jan 3.
+    function genesisTargetYear(date) {
+        var p = dateParts(date, TZ);
+        if (p.month === 1 && p.day <= 3) return p.year;
+        return p.year + 1;
+    }
+
+    function genesisBadgeText(date) {
+        var year = genesisTargetYear(date);
+        var n = year - GENESIS_YEAR;
+        return 'Genesis Block Day: Jan 3, ' + GENESIS_YEAR + ' \u2192 Jan 3, ' + year +
+            ' (' + ordinal(n) + ' anniversary of the Genesis Block)';
+    }
+
+    function previewThemeParam(search) {
+        if (search == null) {
+            try {
+                search = (typeof location !== 'undefined' && location) ? location.search : '';
+            } catch (e) { search = ''; }
+        }
+        var m = /[?&]theme=([^&#]*)/.exec(String(search || ''));
+        if (!m) return '';
+        try { return decodeURIComponent(m[1]).toLowerCase(); } catch (e) { return m[1].toLowerCase(); }
+    }
+
+    function findTheme(id) {
+        var i;
+        for (i = 0; i < THEMES.length; i++) {
+            if (THEMES[i].id === id && typeof THEMES[i].apply === 'function') return THEMES[i];
+        }
+        return null;
+    }
+
+    // ?theme=genesis previews Genesis Block Day on any date.
+    function resolveTheme(date, search) {
+        if (previewThemeParam(search) === 'genesis') {
+            var g = findTheme('genesis-whitepaper');
+            if (g) return g;
+        }
+        return activeTheme(date);
+    }
+
+    function xmlEscape(t) {
+        return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    var WHITEPAPER_LINES = [
+        ['t', 'Bitcoin: A Peer-to-Peer Electronic Cash System'],
+        ['a', 'Satoshi Nakamoto'],
+        ['h', 'Abstract'],
+        ['p', 'A purely peer-to-peer version of electronic cash would allow online'],
+        ['p', 'payments to be sent directly from one party to another without going'],
+        ['p', 'through a financial institution. Digital signatures provide part of the'],
+        ['p', 'solution, but the main benefits are lost if a trusted third party is still'],
+        ['p', 'required to prevent double-spending.'],
+        ['h', '1. Introduction'],
+        ['p', 'Commerce on the Internet has come to rely almost exclusively on financial'],
+        ['p', 'institutions serving as trusted third parties to process electronic payments.'],
+        ['h', '2. Transactions'],
+        ['p', 'We define an electronic coin as a chain of digital signatures.'],
+        ['h', '3. Timestamp Server'],
+        ['p', 'The solution we propose begins with a timestamp server.'],
+        ['h', '4. Proof-of-Work'],
+        ['p', 'To implement a distributed timestamp server on a peer-to-peer basis, we'],
+        ['p', 'will need to use a proof-of-work system.'],
+        ['h', '5. Network'],
+        ['p', '1) New transactions are broadcast to all nodes.'],
+        ['h', '11. Calculations'],
+        ['p', 'The race between the honest chain and an attacker chain can be'],
+        ['p', 'characterized as a Binomial Random Walk.'],
+        ['f', 'The Times 03/Jan/2009 Chancellor on brink of second bailout for banks']
+    ];
+
+    function genesisWhitepaperSvg() {
+        var out = ['<svg viewBox="0 0 760 1040" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false" preserveAspectRatio="xMidYMin meet">'];
+        out.push('<rect x="20" y="10" width="720" height="1020" rx="6" fill="none" stroke="#F7931A" stroke-width="2" opacity=".5"/>');
+        var y = 80;
+        var i, kind, text, size, weight, anchor, x, family;
+        for (i = 0; i < WHITEPAPER_LINES.length; i++) {
+            kind = WHITEPAPER_LINES[i][0];
+            text = xmlEscape(WHITEPAPER_LINES[i][1]);
+            size = 17; weight = '400'; anchor = 'start'; x = 70;
+            family = 'Georgia,Times New Roman,serif';
+            if (kind === 't') { size = 30; weight = '700'; anchor = 'middle'; x = 380; y += 10; }
+            else if (kind === 'a') { size = 19; anchor = 'middle'; x = 380; y += 14; }
+            else if (kind === 'h') { size = 20; weight = '700'; y += 22; }
+            else if (kind === 'f') { size = 15; anchor = 'middle'; x = 380; y += 30; family = 'Courier New,monospace'; }
+            else { y += 4; }
+            out.push('<text x="' + x + '" y="' + y + '" font-family="' + family + '" font-size="' + size +
+                '" font-weight="' + weight + '" text-anchor="' + anchor + '">' + text + '</text>');
+            y += size + 12;
+        }
+        out.push('</svg>');
+        return out.join('');
+    }
+
+    function applyGenesisWhitepaper(home, doc, date) {
+        doc = doc || document;
+        ensureStyles(doc);
+        var stale = doc.getElementById ? doc.getElementById(GENESIS_BG_ID) : null;
+        if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+        var bg = doc.createElement('div');
+        bg.id = GENESIS_BG_ID;
+        bg.setAttribute('aria-hidden', 'true');
+        bg.setAttribute('data-seasonal-theme', 'genesis-whitepaper');
+        bg.innerHTML = genesisWhitepaperSvg();
+        if (home && home.insertBefore) home.insertBefore(bg, home.firstChild || null);
+        else if (home && home.appendChild) home.appendChild(bg);
+
+        // Reuse the seasonal slot above Today for the compact badge, so the
+        // badge sits in the homepage flow and never covers the daily UI.
+        var slot = doc.getElementById ? doc.getElementById(SLOT_ID) : null;
+        if (slot && slot.parentNode) slot.parentNode.removeChild(slot);
+        slot = doc.createElement('div');
+        slot.id = SLOT_ID;
+        var badge = doc.createElement('div');
+        badge.id = GENESIS_BADGE_ID;
+        badge.setAttribute('data-seasonal-theme', 'genesis-whitepaper');
+        badge.textContent = genesisBadgeText(date);
+        slot.appendChild(badge);
+        var anchor = themeInsertAnchor(home, doc);
+        if (anchor.parent && anchor.before && anchor.parent.insertBefore) {
+            anchor.parent.insertBefore(slot, anchor.before);
+        } else if (anchor.parent && anchor.parent.appendChild) {
+            anchor.parent.appendChild(slot);
+        } else if (home && home.appendChild) {
+            home.appendChild(slot);
+        }
+        if (home && home.classList) home.classList.add(GENESIS_CLASS);
+        return bg;
+    }
+
     function applyChristmasTree(home, doc) {
         doc = doc || document;
         rescuePhoneLogo(doc);
@@ -852,7 +1044,8 @@
             homeObserver = null;
         }
         rescuePhoneLogo(doc);
-        var ids = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID];
+        if (home && home.classList) home.classList.remove(GENESIS_CLASS);
+        var ids = [SLOT_ID, ROOT_ID, CONTROLS_ID, SNOW_ID, COUNT_ID, TOGGLE_ID, GENESIS_BG_ID, GENESIS_BADGE_ID];
         var i, el;
         for (i = 0; i < ids.length; i++) {
             el = doc.getElementById(ids[i]);
@@ -861,7 +1054,7 @@
         if (home && home.classList) home.classList.remove('has-seasonal-theme');
     }
 
-    function boot(date, doc) {
+    function boot(date, doc, search) {
         doc = doc || (typeof document !== 'undefined' ? document : null);
         if (!doc) return null;
         var home = doc.getElementById('home');
@@ -869,9 +1062,9 @@
         clearTheme(home, doc);
         ensureStyles(doc);
         ensurePhoneLogo(doc);
-        var theme = activeTheme(date);
+        var theme = resolveTheme(date, search);
         if (!theme) return null;
-        theme.apply(home, doc);
+        theme.apply(home, doc, date || new Date());
         home.classList.add('has-seasonal-theme');
         return theme.id;
     }
@@ -894,6 +1087,11 @@
         appAudioOff: appAudioOff,
         melodyMuted: melodyMuted,
         applyChristmasTree: applyChristmasTree,
+        applyGenesisWhitepaper: applyGenesisWhitepaper,
+        genesisBadgeText: genesisBadgeText,
+        genesisTargetYear: genesisTargetYear,
+        previewThemeParam: previewThemeParam,
+        resolveTheme: resolveTheme,
         boot: boot,
         clearTheme: clearTheme,
         _testMelody: {
@@ -908,6 +1106,7 @@
                 audio.allNodes = [];
                 audio.gen = 0;
                 audio.AC = opts.AC || null;
+                bellOverride = false;
                 audio.testDoc = opts.doc || null;
                 audio.unlocked = opts.unlocked !== false;
                 try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
@@ -922,12 +1121,15 @@
                 audio.playing = false;
                 audio.unlocked = false;
                 audio.AC = null;
+                bellOverride = false;
                 audio.testDoc = null;
                 try { if (typeof localStorage !== 'undefined') localStorage.removeItem(MUTE_KEY); } catch (e) {}
             },
             start: startMelody,
             stop: stopMelody,
             setMuted: setMelodyMuted,
+            press: onTogglePress,
+            placeToggle: placeToggle,
             setUnlocked: function (v) { audio.unlocked = !!v; },
             state: function () {
                 return {

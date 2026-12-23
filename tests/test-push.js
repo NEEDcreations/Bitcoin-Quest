@@ -120,7 +120,7 @@ test('client and workers share the safe push path', function() {
     assert.ok(sw.includes('clients.matchAll'));
     assert.ok(sw.includes('navigate'));
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2497'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2873'"));
     assert.ok(!sw.includes('btc-archive-v2438'));
     assert.ok(!sw.includes('btc-archive-v2437'));
     assert.ok(!sw.includes('btc-archive-v2436'));
@@ -444,7 +444,11 @@ function withPushAdmin(seed, fn) {
         return original.apply(this, arguments);
     };
     const pushPath = require.resolve('../functions/src/push');
+    // push.js reads admin through the firebaseAdmin shim, which captured
+    // firebase-admin when it first loaded. Drop it so the mock applies.
+    const shimPath = require.resolve('../functions/src/firebaseAdmin');
     delete require.cache[pushPath];
+    delete require.cache[shimPath];
     return Promise.resolve().then(function() {
         const push = require('../functions/src/push');
         const pvpFlow = require('../functions/src/pvpFlow');
@@ -457,6 +461,7 @@ function withPushAdmin(seed, fn) {
     }).finally(function() {
         Module._load = original;
         delete require.cache[pushPath];
+        delete require.cache[shimPath];
     });
 }
 

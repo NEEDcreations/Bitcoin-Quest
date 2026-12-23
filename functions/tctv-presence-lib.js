@@ -202,6 +202,29 @@ function advanceViewCursor(cursorMs, nowMs, newestMs, batchSize, limit) {
     return next;
 }
 
+// Per-channel view counts live in tctv_stats/channel_views. The backfill
+// writes backfilledThroughMs. A tune whose server ts is at or before that
+// moment is already inside the backfill, so the minute job must not add it
+// again. Before the backfill runs there is no cutoff and every new tune adds.
+function channelViewCutoffMs(channelDoc) {
+    if (!channelDoc || typeof channelDoc !== 'object') return null;
+    const v = channelDoc.backfilledThroughMs;
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
+    return null;
+}
+
+// tunes: [{ station, ts }] for each newly counted tune doc.
+// Returns { station: count } to add.
+function channelViewAdds(tunes, cutoffMs) {
+    const adds = {};
+    (tunes || []).forEach(function (t) {
+        if (!t || !isTctvStation(t.station)) return;
+        if (cutoffMs != null && typeof t.ts === 'number' && t.ts <= cutoffMs) return;
+        adds[t.station] = (adds[t.station] || 0) + 1;
+    });
+    return adds;
+}
+
 module.exports = {
     FRESH_MS,
     STALE_MS,
@@ -225,4 +248,6 @@ module.exports = {
     addedViews,
     nextPeak,
     advanceViewCursor,
+    channelViewCutoffMs,
+    channelViewAdds,
 };
