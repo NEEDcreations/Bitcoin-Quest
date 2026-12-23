@@ -9472,6 +9472,12 @@ async function settlePvpMatch(matchId, after) {
                 const streak = pvpFlow.planStreakUpdate(pvpUser.pvpWinStreak, pvpUser.pvpBestStreak, p.outcome, p.leaver === true);
                 upd.pvpWinStreak = streak.pvpWinStreak;
                 upd.pvpBestStreak = streak.pvpBestStreak;
+                // Badge-only totals: public matches advance them, ranked private
+                // matches freeze them, so ranked-room wins never unlock a badge.
+                const badgeKind = privateNoRewards
+                    ? (pvpPrivateRooms.matchCountsOnLeaderboard(keyData) ? 'ranked' : 'none')
+                    : 'public';
+                Object.assign(upd, pvpPrivateRooms.planBadgeTotals(pvpUser, badgeKind, p, pvpFlow.planStreakUpdate));
             }
             if (ticket.tickets > 0) upd.orangeTickets = admin.firestore.FieldValue.increment(ticket.tickets);
             if (Object.keys(upd).length) tx.update(userRefs[i], upd);

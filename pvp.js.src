@@ -79,6 +79,10 @@
     }
 
     function serverPvpWins() {
+        // Badge-only wins (public matches only) once the server has written them.
+        if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpBadgeWins === 'number') {
+            return currentUser.pvpBadgeWins || 0;
+        }
         if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpWins === 'number') {
             return currentUser.pvpWins || 0;
         }
@@ -1888,6 +1892,9 @@
                     var d = doc.data() || {};
                     var wins = d.pvpWins || 0;
                     var losses = d.pvpLosses || 0;
+                    if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid && typeof d.pvpBadgeWins === 'number') {
+                        currentUser.pvpBadgeWins = d.pvpBadgeWins;
+                    }
                     if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid) {
                         currentUser.pvpWins = wins;
                         currentUser.pvpLosses = losses;

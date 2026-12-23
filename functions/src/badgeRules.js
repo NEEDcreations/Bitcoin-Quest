@@ -534,6 +534,10 @@ function meets(rule, user, ctx) {
     const bag = ctx || {};
     if (src.type === 'counter') {
         let value = Number(badgeTiers.fieldValue(data, src.field) || 0);
+        // PvP win / streak badges read the badge-only totals (public matches
+        // only) once a player has them; absent = same as the public totals.
+        if (src.field === 'pvpWins' && typeof data.pvpBadgeWins === 'number') value = Number(data.pvpBadgeWins) || 0;
+        if (src.field === 'pvpBestStreak' && typeof data.pvpBadgeBestStreak === 'number') value = Number(data.pvpBadgeBestStreak) || 0;
         if (src.field === 'channelsVisited' && Array.isArray(data.visitedChannelsList)) {
             value = Math.max(value, data.visitedChannelsList.length);
         }

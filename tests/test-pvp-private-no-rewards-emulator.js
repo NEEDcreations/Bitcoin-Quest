@@ -46,10 +46,11 @@ function test(name, fn) { queue.push([name, fn]); }
 function ctx(uid) {
     return { auth: { uid: uid, token: { admin: true, firebase: { sign_in_provider: 'password' }, auth_time: Math.floor(Date.now() / 1000) } }, app: { appId: 'test' } };
 }
-const PLAYERS = ['hostA', 'oppB', 'oppC', 'pubA', 'pubB', 'swapA', 'swapB', 'concA', 'concB', 'dayA', 'dayB'];
+const PLAYERS = ['hostA', 'oppB', 'oppC', 'pubA', 'pubB', 'swapA', 'swapB', 'concA', 'concB', 'dayA', 'dayB', 'bdgA', 'bdgB', 'bdgC', 'tixA', 'tixB'];
 async function seed() {
     for (const uid of PLAYERS) {
-        try { await admin.auth().createUser({ uid: uid, email: uid + '@example.test', emailVerified: true }); } catch (e) { if (e.code !== 'auth/uid-already-exists') throw e; }
+        // A phone sign-in on record, so awardBadge's guest gate treats them as signed in.
+        try { await admin.auth().createUser({ uid: uid, email: uid + '@example.test', emailVerified: true, phoneNumber: '+1555' + String(1000000 + PLAYERS.indexOf(uid)).slice(0, 7) }); } catch (e) { if (e.code !== 'auth/uid-already-exists') throw e; }
         await db.collection('users').doc(uid).set({ signInLinks: ['nostr'], username: 'Player' + uid, points: 100, weeklyXP: 100, monthlyXP: 100, orangeTickets: 0 });
     }
 }
@@ -282,6 +283,104 @@ test('concurrent creates for the same pair never exceed the cap', async function
     const id2 = await roomMatch(room, 'concB', 'concA');
     assert.strictEqual((await key(id2)).privateRanked, false, '4th is unranked');
     assert.strictEqual((await key(id2)).privatePairCapped, true);
+});
+
+async function awards(uid) {
+    const snap = await db.collection('users').doc(uid).collection('badge_awards').get();
+    return snap.docs.map(function (d) { return d.id; }).filter(function (id) { return id.indexOf('pvp_') === 0; }).sort();
+}
+async function clearDailyTickets(uids) {
+    const day = offsetDateKey(Date.now());
+    for (const u of uids) await db.collection('users').doc(u).collection('daily_action_counts').doc(day + '_pvp_win_ticket').delete();
+}
+
+test('OrangeTix: no win ticket from ranked or unranked private matches (settle and forfeit); public still gives one', async function () {
+    const ranked = await openRoom('tixA', ['tixB'], true);
+    const unranked = await openRoom('tixB', ['tixA'], false);
+    for (const [room, label] of [[ranked, 'ranked'], [unranked, 'unranked']]) {
+        for (const how of ['finished', 'forfeit']) {
+            await clearDailyTickets(['tixA', 'tixB']);
+            const before = await snapshotUsers(['tixA', 'tixB']);
+            const id = await roomMatch(room, 'tixB', 'tixA'); // tixB waits, tixA creates and wins
+            const m0 = await match(id);
+            await finish(id, how, sideKey(m0, 'tixA'), 'tixB');
+            for (const u of ['tixA', 'tixB']) {
+                assert.strictEqual((await user(u)).orangeTickets || 0, before[u].orangeTickets || 0, label + ' ' + how + ': ' + u + ' got OrangeTix');
+            }
+            const m = await match(id);
+            for (const u of ['tixA', 'tixB']) if (m.rewards && m.rewards[u]) assert.strictEqual(m.rewards[u].tickets || 0, 0, label + ' reward ticket');
+        }
+    }
+    await clearDailyTickets(['tixA', 'tixB']);
+    const before = await user('tixA');
+    const pid = await publicMatch('tixB', 'tixA');
+    await finish(pid, 'finished', sideKey(await match(pid), 'tixA'));
+    assert.strictEqual((await user('tixA')).orangeTickets || 0, (before.orangeTickets || 0) + 1, 'public win ticket unchanged');
+});
+
+test('badges: ranked private wins raise leaderboard wins/streak but never unlock a PvP badge, even after a public match', async function () {
+    const room = await openRoom('bdgA', ['bdgB'], true);
+    // bdgA has 4 public wins in a row already (one short of Contender, past Hot Streak).
+    await db.collection('users').doc('bdgA').set({ pvpWins: 4, pvpWinStreak: 4, pvpBestStreak: 4 }, { merge: true });
+    for (let n = 0; n < 2; n++) {
+        const id = await roomMatch(room, n % 2 ? 'bdgA' : 'bdgB', n % 2 ? 'bdgB' : 'bdgA');
+        assert.strictEqual((await key(id)).privateRanked, true);
+        await finish(id, 'finished', sideKey(await match(id), 'bdgA'));
+    }
+    let a = await user('bdgA');
+    assert.strictEqual(a.pvpWins, 6, 'ranked private wins count on the leaderboard');
+    assert.strictEqual(a.pvpWinStreak, 6, 'ranked private streak counts');
+    assert.strictEqual(a.pvpBadgeWins, 4, 'badge wins frozen at the public total');
+    assert.strictEqual(a.pvpBadgeBestStreak, 4);
+    assert.deepStrictEqual(await awards('bdgA'), [], 'no PvP badge from ranked private wins');
+
+    // One public match, won by bdgA: badge wins become 5 -> Contender, from public wins only.
+    const pid = await publicMatch('bdgB', 'bdgA');
+    await finish(pid, 'finished', sideKey(await match(pid), 'bdgA'));
+    a = await user('bdgA');
+    assert.strictEqual(a.pvpWins, 7);
+    assert.strictEqual(a.pvpBadgeWins, 5, 'public win advances badge wins by one');
+    const got = await awards('bdgA');
+    assert.ok(got.indexOf('pvp_first') !== -1 && got.indexOf('pvp_5') !== -1, 'public-earned badges granted: ' + got.join(','));
+    assert.strictEqual(a.pvpBadgeBestStreak, 5);
+});
+
+test('badges: a player whose only wins are ranked private gets no First Blood from a later public loss', async function () {
+    const room = await openRoom('bdgC', ['bdgB'], true);
+    const id = await roomMatch(room, 'bdgB', 'bdgC');
+    await finish(id, 'finished', sideKey(await match(id), 'bdgC'));
+    let c = await user('bdgC');
+    assert.strictEqual(c.pvpWins, 1);
+    assert.strictEqual(c.pvpBadgeWins, 0);
+    const pid = await publicMatch('bdgB', 'bdgC');
+    await finish(pid, 'finished', sideKey(await match(pid), 'bdgB')); // bdgC loses
+    c = await user('bdgC');
+    assert.strictEqual(c.pvpWins, 1);
+    assert.strictEqual(c.pvpBadgeWins, 0);
+    const gotC = await awards('bdgC');
+    assert.strictEqual(gotC.indexOf('pvp_first'), -1, 'First Blood not unlocked by the ranked private win: ' + gotC.join(','));
+    assert.ok(gotC.indexOf('pvp_played_1') !== -1, 'the public match itself still counts as played');
+});
+
+test('badges: public-only players keep today\'s behaviour (no badge fields written, badges from pvpWins)', async function () {
+    const pid = await publicMatch('pubB', 'pubA');
+    await finish(pid, 'finished', sideKey(await match(pid), 'pubA'));
+    const a = await user('pubA');
+    assert.ok(!('pvpBadgeWins' in a), 'no badge fields for players who never played ranked private');
+    assert.ok((await awards('pubA')).indexOf('pvp_first') !== -1, 'public first win still grants First Blood');
+});
+
+test('badges: unranked private matches change no stats and write no badge fields', async function () {
+    const room = await openRoom('oppC', ['hostA'], false);
+    const before = await snapshotUsers(['oppC', 'hostA']);
+    const id = await roomMatch(room, 'oppC', 'hostA');
+    await finish(id, 'finished', sideKey(await match(id), 'hostA'));
+    for (const u of ['oppC', 'hostA']) {
+        const a = await user(u);
+        for (const f of ['pvpWins', 'pvpLosses', 'pvpWinStreak', 'pvpBestStreak', 'pvpPlayed', 'pvpBadgeWins', 'pvpBadgeWinStreak', 'pvpBadgeBestStreak']) {
+            assert.strictEqual(a[f], before[u][f], u + ' ' + f + ' unchanged');
+        }
+    }
 });
 
 test('pure: pair cap planner fails closed to unranked', function () {

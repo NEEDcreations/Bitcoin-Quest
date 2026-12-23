@@ -234,7 +234,9 @@ service cloud.firestore {
         'lastTriviaDate', 'lastPollDate', 'lastQuestDate', 'triviaStreak',
         'purpleTickets', 'blueTickets', 'pollDays',
         'chatCount', 'dmCount', 'beatsUploads', 'articlesPublished',
-        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
+        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved',
+        // Badge-only PvP totals (public matches only). settlePvpMatch only.
+        'pvpBadgeWins', 'pvpBadgeWinStreak', 'pvpBadgeBestStreak', 'sfHashes', 'sfBlockSolver', 'sfContributions',
         'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'sparkCitizenCount', 'giftsSent', 'onboardingComplete',
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',

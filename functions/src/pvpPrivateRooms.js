@@ -162,6 +162,63 @@ function givesNoRewards(keyData) {
     return isPrivateRoomMatch(keyData);
 }
 
+// ---- Badge-eligible PvP totals ----
+// Ranked private matches count wins, losses and streaks on the PvP
+// leaderboard, but those numbers must never unlock a PvP badge, not even
+// later when a public match runs the badge check (Red Team, Dec 23, 2026).
+// So each player also has badge-only totals that count public matches only:
+//   pvpBadgeWins, pvpBadgeWinStreak, pvpBadgeBestStreak.
+// They are written only by settlePvpMatch. Until a player's first ranked
+// private match they are absent, and absent means "same as the public
+// totals" (every match before private rooms was public). At that first
+// ranked private match the badge totals are frozen at their current value
+// before the ranked result is applied.
+const BADGE_WINS = 'pvpBadgeWins';
+const BADGE_STREAK = 'pvpBadgeWinStreak';
+const BADGE_BEST = 'pvpBadgeBestStreak';
+
+function whole(v) {
+    const n = Math.floor(Number(v) || 0);
+    return n > 0 ? n : 0;
+}
+
+// Pure: badge totals to use as the "before" state for this player.
+function badgeTotalsBefore(user) {
+    const u = user || {};
+    if (typeof u[BADGE_WINS] === 'number') {
+        return { wins: whole(u[BADGE_WINS]), streak: whole(u[BADGE_STREAK]), best: whole(u[BADGE_BEST]) };
+    }
+    return { wins: whole(u.pvpWins), streak: whole(u.pvpWinStreak), best: whole(u.pvpBestStreak) };
+}
+
+// Pure: user-doc fields for the badge totals after this settled match.
+//   kind 'public'  -> public result applied to the badge totals
+//   kind 'ranked'  -> badge totals frozen (initialized if absent)
+//   otherwise      -> nothing
+// planStreak(streak, best, outcome, leaver) is pvpFlow.planStreakUpdate.
+function planBadgeTotals(user, kind, p, planStreak) {
+    const u = user || {};
+    const before = badgeTotalsBefore(u);
+    if (kind === 'ranked') {
+        if (typeof u[BADGE_WINS] === 'number') return {};
+        const out = {};
+        out[BADGE_WINS] = before.wins;
+        out[BADGE_STREAK] = before.streak;
+        out[BADGE_BEST] = before.best;
+        return out;
+    }
+    if (kind !== 'public') return {};
+    // Players who never played a ranked private match keep today's fields;
+    // their badge totals are just their public totals.
+    if (typeof u[BADGE_WINS] !== 'number') return {};
+    const s = planStreak(before.streak, before.best, p && p.outcome, p && p.leaver === true);
+    const out = {};
+    out[BADGE_WINS] = before.wins + whole(p && p.pvpWins);
+    out[BADGE_STREAK] = s.pvpWinStreak;
+    out[BADGE_BEST] = s.pvpBestStreak;
+    return out;
+}
+
 // ---- Win-trading guard for ranked private matches ----
 // Only the first RANKED_PAIR_PER_DAY ranked private matches between the same
 // two players per reward day (offsetDateKey, 5 AM UTC) count on the
@@ -994,6 +1051,9 @@ module.exports = {
     givesNoRewards: givesNoRewards,
     RANKED_PAIR_PER_DAY: RANKED_PAIR_PER_DAY,
     PAIR_COUNT_COL: PAIR_COUNT_COL,
+    BADGE_WINS: BADGE_WINS,
+    badgeTotalsBefore: badgeTotalsBefore,
+    planBadgeTotals: planBadgeTotals,
     pairRankedDayDocId: pairRankedDayDocId,
     planPairRankedCap: planPairRankedCap,
     makePvpRoomHandlers: makePvpRoomHandlers,
