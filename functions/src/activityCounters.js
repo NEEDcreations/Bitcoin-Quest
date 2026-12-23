@@ -33,6 +33,7 @@ function chatAuthor(data) {
     if (data.isNachoAuto === true || data.isSystemPost === true) return '';
     if (data.uid === 'nacho-bot' || data.uid === 'system') return '';
     if (data.source === 'telegram') return '';
+    if (data.source === 'agent' || data.isAgent === true) return '';
     return cleanUid(data.uid);
 }
 

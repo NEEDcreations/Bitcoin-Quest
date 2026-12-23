@@ -744,6 +744,8 @@ function renderChatMessages(msgs) {
         if (!gcIdOk(m._id)) continue;
         _gcMsgById[m._id] = m;
         var isNacho = m.uid === 'nacho-bot' || m.isNachoAuto === true;
+        // Locked-down AI agent post: label it, and never link the name to a profile.
+        var isAgentMsg = !isNacho && (m.isAgent === true || m.source === 'agent' || (typeof m.uid === 'string' && m.uid.indexOf('agent:') === 0));
         var _factionStyle = !isNacho && m.faction ? window._factionNameStyle(m.faction) : '';
         var nameColor = isNacho ? '#22c55e' : isMe ? 'var(--accent)' : '#6366f1';
         var bubbleBg = isNacho ? 'rgba(34,197,94,0.06)' : isMe ? 'var(--accent-bg,rgba(247,147,26,0.08))' : 'var(--card-bg)';
@@ -751,6 +753,7 @@ function renderChatMessages(msgs) {
         var align = isMe && !isNacho ? 'flex-end' : 'flex-start';
         // Override display name for Nacho auto-replies
         if (isNacho && m.name !== '🦌 Nacho') m.name = '🦌 Nacho';
+        if (isAgentMsg && typeof m.name === 'string') m.name = m.name.replace(/[<>]/g, '').substring(0, 32);
 
         html += '<div data-msg-id="' + esc(m._id) + '" style="display:flex;flex-direction:column;align-items:' + align + ';max-width:85%;">';
         html += '<div style="background:' + bubbleBg + ';border:1px solid ' + bubbleBorder + ';border-radius:' + (isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px') + ';padding:8px 12px;position:relative;">';
@@ -761,7 +764,9 @@ function renderChatMessages(msgs) {
         var nameStyle = 'font-weight:700;font-size:0.75rem;' + (_factionStyle || ('color:' + nameColor)) + ';';
         var nameClick = '';
         var nameHtml;
-        if (!isDeleted) {
+        if (isAgentMsg) {
+            nameHtml = esc(m.name || 'AI agent');
+        } else if (!isDeleted) {
             nameStyle += 'cursor:pointer;';
             var nameUid = isNacho ? 'nacho-bot' : (m.uid || '');
             if (typeof usernameTagHtml === 'function') {
@@ -778,7 +783,7 @@ function renderChatMessages(msgs) {
             ? window._idBadgeSlotHtml(m.uid, { hasCoreContributor: !!m.hasCoreContributor })
             : ((!isNacho && m.hasCoreContributor) ? ' <span title="Core Contributor — BIP Breakthrough" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;vertical-align:middle;">🔧 Core Contributor</span>' : '');
         _coreTitle += (!isNacho && m.hasFactionChampion) ? (function(){ var _fl = ({'🐝👑':'Hive Mind Champion','🦡👑':"Honey Badger Don't Care Champion",'🐝🛡️':'Still Buzzing','🦡🛡️':"Badger Don't Quit"})[m.factionRaceFlair]; return _fl ? ' <span title="Faction race" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">' + esc(m.factionRaceFlair + ' ' + _fl) + '</span>' : null; })() || ' <span title="Faction race champion" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">👑 Race Champion</span>' : '';
-        html += '<span class="notranslate" translate="no" style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + nameHtml + _coreTitle + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
+        html += '<span class="notranslate" translate="no" style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + nameHtml + (isAgentMsg ? ' <span class="gc-agent-label" title="Posted by an approved AI agent" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:rgba(99,102,241,0.18);border:1px solid rgba(99,102,241,0.4);color:#818cf8;vertical-align:middle;">🤖 AI agent</span>' : '') + (isAgentMsg ? '' : _coreTitle) + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
         html += '<span style="font-size:0.6rem;color:var(--text-faint);">' + timeAgo(m.ts) + '</span>';
         if (myUid && !isDeleted) {
             html += '<span data-reply-id="' + esc(m._id) + '" data-reply-name="' + esc(m.name || 'Anon') + '" data-reply-text="' + esc((m.text||'').substring(0,50)) + '" onclick="setChatReply(this.dataset.replyId,this.dataset.replyName,this.dataset.replyText)" style="cursor:pointer;font-size:0.6rem;color:var(--text-faint);margin-left:auto;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Reply">↩️</span>';
@@ -6207,6 +6212,8 @@ window.pinChatMessage = function(msgId) {
     var _cachedMsg = (window._chatAllMsgs || []).find(function(m) { return m._id === msgId; });
     var text = _cachedMsg ? (_cachedMsg.text || '') : '';
     var authorName = _cachedMsg ? (_cachedMsg.name || 'Anon') : 'Anon';
+    // A pinned AI agent post keeps its label in the pin banner.
+    if (_cachedMsg && (_cachedMsg.isAgent === true || _cachedMsg.source === 'agent')) authorName = authorName + ' (🤖 AI agent)';
     // Force-refresh token so admin claim is current — stale token silently fails Firestore rules
     auth.currentUser.getIdTokenResult(true).then(function(tokenResult) {
         window._isAdminClaim = tokenResult.claims.admin === true;

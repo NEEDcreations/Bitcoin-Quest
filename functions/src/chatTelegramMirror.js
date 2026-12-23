@@ -256,6 +256,8 @@ function messageSkipReason(data, collection) {
     const src = data || {};
     const source = String(src.source || src.bridgedFrom || '').toLowerCase();
     if (source === 'telegram' || src.fromTelegram === true) return 'telegram';
+    // AI agent posts come from an agent that already posted in Telegram.
+    if (source === 'agent' || src.isAgent === true) return 'agent';
     if (src.telegramMirrored === true || src.telegramMsgId) return 'already_mirrored';
     if (isNachoTwin(collection, src)) return 'duplicate';
     if (src.deleted === true || src.uid === 'deleted') return 'deleted';

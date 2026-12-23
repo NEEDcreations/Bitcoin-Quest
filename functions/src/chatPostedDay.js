@@ -23,6 +23,7 @@ function qualifiesChatPost(msg) {
     if (uid.indexOf('tg_') === 0) return false;
     if (msg.isNachoAuto === true || msg.isSystemPost === true) return false;
     if (msg.source === 'telegram' || msg.fromTelegram === true || msg.bridgedFrom === 'telegram') return false;
+    if (msg.source === 'agent' || msg.isAgent === true) return false;
     return chatPostText(msg).length > 0;
 }
 

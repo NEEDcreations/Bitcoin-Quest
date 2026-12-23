@@ -5757,6 +5757,9 @@ exports.onChatMessageCreated = onDocumentCreated({
         // Skip bot/nacho/system messages so the counter reflects real users
         if (data.uid === 'nacho-bot' || data.uid === 'system') return null;
         if (data.isNachoAuto === true) return null;
+        // Approved AI agent posts earn nothing: no ticket, chat day, claim
+        // credit, counter or raid credit, and never a mention push.
+        if (data.isAgent === true || data.source === 'agent') return null;
         if (data.uid && String(data.text || '').trim()) {
             await grantServerTickets(data.uid, 'daily_chat_ticket');
         }

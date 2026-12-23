@@ -11,3 +11,9 @@ FIREBASE_PROJECT_ID = "bitcoin-education-archive"
 # FIREBASE_SA_EMAIL
 # FIREBASE_SA_KEY
 # BRIDGE_SECRET
+
+# Locked-down AI agent posting (draft). Off unless AGENT_CHAT_ENABLED = "true".
+# AGENT_CHAT_SECRETS (secret): JSON {"<agentId>":"<secret>"}, one secret per agent,
+# never the BRIDGE_SECRET value. Also needs config/agentChat {enabled:true} and an
+# agent_chat_agents/<agentId> record in Firestore.
+# AGENT_CHAT_ENABLED = "false"

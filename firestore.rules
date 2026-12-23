@@ -2290,6 +2290,13 @@ service cloud.firestore {
                     && request.resource.data.uid is string
                     && isAdmin()
                     ));
+      // Locked-down AI agent posts (server-written by the chat-bridge worker).
+      // Nobody edits them, and only an admin deletes them; no account can own an "agent:" uid.
+      function isAgentPost() {
+        return resource.data.get('isAgent', false) == true
+               || resource.data.get('source', '') == 'agent'
+               || (resource.data.get('uid', '') is string && resource.data.get('uid', '').matches('^agent:.*'));
+      }
       // Allow reactions update by any authenticated user (must be a map)
       // Allow own message edit: only text/editCount/edited fields, max 2 edits, own message only
       allow update: if clientWritesOk() && (request.auth != null
@@ -2304,6 +2311,7 @@ service cloud.firestore {
                       ||
                       // Message edit: own message, text only, max 2 edits
                       (resource.data.uid == request.auth.uid
+                       && !isAgentPost()
                        && seedLockFree()
                        && resource.data.get('seedBlocked', false) != true
                        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','editCount','edited'])
@@ -2316,6 +2324,7 @@ service cloud.firestore {
       // and nobody but an admin deletes a message the seed guard hid.
       allow delete: if clientWritesOk() && (request.auth != null
                     && ((resource.data.uid == request.auth.uid
+                         && !isAgentPost()
                          && seedLockFree()
                          && resource.data.get('seedBlocked', false) != true)
                         || isAdmin()));
@@ -3368,6 +3377,19 @@ service cloud.firestore {
     // One-time server list for the Dec 2026 daily-streak restore (RLDA-92).
     // Admin SDK only. Clients cannot read or write. Docs expire after Dec 31.
     match /streak_restore_qualifiers/{uid} {
+      allow read, write: if false;
+    }
+
+    // AI agent registry, replay nonces, rate counters and log: server only.
+    // Admin SDK (chat-bridge worker) bypasses rules; no client, admin included,
+    // reads or writes these.
+    match /agent_chat_agents/{agentId} {
+      allow read, write: if false;
+    }
+    match /agent_chat_nonces/{nonceId} {
+      allow read, write: if false;
+    }
+    match /agent_chat_limits/{limitId} {
       allow read, write: if false;
     }
 
