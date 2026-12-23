@@ -14,7 +14,8 @@
 // clock being on/after Jan 3, 2027, 12:00 AM ET. Otherwise the "opens
 // January 3" text shows (from Jan 3 that is still the honest line while the
 // launch is held).
-// Holdout G: sticky 20%, FNV-1a of "holdoutG:" + uid, bucket < 20. Holdout
+// Holdout G: sticky 20%, the same group as the second-quest nudge (#461) and
+// the holiday prompts (#554): FNV-1a of "second-quest-nudge:" + uid, bucket >= 80.
 // players see nothing, and other prompts are not suppressed for them.
 (function () {
     'use strict';
@@ -53,7 +54,7 @@
 
     function inHoldoutG(uid) {
         if (!uid) return true; // no id: treat as held out (show nothing)
-        return fnv1a('holdoutG:' + String(uid)) % 100 < HOLDOUT_PCT;
+        return fnv1a('second-quest-nudge:' + String(uid)) % 100 >= 100 - HOLDOUT_PCT;
     }
 
     function gameDayKey(ms) {
@@ -221,6 +222,14 @@
         // Same-tab reload after today's check-in: reuse what this tab saved.
         var saved = ssGet(PREV_PREFIX + uid);
         if (saved && dayNumber(saved) != null) { prevByUid[uid] = saved; return; }
+        // ranking.js keeps its own pre-check-in snapshot for the push prompt.
+        var snap = ssGet('btc_push_prev_visit');
+        snap = snap ? String(snap).slice(0, 10) : '';
+        if (snap && dayNumber(snap) != null && snap !== today) {
+            prevByUid[uid] = snap;
+            ssSet(PREV_PREFIX + uid, snap);
+            return;
+        }
         if (!lv) {
             // Never visited before (or unknown): not a returning player.
             prevByUid[uid] = '';
