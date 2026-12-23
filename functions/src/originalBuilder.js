@@ -1,10 +1,10 @@
 'use strict';
 
 // Original Builder badge for returning players.
-// Eligibility: at least one completed quest before the kill-switch cutoff,
+// Eligibility: at least one completed quest before Dec 1, 2026 12:00 AM ET,
 // awarded the first time that account signs in on or after unlockAt (Jan 3, 2027).
 // Behind config/originalBuilder.enabled, which defaults OFF.
-// The exact cutoff is a config value because the kill-switch time is not set yet.
+// cutoffAt / unlockAt can be overridden in config (staging tests).
 
 const BADGE_ID = 'original_builder';
 const CONFIG_COLLECTION = 'config';
@@ -12,8 +12,7 @@ const CONFIG_DOC = 'originalBuilder';
 const CLAIMS_COLLECTION = 'original_builder_claims';
 const ELIGIBLE_COLLECTION = 'original_builder_eligible';
 
-// Placeholder cutoff: 12:00 AM America/New_York on Dec 1, 2026 (EST = UTC-5).
-// Replace via config/originalBuilder.cutoffAt once the kill-switch time is set.
+// Cutoff: 12:00 AM America/New_York on Dec 1, 2026 (EST = UTC-5).
 const DEFAULT_CUTOFF_MS = Date.parse('2026-12-01T05:00:00.000Z');
 // 12:00 AM America/New_York on Jan 3, 2027 (EST = UTC-5).
 const DEFAULT_UNLOCK_MS = Date.parse('2027-01-03T05:00:00.000Z');
@@ -62,27 +61,53 @@ async function readConfig(db) {
     return readConfigFromData(data);
 }
 
-function userHasTimestampedQuest(user, cutoffMs) {
-    if (!user) return false;
-    const first = toMillis(user.firstQuestAt) || toMillis(user.firstQuestPassedAt) || toMillis(user.questsPassedAt);
-    return first != null && first < cutoffMs;
+// Server-written evidence only. users.firstQuestAt / firstQuestPassedAt /
+// questsPassedAt and users.originalBuilderEligible have no server writer, and
+// profile updates are a denylist, so a signed-in owner could set them. They
+// are deliberately NOT trusted.
+
+// Older quests (before server grading moved to quest_passes on Oct 22-23, 2026)
+// were graded server-side into quest_answer_keys: { uid, graded, score,
+// createdAt, gradedAt }. Server-only collection.
+async function legacyAnswerKeyPass(db, uid, cutoffMs) {
+    const snap = await db.collection('quest_answer_keys').where('uid', '==', uid).get();
+    let found = false;
+    const visit = function (doc) {
+        if (found || !doc) return;
+        const data = typeof doc.data === 'function' ? (doc.data() || {}) : {};
+        if (data.graded !== true) return;
+        if (!(Number(data.score) >= 3)) return;
+        const at = toMillis(data.gradedAt) || toMillis(data.createdAt);
+        if (at != null && at < cutoffMs) found = true;
+    };
+    if (snap && typeof snap.forEach === 'function') snap.forEach(visit);
+    else if (snap && snap.docs) snap.docs.forEach(visit);
+    return found;
+}
+
+async function subcollectionBefore(userRef, name, field, cutoffMs, extraOk) {
+    const snap = await userRef.collection(name).get();
+    let found = false;
+    const visit = function (doc) {
+        if (found || !doc) return;
+        const data = typeof doc.data === 'function' ? (doc.data() || {}) : {};
+        if (extraOk && !extraOk(doc, data)) return;
+        const at = toMillis(data[field]);
+        if (at != null && at < cutoffMs) found = true;
+    };
+    if (snap && typeof snap.forEach === 'function') snap.forEach(visit);
+    else if (snap && snap.docs) snap.docs.forEach(visit);
+    return found;
 }
 
 async function hasQuestBeforeCutoff(db, adminSdk, uid, cutoffMs, user) {
     const userRef = db.collection('users').doc(uid);
 
-    // Frozen snapshot, if one was taken at (or before) the kill switch.
+    // Frozen snapshot, if one was taken (server-only collection).
     try {
         const eligibleSnap = await db.collection(ELIGIBLE_COLLECTION).doc(uid).get();
         if (eligibleSnap && eligibleSnap.exists) return { ok: true, via: 'snapshot' };
     } catch (e) {}
-
-    if (user && user.originalBuilderEligible === true) {
-        return { ok: true, via: 'user_flag' };
-    }
-    if (userHasTimestampedQuest(user, cutoffMs)) {
-        return { ok: true, via: 'user_first_quest' };
-    }
 
     // quest_passes.at is a server timestamp written on each passed quest.
     try {
@@ -96,18 +121,14 @@ async function hasQuestBeforeCutoff(db, adminSdk, uid, cutoffMs, user) {
 
     // Fallback: a quest_* badge awarded before the cutoff.
     try {
-        const awardsSnap = await userRef.collection('badge_awards').get();
-        let found = false;
-        const visit = function (doc) {
-            if (found || !doc || !doc.id) return;
-            if (!/^quest_/.test(doc.id)) return;
-            const data = typeof doc.data === 'function' ? (doc.data() || {}) : {};
-            const at = toMillis(data.awardedAt);
-            if (at != null && at < cutoffMs) found = true;
-        };
-        if (awardsSnap && typeof awardsSnap.forEach === 'function') awardsSnap.forEach(visit);
-        else if (awardsSnap && awardsSnap.docs) awardsSnap.docs.forEach(visit);
-        if (found) return { ok: true, via: 'quest_badge_award' };
+        const ok = await subcollectionBefore(userRef, 'badge_awards', 'awardedAt', cutoffMs,
+            function (doc) { return /^quest_/.test(doc.id || ''); });
+        if (ok) return { ok: true, via: 'quest_badge_award' };
+    } catch (e) {}
+
+    // Fallback: older server-graded quest answer keys.
+    try {
+        if (await legacyAnswerKeyPass(db, uid, cutoffMs)) return { ok: true, via: 'quest_answer_keys' };
     } catch (e) {}
 
     return { ok: false, via: null };

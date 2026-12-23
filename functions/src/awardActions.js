@@ -273,7 +273,7 @@ function resolvePhrase(action, ctx) {
         '🗺️ 75% Explored': ['explore_75', 200, '75'],
         '🗺️ 100% Explored': ['explore_100', 500, '100'],
     };
-    if (explore[action]) {
+    if (Object.prototype.hasOwnProperty.call(explore, action)) {
         const row = explore[action];
         return done({
             id: row[0],
@@ -294,7 +294,7 @@ function resolvePhrase(action, ctx) {
         '🔥 7-day chat streak!': ['chat_streak_7', { 25: 25 }, { 50: 25 }, '7'],
         '💎 30-day chat streak!': ['chat_streak_30', { 100: 100 }, { 200: 100 }, '30'],
     };
-    if (streaks[action]) {
+    if (Object.prototype.hasOwnProperty.call(streaks, action)) {
         const row = streaks[action];
         const choice = payChoice(clientPts, row[1], row[2]);
         if (!choice) return unknown();
@@ -389,7 +389,8 @@ function resolveAction(input) {
     if (actionKey === 'prediction_correct' || PREDICTION_RESULT.test(action)) {
         return { ok: false, error: 'Prediction results are scored on the server', awarded: 0, tickets: 0 };
     }
-    // 100 XP and 1 orange ticket, once per offset day, from tctvWatchHeartbeat.
+    // 100 XP and 1 orange ticket, once per America/New_York day, from tctvWatchHeartbeat.
+    // The XP amount still counts toward the 5 AM UTC offset-day cap ledger.
     if (action === 'tctv_watch_10m' || actionKey === 'tctv_watch_10m') {
         return { ok: false, error: 'Timechain TV watch rewards are granted by the server', awarded: 0, tickets: 0 };
     }
@@ -581,6 +582,21 @@ function applyAward(mem, uid, data, opts) {
     }
 
     const unverified = !!(confirmed.unverified || resolved.unverified);
+    // Double XP doubles the catalog base once, through planXpGrant. A legacy
+    // doubled Flex integer is already the doubled amount and is not doubled again.
+    const alreadyDoubled = unverified && resolved.requiresDoubleXp === true;
+    const boostUser = (opts && opts.doubleXpActive)
+        ? Object.assign({}, user, { doubleXpUntil: (Number(opts.now) > 0 ? Number(opts.now) : Date.now()) + 3600000 })
+        : user;
+    function planBoosted(amount) {
+        if (alreadyDoubled) return planGrant({ xp: amount, dailyUsed: daily.total || 0 });
+        return planXpGrant({
+            base: amount,
+            user: boostUser,
+            now: opts && opts.now,
+            dailyUsed: daily.total || 0,
+        });
+    }
     let grant;
     function rememberDocClaims() {
         awardEvidence.markerIds(resolved.id, claimTargets, data).forEach(function (id) {
@@ -589,13 +605,14 @@ function applyAward(mem, uid, data, opts) {
     }
     if (unverified) {
         const usedU = daily.unverified || 0;
-        const tapered = planGrant({ xp: xp, dailyUsed: daily.total || 0 });
+        const tapered = planBoosted(xp);
+        const boostedXp = alreadyDoubled ? xp : tapered.boosted;
         const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - usedU);
         const awardedU = Math.min(tapered.awarded, room);
         grant = {
             awarded: awardedU,
-            dropped: xp - awardedU,
-            capped: awardedU < xp,
+            dropped: boostedXp - awardedU,
+            capped: awardedU < boostedXp,
             pastCap: usedU >= awardEvidence.UNVERIFIED_DAILY_CAP || tapered.pastCap,
             dailyXp: daily.total || 0,
             dailyCap: DAILY_CAP,
@@ -604,7 +621,6 @@ function applyAward(mem, uid, data, opts) {
         };
         if (awardedU > 0) {
             user.points = (user.points || 0) + awardedU;
-            user.unclaimableXp = (user.unclaimableXp || 0) + awardedU;
             user.weeklyXP = (user.weeklyXP || 0) + awardedU;
             user.monthlyXP = (user.monthlyXP || 0) + awardedU;
             daily.unverified = usedU + awardedU;
@@ -615,10 +631,7 @@ function applyAward(mem, uid, data, opts) {
         claimKeys.forEach(function (key) { store.claims[key] = true; });
         store.counts[countKey] = usedCount + 1;
     } else {
-        grant = planGrant({
-            xp: xp,
-            dailyUsed: daily.total || 0,
-        });
+        grant = planBoosted(xp);
     }
 
     if (!unverified && grant.awarded > 0) {
@@ -677,6 +690,27 @@ function applyAward(mem, uid, data, opts) {
     };
 }
 
+// Win and played badges must match server-counted finished matches.
+// Win, played, and best-streak badges must match server-counted fields.
+const PVP_WIN_BADGES = { pvp_first: 1, pvp_5: 5, pvp_25: 25, pvp_50: 50, pvp_100: 100 };
+const PVP_STREAK_BADGES = { pvp_win_streak_3: 3, pvp_win_streak_5: 5 };
+const PVP_PLAYED_BADGES = { pvp_played_1: 1, pvp_played_10: 10, pvp_played_50: 50 };
+
+function pvpBadgeNeed(badgeId) {
+    const id = String(badgeId || '');
+    if (PVP_WIN_BADGES[id] != null) return { field: 'pvpWins', need: PVP_WIN_BADGES[id] };
+    if (PVP_PLAYED_BADGES[id] != null) return { field: 'pvpPlayed', need: PVP_PLAYED_BADGES[id] };
+    if (PVP_STREAK_BADGES[id] != null) return { field: 'pvpBestStreak', need: PVP_STREAK_BADGES[id] };
+    return null;
+}
+
+function pvpBadgeAllowed(badgeId, user) {
+    const need = pvpBadgeNeed(badgeId);
+    if (!need) return true;
+    const have = Number(user && user[need.field]) || 0;
+    return have >= need.need;
+}
+
 module.exports = {
     DAILY_CAP: DAILY_CAP,
     FLEX_IDS: FLEX_IDS,
@@ -691,4 +725,6 @@ module.exports = {
     claimId: claimId,
     countDocId: countDocId,
     applyAward: applyAward,
+    pvpBadgeNeed: pvpBadgeNeed,
+    pvpBadgeAllowed: pvpBadgeAllowed,
 };

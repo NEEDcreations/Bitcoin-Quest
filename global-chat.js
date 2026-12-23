@@ -8,6 +8,8 @@ var CHAT_COLLECTION = 'global_chat';
 var ANNOUNCEMENTS_COLLECTION = 'announcements';
 var MAX_MSG_LENGTH = 300;
 var RATE_LIMIT_MS = 3000; // 3 seconds between messages
+// At most this many @mentions in one message send a notification.
+var CHAT_MENTION_NOTIFY_CAP = 5;
 var MAX_MSGS_DISPLAY = 100; // Fetch from Firestore
 // Telegram forwarding is the server onCreate mirror. The client does not post.
 var CHAT_INITIAL_SHOW = 20; // Render initially (reduced to save Firestore reads)
@@ -19,28 +21,39 @@ var _annUnsub = null; // announcements live listener
 var _typingUnsub = null;
 var _typingDebTimer = null;
 var _myTypingUid = null; // uid of the local user, set when they start typing
+var _typingOn = false;
+var _typingWroteAt = 0;
+var TYPING_REFRESH_MS = 4000; // matches functions/src/scalingCounters.js
+
+function _gcTyperRef(uid) {
+    return db.collection('global_chat_meta').doc('typing').collection('typers').doc(uid);
+}
 
 function _gcSetTyping(isTyping) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     if (typeof db === 'undefined') { console.warn('[TYPING] db not ready'); return; }
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
     if (!uid) { console.warn('[TYPING] no uid — not signed in'); return; }
     _myTypingUid = uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Someone';
-    var ref = db.collection('global_chat_meta').doc('typing');
+    var now = Date.now();
     if (isTyping) {
-        // Simplest reliable write: set the whole map field for this uid using dot-notation key
-        // This avoids serverTimestamp-in-nested-map bugs in SDK v8 compat mode
-        var entry = {};
-        entry[uid] = { username: username, at: Date.now() };
-        ref.set(entry, { merge: true }).then(function() {
+        // Write on the not-typing → typing edge, then at most every 4s while keys continue.
+        // Each person writes their own doc. set() on the shared typing doc treated
+        // dotted keys as literal field names and the rules rejected them.
+        if (_typingOn && (now - _typingWroteAt) < TYPING_REFRESH_MS) return;
+        _typingOn = true;
+        _typingWroteAt = now;
+        _gcTyperRef(uid).set({ username: username, at: now }).then(function() {
             console.log('[TYPING] wrote typing for', uid);
         }).catch(function(e) {
             console.warn('[TYPING] set failed:', e && e.code, e && e.message);
         });
     } else {
-        var delData = {};
-        delData[uid] = firebase.firestore.FieldValue.delete();
-        ref.set(delData, { merge: true }).catch(function(e) {
+        if (!_typingOn) return;
+        _typingOn = false;
+        _typingWroteAt = now;
+        _gcTyperRef(uid).delete().catch(function(e) {
             console.warn('[TYPING] clear failed:', e && e.code, e && e.message);
         });
     }
@@ -86,25 +99,36 @@ function _playTypingSound() {
     } catch(e) { /* Web Audio not available */ }
 }
 
+function _gcStopTyping() {
+    if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
+}
+
+function _gcTypingWanted() {
+    if (typeof _chatSurfaceOpen === 'function') return _chatSurfaceOpen();
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    return false;
+}
+
 function _gcSubscribeTyping() {
+    if (!_gcTypingWanted()) { _gcStopTyping(); return; }
     if (typeof db === 'undefined') return;
     if (_typingUnsub) { _typingUnsub(); _typingUnsub = null; }
     var _prevTyperCount = 0;
-    var ref = db.collection('global_chat_meta').doc('typing');
+    var ref = db.collection('global_chat_meta').doc('typing').collection('typers')
+        .where('at', '>', Date.now() - 15000);
     _typingUnsub = ref.onSnapshot(function(snap) {
         var el = document.getElementById('gcTypingIndicator');
         if (!el) { console.warn('[TYPING:OBS] gcTypingIndicator not in DOM'); return; }
-        if (!snap.exists) { _prevTyperCount = 0; el.textContent = ''; return; }
-        var data = snap.data() || {};
         var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
         var suppressSelf = !!_typingDebTimer;
         var now = Date.now();
         var typers = [];
-        Object.keys(data).forEach(function(uid) {
-            if (uid === myUid && suppressSelf) return;
-            var entry = data[uid];
-            var atMs = entry.at && typeof entry.at.toMillis === 'function' ? entry.at.toMillis() : (typeof entry.at === 'number' ? entry.at : 0);
-            if (atMs && (now - atMs) > 10000) return; // stale
+        snap.forEach(function(doc) {
+            if (doc.id === myUid && suppressSelf) return;
+            var entry = doc.data() || {};
+            var atMs = typeof entry.at === 'number' ? entry.at : 0;
+            if (!atMs || (now - atMs) > 10000) return;
             typers.push(entry.username || 'Someone');
         });
         // Play sound only on 0→1 transition (someone starts typing)
@@ -123,7 +147,21 @@ function _gcSubscribeTyping() {
         el.textContent = text;
     }, function() {});
 }
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden') { _gcStopTyping(); return; }
+        if (_gcTypingWanted()) _gcSubscribeTyping();
+    });
+}
 var _lastSendTime = 0;
+// Send cooldown. Admins (verified admin custom claim, read from the ID token)
+// are not rate limited. Chat posts have no server-side post limit, so this
+// client check is the only one to exempt.
+function _gcSendTooSoon(now) {
+    if (window._isAdminClaim === true) return false;
+    return now - _lastSendTime < RATE_LIMIT_MS;
+}
+window._gcSendTooSoon = _gcSendTooSoon;
 
 // ---- Reaction Tooltip (who reacted) ----
 var _reactTipEl = null;
@@ -192,6 +230,7 @@ var _acType = null; // 'hash' or 'at' for autocomplete
 var _acQuery = ''; // current autocomplete search
 var _acStart = 0; // cursor position where trigger started
 var _chatUsers = {}; // uid -> username cache from messages
+if (typeof window !== 'undefined') window._chatUsers = _chatUsers;
 var _acIndex = 0; // keyboard nav index
 var REACT_EMOJIS_DEFAULT = ['👍','👎','❤️','😂','🔥','⚡','🤔','👀','🙌','🤙'];
 var REACT_EMOJIS_EXPANDED = ['👍','👎','❤️','😂','🔥','⚡','🤔','👀','🙌','💯','🤙','🦌','🎉','😢','😡','🤣','💀','🙏','💪','🤯','😱','🥳','😎','🤡','💎','🚀','⛏️','🧡','₿','🫡','👑','🐋','❌','✅','⬆️','⬇️','🍿','☠️','🫂','🤝','💩','😅','😉'];
@@ -317,6 +356,58 @@ function isSpammy(text) {
 // Escape HTML
 function esc(s) { return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;') : ''; }
 
+// Delegated click actions for chat rows, DM list and the DJ bar.
+var GC_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+function gcIdOk(v) { return typeof v === 'string' && GC_ID_RE.test(v); }
+window._gcIdOk = gcIdOk;
+// Account ids may also be nostr:<hex> or ln:<key>; message ids stay strict.
+var GC_UID_RE = /^[A-Za-z0-9_:-]{1,128}$/;
+function gcUidOk(v) { return typeof v === 'string' && GC_UID_RE.test(v); }
+window._gcUidOk = gcUidOk;
+var GC_UID_ACTIONS = { profile: true, dm: true };
+var _gcMsgById = {};
+var _gcDmNames = {};
+function gcMsgFor(id) { return Object.prototype.hasOwnProperty.call(_gcMsgById, id) ? _gcMsgById[id] : null; }
+var GC_ACTIONS = {
+    profile: function(el, id) { if (typeof showUserProfile === 'function') showUserProfile(id); },
+    react: function(el, id) {
+        var e = el.getAttribute('data-emoji') || '';
+        if (!e || e.length > 10 || /[<>"'\\&;(){}]/.test(e)) return;
+        if (typeof toggleReaction === 'function') toggleReaction(id, e);
+    },
+    'react-pick': function(el, id) { if (typeof showReactPicker === 'function') showReactPicker(id, el); },
+    edit: function(el, id) { var m = gcMsgFor(id); if (m && typeof editChatMsg === 'function') editChatMsg(id, m.text || ''); },
+    pin: function(el, id) { if (typeof pinChatMessage === 'function') pinChatMessage(id); },
+    del: function(el, id) { if (typeof deleteChatMsg === 'function') deleteChatMsg(id); },
+    tip: function(el, id) {
+        var m = gcMsgFor(id);
+        if (!m || typeof m.uid !== 'string' || !gcUidOk(m.uid) || typeof showTipOverlay !== 'function') return;
+        showTipOverlay({ recipientName: (typeof m.name === 'string' && m.name) ? m.name : 'Anon', recipientUid: m.uid, context: 'Global Chat tip', label: 'Tip Message' });
+    },
+    dm: function(el, id) {
+        var name = Object.prototype.hasOwnProperty.call(_gcDmNames, id) ? _gcDmNames[id] : 'User';
+        if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
+        setTimeout(function() { if (typeof openDM === 'function') openDM(id, name); }, 300);
+    }
+};
+function gcOnAction(ev) {
+    var t = ev.target;
+    var el = t && t.closest ? t.closest('[data-gc-action]') : null;
+    if (!el || !this.contains(el)) return;
+    var act = el.getAttribute('data-gc-action') || '';
+    var id = el.getAttribute('data-id') || '';
+    if (!Object.prototype.hasOwnProperty.call(GC_ACTIONS, act)) return;
+    if (!(Object.prototype.hasOwnProperty.call(GC_UID_ACTIONS, act) ? gcUidOk(id) : gcIdOk(id))) return;
+    if (act === 'tip' || act === 'dm') ev.stopPropagation();
+    GC_ACTIONS[act](el, id, ev);
+}
+function gcBindActions(container) {
+    if (!container || container._gcActionsBound) return;
+    container._gcActionsBound = true;
+    container.addEventListener('click', gcOnAction);
+}
+window._gcBindActions = gcBindActions;
+
 // Time format
 function timeAgo(ts) {
     if (!ts) return '';
@@ -394,6 +485,9 @@ window.renderChatHub = function(initialTab) {
 
     if (_chatTab === 'global') {
         renderGlobalChat();
+    } else if (_chatTab === 'announcements') {
+        // GGs opened directly used to fall through to the DMs tab.
+        renderAnnouncementsTab();
     } else {
         renderDMsTab();
     }
@@ -439,6 +533,26 @@ window.switchChatTab = function(tab) {
 };
 
 // ---- Global Chat ----
+function _djBarPlaceholderHtml() {
+    return '<div style="height:16px;width:55%;max-width:220px;border-radius:4px;background:rgba(99,102,241,0.15);margin-bottom:8px;"></div>' +
+        '<div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;">' +
+            '<div style="width:40px;height:40px;border-radius:8px;background:rgba(99,102,241,0.2);flex-shrink:0;"></div>' +
+            '<div style="flex:1;min-width:0;">' +
+                '<div style="height:14px;width:70%;border-radius:4px;background:rgba(255,255,255,0.08);margin-bottom:6px;"></div>' +
+                '<div style="height:10px;width:40%;border-radius:4px;background:rgba(255,255,255,0.06);"></div>' +
+                '<div id="djNowPlayingTags" style="min-height:22px;"></div>' +
+            '</div>' +
+        '</div>' +
+        '<div style="min-height:32px;"></div>';
+}
+function _djNowPlayingSlotHtml() {
+    // Reserve the always-on DJ / Nacho Radio bar so #globalChatMessages does not
+    // jump when showDJBar inserts it after the first paint (chat CLS 0.124).
+    return '<div id="djNowPlaying" style="position:relative;z-index:5;background:#0a0a0f;border:1px solid rgba(99,102,241,0.3);border-radius:12px;padding:10px 14px;margin-bottom:8px;flex-shrink:0;min-height:180px;box-sizing:border-box;">' +
+        _djBarPlaceholderHtml() +
+        '</div>';
+}
+
 function renderGlobalChat() {
     var content = document.getElementById('chatContent');
     if (!content) return;
@@ -447,6 +561,7 @@ function renderGlobalChat() {
     var hasUsername = typeof currentUser !== 'undefined' && currentUser && currentUser.username;
 
     content.innerHTML =
+        _djNowPlayingSlotHtml() +
         '<div id="globalChatMessages" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:6px;min-height:0;">' +
             '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.75rem;">Loading chat...</div>' +
         '</div>' +
@@ -506,6 +621,7 @@ function renderGlobalChat() {
     // Start listening for messages and typing indicators
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 function startChatListener() {
@@ -574,6 +690,8 @@ window._chatShowCount = 0;
 function renderChatMessages(msgs) {
     var el = document.getElementById('globalChatMessages');
     if (!el) return;
+    gcBindActions(el);
+    _gcMsgById = {};
 
     window._chatAllMsgs = msgs;
     // On first render or new messages, show last CHAT_INITIAL_SHOW
@@ -623,6 +741,8 @@ function renderChatMessages(msgs) {
         }
 
         if (bqSkipAnnouncement(m)) continue;
+        if (!gcIdOk(m._id)) continue;
+        _gcMsgById[m._id] = m;
         var isNacho = m.uid === 'nacho-bot' || m.isNachoAuto === true;
         var _factionStyle = !isNacho && m.faction ? window._factionNameStyle(m.faction) : '';
         var nameColor = isNacho ? '#22c55e' : isMe ? 'var(--accent)' : '#6366f1';
@@ -632,7 +752,7 @@ function renderChatMessages(msgs) {
         // Override display name for Nacho auto-replies
         if (isNacho && m.name !== '🦌 Nacho') m.name = '🦌 Nacho';
 
-        html += '<div data-msg-id="' + m._id + '" style="display:flex;flex-direction:column;align-items:' + align + ';max-width:85%;">';
+        html += '<div data-msg-id="' + esc(m._id) + '" style="display:flex;flex-direction:column;align-items:' + align + ';max-width:85%;">';
         html += '<div style="background:' + bubbleBg + ';border:1px solid ' + bubbleBorder + ';border-radius:' + (isMe ? '14px 14px 4px 14px' : '14px 14px 14px 4px') + ';padding:8px 12px;position:relative;">';
         html += '<div style="display:flex;align-items:center;gap:6px;margin-bottom:2px;">';
         // Cosmetics: chat flair prefix & nacho skin avatar
@@ -640,40 +760,52 @@ function renderChatMessages(msgs) {
         var _nachoSkinAvatar = (!isNacho && m.hasNachoSkin) ? '<img src="/nacho-deer.svg" style="width:16px;height:16px;border-radius:50%;border:1px solid #f7931a;vertical-align:-3px;margin-right:2px;filter:drop-shadow(0 0 3px rgba(247,147,26,0.5));" onerror="this.replaceWith(document.createTextNode(String.fromCodePoint(129420)))" />' : '';
         var nameStyle = 'font-weight:700;font-size:0.75rem;' + (_factionStyle || ('color:' + nameColor)) + ';';
         var nameClick = '';
+        var nameHtml;
         if (!isDeleted) {
             nameStyle += 'cursor:pointer;';
-            nameClick = ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + (m.uid || '') + '\')"';
+            var nameUid = isNacho ? 'nacho-bot' : (m.uid || '');
+            if (typeof usernameTagHtml === 'function') {
+                // Faction names (Honey Badger black, Hornet yellow) keep their color inside the profile link.
+                nameHtml = usernameTagHtml(m.name || 'Anon', nameUid, { at: false, style: _factionStyle ? 'color:inherit;' : '' });
+            } else {
+                nameClick = gcUidOk(String(m.uid || '')) ? ' data-gc-action="profile" data-id="' + esc(String(m.uid)) + '"' : '';
+                nameHtml = esc(m.name || 'Anon');
+            }
+        } else {
+            nameHtml = esc(m.name || 'Anon');
         }
-        var _coreTitle = (!isNacho && m.hasCoreContributor) ? ' <span title="Core Contributor — BIP Breakthrough" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;vertical-align:middle;">🔧 Core Contributor</span>' : '';
+        var _coreTitle = (!isNacho && typeof window._idBadgeSlotHtml === 'function')
+            ? window._idBadgeSlotHtml(m.uid, { hasCoreContributor: !!m.hasCoreContributor })
+            : ((!isNacho && m.hasCoreContributor) ? ' <span title="Core Contributor — BIP Breakthrough" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:rgba(247,147,26,0.18);border:1px solid rgba(247,147,26,0.35);color:#f97316;vertical-align:middle;">🔧 Core Contributor</span>' : '');
         _coreTitle += (!isNacho && m.hasFactionChampion) ? (function(){ var _fl = ({'🐝👑':'Hive Mind Champion','🦡👑':"Honey Badger Don't Care Champion",'🐝🛡️':'Still Buzzing','🦡🛡️':"Badger Don't Quit"})[m.factionRaceFlair]; return _fl ? ' <span title="Faction race" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">' + esc(m.factionRaceFlair + ' ' + _fl) + '</span>' : null; })() || ' <span title="Faction race champion" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;background:linear-gradient(90deg,rgba(234,179,8,0.25),rgba(250,204,21,0.15));border:1px solid rgba(234,179,8,0.5);color:#eab308;vertical-align:middle;">👑 Race Champion</span>' : '';
-        html += '<span style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + esc(m.name || 'Anon') + _coreTitle + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
+        html += '<span class="notranslate" translate="no" style="' + nameStyle + '"' + nameClick + '>' + _nachoSkinAvatar + _chatFlairPrefix + (m.source === 'telegram' ? '📱 ' : '') + nameHtml + _coreTitle + (m.userTag ? ' <span style="font-weight:400;color:var(--text-faint);font-size:0.65rem;">' + esc(m.userTag) + '</span>' : '') + '</span>';
         html += '<span style="font-size:0.6rem;color:var(--text-faint);">' + timeAgo(m.ts) + '</span>';
         if (myUid && !isDeleted) {
             html += '<span data-reply-id="' + esc(m._id) + '" data-reply-name="' + esc(m.name || 'Anon') + '" data-reply-text="' + esc((m.text||'').substring(0,50)) + '" onclick="setChatReply(this.dataset.replyId,this.dataset.replyName,this.dataset.replyText)" style="cursor:pointer;font-size:0.6rem;color:var(--text-faint);margin-left:auto;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Reply">↩️</span>';
         }
         if (isMe || isAdmin) {
             if (isMe && (m.editCount || 0) < 2 && !m.isGif && !m.imageUrl && !m.gifUrl) {
-                html += '<span onclick="editChatMsg(\'' + m._id + '\',\'' + esc((m.text||'').replace(/'/g,`\\'`)) + '\')" style="cursor:pointer;font-size:0.6rem;color:#6366f1;margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="✏️ Edit">✏️</span>';
+                html += '<span data-gc-action="edit" data-id="' + esc(m._id) + '" style="cursor:pointer;font-size:0.6rem;color:#6366f1;margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="✏️ Edit">✏️</span>';
             }
             if (isAdmin && !m.isGif && !m.imageUrl && !m.gifUrl && m.uid !== 'nacho-bot' && m.isNachoAuto !== true) {
-                html += '<span onclick="pinChatMessage(\'' + m._id + '\')" style="cursor:pointer;font-size:0.6rem;color:var(--accent);margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Pin">📌</span>';
+                html += '<span data-gc-action="pin" data-id="' + esc(m._id) + '" style="cursor:pointer;font-size:0.6rem;color:var(--accent);margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Pin">📌</span>';
             }
-            html += '<span onclick="deleteChatMsg(\'' + m._id + '\')" style="cursor:pointer;font-size:0.6rem;color:#ef4444;margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Delete">🗑️</span>';
+            html += '<span data-gc-action="del" data-id="' + esc(m._id) + '" style="cursor:pointer;font-size:0.6rem;color:#ef4444;margin-left:4px;opacity:0.5;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Delete">🗑️</span>';
         }
         html += '</div>';
         if (m.replyToName) {
             var _replyId = m.replyTo || '';
             html += '<div data-reply-to="' + esc(_replyId) + '" onclick="window._scrollToChatMsg(this.dataset.replyTo)" style="padding:5px 10px;margin-bottom:6px;border-left:3px solid #6366f1;font-size:0.72rem;color:var(--text);border-radius:4px;background:rgba(99,102,241,0.12);cursor:pointer;transition:background 0.15s;" onmouseover="this.style.background=\'rgba(99,102,241,0.22)\'" onmouseout="this.style.background=\'rgba(99,102,241,0.12)\'">';
-            html += '<span style="font-weight:700;color:#818cf8;font-size:0.7rem;display:block;margin-bottom:1px;">' + esc(m.replyToName) + '</span>';
-            html += '<span style="color:var(--text-muted);">' + esc((m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
+            html += '<span style="font-weight:700;color:#818cf8;font-size:0.7rem;display:block;margin-bottom:1px;">' + (typeof usernameTagHtml === 'function' ? usernameTagHtml(m.replyToName, (typeof resolveUsernameUid === 'function' ? resolveUsernameUid(m.replyToName, '') : ''), { at: false }) : esc(m.replyToName)) + '</span>';
+            html += '<span class="notranslate" translate="no" style="color:var(--text-muted);">' + esc(_gcSeedMask(m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
             html += '</div>';
         }
         if (m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
             html += '<img src="' + esc(m.text) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy">';
-            if (m.caption) html += '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(m.caption), m.mentionUid) + '</div>';
+            if (m.caption) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-top:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(_gcSeedMask(m.caption)), m.mentionUid) + '</div>';
         } else if (m.imageUrl || m.gifUrl) {
             var mediaSrc = m.imageUrl || m.gifUrl;
-            if (m.text) html += '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(m.text), m.mentionUid) + '</div>';
+            if (m.text) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-bottom:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(m.text), m.mentionUid) + '</div>';
             if (m.gifUrl && /\.mp4(\?|$)/i.test(mediaSrc)) {
                 // Telegram MP4 animations need a video element, not img
                 html += '<video src="' + esc(mediaSrc) + '" autoplay loop muted playsinline style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;" onerror="this.style.display=\'none\'"></video>';
@@ -681,7 +813,7 @@ function renderChatMessages(msgs) {
                 html += '<img src="' + esc(mediaSrc) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\'">';
             };
         } else {
-            html += '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(m.text || ''), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
+            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
         }
         var reactions = m.reactions || {};
         var hasReactions = Object.keys(reactions).length > 0;
@@ -695,12 +827,12 @@ function renderChatMessages(msgs) {
             var iReacted = myUid && users.indexOf(myUid) !== -1;
             var safeEmoji = esc(emoji);
             var _uidsJson = JSON.stringify(users);
-            html += '<button onclick="toggleReaction(\'' + m._id + '\',\'' + safeEmoji.replace(/[\\'"]/g, '') + '\')" onmouseenter="_showReactTipFromBtn(this)" onmouseleave="_hideReactTip()" ontouchstart="_reactTouchStart(this)" ontouchend="_reactTouchEnd()" data-uids="' + _uidsJson.replace(/"/g, '&quot;') + '" style="padding:2px 6px;border-radius:10px;font-size:0.7rem;cursor:pointer;border:1px solid ' + (iReacted ? 'var(--accent)' : 'var(--border)') + ';background:' + (iReacted ? 'rgba(247,147,26,0.1)' : 'var(--card-bg)') + ';color:var(--text);font-family:inherit;display:flex;align-items:center;gap:2px;touch-action:manipulation;">' + safeEmoji + '<span style="font-size:0.6rem;color:var(--text-muted);">' + count + '</span></button>';
+            html += '<button data-gc-action="react" data-id="' + esc(m._id) + '" data-emoji="' + safeEmoji + '" onmouseenter="_showReactTipFromBtn(this)" onmouseleave="_hideReactTip()" ontouchstart="_reactTouchStart(this)" ontouchend="_reactTouchEnd()" data-uids="' + _uidsJson.replace(/"/g, '&quot;') + '" style="padding:2px 6px;border-radius:10px;font-size:0.7rem;cursor:pointer;border:1px solid ' + (iReacted ? 'var(--accent)' : 'var(--border)') + ';background:' + (iReacted ? 'rgba(247,147,26,0.1)' : 'var(--card-bg)') + ';color:var(--text);font-family:inherit;display:flex;align-items:center;gap:2px;touch-action:manipulation;">' + safeEmoji + '<span style="font-size:0.6rem;color:var(--text-muted);">' + count + '</span></button>';
         }
         if (myUid) {
-            html += '<button onclick="showReactPicker(\'' + m._id + '\',this)" style="padding:2px 6px;border-radius:10px;font-size:0.65rem;cursor:pointer;border:1px solid var(--border);background:var(--card-bg);color:var(--text-faint);font-family:inherit;opacity:0.4;transition:0.2s;touch-action:manipulation;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.4" title="React">+😀</button>';
+            html += '<button data-gc-action="react-pick" data-id="' + esc(m._id) + '" style="padding:2px 6px;border-radius:10px;font-size:0.65rem;cursor:pointer;border:1px solid var(--border);background:var(--card-bg);color:var(--text-faint);font-family:inherit;opacity:0.4;transition:0.2s;touch-action:manipulation;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.4" title="React">+😀</button>';
             if (!isMe && !isNacho && !isDeleted && m.uid !== 'system') {
-                html += '<button onclick="event.stopPropagation();showTipOverlay({recipientName:\'' + esc(m.name || 'Anon').replace(/[\\'"]/g,'') + '\',recipientUid:\'' + String(m.uid || '').replace(/[^A-Za-z0-9_-]/g,'') + '\',context:\'Global Chat tip\',label:\'Tip Message\'})" style="padding:2px 6px;border-radius:10px;font-size:0.65rem;cursor:pointer;border:1px solid rgba(234,179,8,0.2);background:rgba(234,179,8,0.05);color:#eab308;font-family:inherit;opacity:0.4;transition:0.2s;touch-action:manipulation;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.4" title="Tip">⚡</button>';
+                html += '<button data-gc-action="tip" data-id="' + esc(m._id) + '" style="padding:2px 6px;border-radius:10px;font-size:0.65rem;cursor:pointer;border:1px solid rgba(234,179,8,0.2);background:rgba(234,179,8,0.05);color:#eab308;font-family:inherit;opacity:0.4;transition:0.2s;touch-action:manipulation;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.4" title="Tip">⚡</button>';
             }
         }
         html += '</div>';
@@ -711,6 +843,9 @@ function renderChatMessages(msgs) {
     var _savedBanner = document.getElementById('chatPinnedBanner');
     if (_savedBanner) _savedBanner.remove();
     el.innerHTML = html;
+    if (typeof window._idBadgeFill === 'function') window._idBadgeFill(el);
+    attachOfficialChatCtas(el, visibleMsgs);
+    attachFavorHashCtas(el, visibleMsgs);
     if (_savedBanner) el.insertBefore(_savedBanner, el.firstChild);
 
     // Auto-scroll to bottom if user was near bottom
@@ -800,7 +935,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261106_v2509';
+        s.src = 'quests.js?v=20261220_v2882';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;
@@ -880,7 +1015,9 @@ function _chatMentionTargets(text) {
 // allowlist render, and the src is a fixed same-origin path. User-made emojis
 // can be added later by extending this registry from a server-approved list.
 var CUSTOM_EMOJIS = {
-    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' }
+    btc: { src: '/assets/emoji/btc.svg', alt: 'Bitcoin', keywords: 'bitcoin btc logo coin orange' },
+    // Orange GM (Phil, Dec 5). Typed "GM" stays plain text; only the :gm: shortcode renders.
+    gm: { src: '/assets/emoji/gm.svg', alt: 'GM', keywords: 'gm good morning hello hi greeting orange' }
 };
 function _customEmojiImg(id) {
     var e = CUSTOM_EMOJIS[id];
@@ -898,6 +1035,159 @@ function renderCustomEmojis(html) {
 window.CUSTOM_EMOJIS = CUSTOM_EMOJIS;
 window.renderCustomEmojis = renderCustomEmojis;
 
+
+// Official 603BTC Updates CTAs in Global Chat.
+// Telegram's RSS broadcasts use HTML links ("Open PlebTalk →"), but the
+// chat-bridge copies only plain text into Firestore, so formatChatText
+// never sees a URL or [label](#route) and the CTA stays unclickable.
+// Existing and new official posts are fixed on render: we never read a
+// URL from the message, and user-typed text never gets a button.
+var OFFICIAL_UPDATES_UID = 'tg_broadcast';
+var OFFICIAL_CHAT_CTA_CATALOG = [
+    { re: /Open[ \t]+PlebTalk[ \t]*(?:\u2192|->|\u00bb)?[ \t]*$/i, label: 'Open PlebTalk \u2192', route: 'forum' },
+    { re: /Listen[ \t]+now[ \t]*(?:\u2192|->|\u00bb)?[ \t]*$/i, label: 'Listen now \u2192', route: 'bitcoin-beats' },
+    { re: /View[ \t]+listing[ \t]*(?:\u2192|->|\u00bb)?[ \t]*$/i, label: 'View listing \u2192', route: 'marketplace' },
+    { re: /View[ \t]+event[ \t]*(?:\u2192|->|\u00bb)?[ \t]*$/i, label: 'View event \u2192', route: 'irl-sync' }
+];
+function isAllowedOfficialChatRoute(route) {
+    return route === 'forum' || route === 'bitcoin-beats' || route === 'marketplace' || route === 'irl-sync';
+}
+function officialUpdatesName(name) {
+    var raw = String(name || '').trim();
+    if (raw === '\uD83D\uDCE2 603BTC Updates') return true;
+    return raw.replace(/^\uD83D\uDCE2\s*/, '').trim() === '603BTC Updates';
+}
+function isOfficialUpdatesSender(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.uid !== OFFICIAL_UPDATES_UID) return false;
+    return officialUpdatesName(m.name);
+}
+function parseOfficialChatCta(text) {
+    var src = String(text || '');
+    if (!src) return null;
+    for (var i = 0; i < OFFICIAL_CHAT_CTA_CATALOG.length; i++) {
+        var item = OFFICIAL_CHAT_CTA_CATALOG[i];
+        var match = src.match(item.re);
+        if (!match) continue;
+        if (!isAllowedOfficialChatRoute(item.route)) continue;
+        var body = src.slice(0, match.index).replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+        return { body: body, label: item.label, route: item.route };
+    }
+    return null;
+}
+function officialChatBodyMarkup(styleExtra, edited) {
+    var style = 'color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;' + (styleExtra || '');
+    var html = '<div style="' + style + '"><div data-official-body></div><div data-official-cta-slot style="margin-top:8px;"></div>';
+    if (edited) html += '<span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>';
+    html += '</div>';
+    return html;
+}
+function createOfficialChatCtaButton(label, route) {
+    if (!isAllowedOfficialChatRoute(route)) return null;
+    var safeLabel = String(label || '').replace(/[\r\n]/g, ' ').slice(0, 80);
+    if (!safeLabel) return null;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'official-chat-cta';
+    btn.setAttribute('data-official-cta-route', route);
+    btn.textContent = safeLabel;
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;min-width:44px;margin-top:2px;padding:10px 14px;border:1px solid var(--accent);border-radius:10px;background:rgba(247,147,26,0.12);color:var(--accent);font:inherit;font-weight:700;font-size:0.85rem;line-height:1.2;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
+    btn.addEventListener('click', function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        if (e && e.stopPropagation) e.stopPropagation();
+        if (!isAllowedOfficialChatRoute(route)) return;
+        if (typeof window._annNavToHash === 'function') window._annNavToHash(route);
+        else if (typeof go === 'function') go(route);
+    });
+    return btn;
+}
+
+function isNachoFavorAnnouncement(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.uid !== 'nacho-bot') return false;
+    var t = String(m.text || m.caption || '');
+    return /Satoshi'?s Favor is LIVE/i.test(t) || /Satoshi'?s Favor ends soon/i.test(t);
+}
+function openFavorHashingScreen() {
+    if (typeof window.openSatoshiFavorMiner === 'function') {
+        window.openSatoshiFavorMiner();
+        return;
+    }
+    if (typeof window.showQuestHub === 'function') {
+        window.showQuestHub();
+        window._questHubTab = 'favor';
+        setTimeout(function() { if (typeof window._renderQuestHubTab === 'function') window._renderQuestHubTab(); }, 50);
+    }
+}
+function createStartHashingButton() {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'favor-start-hashing-cta';
+    btn.textContent = 'Start hashing';
+    btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;min-width:44px;margin-top:8px;padding:10px 14px;border:1px solid var(--accent);border-radius:10px;background:rgba(247,147,26,0.12);color:var(--accent);font:inherit;font-weight:700;font-size:0.85rem;line-height:1.2;text-decoration:none;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
+    btn.addEventListener('click', function (e) {
+        if (e && e.preventDefault) e.preventDefault();
+        if (e && e.stopPropagation) e.stopPropagation();
+        openFavorHashingScreen();
+    });
+    return btn;
+}
+function attachFavorHashCtas(root, msgs) {
+    if (!root || !root.querySelectorAll) return;
+    var byId = Object.create(null);
+    (msgs || []).forEach(function (m) {
+        if (m && m._id) byId[m._id] = m;
+    });
+    var nodes = root.querySelectorAll('[data-msg-id]');
+    for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        var m = byId[node.getAttribute('data-msg-id')];
+        if (!isNachoFavorAnnouncement(m)) continue;
+        var existing = node.querySelector('.favor-start-hashing-cta');
+        if (existing) continue;
+        var bubble = node.firstElementChild || node;
+        bubble.appendChild(createStartHashingButton());
+    }
+}
+
+function attachOfficialChatCtas(root, msgs) {
+    if (!root || !root.querySelectorAll) return;
+    var byId = Object.create(null);
+    (msgs || []).forEach(function (m) {
+        if (m && m._id) byId[m._id] = m;
+    });
+    var nodes = root.querySelectorAll('[data-msg-id]');
+    for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        var m = byId[node.getAttribute('data-msg-id')];
+        if (!isOfficialUpdatesSender(m)) continue;
+        var rawText = m.text || m.caption || '';
+        var parsed = parseOfficialChatCta(rawText);
+        var bodyEl = node.querySelector('[data-official-body]');
+        if (bodyEl) bodyEl.textContent = parsed ? parsed.body : String(rawText || '');
+        var slot = node.querySelector('[data-official-cta-slot]');
+        if (!slot) continue;
+        while (slot.firstChild) slot.removeChild(slot.firstChild);
+        if (!parsed) continue;
+        var btn = createOfficialChatCtaButton(parsed.label, parsed.route);
+        if (btn) slot.appendChild(btn);
+    }
+}
+
+// Tip wallet invite from the Tip screen: "Hey @x, @y wants to tip you, add a lightning wallet".
+// The fixed closing words become a link to the Lightning wallet screen. The link
+// markup is a constant; no message text is ever placed inside it.
+var TIP_WALLET_INVITE_WORDS = 'add a lightning wallet';
+var TIP_WALLET_INVITE_TAIL = ' wants to tip you, ' + TIP_WALLET_INVITE_WORDS;
+var TIP_WALLET_INVITE_LINK = '<a href="#lightning" data-bq-ln-setup="1" onclick="event.preventDefault();if(window._chatOverlayOpen&&typeof toggleChatOverlay===\'function\')toggleChatOverlay();if(typeof go===\'function\')go(\'lightning\');" style="color:#6366f1;font-weight:700;text-decoration:underline;cursor:pointer;">' + TIP_WALLET_INVITE_WORDS + '</a>';
+function _gcWalletInviteLink(text, links) {
+    if (typeof text !== 'string' || text.lastIndexOf('Hey @', 0) !== 0) return text;
+    var tail = TIP_WALLET_INVITE_TAIL;
+    if (text.length <= tail.length || text.slice(-tail.length) !== tail) return text;
+    var placeholder = '%%INAPPLINK_' + links.length + '%%';
+    links.push(TIP_WALLET_INVITE_LINK);
+    return text.slice(0, text.length - TIP_WALLET_INVITE_WORDS.length) + placeholder;
+}
 function formatChatText(text, mentionUid) {
     // Inline images/GIFs: render as image if it's a direct image URL
     text = text.replace(/(https?:\/\/[^\s<]+\.(?:gif|png|jpg|jpeg|webp)(?:\?[^\s<]*)?)/gi, function(url) {
@@ -910,7 +1200,7 @@ function formatChatText(text, mentionUid) {
     var _inAppLinks = [];
     var _safeMentions = [];
     text = text.replace(/\[([^\]]+)\]\(#([a-zA-Z0-9_\/-]+)\)/g, function(match, label, route) {
-        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,128}|marketplace\/listing\/[A-Za-z0-9_-]{1,128}|topic\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/\d+\/[a-z0-9]{8})?)$/.test(route)) return label;
+        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128}|topic\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/\d+\/[a-z0-9]{8})?)$/.test(route)) return label;
         var _deepId = '';
         var _action;
         if (route.indexOf('forum/post/') === 0) {
@@ -944,6 +1234,7 @@ function formatChatText(text, mentionUid) {
         _inAppLinks.push('<a href="#' + route + '" onclick="' + _action + '" style="color:#6366f1;font-weight:700;text-decoration:none;cursor:pointer;white-space:nowrap;">' + label + '</a>');
         return placeholder;
     });
+    text = _gcWalletInviteLink(text, _inAppLinks);
     // #channel tags — skip matches inside HTML attributes (href, onclick, style, etc.)
     // Special routes: faq → showFAQ(); sats/wallet → showSettingsPage('sats'); scholar → showSettingsPage('scholar')
     // IMPORTANT: store as placeholders so the post-transform on* sanitizer does NOT strip the onclick
@@ -1322,6 +1613,12 @@ function _gcActiveEl(id) {
 }
 
 // ---- Send Message ----
+// Seed phrase guard: a message that slipped through renders as the blocked line
+// until the server hides it.
+function _gcSeedMask(t) {
+    return typeof window.bqSeedMask === 'function' ? window.bqSeedMask(t) : t;
+}
+
 window.sendGlobalChat = function() {
     // Clear typing indicator immediately on send
     _gcClearTyping();
@@ -1330,6 +1627,9 @@ window.sendGlobalChat = function() {
     var _gp = document.getElementById('gifPicker'); if (_gp) _gp.remove();
     // Check for pending image/GIF — send it (with optional caption text)
     if (window._chatPendingImage) {
+        // Seed phrase guard: a caption that looks like a seed phrase is never sent.
+        var _seedCap = _gcActiveInput();
+        if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([_seedCap ? _seedCap.value : ''])) return;
         var imgData = window._chatPendingImage;
         var imgBlob = window._chatPendingImageBlob;
         var imgType = window._chatPendingImageType;
@@ -1353,6 +1653,9 @@ window.sendGlobalChat = function() {
     var text = input.value.trim();
     if (!text) return;
 
+    // Seed phrase guard (seed-guard.js): never send it, warn the sender.
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([text])) return;
+
     // Validation
     if (text.length > MAX_MSG_LENGTH) {
         if (typeof showToast === 'function') showToast('Message too long (max ' + MAX_MSG_LENGTH + ' chars)');
@@ -1361,7 +1664,7 @@ window.sendGlobalChat = function() {
 
     // Rate limit
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down! Wait a moment before sending again.');
         return;
     }
@@ -1427,7 +1730,7 @@ window.sendGlobalChat = function() {
     // User messages do not store a tagged profile id. Chat create rules
     // reject unknown keys, and the server push keeps its own check.
     var _mentionTargets = _chatMentionTargets(text);
-    for (var _mti = 0; _mti < _mentionTargets.length; _mti++) {
+    for (var _mti = 0; _mti < _mentionTargets.length && _mti < CHAT_MENTION_NOTIFY_CAP; _mti++) {
         if (typeof notifyChatMention === 'function') {
             notifyChatMention(_mentionTargets[_mti].uid, username, text.substring(0, 60));
         }
@@ -1436,7 +1739,7 @@ window.sendGlobalChat = function() {
     // Clear reply banner
     var replyData = {};
     if (_replyTo) {
-        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: _replyTo.text};
+        replyData = {replyTo: _replyTo._id, replyToName: _replyTo.name, replyToText: (typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text)};
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -1481,8 +1784,8 @@ window.sendGlobalChat = function() {
         if (_sb) { _sb.disabled = false; _sb.textContent = 'Send'; }
         // Track for daily challenge
         try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_chat_sent_' + _t, 'true'); } catch(e) {}
-        // Increment global chat counter
-        db.collection('stats').doc('global').set({ chatMessages: firebase.firestore.FieldValue.increment(1) }, { merge: true }).catch(function() {});
+        // Chat count is folded from shards by onChatMessageCreated. A client
+        // increment here double-counted and wrote the hot stats/global doc.
         // Raid Boss: chat message
         if (typeof window._raidOnChatMessage === 'function') window._raidOnChatMessage();
         if (docRef && docRef.id) {
@@ -1651,6 +1954,7 @@ window.editChatMsg = function(msgId, currentText) {
     if (!newText) { if (typeof showToast === 'function') showToast('Message cannot be empty'); return; }
     if (newText === currentText) return;
     if (newText.length > 300) { if (typeof showToast === 'function') showToast('Too long — max 300 chars'); return; }
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([newText])) return;
     db.collection(CHAT_COLLECTION).doc(msgId).update({
         text: newText,
         editCount: firebase.firestore.FieldValue.increment(1),
@@ -1833,16 +2137,55 @@ function createChatOverlay() {
     // Chat panel desktop sizing. Contain overscroll so a flick inside the
     // thread does not chain into the page behind the panel.
     var style = document.createElement('style');
-    style.textContent = '@media(min-width:901px){#chatOverlay{max-width:400px;right:16px;left:auto;border-radius:16px 16px 0 0;}}' +
+    style.textContent = '@media(min-width:901px){#chatOverlay{max-width:400px;right:16px;left:auto;border-radius:16px 16px 0 0;height:calc(100vh - var(--chat-title-bottom, 12px) - 8px)!important;max-height:none!important;}}' +
+        // Phones: size by the visible viewport (dvh) and stay under the top inset, so
+        // iOS Safari toolbars and the Dynamic Island never cover the header. vh is the fallback.
+        '@media(max-width:900px){#chatOverlay{height:92vh!important;height:92dvh!important;max-height:calc(100vh - env(safe-area-inset-top, 0px))!important;max-height:calc(100dvh - env(safe-area-inset-top, 0px))!important;}}' +
         '#chatOverlay,#chatOverlayBody,#globalChatMessages,#overlayAnnouncementsBody,#overlayDMsBody,#chatAutocomplete,#gifResults,#emojiGrid{overscroll-behavior:contain;-webkit-overflow-scrolling:touch;}' +
+        '#globalChatMessages:has(#chatPinnedBanner){padding-top:0!important;}' +
+        '#globalChatMessages #chatPinnedBanner{top:0;}' +
         '@keyframes djPulse{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,0.5)}50%{box-shadow:0 0 0 6px rgba(239,68,68,0)}}';
     document.head.appendChild(style);
+    bindChatTitleClearance();
+    syncChatTitleClearance();
     bindChatScrollContain(panel);
     bindChatOutsideClose();
 }
 
+// Desktop chat panel grows from the bottom and stops just below the
+// visible Bitcoin Quest homepage title. When the title is hidden
+// (signed-in home), a 12px top gap is used instead of the old 700px cap.
+function syncChatTitleClearance() {
+    var fallback = 12;
+    var bottom = fallback;
+    if (window.innerWidth > 900) {
+        var title = document.querySelector('h1.home-title');
+        var hero = document.getElementById('homeHero');
+        var heroHidden = false;
+        if (hero) {
+            var hs = window.getComputedStyle(hero);
+            heroHidden = hs.display === 'none' || hs.visibility === 'hidden';
+        }
+        if (title && !heroHidden && title.getClientRects().length) {
+            var rectBottom = Math.round(title.getBoundingClientRect().bottom);
+            if (rectBottom > 0) bottom = rectBottom;
+        }
+    }
+    document.documentElement.style.setProperty('--chat-title-bottom', bottom + 'px');
+}
+window._syncChatTitleClearance = syncChatTitleClearance;
+
+function bindChatTitleClearance() {
+    if (window._chatTitleClearanceBound) return;
+    window._chatTitleClearanceBound = true;
+    window.addEventListener('resize', function () {
+        if (window._chatTitleClearanceTimer) clearTimeout(window._chatTitleClearanceTimer);
+        window._chatTitleClearanceTimer = setTimeout(syncChatTitleClearance, 100);
+    });
+}
+
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -1948,7 +2291,7 @@ window.toggleChatOverlay = function() {
         _overlayTab = 'global';
         // Render Satoshi's Favor banner
         if (typeof window._renderFavorChatBanner === 'function') window._renderFavorChatBanner();
-        if (!_bgChatUnsub && typeof db !== 'undefined' && db) startUnreadTracker();
+        stopUnreadTracker();
         history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash);
     }
 
@@ -1972,17 +2315,22 @@ window.toggleChatOverlay = function() {
     if (badge) badge.style.display = 'none';
 
     if (_overlayOpen) {
+        syncChatTitleClearance();
         renderOverlayChat();
     } else {
         // Unsubscribe when closing
         if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
         if (_annUnsub) { _annUnsub(); _annUnsub = null; }
+        _gcStopTyping();
+        stopUnreadTracker();
+        refreshClosedChatBadge();
     }
 };
 
 var _overlayTab = 'global';
 
 function renderOverlayChat() {
+    _gcStopTyping();
     var body = document.getElementById('chatOverlayBody');
     if (!body) return;
 
@@ -2046,12 +2394,15 @@ function renderOverlayChat() {
 
     if (_overlayTab === 'dms') {
         body.innerHTML = tabHtml +
+            '<div style="flex-shrink:0;padding:8px 10px 0;display:flex;justify-content:flex-end;">' +
+                '<button type="button" id="overlayStartDmBtn" onclick="if(typeof showStartDM===\'function\')showStartDM({mount:document.getElementById(\'overlayDMsBody\'),onBack:function(){if(typeof window._switchOverlayTab===\'function\')window._switchOverlayTab(\'dms\')}})" style="padding:7px 12px;background:var(--accent);border:none;border-radius:10px;color:#fff;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Start DM</button>' +            '</div>' +
             '<div id="overlayDMsBody" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:8px;min-height:0;">' +
                 '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading DMs...</div>' +
             '</div>';
         setTimeout(function() {
             var dmBody = document.getElementById('overlayDMsBody');
             if (!dmBody) return;
+            gcBindActions(dmBody);
             if (!isSignedIn) {
                 dmBody.innerHTML = '<div style="text-align:center;padding:30px;"><div style="font-size:1.5rem;margin-bottom:8px;">📬</div><div style="color:var(--text-faint);font-size:0.85rem;">Sign in to see messages</div></div>';
                 return;
@@ -2078,7 +2429,9 @@ function renderOverlayChat() {
                         if (lastMsg.length > 40) lastMsg = lastMsg.substring(0, 40) + '...';
                         var lastTime = c.lastMessageTime ? timeAgo(c.lastMessageTime) : '';
                         var isFromMe = c.lastSenderUid === myUid;
-                        html += '<div onclick="toggleChatOverlay();setTimeout(function(){openDM(\'' + otherUid + '\',\'' + (typeof escapeHtml === 'function' ? escapeHtml(otherName) : otherName).replace(/[\\'"]/g, "") + '\')},300)" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;transition:0.2s;border:1px solid ' + (unread > 0 ? 'rgba(249,115,22,0.3)' : 'transparent') + ';background:' + (unread > 0 ? 'rgba(249,115,22,0.05)' : 'none') + ';margin-bottom:4px;">' +
+                        if (!gcUidOk(String(otherUid || ''))) return;
+                        _gcDmNames[otherUid] = String(otherName);
+                        html += '<div data-gc-action="dm" data-id="' + esc(String(otherUid)) + '" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;transition:0.2s;border:1px solid ' + (unread > 0 ? 'rgba(249,115,22,0.3)' : 'transparent') + ';background:' + (unread > 0 ? 'rgba(249,115,22,0.05)' : 'none') + ';margin-bottom:4px;">' +
                             '<div style="width:36px;height:36px;border-radius:50%;background:var(--card-bg);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:1rem;flex-shrink:0;color:var(--text);">' + (otherName.charAt(0).toUpperCase() || '?') + '</div>' +
                             '<div style="flex:1;min-width:0;">' +
                                 '<div style="display:flex;justify-content:space-between;align-items:center;">' +
@@ -2105,7 +2458,9 @@ function renderOverlayChat() {
                                 var otherUid = c.participants.find(function(p) { return p !== myUid; });
                                 var otherName = c.participantNames ? (c.participantNames[otherUid] || 'User') : 'User';
                                 var unread = c['unread_' + myUid] || 0;
-                                html += '<div onclick="toggleChatOverlay();setTimeout(function(){openDM(\'' + otherUid + '\',\'' + (typeof escapeHtml === 'function' ? escapeHtml(otherName) : otherName).replace(/[\\'"]/g, "") + '\')},300)" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;border:1px solid transparent;margin-bottom:4px;">' +
+                                if (!gcUidOk(String(otherUid || ''))) return;
+                                _gcDmNames[otherUid] = String(otherName);
+                                html += '<div data-gc-action="dm" data-id="' + esc(String(otherUid)) + '" style="display:flex;align-items:center;gap:10px;padding:10px;border-radius:10px;cursor:pointer;border:1px solid transparent;margin-bottom:4px;">' +
                                     '<div style="width:36px;height:36px;border-radius:50%;background:var(--card-bg);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:1rem;flex-shrink:0;color:var(--text);">' + (otherName.charAt(0).toUpperCase() || '?') + '</div>' +
                                     '<div style="flex:1;min-width:0;"><div style="font-weight:600;color:var(--heading);font-size:0.82rem;">' + (typeof escapeHtml === 'function' ? escapeHtml(otherName) : otherName) + '</div></div>' +
                                     (unread > 0 ? '<div style="background:var(--accent);color:#fff;font-size:0.6rem;font-weight:800;padding:2px 6px;border-radius:8px;">' + unread + '</div>' : '') +
@@ -2122,6 +2477,7 @@ function renderOverlayChat() {
     }
 
     body.innerHTML = tabHtml +
+        _djNowPlayingSlotHtml() +
         '<div id="globalChatMessages" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-height:0;">' +
             '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.75rem;">Loading chat...</div>' +
         '</div>' +
@@ -2175,6 +2531,7 @@ function renderOverlayChat() {
 
     startChatListener();
     _gcSubscribeTyping();
+    if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
 
 window._switchOverlayTab = function(tab) {
@@ -2280,7 +2637,7 @@ window.showReactPicker = function(msgId, btnEl) {
     var bg = _rIsDark ? '#1a1a2e' : '#f0f0f5';
     picker.style.cssText = 'position:fixed;z-index:260000;background:'+bg+';border:1px solid var(--border);border-radius:16px;padding:10px;width:310px;max-height:340px;display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,0.6);';
 
-    var cats = Object.keys(EMOJI_CATEGORIES);
+    var cats = _emojiPickerCats(false);
 
     // Search bar — same as showEmojiPicker
     var searchHtml = '<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">' +
@@ -2293,15 +2650,24 @@ window.showReactPicker = function(msgId, btnEl) {
     // Category tabs
     var tabHtml = '<div id="reactEmojiTabBar" style="display:flex;gap:2px;margin-bottom:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;">';
     cats.forEach(function(cat, i) {
-        var icon = cat === 'Smileys' ? '😀' : cat === 'Gestures' ? '🤝' : cat === 'Bitcoin' ? '<span style="background:#f7931a;color:#fff;border-radius:50%;width:1.3em;height:1.3em;display:inline-flex;align-items:center;justify-content:center;font-size:0.8em;font-weight:900;line-height:1;">₿</span>' : cat === 'Animals' ? '🐾' : cat === 'Food' ? '🍔' : cat === 'Travel' ? '🌍' : cat === 'Symbols' ? '💬' : cat === 'Objects' ? '🎁' : '✨';
+        var icon = _emojiTabIcon(cat);
         tabHtml += '<button onclick="window._switchReactTab(\''+cat+'\')" id="reactEmojiTab_'+i+'" style="padding:5px 8px;font-size:0.95rem;cursor:pointer;background:'+(i===0?'var(--accent-bg)':'none')+';border:1px solid '+(i===0?'var(--accent)':'var(--border)')+';border-radius:8px;flex-shrink:0;touch-action:manipulation;" title="'+cat+'">'+icon+'</button>';
     });
     tabHtml += '</div>';
 
     picker.innerHTML = searchHtml + tabHtml + '<div id="reactEmojiGrid" style="display:flex;flex-wrap:wrap;gap:1px;overflow-y:auto;max-height:230px;justify-content:center;"></div>';
 
+    picker.addEventListener('click', function(ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest('[data-react-emoji]') : null;
+        if (!b || !picker.contains(b)) return;
+        var e = b.getAttribute('data-react-emoji') || '';
+        if (e) _emojiRecordUse(e);
+        _closeReactPicker();
+        if (e) toggleReaction(msgId, e);
+    });
+
     function _reactEmojiBtn(e) {
-        return '<button onclick="_closeReactPicker();toggleReaction(\''+msgId+'\',\''+e+'\')" style="padding:5px;font-size:1.25rem;cursor:pointer;background:none;border:none;border-radius:6px;touch-action:manipulation;line-height:1;" onmouseover="this.style.background=\'rgba(255,255,255,0.12)\'" onmouseout="this.style.background=\'none\'">'+e+'</button>';
+        return '<button data-react-emoji="'+esc(String(e))+'" style="padding:5px;font-size:1.25rem;cursor:pointer;background:none;border:none;border-radius:6px;touch-action:manipulation;line-height:1;" onmouseover="this.style.background=\'rgba(255,255,255,0.12)\'" onmouseout="this.style.background=\'none\'">'+e+'</button>';
     }
 
     window._switchReactTab = function(cat) {
@@ -2309,10 +2675,11 @@ window.showReactPicker = function(msgId, btnEl) {
         if (!grid) return;
         var si = document.getElementById('reactSearchInput');
         if (si) si.value = '';
-        var emojis = EMOJI_CATEGORIES[cat] || [];
+        var emojis = (cat === 'Recent') ? _emojiRecentTop(EMOJI_RECENT_MAX) : (EMOJI_CATEGORIES[cat] || []);
         var html = '';
         emojis.forEach(function(e) { html += _reactEmojiBtn(e); });
-        grid.innerHTML = html || '<div style="color:var(--text-faint);font-size:0.8rem;padding:20px;text-align:center;">No emojis here</div>';
+        var emptyMsg = (cat === 'Recent') ? 'Use emojis to fill your Recent tab' : 'No emojis here';
+        grid.innerHTML = html || '<div style="color:var(--text-faint);font-size:0.8rem;padding:20px;text-align:center;">' + emptyMsg + '</div>';
         cats.forEach(function(c, i) {
             var t = document.getElementById('reactEmojiTab_'+i);
             if (t) { t.style.background = c===cat?'var(--accent-bg)':'none'; t.style.borderColor = c===cat?'var(--accent)':'var(--border)'; }
@@ -2376,6 +2743,48 @@ window.showReactPicker = function(msgId, btnEl) {
         document.addEventListener('click', _reactPickerDismiss);
     }, 50);
 };
+// Reaction helpers: the message on screen, a one-user reaction patch, and the field path.
+function _gcReactMsg(msgId) {
+    var m = gcMsgFor(msgId);
+    if (m) return m;
+    var all = window._chatAllMsgs || [];
+    for (var i = 0; i < all.length; i++) { if (all[i] && all[i]._id === msgId) return all[i]; }
+    return null;
+}
+// Sets (on=true) or clears (on=false) this user's entry under one emoji in the in-memory
+// message. Returns true when the message was found and the list changed.
+function _gcPaintReaction(msgId, emoji, uid, on) {
+    var m = _gcReactMsg(msgId);
+    if (!m) return false;
+    if (!m.reactions || typeof m.reactions !== 'object') m.reactions = {};
+    var users = Array.isArray(m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
+    var idx = users.indexOf(uid);
+    if (on && idx === -1) users.push(uid);
+    else if (!on && idx !== -1) users.splice(idx, 1);
+    else return false;
+    if (users.length === 0) delete m.reactions[emoji]; else m.reactions[emoji] = users;
+    return true;
+}
+// Field path for one emoji under reactions. FieldPath keeps odd characters in the key from
+// being read as a path separator.
+function _gcReactPath(emoji) {
+    if (typeof firebase !== 'undefined' && firebase.firestore && firebase.firestore.FieldPath) return new firebase.firestore.FieldPath('reactions', emoji);
+    return /[.~*\/\[\]\x60]/.test(emoji) ? null : 'reactions.' + emoji;
+}
+// After a removal saved, drop this emoji key only if the stored array is empty right now,
+// checked inside a transaction. Runs after the paint. A failure here is ignored.
+function _gcCleanEmptyReaction(ref, path, emoji) {
+    if (typeof db === 'undefined' || !db || typeof db.runTransaction !== 'function') return;
+    db.runTransaction(function(tx) {
+        return tx.get(ref).then(function(doc) {
+            if (!doc.exists) return;
+            var r = doc.data().reactions;
+            if (!r || typeof r !== 'object') return;
+            if (!Array.isArray(r[emoji]) || r[emoji].length !== 0) return;
+            tx.update(ref, path, firebase.firestore.FieldValue.delete());
+        });
+    }).catch(function() {});
+}
 window.toggleReaction = function(msgId, emoji) {
     // Close any open picker immediately — prevents stale btnEl / dismissPicker race
     var _openPicker = document.getElementById('reactPicker');
@@ -2394,29 +2803,46 @@ window.toggleReaction = function(msgId, emoji) {
     var uid = auth.currentUser.uid;
     var ref = db.collection(CHAT_COLLECTION).doc(msgId);
 
-    ref.get().then(function(doc) {
-        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
-        var data = doc.data();
-        var reactions = data.reactions || {};
-        var users = reactions[emoji] || [];
-        var idx = users.indexOf(uid);
-
-        if (idx !== -1) {
-            // Remove reaction
-            users.splice(idx, 1);
-        } else {
-            // Add reaction
-            users.push(uid);
+    // Decide from the message already on screen, paint at once, then write only this
+    // user's entry. No read before the write, so nothing waits on the network.
+    function fail(already, e) {
+        console.error('[CHAT] Reaction error:', e);
+        // Undo the on-screen change by applying the opposite for this user only.
+        if (_gcPaintReaction(msgId, emoji, uid, already)) renderChatMessages(window._chatAllMsgs);
+        if (e && e.code === 'not-found') return;
+        if (typeof showToast === 'function') showToast('\u26a0\ufe0f Reaction failed \u2014 try again');
+    }
+    function go(already) {
+        var path = _gcReactPath(emoji);
+        if (!path) return;
+        if (_gcPaintReaction(msgId, emoji, uid, !already)) renderChatMessages(window._chatAllMsgs);
+        if (!already) {
             var _rc = parseInt(localStorage.getItem('btc_chat_reactions') || '0'); localStorage.setItem('btc_chat_reactions', String(_rc + 1));
         }
-
-        if (users.length === 0) {
-            delete reactions[emoji];
-        } else {
-            reactions[emoji] = users;
+        var FV = firebase.firestore.FieldValue;
+        // A removal only ever removes this user. The screen can be stale, so the whole
+        // key is never deleted from what the screen shows.
+        var val = already ? FV.arrayRemove(uid) : FV.arrayUnion(uid);
+        var p;
+        try { p = ref.update(path, val); } catch (err) { fail(already, err); return; }
+        if (p && typeof p.catch === 'function') {
+            p.catch(function(e) { fail(already, e); });
+            if (already && typeof p.then === 'function') p.then(function() { _gcCleanEmptyReaction(ref, path, emoji); }, function() {});
         }
+    }
 
-        return ref.update({ reactions: reactions });
+    var msg = _gcReactMsg(msgId);
+    if (msg) {
+        var cur = (msg.reactions && Array.isArray(msg.reactions[emoji])) ? msg.reactions[emoji] : [];
+        go(cur.indexOf(uid) !== -1);
+        return;
+    }
+    // Message not in memory (should not happen from the chat list): read once to decide.
+    ref.get().then(function(doc) {
+        if (!doc.exists) { console.warn('[CHAT] Reaction: doc not found', msgId); return; }
+        var r = doc.data().reactions || {};
+        var users = Array.isArray(r[emoji]) ? r[emoji] : [];
+        go(users.indexOf(uid) !== -1);
     }).catch(function(e) {
         console.error('[CHAT] Reaction error:', e);
         if (typeof showToast === 'function') showToast('⚠️ Reaction failed — try again');
@@ -2542,6 +2968,7 @@ window.enlargeChatImage = function(src) {
 };
 
 window.sendGifMessage = function(url, caption) {
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     if (!url) return;
     if (!isAllowedChatMediaUrl(url)) {
         if (typeof showToast === 'function') showToast('GIF source not allowed');
@@ -2556,7 +2983,7 @@ window.sendGifMessage = function(url, caption) {
 
     // Rate limit
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down!');
         return;
     }
@@ -2580,7 +3007,7 @@ window.sendGifMessage = function(url, caption) {
     if (_replyTo) {
         msgData.replyTo = _replyTo._id;
         msgData.replyToName = _replyTo.name;
-        msgData.replyToText = _replyTo.text;
+        msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(_replyTo.text) : _replyTo.text;
         _replyTo = null;
         var banner = _gcActiveEl('chatReplyBanner');
         if (banner) banner.style.display = 'none';
@@ -2636,7 +3063,7 @@ var EMOJI_INPUT_CATEGORIES = Object.assign({}, EMOJI_CATEGORIES, { Custom: Objec
 // Flat emoji search index: [emoji, keywords]
 var EMOJI_SEARCH_INDEX = [
     ['😀','grinning happy smile face'],['😂','joy laugh crying face'],['🤣','rolling floor laughing lmao'],['😊','blush smile happy'],['😍','heart eyes love'],['🥰','smiling hearts love'],['😎','sunglasses cool'],['🤔','thinking hmm'],['😭','loudly crying sad'],['😱','scream shocked'],['😤','steam nose angry'],['😡','angry mad rage'],['💀','skull dead'],['🙈','see no evil monkey'],['💩','poop shit'],['🤡','clown joke'],['😈','smiling devil evil'],['👻','ghost spooky'],['🤖','robot'],['🥺','pleading cute'],['🤩','star struck wow'],['😴','sleeping tired'],['🥳','party hat celebrate'],['🤯','mind blown explode'],['😇','angel halo good'],['🥴','woozy drunk dizzy'],['😬','grimace awkward'],['🫠','melting face'],['🫣','peeking eye'],['❤️‍🔥','heart fire love passion'],
-    ['👍','thumbs up like approve'],['👎','thumbs down dislike'],['👏','clap applause'],['🙌','raise hands celebrate'],['🙏','pray thanks please'],['💪','muscle strong flex'],['🤝','handshake deal'],['👀','eyes look see watching'],['🤷','shrug whatever'],['🤦','facepalm smh'],['🫶','heart hands love'],['🫂','hug embrace'],['✌️','peace victory'],['🤌','italian hand pinch'],['👌','ok perfect'],['🤞','fingers crossed luck'],['🫵','point you'],
+    ['👍','thumbs up like approve'],['👎','thumbs down dislike'],['👏','clap applause'],['🙌','raise hands celebrate'],['🙏','pray thanks please'],['💪','muscle strong flex'],['🤝','handshake deal'],['👀','eyes look see watching'],['🤷','shrug whatever'],['🤦','facepalm smh'],['🫶','heart hands love'],['🫂','hug embrace'],['✌️','peace victory'],['🤌','italian hand pinch'],['👌','ok perfect'],['🤞','fingers crossed luck'],['🫵','point you'],['👋','waving hand wave hi hello'],
     ['₿','bitcoin btc'],['⚡','lightning fast zap bolt'],['🚀','rocket moon launch'],['💎','diamond gem'],['🔑','key access'],['💰','money bag rich'],['💸','money wings spend'],['📈','chart up trend bull'],['📉','chart down bear'],['⛏️','pickaxe mining'],['🏆','trophy win champion'],['🌐','globe world internet'],['🔒','lock secure'],['🪙','coin money'],['🦌','deer nacho'],['🦁','lion king'],['🐂','bull ox'],['🐋','whale'],['🐻','bear'],
     ['🔥','fire hot trending'],['💯','100 percent perfect'],['✨','sparkle star magic'],['🎉','party celebrate tada'],['⭐','star favorite'],['🌟','glowing star shine'],['❤️','red heart love'],['💔','broken heart sad'],['✅','check mark done correct'],['❌','cross wrong no'],['🔄','refresh cycle repeat'],['♾️','infinity forever'],['🎵','music note'],['🎮','video game controller'],['🎲','dice game random'],['📚','books read study'],['🍕','pizza food'],['🍺','beer drink cheers'],['☕','coffee hot drink'],['🌈','rainbow colors'],['⚽','soccer football'],['🏀','basketball'],['🎯','dart target goal'],
     ['💯','100 perfect score'],['🎊','confetti party'],['🥇','gold medal first place'],['🥈','silver second'],['🥉','bronze third'],['💫','dizzy star spin'],['🧡','orange heart'],['💛','yellow heart'],['💚','green heart'],['💙','blue heart'],['💜','purple heart'],['🖤','black heart'],['🤍','white heart'],['🤎','brown heart'],
@@ -2652,6 +3079,123 @@ var EMOJI_SEARCH_INDEX = [
     ['🌸','cherry blossom flower'],['🌺','hibiscus flower'],['🌻','sunflower'],['🌹','rose flower'],['🌷','tulip'],['☘️','shamrock clover lucky'],['🍀','four leaf clover luck'],['🌿','herb plant green'],['🌱','seedling sprout'],['🌲','evergreen tree'],['🌴','palm tree'],['🍁','maple leaf fall autumn'],['🦋','butterfly'],['🐝','bee honey'],['🌦️','sun rain weather'],['⛈️','thunderstorm lightning'],['❄️','snowflake cold winter'],['⛄','snowman'],['🌊','wave ocean water'],['🌙','crescent moon night'],['🌛','moon face'],['🌝','full moon face'],['🌞','sun face'],['🌤️','partly cloudy'],['☁️','cloud'],['🌧️','rain'],['🌈','rainbow'],['⛅','partly cloudy'],['🌡️','thermometer temperature'],['💧','droplet water'],['🔥','fire hot'],
 ];
 
+
+var EMOJI_RECENT_MAX = 5;
+var EMOJI_RECENT_STORE_CAP = 40;
+function _emojiRecentUid() {
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid) {
+            return String(auth.currentUser.uid).slice(0, 128);
+        }
+    } catch (e) {}
+    return 'signed-out';
+}
+function _emojiRecentKey() {
+    return 'bqEmojiRecent:v1:' + _emojiRecentUid();
+}
+function _emojiRecentRead() {
+    try {
+        if (typeof localStorage === 'undefined' || !localStorage) return {};
+        var raw = localStorage.getItem(_emojiRecentKey());
+        var data = raw ? JSON.parse(raw) : {};
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return {};
+        return data;
+    } catch (e) { return {}; }
+}
+function _emojiRecentWrite(data) {
+    try {
+        if (typeof localStorage === 'undefined' || !localStorage) return;
+        localStorage.setItem(_emojiRecentKey(), JSON.stringify(data));
+    } catch (e) {}
+}
+function _emojiRecordUse(emoji) {
+    if (typeof emoji !== 'string' || !emoji || emoji.length > 32) return;
+    var data = _emojiRecentRead();
+    var row = data[emoji] || { n: 0, t: 0 };
+    row.n = (Number(row.n) || 0) + 1;
+    row.t = Date.now();
+    data[emoji] = row;
+    var keys = Object.keys(data);
+    if (keys.length > EMOJI_RECENT_STORE_CAP) {
+        keys.sort(function(a, b) {
+            var da = data[a], db = data[b];
+            if (da.n !== db.n) return da.n - db.n;
+            return (da.t || 0) - (db.t || 0);
+        });
+        var drop = keys.length - EMOJI_RECENT_STORE_CAP;
+        for (var i = 0; i < drop; i++) delete data[keys[i]];
+    }
+    _emojiRecentWrite(data);
+}
+function _emojiRecentTop(limit) {
+    var n = limit || EMOJI_RECENT_MAX;
+    var data = _emojiRecentRead();
+    return Object.keys(data).sort(function(a, b) {
+        var da = data[a], db = data[b];
+        if ((db.n || 0) !== (da.n || 0)) return (db.n || 0) - (da.n || 0);
+        return (db.t || 0) - (da.t || 0);
+    }).slice(0, n);
+}
+function _emojiPickerCats(includeCustom) {
+    var keys = includeCustom ? Object.keys(EMOJI_INPUT_CATEGORIES) : Object.keys(EMOJI_CATEGORIES);
+    return ['Recent'].concat(keys);
+}
+function _emojiTabIcon(cat) {
+    if (cat === 'Recent') return '🕒';
+    if (cat === 'Smileys') return '😀';
+    if (cat === 'Gestures') return '🤝';
+    if (cat === 'Bitcoin') return '<span style="background:#f7931a;color:#fff;border-radius:50%;width:1.3em;height:1.3em;display:inline-flex;align-items:center;justify-content:center;font-size:0.8em;font-weight:900;line-height:1;">₿</span>';
+    if (cat === 'Animals') return '🐾';
+    if (cat === 'Food') return '🍔';
+    if (cat === 'Travel') return '🌍';
+    if (cat === 'Symbols') return '💬';
+    if (cat === 'Objects') return '🎁';
+    if (cat === 'Custom') return (typeof _customEmojiImg === 'function' ? _customEmojiImg('btc') : '✨');
+    return '✨';
+}
+function _emojiSearchMatches(query) {
+    var q = (query || '').trim().toLowerCase();
+    if (!q) return [];
+    var results = [];
+    var seen = {};
+    function _emojiEntryOk(entry) {
+        return !!(entry && typeof entry[0] === 'string' && typeof entry[1] === 'string');
+    }
+    EMOJI_SEARCH_INDEX.forEach(function(entry) {
+        if (!_emojiEntryOk(entry)) return;
+        var e = entry[0], kw = entry[1];
+        if (!seen[e] && kw.indexOf(q) !== -1) { results.push(e); seen[e] = true; }
+    });
+    if (typeof CUSTOM_EMOJIS !== 'undefined') {
+        Object.keys(CUSTOM_EMOJIS).forEach(function(id) {
+            var sc = ':' + id + ':';
+            var kws = (CUSTOM_EMOJIS[id] && CUSTOM_EMOJIS[id].keywords) || '';
+            if (!seen[sc] && (id.indexOf(q) !== -1 || String(kws).indexOf(q) !== -1)) { results.push(sc); seen[sc] = true; }
+        });
+    }
+    var cats = (typeof EMOJI_INPUT_CATEGORIES !== 'undefined') ? EMOJI_INPUT_CATEGORIES : EMOJI_CATEGORIES;
+    Object.keys(cats || {}).forEach(function(cat) {
+        (cats[cat] || []).forEach(function(e) {
+            if (!seen[e] && e.toLowerCase().indexOf(q) !== -1) { results.push(e); seen[e] = true; }
+        });
+    });
+    EMOJI_SEARCH_INDEX.forEach(function(entry) {
+        if (!_emojiEntryOk(entry)) return;
+        var e = entry[0], kw = entry[1];
+        if (!seen[e]) {
+            var words = kw.split(' ');
+            for (var i = 0; i < words.length; i++) {
+                if (words[i].indexOf(q) === 0) { results.push(e); seen[e] = true; break; }
+            }
+        }
+    });
+    return results;
+}
+window._emojiRecordUse = _emojiRecordUse;
+window._emojiRecentTop = _emojiRecentTop;
+window._emojiSearchMatches = _emojiSearchMatches;
+window._emojiPickerCats = _emojiPickerCats;
+
 window.showEmojiPicker = function() {
     var old = document.getElementById('gcEmojiPicker');
     if (old) { old.remove(); return; }
@@ -2661,7 +3205,7 @@ window.showEmojiPicker = function() {
     var _isDark = document.body.getAttribute('data-theme') !== 'light';
     picker.style.cssText = 'position:fixed;bottom:var(--above-fab, 120px);left:50%;transform:translateX(-50%);z-index:260000;background:' + (_isDark ? '#1a1a2e' : '#f0f0f5') + ';border:1px solid var(--border);border-radius:16px;padding:12px;width:90%;max-width:340px;max-height:360px;display:flex;flex-direction:column;overflow:visible;box-shadow:0 8px 32px rgba(0,0,0,0.4);';
 
-    var cats = Object.keys(EMOJI_INPUT_CATEGORIES);
+    var cats = _emojiPickerCats(true);
     // Search bar
     var searchHtml = '<div style="display:flex;align-items:center;gap:6px;margin-bottom:8px;">' +
         '<input id="emojiSearchInput" type="text" placeholder="🔍 Search emojis..." autocomplete="off" ' +
@@ -2669,10 +3213,10 @@ window.showEmojiPicker = function() {
         'oninput="window._emojiSearch(this.value)">' +
         '<button onclick="document.getElementById(\'gcEmojiPicker\').remove()" style="padding:4px 8px;background:none;border:none;color:var(--text-faint);font-size:1rem;cursor:pointer;flex-shrink:0;">&#x2715;</button>' +
         '</div>';
-    // Category tabs
+    // Category tabs (Recent is first)
     var tabHtml = '<div id="emojiTabBar" style="display:flex;gap:2px;margin-bottom:8px;overflow-x:auto;overflow-y:visible;padding:3px 0 3px 0;">';
     cats.forEach(function(cat, i) {
-        var label = cat === 'Smileys' ? '😀' : cat === 'Gestures' ? '🤝' : cat === 'Bitcoin' ? '<span style="background:#f7931a;color:#fff;border-radius:50%;width:1.3em;height:1.3em;display:inline-flex;align-items:center;justify-content:center;font-size:0.8em;font-weight:900;line-height:1;">₿</span>' : cat === 'Animals' ? '🐾' : cat === 'Food' ? '🍔' : cat === 'Travel' ? '🌍' : cat === 'Symbols' ? '💬' : cat === 'Objects' ? '🎁' : cat === 'Custom' ? _customEmojiImg('btc') : '✨';
+        var label = _emojiTabIcon(cat);
         tabHtml += '<button onclick="window._switchEmojiTab(\'' + cat + '\')" id="emojiTab_' + i + '" style="padding:6px 10px;font-size:1rem;cursor:pointer;background:' + (i === 0 ? 'var(--accent-bg)' : 'none') + ';border:1px solid ' + (i === 0 ? 'var(--accent)' : 'var(--border)') + ';border-radius:10px;flex-shrink:0;touch-action:manipulation;" title="' + cat + '">' + label + '</button>';
     });
     tabHtml += '</div>';
@@ -2698,20 +3242,24 @@ window._switchEmojiTab = function(cat) {
     // Clear search input when switching tabs
     var si = document.getElementById('emojiSearchInput');
     if (si) si.value = '';
-    var emojis = EMOJI_INPUT_CATEGORIES[cat] || [];
+    var emojis = (cat === 'Recent') ? _emojiRecentTop(EMOJI_RECENT_MAX) : (EMOJI_INPUT_CATEGORIES[cat] || []);
     var html = '';
     emojis.forEach(function(e) {
         html += '<button onclick="window._insertEmoji(\'' + e + '\')" style="padding:6px;font-size:1.3rem;cursor:pointer;background:none;border:none;border-radius:8px;transition:0.1s;touch-action:manipulation;line-height:1;" onmouseover="this.style.background=\'rgba(255,255,255,0.1)\'" onmouseout="this.style.background=\'none\'">' + renderCustomEmojis(e) + '</button>';
     });
-    grid.innerHTML = html || '<div style="color:var(--text-faint);font-size:0.8rem;padding:20px;text-align:center;">No emojis here</div>';
+    var emptyMsg = (cat === 'Recent')
+        ? 'Use emojis to fill your Recent tab'
+        : 'No emojis here';
+    grid.innerHTML = html || '<div style="color:var(--text-faint);font-size:0.8rem;padding:20px;text-align:center;">' + emptyMsg + '</div>';
 
     // Update tab styles
-    var cats = Object.keys(EMOJI_INPUT_CATEGORIES);
+    var cats = _emojiPickerCats(true);
     cats.forEach(function(c, i) {
         var tab = document.getElementById('emojiTab_' + i);
         if (tab) {
             tab.style.background = (c === cat) ? 'var(--accent-bg)' : 'none';
             tab.style.borderColor = (c === cat) ? 'var(--accent)' : 'var(--border)';
+            tab.style.opacity = '1';
         }
     });
 };
@@ -2722,44 +3270,12 @@ window._emojiSearch = function(query) {
     var q = (query || '').trim().toLowerCase();
     if (!q) {
         // Restore first tab on empty search
-        window._switchEmojiTab(Object.keys(EMOJI_INPUT_CATEGORIES)[0]);
+        window._switchEmojiTab(_emojiPickerCats(true)[0]);
         var si = document.getElementById('emojiSearchInput');
         if (si) si.value = '';
         return;
     }
-    // Search across EMOJI_SEARCH_INDEX (keyword match) + category arrays (direct char match)
-    var results = [];
-    var seen = {};
-    function _emojiEntryOk(entry) {
-        return !!(entry && typeof entry[0] === 'string' && typeof entry[1] === 'string');
-    }
-    // 1. Keyword index search — names and keywords both live in the keyword string
-    EMOJI_SEARCH_INDEX.forEach(function(entry) {
-        if (!_emojiEntryOk(entry)) return;
-        var e = entry[0], kw = entry[1];
-        if (!seen[e] && kw.indexOf(q) !== -1) { results.push(e); seen[e] = true; }
-    });
-    Object.keys(CUSTOM_EMOJIS).forEach(function(id) {
-        var sc = ':' + id + ':';
-        if (!seen[sc] && (id.indexOf(q) !== -1 || CUSTOM_EMOJIS[id].keywords.indexOf(q) !== -1)) { results.push(sc); seen[sc] = true; }
-    });
-    // 2. Also scan all category emojis for the emoji char itself
-    Object.keys(EMOJI_INPUT_CATEGORIES).forEach(function(cat) {
-        EMOJI_INPUT_CATEGORIES[cat].forEach(function(e) {
-            if (!seen[e] && e.toLowerCase().indexOf(q) !== -1) { results.push(e); seen[e] = true; }
-        });
-    });
-    // 3. Name/keyword word prefix (fire → fire, firework, …)
-    EMOJI_SEARCH_INDEX.forEach(function(entry) {
-        if (!_emojiEntryOk(entry)) return;
-        var e = entry[0], kw = entry[1];
-        if (!seen[e]) {
-            var words = kw.split(' ');
-            for (var i = 0; i < words.length; i++) {
-                if (words[i].indexOf(q) === 0) { results.push(e); seen[e] = true; break; }
-            }
-        }
-    });
+    var results = _emojiSearchMatches(q);
     var html = '';
     if (results.length === 0) {
         html = '<div style="color:var(--text-faint);font-size:0.82rem;padding:24px;text-align:center;">No results for "' + q + '"</div>';
@@ -2770,7 +3286,7 @@ window._emojiSearch = function(query) {
     }
     grid.innerHTML = html;
     // Dim all tabs to show search mode is active
-    var cats = Object.keys(EMOJI_INPUT_CATEGORIES);
+    var cats = _emojiPickerCats(true);
     cats.forEach(function(c, i) {
         var tab = document.getElementById('emojiTab_' + i);
         if (tab) { tab.style.background = 'none'; tab.style.borderColor = 'var(--border)'; tab.style.opacity = '0.5'; }
@@ -2778,6 +3294,7 @@ window._emojiSearch = function(query) {
 };
 
 window._insertEmoji = function(emoji) {
+    _emojiRecordUse(emoji);
     var input = _gcActiveInput();
     if (!input) return;
     var start = input.selectionStart || input.value.length;
@@ -2907,6 +3424,7 @@ window.cancelImagePreview = function() {
 
 function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
     if (!auth || !auth.currentUser) return;
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([caption || ''])) return;
     // C2: Validate data URL is actually an image (kept for safety; we now primarily use the Blob)
     if (dataUrl && dataUrl.startsWith('data:') && !dataUrl.startsWith('data:image/')) {
         if (typeof showToast === 'function') showToast('Invalid image format');
@@ -2914,7 +3432,7 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
     }
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Anon';
     var now = Date.now();
-    if (now - _lastSendTime < RATE_LIMIT_MS) {
+    if (_gcSendTooSoon(now)) {
         if (typeof showToast === 'function') showToast('Slow down!');
         return;
     }
@@ -2960,12 +3478,12 @@ function sendImageMessage(dataUrl, caption, imgBlob, imgType) {
                 isNachoAuto: false,
                 ts: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (caption) msgData.caption = caption;
+            if (caption) msgData.caption = String(caption).slice(0, 2000);
             if (typeof currentUser !== 'undefined' && currentUser && currentUser.faction) msgData.faction = currentUser.faction;
             if (replyCopy) {
                 msgData.replyTo = replyCopy.id;
                 msgData.replyToName = replyCopy.name;
-                msgData.replyToText = replyCopy.text;
+                msgData.replyToText = typeof window.bqSeedMask === 'function' ? window.bqSeedMask(replyCopy.text) : replyCopy.text;
             }
 
             return sendWithFreshUsername(function(name) {
@@ -3553,6 +4071,80 @@ function startDJListener() {
     }
 }
 
+
+function _djTagCacheGet(trackId) {
+    if (!window._djTagCache) window._djTagCache = {};
+    return trackId ? window._djTagCache[trackId] : null;
+}
+function _djTrackLikeFromState(d) {
+    return {
+        artist: d.trackArtist,
+        authorName: d.trackArtist,
+        authorId: d.artistUid || d.authorId || '',
+        title: d.trackTitle,
+        copyrightConfirmed: d.copyrightConfirmed === true,
+        v4vSplits: d.v4vSplits,
+        imported: d.imported,
+        v4vImport: d.v4vImport,
+        source: d.source,
+        sourceType: d.sourceType,
+        importSource: d.importSource,
+        v4v: d.v4v,
+        ai: d.ai,
+        isAI: d.isAI,
+        aiDeclared: d.aiDeclared,
+        verified: d.verified,
+        verifiedArtist: d.verifiedArtist,
+        bqArtist: d.bqArtist
+    };
+}
+function _djTagsHtml(track) {
+    if (typeof beatsTagsHtml === 'function' && typeof beatsTrackTags === 'function') {
+        return beatsTagsHtml(beatsTrackTags(track));
+    }
+    // Fallback when Beats is not loaded yet. Same display rules; Verified is only honored if already set.
+    var name = String((track && (track.authorName || track.artist)) || '');
+    var verified = !!(track && (track.verified === true || track.verifiedArtist === true));
+    var imported = !!(track && (track.imported === true || track.v4vImport === true || track.source === 'v4v' || track.sourceType === 'v4v' || track.importSource));
+    var hasSplits = !!(track && Array.isArray(track.v4vSplits) && track.v4vSplits.length);
+    var v4v = imported || hasSplits || !!(track && track.v4v === true);
+    var bqArtist = !!(track && (track.bqArtist === true || track.copyrightConfirmed === true));
+    var declaredAi = !!(track && (track.ai === true || track.isAI === true || track.aiDeclared === true || track.aiGenerated === true));
+    var ai = !verified && (declaredAi || /^\s*needcreations\s*$/i.test(name));
+    var parts = [];
+    if (verified) parts.push('<span class="beats-tag beats-tag-verified" title="Verified artist">Verified</span>');
+    if (bqArtist) parts.push('<span class="beats-tag beats-tag-bq" title="Uploaded by a Bitcoin Quest user">BQ Artist</span>');
+    if (v4v) parts.push('<span class="beats-tag beats-tag-v4v" title="V4V open source import">V4V</span>');
+    if (ai) parts.push('<span class="beats-tag beats-tag-ai" title="Identified as AI">AI</span>');
+    if (!parts.length) return '';
+    return '<div class="beats-tag-row">' + parts.join('') + '</div>';
+}
+function _djEnsureTagStyles() {
+    if (document.getElementById('beatsPlayerCSS') || document.getElementById('djTagCSS')) return;
+    var css = document.createElement('style');
+    css.id = 'djTagCSS';
+    css.textContent = '.beats-tag-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;}.beats-tag{display:inline-block;font-size:0.6rem;font-weight:700;letter-spacing:0.02em;padding:2px 7px;border-radius:999px;line-height:1.3;}.beats-tag-verified{background:rgba(15,118,110,0.18);color:#5eead4;border:1px solid rgba(15,118,110,0.4);}.beats-tag-bq{background:rgba(247,147,26,0.16);color:#f7931a;border:1px solid rgba(247,147,26,0.4);}.beats-tag-v4v{background:rgba(234,179,8,0.16);color:#eab308;border:1px solid rgba(234,179,8,0.4);}.beats-tag-ai{background:rgba(100,116,139,0.2);color:#cbd5e1;border:1px solid rgba(100,116,139,0.45);}';
+    document.head.appendChild(css);
+}
+function _djFillNowPlayingTags(bar, d) {
+    if (!bar || !d) return;
+    _djEnsureTagStyles();
+    var slot = bar.querySelector('#djNowPlayingTags');
+    if (!slot) return;
+    var trackId = d.trackId || '';
+    var cached = _djTagCacheGet(trackId);
+    slot.innerHTML = _djTagsHtml(cached || _djTrackLikeFromState(d));
+    if (!trackId || cached || typeof db === 'undefined') return;
+    db.collection('beats_tracks').doc(trackId).get().then(function(doc) {
+        if (!doc || doc.exists === false) return;
+        var track = Object.assign({ id: doc.id }, doc.data() || {});
+        if (!window._djTagCache) window._djTagCache = {};
+        window._djTagCache[trackId] = track;
+        var live = document.getElementById('djNowPlayingTags');
+        if (live) live.innerHTML = _djTagsHtml(track);
+    }).catch(function() {});
+}
+
 function showDJBar(d) {
     var container = document.getElementById('globalChatMessages');
     if (!container) return;
@@ -3560,12 +4152,12 @@ function showDJBar(d) {
     if (!bar) {
         bar = document.createElement('div');
         bar.id = 'djNowPlaying';
-        bar.style.cssText = 'position:relative;z-index:5;background:#0a0a0f;border:1px solid rgba(99,102,241,0.3);border-radius:12px;padding:10px 14px;margin-bottom:8px;flex-shrink:0;';
         // Insert before the messages container, not inside it
         var chatPanel = container.parentElement;
         if (chatPanel) chatPanel.insertBefore(bar, container);
         else container.insertBefore(bar, container.firstChild);
     }
+    bar.style.cssText = 'position:relative;z-index:5;background:#0a0a0f;border:1px solid rgba(99,102,241,0.3);border-radius:12px;padding:10px 14px;margin-bottom:8px;flex-shrink:0;min-height:180px;box-sizing:border-box;';
     var myUid = auth && auth.currentUser ? auth.currentUser.uid : null;
     var isDJ = d.djUid === myUid;
     var isNacho = d.djUid === 'nacho-dj' || d.isNachoDJ === true;
@@ -3592,10 +4184,14 @@ function showDJBar(d) {
         djActionBtn = '<button id="djTuneBtn" onclick="' + (_djListening ? 'djStopListening()' : 'djTuneIn()') + '" style="padding:6px 10px;border-radius:8px;font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;' + (_djListening ? 'background:rgba(239,68,68,0.15);border:1px solid rgba(239,68,68,0.4);color:#ef4444;' : 'background:rgba(239,68,68,0.1);border:2px solid #ef4444;color:#ef4444;animation:djPulse 1.5s ease-in-out infinite;') + '">' + (_djListening ? '⏹ Stop' : '🔊 Tune In') + '</button>';
     }
 
-    var djLabel = isNacho ? '🦌 Nacho Radio — Always On!' : '🎧 <span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + (d.djUid||'') + '\')" style="cursor:pointer;text-decoration:underline;">@' + esc(d.djName) + '</span> is DJing!' + songInfo;
+    var _djUidOk = gcUidOk(String(d.djUid || ''));
+    var _artistUidOk = gcUidOk(String(d.artistUid || ''));
+    var _trackIdOk = gcIdOk(String(d.trackId || ''));
+    var djLabel = isNacho ? '🦌 Nacho Radio — Always On!' : '🎧 <span' + (_djUidOk ? ' data-gc-action="profile" data-id="' + esc(String(d.djUid)) + '"' : '') + ' style="cursor:pointer;text-decoration:underline;">@' + esc(d.djName) + '</span> is DJing!' + songInfo;
 
-    var artistHtml = d.artistUid ? '<span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + (d.artistUid||'') + '\')" style="cursor:pointer;text-decoration:underline;" title="View Artist Profile">' + esc(d.trackArtist) + '</span>' : esc(d.trackArtist);
+    var artistHtml = _artistUidOk ? '<span data-gc-action="profile" data-id="' + esc(String(d.artistUid)) + '" style="cursor:pointer;text-decoration:underline;" title="View Artist Profile">' + esc(d.trackArtist) + '</span>' : esc(d.trackArtist);
 
+    gcBindActions(bar);
     bar.innerHTML =
         // Row 1: DJ label
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
@@ -3607,20 +4203,52 @@ function showDJBar(d) {
             '<div style="flex:1;min-width:0;">' +
                 '<div style="font-size:0.85rem;color:var(--heading,#fff);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">♫ ' + esc(d.trackTitle) + '</div>' +
                 '<div style="font-size:0.72rem;color:var(--text-muted);">' + artistHtml + '</div>' +
+                '<div id="djNowPlayingTags" style="min-height:22px;"></div>' +
             '</div>' +
         '</div>' +
         // Row 3: Action buttons
-        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-height:64px;">' +
             djActionBtn +
-            (d.artistUid ? '<button onclick="if(\'' + (d.artistUid||'') + '\'&&typeof showUserProfile===\'function\')showUserProfile(\'' + (d.artistUid||'') + '\')" style="padding:5px 10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.25);border-radius:8px;color:var(--accent);font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;">⚡ Tip Artist</button>' : '') +
+            (_trackIdOk ? '<button data-dj-tip="1"' + (_artistUidOk ? ' data-gc-action="profile" data-id="' + esc(String(d.artistUid)) + '"' : '') + ' style="padding:5px 10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.25);border-radius:8px;color:var(--accent);font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;">⚡ Tip Artist</button>' : '') +
             tipBtn +
             (_djQueuePosition > 0 ? '<button onclick="djLeaveQueue()" style="padding:5px 10px;background:rgba(239,68,68,0.05);border:1px solid rgba(239,68,68,0.2);border-radius:8px;color:#ef4444;font-size:0.7rem;cursor:pointer;font-family:inherit;">Leave Queue (#' + _djQueuePosition + ')</button>' : '') +
         '</div>';
+    _djBarLast = d;
+    if (typeof _djFillNowPlayingTags === 'function') _djFillNowPlayingTags(bar, d);
+    djRunTipHook(bar, d);
+}
+
+// One tip hook for the DJ bar. beats.js registers it; the first one wins.
+var _djTipHook = null;
+var _djBarLast = null;
+function djRunTipHook(bar, d) {
+    if (!_djTipHook) return;
+    try { _djTipHook(bar, d); } catch (e) {}
+}
+window.bqDJBarTipHook = function(fn) {
+    if (typeof fn !== 'function' || _djTipHook) return false;
+    _djTipHook = fn;
+    var bar = document.getElementById('djNowPlaying');
+    if (bar && _djBarLast) djRunTipHook(bar, _djBarLast);
+    return true;
+};
+if (typeof window._bqDJBarTipPending === 'function') {
+    window.bqDJBarTipHook(window._bqDJBarTipPending);
+    window._bqDJBarTipPending = null;
 }
 
 function hideDJBar() {
     var bar = document.getElementById('djNowPlaying');
-    if (bar) { bar.remove(); }
+    // Keep the reserved slot so hiding the bar does not collapse #globalChatMessages.
+    if (bar) {
+        bar.removeAttribute('data-audio-url');
+        bar.removeAttribute('data-playback-time');
+        bar.removeAttribute('data-is-nacho');
+        bar.removeAttribute('data-track-started-at');
+        bar.style.cssText = 'position:relative;z-index:5;background:#0a0a0f;border:1px solid rgba(99,102,241,0.3);border-radius:12px;padding:10px 14px;margin-bottom:8px;flex-shrink:0;min-height:180px;box-sizing:border-box;';
+        bar.innerHTML = _djBarPlaceholderHtml();
+    }
+    _djBarLast = null;
 }
 
 // Hook into chat listener to also start DJ listener
@@ -3685,48 +4313,18 @@ if (document.readyState === 'loading') {
 }
 
 // ---- Online Users Counter ----
-var _presenceInterval = null;
-
+// The signed-in bundle (messaging.js) is the only presence writer and the
+// only reader of stats/online. This used to list every presence doc per tab.
 function initPresence() {
-    if (_presenceInterval) return;
-    if (typeof db === 'undefined' || !db) return;
-
-    // Write presence heartbeat every 60s
-    function writePresence() {
-        if (!auth || !auth.currentUser) return;
-        var uid = auth.currentUser.uid;
-        var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
-        db.collection('presence').doc(uid).set({
-            uid: uid,
-            name: username || 'Anon',
-            lastSeen: firebase.firestore.FieldValue.serverTimestamp()
-        }).catch(function() {});
-    }
-
-    writePresence();
-    _presenceInterval = setInterval(writePresence, 60000);
-
-    // Count online users (poll every 2 min instead of real-time listener to save reads)
-    function pollPresence() {
-        var threeMinAgo = new Date(Date.now() - 180000);
-        db.collection('presence')
-            .where('lastSeen', '>', threeMinAgo)
-            .get().then(function(snap) {
-                updateOnlineCount(snap.size);
-            }).catch(function() {
-                updateOnlineCount(0);
-            });
-    }
-    pollPresence();
-    setInterval(pollPresence, 120000);
+    if (typeof window.bqStartPresence === 'function') window.bqStartPresence();
+    var agg = window._bqOnlineAgg;
+    if (agg && agg.fresh && typeof agg.count === 'number') updateOnlineCount(agg.count);
 }
 
 function updateOnlineCount(count) {
-    // Update bottom nav Chat label
-    var chatLabel = document.querySelector('#bnavMsg .bnav-label');
-    if (chatLabel) {
-        chatLabel.innerHTML = 'Chat' + (count > 0 ? '<span style="font-size:0.5rem;color:var(--accent);margin-left:2px;">' + count + '</span>' : '');
-    }
+    // The phone Chat slot uses a live dot. The count stays in the chat header.
+    var live = document.getElementById('bnavChatLive');
+    if (live) live.title = count > 0 ? (count + ' online') : '';
 
     // Update desktop overlay button
     var chatBtn = document.getElementById('chatOverlayBtn');
@@ -3760,13 +4358,8 @@ if (typeof auth !== 'undefined' && auth) {
     });
 }
 
-// Cleanup on page unload
-window.addEventListener('beforeunload', function() {
-    if (auth && auth.currentUser && typeof db !== 'undefined') {
-        // Mark as offline by setting lastSeen far in the past
-        navigator.sendBeacon && db.collection('presence').doc(auth.currentUser.uid).delete();
-    }
-});
+// Closing the tab stops the heartbeat. The unload delete was not a real
+// beacon, so the count drops after the 3-minute window instead.
 
 // ---- Chat Rules Modal ----
 window.showChatRules = function() {
@@ -3807,24 +4400,102 @@ var _unreadChatCount = 0;
 var _lastSeenChatTs = parseInt(localStorage.getItem('btc_chat_last_seen') || '0');
 var _bgChatUnsub = null;
 
+function _chatSurfaceOpen() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    // The overlay keeps #globalChatMessages in the DOM after it slides away,
+    // so that id is not a sign the chat screen is open.
+    if (_overlayOpen && _overlayTab === 'global') return true;
+    if (document.getElementById('chatContent')) return true;
+    return false;
+}
+
+function stopUnreadTracker() {
+    if (_bgChatUnsub) { _bgChatUnsub(); _bgChatUnsub = null; }
+}
+
+function _applyChatTail(snapshot) {
+    var count = 0;
+    snapshot.forEach(function(doc) {
+        var d = doc.data();
+        if (d.ts) {
+            var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
+            if (msgTs > _lastSeenChatTs) count++;
+        }
+    });
+    _unreadChatCount = count;
+    updateChatUnreadBadge();
+    try {
+        var _pv = [];
+        snapshot.forEach(function(doc) {
+            var pd = doc.data() || {};
+            pd._id = doc.id;
+            if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+            if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+            _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+        });
+        window._bqChatPreview = _pv.slice(0, 5).reverse();
+        document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+    } catch (ePv) {}
+}
+
+function refreshClosedChatBadge() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (_chatSurfaceOpen()) return;
+    if (typeof db === 'undefined' || !db) return;
+    try { if (!localStorage.getItem('hasUsedChat')) return; } catch (e) { return; }
+    db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
+        if (_chatSurfaceOpen()) return;
+        _applyChatTail(snapshot);
+    }).catch(function() {});
+}
+
+// Wide-Home chat preview: one bounded read of the last 10 messages when the
+// desktop rail asks for it. No listener, and no hasUsedChat requirement, so
+// signed-in players who never opened chat still see recent messages.
+// startUnreadTracker only listens while the chat screen is open (#475).
+// Only the preview is updated here; the unread badge is left alone.
+var _homePreviewAt = 0;
+var _homePreviewBusy = false;
+var HOME_PREVIEW_MIN_GAP = 60 * 1000;
+function refreshHomeChatPreview() {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+    if (typeof db === 'undefined' || !db) return false;
+    var now = Date.now();
+    // L1 (#500): a skipped read returns false so desktop-rails.js does not count it
+    // as started and keeps its 3 s retry until the read can run.
+    if (_homePreviewBusy || now - _homePreviewAt < HOME_PREVIEW_MIN_GAP) return false;
+    _homePreviewBusy = true;
+    _homePreviewAt = now;
+    db.collection(CHAT_COLLECTION).orderBy('ts', 'desc').limit(10).get().then(function(snapshot) {
+        _homePreviewBusy = false;
+        try {
+            var _pv = [];
+            snapshot.forEach(function(doc) {
+                var pd = doc.data() || {};
+                pd._id = doc.id;
+                if (pd.deleted === true || pd.uid === 'deleted' || pd.isNachoAuto === true) return;
+                if (!gcIdOk(pd._id) || bqSkipAnnouncement(pd) || !pd.text) return;
+                _pv.push({ name: String(pd.name || 'Anon').substring(0, 40), text: String(pd.text).substring(0, 140) });
+            });
+            window._bqChatPreview = _pv.slice(0, 5).reverse();
+            document.dispatchEvent(new CustomEvent('bq:chat-preview'));
+        } catch (ePv) {}
+    }).catch(function() { _homePreviewBusy = false; });
+    return true;
+}
+window.refreshHomeChatPreview = refreshHomeChatPreview;
+
 function startUnreadTracker() {
+    // Live listener only while the chat screen is open and the tab is visible.
+    // A closed tab used to keep this listener forever, one read per message per tab.
+    if (!_chatSurfaceOpen()) { stopUnreadTracker(); return; }
     if (_bgChatUnsub || typeof db === 'undefined' || !db) return;
     _bgChatUnsub = db.collection(CHAT_COLLECTION)
         .orderBy('ts', 'desc')
         .limit(10)
-        .onSnapshot(function(snapshot) {
-            var count = 0;
-            snapshot.forEach(function(doc) {
-                var d = doc.data();
-                if (d.ts) {
-                    var msgTs = d.ts.seconds ? d.ts.seconds * 1000 : (d.ts.toMillis ? d.ts.toMillis() : 0);
-                    if (msgTs > _lastSeenChatTs) count++;
-                }
-            });
-            _unreadChatCount = count;
-            updateChatUnreadBadge();
-        }, function() {});
+        .onSnapshot(_applyChatTail, function() {});
 }
+window.startUnreadTracker = startUnreadTracker;
 
 window.markChatAsRead = function() {
     _lastSeenChatTs = Date.now();
@@ -3893,13 +4564,20 @@ if (_origToggleChatOverlay) {
     };
 }
 
-// Only start unread tracker if user has previously opened chat (saves Firestore reads)
-// The tracker will auto-start on first chat open instead
+// Closed chat does not keep a live listener. One read of the last 10 messages
+// seeds the badge and the desktop preview, then again every 3 minutes while visible.
 if (localStorage.getItem('hasUsedChat')) {
-    setTimeout(function() {
-        if (typeof db !== 'undefined' && db) startUnreadTracker();
-        else setTimeout(function() { if (typeof db !== 'undefined' && db) startUnreadTracker(); }, 5000);
-    }, 10000); // Delay 10s to let more critical loads go first
+    setTimeout(refreshClosedChatBadge, 10000);
+    setInterval(refreshClosedChatBadge, 3 * 60 * 1000);
+}
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'hidden' || _chatSurfaceOpen()) {
+            stopUnreadTracker();
+            return;
+        }
+        refreshClosedChatBadge();
+    });
 }
 
 // ---- Lookup User by Username (for clickable @mentions) ----
@@ -4432,30 +5110,67 @@ function ggRegistryIndex() {
     return _ggNameIndex || ggBuildNameIndex([]);
 }
 
-function ggAppendMentionText(parent, text, mentionUid) {
-    if (!text) return;
-    if (!mentionUid) {
-        parent.appendChild(document.createTextNode(text));
-        return;
+function ggAppendHandle(parent, rawName, knownUid) {
+    var core = String(rawName || '').trim();
+    var uid = knownUid || '';
+    if (!uid && typeof resolveUsernameUid === 'function') uid = resolveUsernameUid(core, '');
+    if (!uid && typeof _longestKnownUsername === 'function') {
+        var hit = _longestKnownUsername(core, false);
+        if (hit && hit.uid && /^[A-Za-z0-9_:-]{1,128}$/.test(hit.uid)) uid = hit.uid;
     }
-    var re = _mentionRe('gu');
-    var last = 0;
-    var match;
-    while ((match = re.exec(text))) {
-        if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+    if (uid && typeof appendUsernameTag === 'function') {
+        appendUsernameTag(parent, core, uid, { at: true });
+        return true;
+    }
+    if (uid) {
         var anchor = document.createElement('a');
         anchor.href = '#';
-        anchor.textContent = '@' + String(match[1] || '').trim();
-        anchor.style.cssText = 'color:#6366f1;font-weight:700;cursor:pointer;text-decoration:none;';
+        anchor.textContent = '@' + core;
+        anchor.style.cssText = 'color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;';
+        anchor.setAttribute('data-profile-uid', uid);
         anchor.addEventListener('click', function(e) {
             e.preventDefault();
             e.stopPropagation();
-            if (typeof showUserProfile === 'function') showUserProfile(mentionUid);
+            var id = anchor.getAttribute('data-profile-uid');
+            if (typeof openUsernameTag === 'function') openUsernameTag(id, e);
+            else if (typeof showUserProfile === 'function') showUserProfile(id);
         });
         parent.appendChild(anchor);
+        return true;
+    }
+    parent.appendChild(document.createTextNode('@' + core));
+    return false;
+}
+
+function ggAppendMentionText(parent, text, mentionUid) {
+    if (!text) return;
+    var knownUid = (typeof mentionUid === 'string' && /^[A-Za-z0-9_:-]{1,128}$/.test(mentionUid)) ? mentionUid : '';
+    var re = (typeof _mentionRe === 'function') ? _mentionRe('gu') : null;
+    if (!re) {
+        parent.appendChild(document.createTextNode(text));
+        return;
+    }
+    var last = 0;
+    var match;
+    var found = false;
+    while ((match = re.exec(text))) {
+        found = true;
+        if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+        ggAppendHandle(parent, match[1], knownUid);
         last = match.index + match[0].length;
     }
     if (re.lastIndex) re.lastIndex = 0;
+    if (!found && !knownUid && typeof _mentionWordRe === 'function') {
+        var wordRe = _mentionWordRe('gu');
+        last = 0;
+        while ((match = wordRe.exec(text))) {
+            found = true;
+            if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+            ggAppendHandle(parent, match[1], '');
+            last = match.index + match[0].length;
+        }
+        if (wordRe.lastIndex) wordRe.lastIndex = 0;
+    }
     if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
@@ -4656,6 +5371,15 @@ window._showBadgeTooltip = function(el, badge, opts) {
         xp.textContent = '+' + badge.pts + ' XP';
         tip.appendChild(xp);
     }
+    var famId = (window._badgeTierFamilyOf && (badge.id || badge.badgeId)) ? window._badgeTierFamilyOf(badge.id || badge.badgeId) : null;
+    if (famId && typeof window._badgeTierTooltipHtml === 'function') {
+        var wrap = document.createElement('div');
+        wrap.style.cssText = 'margin-top:8px;padding-top:8px;border-top:1px solid rgba(247,147,26,0.25);';
+        wrap.innerHTML = window._badgeTierTooltipHtml(famId, {});
+        tip.appendChild(wrap);
+        tip.style.maxWidth = 'min(336px, calc(100vw - 24px))';
+        tip.style.boxSizing = 'border-box';
+    }
     tip.addEventListener('mouseenter', function() { ggCancelTipClose(); });
     tip.addEventListener('mouseleave', function(e) {
         if (tip._pinned) return;
@@ -4680,13 +5404,13 @@ if (!window._annHashClickBound) {
         e.preventDefault();
         e.stopPropagation();
         var hash = a.getAttribute('data-ann-hash') || '';
-        if (!/^(?:[a-zA-Z0-9_-]+|(?:forum\/post|marketplace\/listing)\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return;
+        if (!/^(?:[a-zA-Z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return;
         if (typeof window._annNavToHash === 'function') window._annNavToHash(hash);
     }, true);
 }
 
 window._annNavToHash = function(hash) {
-    if (!hash || !/^(?:[a-zA-Z0-9_-]+|(?:forum\/post|marketplace\/listing)\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return;
+    if (!hash || !/^(?:[a-zA-Z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return;
     var wasOverlayOpen = !!window._chatOverlayOpen;
     // Close overlay if open
     if (wasOverlayOpen && typeof toggleChatOverlay === 'function') toggleChatOverlay();
@@ -4934,33 +5658,31 @@ function _renderAnnouncementItem(doc, context) {
     // 1b. [text](#hash) — single-segment hashes, plus forum/post and marketplace/listing ids.
     // Never interpolate into onclick (HTML-escaped quotes decode inside attributes).
     text = text.replace(/\[([^\]]+)\]\(#([a-zA-Z0-9_\/-]+)\)/g, function(_, label, hash) {
-        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,128}|marketplace\/listing\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return label;
+        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128})$/.test(hash)) return label;
         return '<a href="#' + hash + '" data-ann-hash="' + hash + '" class="ann-hash-link" style="color:var(--accent);font-weight:700;text-decoration:underline;cursor:pointer;">'+label+'</a>';
     });
 
-    // 2. @username mentions — link to user profile using stored mentionUid
-    var mentionUid = m.mentionUid || '';
-    if (mentionUid) {
-        // Announcement with known uid: match multi-word display names via keyword/possessive terminators only
-        text = text.replace(_mentionRe('u'), function(_, rawName) {
-            var uname = rawName.trim();
-            return '<a href="#" onclick="event.preventDefault();event.stopPropagation();if(typeof showUserProfile===\'function\')showUserProfile(\''+esc(mentionUid)+'\');return false;" style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:none;">@'+uname+'</a>';
-        });
-    } else {
-        // No uid — try multi-word first (for system announcements missing uid), then single-word for user-typed
-        // No uid — try multi-word first (for system announcements missing uid)
-        var _annMentionFound = false;
-        text = text.replace(_mentionRe('u'), function(_, rawName) {
-            _annMentionFound = true;
-            var uname = rawName.trim();
-            return '<a href="#" onclick="event.preventDefault();event.stopPropagation();if(typeof lookupUserByName===\'function\')lookupUserByName(\''+esc(uname)+'\');return false;" style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:none;">@'+uname+'</a>';
-        });
-        // Also handle any remaining single-word @mentions (user-typed in normal chat)
-        if (!_annMentionFound) {
-            text = text.replace(_mentionWordRe('gu'), function(_, uname) {
-                return '<a href="#" onclick="event.preventDefault();event.stopPropagation();if(typeof lookupUserByName===\'function\')lookupUserByName(\''+esc(uname)+'\');return false;" style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:none;">@'+uname+'</a>';
-            });
+    // 2. @username mentions: link only when the uid is on the message or in the chat name cache.
+    // Do not issue a new Firestore read per announcement.
+    var mentionUid = (m.mentionUid && /^[A-Za-z0-9_:-]{1,128}$/.test(String(m.mentionUid))) ? String(m.mentionUid) : '';
+    function _annMentionTag(rawName, knownUid) {
+        var uname = String(rawName || '').trim();
+        var uid = knownUid || (typeof resolveUsernameUid === 'function' ? resolveUsernameUid(uname, '') : '');
+        if (typeof usernameTagHtml === 'function') {
+            return usernameTagHtml(uname, uid, { at: true, alreadyEscaped: true });
         }
+        if (!uid) return '@' + uname;
+        return '<a href="#" data-profile-uid="' + esc(uid) + '" onclick="event.preventDefault();event.stopPropagation();if(typeof openUsernameTag===\'function\')openUsernameTag(this.getAttribute(\'data-profile-uid\'),event);else if(typeof showUserProfile===\'function\')showUserProfile(this.getAttribute(\'data-profile-uid\'));return false;" style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;" title="View profile">@' + uname + '</a>';
+    }
+    var _annMentionFound = false;
+    text = text.replace(_mentionRe('gu'), function(_, rawName) {
+        _annMentionFound = true;
+        return _annMentionTag(rawName, mentionUid);
+    });
+    if (!_annMentionFound) {
+        text = text.replace(_mentionWordRe('gu'), function(_, uname) {
+            return _annMentionTag(uname, mentionUid);
+        });
     }
 
 
@@ -5004,8 +5726,18 @@ function _renderAnnouncementItem(doc, context) {
     var head = document.createElement('div');
     head.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;gap:8px;';
     var nameEl = document.createElement('span');
-    nameEl.style.cssText = 'font-size:0.75rem;font-weight:700;color:#22c55e;';
+    nameEl.style.cssText = 'font-size:0.75rem;font-weight:700;color:#22c55e;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;';
     nameEl.textContent = 'Nacho';
+    nameEl.setAttribute('data-profile-uid', 'nacho-bot');
+    nameEl.setAttribute('title', 'View profile');
+    nameEl.addEventListener('click', function(e) {
+        if (typeof openUsernameTag === 'function') openUsernameTag('nacho-bot', e);
+        else if (typeof showUserProfile === 'function') {
+            e.preventDefault();
+            e.stopPropagation();
+            showUserProfile('nacho-bot');
+        }
+    });
     head.appendChild(nameEl);
     if (timeStr) {
         var timeEl = document.createElement('span');
@@ -5419,6 +6151,15 @@ function _maybeClaimReplyBonus(messageId) {
 // REPLY-BONUS END
 window.formatChatText = formatChatText;
 window._chatMentionTargets = _chatMentionTargets;
+window.isOfficialUpdatesSender = isOfficialUpdatesSender;
+window.parseOfficialChatCta = parseOfficialChatCta;
+window.isAllowedOfficialChatRoute = isAllowedOfficialChatRoute;
+window.createOfficialChatCtaButton = createOfficialChatCtaButton;
+window.attachOfficialChatCtas = attachOfficialChatCtas;
+window.isNachoFavorAnnouncement = isNachoFavorAnnouncement;
+window.createStartHashingButton = createStartHashingButton;
+window.attachFavorHashCtas = attachFavorHashCtas;
+window.openFavorHashingScreen = openFavorHashingScreen;
 console.log('[CHAT] Global chat module loaded');
 }();
 
@@ -5442,8 +6183,8 @@ function _renderPinnedBanner(pin) {
     banner.innerHTML =
         '<span style="font-size:0.75rem;flex-shrink:0;">📌</span>' +
         '<div style="flex:1;min-width:0;overflow:hidden;">' +
-            '<span style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
-            '<span style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.65rem;font-weight:700;color:var(--accent);margin-right:4px;">@' + author + ':</span>' +
+            '<span class="notranslate" translate="no" style="font-size:0.72rem;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + previewHtml + '</span>' +
         '</div>' +
         (isAdmin ? '<button onclick="event.stopPropagation();unpinChatMessage()" title="Unpin" style="flex-shrink:0;background:none;border:none;color:var(--text-faint);font-size:0.8rem;cursor:pointer;padding:2px 6px;opacity:0.6;transition:0.2s;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.6">✕</button>' : '');
 

@@ -119,10 +119,9 @@ const QUESTION_BANK = {
         { q: "Miners are paid in:", a: "New Bitcoin and transaction fees", wrong: ["US dollars and government bonds", "Ethereum and other altcoin tokens", "Company stock and equity options"] },
         { q: "Mining difficulty adjusts approximately every:", a: "2 weeks (2016 blocks)", wrong: ["Every day (144 blocks)", "Each hour (6 new blocks)", "Each month (4,320 blocks)"] },
         { q: "A mining pool is:", a: "A group of miners combining computing power", wrong: ["A shared server for pooling and distributing rewards", "A single powerful dedicated mining computer", "A government-regulated mining operation facility"] },
-        { q: "The mining reward after the 2024 halving is:", a: "3.125 BTC per block", wrong: ["6.25 BTC per block", "50.0 BTC per block", "12.5 BTC per block"] },
         { q: "ASIC miners are:", a: "Specialized hardware designed only for mining", wrong: ["Standard laptops with mining software installed", "Gaming computers adapted for mining operations", "Smartphones modified with extra processing power"] },
         { q: "What prevents miners from cheating?", a: "Other nodes verify their work", wrong: ["An honor system among all miners", "Government oversight prevents it", "Nothing prevents cheating miners"] },
-        { q: "What milestone did Bitcoin hash rate reach in September 2025?", a: "1 Zettahash per second", wrong: ["500 Exahash per second", "10 Petahash per second", "100 Terahash per second"] },
+        { q: "What milestone did Bitcoin hash rate reach in September 2025?", a: "1 Zettahash per second", wrong: ["500 Exahash per second", "10 Petahash per second", "100 Terahash per second"], timeSensitive: true },
         { q: "Pleb Pool and Atlas Pool are examples of:", a: "Solo Bitcoin mining pools", wrong: ["Bitcoin Lightning wallets", "Centralized Bitcoin exchanges", "Hardware-based cold wallets"] },
         { q: "D-Central Technologies specializes in:", a: "Home mining equipment and support", wrong: ["Bitcoin day trading and arbitrage", "Lightning routing and channel management", "Hardware cold storage and backup"] },
         { q: "Constellation Heating combines mining with:", a: "Heating swimming pools", wrong: ["Cooling server data centers", "Generating wind power", "Installing solar panels"] },
@@ -189,9 +188,8 @@ const QUESTION_BANK = {
         { q: "What is the \"nothing at stake\" problem that affects naive Proof-of-Stake designs?", a: "Validators can vote on multiple competing chain forks simultaneously at zero cost because no real resource is being consumed", wrong: ["Validators can pledge the same tokens to multiple chains at once because there is no on-chain registry of all staked assets", "Validators have no incentive to stay online because the penalty for downtime costs less than the reward for staying connected", "New participants can't accumulate stake because established validators monopolize block production without expending any resources"] },
         { q: "When did Ethereum complete its switch from Proof-of-Work to Proof-of-Stake consensus?", a: "September 2022, in an event called \"The Merge\" that replaced Ethereum's PoW mining with a Proof-of-Stake validator set", wrong: ["March 2021, when the Ethereum Foundation completed deployment of the Beacon Chain mainnet consensus upgrade on schedule", "December 2023, when Ethereum's final sharding upgrade replaced the remaining PoW elements with Proof-of-Stake validation", "June 2020, when Ethereum 2.0 Phase 0 launched and the Proof-of-Work chain was simultaneously deprecated in the upgrade"] },
         { q: "How do the thresholds for a successful attack differ between Bitcoin's PoW and a typical PoS network?", a: "A Bitcoin 51% attack requires over half of total global hashrate; a typical PoS attack requires acquiring over 33% of staked tokens", wrong: ["A PoW attack requires 67% of mining power while PoS needs only 10% of staked capital, making PoS actually more attack-resistant", "Both systems require exactly 51% of their respective resources; the cost difference depends solely on the current token price", "PoW is attacked by controlling 25% of ASIC manufacturers; PoS requires 51% of staked tokens for an equivalent disruption"] },
-        { q: "What did Saifedean Ammous write about Proof-of-Work's uniquely fair property in The Bitcoin Standard?", a: "\"PoW is the only mechanism that does not confer explicit power on any subset of participants\" — Saifedean Ammous, The Bitcoin Standard", wrong: ["\"PoW guarantees equal returns on investment for all miners regardless of pool size or geographic cost of electricity access\"", "\"PoW creates a perfectly merit-based network where each participant's contribution is measured objectively by work performed\"", "\"PoW eliminates all insider advantages by requiring every participant to solve the same cryptographic puzzle each block epoch\""] },
         { q: "Does Proof-of-Stake slashing fully resolve the security weaknesses inherent in stake-based consensus?", a: "No — slashing punishes detectable misbehavior but cannot prevent long-range attacks where an attacker rewrites old chain history", wrong: ["Yes — slashing penalizes all forms of validator dishonesty and provides demonstrably stronger security guarantees than PoW mining", "Yes — slashing combined with finality gadgets eliminates all known attack vectors including long-range history rewriting attacks", "No — slashing creates severe centralization pressure by making it prohibitively risky for small validators to run nodes at all"] },
-        { q: "What was Bitcoin's approximate network hashrate in the 2024–2025 timeframe?", a: "Over 700 exahashes per second (EH/s), making a successful 51% attack require more hardware than currently exists on Earth", wrong: ["Over 100 exahashes per second (EH/s), a figure comparable to Ethereum's peak PoW hashrate just before The Merge in 2022", "Approximately 200 terahashes per second (TH/s), reflecting the dominance of next-generation 7nm ASIC mining hardware farms", "Around 500 petahashes per second (PH/s), representing roughly 40% annual growth sustained since the May 2020 halving event"] },
+        { q: "What was Bitcoin's approximate network hashrate in the 2024–2025 timeframe?", a: "Over 700 exahashes per second (EH/s)", wrong: ["Over 100 exahashes per second (EH/s), a figure comparable to Ethereum's peak PoW hashrate just before The Merge in 2022", "Approximately 200 terahashes per second (TH/s), reflecting the dominance of next-generation 7nm ASIC mining hardware farms", "Around 500 petahashes per second (PH/s), representing roughly 40% annual growth sustained since the May 2020 halving event"] },
         { q: "How does access to Bitcoin mining compare to participation in Proof-of-Stake validation?", a: "Anyone with hardware and cheap electricity can mine Bitcoin; PoS compounds advantages for those who already hold large wealth", wrong: ["Bitcoin mining requires a license from the Bitcoin Foundation; PoS is fully open to anyone willing to make a small token deposit", "Both systems offer equivalent access barriers; entry cost is roughly comparable between mining rigs and major PoS token deposits", "PoS is far more accessible because anyone can stake tiny amounts; Bitcoin mining requires millions of dollars minimum investment"] },
         { q: "What is the fundamental difference in the nature of costs between PoW and PoS security models?", a: "PoW requires external real-world energy cost to attack; PoS only requires internal tokens the attacker may already own and hold", wrong: ["PoW security comes from miner coordination costs; PoS security relies on smart contract audits and formal verification proofs", "PoW security depends on hardware scarcity; PoS security relies entirely on the irreversibility of slashing penalties post-attack", "PoW costs are paid by miners and passed to users through fees; PoS costs are socialized across all token holders proportionally"] }
     ],
@@ -261,7 +259,6 @@ const QUESTION_BANK = {
         { q: "Bitcoin's blockchain is:", a: "Public - anyone can see transactions", wrong: ["Private and securely encrypted on the chain", "Visible only to miners and full node operators", "Hidden and accessible only to direct participants"] },
         { q: "Why do some people prefer non-KYC Bitcoin?", a: "To maintain financial privacy", wrong: ["To avoid paying taxes on gains", "To access lower-priced Bitcoin deals", "To bypass spending limits on exchanges"] },
         { q: "A Bitcoin address should ideally be:", a: "Used only once for privacy", wrong: ["Reused freely for all transactions", "Shared with all trading counterparties", "Saved and reused permanently in your wallet"] },
-        { q: "The first recorded address poisoning attack on Bitcoin happened in:", a: "2025", wrong: ["2021", "2013", "2009"] },
         { q: "Shielded CSV on Bitcoin promises:", a: "Better than Zcash-level privacy as an L1.5", wrong: ["Faster block times than the Bitcoin base layer allows", "Higher throughput and far lower fees than the mainchain", "Full native compatibility with all major altcoin networks"] },
         { q: "Briar messenger is engineered for:", a: "Privacy in hostile environments using Tor", wrong: ["High-quality encrypted video and voice calling", "Social media sharing with end-to-end encryption", "Seamless cloud backup for messages and contacts"] },
         { q: "What is a \"Dust Attack\"?", a: "Tiny amounts of BTC sent to addresses to track the owner's movement", wrong: ["A spam attack used to flood the mempool with thousands of unspendable small transactions", "A hardware failure that causes miners to repeatedly broadcast corrupted block data to peers", "Accidentally wiping your wallet's private keys during a routine software update process"] },
@@ -305,7 +302,7 @@ const QUESTION_BANK = {
         { q: "Bitcoin's 4-year cycle is often tied to:", a: "The halving events", wrong: ["US elections as defined by Bitcoin consensus rules enforced by all full nodes", "Solar cycles as defined by Bitcoin consensus rules enforced by all full nodes", "Stock market seasons"] },
         { q: "The best time to buy Bitcoin according to Bitcoiners is:", a: "Always - time in the market beats timing the market", wrong: ["Only when the price dips below its 200-day moving average", "During January to benefit from known seasonal price patterns", "Only after major corrections of at least 30% from recent highs"] },
         { q: "Stacking sats means:", a: "Accumulating small amounts of Bitcoin over time", wrong: ["Holding Bitcoin across multiple custodial exchange accounts", "Building a collection of hardware wallets for extra redundancy", "Running Lightning nodes to earn small routing fee payments"] },
-        { q: "The biggest drawdown in Bitcoin history was:", a: "94% decline from $32 to $2 in July 2011", wrong: ["85% drop from $19,700 down to $3,100 across late 2018", "80% decline from $69,000 to $13,800 during calendar year 2022", "73% crash from $65,000 to $17,500 between June and December 2022"] },
+        { q: "The biggest drawdown in Bitcoin history was:", a: "94% decline from about $32 (June 2011) to about $2 (November 2011)", wrong: ["85% drop from $19,700 down to $3,100 across late 2018", "80% decline from $69,000 to $13,800 during calendar year 2022", "73% crash from $65,000 to $17,500 between June and December 2022"] },
         { q: "MNAV.com tracks:", a: "Bitcoin treasury companies and their metrics", wrong: ["Lightning Network routing nodes and their channel statistics", "Bitcoin mining pool hash rates and block reward earnings", "Altcoin market capitalizations and daily trading volumes"] },
         { q: "Lump-sum investing means:", a: "Buying a large amount of Bitcoin all at once", wrong: ["Buying a set amount of Bitcoin on a regular schedule", "Liquidating your entire Bitcoin position in one trade", "Trading Bitcoin only during low-volume off-peak hours"] },
         { q: "Dollar Cost Averaging (DCA) means:", a: "Buying a fixed amount of Bitcoin at regular intervals regardless of price", wrong: ["Only purchasing Bitcoin when the price falls below a predetermined target level", "Converting your entire savings into Bitcoin in a single immediate lump-sum transaction", "Automatically selling a fixed portion of Bitcoin each time the price rises by 10 percent"] },
@@ -344,7 +341,7 @@ const QUESTION_BANK = {
     ],
     "regulation": [
         { q: "Bitcoin's response to bans has been:", a: "Moving to friendlier jurisdictions", wrong: ["Shutting down all operations worldwide", "Complying with every new law passed", "Becoming illegal in all countries forever"] },
-        { q: "El Salvador made Bitcoin:", a: "Legal tender in 2021", wrong: ["Illegal to hold in 2020", "A classified state asset", "Available only to tourists"] },
+        { q: "El Salvador made Bitcoin:", a: "Legal tender in 2021", wrong: ["Illegal to hold in 2020", "A classified state asset", "Available only to tourists"], timeSensitive: true },
         { q: "Bitcoin regulation varies by:", a: "Country - each has different rules", wrong: ["No country has any Bitcoin rules at all", "One universal global law governs it", "The Bitcoin code sets its own rules"] },
         { q: "A Bitcoin ETF allows:", a: "Traditional investors to get Bitcoin exposure through stock markets", wrong: ["Any person to receive free Bitcoin as a government-issued daily dividend", "Government agencies to operate and directly control Bitcoin mining facilities", "Central banks to print and issue new Bitcoin in response to investor demand"] },
         { q: "The SEC has classified Bitcoin as:", a: "A commodity, not a security", wrong: ["A security similar to stocks", "A foreign currency like euros", "An illegal financial instrument"] },
@@ -366,10 +363,10 @@ const QUESTION_BANK = {
         { q: "Bitcoin mining can help stabilize:", a: "Electrical grids by acting as a flexible load", wrong: ["Financial markets by absorbing excess liquidity costs", "Global internet speeds by distributing network traffic", "National economies by generating significant tax revenue"] },
         { q: "Compared to traditional banking, Bitcoin's energy use is:", a: "Debatable but often comparable or less", wrong: ["Far higher, consuming roughly 100 times more power", "Essentially zero, as nodes share idle renewable capacity", "Precisely equal by international regulatory requirement"] },
         { q: "Methane flaring and Bitcoin mining:", a: "Miners can capture and use flared gas productively", wrong: ["Flaring and Bitcoin mining are completely unrelated industries", "Bitcoin mining operations significantly increase local methane flaring", "All Bitcoin mining is powered entirely by captured flared gas"] },
-        { q: "Bitcoin mining primarily uses which type of energy?", a: "Over 50% renewable - often stranded or wasted energy", wrong: ["Primarily coal and natural gas, making it highly polluting", "Entirely nuclear energy sourced from dedicated power plants", "Solar panels mounted directly onto the physical mining hardware"] },
+        { q: "Bitcoin mining primarily uses which type of energy?", a: "A large and growing share", wrong: ["Primarily coal and natural gas, making it highly polluting", "Entirely nuclear energy sourced from dedicated power plants", "Solar panels mounted directly onto the physical mining hardware"] },
         { q: "Bitcoin mining can actually help the environment by:", a: "Monetizing flared methane that would otherwise be released into the atmosphere", wrong: ["Reducing total global electricity demand through more efficient transaction processing", "Generating new renewable energy as a byproduct of the computational hashing process", "Cooling local environments through large-scale heat exchange and water evaporation systems"] },
         { q: "How do Bitcoin miners contribute to grid stability?", a: "They can instantly power down during peak demand, acting as flexible load that balances the grid", wrong: ["They generate surplus electricity by recovering heat from mining hardware and exporting it back to the grid", "They replace traditional power plants by acting as distributed energy generation nodes across local grids", "They are legally required to operate only during low-demand off-peak hours under formal grid usage agreements"] },
-        { q: "What percentage of Bitcoin mining uses renewable energy sources according to recent estimates?", a: "Over 50% and growing, driven by miners seeking the cheapest energy", wrong: ["Less than 5%, with the vast majority still coming from coal and natural gas", "Exactly 100%, as all mining facilities are now required by law to use renewables", "Around 10%, mostly from dedicated nuclear power plants located near data centers"] }
+        { q: "What share of Bitcoin mining used sustainable energy (renewables plus nuclear) in Cambridge's 2025 survey?", a: "About 52%", wrong: ["About 5%", "About 100%", "About 10%"] }
     ],
     "core-source-code": [
         { q: "Changes to Bitcoin Core require:", a: "Careful testing and peer review", wrong: ["Approval from a single trusted lead developer", "A majority vote from participating corporations", "Official regulatory permission from a government body"] },
@@ -599,8 +596,8 @@ const QUESTION_BANK = {
         { q: "A watch-only wallet lets you:", a: "Monitor a balance without being able to spend", wrong: ["Mine Bitcoin, as specified in the original Bitcoin whitepaper released in 2008", "Create new coins, as specified in the original Bitcoin whitepaper released in 2008", "Edit the blockchain, as specified in the original Bitcoin whitepaper released in 2008"] },
         { q: "Pleb is a term of endearment in Bitcoin meaning:", a: "An everyday Bitcoiner, not wealthy but committed", wrong: ["A professional trader, as specified in the original Bitcoin whitepaper released in 2008", "A mining executive, as specified in the original Bitcoin whitepaper released in 2008", "A government official, as specified in the original Bitcoin whitepaper released in 2008"] },
         { q: "What is the total number of satoshis that will ever exist?", a: "2.1 quadrillion (2,100,000,000,000,000)", wrong: ["21 million, as specified in the original Bitcoin whitepaper released in 2008", "100 billion, as specified in the original Bitcoin whitepaper released in 2008", "21 quadrillion, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Bitcoin's first confirmed exchange rate (in 2010) was roughly:", a: "1,309 BTC per US dollar", wrong: ["1 BTC per US dollar as defined by Bitcoin consensus rules enforced by all full nodes", "100 BTC per US dollar", "0.01 BTC per US dollar"] },
-        { q: "The first Bitcoin exchange rate was established at approximately:", a: "$0.00099 per BTC (less than one penny)", wrong: ["$1.00 per BTC, as specified in the original Bitcoin whitepaper released in 2008", "$0.10 per BTC, as specified in the original Bitcoin whitepaper released in 2008", "$100 per BTC, as specified in the original Bitcoin whitepaper released in 2008"] },
+        { q: "Bitcoin's first published exchange rate (October 2009) was roughly:", a: "1,309 BTC per US dollar", wrong: ["1 BTC per US dollar", "100 BTC per US dollar", "0.01 BTC per US dollar"] },
+        { q: "The first Bitcoin exchange rate was established at approximately:", a: "$0.00099 per BTC (less than one penny)", wrong: ["$1.00", "$0.10", "$100"] },
         { q: "Dollar-cost averaging (DCA) into Bitcoin means:", a: "Buying a fixed amount regularly regardless of price", wrong: ["Borrowing dollars to buy Bitcoin all at once as defined by Bitcoin consensus rules enforced by all full nodes", "Selling Bitcoin when the dollar strengthens as defined by Bitcoin consensus rules enforced by all full nodes", "Converting Bitcoin profits back into dollars as defined by Bitcoin consensus rules enforced by all full nodes"] },
         { q: "The phrase \"Not your keys, not your coins\" warns against:", a: "Keeping Bitcoin on exchanges where you don't control the private keys", wrong: ["Using physical Bitcoin coins instead of digital, as specified in the original Bitcoin whitepaper released in 2008", "Sharing your public key with other people, as specified in the original Bitcoin whitepaper released in 2008", "Using hardware wallets instead of software, as specified in the original Bitcoin whitepaper released in 2008"] }
     ],
@@ -622,14 +619,14 @@ const QUESTION_BANK = {
         { q: "What is \"VC token dumping\" in the altcoin market?", a: "VCs invest early at a discount, then sell their tokens on retail investors at launch", wrong: ["VCs donate their early-discounted token allocations to nonprofit charitable organizations after launch", "VCs permanently lock their allocated tokens inside smart contracts to demonstrate long-term commitment", "VCs convert their discounted token positions into grants that fund open-source protocol development"] },
         { q: "Why do Bitcoiners argue that \"decentralized governance tokens\" are an oxymoron?", a: "Token voting concentrates power with whales and VCs, recreating inequality", wrong: ["Governance tokens are far too technically complex to implement secure on-chain voting", "Bitcoin already uses internal governance tokens to coordinate votes on protocol upgrades", "Governance tokens have been declared illegal financial instruments in most global jurisdictions"] },
         { q: "What key evidence do Bitcoiners cite about Ethereum's centralization?", a: "A massive premine to insiders, repeated monetary policy changes, and known leadership", wrong: ["Ethereum runs on a centralized server cluster secretly managed by Vitalik Buterin and his core team", "Ethereum transactions require explicit approval from government financial regulators before confirming", "Ethereum currently has far fewer active global nodes than a typical mid-sized enterprise cloud database"] },
-        { q: "How was Ethereum's initial token supply structured at its 2014 crowdsale?", a: "About 72 million ETH were pre-mined; roughly 70% of the initial supply was allocated to founders and early insiders", wrong: ["All 72 million ETH were sold in a fully public fair launch with zero allocation reserved for the founding team or investors", "Roughly 20 million ETH were pre-mined with the remainder distributed through a public sale open to any retail investor globally", "100 million ETH were created and divided equally: one third to founders, one third to an R&D reserve, one third to the public"] },
+        { q: "How was Ethereum's initial token supply structured at its 2014 crowdsale?", a: "About 72 million ETH were created at launch: 60 million sold in the crowdsale and about 12 million kept for early contributors and the foundation", wrong: ["All 72 million ETH were sold in a fully public fair launch with zero allocation reserved for the founding team or investors", "Roughly 20 million ETH were pre-mined with the remainder distributed through a public sale open to any retail investor globally", "100 million ETH were created and divided equally: one third to founders, one third to an R&D reserve, one third to the public"] },
         { q: "What does research reveal about the infrastructure running Ethereum's validator nodes?", a: "About 61% of Ethereum nodes run in cloud data centers; AWS alone hosts roughly 25% making centralization a severe concern", wrong: ["Only about 15% of Ethereum nodes run in the cloud; the vast majority are home validators run by individual stakers globally", "Nearly 95% of Ethereum nodes run on dedicated bare-metal servers; cloud hosting is actively discouraged by the foundation", "Roughly 40% of nodes are cloud-hosted, a level considered acceptable within Ethereum's published decentralization targets"] },
         { q: "What action did Ethereum take after the DAO hack in 2016, and what principle did it violate?", a: "Ethereum rolled back its blockchain to reverse the hack, proving its \"code is law\" and immutability claims were overrideable", wrong: ["Ethereum implemented a smart contract patch to freeze hacker funds without altering any already-confirmed on-chain state", "Ethereum hard forked to add new security rules but preserved all historical transactions, maintaining full ledger immutability", "Ethereum's core developers sued the attacker in Swiss court and recovered the funds without touching or altering the chain"] },
         { q: "What are the key concerns about XRP's token distribution and Ripple's legal status?", a: "Ripple pre-created ~100 billion XRP, controls its scheduled release, and was sued by the SEC for an unregistered securities offering", wrong: ["XRP has a capped supply of 21 million tokens like Bitcoin, but Ripple Labs retains permanent veto power over all protocol upgrades", "Ripple distributed XRP through open mining but faces legal challenges because its founders hold United States banking licenses", "XRP has no maximum supply cap and Ripple can mint new tokens freely; the SEC sued over undisclosed token minting activities"] },
-        { q: "What is notable about Solana's track record of network availability since its mainnet launch?", a: "Solana has suffered over 10 major network outages since launch, including a single outage lasting approximately 17 hours", wrong: ["Solana has maintained a perfect uptime record since launch thanks to its Proof-of-History consensus and strong validator incentives", "Solana experienced one brief 2-hour outage in 2021 that was rapidly resolved via a coordinated validator restart procedure", "Solana's network undergoes scheduled maintenance windows twice per year, which critics sometimes mischaracterize as full outages"] },
+        { q: "What is notable about Solana's track record of network availability since its mainnet launch?", a: "It has had several major outages, including one in September 2021 that lasted about 17 hours", wrong: ["Solana has maintained a perfect uptime record since launch thanks to its Proof-of-History consensus and strong validator incentives", "Solana experienced one brief 2-hour outage in 2021 that was rapidly resolved via a coordinated validator restart procedure", "Solana's network undergoes scheduled maintenance windows twice per year, which critics sometimes mischaracterize as full outages"] },
         { q: "Why can't a competing cryptocurrency simply copy Bitcoin's open-source code and achieve equivalent security and value?", a: "Code is easily copied but network effects are not: Bitcoin's liquidity, hashrate security, deep trust, and developer talent are irreplaceable", wrong: ["Bitcoin's source code is proprietary and legally protected under copyright law, making direct copying a violation of intellectual property", "Bitcoin's cryptographic algorithms are patented by the Satoshi Nakamoto estate, preventing any fork from using SHA-256 legitimately", "Bitcoin's code can be copied but all resulting forks must share the original UTXO set, preventing any fork from bootstrapping independently"] },
         { q: "What has happened to nearly all altcoins throughout Bitcoin's history when evaluated in BTC-denominated terms?", a: "Over 99% of altcoins ever launched have declined toward zero when priced against Bitcoin, regardless of their initial hype cycles", wrong: ["About 50% of altcoins outperform Bitcoin over five-year windows; the rest decline, making broad diversification a rational strategy", "Altcoins have collectively outperformed Bitcoin since 2017 on a volume-weighted basis when adjusted for total market capitalization", "Roughly 30% of altcoins launched before 2018 still trade above their original ICO price when measured in BTC-denominated terms"] },
-        { q: "What happened to major corporate \"blockchain not Bitcoin\" initiatives at firms like JPMorgan, IBM, and Maersk?", a: "JPMorgan, IBM, and Maersk all launched enterprise blockchain projects with great fanfare and then quietly abandoned each of them", wrong: ["JPMorgan's blockchain now processes $10 trillion daily and IBM's Food Trust actively tracks 25 billion food supply chain records", "The corporate blockchain era succeeded in creating interoperable networks that now settle cross-border payments in real time", "IBM and JPMorgan merged their blockchain platforms into a single enterprise network now operating across 500 Fortune 500 companies"] },
+        { q: "What happened to TradeLens, the shipping blockchain built by IBM and Maersk?", a: "It was shut down in 2023 after failing to win enough industry adoption", wrong: ["It became the main settlement layer for global container shipping", "It was merged into the Lightning Network to settle freight payments", "It was sold to a central bank and relaunched as a national CBDC"] },
         { q: "What makes Bitcoin's origin uniquely different from every other major cryptocurrency ever launched?", a: "Bitcoin has an \"immaculate conception\": no founder enrichment, no premine, no ICO, and an anonymous creator who then disappeared", wrong: ["Bitcoin is unique because its consensus rules have never changed since genesis; no other network has achieved this full stability", "Bitcoin's origin is unique because it was launched by a publicly known academic team who donated all profits back to a foundation", "Bitcoin is the only cryptocurrency launched before 2015 that still runs its original completely unmodified consensus algorithm"] },
         { q: "Why does launching a new Proof-of-Work coin present a fundamental and unavoidable security problem?", a: "Any new PoW chain starts with near-zero hashrate, meaning an attacker with modest hardware could 51% attack it from day one", wrong: ["New PoW coins are insecure because ASIC manufacturers refuse to supply hardware to chains below the 1 EH/s threshold hashrate", "New PoW chains are vulnerable because they must use Bitcoin's SHA-256 algorithm, enabling cheap merged mining attack exploits", "Launching a new PoW coin requires regulatory approval in most countries, creating legal barriers that deter legitimate honest miners"] }
     ],
@@ -650,7 +647,7 @@ const QUESTION_BANK = {
     "swag-merch": [
         { q: "BTCAccepted.org helps you find:", a: "Businesses that accept Bitcoin payments", wrong: ["Bitcoin mining pools and hashrate marketplaces", "Lightning node operators and payment routing hubs", "Altcoin and stablecoin spot exchange platforms"] },
         { q: "Sats.host offers:", a: "Bitcoin-powered static website hosting", wrong: ["Bitcoin cloud mining-as-a-service rentals", "Hardware cold-storage wallet distribution", "Identity-based KYC verification services"] },
-        { q: "What annual Bitcoin conference is often called \"the Super Bowl of Bitcoin\"?", a: "Bitcoin Conference (formerly Miami/Bitcoin 2021)", wrong: ["Consensus (the annual CoinDesk crypto industry conference)", "DevCon (the Ethereum Foundation's annual developer summit)", "ETHDenver (the largest Ethereum-focused hackathon and festival)"] },
+        { q: "What annual Bitcoin conference is often called \"the Super Bowl of Bitcoin\"?", a: "The Bitcoin Conference", wrong: ["Consensus (the annual CoinDesk crypto industry conference)", "DevCon (the Ethereum Foundation's annual developer summit)", "ETHDenver (the largest Ethereum-focused hackathon and festival)"] },
         { q: "What is the significance of wearing an orange pill at Bitcoin conferences?", a: "Signifies being \"orange pilled\" - awakened to Bitcoin\\'s importance", wrong: ["It promotes a popular vitamin supplement brand that sponsors the Bitcoin conference", "It identifies official conference staff members and volunteers on the event floor", "It serves as a VIP lanyard granting holders priority access to all mainstage panels"] },
         { q: "What popular Bitcoin merchandise item satirizes central banking?", a: "\"End the Fed\" t-shirts and posters", wrong: ["Bitcoin-branded ergonomic gaming chairs", "Satoshi Nakamoto collectible action figures", "ASIC miner miniature keychain replicas"] }
     ],
@@ -658,7 +655,6 @@ const QUESTION_BANK = {
         { q: "PPQ.ai lets you use AI models and pay with:", a: "Bitcoin per prompt - no subscription needed", wrong: ["Monthly recurring credit card subscription billing", "Ethereum gas fees via a MetaMask browser extension", "Free access to models supported by targeted display ads"] },
         { q: "Angor is a platform for:", a: "Non-custodial Bitcoin crowdfunding", wrong: ["Hosted cloud Bitcoin mining pool services", "On-chain coin mixing for transaction privacy", "Consumer-grade cold-storage hardware wallet sales"] },
         { q: "What website provides real-time visualization of the Bitcoin mempool?", a: "mempool.space", wrong: ["blockchain.com", "coinmarketcap.com", "bitcoincharts.com"] },
-        { q: "What popular hardware wallet supports both Bitcoin and Lightning?", a: "Coldcard and BitBox02", wrong: ["Ledger Nano and Trezor", "KeepKey and Passport", "Foundation and SeedSigner"] },
         { q: "What full node implementation is the most widely used for running Bitcoin?", a: "Bitcoin Core", wrong: ["Bitcoin Cash", "Ethereum Classic", "Ripple Node"] }
     ],
     "games": [
@@ -718,7 +714,7 @@ const QUESTION_BANK = {
         { q: "Why can Bitcoin's market cap potentially exceed gold's?", a: "Bitcoin is more portable, divisible, verifiable, and scarce than gold", wrong: ["Bitcoin transactions are faster and carry lower fees than physical gold trading", "Bitcoin is backed by a global reserve fund that guarantees its long-term value", "Bitcoin's mining process ensures a steady new supply making it superior to gold"] },
         { q: "What metric compares Bitcoin\\'s market value to all other cryptocurrencies combined?", a: "Bitcoin Dominance Index", wrong: ["Crypto Dominance Score", "Digital Asset Share Index", "Total Market Value Ratio"] },
         { q: "Bitcoin's market capitalization represents:", a: "The total value of all existing Bitcoin at the current price", wrong: ["The maximum number of Bitcoin coins that will ever be created by mining", "The total amount of money spent on Bitcoin mining hardware globally", "The sum of all Bitcoin transactions recorded on the blockchain annually"] },
-        { q: "If Bitcoin captured gold's market cap, each coin would be worth approximately:", a: "Over $500,000", wrong: ["Around $100,000", "Close to $200,000", "Up to $50,000"] }
+        { q: "If Bitcoin captured gold's market cap, each coin would be worth approximately:", a: "Over $1 million a coin", wrong: ["Around $100,000", "Close to $200,000", "Up to $50,000"], timeSensitive: true }
     ],
     "the_future": [
         { q: "What hypothetical event do Bitcoiners call \"hyperbitcoinization\"?", a: "A voluntary tipping point where Bitcoin displaces fiat as the world's dominant money", wrong: ["A coordinated government transition where nations simultaneously adopt a Bitcoin standard", "A planned protocol upgrade that makes Bitcoin the only globally compatible payment rail", "A forced redenomination where central banks exchange fiat reserves for Bitcoin at par"] },
@@ -807,7 +803,7 @@ const QUESTION_BANK = {
     ],
     "environment___energy": [
         { q: "Bitcoin mining's relationship with renewable energy is:", a: "Miners actively seek cheap renewable and stranded energy, incentivizing green energy development", wrong: ["Miners are forced by government regulation to exclusively use coal-powered electricity", "Renewable sources lack sufficient power density and reliability to support mining operations", "Bitcoin mining has no connection to the broader global energy market whatsoever as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What percentage of Bitcoin mining comes from renewable energy (estimates)?", a: "Estimates range from 50-60% using renewable or stranded energy", wrong: ["Zero percent, since all mining relies entirely on coal-fired power plants", "One hundred percent clean energy, as all miners have fully committed to green power", "Under ten percent because fossil fuels remain far cheaper than any renewable source"] },
+        { q: "What percentage of Bitcoin mining comes from renewable energy (estimates)?", a: "About half, counting renewables plus nuclear (Cambridge, 2025)", wrong: ["Zero percent, since all mining relies entirely on coal-fired power plants", "One hundred percent clean energy, as all miners have fully committed to green power", "Under ten percent because fossil fuels remain far cheaper than any renewable source"] },
         { q: "What is \"stranded energy\" in Bitcoin mining?", a: "Energy that would otherwise go to waste due to lack of transmission infrastructure", wrong: ["Excess electricity from broken or malfunctioning solar panels at remote farm sites", "Power left unused in large lithium battery banks that can no longer be discharged", "Natural gas burned in industrial heating systems that is then converted to electricity"] },
         { q: "How does Bitcoin mining help stabilize electrical grids?", a: "Miners can rapidly reduce load during peak demand (demand response)", wrong: ["By storing surplus electricity in large on-site battery arrays for future reuse", "By donating a portion of their mining profits to local electrical utility companies", "By funding construction of additional coal-fired baseload power plants in nearby areas"] },
         { q: "What common criticism about Bitcoin energy use is often misrepresented?", a: "Per-transaction energy cost (Bitcoin uses same energy regardless of transaction count)", wrong: ["Carbon emissions per kilowatt-hour (most Bitcoin miners exclusively rely on fossil fuel grids)", "Total annual electricity compared to countries (mining consumes more than some European nations)", "Heat waste per mining farm (miners deliberately produce useless heat as a fundamental design flaw)"] }
@@ -888,14 +884,14 @@ const QUESTION_BANK = {
     "geopolitics___macroeconomics": [
         { q: "Why is Bitcoin relevant to geopolitics?", a: "It provides a neutral monetary system outside any nation's control", wrong: ["Major governments collectively control Bitcoin's code through an international treaty", "Bitcoin mining is only legal in a small handful of G20-member countries", "The United Nations actively regulates and monitors Bitcoin's international transfers"] },
         { q: "What is the \"petrodollar\" system?", a: "Oil is priced in US dollars, forcing global demand for the dollar", wrong: ["A type of digital currency that is fully backed by physical oil reserves", "A Bitcoin mining technique that relies exclusively on petroleum-powered generation", "A special tax imposed on all Bitcoin transactions by major oil-producing nations"] },
-        { q: "Which country was the first to adopt Bitcoin as legal tender?", a: "El Salvador in September 2021", wrong: ["The United States in early 2022", "Japan in November 2020 as defined by Bitcoin consensus rules enforced by all full nodes", "Germany in December 2019 as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Which country was the first to adopt Bitcoin as legal tender?", a: "El Salvador in September 2021", wrong: ["The United States in early 2022", "Japan in November 2020 as defined by Bitcoin consensus rules enforced by all full nodes", "Germany in December 2019 as defined by Bitcoin consensus rules enforced by all full nodes"], timeSensitive: true },
         { q: "How do sanctions-evading nations view Bitcoin?", a: "As a way to circumvent SWIFT restrictions and frozen reserves", wrong: ["As a serious threat to local currency stability and existing capital controls", "As a covert US surveillance tool designed to track all foreign transactions", "As illegal under international law and actively banned by all sanctioned regimes"] },
         { q: "What macro trend drives Bitcoin adoption during inflation?", a: "Currency debasement making bitcoin\\'s fixed supply attractive", wrong: ["Lower interest rates on Bitcoin savings accounts offered by regulated exchanges", "Government subsidies distributed to citizens who hold verified Bitcoin savings", "Strict bank account requirements that push unbanked users toward digital assets"] },
         { q: "What is the BRICS de-dollarization movement and how does it relate to Bitcoin?", a: "BRICS nations are reducing dollar dependence, creating demand for neutral reserves like Bitcoin", wrong: ["BRICS nations jointly launched a Bitcoin mining pool to dominate block production and earn seigniorage", "BRICS nations have collectively banned Bitcoin to shield their central bank digital currencies from competition", "BRICS de-dollarization is complete because all five member nations have officially adopted Bitcoin as legal tender"] },
         { q: "What is the \"strategic Bitcoin reserve\" concept that multiple nations are exploring?", a: "Nations accumulating Bitcoin as a reserve asset alongside gold for its scarcity and hedge value", wrong: ["A legal requirement for all nations to back their fiat currency reserves with a fixed proportion of Bitcoin", "A binding UN mandate requiring every member country to hold at least one thousand Bitcoin in sovereign reserves", "A coordinated IMF program where central banks systematically replace all existing gold reserves with Bitcoin"] },
         { q: "What is the \"nation-state game theory\" argument for Bitcoin adoption?", a: "Early adopter nations gain a massive strategic edge, pressuring others to follow or fall behind", wrong: ["Nations that ban Bitcoin grow more economically powerful because they retain full control of their money supply", "Game theory conclusively proves that no sovereign nation will ever voluntarily hold Bitcoin as a reserve asset", "Nation-state game theory around Bitcoin only applies to countries that already possess nuclear weapons stockpiles"] },
         { q: "How do proponents respond to critics who say Bitcoin is used for sanctions evasion?", a: "Bitcoin's transparent public ledger makes transactions easier to trace than physical cash", wrong: ["Many Bitcoin proponents openly admit that sanctions evasion represents its primary real-world use case today", "All Bitcoin transactions are completely invisible and therefore undetectable by any government or agency", "International sanctions do not legally apply to any digital assets under any existing international law"] },
-        { q: "How do institutions like the IMF and World Bank view Bitcoin?", a: "Generally hostile - they've pressured nations like El Salvador to drop Bitcoin legal tender status", wrong: ["The IMF and World Bank are secretly among the largest institutional Bitcoin holders, controlling millions of BTC", "Both organizations have publicly and enthusiastically endorsed Bitcoin as the clear future of global reserve finance", "The IMF originally created Bitcoin as a planned technical replacement for its existing Special Drawing Rights system"] }
+        { q: "How do institutions like the IMF and World Bank view Bitcoin?", a: "Generally hostile - they've pressured nations like El Salvador to drop Bitcoin legal tender status", wrong: ["The IMF and World Bank are secretly among the largest institutional Bitcoin holders, controlling millions of BTC", "Both organizations have publicly and enthusiastically endorsed Bitcoin as the clear future of global reserve finance", "The IMF originally created Bitcoin as a planned technical replacement for its existing Special Drawing Rights system"], timeSensitive: true }
     ],
     "op-codes": [
         { q: "Bitcoin OP_CODES are:", a: "Instructions in Bitcoin's scripting language that define spending conditions", wrong: ["Numerical error codes automatically returned to the sender when a transaction fails validation", "Standardized codes used to transmit data and coordinate operations between competing mining pools", "Secret backdoor commands embedded by Bitcoin core developers for emergency network maintenance"] },
@@ -917,9 +913,9 @@ const QUESTION_BANK = {
         { q: "What is the purpose of a public key?", a: "To receive bitcoin and verify signatures without revealing the private key", wrong: ["To spend and send bitcoin to others without requiring any additional keys", "To mine new blocks on the network and collect the associated block reward", "To generate and derive the matching private key through mathematical means"] }
     ],
     "transaction_fees": [
-        { q: "Bitcoin transaction fees are determined by:", a: "The size of the transaction in bytes and current network demand", wrong: ["A fixed percentage of the total amount sent in each transaction", "The total number of bitcoin units being sent in the transaction", "The geographic distance between the sender and recipient addresses"] },
+        { q: "Bitcoin transaction fees are determined by:", a: "The size of the transaction in virtual bytes (vbytes) and current network demand", wrong: ["A fixed percentage of the total amount sent in each transaction", "The total number of bitcoin units being sent in the transaction", "The geographic distance between the sender and recipient addresses"] },
         { q: "When the mempool is full:", a: "Transactions with higher fees get confirmed first", wrong: ["All transactions are rejected until the mempool clears", "The block size limit is automatically increased", "Transaction fees are fully refunded to all senders"] },
-        { q: "What determines Bitcoin transaction fees?", a: "Transaction size in bytes and current network demand (mempool congestion)", wrong: ["The total transaction amount in bitcoin sent to the recipient address", "The sender's account reputation and transaction history with miners", "Government regulatory requirements and compliance fees imposed on nodes"] },
+        { q: "What determines Bitcoin transaction fees?", a: "Transaction size in virtual bytes (vbytes) and current network demand (mempool congestion)", wrong: ["The total transaction amount in bitcoin sent to the recipient address", "The sender's account reputation and transaction history with miners", "Government regulatory requirements and compliance fees imposed on nodes"] },
         { q: "What is the mempool?", a: "A waiting area for unconfirmed transactions held by nodes", wrong: ["A mining hardware pool where miners jointly operate equipment", "A decentralized cryptocurrency exchange for peer-to-peer trading", "A type of hardware Bitcoin wallet for offline secure storage"] },
         { q: "Why do fees spike during network congestion?", a: "Users compete for limited block space by bidding higher fees", wrong: ["Miners arbitrarily raise fee requirements during busy periods", "Bitcoin exchanges charge extra fees during periods of peak usage", "The Bitcoin supply shrinks due to an accelerated halving schedule"] }
     ],
@@ -937,7 +933,7 @@ const QUESTION_BANK = {
     ],
     "halving": [
         { q: "The Bitcoin halving occurs every:", a: "210,000 blocks (approximately every 4 years)", wrong: ["Once every calendar year, on or around January 3rd", "Every 100,000 blocks mined on the network", "Whenever the market price of Bitcoin doubles in value"] },
-        { q: "After the 2024 halving, the block reward is:", a: "3.125 BTC per block", wrong: ["6.25 BTC per block", "1.5625 BTC per block", "50 BTC per block"] },
+        { q: "After the 2024 halving, the block reward is:", a: "3.125 BTC per block", wrong: ["6.25 BTC per block", "1.5625 BTC per block", "50 BTC per block"], timeSensitive: true },
         { q: "The halving is significant because it:", a: "Mathematically enforces Bitcoin's decreasing supply issuance", wrong: ["Doubles the total circulating supply of Bitcoin in the market", "Reduces the number of active miners by half temporarily", "Changes Bitcoin's proof-of-work consensus mechanism entirely"] },
         { q: "What happens during a Bitcoin halving?", a: "Block reward paid to miners is cut in half", wrong: ["Transaction fees are automatically doubled for users", "The total circulating supply of Bitcoin doubles", "The Bitcoin mining difficulty level also halves"] },
         { q: "When will the final bitcoin be mined?", a: "Around year 2140 when all 21 million are issued", wrong: ["Around year 2025 when the block subsidy drops to zero", "Around year 2040 at the current pace of new block mining", "Mining never ends because rewards continue indefinitely"] }
@@ -972,7 +968,6 @@ const QUESTION_BANK = {
         { q: "What is the maximum amount of data that can be stored in an OP_RETURN output?", a: "80 bytes", wrong: ["40 bytes", "160 bytes", "1000 bytes"] },
         { q: "What does it mean for Bitcoin to be provably unspendable through OP_RETURN?", a: "The output has no valid script path to spend it", wrong: ["It requires a special private key to spend", "It can only be spent after 100 confirmations", "It is temporarily locked until a timelock expires"] },
         { q: "Roughly how many Bitcoin are estimated to be permanently lost or burned?", a: "Between 3-4 million BTC", wrong: ["Less than 1 million BTC", "Over 10 million BTC", "Exactly 1 million BTC"] },
-        { q: "What type of Bitcoin address output is provably unspendable with no script?", a: "Bare multisig with invalid pubkeys", wrong: ["Standard P2PKH legacy address output scripts", "Wrapped P2SH redeem script hash outputs", "Native segwit P2WPKH address formats"] },
         { q: "What is proof of burn in the context of cryptocurrency?", a: "Demonstrating coins were sent to an unspendable address", wrong: ["Mining blocks without ever receiving any block rewards", "Permanently deleting the private keys associated with a wallet", "Sending coins to a wallet address belonging to a person who has died"] }
     ],
     "ctv-covenants": [
@@ -1013,7 +1008,7 @@ const QUESTION_BANK = {
     "el-salvador": [
         { q: "What was the Chivo wallet in El Salvador's Bitcoin adoption?", a: "A government-issued Lightning wallet that gave citizens $30 in Bitcoin", wrong: ["A private hardware wallet manufactured locally in El Salvador", "An exchange platform where Salvadorans could trade altcoins", "A banking app that only supported US dollar-based transactions"] },
         { q: "What is \"Bitcoin Beach\" and why is it significant to El Salvador's Bitcoin story?", a: "El Zonte - a village that built a grassroots Bitcoin economy before the national law", wrong: ["A luxury resort in San Salvador that exclusively accepts Bitcoin payments", "A government-built tourist attraction designed to promote Bitcoin adoption", "A cryptocurrency exchange headquartered on the Salvadoran coastal region"] },
-        { q: "What was President Bukele's core strategy behind making Bitcoin legal tender?", a: "Financial inclusion for the unbanked, foreign investment, and cheaper remittances", wrong: ["Replacing the US dollar entirely with Bitcoin as El Salvador's sole legal currency", "Mining Bitcoin at industrial scale using El Salvador's largely untapped natural oil reserves", "Creating a government-controlled national cryptocurrency designed to replace Bitcoin"] },
+        { q: "What was President Bukele's core strategy behind making Bitcoin legal tender?", a: "Financial inclusion for the unbanked, foreign investment, and cheaper remittances", wrong: ["Replacing the US dollar entirely with Bitcoin as El Salvador's sole legal currency", "Mining Bitcoin at industrial scale using El Salvador's largely untapped natural oil reserves", "Creating a government-controlled national cryptocurrency designed to replace Bitcoin"], timeSensitive: true },
         { q: "How did the World Bank and IMF respond to El Salvador's Bitcoin law?", a: "They pushed back - the World Bank refused help and the IMF warned of risks", wrong: ["Both organizations fully endorsed and helped fund the entire initiative", "The IMF designed and helped build the Chivo wallet infrastructure", "The World Bank provided a $500 million loan specifically for adoption"] },
         { q: "How did Lightning Network adoption benefit El Salvador's economy?", a: "It enabled fast, near-free payments and remittances, cutting out costly services", wrong: ["Lightning was not used - only on-chain Bitcoin transactions were supported", "Lightning made transactions faster but significantly more expensive overall", "El Salvador banned Lightning in favor of on-chain-only Bitcoin payments"] }
     ],
@@ -1111,7 +1106,7 @@ const QUESTION_BANK = {
     "austrian_economics": [
         { q: "What did Ludwig von Mises formalize in \"Human Action\" (1949)?", a: "Praxeology — the study of purposeful human action under scarcity, establishing economics as a deductive science of individual choice", wrong: ["A measured preference for investments offering rapid compounding returns rather than gradual wealth accumulation as defined by Bitcoin consensus rules enforced by all full nodes", "An economic condition where rising inflation expectations push consumers to purchase goods before prices climb as defined by Bitcoin consensus rules enforced by all full nodes", "A deliberate investment strategy of holding only liquid assets to preserve maximum optionality and flexibility as defined by Bitcoin consensus rules enforced by all full nodes"] },
         { q: "What was Hayek's core argument in \"The Use of Knowledge in Society\" (1945)?", a: "Prices are decentralized information signals encoding dispersed local knowledge that no central planner could ever collect or replicate", wrong: ["Wages are collective bargaining outcomes that government intervention can optimize to achieve full employment across all economic sectors", "Capital is best allocated by expert technocrats who can model aggregate market behavior using national statistical databases", "Markets fail to coordinate information efficiently whenever monopolies or asymmetric information distort the natural price discovery process"] },
-        { q: "What did Hayek propose in \"Denationalization of Money\" (1976)?", a: "Competitive private currencies issued and managed entirely outside government control, a concept Bitcoin made real 35 years later", wrong: ["A global reserve currency jointly managed by central banks under an international treaty with binding monetary supply rules", "A commodity basket standard linking currency values to weighted indices of gold, silver, and key agricultural commodity prices", "Full public ownership of the money supply administered by democratically elected monetary boards with transparent policy rules"] },
+        { q: "What did Hayek propose in \"Denationalization of Money\" (1976)?", a: "Competing private currencies issued outside government control", wrong: ["A global reserve currency jointly managed by central banks under an international treaty with binding monetary supply rules", "A commodity basket standard linking currency values to weighted indices of gold, silver, and key agricultural commodity prices", "Full public ownership of the money supply administered by democratically elected monetary boards with transparent policy rules"] },
         { q: "According to Austrian Business Cycle Theory, what causes boom-bust cycles?", a: "Artificially low central bank interest rates that encourage malinvestment and unsustainable credit expansion, inevitably followed by a painful bust", wrong: ["Excessive consumer spending fueled by rising wages that outpaces underlying productivity growth in the manufacturing and services sectors", "Trade imbalances caused by currency manipulation that distort the natural flow of global capital across national borders and industries", "Monopolistic corporate pricing that suppresses marketplace competition and prevents efficient capital reallocation across the broader economy"] },
         { q: "How does sound money affect time preference across society according to Austrian theory?", a: "Sound money lowers time preference, encouraging saving and long-term investment over immediate consumption and short-term debt-fueled spending", wrong: ["Sound money raises time preference by making future purchasing power uncertain, discouraging multi-year planning among investors and consumers", "Sound money has no measurable effect on time preference, which is entirely determined by individual psychology and genetic disposition", "Sound money temporarily lowers time preference but eventually promotes excessive hoarding that collapses demand and deflates the broader economy"] },
         { q: "What is the Austrian subjective theory of value, in contrast to Marxist labor theory?", a: "Value is determined solely by individual actors based on personal preferences and scarcity, not by labor hours embedded in production", wrong: ["Value is determined by the collective social utility of a good as measured through democratic consensus and community price-setting processes", "Value is established at market equilibrium when aggregate supply matches aggregate demand at a mutually acceptable price level", "Value is a function of raw material scarcity measured objectively by the replacement cost of producing the good under current market conditions"] },
@@ -1134,27 +1129,26 @@ const QUESTION_BANK = {
     ],
     "cypherpunks": [
         { q: "What did Eric Hughes declare in \"A Cypherpunk's Manifesto\" (1993)?", a: "\"Privacy is necessary for an open society in the electronic age... We must defend our own privacy if we expect to have any.\"", wrong: ["\"Encryption is a weapon of the people... The state's monopoly on surveillance must be broken by making cryptography universally available and free.\"", "\"Anonymity is the foundation of all digital freedom... Any government that surveils its citizens without consent has permanently forfeited its legitimacy.\"", "\"Code is the new law... Those who control cryptographic infrastructure ultimately control the rights and freedoms of citizens in the digital age.\""] },
-        { q: "Where did Satoshi Nakamoto first publish the Bitcoin whitepaper on October 31, 2008?", a: "The Cypherpunks mailing list, the center of digital privacy and cryptographic activism since its founding in 1992 by Eric Hughes and John Gilmore", wrong: ["The Bitcoin.org website, which Satoshi registered in August 2008 specifically to host the whitepaper and distribute the initial open-source software release", "The SourceForge code repository, where Satoshi posted the whitepaper alongside the initial C++ source code for broad public review and comment", "The Cryptography mailing list hosted at metzdowd.com, a separate but closely overlapping community focused primarily on academic cryptographic research"] },
+        { q: "Where did Satoshi Nakamoto first publish the Bitcoin whitepaper on October 31, 2008?", a: "The Cryptography mailing list (metzdowd.com)", wrong: ["The Cypherpunks mailing list", "The BitcoinTalk forum", "A Usenet newsgroup"] },
         { q: "What was Adam Back's technical contribution that directly shaped Bitcoin's design?", a: "He invented Hashcash in 1997 — a proof-of-work system directly cited in the Bitcoin whitepaper that became the foundation of Bitcoin's mining mechanism", wrong: ["He created the Merkle tree data structure in 1994 that Bitcoin uses to efficiently organize and cryptographically verify transaction data inside each block", "He developed the elliptic curve digital signature algorithm that Bitcoin uses to cryptographically authenticate ownership and authorize every transaction", "He invented the SHA-256 hashing algorithm in 1995 that Bitcoin relies on to secure its proof-of-work calculations and generate transaction identifiers"] },
         { q: "Who was Hal Finney and what was his historic role in Bitcoin's earliest days?", a: "He received the first Bitcoin transaction from Satoshi (block 170), ran the second node, created RPOW in 2004, and died of ALS in 2014 with his brain cryonically preserved", wrong: ["He authored the cryptographic foundations of the original Bitcoin whitepaper before Satoshi transformed them into a fully operational peer-to-peer payment system", "He mined the genesis block alongside Satoshi and ran Bitcoin's first public exchange, converting BTC into USD for the earliest adopters of the network as defined by Bitcoin consensus rules enforced by all full nodes", "He ran Bitcoin's first currency exchange and facilitated the landmark pizza transaction, the first documented real-world commercial use of Bitcoin as defined by Bitcoin consensus rules enforced by all full nodes"] },
         { q: "Why do many researchers suspect Nick Szabo is Satoshi Nakamoto?", a: "He coined the term \"smart contracts\" in 1994 and created bit gold in 1998 — a Bitcoin direct predecessor featuring similar proof-of-work and digital scarcity mechanics", wrong: ["He registered bitcoin.org before the whitepaper's release and was the only known cypherpunk with sufficient C++ expertise to write the original client", "His writing style matched the Bitcoin whitepaper with 99% confidence according to multiple independent linguistic forensic analysis studies published in 2013", "He confirmed in a 2019 podcast interview that he was \"deeply involved in Bitcoin's conceptual design\" without explicitly claiming sole authorship of the protocol"] },
         { q: "What was Wei Dai's contribution to digital cash, and how is he honored in crypto today?", a: "He created b-money in 1998, the first proposal for anonymous distributed electronic cash directly cited by Satoshi; Ethereum's smallest unit, the \"wei,\" is named after him", wrong: ["He invented the zero-knowledge proof protocol in 1992 underlying Ethereum's privacy layer; the \"gwei\" denomination honors his foundational cryptographic contribution", "He designed the distributed hash table architecture in 1997 that directly inspired Bitcoin's peer-to-peer network topology and decentralized node discovery protocol", "He created e-gold in 1996, the first operational digital gold currency system, and MakerDAO's \"dai\" stablecoin was named in honor of his legacy as defined by Bitcoin consensus rules enforced by all full nodes"] },
         { q: "What did Timothy May argue in his \"Crypto-Anarchist Manifesto\" written in 1988?", a: "Cryptography would make governments unable to tax or regulate digital communications, enabling untraceable anonymous transactions and entirely new free markets", wrong: ["Encryption would enable investigative journalists to safely transmit whistleblower documents across borders, fundamentally reforming government accountability worldwide", "Public-key cryptography would make government-issued identity documents and passports completely obsolete within two decades of widespread civilian adoption", "Digital cash systems would eliminate banking fees for ordinary citizens and redistribute trillions in financial industry profits directly to technology developers"] },
         { q: "What is Len Sassaman's unusual and permanent connection to the Bitcoin blockchain?", a: "He was a cypherpunk cryptographer who died in July 2011 shortly after Satoshi went dark; his obituary was permanently encoded into the Bitcoin blockchain as tribute", wrong: ["He merged Satoshi's final code commits before the creator went dark in 2011, making him the last developer to interact officially with the original Bitcoin client", "He operated the longest-running Bitcoin full node during the first year of the network, and his node identifier was encoded in the metadata of block 21,000", "He contributed the peer-to-peer networking module to the original Bitcoin client, and his PGP public key is permanently embedded inside the genesis block's coinbase script"] },
-        { q: "What legal precedent did Phil Zimmermann establish through his battles over PGP encryption?", a: "His US prosecution for \"exporting munitions\" when PGP spread abroad established the critical constitutional precedent that software source code is protected free speech", wrong: ["His case established that no court could compel production of cryptographic keys as self-incriminating testimony, extending Fifth Amendment protections to encryption", "His legal battle with RSA Security over patent licensing established the foundational principle that mathematical algorithms cannot be privately owned as intellectual property", "His prosecution established that open-source cryptographic software cannot under any circumstances be classified as a weapon under the Arms Export Control Act"] },
+        { q: "What happened in the US government's investigation of Phil Zimmermann over PGP?", a: "He was investigated for 'exporting munitions,' but the case was dropped in 1996", wrong: ["He was convicted and served two years in federal prison", "He settled by handing PGP's source code to the NSA", "He was fined and banned from writing crypto software"] },
         { q: "What was Julian Assange's connection to the cypherpunk movement and to Bitcoin's early adoption?", a: "Assange was a cypherpunk mailing list subscriber when Satoshi published the whitepaper in 2008; WikiLeaks later became one of Bitcoin's first major organizational adopters", wrong: ["Assange personally corresponded with Satoshi throughout 2009 to coordinate WikiLeaks's launch of a dedicated anonymous Bitcoin donation infrastructure for sources", "Assange co-authored the \"Cypherpunks\" book with Jacob Appelbaum in 2012, which became a widely cited foundational text within the early Bitcoin community", "Assange was a contributing Bitcoin developer before founding WikiLeaks, writing the anonymous transaction routing code that appeared in client version 0.2"] }
     ],
     "satoshi_nakamoto_deep": [
         { q: "How many posts did Satoshi Nakamoto make on the BitcoinTalk forum before going silent?", a: "Exactly 575 documented posts on the BitcoinTalk forum before Satoshi went dark in late 2010 and early 2011, handing off to Gavin Andresen", wrong: ["Approximately 3,200 posts across BitcoinTalk and the Cypherpunks mailing list before formally transferring all authority and repository access to Gavin Andresen", "Around 1,100 public posts on BitcoinTalk, plus hundreds of private direct messages to core developers that were later partially leaked online", "Fewer than 100 public posts total, since Satoshi strongly preferred communicating through private encrypted email rather than open public forum discussions"] },
         { q: "What is considered significant about Satoshi's self-reported birthday of April 5, 1975?", a: "April 5 is the date of FDR's 1933 Executive Order 6102 confiscating gold, and 1975 is the year Americans regained the legal right to own gold again", wrong: ["April 5 is the date Satoshi registered bitcoin.org in 2008, and 1975 is the year Whitfield Diffie and Martin Hellman published the public-key cryptography paper", "April 5 is the date of the first confirmed Bitcoin transaction in 2009, and 1975 marks the founding of the first academic digital money research consortium", "April 5 was chosen as a random privacy-preserving date, and 1975 simply reflects the year the cypherpunk movement's core philosophical foundations were established"] },
         { q: "What is notable about how Satoshi Nakamoto managed Bitcoin addresses for privacy?", a: "Satoshi maintained over 22,000 documented unique addresses and reportedly never reused a single one, demonstrating perfect on-chain privacy hygiene throughout", wrong: ["Satoshi used a single master address for all early mining rewards to simplify personal accounting, then rotated to new addresses only after 2010", "Satoshi reused addresses intentionally to signal authenticity to early users, maintaining fewer than 50 documented unique addresses across all activity", "Satoshi's addresses followed a deterministic pattern researchers cracked in 2013, successfully mapping every early mining reward back to a single master wallet"] },
-        { q: "What did Satoshi write in his final known email to Gavin Andresen in April 2011?", a: "\"I have moved on to other things. It is in good hands with Gavin and everyone.\"", wrong: ["\"The system is working as intended. Never add features without thorough peer review, and always keep the codebase minimal and fully auditable.\"", "\"Please do not attempt to contact me again. Bitcoin must stand entirely on its own without any individual being perceived as its leader.\"", "\"Protect the 21 million supply cap above all else. Any proposal to alter total issuance must be permanently and unconditionally rejected.\""] },
+        { q: "What did Satoshi write to Mike Hearn in April 2011?", a: "\"I have moved on to other things. It is in good hands with Gavin and everyone.\"", wrong: ["\"The system is working as intended. Never add features without thorough peer review, and always keep the codebase minimal and fully auditable.\"", "\"Please do not attempt to contact me again. Bitcoin must stand entirely on its own without any individual being perceived as its leader.\"", "\"Protect the 21 million supply cap above all else. Any proposal to alter total issuance must be permanently and unconditionally rejected.\""] },
         { q: "What surprising feature was hidden inside Satoshi's original Bitcoin source code?", a: "The unfinished beginnings of an online poker game were embedded within the original approximately 31,000 lines of C++ source code", wrong: ["A built-in decentralized exchange for direct peer-to-peer currency swaps without intermediaries, which was deliberately stripped out before the 2009 launch", "An early DNS-based identity system allowing users to cryptographically link human-readable usernames to their Bitcoin addresses across the network", "A complete payment channel prototype closely resembling the Lightning Network that Satoshi implemented fully but deliberately disabled before the January 2009 launch"] },
         { q: "What does Satoshi's registration of netcoin.org reveal about the project's late development?", a: "Satoshi registered netcoin.org one day before bitcoin.org, strongly suggesting the project's final name was still undecided until very late in development", wrong: ["Satoshi registered netcoin.org as a deliberate decoy domain to mislead corporate legal teams that were monitoring digital currency development for patent filings", "Netcoin.org was registered by Hal Finney on Satoshi's behalf as a geographic mirror for distributing the whitepaper outside of US legal jurisdiction", "The netcoin.org registration proves Satoshi initially envisioned a narrower online payment network before expanding the scope to a full decentralized monetary system"] },
         { q: "How did the pre-launch Bitcoin parameters differ from the version released in January 2009?", a: "Pre-launch Bitcoin used 15-minute block times and 30-day difficulty adjustments; these were changed to 10-minute blocks and a 2-week difficulty window before launch", wrong: ["Pre-launch Bitcoin used 1-minute block times and 24-hour difficulty adjustments; these were deliberately slowed to improve stability and prevent network spam", "The original technical parameters matched the final launch version exactly; no substantive changes were made between the whitepaper publication and the software release", "Pre-launch Bitcoin had no automatic difficulty adjustment at all; the 2-week adjustment period was proposed by Hal Finney and added during the first year of operation"] },
         { q: "What is notable about the approximately 1 million Bitcoin Satoshi mined in the early days?", a: "Satoshi mined roughly 1 million BTC using a deliberately limited single-threaded miner to avoid dominating the network, and none of these coins have ever moved", wrong: ["Satoshi mined approximately 1 million BTC but transferred the majority to a multi-signature escrow wallet controlled by the Bitcoin Foundation before going dark in 2011", "Satoshi mined approximately 1 million BTC and quietly liquidated about half of them during the 2013 bull run to fund ongoing anonymous development work", "Satoshi's early mining totaled only around 50,000 BTC; the widely cited 1 million figure is a persistent myth based on demonstrably flawed blockchain analysis methods"] },
-        { q: "What happens to Bitcoin that fans send to the original Genesis Block address as tribute?", a: "Over 68 BTC have been sent as tribute to the Genesis Block address, but they are permanently unspendable since the output carries no valid scriptPubKey to spend from", wrong: ["Bitcoin sent to the Genesis Block address is automatically destroyed by the protocol itself, permanently reducing the circulating supply below 21 million coins", "Genesis Block donations remain locked and are accessible only to whoever controls Satoshi's original private keys, creating an enduring cryptographic mystery", "All Bitcoin sent to the Genesis Block address accumulates in a special reserve fund governed collectively by the Bitcoin Core development team and maintainers"] },
-        { q: "What does the fact that only 0.06% of Bitcoin Core code remains from Satoshi's original suggest?", a: "The global community has rebuilt nearly everything from scratch, embodying the spirit that \"we are all Satoshi\" through decades of collective open-source maintainership", wrong: ["Satoshi's original code was so poorly structured and buggy that developers had to replace it entirely, raising serious questions about Satoshi's actual programming expertise", "The 0.06% figure proves Satoshi contributed only the whitepaper concept while the actual software was primarily written by Hal Finney and other early collaborators", "Bitcoin Core has diverged so completely from Satoshi's original design that it should be treated as an entirely different protocol incompatible with the founding vision"] }
+        { q: "What happens to Bitcoin that fans send to the original Genesis Block address as tribute?", a: "They can only be spent with the genesis address key, which has never been used", wrong: ["They are automatically destroyed, lowering the 21 million cap", "They are returned to the sender after 100 blocks", "They go into a reserve fund run by Bitcoin Core maintainers"] }
     ],
     "books_deep": [
         { q: "Which book did Michael Saylor credit as most impactful in MicroStrategy's decision to adopt Bitcoin?", a: "The Bitcoin Standard by Saifedean Ammous", wrong: ["The Fiat Standard by Saifedean Ammous", "Gradually Then Suddenly by Parker Lewis", "Broken Money by Lyn Alden, as specified in the original Bitcoin whitepaper released in 2008"] },
@@ -1174,11 +1168,10 @@ const QUESTION_BANK = {
         { q: "In Venezuela's hyperinflation crisis, what was the typical fee range that families lost when sending remittances through traditional wire and cash services?", a: "20–40% of the total transfer in fees and unfavorable exchange rates", wrong: ["5–10% of the total transfer in fees and unfavorable exchange rates", "50–70% of the total transfer in fees and currency conversion losses", "10–15% of the total transfer in fees and exchange rate spreads"] },
         { q: "During the 2019–2020 Lebanese banking crisis, how did the situation differ for Bitcoin holders versus bank depositors?", a: "Banks froze depositor accounts entirely, while Bitcoin holders retained full, unobstructed access to their funds", wrong: ["Bitcoin holders saw their funds seized by Lebanese authorities, while bank depositors received partial access", "Both groups faced equal restrictions, as Lebanese courts extended banking freezes to crypto wallets", "Bank depositors could withdraw up to $400 per week, while Bitcoin holders faced blockchain-level withdrawal limits"] },
         { q: "In Taliban-controlled Afghanistan, what specific financial freedom does Bitcoin on a mobile phone enable for women?", a: "Women legally barred from holding bank accounts can control their own money without requiring male permission or a bank", wrong: ["Women can receive international aid disbursements that Taliban officials cannot intercept or redirect to male relatives", "Women can pay for goods anonymously, preventing Taliban tracking of purchases deemed un-Islamic by local authorities", "Women can earn wages in Bitcoin from foreign employers, bypassing Taliban labor laws restricting female employment"] },
-        { q: "During the 2022 Canadian trucker convoy protests, what happened to the GoFundMe campaign, and how did the Bitcoin alternative compare in size?", a: "GoFundMe froze $10 million in donations; Bitcoin campaigns raised approximately $21 million which could not be frozen", wrong: ["GoFundMe froze $3 million in donations; Bitcoin campaigns raised approximately $7 million which could not be frozen", "GoFundMe froze $25 million in donations; Bitcoin campaigns raised approximately $4 million which could not be frozen", "GoFundMe froze $10 million in donations; Bitcoin campaigns raised approximately $4 million which was later seized"] },
+        { q: "During the 2022 Canadian trucker convoy protests, what happened to the GoFundMe campaign, and how did the Bitcoin alternative compare in size?", a: "GoFundMe froze about $10 million; Bitcoin donors gave about 21 BTC (roughly $1 million)", wrong: ["GoFundMe froze $3 million in donations; Bitcoin campaigns raised approximately $7 million which could not be frozen", "GoFundMe froze $25 million in donations; Bitcoin campaigns raised approximately $4 million which could not be frozen", "GoFundMe froze $10 million in donations; Bitcoin campaigns raised approximately $4 million which was later seized"] },
         { q: "In 2010, WikiLeaks was financially blockaded — Visa, Mastercard, and PayPal all cut off donations under US government pressure. What did this event demonstrate about Bitcoin?", a: "Bitcoin was completely immune to the blockade, allowing WikiLeaks to continue receiving donations without any payment processor", wrong: ["Bitcoin donations to WikiLeaks were blocked by exchanges cooperating with US Treasury demands at the network layer", "Bitcoin provided a brief alternative but was later traced by the NSA, leading to arrests of major WikiLeaks donors", "Bitcoin exposure forced WikiLeaks to pause fundraising temporarily due to volatility making donation values unpredictable"] },
         { q: "How many adults worldwide are estimated to lack a bank account, and what does Bitcoin's mobile-first design offer them?", a: "About 1.4 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", wrong: ["About 500 million unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 3 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 800 million unbanked adults can access Bitcoin-based financial services using only a mobile phone"] },
-        { q: "In Cuba, what financial problem does Bitcoin solve for diaspora families sending money home?", a: "It eliminates the 10%+ fees charged by Western Union and other remittance services for transfers to Cuba", wrong: ["It bypasses the US embargo by routing transfers through Bitcoin exchanges outside Western financial networks", "It prevents Cuban authorities from seizing transfers that exceed government-set remittance caps per household", "It allows Cuban recipients to hold value that cannot be confiscated during government mandated currency conversions"] },
-        { q: "Alex Gladstein argues that the global financial privilege gap is poorly understood by people in wealthy nations. What is the key stat that reframes the debate?", a: "87% of humanity lives under authoritarian or semi-authoritarian governments with weaker, less stable currencies", wrong: ["65% of global GDP is produced in countries whose citizens cannot freely buy or sell foreign currencies", "92% of global inflation occurs in the developing world, yet monetary reform debates are dominated by G7 economists", "74% of the world's population has experienced at least one episode of government-imposed capital controls since 1970"] }
+        { q: "In Cuba, what financial problem does Bitcoin solve for diaspora families sending money home?", a: "It eliminates the 10%+ fees charged by Western Union and other remittance services for transfers to Cuba", wrong: ["It bypasses the US embargo by routing transfers through Bitcoin exchanges outside Western financial networks", "It prevents Cuban authorities from seizing transfers that exceed government-set remittance caps per household", "It allows Cuban recipients to hold value that cannot be confiscated during government mandated currency conversions"] }
     ],
     "cbdc": [
         { q: "What does CBDC stand for, and what is its most fundamental difference from Bitcoin?", a: "Central Bank Digital Currency — it is centrally controlled by government, unlike Bitcoin which has no central issuer", wrong: ["Crypto-Backed Digital Contract — it requires collateral backing unlike Bitcoin which is backed only by decentralized consensus", "Cross-Border Digital Currency — it is designed for international trade unlike Bitcoin which was designed for domestic payments", "Central Bank Distributed Coin — it uses distributed ledger technology unlike Bitcoin which uses a single-node blockchain"] },
@@ -1208,8 +1201,8 @@ const QUESTION_BANK = {
         { q: "What does the name \"Mt. Gox\" actually stand for, and what was the platform before it became a Bitcoin exchange?", a: "Magic: The Gathering Online Exchange — it was originally a card trading site repurposed for Bitcoin in 2010", wrong: ["Creditors waited approximately 5 years; distributions began in 2019 and were paid entirely in fiat currency at original dollar values", "Creditors waited approximately 7 years; distributions began in 2021 and were settled in USDT stablecoins rather than Bitcoin", "Creditors waited approximately 10 years; distributions began in 2024 but all Bitcoin was converted to cash at bankruptcy-era prices"] },
         { q: "At its peak in 2013, what share of all global Bitcoin transactions passed through Mt. Gox?", a: "Over 70% of all global Bitcoin transactions were processed through Mt. Gox at its peak", wrong: ["Over 90% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Approximately 40% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Roughly 55% of all global Bitcoin transactions were processed through Mt. Gox at its peak"] },
         { q: "When Mt. Gox collapsed in February 2014, how many BTC did it announce had been lost, and how many were later found internally?", a: "Mt. Gox reported ~850,000 BTC lost; approximately 200,000 BTC were later discovered in old wallets and recovered", wrong: ["Mt. Gox reported ~650,000 BTC lost; approximately 150,000 BTC were later discovered in cold storage and recovered", "Mt. Gox reported ~1.2 million BTC lost; approximately 350,000 BTC were later discovered during bankruptcy proceedings", "Mt. Gox reported ~850,000 BTC lost; none were ever recovered as all coins were immediately laundered by the attackers"] },
-        { q: "What were the two root causes that allowed Mt. Gox to be drained of Bitcoin over a period of years?", a: "Transaction malleability exploits combined with severe internal financial mismanagement and lack of auditing", wrong: ["A private key leak on the public GitHub repository combined with a social engineering attack on the core server team", "Insider theft by a rogue employee combined with a zero-day exploit in the OpenSSL library used for wallet encryption", "A 51% attack on the Bitcoin network combined with poor hot wallet security that left most funds in an online server"] },
-        { q: "What crime was Mt. Gox CEO Mark Karpeles ultimately convicted of in Japan?", a: "Data manipulation — he was convicted of falsifying electronic records, though embezzlement charges were dropped", wrong: ["Theft and embezzlement — he was convicted of directly moving customer Bitcoin to personal wallets for his own enrichment", "Securities fraud — he was convicted of issuing false statements about exchange reserves to prevent a bank run", "Money laundering — he was convicted of funneling customer funds through shell companies registered in France and Japan"] },
+        { q: "What were the two root causes that allowed Mt. Gox to be drained of Bitcoin over a period of years?", a: "Theft of its hot wallet keys starting in 2011, combined with poor bookkeeping and no audits", wrong: ["A private key leak on the public GitHub repository combined with a social engineering attack on the core server team", "Insider theft by a rogue employee combined with a zero-day exploit in the OpenSSL library used for wallet encryption", "A 51% attack on the Bitcoin network combined with poor hot wallet security that left most funds in an online server"] },
+        { q: "What crime was Mt. Gox CEO Mark Karpeles ultimately convicted of in Japan?", a: "Data manipulation — he was convicted of falsifying electronic records but acquitted of embezzlement", wrong: ["Theft and embezzlement — he was convicted of directly moving customer Bitcoin to personal wallets for his own enrichment", "Securities fraud — he was convicted of issuing false statements about exchange reserves to prevent a bank run", "Money laundering — he was convicted of funneling customer funds through shell companies registered in France and Japan"] },
         { q: "What phrase, now a cornerstone of Bitcoin culture, emerged directly from the lessons of the Mt. Gox collapse?", a: "\"Not your keys, not your coins\" — the principle that only self-custody guarantees ownership of your Bitcoin", wrong: ["\"Proof of reserves or proof of fraud\" — the principle that exchanges must publish verifiable on-chain reserve attestations", "\"Run your own node, trust no one\" — the principle that verifying the chain yourself is the only true form of sovereignty", "\"Cold storage or capitulation\" — the principle that any Bitcoin left on an exchange is a loan you may never get back"] },
         { q: "How long did Mt. Gox creditors wait for repayment, and what was notable about the form the repayment took?", a: "Creditors waited approximately 10 years; distributions began in 2024 and were paid in BTC worth far more in dollar terms than original claims", wrong: ["Creditors waited approximately 5 years; distributions began in 2019 and were paid in Japanese yen at 2014 Bitcoin valuations as defined by Bitcoin consensus rules enforced by all full nodes", "Creditors waited approximately 7 years; distributions began in 2021 and were partially repaid in BCH following the 2017 fork as defined by Bitcoin consensus rules enforced by all full nodes", "Creditors waited approximately 10 years; distributions began in 2024 but were paid only in fiat at 2014 prices per court order"] },
         { q: "How did Bitcoin's price respond to the Mt. Gox collapse in early 2014, and how long did recovery take?", a: "Bitcoin dropped from roughly $800 to roughly $350 and took nearly 3 years to reclaim its pre-Mt. Gox price", wrong: ["Bitcoin dropped from roughly $1,200 to roughly $150 and took nearly 5 years to reclaim its pre-Mt. Gox price", "Bitcoin dropped from roughly $800 to roughly $600 and recovered within 6 months as markets shrugged off the exchange failure", "Bitcoin dropped from roughly $500 to roughly $50 and took over 4 years to reclaim its pre-collapse all-time high"] },
@@ -1221,15 +1214,12 @@ const QUESTION_BANK = {
         { q: "In what year did CPU mining of Bitcoin begin?", a: "2009", wrong: ["2010", "2011", "2008"] },
         { q: "Who co-founded Bitmain, the dominant ASIC manufacturer?", a: "Jihan Wu and Micree Zhan", wrong: ["Roger Ver and Charlie Lee", "Adam Back and Greg Maxwell", "Hal Finney and Nick Szabo"] },
         { q: "What is the efficiency metric used to measure ASIC mining performance?", a: "Joules per terahash (J/TH)", wrong: ["Kilowatts per gigahash (kW/GH)", "Watts per megahash (W/MH)", "Terahash per kilowatt-hour (TH/kWh)"] },
-        { q: "Approximately what hash rate does the open-source Bitaxe home miner achieve?", a: "About 3 TH/s", wrong: ["About 30 TH/s", "About 300 GH/s", "About 0.3 PH/s"] },
+        { q: "Approximately what hash rate does the open-source Bitaxe home miner achieve?", a: "Roughly 0.5 to 1.5 TH/s", wrong: ["Roughly 50 to 150 TH/s", "Roughly 5 to 15 PH/s", "Roughly 5 to 15 MH/s"] },
         { q: "Why can ASICs not be repurposed once Bitcoin mining becomes unprofitable?", a: "They are application-specific and can only run the SHA-256 algorithm", wrong: ["They require proprietary firmware that prevents other software from running", "Their cooling systems are designed exclusively for Bitcoin network voltage requirements", "They use encrypted memory modules that are locked to Bitcoin pool credentials"] },
         { q: "Which early Bitcoin miner was also known as a prolific GPU miner around 2010–2011?", a: "Laszlo Hanyecz (the Bitcoin Pizza guy)", wrong: ["Hal Finney, who mined the first transaction from Satoshi", "Roger Ver, who mined the first blocks on Bitcoin testnet", "Nick Szabo, who later sold his GPU rigs to fund Bit Gold research"] },
-        { q: "What milestone did the Bitcoin network hashrate reach in 2025?", a: "1 ZH/s (1 zettahash per second)", wrong: ["1 EH/s (1 exahash per second)", "1 PH/s (1 petahash per second)", "100 EH/s (100 exahashes per second)"] },
-        { q: "What notable event happened with a Bitaxe miner in July 2024?", a: "A Bitaxe solo-mined a valid Bitcoin block, beating billion-to-one odds", wrong: ["A Bitaxe achieved a world record hash rate of 10 TH/s for a home device", "A Bitaxe was the first open-source device submitted to a major mining pool", "A Bitaxe operator won a class-action lawsuit against an ASIC manufacturer"] },
         { q: "How are some miners repurposing the waste heat from ASIC rigs?", a: "Heating homes, greenhouses, and swimming pools", wrong: ["Powering adjacent data centers through thermoelectric generators", "Generating steam to drive small turbines for on-site electricity recovery", "Pre-heating industrial boilers to reduce natural gas consumption at factories"] }
     ],
     "mining_economics": [
-        { q: "What is the current Bitcoin block subsidy after the April 2024 halving?", a: "3.125 BTC per block", wrong: ["Whether mining pool operators should be legally required to hold a reserve of Bitcoin to guarantee block rewards", "Whether national governments can legally impose confiscatory taxes on mining revenue without undermining security", "Whether rising global energy costs will eventually make proof-of-work mining permanently economically unviable"] },
         { q: "What is \"hashprice\" in Bitcoin mining economics?", a: "Revenue earned per unit of hashrate per day, usually expressed in $/TH/day", wrong: ["The market price of a new ASIC miner measured in USD per terahash of rated capacity", "The electricity cost required to produce one terahash of mining output per hour", "The break-even Bitcoin price at which a miner's marginal cost equals block reward value"] },
         { q: "What electricity cost range do large-scale miners typically target to remain competitive?", a: "$0.02–$0.05 per kWh", wrong: ["$0.08–$0.12 per kWh", "$0.10–$0.15 per kWh", "$0.01–$0.02 per kWh"] },
         { q: "What percentage of a Bitcoin miner's operating costs does energy typically represent?", a: "60–80% of total operating costs", wrong: ["20–35% of total operating costs", "40–55% of total operating costs", "85–95% of total operating costs"] },
@@ -1237,7 +1227,7 @@ const QUESTION_BANK = {
         { q: "What is the typical mining pool fee that pools charge for shared mining rewards?", a: "Around 1–2% of earned rewards", wrong: ["Around 5–10% of earned rewards", "Around 0.1–0.25% of earned rewards", "Around 3–5% of earned rewards"] },
         { q: "How does Bitcoin's difficulty adjustment maintain the ~10-minute block time?", a: "It recalibrates every 2,016 blocks to keep average block time near 10 minutes regardless of hashrate changes", wrong: ["It automatically throttles miners' submission rate if blocks are found faster than every 9 minutes", "It uses a rolling 144-block average to smoothly adjust the proof-of-work target every day as defined by Bitcoin consensus rules enforced by all full nodes", "It resets the target difficulty at each block based on the hash of the previous block header as defined by Bitcoin consensus rules enforced by all full nodes"] },
         { q: "Approximately how much energy does Bitcoin consume annually?", a: "About 150 TWh per year", wrong: ["About 50 TWh per year", "About 500 TWh per year", "About 1,000 TWh per year"] },
-        { q: "What proportion of Bitcoin mining is estimated to use renewable energy sources?", a: "Over 50% is estimated to come from renewable sources", wrong: ["About 10–15% is estimated to come from renewable sources", "About 25–30% is estimated to come from renewable sources", "About 75–80% is estimated to come from renewable sources"] },
+        { q: "What proportion of Bitcoin mining is estimated to use renewable energy sources?", a: "About half, counting renewables plus nuclear (Cambridge, 2025)", wrong: ["About 10–15% is estimated to come from renewable sources", "About 25–30% is estimated to come from renewable sources", "About 75–80% is estimated to come from renewable sources"] },
         { q: "Why do transaction fees become proportionally more important after each halving?", a: "The block subsidy is cut in half, so fees make up a larger share of total miner revenue", wrong: ["More transactions are broadcast after each halving due to increased Bitcoin adoption and price", "Mining difficulty resets after each halving, temporarily increasing the fee market competitiveness", "ASIC efficiency improvements slow after halvings, raising the cost basis miners must recover"] }
     ],
     "taproot_assets": [
@@ -1262,7 +1252,7 @@ const QUESTION_BANK = {
         { q: "What capability would re-enabling OP_CAT provide to Bitcoin Script?", a: "Covenants, ZK proof verification on-chain, vaults, and expanded smart contract functionality", wrong: ["Turing-complete execution, allowing arbitrary programs to run inside Bitcoin transactions", "Native cross-chain atomic swaps without requiring hash time-locked contracts or pre-images", "Dynamic fee adjustment inside scripts, allowing self-amending transactions based on mempool state"] },
         { q: "What is BitVM and who proposed it?", a: "A system by Robin Linus enabling Turing-complete computation via optimistic execution and fraud proofs", wrong: ["A formal verification framework by Andrew Poelstra for proving Bitcoin script correctness at compile time", "A proposed opcode suite by Jeremy Rubin enabling covenants and recursive transaction templates natively", "A sidechain design by Adam Back using Bitcoin opcodes for confidential transaction verification"] },
         { q: "What does OP_VAULT (BIP345) enable for Bitcoin holders?", a: "Coin vaults with enforced withdrawal delays and a recovery path to thwart theft", wrong: ["Multi-party time-locked escrow contracts that release funds based on external oracle attestations", "Automatic re-locking of coins to a cold storage address if a spending transaction is unconfirmed", "Covenant-based inheritance schemes where heirs receive coins after a fixed block height delay"] },
-        { q: "What is the Simplicity language and who developed it?", a: "A formally verifiable smart contract language for Bitcoin developed by Andrew Poelstra at Blockstream", wrong: ["A high-level scripting language for Bitcoin compiled to opcodes, developed by Robin Linus at BitVM Labs", "A zero-knowledge proof system for Bitcoin scripts created by Pieter Wuille at Chaincode Labs", "A stack-based Turing-complete language for Bitcoin sidechains designed by Gregory Maxwell at Blockstream"] }
+        { q: "What is the Simplicity language and who developed it?", a: "A formally verifiable smart contract language for Bitcoin developed by Russell O'Connor at Blockstream", wrong: ["A high-level scripting language for Bitcoin compiled to opcodes, developed by Robin Linus at BitVM Labs", "A zero-knowledge proof system for Bitcoin scripts created by Pieter Wuille at Chaincode Labs", "A stack-based Turing-complete language for Bitcoin sidechains designed by Gregory Maxwell at Blockstream"] }
     ],
     "bip_standards": [
         { q: "What does BIP stand for in Bitcoin development?", a: "Bitcoin Improvement Proposal", wrong: ["Bitcoin Integration Protocol", "Bitcoin Implementation Parameter", "Bitcoin Infrastructure Patch"] },
@@ -2076,6 +2066,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2172,6 +2177,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
@@ -2673,7 +2683,7 @@ function _renderFavorTab(body) {
                 '<td style=""></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalBlocks">…</span></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalHashes">…</span></td>' +
-                '<td style=""></td>' +
+                '<td style="text-align:right;font-weight:700;color:var(--text-muted);white-space:nowrap;"><span id="sfTotalLuck">…</span></td>' +
             '</tr>';
         var _nextEpoch = (typeof window !== 'undefined' && Math.floor(Number(window.SF_DIFFICULTY_NEXT_RETARGET_EPOCH))) || 0;
         var _nextTxt = '<div style="margin-top:6px;font-size:0.68rem;color:var(--text-faint);">Next difficulty adjustment: ' +
@@ -3123,7 +3133,97 @@ function _renderPBHTML(val) {
 // Live listener on satoshiFavor/current — updates current-period hashes + luck in real time
 var _difficultyCurrentUnsub = null;
 
-function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockCounts) {
+// Block counts per period (from the winner query, or the saved copy until it returns) and a
+// repaint hook. The hashes listener starts at once; luck fills in when the counts land.
+var _sfDhCounts = null;
+var _sfDhRepaint = null;
+var SF_DH_CACHE_KEY = 'bq_sf_dh_cache_v1';
+var _sfDhCacheAt = 0;
+
+function _sfDhTargetStats(data) {
+    var out = {};
+    Object.keys(data || {}).forEach(function(k) {
+        var v = Number(data[k]);
+        if (/^target_[0-9.]+$/.test(k) && v >= 0 && isFinite(v)) out[k] = v;
+    });
+    return out;
+}
+// Last known values from the previous visit, so a returning player never waits on "...".
+function _sfDhCacheRead(rows) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) return null;
+        var counts = null;
+        if (Array.isArray(o.counts) && o.counts.length === rows) {
+            counts = o.counts.map(function(n) { n = Number(n); return n > 0 && isFinite(n) ? Math.floor(n) : 0; });
+        }
+        return { counts: counts, stats: (o.stats && typeof o.stats === 'object') ? _sfDhTargetStats(o.stats) : null };
+    } catch (e) { return null; }
+}
+function _sfDhCacheWrite(rows, patch) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) o = { rows: rows };
+        Object.keys(patch).forEach(function(k) { o[k] = patch[k]; });
+        localStorage.setItem(SF_DH_CACHE_KEY, JSON.stringify(o));
+    } catch (e) {}
+}
+// Blocks cells for every row plus the running total.
+function _sfDhPaintBlocks(dh, counts) {
+    var totalBlocks = 0;
+    dh.forEach(function(row, i) {
+        var el = document.getElementById('sfBlocksRow' + i);
+        var n = counts[i] || 0;
+        if (el) el.textContent = n.toString();
+        totalBlocks += n;
+    });
+    var totalBlocksEl = document.getElementById('sfTotalBlocks');
+    if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
+}
+
+// Overall luck for the Total row: the same formula as each row,
+// (expected hashes for the blocks found) / (actual hashes) * 100, summed over every
+// period whose hashes are known. Returns null when there is nothing to divide.
+function _sfDhOverallLuck(parts) {
+    var hashes = 0;
+    var expected = 0;
+    (parts || []).forEach(function(p) {
+        var h = Number(p && p.hashes);
+        var e = Number(p && p.expected);
+        if (!(h > 0) || !isFinite(h)) return;
+        hashes += h;
+        if (e > 0 && isFinite(e)) expected += e;
+    });
+    if (!(hashes > 0) || !(expected > 0)) return null;
+    return expected / hashes * 100;
+}
+// Expected hashes for one row: a frozen luck value wins (it is what the row shows),
+// otherwise blocks x (100,000,000 / target), the formula the live rows use.
+function _sfDhExpectedHashes(row, hashes, blocks) {
+    var h = Number(hashes) || 0;
+    if (row && row.luck != null && isFinite(parseFloat(row.luck))) return parseFloat(row.luck) / 100 * h;
+    var t = Number(row && row.target);
+    var b = Number(blocks) || 0;
+    if (!(t > 0) || !(b > 0)) return 0;
+    return b * (100000000 / t);
+}
+function _sfDhPaintTotalLuck(lv) {
+    var el = document.getElementById('sfTotalLuck');
+    if (!el) return;
+    if (lv == null || !isFinite(lv)) {
+        el.textContent = '\u2014';
+        el.style.color = 'var(--text-faint)';
+        return;
+    }
+    el.textContent = lv.toFixed(1) + '%';
+    el.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+}
+if (typeof window !== 'undefined') {
+    window._sfDhOverallLuck = _sfDhOverallLuck;
+    window._sfDhExpectedHashes = _sfDhExpectedHashes;
+}
+
+function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
     var _dh = (typeof window !== 'undefined' && window.SF_DIFFICULTY_HISTORY) || [];
@@ -3134,63 +3234,96 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
     // statsTarget overrides target for difficultyStats key lookup
     // (used when deployed function lags behind a difficulty change and writes to old key)
     var curTarget = curRow.statsTarget || curRow.target;
+    var lastDoc = null;
+
+    function paint(doc) {
+        if (!document.getElementById('sfDifficultyHistoryBody')) {
+            // Table gone, clean up
+            if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
+            _sfDhRepaint = null;
+            return;
+        }
+        var data = doc.exists ? doc.data() : {};
+        var counts = _sfDhCounts;
+        var haveCounts = Array.isArray(counts);
+        var blocksFoundForCurrentPeriod = haveCounts ? (counts[currentIdx] || 0) : 0;
+        // Read cumulative hashes for current difficulty target from the dedicated stats doc.
+        // Subtract eraHashOffset if set, which handles cases where the same target value existed
+        // in a prior period (e.g. 10,000 in July AND August).
+        var rawEraHashes = data['target_' + curTarget] || 0;
+        var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
+        var eraHashes = Math.max(0, rawEraHashes - offset);
+        var hashEl = document.getElementById('sfHashesRow' + currentIdx);
+        if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
+
+        // Past rows without frozen hashes (liveStats) read the per-target counter,
+        // when that target value appears only once in the history.
+        var _tCount = {};
+        _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
+        var pastHashSum = 0;
+        var luckParts = [];
+        for (var _pi = 0; _pi < currentIdx; _pi++) {
+            var _row = _dh[_pi];
+            if (_row.hashes != null) {
+                pastHashSum += _row.hashes;
+                luckParts.push({ hashes: _row.hashes, expected: _sfDhExpectedHashes(_row, _row.hashes, haveCounts ? counts[_pi] : 0) });
+                continue;
+            }
+            if (!_row.liveStats) continue;
+            var _hEl = document.getElementById('sfHashesRow' + _pi);
+            var _lEl = document.getElementById('sfLuckRow' + _pi);
+            var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
+            if (_raw == null) { if (_hEl) _hEl.textContent = '\u2014'; if (_lEl) _lEl.textContent = '\u2014'; continue; }
+            var _h = Math.max(0, Number(_raw) || 0);
+            pastHashSum += _h;
+            if (_hEl) _hEl.textContent = _sfCompactNum(_h);
+            var _b = (haveCounts && counts[_pi]) || 0;
+            luckParts.push({ hashes: _h, expected: _sfDhExpectedHashes({ target: _row.target }, _h, _b) });
+            if (_lEl && haveCounts) {
+                if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
+                else {
+                    var _lv = _b * (100000000 / _row.target) / _h * 100;
+                    _lEl.textContent = _lv.toFixed(1) + '%';
+                    _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
+                }
+            }
+        }
+        var totalHashEl = document.getElementById('sfTotalHashes');
+        if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+        if (haveCounts) {
+            luckParts.push({ hashes: eraHashes, expected: _sfDhExpectedHashes({ target: curRow.target }, eraHashes, blocksFoundForCurrentPeriod) });
+            _sfDhPaintTotalLuck(_sfDhOverallLuck(luckParts));
+        }
+
+        var luckEl = document.getElementById('sfLuckRow' + currentIdx);
+        if (!luckEl || !haveCounts) return;
+        if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
+            luckEl.textContent = '\u2014';
+            luckEl.style.color = 'var(--text-faint)';
+        } else {
+            var expectedPerBlock = 100000000 / curRow.target;
+            var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
+            luckEl.textContent = lv.toFixed(1) + '%';
+            luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+        }
+    }
+    _sfDhRepaint = function() { if (lastDoc) paint(lastDoc); };
+
+    // Saved values from the last visit paint first; the live snapshot replaces them.
+    if (seedStats) {
+        lastDoc = { exists: true, data: function() { return seedStats; } };
+        paint(lastDoc);
+    }
+
     // Listen to difficultyStats (separate doc that only ever receives merge+increment, never overwritten)
     _difficultyCurrentUnsub = db.collection('satoshiFavor').doc('difficultyStats')
         .onSnapshot(function(doc) {
-            if (!document.getElementById('sfDifficultyHistoryBody')) {
-                // Table gone — clean up
-                if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
-                return;
-            }
-            var data = doc.exists ? doc.data() : {};
-            // Read cumulative hashes for current difficulty target from the dedicated stats doc.
-            // Subtract eraHashOffset if set — handles cases where the same target value existed
-            // in a prior period (e.g. 10,000 in July AND August).
-            var rawEraHashes = data['target_' + curTarget] || 0;
-            var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
-            var eraHashes = Math.max(0, rawEraHashes - offset);
-            var hashEl = document.getElementById('sfHashesRow' + currentIdx);
-            if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
-
-            // Past rows without frozen hashes (liveStats) read the per-target counter,
-            // when that target value appears only once in the history.
-            var _tCount = {};
-            _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
-            var pastHashSum = 0;
-            for (var _pi = 0; _pi < currentIdx; _pi++) {
-                var _row = _dh[_pi];
-                if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
-                if (!_row.liveStats) continue;
-                var _hEl = document.getElementById('sfHashesRow' + _pi);
-                var _lEl = document.getElementById('sfLuckRow' + _pi);
-                var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
-                if (_raw == null) { if (_hEl) _hEl.textContent = '—'; if (_lEl) _lEl.textContent = '—'; continue; }
-                var _h = Math.max(0, Number(_raw) || 0);
-                pastHashSum += _h;
-                if (_hEl) _hEl.textContent = _sfCompactNum(_h);
-                var _b = (pastBlockCounts && pastBlockCounts[_pi]) || 0;
-                if (_lEl) {
-                    if (!_h || !_b) { _lEl.textContent = '—'; _lEl.style.color = 'var(--text-faint)'; }
-                    else {
-                        var _lv = _b * (100000000 / _row.target) / _h * 100;
-                        _lEl.textContent = _lv.toFixed(1) + '%';
-                        _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
-                    }
-                }
-            }
-            var totalHashEl = document.getElementById('sfTotalHashes');
-            if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
-
-            var luckEl = document.getElementById('sfLuckRow' + currentIdx);
-            if (!luckEl) return;
-            if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
-                luckEl.textContent = '—';
-                luckEl.style.color = 'var(--text-faint)';
-            } else {
-                var expectedPerBlock = 100000000 / curRow.target;
-                var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
-                luckEl.textContent = lv.toFixed(1) + '%';
-                luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+            lastDoc = doc;
+            paint(doc);
+            var now = Date.now();
+            if (doc.exists && now - _sfDhCacheAt > 5000) {
+                _sfDhCacheAt = now;
+                _sfDhCacheWrite(_dh.length, { stats: _sfDhTargetStats(doc.data()) });
             }
         }, function() {
             var hashEl = document.getElementById('sfHashesRow' + currentIdx);
@@ -3198,6 +3331,67 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
             if (hashEl) hashEl.textContent = '?';
             if (luckEl) luckEl.textContent = '?';
         });
+}
+
+// Assign a mined block to a Difficulty History row by the target it was
+// mined under. Fall back to the server retarget time (`since`) as the
+// period start. A calendar date like 2026-11-14 parses as UTC midnight,
+// which is 7 PM ET the night before, so it must not be the first choice.
+function _sfPeriodStartMs(row) {
+    if (!row) return 0;
+    var s = row.since;
+    if (s && typeof s.toMillis === 'function') s = s.toMillis();
+    s = Number(s);
+    if (s > 0 && isFinite(s)) return s;
+    if (row.date) {
+        var t = new Date(row.date).getTime();
+        if (isFinite(t)) return t;
+    }
+    return 0;
+}
+
+function _sfBlockTsMs(block) {
+    if (!block) return 0;
+    var ts = block.timestamp;
+    if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+    if (ts != null && ts !== '') {
+        var n = Number(ts);
+        if (n > 0 && isFinite(n)) return n;
+        var parsed = Date.parse(ts);
+        if (isFinite(parsed)) return parsed;
+    }
+    var direct = Number(block.tsMs);
+    return (direct > 0 && isFinite(direct)) ? direct : 0;
+}
+
+function _sfAssignDifficultyPeriod(history, block) {
+    var dh = Array.isArray(history) ? history : [];
+    if (!dh.length) return 0;
+    var tsMs = _sfBlockTsMs(block);
+    var starts = dh.map(_sfPeriodStartMs);
+    var target = Number(block && (block.difficultyTarget != null ? block.difficultyTarget : block.target));
+    if (target > 0) {
+        var lastAtOrBefore = -1;
+        var firstMatch = -1;
+        for (var i = 0; i < dh.length; i++) {
+            if (Number(dh[i].target) !== target) continue;
+            if (firstMatch < 0) firstMatch = i;
+            if (starts[i] <= tsMs) lastAtOrBefore = i;
+        }
+        if (lastAtOrBefore >= 0) return lastAtOrBefore;
+        if (firstMatch >= 0) return firstMatch;
+    }
+    var periodIdx = 0;
+    for (var p = 0; p < starts.length; p++) {
+        if (starts[p] <= tsMs) periodIdx = p;
+        else break;
+    }
+    return periodIdx;
+}
+
+if (typeof window !== 'undefined') {
+    window._sfPeriodStartMs = _sfPeriodStartMs;
+    window._sfAssignDifficultyPeriod = _sfAssignDifficultyPeriod;
 }
 
 function _loadDifficultyHistoryBlocks() {
@@ -3209,11 +3403,18 @@ function _loadDifficultyHistoryBlocks() {
     function _difficultyAtTs(tsMs) {
         var result = _dh.length ? _dh[0].target : 1000;
         for (var _k = 0; _k < _dh.length; _k++) {
-            if (new Date(_dh[_k].date).getTime() <= tsMs) result = _dh[_k].target;
+            if (_sfPeriodStartMs(_dh[_k]) <= tsMs) result = _dh[_k].target;
             else break;
         }
         return result;
     }
+
+    // Paint the last known counts and hashes first, then start the live hashes + luck
+    // listener right away. It no longer waits for the winner query below.
+    var cached = _sfDhCacheRead(_dh.length);
+    _sfDhCounts = (cached && cached.counts) ? cached.counts : null;
+    if (_sfDhCounts) _sfDhPaintBlocks(_dh, _sfDhCounts);
+    _startDifficultyCurrentListener(cached && cached.stats);
 
     // Query all winner hashes to get block counts per difficulty period
     // Use timestamp ranges so repeated targets (e.g. 10,000 in July and August) are counted separately
@@ -3221,44 +3422,21 @@ function _loadDifficultyHistoryBlocks() {
         .where('isWinner', '==', true)
         .get()
         .then(function(snap) {
-            // Build period start timestamps from the history array
-            var periodStarts = _dh.map(function(row) { return new Date(row.date).getTime(); });
-
-            // counts[i] = blocks found in period i (by timestamp, not just by target)
+            // counts[i] = blocks found in period i (by stored target, then retarget time)
             var counts = new Array(_dh.length).fill(0);
             snap.forEach(function(doc) {
-                var d = doc.data();
-                var tsMs;
-                if (d.timestamp && d.timestamp.toMillis) {
-                    tsMs = d.timestamp.toMillis();
-                } else {
-                    tsMs = 0;
-                }
-                // Find which period this winner belongs to (last period whose start <= tsMs)
-                var periodIdx = 0;
-                for (var _pi = 0; _pi < periodStarts.length; _pi++) {
-                    if (periodStarts[_pi] <= tsMs) periodIdx = _pi;
-                    else break;
-                }
-                counts[periodIdx]++;
+                counts[_sfAssignDifficultyPeriod(_dh, doc.data())]++;
             });
 
-            // Update Blocks cells for all rows + running total
-            var totalBlocks = 0;
-            _dh.forEach(function(row, i) {
-                var el = document.getElementById('sfBlocksRow' + i);
-                var n = counts[i] || 0;
-                if (el) el.textContent = n.toString();
-                totalBlocks += n;
-            });
-            var totalBlocksEl = document.getElementById('sfTotalBlocks');
-            if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
-
-            // Start live listener on current doc for hashes + luck (uses eraHashes field)
-            var curBlocksFound = currentIdx >= 0 ? (counts[currentIdx] || 0) : 0;
-            _startDifficultyCurrentListener(curBlocksFound, counts);
+            // Update Blocks cells for all rows + running total, save them for the next visit,
+            // then let the already running listener refresh luck with the real counts.
+            _sfDhCounts = counts;
+            _sfDhCacheWrite(_dh.length, { counts: counts });
+            _sfDhPaintBlocks(_dh, counts);
+            if (typeof _sfDhRepaint === 'function') _sfDhRepaint();
         })
         .catch(function() {
+            if (_sfDhCounts) return; // keep the saved counts on screen
             _dh.forEach(function(_, i) {
                 var el = document.getElementById('sfBlocksRow' + i);
                 if (el) el.textContent = '?';
@@ -3415,8 +3593,91 @@ function _loadPoolEpoch() {
     }
 
     // ── Past epochs history (read-only, sfPoolHistory is public-read) ──
+    // Favor claim status for the signed-in player lives on each past epoch row.
     var _sfHist = { open: false, items: [], last: null, done: false, loading: false, error: false, anchor: null };
     var _SF_HIST_PAGE = 10;
+    var _sfClaimByEpoch = {}; // epochNumber -> array of real claim rows (empty array = loaded, no win)
+    var _sfClaimLoading = false;
+
+    function _sfClaimLabel(st, amount, block) {
+        var a = Math.floor(Number(amount) || 0);
+        var sats = a ? (a.toLocaleString('en-US') + ' sats') : '';
+        var blk = (block != null && block !== '') ? ('Block #' + (Number(block) + 1) + ' \u00b7 ') : '';
+        if (st === 'claimable') return { text: 'Claim ' + blk + (sats || 'sats'), kind: 'claim' };
+        if (st === 'paid') return { text: blk + 'Claimed' + (sats ? ' \u00b7 ' + sats : ''), kind: 'done' };
+        if (st === 'paying') return { text: blk + 'Payment in progress', kind: 'wait' };
+        if (st === 'unknown') return { text: blk + 'Being confirmed so it cannot pay twice', kind: 'wait' };
+        if (st === 'manual_review') return { text: blk + 'Set aside for a manual check. Your sats are safe.', kind: 'wait' };
+        if (st === 'not_open') return { text: blk + (sats ? sats + ' saved for you. ' : '') + 'Claims open soon. It never expires.', kind: 'wait' };
+        return null;
+    }
+
+    function _sfOneClaimHtml(epochNum, info) {
+        if (!info || !info.winId) return '';
+        var lab = _sfClaimLabel(info.status, info.amount, info.block);
+        if (!lab) return '';
+        if (lab.kind === 'claim') {
+            return '<div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                '<button type="button" data-sf-claim-win="' + String(info.winId || '').replace(/[^a-z0-9_]/gi, '') + '" data-sf-claim-epoch="' + (parseInt(epochNum, 10) || 0) + '" data-sf-claim-block="' + (parseInt(info.block, 10) || 0) + '" ' +
+                'style="padding:8px 14px;min-height:44px;border-radius:10px;border:none;background:var(--accent);color:#fff;font-weight:800;font-size:0.78rem;cursor:pointer;font-family:inherit;">⚡ ' + lab.text + '</button>' +
+                '<span style="font-size:0.68rem;color:var(--text-muted);">Pays ' + (info.payTo ? String(info.payTo).replace(/[<>&"']/g, '') : 'the Lightning address saved when the epoch closed') + '</span></div>';
+        }
+        var color = lab.kind === 'done' ? '#22c55e' : (lab.kind === 'wait' ? '#eab308' : 'var(--text-faint)');
+        return '<div style="margin-top:8px;font-size:0.75rem;font-weight:700;color:' + color + ';">' + lab.text + '</div>';
+    }
+
+    function _sfClaimRowHtml(epochNum) {
+        var n = parseInt(epochNum, 10) || 0;
+        if (!n) return '';
+        var info = _sfClaimByEpoch[n];
+        if (info == null) {
+            if (typeof auth !== 'undefined' && auth.currentUser && !auth.currentUser.isAnonymous) {
+                return '<div data-sf-claim-slot="' + n + '" style="margin-top:8px;font-size:0.72rem;color:var(--text-faint);">Checking your sats…</div>';
+            }
+            return '<div style="margin-top:8px;font-size:0.72rem;color:var(--text-faint);">Sign in to see your Favor claim.</div>';
+        }
+        var list = Array.isArray(info) ? info : [info];
+        if (!list.length) return '';
+        var html = '';
+        for (var i = 0; i < list.length; i++) html += _sfOneClaimHtml(n, list[i]);
+        return html;
+    }
+
+    function _sfRefreshClaims(epochNums, paintFn) {
+        if (typeof auth === 'undefined' || !auth.currentUser || auth.currentUser.isAnonymous) {
+            if (paintFn) paintFn();
+            return;
+        }
+        if (typeof firebase === 'undefined' || !firebase.functions) return;
+        var nums = [];
+        var seen = {};
+        (epochNums || []).forEach(function (n) {
+            var v = parseInt(n, 10);
+            if (!v || seen[v]) return;
+            seen[v] = true;
+            nums.push(v);
+        });
+        if (!nums.length) return;
+        _sfClaimLoading = true;
+        firebase.functions().httpsCallable('myFavorEpochClaims')({ epochNumbers: nums }).then(function (res) {
+            var claims = (res && res.data && res.data.claims) || [];
+            // Mark every asked epoch as loaded. No row means no win — not "waiting on approval".
+            nums.forEach(function (n) { _sfClaimByEpoch[n] = []; });
+            claims.forEach(function (c) {
+                if (!c || !c.epochNumber || !c.winId) return;
+                var list = _sfClaimByEpoch[c.epochNumber];
+                if (!Array.isArray(list)) list = [];
+                list.push(c);
+                _sfClaimByEpoch[c.epochNumber] = list;
+            });
+            _sfClaimLoading = false;
+            if (paintFn) paintFn();
+        }).catch(function () {
+            _sfClaimLoading = false;
+            if (paintFn) paintFn();
+        });
+    }
+
     function _sfHistHtml() {
         var h = '<button type="button" data-sf-hist="toggle" aria-expanded="' + (_sfHist.open ? 'true' : 'false') + '" style="width:100%;text-align:left;background:transparent;border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-size:0.75rem;font-weight:700;color:var(--text-muted);cursor:pointer;min-height:36px;">' +
             (_sfHist.open ? '\u25BE Hide past epochs' : '\u25B8 Show all past epochs') + '</button>';
@@ -3426,10 +3687,13 @@ function _loadPoolEpoch() {
             var d = _sfHist.items[i];
             var c = d.completedAt ? (d.completedAt.toDate ? d.completedAt.toDate() : new Date(d.completedAt.seconds * 1000)) : null;
             var cs = c ? c.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+            var en = parseInt(d.epochNumber, 10) || 0;
             h += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">' +
-                '<div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;">\u2705 Epoch #' + (parseInt(d.epochNumber, 10) || '\u2014') + '</div>' +
-                (cs ? '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">Completed ' + cs + ' \u00b7 21,000 sats distributed</div>' : '') +
-                _renderEpochBlocks(d.blocks || [], d.epochNumber, true) + '</div>';
+                '<div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:4px;">\u2705 Epoch #' + (en || '\u2014') + '</div>' +
+                (cs ? '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">Completed ' + cs + ' \u00b7 21,000 sats pot</div>' : '') +
+                _renderEpochBlocks(d.blocks || [], d.epochNumber, true) +
+                _sfClaimRowHtml(en) +
+                '</div>';
         }
         if (_sfHist.loading) h += '<div style="font-size:0.75rem;color:var(--text-faint);padding:8px 0;">Loading past epochs\u2026</div>';
         else if (_sfHist.error) h += '<div style="font-size:0.75rem;color:var(--text-faint);padding:8px 0;">Couldn\u2019t load past epochs. <button type="button" data-sf-hist="more" style="background:none;border:none;color:var(--accent);font-weight:700;cursor:pointer;font-size:0.75rem;padding:0;">Try again</button></div>';
@@ -3453,9 +3717,67 @@ function _loadPoolEpoch() {
             if (s.docs.length) _sfHist.last = s.docs[s.docs.length - 1];
             if (s.docs.length < _SF_HIST_PAGE) _sfHist.done = true;
             _sfHist.loading = false; _sfHistPaint();
+            var nums = _sfHist.items.map(function (x) { return x.epochNumber; });
+            _sfRefreshClaims(nums, function () {
+                // Repaint whole pool card so Previous Epoch + history stay in sync.
+                var inner = document.getElementById('sfPoolEpochInner');
+                if (inner && inner._sfRepaint) inner._sfRepaint();
+                else _sfHistPaint();
+            });
         }).catch(function() { _sfHist.loading = false; _sfHist.error = true; _sfHistPaint(); });
     }
+    function _sfDoClaim(winId, epochNum, btn, blockNum) {
+        if (!winId || typeof firebase === 'undefined' || !firebase.functions) return;
+        // Sats need a confirmed 18+ answer. Re-shows the age prompt when it is not.
+        if (typeof window.bqSatsAge18Check === 'function' && !window.bqSatsAge18Check((typeof currentUser !== 'undefined' ? currentUser : null))) return;
+        if (btn) { btn.disabled = true; btn.textContent = 'Paying\u2026'; }
+        // Only { epoch, block } go to the server. It decides who won from its own records.
+        var payload = { epoch: epochNum, block: blockNum };
+        function send(p) { return firebase.functions().httpsCallable('claimFavorBlock')(p); }
+        function withProof() {
+            if (typeof window._showFreshStepUp !== 'function') return Promise.resolve(null);
+            return window._showFreshStepUp('claimFavorBlock');
+        }
+        var first = (typeof mfaNeedsFreshCode === 'function' && mfaNeedsFreshCode())
+            ? withProof().then(function (proof) { if (!proof) throw new Error('cancelled'); return send(Object.assign({}, payload, { freshProofId: proof })); })
+            : send(payload);
+        first.then(function (res) {
+            var d = (res && res.data) || {};
+            if (!d.success && d.code === 'step_up_required' && typeof window._showFreshStepUp === 'function') {
+                return withProof().then(function (proof) {
+                    if (!proof) return d;
+                    return send(Object.assign({}, payload, { freshProofId: proof })).then(function (r2) { return (r2 && r2.data) || {}; });
+                });
+            }
+            return d;
+        }).then(function (d) {
+            var list = _sfClaimByEpoch[epochNum];
+            if (!Array.isArray(list)) list = [];
+            var next = d.success ? 'paid' : (d.code === 'manual_review' ? 'manual_review' : (d.code === 'held_unknown' ? 'unknown' : (d.code === 'already_paid' ? 'paid' : null)));
+            if (next) {
+                for (var ci = 0; ci < list.length; ci++) {
+                    if (list[ci] && list[ci].winId === winId) list[ci] = Object.assign({}, list[ci], { status: next });
+                }
+                _sfClaimByEpoch[epochNum] = list;
+            }
+            var _ageAsked = !d.success && typeof window.bqSatsAge18Handle === 'function' && window.bqSatsAge18Handle(d, (typeof currentUser !== 'undefined' ? currentUser : null));
+            if (!_ageAsked && typeof showToast === 'function') showToast(d.success ? '\u26a1 Favor sats sent!' : (d.error || 'Claim failed. Your block is saved.'));
+            if (!d.success && btn) { btn.disabled = false; btn.textContent = '\u26a1 Claim'; }
+            var inner = document.getElementById('sfPoolEpochInner');
+            if (inner && inner._sfRepaint) inner._sfRepaint();
+            else _sfHistPaint();
+        }).catch(function (e) {
+            var msg = (e && e.message && e.message !== 'cancelled') ? e.message : 'Claim cancelled. Your block is saved.';
+            if (typeof showToast === 'function') showToast(msg);
+            if (btn) { btn.disabled = false; btn.textContent = '\u26a1 Claim'; }
+        });
+    }
     function _sfHistClick(e) {
+        var claimBtn = e.target.closest && e.target.closest('[data-sf-claim-win]');
+        if (claimBtn) {
+            _sfDoClaim(claimBtn.getAttribute('data-sf-claim-win'), parseInt(claimBtn.getAttribute('data-sf-claim-epoch'), 10) || 0, claimBtn, parseInt(claimBtn.getAttribute('data-sf-claim-block'), 10) || 0);
+            return true;
+        }
         var b = e.target.closest && e.target.closest('[data-sf-hist]');
         if (!b) return false;
         if (b.dataset.sfHist === 'toggle') {
@@ -3506,8 +3828,9 @@ function _loadPoolEpoch() {
                 var prevBlocks = ph.blocks || [];
                 var compAt = ph.completedAt ? (ph.completedAt.toDate ? ph.completedAt.toDate() : new Date(ph.completedAt.seconds * 1000)) : null;
                 var compStr = compAt ? compAt.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
-                if (compStr) prevHtml += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">Completed ' + compStr + ' \u00b7 21,000 sats distributed</div>';
+                if (compStr) prevHtml += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">Completed ' + compStr + ' \u00b7 21,000 sats pot</div>';
                 prevHtml += _renderEpochBlocks(prevBlocks, ph.epochNumber, true);
+                prevHtml += _sfClaimRowHtml(ph.epochNumber);
                 // Older epoch history (lazy loaded on first expand)
                 if ((ph.epochNumber || 0) !== 1) {
                     if (_sfHist.anchor && _sfHist.anchor.id !== snap.docs[0].id) { _sfHist.items = []; _sfHist.last = null; _sfHist.done = false; _sfHist.error = false; }
@@ -3518,7 +3841,43 @@ function _loadPoolEpoch() {
             prevHtml += '</div>';
 
             var el2 = document.getElementById('sfPoolEpochInner');
-            if (el2) { el2.innerHTML = currentHtml + prevHtml; el2.onclick = function(e) { if (_sfHistClick(e)) return; var t = e.target.closest('[data-profile-uid]'); if (t && typeof showUserProfile === 'function') showUserProfile(t.dataset.profileUid); }; if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el2); }
+            if (el2) {
+                function paintPool() {
+                    var el3 = document.getElementById('sfPoolEpochInner');
+                    if (!el3) return;
+                    // Rebuild previous claim slot from cached claim map + hist html.
+                    var rebuilt = currentHtml + prevHtml;
+                    // prevHtml already baked; refresh by re-calling snapshot path is heavy.
+                    // Instead swap claim slots in place after claims load.
+                    el3.innerHTML = currentHtml + (function () {
+                        var html = '<div>' +
+                            '<div style="font-size:0.75rem;font-weight:700;color:var(--text-muted);margin-bottom:6px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">\u2705 Previous Epoch' + (!snap.empty ? ' #' + (snap.docs[0].data().epochNumber || '\u2014') : '') + '</div>';
+                        if (snap.empty) {
+                            html += '<div style="font-size:0.75rem;color:var(--text-faint);font-style:italic;padding:4px 0;">No completed epochs yet.</div>';
+                        } else {
+                            var ph2 = snap.docs[0].data();
+                            var prevBlocks2 = ph2.blocks || [];
+                            var compAt2 = ph2.completedAt ? (ph2.completedAt.toDate ? ph2.completedAt.toDate() : new Date(ph2.completedAt.seconds * 1000)) : null;
+                            var compStr2 = compAt2 ? compAt2.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+                            if (compStr2) html += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">Completed ' + compStr2 + ' \u00b7 21,000 sats pot</div>';
+                            html += _renderEpochBlocks(prevBlocks2, ph2.epochNumber, true);
+                            html += _sfClaimRowHtml(ph2.epochNumber);
+                            if ((ph2.epochNumber || 0) !== 1) {
+                                html += '<div id="sfEpochHistWrap" style="margin-top:10px;">' + _sfHistHtml() + '</div>';
+                            }
+                        }
+                        return html + '</div>';
+                    })();
+                    el3.onclick = function(e) { if (_sfHistClick(e)) return; var t = e.target.closest('[data-profile-uid]'); if (t && typeof showUserProfile === 'function') showUserProfile(t.dataset.profileUid); };
+                    if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el3);
+                }
+                el2._sfRepaint = paintPool;
+                paintPool();
+                var nums = [];
+                if (!snap.empty) nums.push(snap.docs[0].data().epochNumber);
+                _sfHist.items.forEach(function (x) { nums.push(x.epochNumber); });
+                _sfRefreshClaims(nums, paintPool);
+            }
         }).catch(function() {
             var el2 = document.getElementById('sfPoolEpochInner');
             if (el2) { el2.innerHTML = currentHtml + '<div style="font-size:0.75rem;color:var(--text-faint);margin-top:8px;">Previous epoch unavailable.</div>'; el2.onclick = function(e) { var t = e.target.closest('[data-profile-uid]'); if (t && typeof showUserProfile === 'function') showUserProfile(t.dataset.profileUid); }; if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el2); }
@@ -3687,32 +4046,52 @@ function _ensureQuestScreen() {
 
     var overlay = document.createElement('div');
     overlay.id = 'questHubOverlay';
+    var narrow = window.innerWidth <= 430;
     var align = window.innerWidth <= 900 ? 'flex-start' : 'center';
-    var pad = window.innerWidth <= 900 ? '12px 12px 140px' : '20px';
-    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
+    var pad = narrow ? '56px 12px 140px' : (window.innerWidth <= 900 ? '12px 12px 140px' : '20px');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
     overlay.onclick = function(e) {
         if (e.target === overlay && !window._flexJustCompleted) _closeQuestScreen();
     };
 
     var modal = document.createElement('div');
+    modal.id = 'questHubModal';
     var maxH = window.innerWidth <= 900 ? 'calc(100vh - 140px)' : '85vh';
-    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:520px;max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;';
+    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:' + (narrow ? 'none' : '520px') + ';max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-sizing:border-box;';
 
     var header = document.createElement('div');
     header.id = 'questHubHeader';
-    header.style.cssText = 'padding:20px 24px 0;flex-shrink:0;';
+    header.style.cssText = narrow ? 'padding:16px 12px 0;flex-shrink:0;' : 'padding:20px 24px 0;flex-shrink:0;';
     header.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px;">' +
         '<h2 id="questHubTitle" style="margin:0;color:var(--heading);font-size:1.3rem;">' + _questScreenTitle(window._questHubTab) + '</h2>' +
         '<button type="button" aria-label="Close" onclick="if(window._closeQuestScreen)window._closeQuestScreen()" style="background:none;border:none;color:var(--text-muted);font-size:1.5rem;cursor:pointer;padding:4px;">✕</button></div>';
 
     var body = document.createElement('div');
     body.id = 'questHubBody';
-    body.style.cssText = 'padding:0 24px 24px;overflow-y:auto;flex:1;';
+    body.style.cssText = narrow ? 'padding:0 0 16px;overflow-y:auto;flex:1;box-sizing:border-box;' : 'padding:0 24px 24px;overflow-y:auto;flex:1;box-sizing:border-box;';
 
     modal.appendChild(header);
     modal.appendChild(body);
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+    if (!document.getElementById('questHubResponsiveCss')) {
+        var qhCss = document.createElement('style');
+        qhCss.id = 'questHubResponsiveCss';
+        qhCss.textContent =
+            '#questHubOverlay,#questHubModal,#questHubBody{box-sizing:border-box;}' +
+            '@media (max-width:430px){' +
+            '#questHubOverlay{flex-direction:column!important;align-items:stretch!important;padding:56px 12px 140px!important;box-sizing:border-box!important;}' +
+            '#questHubModal{flex:1 1 100%!important;min-width:0!important;width:100%!important;max-width:none!important;box-sizing:border-box!important;}' +
+            '#questHubOverlay>[data-mini-share]{position:absolute!important;top:8px!important;right:12px!important;z-index:2;min-width:44px;min-height:44px;flex:none;}' +
+            '#questHubHeader{padding:16px 12px 0!important;}' +
+            '#questHubBody{padding:0 0 16px!important;}' +
+            '#questHubBody .flex-card{padding-left:0;padding-right:0;}' +
+            '#questHubBody .flex-card>:not(.cf-wrap){padding-left:12px;padding-right:12px;box-sizing:border-box;}' +
+            '#questHubBody .cf-wrap{width:100%;max-width:none;margin:0 auto;}' +
+            '#questHubBody .cf-board{width:100%;}' +
+            '}';
+        document.head.appendChild(qhCss);
+    }
 
     window._qhReturnPath = window.location.pathname + (window.location.hash !== '#questhub' ? window.location.hash : '');
     if (window.location.hash !== '#questhub') {
@@ -4043,6 +4422,23 @@ function _nookLoadCatalog() {
     } catch (e) { window._nookCatalogLoading = false; }
 }
 
+function _nookShopSortKey(name, isBundle) {
+    var n = String(name || '');
+    var base = n.replace(/^\d+\s*[x×]\s+/i, '');
+    return base.toLowerCase() + '\0' + (isBundle ? '1' : '0') + '\0' + n.toLowerCase();
+}
+function _nookShopSort(items) {
+    return (items || []).slice().sort(function(a, b) {
+        var ka = _nookShopSortKey(a.name, a.bundle);
+        var kb = _nookShopSortKey(b.name, b.bundle);
+        if (ka < kb) return -1;
+        if (ka > kb) return 1;
+        return 0;
+    });
+}
+window._nookShopSortKey = _nookShopSortKey;
+window._nookShopSort = _nookShopSort;
+
 function _renderNookShop() {
     _nookLoadCatalog();
     var el = document.getElementById('nookTabContent');
@@ -4084,54 +4480,51 @@ function _renderNookShop() {
 
     var html = xpPanel;
 
-    // ─── Consumables ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Consumables ───</div>';
+    // Shop items A–Z (bundles stay with their base item). XP/Ticket exchange
+    // stays above this list; the monthly raffle stays below Cosmetics.
+    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Shop ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
-    html += itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy'));
-    html += itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle'));
-    html += itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy'))
-    html += itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle'));
-    html += itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy'));
-    html += itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle'));
+    var shopRows = [];
+    function addShopRow(name, isBundle, rowHtml) {
+        shopRows.push({ name: name, bundle: !!isBundle, html: rowHtml });
+    }
+
+    addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
+    addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
+    addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
+    addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
     var dxUntil = (typeof window._doubleXpUntilMs === 'function') ? window._doubleXpUntilMs(u) : 0;
     var dxLeft = dxUntil > Date.now() ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
     var dxLabel = dxLeft > 0 ? ('Extend +60 min (' + dxLeft + ' min left)') : 'Buy';
-    html += itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel))
-    html += itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy'));
-    html += itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy'))
-    html += itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle'));
-    html += '</div>';
-
-    // ─── Mining Upgrades ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── ⛏️ Mining Upgrades ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Double XP (60 min)', false, itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel)));
+    addShopRow('Double XP (3 hours)', false, itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy')));
+    addShopRow('Bonus Spin', false, itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy')));
+    addShopRow('3× Bonus Spins', true, itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle')));
     var rigCharges = u.secondRigCharges || 0;
     var rigBtnHtml = (rigCharges > 0
         ? '<span style="font-size:0.72rem;color:#22c55e;font-weight:700;margin-right:6px;">' + rigCharges + ' charge' + (rigCharges !== 1 ? 's' : '') + ' left</span>'
         : '') + buyBtn('second_rig', _nookPrice('second_rig'), 1, 'Buy');
-    html += itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml);
-    html += itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle'));
+    addShopRow('Second Mining Rig', false, itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml));
+    addShopRow('3× Second Mining Rig', true, itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle')));
     var spamHeld = u.spamHasherCharges || 0;
-    html += itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
-        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy'));
-    html += '</div>';
-
-    // ─── Gifts ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── 🎁 Gifting ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Spam Hasher', false, itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
+        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy')));
     var giftOwnsGiftBag = ownedCosmetics.indexOf('gift_bag') !== -1;
     if (giftOwnsGiftBag) {
-        html += itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', '');
+        addShopRow('Gift Bag', false, itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', ''));
     }
-    html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
+    addShopRow('Keys & locked ciphers', false, '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
         '<div style="font-size:1.4rem;">🔑</div>' +
         '<div style="flex:1;min-width:0;"><div style="font-size:0.85rem;font-weight:700;color:var(--heading);">Keys &amp; locked ciphers</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);">Open gifts as the wheel gives them. Matching keys and ciphers are in Inventory. If a peer opens a cipher with your key, you both win the same prize.</div></div>' +
         '<button onclick="window._nookSubTab=\'inventory\';if(typeof _renderNookSubTabs===\'function\')_renderNookSubTabs();" style="padding:7px 14px;border-radius:8px;border:1px solid #f7931a;background:rgba(247,147,26,0.1);color:#f7931a;font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;">Open Inventory</button>' +
-    '</div>';
+    '</div>');
+    _nookShopSort(shopRows).forEach(function(row) { html += row.html; });
     html += '</div>';
 
-    // ─── Cosmetics ───
+    // ─── Cosmetics (ABC) ───
     html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Cosmetics (Permanent) ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
     var cosmetics = [
@@ -4140,6 +4533,7 @@ function _renderNookShop() {
         { id:'pinned_badge', icon:'📌', name:'Pinned Badge', desc:'Showcase a permanent achievement badge', cost:_nookPrice('pinned_badge') },
         { id:'nacho_skin_nook', icon:'🦌', name:'Exclusive Nacho Skin', desc:'Rare Nacho avatar — Nook exclusive!', cost:_nookPrice('nacho_skin_nook') },
     ];
+    cosmetics = _nookShopSort(cosmetics);
     cosmetics.forEach(function(c) {
         var owned = ownedCosmetics.indexOf(c.id) !== -1;
         var btnHtml = owned
@@ -4181,6 +4575,7 @@ function _renderNookShop() {
         '<div style="font-size:0.72rem;color:#f7931a;font-weight:800;margin-top:2px;">⚡ Prize: 21,000 sats</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Your entries this month: <strong style="color:#eab308;">' + raffleEntries + '</strong></div>' +
         '<div id="_raffleCommTotal" style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;"><span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span> Community entries this month: ...</div>' +
+        '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">No purchase necessary. <a href="/raffle-rules.html" target="_blank" rel="noopener" style="color:#f7931a;text-decoration:underline;">Official Rules</a></div>' +
         '</div>' +
         '<div style="text-align:right;flex-shrink:0;">' +
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;"><input type="number" id="raffleQtyInput" min="1" max="10" value="1" oninput="window._updateRaffleCost()" style="width:52px;padding:4px 6px;background:var(--input-bg,rgba(255,255,255,0.05));border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;font-weight:700;text-align:center;font-family:inherit;" /><span id="raffleCostLabel" style="font-size:0.75rem;color:#f7931a;font-weight:800;">10 <span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span></span></div>' +
@@ -4495,6 +4890,22 @@ window._nookActivateDoubleXP = function(btnEl) {
     });
 };
 
+// Use can be tapped in Inventory or the Quest Hub, which may sit far above the
+// wheel's 110000 (450000 from Settings, 480000+ over a gift screen). Lift the
+// wheel over whichever is open; the screen under it is still there on close.
+function _raiseSpinOverOpenLayers() {
+    var modal = document.getElementById('spinModal');
+    if (!modal) return;
+    var top = 110000;
+    ['questHubOverlay', 'inventorySheetOverlay', 'postSpinGiftOverlay'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        if (z >= top) top = z + 2;
+    });
+    modal.style.zIndex = String(top);
+}
+
 window._nookUseBonusSpin = function(btnEl) {
     if (!btnEl) return;
     btnEl.disabled = true;
@@ -4513,6 +4924,7 @@ window._nookUseBonusSpin = function(btnEl) {
                 if (typeof showSpinWheel === 'function') {
                     window._bonusSpinActive = true;
                     showSpinWheel();
+                    _raiseSpinOverOpenLayers();
                 }
             }, 400);
         }
@@ -4572,6 +4984,10 @@ function _renderNookHistory() {
 
 // ── CITADEL TAB ──
 function _renderCitadelTab(body) {
+    // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
+    if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
+        try { if (window.CitadelSpark.renderTab(body)) return; } catch (e) { console.warn('[CitadelSpark]', e); }
+    }
     body.innerHTML =
         '<div style="text-align:center;padding:32px 16px;">' +
         '<div style="font-size:3rem;margin-bottom:16px;">🏰</div>' +
@@ -5989,10 +6405,35 @@ window._cleanupRaidBoss = function() {
     window._raidHistoryLoading = false;
 };
 
+// The attack clip and Nacho pop-up live in raid-presentation.js.
+// Fetch it when the Raid tab opens or when a hit lands, not on first paint.
+window._ensureRaidPresentation = function (done) {
+    if (typeof done !== 'function') done = function () {};
+    if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+    var src = '/raid-presentation.js?v=20261210_v2860';
+    var existing = document.querySelector('script[data-raid-presentation="1"]');
+    if (existing) {
+        if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+        existing.addEventListener('load', done);
+        existing.addEventListener('error', done);
+        return;
+    }
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-raid-presentation', '1');
+    s.onload = done;
+    s.onerror = done;
+    (document.head || document.documentElement).appendChild(s);
+};
+
 function _renderRaidTab(body) {
     body.innerHTML = '<div id="raidBossContent" style="text-align:center;color:var(--text-muted);padding:20px;">' +
         '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Loading Raid Boss...</div>';
-    window._loadRaidBoss();
+    window._ensureRaidPresentation(function () {
+        if (!document.getElementById('raidBossContent')) return;
+        window._loadRaidBoss();
+    });
 }
 
 window._loadRaidBoss = function() {
@@ -6114,6 +6555,7 @@ var RAID_BOSS_IMAGES = {
     'XP-Hoarder': 'https://assets.bitcoineducation.quest/images/raid-bosses/xp-hoarder.png',
     'Poll-Patroller': 'https://assets.bitcoineducation.quest/images/raid-bosses/poll-patroller.png',
     'Chat-Charger': 'https://assets.bitcoineducation.quest/images/raid-bosses/chat-charger.png',
+    'Cipher-Cracker': 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png',
     'Badge-Builder': 'https://assets.bitcoineducation.quest/images/raid-bosses/badge-builder.png',
     'Streak-Sage': 'https://assets.bitcoineducation.quest/images/raid-bosses/streak-sage.png',
     'Topic-Explorer': 'https://assets.bitcoineducation.quest/images/raid-bosses/topic-explorer.png',
@@ -6453,7 +6895,20 @@ function _renderRaidBossCard(container, boss) {
     var target = stats.maxHp;
     var bossName = typeof escapeHtml === 'function' ? escapeHtml(boss.name || 'Raid Boss') : (boss.name || 'Raid Boss');
     var bossDesc = typeof escapeHtml === 'function' ? escapeHtml(boss.description || '') : (boss.description || '');
-    var activeImgHtml = bossImage ? '<img src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    // Video src stays empty until raidMountAttackClips runs below, and only
+    // for a boss that has a clip. Reduced motion and everyone else keep the still.
+    var activeImgHtml = '';
+    if (window.raidBossAttackHtml) {
+        activeImgHtml = window.raidBossAttackHtml(boss, {
+            poster: bossImage,
+            alt: boss.name || 'Raid Boss',
+            reducedMotion: window.raidPrefersReducedMotion ? window.raidPrefersReducedMotion() : false,
+            mount: false
+        });
+    }
+    if (!activeImgHtml) {
+        activeImgHtml = bossImage ? '<img class="raid-boss-still" src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    }
     var hpMeter = '';
     if (stats.hasMax) {
         hpMeter = '<div style="display:flex;justify-content:space-between;margin-bottom:6px;">' +
@@ -6501,6 +6956,9 @@ function _renderRaidBossCard(container, boss) {
             '<div id="raidParticipants" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">Loading...</div>' +
         '</div>' +
     '</div>';
+
+    // The raid tab is open. Attach the clip now; the home card never reaches this.
+    if (window.raidMountAttackClips) window.raidMountAttackClips(container);
 
     // Add shimmer animation
     if (!document.getElementById('raidShimmerStyle')) {
@@ -6554,6 +7012,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -6655,8 +7115,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -6669,7 +7141,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -6730,7 +7211,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -6741,6 +7226,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
@@ -7018,6 +7505,16 @@ window._raidContribute = function(metric, amount, detail) {
                 }
                 // Patch HP bar in real-time from response — works from any tab
                 if (r.data.success && r.data.damage > 0) {
+                    var _hitBoss = window._currentRaidBoss;
+                    var _hitResult = { current: r.data.current, target: r.data.target, damage: r.data.damage, success: true };
+                    var _hitPoster = (typeof _getRaidBossImage === 'function') ? _getRaidBossImage(_hitBoss) : (_hitBoss && _hitBoss.image);
+                    if (window._ensureRaidPresentation) {
+                        window._ensureRaidPresentation(function () {
+                            if (window.raidNachoOnDamage) {
+                                window.raidNachoOnDamage({ boss: _hitBoss, result: _hitResult, poster: _hitPoster });
+                            }
+                        });
+                    }
                     var _cur = r.data.current || 0;
                     var _tgt = r.data.target || (window._currentRaidBoss && (window._currentRaidBoss.target || window._currentRaidBoss.targetHP)) || 0;
                     var _stats = window.raidBossStats({ current: _cur, target: _tgt });
@@ -7207,7 +7704,7 @@ function _flexGetAllTimeCount(actionId) {
     return (s[actionId] && s[actionId].total) || 0;
 }
 
-function _flexMarkDone(actionId, onDone) {
+function _flexMarkDone(actionId, onDone, extra) {
     if (_flexDoneToday(actionId)) return;
     var s = _flexGetState();
     if (!s[actionId]) s[actionId] = { total: 0 };
@@ -7217,7 +7714,7 @@ function _flexMarkDone(actionId, onDone) {
     var action = FLEX_ACTIONS.find(function(a) { return a.id === actionId; });
     var award = null;
     if (action && typeof awardPoints === 'function') {
-        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, { actionKey: 'flex_action', flexActionId: actionId });
+        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, Object.assign({}, extra || {}, { actionKey: 'flex_action', flexActionId: actionId }));
     }
     if (award && typeof award.then === 'function') {
         award.then(function (result) {
@@ -7229,6 +7726,14 @@ function _flexMarkDone(actionId, onDone) {
             if (typeof data.flexFullDays === 'number') window._flexFullDays = data.flexFullDays;
             if (data.flexDayComplete) _flexClaimDayRewards(data);
             if (typeof window._paintFlexHubGoal === 'function') window._paintFlexHubGoal();
+            // Merge badge ids/counters from the callable result (and an
+            // optimistic Checkmate increment when the result has none) so
+            // an open Arena modal updates without waiting on a server get.
+            // Keep the get as a backup; it cannot overwrite a newer paint.
+            if (typeof window.applyBadgeAwardResult === 'function') {
+                window.applyBadgeAwardResult(data, { chessMate: !!(extra && extra.chessMove) });
+            }
+            if (typeof window.refreshOpenBadgeTiers === 'function') window.refreshOpenBadgeTiers();
         }).catch(function () {});
     }
     // Persist lifetime total to Firestore so it survives localStorage wipes
@@ -7846,12 +8351,14 @@ function _renderFlexInteraction(action) {
     }
     if (action.type === 'chess') {
         var _cpuzzle = _chessDailyPuzzle(action.id);
-        return '<div id="chess-wrap-' + action.id + '" data-id="' + action.id + '" style="text-align:center;">' +
-            '<div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint);margin-bottom:6px;">' + (_cpuzzle.label || 'Checkmate in 1') + ' · tap a piece, then its square</div>' +
-            '<div id="chess-board-' + action.id + '" style="display:inline-block;border:2px solid var(--border);border-radius:4px;overflow:hidden;"></div>' +
-            '<div id="chess-msg-' + action.id + '" style="font-size:0.75rem;font-weight:700;margin-top:6px;min-height:18px;"></div>' +
-            '<div style="font-size:0.65rem;color:var(--text-faint);margin-top:4px;">Tap a piece, then tap where it goes</div>' +
-            '<button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')" style="margin-top:8px;padding:6px 12px;font-size:0.7rem;">Flip board</button>' +
+        var _cturn = _cpuzzle.turn === 'b' ? 'Black' : 'White';
+        return '<div id="chess-wrap-' + action.id + '" class="cf-wrap" data-id="' + action.id + '">' +
+            '<div class="cf-head"><span class="cf-turn" style="background:' + (_cpuzzle.turn === 'b' ? '#151515' : '#fff') + ';"></span>Mate in 1 · ' + _cturn + ' to move</div>' +
+            '<div id="chess-board-' + action.id + '" class="cf-board" role="grid" aria-label="Chess board"></div>' +
+            '<div id="chess-promo-' + action.id + '" class="cf-promo" style="display:none;" aria-label="Choose a promotion piece"></div>' +
+            '<div id="chess-msg-' + action.id + '" class="cf-msg" aria-live="polite"></div>' +
+            '<div class="cf-tip">Tap a piece, then tap where it goes. Any checkmating move counts.</div>' +
+            '<div class="cf-row"><button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')">Flip board</button></div>' +
             '</div>';
     }
     if (action.type === 'blackjack') {
@@ -8605,493 +9112,791 @@ window._flexPatternPick = function(btn) {
     }
 };
 
-// ---- Chess checkmate-in-1 puzzles ----
-// Source: Lichess Open Puzzle Database (database.lichess.org)
-// All puzzles: white to move, verified mateIn1 tag, no promotions, no castling.
-// Puzzle IDs reference https://lichess.org/training/<id>
-var CHESS_PUZZLES = [
-    // lichess.org/training/000rZ
-    { id:'p01', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/001gi
-    { id:'p02', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/001pC
-    { id:'p03', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"h3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/001wb
-    { id:'p04', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"g6","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/002CP
-    { id:'p05', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{"from":"g6","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/002HE
-    { id:'p06', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{"from":"b8","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002Q2
-    { id:'p07', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002vV
-    { id:'p08', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{"from":"a1","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/003IX
-    { id:'p09', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{"from":"e4","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/003YF
-    { id:'p10', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/004JD
-    { id:'p11', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{"from":"a3","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/004WZ
-    { id:'p12', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{"from":"c6","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/004yJ
-    { id:'p13', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/005wJ
-    { id:'p14', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"c7","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/005x9
-    { id:'p15', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{"from":"e2","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00656
-    { id:'p16', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/007AH
-    { id:'p17', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/007HB
-    { id:'p18', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/008LD
-    { id:'p19', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{"from":"f3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/008cl
-    { id:'p20', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009L0
-    { id:'p21', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{"from":"c1","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/009bn
-    { id:'p22', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009eX
-    { id:'p23', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{"from":"f4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/009fH
-    { id:'p24', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{"from":"d4","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00A9Q
-    { id:'p25', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"e4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00B2k
-    { id:'p26', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00BQD
-    { id:'p27', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Bm8
-    { id:'p28', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00C7m
-    { id:'p29', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{"from":"b4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/00C8Y
-    { id:'p30', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"g5","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00DPQ
-    { id:'p31', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{"from":"g3","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00DWo
-    { id:'p32', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e4","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Dlt
-    { id:'p33', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"d3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00EDa
-    { id:'p34', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{"from":"g5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EUB
-    { id:'p35', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{"from":"d6","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EWi
-    { id:'p36', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{"from":"f6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00EdH
-    { id:'p37', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Enl
-    { id:'p38', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"c2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00FH6
-    { id:'p39', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{"from":"h5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/00FaB
-    { id:'p40', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00G0z
-    { id:'p41', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00GoO
-    { id:'p42', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00H9n
-    { id:'p43', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00HHN
-    { id:'p44', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HPz
-    { id:'p45', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{"from":"c6","to":"c5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hk4
-    { id:'p46', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"b2","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HnR
-    { id:'p47', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"a8","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hut
-    { id:'p48', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/00IPp
-    { id:'p49', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{"from":"e3","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00KYE
-    { id:'p50', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LUZ
-    { id:'p51', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LWX
-    { id:'p52', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{"from":"c8","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00O2z
-    { id:'p53', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{"from":"h5","to":"h3"}, hint:'Find checkmate' },
-    // lichess.org/training/00QBx
-    { id:'p54', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"e3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00QOp
-    { id:'p55', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{"from":"e7","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QY3
-    { id:'p56', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{"from":"h3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QZV
-    { id:'p57', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Qqp
-    { id:'p58', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{"from":"h2","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00R0m
-    { id:'p59', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{"from":"a4","to":"e4"}, hint:'Find checkmate' },
-    // lichess.org/training/00RoG
-    { id:'p60', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{"from":"g4","to":"g1"}, hint:'Find checkmate' },
-    // lichess.org/training/00SOy
-    { id:'p61', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h4","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00V59
-    { id:'p62', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00VIe
-    { id:'p63', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{"from":"a2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00ViT
-    { id:'p64', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{"from":"g7","to":"g5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Vv9
-    { id:'p65', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{"from":"b2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00WAp
-    { id:'p66', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{"from":"f3","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00X5a
-    { id:'p67', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{"from":"d5","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/00X66
-    { id:'p68', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xiu
-    { id:'p69', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{"from":"h4","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xn1
-    { id:'p70', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{"from":"d8","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Yfi
-    { id:'p71', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{"from":"e6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00YqR
-    { id:'p72', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{"from":"h5","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00ad3
-    { id:'p73', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00b58
-    { id:'p74', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"c7","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bJi
-    { id:'p75', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{"from":"h2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bSy
-    { id:'p76', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00beo
-    { id:'p77', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bzC
-    { id:'p78', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00c0D
-    { id:'p79', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{"from":"g4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00cZ4
-    { id:'p80', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' }
-];
+// ---- Chess Flex: mate-in-one puzzles ----
+// Engine and puzzle list come from functions/src/chessFlex.js (the server uses
+// the same file to check a solve). Do not edit the block below by hand; run
+// node functions/scripts/sync-chess-flex.js after changing chessFlex.js.
+// <chess-flex-engine>
+var ChessFlex = (function () {
+    var FILES = 'abcdefgh';
+    var PROMOS = ['Q', 'R', 'B', 'N'];
+    var KNIGHT = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+    var KING = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var ORTHO = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-
-
-
-
-// Note: hints only shown after a wrong attempt, not on initial load
-
-var _CHESS_FILES = ['a','b','c','d','e','f','g','h'];
-var _CHESS_RANKS = ['8','7','6','5','4','3','2','1']; // top-to-bottom display
-
-var _CHESS_GLYPHS = {
-    wK:'\u2654', wQ:'\u2655', wR:'\u2656', wB:'\u2657', wN:'\u2658', wP:'\u2659',
-    bK:'\u265a', bQ:'\u265b', bR:'\u265c', bB:'\u265d', bN:'\u265e', bP:'\u265f'
-};
-
-
-// ---- Chess rules helper (mate-in-1 Flex puzzles) ----
-function _chessSqXY(sq) {
-    return [_CHESS_FILES.indexOf(sq[0]), parseInt(sq[1], 10) - 1];
-}
-function _chessXYSq(x, y) {
-    if (x < 0 || x > 7 || y < 0 || y > 7) return null;
-    return _CHESS_FILES[x] + (y + 1);
-}
-function _chessFindKing(pieces, color) {
-    var want = color + 'K';
-    for (var sq in pieces) { if (pieces[sq] === want) return sq; }
-    return null;
-}
-function _chessRayHits(pieces, from, color, deltas, oneStep) {
-    var xy = _chessSqXY(from), hits = [];
-    for (var d = 0; d < deltas.length; d++) {
-        var dx = deltas[d][0], dy = deltas[d][1];
-        var x = xy[0] + dx, y = xy[1] + dy;
-        while (x >= 0 && x <= 7 && y >= 0 && y <= 7) {
-            var sq = _chessXYSq(x, y);
-            var occ = pieces[sq];
-            if (occ) {
-                if (occ[0] !== color) hits.push(sq);
-                break;
-            }
-            hits.push(sq);
-            if (oneStep) break;
-            x += dx; y += dy;
-        }
+    function sqXY(sq) {
+        if (typeof sq !== 'string' || sq.length !== 2) return null;
+        var x = FILES.indexOf(sq[0]), y = sq.charCodeAt(1) - 49;
+        if (x < 0 || y < 0 || y > 7) return null;
+        return [x, y];
     }
-    return hits;
-}
-function _chessAttacksFrom(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from), out = [];
-        for (var i = 0; i < 2; i++) {
-            var sq = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (sq && pieces[sq] && pieces[sq][0] !== color) out.push(sq);
+    function xySq(x, y) {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return null;
+        return FILES[x] + (y + 1);
+    }
+    function other(c) { return c === 'w' ? 'b' : 'w'; }
+    function copyPieces(p) {
+        var o = {};
+        for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) o[k] = p[k];
+        return o;
+    }
+    function findKing(pieces, color) {
+        for (var sq in pieces) if (pieces[sq] === color + 'K') return sq;
+        return null;
+    }
+
+    // Is square sq attacked by any piece of color byColor?
+    function attacked(pieces, sq, byColor) {
+        var xy = sqXY(sq);
+        if (!xy) return false;
+        var x = xy[0], y = xy[1], i, s, p;
+        // Pawns: a white pawn on (x±1, y-1) attacks (x, y).
+        var py = byColor === 'w' ? y - 1 : y + 1;
+        for (i = -1; i <= 1; i += 2) {
+            s = xySq(x + i, py);
+            if (s && pieces[s] === byColor + 'P') return true;
+        }
+        for (i = 0; i < 8; i++) {
+            s = xySq(x + KNIGHT[i][0], y + KNIGHT[i][1]);
+            if (s && pieces[s] === byColor + 'N') return true;
+            s = xySq(x + KING[i][0], y + KING[i][1]);
+            if (s && pieces[s] === byColor + 'K') return true;
+        }
+        function ray(dirs, kinds) {
+            for (var d = 0; d < dirs.length; d++) {
+                var cx = x + dirs[d][0], cy = y + dirs[d][1];
+                while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                    p = pieces[xySq(cx, cy)];
+                    if (p) {
+                        if (p[0] === byColor && kinds.indexOf(p[1]) !== -1) return true;
+                        break;
+                    }
+                    cx += dirs[d][0]; cy += dirs[d][1];
+                }
+            }
+            return false;
+        }
+        return ray(DIAG, 'BQ') || ray(ORTHO, 'RQ');
+    }
+
+    function inCheck(pos, color) {
+        var k = findKing(pos.pieces, color);
+        return !k || attacked(pos.pieces, k, other(color));
+    }
+
+    function pseudoMoves(pos, from) {
+        var pieces = pos.pieces, p = pieces[from], out = [];
+        if (!p || p[0] !== pos.turn) return out;
+        var color = p[0], type = p[1], xy = sqXY(from), x = xy[0], y = xy[1], i, s;
+        function add(to, flag) {
+            var ty = sqXY(to)[1];
+            if (type === 'P' && (ty === 7 || ty === 0)) {
+                for (var q = 0; q < PROMOS.length; q++) out.push({ from: from, to: to, promo: PROMOS[q], flag: flag || '' });
+            } else {
+                out.push({ from: from, to: to, promo: '', flag: flag || '' });
+            }
+        }
+        if (type === 'P') {
+            var dir = color === 'w' ? 1 : -1, start = color === 'w' ? 1 : 6;
+            var one = xySq(x, y + dir);
+            if (one && !pieces[one]) {
+                add(one);
+                var two = xySq(x, y + 2 * dir);
+                if (y === start && two && !pieces[two]) add(two, 'double');
+            }
+            for (i = -1; i <= 1; i += 2) {
+                s = xySq(x + i, y + dir);
+                if (!s) continue;
+                if (pieces[s] && pieces[s][0] !== color) add(s);
+                else if (!pieces[s] && pos.ep === s) add(s, 'ep');
+            }
+            return out;
+        }
+        if (type === 'N' || type === 'K') {
+            var steps = type === 'N' ? KNIGHT : KING;
+            for (i = 0; i < 8; i++) {
+                s = xySq(x + steps[i][0], y + steps[i][1]);
+                if (s && (!pieces[s] || pieces[s][0] !== color)) add(s);
+            }
+            if (type === 'K') castles(pos, from, out);
+            return out;
+        }
+        var dirs = type === 'B' ? DIAG : type === 'R' ? ORTHO : DIAG.concat(ORTHO);
+        for (var d = 0; d < dirs.length; d++) {
+            var cx = x + dirs[d][0], cy = y + dirs[d][1];
+            while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                s = xySq(cx, cy);
+                if (pieces[s]) {
+                    if (pieces[s][0] !== color) add(s);
+                    break;
+                }
+                add(s);
+                cx += dirs[d][0]; cy += dirs[d][1];
+            }
         }
         return out;
     }
-    if (type === 'N') return _chessRayHits(pieces, from, color, [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]], true);
-    if (type === 'K') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], true);
-    if (type === 'B') return _chessRayHits(pieces, from, color, [[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    if (type === 'R') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1]], false);
-    if (type === 'Q') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    return [];
-}
-function _chessIsAttacked(pieces, sq, byColor) {
-    for (var from in pieces) {
-        if (pieces[from][0] !== byColor) continue;
-        var hits = _chessAttacksFrom(pieces, from);
-        if (hits.indexOf(sq) !== -1) return true;
-    }
-    return false;
-}
-function _chessLegalDests(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1], dests = [];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from);
-        var one = _chessXYSq(xy[0], xy[1] + dir);
-        if (one && !pieces[one]) dests.push(one);
-        if ((color === 'w' && xy[1] === 1) || (color === 'b' && xy[1] === 6)) {
-            var two = _chessXYSq(xy[0], xy[1] + 2 * dir);
-            if (one && !pieces[one] && two && !pieces[two]) dests.push(two);
+
+    function castles(pos, from, out) {
+        var rights = pos.castling || '', color = pos.turn, pieces = pos.pieces;
+        var rank = color === 'w' ? '1' : '8', enemy = other(color);
+        if (from !== 'e' + rank || pieces[from] !== color + 'K') return;
+        if (attacked(pieces, from, enemy)) return;
+        var sides = [
+            { flag: color === 'w' ? 'K' : 'k', rook: 'h', empty: ['f', 'g'], safe: ['f', 'g'], to: 'g' },
+            { flag: color === 'w' ? 'Q' : 'q', rook: 'a', empty: ['b', 'c', 'd'], safe: ['d', 'c'], to: 'c' }
+        ];
+        for (var i = 0; i < sides.length; i++) {
+            var sd = sides[i], ok = rights.indexOf(sd.flag) !== -1 && pieces[sd.rook + rank] === color + 'R';
+            for (var e = 0; ok && e < sd.empty.length; e++) if (pieces[sd.empty[e] + rank]) ok = false;
+            for (var f = 0; ok && f < sd.safe.length; f++) if (attacked(pieces, sd.safe[f] + rank, enemy)) ok = false;
+            if (ok) out.push({ from: from, to: sd.to + rank, promo: '', flag: 'castle' });
         }
-        for (var i = 0; i < 2; i++) {
-            var cap = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (cap && pieces[cap] && pieces[cap][0] !== color) dests.push(cap);
+    }
+
+    // Play a move (assumed pseudo-legal) and return the new position.
+    function apply(pos, mv) {
+        var pieces = copyPieces(pos.pieces), p = pieces[mv.from], color = p[0];
+        var fxy = sqXY(mv.from), txy = sqXY(mv.to);
+        delete pieces[mv.from];
+        if (mv.flag === 'ep') delete pieces[xySq(txy[0], fxy[1])];
+        pieces[mv.to] = mv.promo ? color + mv.promo : p;
+        if (mv.flag === 'castle') {
+            var rank = mv.to[1], kingSide = mv.to[0] === 'g';
+            var rFrom = (kingSide ? 'h' : 'a') + rank, rTo = (kingSide ? 'f' : 'd') + rank;
+            pieces[rTo] = pieces[rFrom];
+            delete pieces[rFrom];
         }
-    } else {
-        dests = _chessAttacksFrom(pieces, from);
+        var rights = pos.castling || '';
+        if (p[1] === 'K') rights = rights.replace(color === 'w' ? /[KQ]/g : /[kq]/g, '');
+        [['a1', 'Q'], ['h1', 'K'], ['a8', 'q'], ['h8', 'k']].forEach(function (c) {
+            if (mv.from === c[0] || mv.to === c[0]) rights = rights.replace(c[1], '');
+        });
+        return {
+            pieces: pieces,
+            turn: other(color),
+            castling: rights,
+            ep: mv.flag === 'double' ? xySq(fxy[0], (fxy[1] + txy[1]) / 2) : null
+        };
     }
-    var out = [];
-    for (var d = 0; d < dests.length; d++) {
-        var to = dests[d];
-        if (pieces[to] && pieces[to][0] === color) continue;
-        var next = Object.assign({}, pieces);
-        delete next[from];
-        next[to] = p;
-        var k = _chessFindKing(next, color);
-        if (!k) continue;
-        if (!_chessIsAttacked(next, k, color === 'w' ? 'b' : 'w')) out.push(to);
+
+    function legalMoves(pos, from) {
+        var froms = from ? [from] : Object.keys(pos.pieces), out = [];
+        for (var i = 0; i < froms.length; i++) {
+            var list = pseudoMoves(pos, froms[i]);
+            for (var j = 0; j < list.length; j++) {
+                if (!inCheck(apply(pos, list[j]), pos.turn)) out.push(list[j]);
+            }
+        }
+        return out;
     }
-    return out;
-}
-function _chessInCheck(pieces, color) {
-    var k = _chessFindKing(pieces, color);
-    if (!k) return true;
-    return _chessIsAttacked(pieces, k, color === 'w' ? 'b' : 'w');
-}
-function _chessIsMate(pieces, colorToMove) {
-    if (!_chessInCheck(pieces, colorToMove)) return false;
-    for (var from in pieces) {
-        if (pieces[from][0] !== colorToMove) continue;
-        if (_chessLegalDests(pieces, from).length) return false;
+
+    function isCheckmate(pos) {
+        return inCheck(pos, pos.turn) && legalMoves(pos).length === 0;
     }
-    return true;
+
+    function positionOf(puzzle) {
+        return {
+            pieces: copyPieces(puzzle.pieces || {}),
+            turn: puzzle.turn === 'b' ? 'b' : 'w',
+            castling: puzzle.castling || '',
+            ep: puzzle.ep || null
+        };
+    }
+
+    function moveKey(mv) { return mv.from + mv.to + (mv.promo ? mv.promo.toLowerCase() : ''); }
+
+    // Every legal move that checkmates, as from/to/promo objects.
+    function matingMoves(puzzle) {
+        var pos = positionOf(puzzle);
+        return legalMoves(pos).filter(function (mv) { return isCheckmate(apply(pos, mv)); });
+    }
+
+    // Find the legal move matching from/to (and promo when the pawn promotes).
+    function findMove(puzzle, from, to, promo) {
+        var want = String(promo || '').toUpperCase();
+        var list = legalMoves(positionOf(puzzle), from);
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].to !== to) continue;
+            if (list[i].promo) {
+                if (list[i].promo !== want) continue;
+            } else if (want) {
+                continue;
+            }
+            return list[i];
+        }
+        return null;
+    }
+
+    // The puzzle assigned to this user on this 5 AM UTC offset day.
+    // Same hash the client uses; no secret, so the board can pick it locally.
+    function dailyPuzzle(day, uid, salt) {
+        if (!PUZZLES.length) return null;
+        var d = String(day || '') + String(uid || '') + String(salt || 'lightning_chess');
+        var h = 0;
+        for (var i = 0; i < d.length; i++) { h = (Math.imul(31, h) + d.charCodeAt(i)) | 0; }
+        return PUZZLES[Math.abs(h) % PUZZLES.length];
+    }
+
+    function isMatingMove(puzzle, from, to, promo) {
+        var mv = findMove(puzzle, from, to, promo);
+        if (!mv) return false;
+        return isCheckmate(apply(positionOf(puzzle), mv));
+    }
+
+    // Structural checks plus "has at least one mate in one".
+    function validate(puzzle) {
+        var errors = [], pos = positionOf(puzzle), counts = { wK: 0, bK: 0 };
+        for (var sq in pos.pieces) {
+            var pc = pos.pieces[sq];
+            if (!sqXY(sq)) errors.push('bad square ' + sq);
+            if (!/^[wb][KQRBNP]$/.test(pc)) errors.push('bad piece ' + pc + ' on ' + sq);
+            if (pc === 'wK' || pc === 'bK') counts[pc]++;
+            if (pc && pc[1] === 'P' && (sq[1] === '1' || sq[1] === '8')) errors.push('pawn on back rank ' + sq);
+        }
+        if (counts.wK !== 1 || counts.bK !== 1) errors.push('needs exactly one king per side');
+        if (!errors.length && inCheck(pos, other(pos.turn))) errors.push('side not to move is in check');
+        var mates = errors.length ? [] : matingMoves(puzzle).map(moveKey);
+        if (!errors.length && !mates.length) errors.push('no mate in one');
+        if (!errors.length && puzzle.solution && mates.indexOf(puzzle.solution.from + puzzle.solution.to + (puzzle.solution.promo || '').toLowerCase()) === -1) {
+            errors.push('stored answer is not a mate');
+        }
+        return { id: puzzle.id, ok: errors.length === 0, errors: errors, mates: mates };
+    }
+
+    // Puzzle ids p01-p80 have long been listed as 0-XP entries in the badge
+    // catalog (buildBadgeCatalog scans quests.js for id: '...'). Newer puzzles
+    // quote the key ('id':) so the catalog does not grow phantom badges.
+    var PUZZLES = [
+        // lichess.org/training/000rZ
+        { id:'p01', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/001gi
+        { id:'p02', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/001pC
+        { id:'p03', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'h3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/001wb
+        { id:'p04', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'g6',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/002CP
+        { id:'p05', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{from:'g6',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/002HE
+        { id:'p06', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{from:'b8',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002Q2
+        { id:'p07', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002vV
+        { id:'p08', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{from:'a1',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/003IX
+        { id:'p09', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{from:'e4',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/003YF
+        { id:'p10', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/004JD
+        { id:'p11', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{from:'a3',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/004WZ
+        { id:'p12', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{from:'c6',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/004yJ
+        { id:'p13', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/005wJ
+        { id:'p14', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'c7',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/005x9
+        { id:'p15', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{from:'e2',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00656
+        { id:'p16', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h5',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/007AH
+        { id:'p17', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/007HB
+        { id:'p18', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/008LD
+        { id:'p19', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{from:'f3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/008cl
+        { id:'p20', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'h5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009L0
+        { id:'p21', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{from:'c1',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/009bn
+        { id:'p22', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009eX
+        { id:'p23', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{from:'f4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/009fH
+        { id:'p24', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{from:'d4',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00A9Q
+        { id:'p25', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'e4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00B2k
+        { id:'p26', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00BQD
+        { id:'p27', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Bm8
+        { id:'p28', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00C7m
+        { id:'p29', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{from:'b4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/00C8Y
+        { id:'p30', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'g5',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00DPQ
+        { id:'p31', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{from:'g3',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00DWo
+        { id:'p32', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e4',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Dlt
+        { id:'p33', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'d3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00EDa
+        { id:'p34', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{from:'g5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EUB
+        { id:'p35', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{from:'d6',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EWi
+        { id:'p36', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{from:'f6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00EdH
+        { id:'p37', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Enl
+        { id:'p38', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{from:'c2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00FH6
+        { id:'p39', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{from:'h5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/00FaB
+        { id:'p40', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00G0z
+        { id:'p41', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00GoO
+        { id:'p42', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00H9n
+        { id:'p43', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00HHN
+        { id:'p44', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HPz
+        { id:'p45', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{from:'c6',to:'c5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hk4
+        { id:'p46', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'b2',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HnR
+        { id:'p47', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{from:'a8',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hut
+        { id:'p48', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/00IPp
+        { id:'p49', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{from:'e3',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00KYE
+        { id:'p50', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LUZ
+        { id:'p51', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LWX
+        { id:'p52', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{from:'c8',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00O2z
+        { id:'p53', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{from:'h5',to:'h3'}, hint:'Find checkmate' },
+        // lichess.org/training/00QBx
+        { id:'p54', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'e3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00QOp
+        { id:'p55', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{from:'e7',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QY3
+        { id:'p56', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{from:'h3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QZV
+        { id:'p57', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Qqp
+        { id:'p58', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{from:'h2',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00R0m
+        { id:'p59', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{from:'a4',to:'e4'}, hint:'Find checkmate' },
+        // lichess.org/training/00RoG
+        { id:'p60', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{from:'g4',to:'g1'}, hint:'Find checkmate' },
+        // lichess.org/training/00SOy
+        { id:'p61', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h4',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00V59
+        { id:'p62', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00VIe
+        { id:'p63', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{from:'a2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00ViT
+        { id:'p64', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{from:'g7',to:'g5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Vv9
+        { id:'p65', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{from:'b2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00WAp
+        { id:'p66', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{from:'f3',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00X5a
+        { id:'p67', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{from:'d5',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/00X66
+        { id:'p68', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xiu
+        { id:'p69', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{from:'h4',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xn1
+        { id:'p70', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{from:'d8',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Yfi
+        { id:'p71', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{from:'e6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00YqR
+        { id:'p72', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{from:'h5',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00ad3
+        { id:'p73', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00b58
+        { id:'p74', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'c7',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bJi
+        { id:'p75', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{from:'h2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bSy
+        { id:'p76', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00beo
+        { id:'p77', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bzC
+        { id:'p78', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00c0D
+        { id:'p79', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{from:'g4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00cZ4
+        { id:'p80', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): back-rank mate
+        { 'id':'p81', turn:'w', pieces:{"g8":"bK","f7":"bP","g7":"bP","h7":"bP","a1":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'a1',to:'a8'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): promotion mate, queen or rook both mate
+        { 'id':'p82', turn:'w', pieces:{"h8":"bK","f7":"wP","g6":"wK"}, solution:{from:'f7',to:'f8',promo:'q'} },
+        // Added Dec 2 2026 (white to move): smothered mate
+        { 'id':'p83', turn:'w', pieces:{"h8":"bK","g8":"bR","g7":"bP","h7":"bP","g5":"wN","a1":"wK"}, solution:{from:'g5',to:'f7'}, hint:'Find checkmate' }
+    ];
+
+    var BY_ID = {};
+    for (var pi = 0; pi < PUZZLES.length; pi++) BY_ID[PUZZLES[pi].id] = PUZZLES[pi];
+
+    function puzzleById(id) {
+        return Object.prototype.hasOwnProperty.call(BY_ID, String(id)) ? BY_ID[String(id)] : null;
+    }
+
+    return {
+        PUZZLES: PUZZLES,
+        puzzleById: puzzleById,
+        positionOf: positionOf,
+        legalMoves: legalMoves,
+        apply: apply,
+        inCheck: inCheck,
+        isCheckmate: isCheckmate,
+        matingMoves: matingMoves,
+        findMove: findMove,
+        isMatingMove: isMatingMove,
+        moveKey: moveKey,
+        validate: validate,
+        dailyPuzzle: dailyPuzzle,
+        sqXY: sqXY,
+        xySq: xySq
+    };
+})();
+// </chess-flex-engine>
+
+var CHESS_PUZZLES = ChessFlex.PUZZLES;
+
+// Solid glyphs for both colors (colored by CSS) with U+FE0E so phones draw
+// text, not the emoji pawn, and every square keeps the same size.
+var _CHESS_GLYPHS = { K:'\u265a\ufe0e', Q:'\u265b\ufe0e', R:'\u265c\ufe0e', B:'\u265d\ufe0e', N:'\u265e\ufe0e', P:'\u265f\ufe0e' };
+var _CHESS_NAMES = { K:'king', Q:'queen', R:'rook', B:'bishop', N:'knight', P:'pawn' };
+var _CHESS_PROMO_ORDER = ['Q', 'R', 'B', 'N'];
+
+function _chessCss() {
+    if (document.getElementById('chessFlexCss')) return;
+    var st = document.createElement('style');
+    st.id = 'chessFlexCss';
+    st.textContent =
+        '.cf-wrap{width:100%;max-width:400px;margin:0 auto;text-align:center;}' +
+        '@media (max-width:430px){.cf-wrap{max-width:none;}}' +
+        '.cf-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;aspect-ratio:1/1;margin:0 auto;border:2px solid var(--border,#444);border-radius:6px;overflow:hidden;box-sizing:border-box;touch-action:manipulation;user-select:none;-webkit-user-select:none;}' +
+        '.cf-sq{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;width:100%;height:100%;padding:0;margin:0;border:0;border-radius:0;font:inherit;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;}' +
+        '.cf-sq:focus-visible{box-shadow:inset 0 0 0 3px #3b82f6;}' +
+        '.cf-l{background:#f0d9b5;}.cf-d{background:#b58863;}' +
+        '.cf-last.cf-l{background:#f6e27a;}.cf-last.cf-d{background:#d9b94a;}' +
+        '.cf-sel{box-shadow:inset 0 0 0 4px #f7931a;}' +
+        '.cf-check{background:radial-gradient(circle,#ef4444 0%,rgba(239,68,68,.55) 45%,transparent 75%),#b58863;}' +
+        '.cf-dest::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:rgba(22,101,52,.5);pointer-events:none;}' +
+        '.cf-cap::after{content:"";position:absolute;inset:4%;border-radius:50%;border:4px solid rgba(22,101,52,.55);box-sizing:border-box;pointer-events:none;}' +
+        '.cf-hint{box-shadow:inset 0 0 0 4px #22c55e;}' +
+        '.cf-own{touch-action:none;}' +
+        '.cf-pc.cf-drag{position:relative;z-index:5;transition:none;}' +
+        '.cf-pc{font-size:min(8vw,36px);pointer-events:none;font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Noto Sans Symbols","DejaVu Sans","Arial Unicode MS",serif;font-variant-emoji:text;}' +
+        '.cf-w{color:#fff;-webkit-text-stroke:1px #222;text-shadow:0 1px 2px rgba(0,0,0,.6);}' +
+        '.cf-b{color:#151515;}' +
+        '.cf-co{position:absolute;font-size:9px;font-weight:700;line-height:1;pointer-events:none;opacity:.8;}' +
+        '.cf-l .cf-co{color:#b58863;}.cf-d .cf-co{color:#f0d9b5;}' +
+        '.cf-rk{top:2px;left:2px;}.cf-fl{bottom:2px;right:3px;}' +
+        '.cf-head{font-size:.7rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint,#999);margin-bottom:6px;}' +
+        '.cf-turn{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid #666;margin-right:6px;vertical-align:-1px;}' +
+        '.cf-msg{font-size:.8rem;font-weight:700;margin-top:8px;min-height:20px;}' +
+        '.cf-tip{font-size:.7rem;color:var(--text-faint,#999);margin-top:4px;}' +
+        '.cf-row{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap;}' +
+        '.cf-row .flex-btn{min-height:44px;padding:8px 14px;font-size:.75rem;}' +
+        '.cf-promo{display:flex;gap:8px;justify-content:center;margin-top:8px;}' +
+        '.cf-promo button{width:52px;height:52px;border-radius:10px;border:2px solid var(--accent,#f7931a);background:#f0d9b5;cursor:pointer;padding:0;}' +
+        '.cf-promo .cf-pc{font-size:34px;}';
+    document.head.appendChild(st);
 }
-function _chessApply(pieces, from, to) {
-    var next = Object.assign({}, pieces);
-    var p = next[from];
-    delete next[from];
-    next[to] = p;
-    return next;
-}
-function _chessIsMatingMove(pieces, turn, from, to) {
-    var p = pieces[from];
-    if (!p || p[0] !== turn) return false;
-    if (_chessLegalDests(pieces, from).indexOf(to) === -1) return false;
-    var after = _chessApply(pieces, from, to);
-    return _chessIsMate(after, turn === 'b' ? 'w' : 'b');
+
+function _chessUid() {
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser) return auth.currentUser.uid || '';
+    } catch (e) {}
+    return '';
 }
 
 function _chessDailyPuzzle(actionId) {
-    var seed = _flexDailySeed(actionId + '_chess');
-    return CHESS_PUZZLES[Math.abs(seed) % CHESS_PUZZLES.length];
+    // Same assignment the server checks: offset day + signed-in user.
+    var salt = (actionId || 'lightning') + '_chess';
+    return ChessFlex.dailyPuzzle(_flexTodayKey(), _chessUid(), salt);
+}
+
+// Kept for callers and tests: true when from→to (and promo) is a legal mate.
+function _chessIsMatingMove(pieces, turn, from, to, promo) {
+    return ChessFlex.isMatingMove({ pieces: pieces, turn: turn }, from, to, promo);
+}
+
+function _chessState(id) {
+    var wrap = document.getElementById('chess-wrap-' + id);
+    if (!wrap) return null;
+    var uid = _chessUid();
+    if (wrap._chess && wrap._chess.uid !== uid) wrap._chess = null;
+    if (!wrap._chess) {
+        var puzzle = _chessDailyPuzzle(id);
+        wrap._chess = {
+            puzzle: puzzle,
+            uid: uid,
+            pieces: Object.assign({}, puzzle.pieces),
+            selected: null,
+            legal: [],
+            flip: puzzle.turn === 'b',
+            last: null,
+            pending: null,
+            misses: 0,
+            hint: null,
+            solved: false,
+            busy: false
+        };
+    }
+    return wrap._chess;
+}
+
+function _chessSqLabel(sq, piece) {
+    if (!piece) return sq + ', empty';
+    return sq + ', ' + (piece[0] === 'w' ? 'white ' : 'black ') + _CHESS_NAMES[piece[1]];
 }
 
 function _chessRender(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    var selected = wrap._chessSelected || null;
-    var legal = wrap._chessLegal || [];
-    var pieces = Object.assign({}, puzzle.pieces);
-    if (wrap._chessPieces) pieces = wrap._chessPieces;
-    var flip = (typeof wrap._chessFlip === 'boolean') ? wrap._chessFlip : (puzzle.turn === 'b');
-    wrap._chessFlip = flip;
-    var ranks = flip ? ['1','2','3','4','5','6','7','8'] : _CHESS_RANKS.slice();
-    var files = flip ? _CHESS_FILES.slice().reverse() : _CHESS_FILES.slice();
-
-    var html = '<table style="border-collapse:collapse;margin:0 auto;user-select:none;touch-action:none;"><tbody>';
-    ranks.forEach(function(rank) {
-        html += '<tr>';
-        files.forEach(function(file) {
-            var sq = file + rank;
-            var fi = _CHESS_FILES.indexOf(file);
-            var ri = 8 - parseInt(rank, 10);
-            var light = (fi + ri) % 2 === 0;
-            var bg = selected === sq ? '#f7931a' :
-                     (legal.indexOf(sq) !== -1 ? (light ? '#cdd26a' : '#aaa23a') :
-                     (light ? '#f0d9b5' : '#b58863'));
-            var piece = pieces[sq];
-            var glyph = piece ? _CHESS_GLYPHS[piece] : '';
-            var color = piece ? (piece[0]==='w' ? '#fff' : '#000') : 'transparent';
-            var shadow = piece && piece[0]==='w' ? 'text-shadow:0 1px 2px rgba(0,0,0,0.8);' : '';
-            html += '<td data-sq="' + sq + '" style="width:40px;height:40px;text-align:center;vertical-align:middle;background:' + bg + ';font-size:1.55rem;line-height:40px;cursor:pointer;-webkit-tap-highlight-color:transparent;"><span style="color:' + color + ';' + shadow + 'pointer-events:none;">' + glyph + '</span></td>';
-        });
-        html += '</tr>';
-    });
-    html += '</tbody></table>';
+    var st = _chessState(id);
     var board = document.getElementById('chess-board-' + id);
-    if (board) board.innerHTML = html;
-
+    if (!st || !board) return;
+    _chessCss();
+    var turn = st.puzzle.turn;
+    var checkSq = null;
+    if (st.solved) {
+        var loser = turn === 'w' ? 'b' : 'w';
+        for (var k in st.pieces) if (st.pieces[k] === loser + 'K') checkSq = k;
+    }
+    var dests = {};
+    st.legal.forEach(function (mv) { dests[mv.to] = true; });
+    var html = '';
+    for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+            var x = st.flip ? 7 - c : c, y = st.flip ? r : 7 - r;
+            var sq = ChessFlex.xySq(x, y);
+            var piece = st.pieces[sq];
+            var cls = 'cf-sq ' + ((x + y) % 2 === 0 ? 'cf-d' : 'cf-l');
+            if (st.last && (st.last.from === sq || st.last.to === sq)) cls += ' cf-last';
+            if (st.selected === sq) cls += ' cf-sel';
+            if (st.hint === sq) cls += ' cf-hint';
+            if (checkSq === sq) cls += ' cf-check';
+            if (dests[sq]) cls += piece ? ' cf-cap' : ' cf-dest';
+            if (piece && piece[0] === turn && !st.solved) cls += ' cf-own';
+            html += '<button type="button" class="' + cls + '" data-sq="' + sq + '" aria-label="' + _chessSqLabel(sq, piece) + '"' + (st.solved ? ' disabled' : '') + '>';
+            if (c === 0) html += '<span class="cf-co cf-rk">' + (y + 1) + '</span>';
+            if (r === 7) html += '<span class="cf-co cf-fl">' + 'abcdefgh'[x] + '</span>';
+            if (piece) html += '<span class="cf-pc ' + (piece[0] === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[piece[1]] + '</span>';
+            html += '</button>';
+        }
+    }
+    board.innerHTML = html;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (promo) {
+        if (st.pending) {
+            promo.style.display = 'flex';
+            promo.innerHTML = _CHESS_PROMO_ORDER.map(function (p) {
+                return '<button type="button" data-promo="' + p + '" aria-label="Promote to ' + _CHESS_NAMES[p] + '"><span class="cf-pc ' + (turn === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[p] + '</span></button>';
+            }).join('');
+        } else {
+            promo.style.display = 'none';
+            promo.innerHTML = '';
+        }
+    }
     _chessWireBoard(id);
+}
+
+function _chessSelect(id, sq) {
+    var st = _chessState(id);
+    if (!st || st.solved || st.busy || !sq) return;
+    var piece = st.pieces[sq];
+    var turn = st.puzzle.turn;
+    if (st.pending) { st.pending = null; }
+    if (st.selected && st.selected !== sq) {
+        var moves = st.legal.filter(function (mv) { return mv.to === sq; });
+        if (moves.length) {
+            var from = st.selected;
+            st.selected = null;
+            st.legal = [];
+            if (moves[0].promo) {
+                st.pending = { from: from, to: sq };
+                _chessRender(id);
+                return;
+            }
+            _chessTryMove(id, from, sq, '');
+            return;
+        }
+    }
+    if (piece && piece[0] === turn && st.selected !== sq) {
+        st.selected = sq;
+        st.legal = ChessFlex.legalMoves({ pieces: st.pieces, turn: turn, castling: st.puzzle.castling || '', ep: st.puzzle.ep || null }, sq);
+        if (!st.legal.length) _chessSay(id, 'That piece has no legal moves.', 'var(--text-muted)');
+    } else {
+        st.selected = null;
+        st.legal = [];
+    }
+    _chessRender(id);
 }
 
 function _chessWireBoard(id) {
     var board = document.getElementById('chess-board-' + id);
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!board || !wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    if (!wrap._chessPieces) wrap._chessPieces = Object.assign({}, puzzle.pieces);
-
-    // Replace the board node so each render starts with clean listeners
-    var fresh = board.cloneNode(true);
-    board.parentNode.replaceChild(fresh, board);
-    board = fresh;
-
-    function sqOf(td) { return td ? td.getAttribute('data-sq') : null; }
-    function tdFromEvent(e) {
-        var el = e.target;
-        while (el && el.tagName !== 'TD') el = el.parentElement;
-        return el;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (!board || board._chessWired) return;
+    board._chessWired = true;
+    function sqAt(el) {
+        while (el && el !== board && !(el.getAttribute && el.getAttribute('data-sq'))) el = el.parentNode;
+        return el && el !== board && el.getAttribute ? el.getAttribute('data-sq') : null;
     }
-
-    function onSelect(sq) {
-        if (!sq) return;
-        var piece = wrap._chessPieces[sq];
-        var movingColor = puzzle.turn || 'w';
-        if (piece && piece[0] === movingColor) {
-            wrap._chessSelected = sq;
-            wrap._chessLegal = _chessLegalDests(wrap._chessPieces, sq);
-            _chessRender(id);
-            return;
-        }
-        if (wrap._chessSelected && wrap._chessLegal && wrap._chessLegal.indexOf(sq) !== -1) {
-            var from = wrap._chessSelected;
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessTryMove(id, from, sq);
-            return;
-        }
-        // Tap empty/enemy with no legal target: clear selection
-        if (wrap._chessSelected) {
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessRender(id);
-        }
-    }
-
-    board.addEventListener('click', function(e) {
-        var td = tdFromEvent(e);
-        if (!td) return;
-        onSelect(sqOf(td));
+    board.addEventListener('click', function (e) {
+        if (board._chessDragged) { board._chessDragged = false; return; }
+        _chessSelect(id, sqAt(e.target));
     });
-
-    // Touch: treat as tap-to-move (more reliable than drag on phones)
-    var touchSq = null, touchMoved = false, touchX = 0, touchY = 0;
-    board.addEventListener('touchstart', function(e) {
-        var t = e.touches[0];
-        touchX = t.clientX; touchY = t.clientY; touchMoved = false;
-        var el = document.elementFromPoint(t.clientX, t.clientY);
-        var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-        touchSq = sqOf(td);
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchmove', function(e) {
-        var t = e.touches[0];
-        if (Math.abs(t.clientX - touchX) > 12 || Math.abs(t.clientY - touchY) > 12) touchMoved = true;
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchend', function(e) {
-        e.preventDefault();
-        if (touchMoved) {
-            // Allow short drag onto a destination square
-            var t = e.changedTouches[0];
-            var el = document.elementFromPoint(t.clientX, t.clientY);
-            var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-            var toSq = sqOf(td);
-            if (touchSq && toSq && touchSq !== toSq) {
-                wrap._chessSelected = touchSq;
-                wrap._chessLegal = _chessLegalDests(wrap._chessPieces, touchSq);
-                onSelect(toSq);
-            }
-        } else if (touchSq) {
-            onSelect(touchSq);
+    // Drag: the piece follows the pointer (mouse or touch), snaps to a legal
+    // square on release and slides back otherwise. Taps still work. Only your
+    // own pieces take the touch (touch-action:none), so the page still scrolls
+    // from empty squares and the other side's pieces.
+    var drag = null;
+    function pieceEl(sq) {
+        return board.querySelector('[data-sq="' + sq + '"] .cf-pc');
+    }
+    function dropDrag() {
+        if (drag && drag.el) { drag.el.classList.remove('cf-drag'); drag.el.style.transform = ''; }
+        drag = null;
+    }
+    board.addEventListener('pointerdown', function (e) {
+        var st = _chessState(id);
+        var sq = sqAt(e.target);
+        drag = null;
+        if (!st || st.solved || st.busy || !sq || !st.pieces[sq] || st.pieces[sq][0] !== st.puzzle.turn) return;
+        drag = { sq: sq, x: e.clientX, y: e.clientY, el: null };
+        try { board.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    board.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.el) {
+            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            var st = _chessState(id);
+            if (st && st.selected !== drag.sq) _chessSelect(id, drag.sq);
+            drag.el = pieceEl(drag.sq);
+            if (!drag.el) { drag = null; return; }
+            drag.el.classList.add('cf-drag');
         }
-        touchSq = null;
-    }, {passive: false});
+        drag.el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    board.addEventListener('pointercancel', dropDrag);
+    board.addEventListener('pointerup', function (e) {
+        if (!drag) return;
+        var from = drag.sq, moved = !!drag.el, el = drag.el;
+        drag = null;
+        var hit = document.elementFromPoint(e.clientX, e.clientY);
+        var upSq = hit && board.contains(hit) ? sqAt(hit) : null;
+        if (!upSq || upSq === from) {
+            if (moved) {
+                board._chessDragged = true;
+                setTimeout(function () { board._chessDragged = false; }, 0);
+                el.classList.remove('cf-drag');
+                el.style.transition = 'transform .15s ease';
+                el.style.transform = '';
+            }
+            return;
+        }
+        var st = _chessState(id);
+        if (!st) return;
+        board._chessDragged = true;
+        setTimeout(function () { board._chessDragged = false; }, 0);
+        if (st.selected !== from) _chessSelect(id, from);
+        var legal = st.legal.some(function (mv) { return mv.to === upSq; });
+        if (!legal && el && el.isConnected) {
+            // Illegal square: slide back and keep the piece selected.
+            el.classList.remove('cf-drag');
+            el.style.transition = 'transform .15s ease';
+            el.style.transform = '';
+            return;
+        }
+        _chessSelect(id, upSq);
+    });
+    if (promo) {
+        promo.addEventListener('click', function (e) {
+            var el = e.target;
+            while (el && el !== promo && !(el.getAttribute && el.getAttribute('data-promo'))) el = el.parentNode;
+            var p = el && el !== promo ? el.getAttribute('data-promo') : null;
+            var st = _chessState(id);
+            if (!p || !st || !st.pending) return;
+            var mv = st.pending;
+            st.pending = null;
+            _chessTryMove(id, mv.from, mv.to, p);
+        });
+    }
 }
 
-function _chessTryMove(id, from, to) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
+function _chessSay(id, text, color) {
     var msgEl = document.getElementById('chess-msg-' + id);
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.style.color = color || 'var(--text-muted)';
+}
+
+function _chessTryMove(id, from, to, promo) {
+    var st = _chessState(id);
+    if (!st || st.solved) return;
+    var puzzle = st.puzzle;
     var turn = puzzle.turn || 'w';
-    var pieces = wrap._chessPieces || puzzle.pieces;
-    var isCorrect = _chessIsMatingMove(pieces, turn, from, to);
-    // Still accept the authored solution if the light engine ever disagrees
-    if (!isCorrect && from === puzzle.solution.from && to === puzzle.solution.to) isCorrect = true;
-    if (isCorrect) {
-        wrap._chessPieces[to] = wrap._chessPieces[from];
-        delete wrap._chessPieces[from];
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        _chessRender(id);
-        var winGlyph = (turn === 'b') ? '\u265a' : '\u2654';
-        if (msgEl) { msgEl.textContent = winGlyph + ' Checkmate! +5 XP'; msgEl.style.color = '#22c55e'; }
-        setTimeout(function() { _flexMarkDone(id, function() { _flexCardSuccess(id); }); }, 600);
-    } else {
-        var legal = _chessLegalDests(pieces, from);
-        if (msgEl) {
-            msgEl.textContent = legal.indexOf(to) === -1 ? 'That move is not legal — try again!' : 'Not checkmate — try again!';
-            msgEl.style.color = '#ef4444';
-        }
-        wrap._chessPieces = Object.assign({}, puzzle.pieces);
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        var board = document.getElementById('chess-board-' + id);
-        if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function() { board.style.animation = ''; }, 400); }
-        setTimeout(function() {
-            _chessRender(id);
-            if (msgEl) { msgEl.textContent = puzzle.hint ? 'Hint: ' + puzzle.hint : 'Find the checkmate in one move.'; msgEl.style.color = 'var(--text-muted)'; }
-        }, 450);
+    var legal = ChessFlex.findMove(puzzle, from, to, promo);
+    var isCorrect = !!legal && ChessFlex.isMatingMove(puzzle, from, to, promo);
+    var pos = ChessFlex.positionOf(puzzle);
+    if (legal) {
+        st.pieces = ChessFlex.apply(pos, legal).pieces;
+        st.last = { from: from, to: to };
     }
+    st.selected = null;
+    st.legal = [];
+    if (isCorrect) {
+        st.solved = true;
+        st.hint = null;
+        _chessRender(id);
+        _chessSay(id, (turn === 'b' ? '\u265a\ufe0e' : '\u2654\ufe0e') + ' Checkmate! +5 XP', '#22c55e');
+        var claim = { chessMove: { puzzleId: puzzle.id, from: from, to: to, promo: promo ? String(promo).toLowerCase() : '' } };
+        setTimeout(function () { _flexMarkDone(id, function () { _flexCardSuccess(id); }, claim); }, 900);
+        return;
+    }
+    st.misses++;
+    st.busy = true;
+    _chessRender(id);
+    var check = legal && ChessFlex.inCheck(ChessFlex.apply(pos, legal), turn === 'w' ? 'b' : 'w');
+    _chessSay(id, !legal ? 'That move is not legal. Try again!' : (check ? 'Check, but the king can escape. Try again!' : 'Not checkmate. Try again!'), '#ef4444');
+    var board = document.getElementById('chess-board-' + id);
+    if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function () { board.style.animation = ''; }, 400); }
+    setTimeout(function () {
+        st.busy = false;
+        st.pieces = Object.assign({}, puzzle.pieces);
+        st.last = null;
+        // After two misses, outline the piece that delivers mate.
+        if (st.misses >= 2) {
+            var mates = ChessFlex.matingMoves(puzzle);
+            if (mates.length) st.hint = mates[0].from;
+        }
+        _chessRender(id);
+        _chessSay(id, st.hint ? 'Hint: the outlined piece gives checkmate.' : 'Look for a check that leaves the king no escape.', 'var(--text-muted)');
+    }, 900);
 }
 
 function _chessToggleFlip(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    wrap._chessFlip = !(wrap._chessFlip === true);
-    wrap._chessSelected = null;
-    wrap._chessLegal = null;
+    var st = _chessState(id);
+    if (!st) return;
+    st.flip = !st.flip;
+    st.selected = null;
+    st.legal = [];
     _chessRender(id);
 }
 
 function _chessStart(id) {
     var wrap = document.getElementById('chess-wrap-' + id);
     if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    wrap._chessPieces = Object.assign({}, puzzle.pieces);
-    wrap._chessSelected = null;
+    wrap._chess = null;
+    var st = _chessState(id);
     _chessRender(id);
-    var msgEl = document.getElementById('chess-msg-' + id);
-    // hint shown only after wrong move, not on load
+    _chessSay(id, (st.puzzle.turn === 'b' ? 'Black' : 'White') + ' to move. Find checkmate in one.', 'var(--text-muted)');
 }
 
 function _flexWireInteractions() {

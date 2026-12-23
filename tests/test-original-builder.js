@@ -104,10 +104,15 @@ function makeDb(state) {
                         collection: function (sub) {
                             if (sub === 'quest_passes') {
                                 return {
-                                    where: function () { return this; },
+                                    _cut: null,
+                                    where: function (f, op, v) { this._cut = ob.toMillis(v); return this; },
                                     limit: function () { return this; },
                                     get: async function () {
-                                        const docs = Object.keys(user.passes || {}).map(function (k) {
+                                        const cut = this._cut;
+                                        const docs = Object.keys(user.passes || {}).filter(function (k) {
+                                            const at = ob.toMillis((user.passes[k] || {}).at);
+                                            return cut == null || (at != null && at < cut);
+                                        }).map(function (k) {
                                             return docSnap(k, user.passes[k]);
                                         });
                                         // The real query filters at < cutoff. Tests that want a pre-cutoff
@@ -141,7 +146,22 @@ function makeDb(state) {
             },
         };
     }
-    return { collection: col, _state: state };
+    function rootCol(name) {
+        if (name === 'quest_answer_keys') {
+            return {
+                _uid: null,
+                where: function (f, op, v) { this._uid = v; return this; },
+                get: async function () {
+                    const uid = this._uid;
+                    const keys = state.answerKeys || {};
+                    return querySnap(Object.keys(keys).filter(function (k) { return keys[k] && keys[k].uid === uid; })
+                        .map(function (k) { return docSnap(k, keys[k]); }));
+                },
+            };
+        }
+        return col(name);
+    }
+    return { collection: rootCol, _state: state };
 }
 
 const defaultConfig = {
@@ -304,6 +324,71 @@ async function run() {
             awardFn: async function () { throw new Error('no'); },
         });
         assert.strictEqual(res.reason, 'ineligible');
+    });
+
+    await test('gate: exactly at Jan 3 12:00 AM ET is allowed, 1 ms before is not', async function () {
+        const mk = function () { return makeDb({ config: defaultConfig, users: { u1: { data: {}, passes: { q: { at: ts(BEFORE) } }, awards: {} } } }); };
+        const early = await ob.maybeAward(mk(), {}, 'u1', { nowMs: UNLOCK - 1, awardFn: async function () { throw new Error('no'); } });
+        assert.strictEqual(early.reason, 'too_early');
+        const onTime = await ob.maybeAward(mk(), {}, 'u1', { nowMs: UNLOCK, awardFn: async function () { return { granted: true, xp: 0 }; } });
+        assert.strictEqual(onTime.granted, true);
+    });
+
+    await test('cutoff: a quest passed at or after Dec 1 12:00 AM ET does not qualify', async function () {
+        for (const at of [CUTOFF, AFTER_CUTOFF]) {
+            const db = makeDb({ config: defaultConfig, users: { u1: { data: { questsPassed: 2 }, passes: { q: { at: ts(at) } }, awards: {} } } });
+            const res = await ob.maybeAward(db, {}, 'u1', { nowMs: AFTER_UNLOCK, awardFn: async function () { throw new Error('no'); } });
+            assert.strictEqual(res.reason, 'ineligible');
+        }
+        const db = makeDb({ config: defaultConfig, users: { u1: { data: {}, passes: { q: { at: ts(CUTOFF - 1) } }, awards: {} } } });
+        const res = await ob.maybeAward(db, {}, 'u1', { nowMs: AFTER_UNLOCK, awardFn: async function () { return { granted: true, xp: 0 }; } });
+        assert.strictEqual(res.granted, true);
+    });
+
+    await test('client-writable profile fields are not eligibility evidence', async function () {
+        const db = makeDb({
+            config: defaultConfig,
+            users: { u1: { data: { originalBuilderEligible: true, firstQuestAt: ts(BEFORE), firstQuestPassedAt: ts(BEFORE), questsPassedAt: ts(BEFORE) }, passes: {}, awards: {} } },
+        });
+        const res = await ob.maybeAward(db, {}, 'u1', { nowMs: AFTER_UNLOCK, awardFn: async function () { throw new Error('self-award'); } });
+        assert.strictEqual(res.reason, 'ineligible');
+        const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+        ['originalBuilderEligible', 'firstQuestAt', 'firstQuestPassedAt', 'questsPassedAt'].forEach(function (k) {
+            assert.ok(rules.includes("'" + k + "'"), k + ' locked in rules');
+        });
+    });
+
+    await test('older accounts: a server-graded quest_answer_keys pass before the cutoff qualifies', async function () {
+        const db = makeDb({
+            config: defaultConfig,
+            answerKeys: {
+                a: { uid: 'u1', graded: true, score: 4, createdAt: ts(BEFORE - 1000), gradedAt: ts(BEFORE) },
+                b: { uid: 'u2', graded: true, score: 2, gradedAt: ts(BEFORE) },
+                c: { uid: 'u3', graded: false, score: 5, createdAt: ts(BEFORE) },
+                d: { uid: 'u4', graded: true, score: 5, gradedAt: ts(AFTER_CUTOFF) },
+            },
+            users: {
+                u1: { data: {}, passes: {}, awards: {} }, u2: { data: {}, passes: {}, awards: {} },
+                u3: { data: {}, passes: {}, awards: {} }, u4: { data: {}, passes: {}, awards: {} },
+            },
+        });
+        const ok = async function () { return { granted: true, xp: 0 }; };
+        const no = async function () { throw new Error('no'); };
+        const r1 = await ob.maybeAward(db, {}, 'u1', { nowMs: AFTER_UNLOCK, awardFn: ok });
+        assert.strictEqual(r1.granted, true);
+        assert.strictEqual(r1.via, 'quest_answer_keys');
+        for (const u of ['u2', 'u3', 'u4']) {
+            const r = await ob.maybeAward(db, {}, u, { nowMs: AFTER_UNLOCK, awardFn: no });
+            assert.strictEqual(r.reason, 'ineligible', u);
+        }
+    });
+
+    await test('badge text has no break/offline wording', function () {
+        ['badges.js', 'badges.catalog.js', 'functions/src/badges.catalog.json'].forEach(function (f) {
+            const src = fs.readFileSync(path.join(root, f), 'utf8');
+            assert.ok(src.includes('Completed a quest before December 2026.'), f);
+            assert.ok(!/before the break/i.test(src), f + ' still says before the break');
+        });
     });
 
     await test('default config dates are midnight ET', function () {

@@ -15,6 +15,9 @@
 
 import beatsCensorMod from '../../beats-censor.js';
 var beatsCensor = (beatsCensorMod && beatsCensorMod.beatsCensor) || beatsCensorMod;
+// Same seed phrase detector as the app and Cloud Functions (CommonJS, bundled).
+import seedGuardMod from '../../seed-guard.js';
+var seedGuard = seedGuardMod;
 
 const TG_API = 'https://api.telegram.org/bot';
 const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write';
@@ -379,6 +382,9 @@ async function handleTelegramWebhook(request, env) {
 
   // Content
   var text = msg.text || msg.caption || '';
+  // A likely seed phrase from Telegram is not copied into the app (checked
+  // before any media upload, and again below with the reply quote).
+  if (seedGuard.hasSeedPhrase(senderName + ' ' + text)) return new Response('OK');
   var imageUrl = null;
   var gifUrl = null;
 
@@ -503,6 +509,12 @@ async function handleTelegramWebhook(request, env) {
     firestoreDoc.fields.replyToText = { stringValue: replyText.substring(0, 100) };
   }
 
+  // A likely seed phrase from Telegram is not copied into the app.
+  var replyIn = firestoreDoc.fields.replyToText ? firestoreDoc.fields.replyToText.stringValue : '';
+  if (seedGuard.hasSeedPhrase([senderName, replyIn, text || ''].join(' '))) {
+    return new Response('OK');
+  }
+
   await writeToFirestore(env, firestoreDoc);
   return new Response('OK');
 }
@@ -583,6 +595,13 @@ async function handleFirestoreWebhook(request, env) {
 
   if (data.replyToName) {
     tgText = '[🌐 ' + username + ']\n↩️ ' + data.replyToName + ': ' + (data.replyToText || '').substring(0, 60) + '\n\n' + text;
+  }
+
+  // Never relay a likely seed phrase: check all fields joined, and the text
+  // exactly as Telegram would show it.
+  if (seedGuard.hasSeedPhrase(tgText) || seedGuard.hasSeedPhrase(caption)
+      || seedGuard.hasSeedPhrase([username, data.replyToName || '', data.replyToText || '', text].join(' '))) {
+    return corsResponse({ ok: false, skipped: 'seed' });
   }
 
   var result;

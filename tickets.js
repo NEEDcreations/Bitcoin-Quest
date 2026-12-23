@@ -33,9 +33,17 @@ function getReferralCode() {
 }
 
 function getReferralLink() {
-    const code = getReferralCode();
-    if (!code) return '';
-    return window.location.origin + window.location.pathname + '?ref=' + code;
+    return inviteTaggedUrl('invite-card');
+}
+
+var INVITE_SHARE_TEXT = 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.';
+var INVITE_SRC_ALLOWED = { 'invite-card': 1, 'invite-settings': 1, 'invite-share': 1 };
+
+function inviteTaggedUrl(place, code) {
+    var src = INVITE_SRC_ALLOWED[place] ? place : 'invite-card';
+    var c = code == null ? liveRefCode() : String(code || '');
+    if (!/^[A-Za-z0-9]{6,28}$/.test(c)) return 'https://bitcoineducation.quest';
+    return 'https://bitcoineducation.quest/?ref=' + encodeURIComponent(c) + '&src=' + encodeURIComponent(src);
 }
 
 function liveRefCode() {
@@ -168,7 +176,7 @@ function inviteSharePayload(link) {
     var url = String(link || '').trim() || shareHomeUrl();
     return {
         title: 'Bitcoin Quest',
-        text: "Learn Bitcoin with me. When you reach 2,140 XP (Scholar exam points don't count), we both see it right away. 50 Orange Tickets unlock after your account is 7 days old and passes checks.",
+        text: 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.',
         url: url
     };
 }
@@ -333,29 +341,31 @@ async function getReferralStats() {
             .where('referrerUid', '==', uid)
             .get();
 
-        let total = snapshot.size;
-        let verified = 0;
-        let pending = 0;
-        let reachedXp = 0;
-
-        snapshot.forEach(doc => {
-            var data = doc.data() || {};
-            var rewarded = data.verified === true || data.status === 'paid' || data.ticketsAwarded === true;
-            if (rewarded) verified++;
-            else pending++;
-            if (data.maxiReachedAt || rewarded) reachedXp++;
+        var docs = [];
+        snapshot.forEach(function (doc) {
+            docs.push({ id: doc.id, data: doc.data() || {} });
         });
 
-        var stats = {
-            total: total,
-            verified: verified,
-            pending: pending,
-            invited: total,
-            maxi: verified,
-            reached: reachedXp,
-            maxiReached: reachedXp,
-            rewarded: verified
-        };
+        var api = (typeof referralTiers !== 'undefined' && referralTiers)
+            ? referralTiers
+            : (typeof window !== 'undefined' ? window.referralTiers : null);
+        var need = (api && typeof api.inviteDocsNeedingProfilePoints === 'function')
+            ? api.inviteDocsNeedingProfilePoints(docs)
+            : [];
+        var pointsByUid = {};
+        if (need.length && db) {
+            await Promise.all(need.map(function (profileUid) {
+                return db.collection('public_profiles').doc(profileUid).get().then(function (snap) {
+                    if (!snap.exists) return;
+                    var row = snap.data() || {};
+                    pointsByUid[profileUid] = row.points;
+                }).catch(function () {});
+            }));
+        }
+
+        var stats = (api && typeof api.summarizeReferralInviteDocs === 'function')
+            ? api.summarizeReferralInviteDocs(docs, pointsByUid)
+            : { total: snapshot.size, invited: snapshot.size, verified: 0, pending: snapshot.size, maxi: 0, rewarded: 0, qualifies: 0, joinedBefore: 0, reached: 0, maxiReached: 0 };
         _inviteStatsCache = { uid: uid, at: now, stats: stats };
         return stats;
     } catch (e) {
@@ -372,7 +382,10 @@ async function getReferralStats() {
                 maxi: maxi,
                 reached: reached,
                 maxiReached: reached,
-                rewarded: maxi
+                rewarded: maxi,
+                qualifies: reached,
+                joinedBefore: 0,
+                staleInvited: true
             };
         }
         return { total: 0, verified: 0, pending: 0, invited: 0, maxi: 0, failed: true };
@@ -413,18 +426,13 @@ function renderReferralSection() {
 
     return '<div id="inviteSettingsBlock" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;">' +
         '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Invite friends</div>' +
-        '<p id="inviteSettingsEarn" style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;margin:0 0 12px;">When a friend you invite reaches 2,140 XP (Scholar exam points don\'t count), both of you see it right away. Tickets unlock after their account is 7 days old and passes the usual checks.</p>' +
-        '<p id="inviteSettingsLink" style="margin:0 0 12px;padding:10px 12px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;font-family:monospace;word-break:break-all;"></p>' +
-        '<button type="button" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Invite friends</button>' +
-        '<div id="referralStats" style="color:var(--text-muted);font-size:0.8rem;margin-top:10px;"></div>' +
+        '<button type="button" id="inviteSettingsOpen" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Open Invite card</button>' +
         '</div>';
 }
 
 function copyReferralLink() {
-    var link = getReferralLink();
-    var el = document.getElementById('inviteSettingsLink');
-    if (el && el.textContent) link = el.textContent;
-    if (!link) return;
+    var link = inviteTaggedUrl('invite-card');
+    if (!link || link === 'https://bitcoineducation.quest') return;
     if (_copyTextNow(link) && typeof showToast === 'function') showToast('Referral link copied!');
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(link).catch(function() {});
@@ -433,12 +441,8 @@ function copyReferralLink() {
 
 // ---- Load and display referral stats async ----
 async function loadReferralStatsUI() {
-    var linkEl = document.getElementById('inviteSettingsLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
-    var el = document.getElementById('referralStats');
-    if (!el) return;
-    var stats = await getReferralStats();
-    el.textContent = _inviteCountLine(stats);
+    // Settings is a shortcut to the home Invite card only. Counts and the
+    // link live on that card.
 }
 
 // ---- Initialize tickets system ----
@@ -631,21 +635,29 @@ function _copyTextNow(text) {
 }
 
 function _inviteCountLine(stats) {
+    var api = (typeof referralTiers !== 'undefined' && referralTiers)
+        ? referralTiers
+        : (typeof window !== 'undefined' ? window.referralTiers : null);
+    if (api && typeof api.inviteCountLine === 'function') return api.inviteCountLine(stats);
     var invited = stats && typeof stats.invited === 'number' ? stats.invited : 0;
     var reached = stats && typeof stats.reached === 'number' ? stats.reached
         : (stats && typeof stats.maxiReached === 'number' ? stats.maxiReached : 0);
-    var rewarded = stats && typeof stats.rewarded === 'number' ? stats.rewarded
-        : (stats && typeof stats.maxi === 'number' ? stats.maxi : 0);
-    if (!invited && !reached && !rewarded) return 'No invites yet.';
-    var invitedLabel = invited === 1 ? '1 friend invited' : invited + ' friends invited';
-    var reachedLabel = (reached === 1 ? '1 reached 2,140 XP' : reached + ' reached 2,140 XP');
-    var rewardedLabel = (rewarded === 1 ? '1 rewarded' : rewarded + ' rewarded');
-    return invitedLabel + ' · ' + reachedLabel + ' · ' + rewardedLabel;
+    var qualifies = stats && typeof stats.qualifies === 'number' ? stats.qualifies : 0;
+    var joinedBefore = stats && typeof stats.joinedBefore === 'number' ? stats.joinedBefore : 0;
+    if (!invited && !reached && !qualifies && !joinedBefore) return 'No invites yet. Share your link to start.';
+    var invitedLabel = invited === 1 ? '1 friend joined' : invited + ' friends joined';
+    var reachedLabel = reached === 1 ? '1 reached 2,140 XP' : reached + ' reached 2,140 XP';
+    var ticketsLabel = qualifies === 1 ? '1 got tickets' : qualifies + ' got tickets';
+    var line = invitedLabel + ' · ' + reachedLabel + ' · ' + ticketsLabel;
+    if (joinedBefore > 0) {
+        line += ' (' + (joinedBefore === 1 ? '1 joined before using your code' : joinedBefore + ' joined before using your code') + ')';
+    }
+    return line;
 }
 
 function _fillInviteCard() {
     var linkEl = document.getElementById('inviteLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
+    if (linkEl) linkEl.textContent = inviteTaggedUrl('invite-card');
     var share = document.getElementById('inviteShare');
     if (share) share.hidden = !navigator.share;
     var copyBtn = document.getElementById('inviteCopy');
@@ -673,7 +685,7 @@ function _loadInviteCounts() {
             reached = parseInt(currentUser.referralMaxiReachedCount, 10);
             if (isNaN(reached)) reached = maxi;
         }
-        if (reached || maxi) el.textContent = (reached || 0) + ' reached 2,140 XP · ' + maxi + ' rewarded';
+        if (reached || maxi) el.textContent = _inviteCountLine({ invited: 0, reached: reached || 0, qualifies: reached || 0, joinedBefore: 0 });
         else el.textContent = 'Invite counts load when you are online.';
     });
 }
@@ -819,7 +831,10 @@ function placeInvitePill() {
     if (state === 'min' || state === 'guest') {
         top = _inviteClampTop(top, pillH);
         card.style.top = top + 'px';
-        if (today) today.style.marginTop = Math.round(pillH + 12) + 'px';
+        // Desktop: the guest invite is the inline #todayInviteGuest button and the minimized
+        // pill sits at the right edge around mid-screen, so the 52px above Today only pushed
+        // the page down (layout shift). Keep the margin on phones only.
+        if (today) today.style.marginTop = (window.innerWidth || 0) > 900 ? '' : Math.round(pillH + 12) + 'px';
         _nudgeInvitePill(card);
     } else if (today) {
         card.style.top = '';
@@ -946,10 +961,9 @@ function toggleInviteHow() {
 }
 
 function copyInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
     var btn = document.getElementById('inviteCopy');
-    var text = (linkEl && linkEl.textContent) || getReferralLink();
-    if (!text) return;
+    var text = inviteTaggedUrl('invite-card');
+    if (!text || text === 'https://bitcoineducation.quest') return;
     function mark() {
         if (!btn) return;
         btn.textContent = 'Copied!';
@@ -970,8 +984,7 @@ function copyInviteLink() {
 }
 
 function shareInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
-    var link = (linkEl && linkEl.textContent) || getReferralLink();
+    var link = inviteTaggedUrl('invite-share');
     if (!navigator.share) return;
     navigator.share(inviteSharePayload(link)).catch(function() {});
 }
@@ -986,6 +999,8 @@ function inviteGuestSignup() {
 
 if (typeof window !== 'undefined') {
     captureReferralCode();
+    window.inviteTaggedUrl = inviteTaggedUrl;
+    window.INVITE_SHARE_TEXT = INVITE_SHARE_TEXT;
     window.openInviteFriends = openInviteFriends;
     window.minimizeInviteCard = minimizeInviteCard;
     window.expandInviteCard = expandInviteCard;
@@ -1031,14 +1046,58 @@ if (typeof window !== 'undefined') {
     }
     if (!window._invitePopupWatch && typeof MutationObserver === 'function') {
         window._invitePopupWatch = true;
-        new MutationObserver(function() {
+        // Only mutations that can change whether a popup is open matter here. The old
+        // callback refreshed on every body mutation (chat messages, timers, counters).
+        var popupSel = '[role="dialog"], [aria-modal="true"], [id*="Modal"], [id*="modal"], [id*="Overlay"], [id*="overlay"], [class*="modal"], [class*="overlay"], [class*="popup"], [class*="dialog"], [class*="lightbox"], [class*="leaderboard"], [open], [data-open]';
+        var popupHint = /modal|overlay|dialog|lightbox|leaderboard|popup/i;
+        function looksLikePopup(n) {
+            if (!n || n.nodeType !== 1) return false;
+            try {
+                if (n.matches && n.matches(popupSel)) return true;
+                if (n.querySelector && n.querySelector(popupSel)) return true;
+                var p = n.parentElement;
+                if (p && p.closest && p.closest(popupSel)) return true;
+            } catch (e) { return true; }
+            return false;
+        }
+        function inviteMutationMatters(m) {
+            if (m.type === 'attributes') {
+                var t = m.target;
+                if (!t || t.nodeType !== 1) return false;
+                if (t === document.body || t === document.documentElement) return true;
+                if (m.attributeName !== 'class') return true;
+                if (m.attributeName === 'class') {
+                    var cls = typeof t.className === 'string' ? t.className : '';
+                    var old = m.oldValue || '';
+                    if (!popupHint.test(cls + ' ' + old + ' ' + (t.id || ''))) {
+                        // class toggles such as "open"/"show" on a plain element still count
+                        var changed = (cls + ' ' + old).split(/\s+/);
+                        var flag = false;
+                        for (var c = 0; c < changed.length; c++) if (/^(open|show|visible|active|expanded)$/.test(changed[c])) flag = true;
+                        if (!flag) return false;
+                        return true;
+                    }
+                }
+                return looksLikePopup(t) || t === document.getElementById('home');
+            }
+            var lists = [m.addedNodes, m.removedNodes];
+            for (var l = 0; l < lists.length; l++) {
+                var ns = lists[l] || [];
+                for (var i = 0; i < ns.length; i++) if (looksLikePopup(ns[i])) return true;
+            }
+            return false;
+        }
+        new MutationObserver(function(records) {
             if (window._inviteRefreshQueued) return;
+            var matters = false;
+            for (var r = 0; r < records.length && !matters; r++) matters = inviteMutationMatters(records[r]);
+            if (!matters) return;
             window._inviteRefreshQueued = true;
             setTimeout(function() {
                 window._inviteRefreshQueued = false;
                 refreshInviteCard();
             }, 50);
-        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
     }
     refreshInviteCard();
 }
