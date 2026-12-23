@@ -322,6 +322,24 @@ test('client: source and built pvp.js carry the post-match Ranked/Unranked note;
     assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261217_ppvp') !== -1, 'rooms pin unchanged');
 });
 
+test('copy: results, forfeits and rooms promise no XP or badges in private rooms; pair-cap note', function () {
+    const src = read('pvp.js.src');
+    assert.ok(src.indexOf("if (matchData.privateRoomId) line.textContent = 'Private room battle: no XP, badges or other rewards';") !== -1, 'reward line');
+    assert.ok(src.indexOf('Private room battle: no XP, badges or other rewards.</div>') !== -1, 'guest note replaced in private rooms');
+    assert.ok(src.indexOf('pvpState.matchPrivateRoom = !!data.privateRoomId;') !== -1);
+    assert.ok(src.indexOf("if (pvpState.matchPrivateRoom === true) return;") !== -1, 'no badge toast after a private match');
+    assert.ok(src.indexOf("data-reason=\"pair-cap\"") !== -1);
+    assert.ok(src.indexOf('not counted: you two already played 3 ranked matches today') !== -1, 'players told why');
+    const built = read('pvp.js');
+    ['pvpPrivateRewardNote', 'privatePairCapped', 'already played 3 ranked matches today'].forEach(function (s) { assert.ok(built.indexOf(s) !== -1, 'built pvp.js: ' + s); });
+    const ui = read('pvp-private-rooms.js');
+    assert.ok(ui.indexOf('id = \'bqRoomNoRewardNote\'') !== -1, 'room note');
+    assert.ok((ui.match(/give no XP, badges or other rewards/g) || []).length >= 2, 'create screen and room');
+    const srv = read('functions/src/pvpPrivateRooms.js');
+    assert.ok(srv.indexOf('rewards) is the normal PvP path') === -1, 'old rewards comment corrected');
+    assert.ok(srv.indexOf('gives no XP, no OrangeTix, no PvP badges') !== -1);
+});
+
 // ---------------------------------------------------------------- browser UI
 function loadPuppeteer() {
     try { return require('puppeteer-core'); } catch (e) {}

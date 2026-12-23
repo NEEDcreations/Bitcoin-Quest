@@ -50,7 +50,7 @@ const PLAYERS = ['hostA', 'oppB', 'oppC', 'pubA', 'pubB', 'swapA', 'swapB', 'con
 async function seed() {
     for (const uid of PLAYERS) {
         try { await admin.auth().createUser({ uid: uid, email: uid + '@example.test', emailVerified: true }); } catch (e) { if (e.code !== 'auth/uid-already-exists') throw e; }
-        await db.collection('users').doc(uid).set({ username: 'Player' + uid, points: 100, weeklyXP: 100, monthlyXP: 100, orangeTickets: 0 });
+        await db.collection('users').doc(uid).set({ signInLinks: ['nostr'], username: 'Player' + uid, points: 100, weeklyXP: 100, monthlyXP: 100, orangeTickets: 0 });
     }
 }
 async function user(uid) { return (await db.collection('users').doc(uid).get()).data() || {}; }
