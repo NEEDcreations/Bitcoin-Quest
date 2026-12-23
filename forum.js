@@ -540,9 +540,22 @@ window.forumViewPost = async function(postId, fromPopState) {
     var fc = document.getElementById('forumContainer');
     if (!fc || typeof db === 'undefined') return;
     if (!forumIdOk(postId)) { forumIdSkip('post'); return; }
+    // { silent: true } re-renders the same post without skeletons and keeps replies/scroll.
+    var silent = !!(fromPopState && typeof fromPopState === 'object' && fromPopState.silent);
+    if (silent) fromPopState = true;
+    var _silentReplies = null;
+    var _silentScroll = null;
+    if (silent && forumCurrentPost && forumCurrentPost.id === postId && fc.querySelector('[data-forum-card="post"]')) {
+        var _fr = document.getElementById('forumReplies');
+        if (_fr) _silentReplies = _fr.innerHTML;
+        var _fm = document.getElementById('main');
+        if (_fm) _silentScroll = _fm.scrollTop;
+    } else {
+        silent = false;
+    }
     forumBindActions(fc);
     if (!fromPopState) history.pushState({ channel: 'forum', forumPost: postId }, '', '#forum/post/' + postId);
-    fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:20px 16px;"><div style="text-align:center;padding:100px 40px;display:flex;flex-direction:column;gap:12px;">' +
+    if (!silent) fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:20px 16px;"><div style="text-align:center;padding:100px 40px;display:flex;flex-direction:column;gap:12px;">' +
         '<div class="skeleton" style="height:40px;width:80%;margin:0 auto;"></div>' +
         '<div class="skeleton" style="height:20px;width:60%;margin:0 auto;opacity:0.6;"></div>' +
         '<div class="skeleton" style="height:20px;width:40%;margin:0 auto;opacity:0.4;"></div>' +
@@ -632,7 +645,14 @@ window.forumViewPost = async function(postId, fromPopState) {
 
         html += '</div>';
         fc.innerHTML = html;
-        document.getElementById('main').scrollTop = 0;
+        if (silent) {
+            var _fr2 = document.getElementById('forumReplies');
+            if (_fr2 && _silentReplies != null) _fr2.innerHTML = _silentReplies;
+            var _fm2 = document.getElementById('main');
+            if (_fm2 && _silentScroll != null) _fm2.scrollTop = _silentScroll;
+        } else {
+            document.getElementById('main').scrollTop = 0;
+        }
 
         // Load replies
         forumLoadReplies(postId);
@@ -879,6 +899,16 @@ window.forumSubmitPost = async function() {
         return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([title, body])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+    if (window.bqSeedGuard && window.bqSeedGuard.hasSeedPhrase((title + ' ' + body).trim())
+        && typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([(title + ' ' + body).trim()])) {
+        if (status) status.innerHTML = '';
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -974,6 +1004,12 @@ window.forumSubmitReply = async function(postId) {
         window._forumReplySubmitting = false; return;
     }
 
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([body])) {
+        if (status) status.innerHTML = '';
+        window._forumReplySubmitting = false;
+        return;
+    }
+
     if (status) status.innerHTML = '<span style="color:var(--text-muted);">Posting...</span>';
 
     try {
@@ -1053,6 +1089,41 @@ window.forumSubmitReply = async function(postId) {
     window._forumReplySubmitting = false;
 };
 
+// Update the post vote button/count in place from the in-memory post.
+function _forumUpdatePostVoteInPlace(postId, serverData) {
+    try {
+        var btns = document.querySelectorAll('[data-forum-action="vote-post"]');
+        var btn = null;
+        for (var i = 0; i < btns.length; i++) {
+            if (btns[i].getAttribute('data-id') === postId) { btn = btns[i]; break; }
+        }
+        if (!btn || !forumCurrentPost || forumCurrentPost.id !== postId) return false;
+        var uid = auth && auth.currentUser ? auth.currentUser.uid : null;
+        var voters;
+        var count;
+        // Base the toggle on the server snapshot read just before the write.
+        var base = serverData || forumCurrentPost;
+        var wasVoted = !!(uid && Array.isArray(base.voters) && base.voters.indexOf(uid) !== -1);
+        voters = Array.isArray(base.voters) ? base.voters.slice() : [];
+        count = forumCount(base.upvotes);
+        if (wasVoted) {
+            voters = voters.filter(function(v) { return v !== uid; });
+            count = Math.max(0, count - 1);
+        } else if (uid) {
+            voters.push(uid);
+            count = count + 1;
+        }
+        forumCurrentPost.voters = voters;
+        forumCurrentPost.upvotes = count;
+        var hasVoted = !wasVoted;
+        btn.textContent = '👍 ' + count;
+        btn.style.background = hasVoted ? 'var(--accent-bg)' : 'none';
+        btn.style.borderColor = hasVoted ? 'var(--accent)' : 'var(--border)';
+        btn.style.color = hasVoted ? 'var(--accent)' : 'var(--text-muted)';
+        return true;
+    } catch (e) { return false; }
+}
+
 // ---- Vote Post ----
 window.forumVotePost = async function(postId) {
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
@@ -1104,9 +1175,10 @@ window.forumVotePost = async function(postId) {
                 }
             }
         }
-        // Refresh
+        // Refresh. On the post view, update the vote button in place (silent
+        // refresh fallback) so the post and replies are never wiped to skeletons.
         if (forumCurrentPost && forumCurrentPost.id === postId) {
-            forumViewPost(postId);
+            if (!_forumUpdatePostVoteInPlace(postId, doc.data())) forumViewPost(postId, { silent: true });
         } else {
             forumLoadPosts();
         }
@@ -1335,7 +1407,7 @@ async function loadArticles() {
                 
                 // Meta
                 var authorNameHtml = (typeof usernameTagHtml === 'function')
-                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+                    ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
                     : forumText(a.authorName || 'Anon');
                 html += '<div style="display:flex;align-items:center;gap:8px;font-size:0.75rem;color:var(--text-faint);">' +
                     '<span ' + (a.authorFaction ? 'style="' + window._factionNameStyle(a.authorFaction) + '"' : '') + ' onclick="event.stopPropagation()">' + lv.emoji + ' ' + authorNameHtml + '</span>' +
@@ -1771,13 +1843,27 @@ window.articleSubmit = async function() {
 };
 
 // ---- View Article ----
-window.articleView = async function(articleId) {
+window.articleView = async function(articleId, opts) {
     var fc = document.getElementById('forumContainer');
     if (!fc || !db) return;
     if (!forumIdOk(articleId)) { forumIdSkip('article'); return; }
     forumBindActions(fc);
-    
-    fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:40px 12px;text-align:center;color:var(--text-muted);">Loading article...</div>';
+
+    // { silent: true }: refresh an article that is already on screen without
+    // wiping it to "Loading article..." (upvote / edit / pin).
+    var silent = !!(opts && typeof opts === 'object' && opts.silent &&
+        fc.querySelector('[data-forum-action="article-vote"][data-id="' + String(articleId).replace(/["\\]/g, '') + '"]'));
+    var _silentComments = null;
+    var _silentScroll = null;
+    if (silent) {
+        var _ac = document.getElementById('articleReplies');
+        if (_ac) _silentComments = _ac.innerHTML;
+        var _am = document.getElementById('main');
+        if (_am) _silentScroll = _am.scrollTop;
+        fc.setAttribute('aria-busy', 'true');
+    } else {
+        fc.innerHTML = '<div style="max-width:700px;margin:0 auto;padding:40px 12px;text-align:center;color:var(--text-muted);">Loading article...</div>';
+    }
     
     try {
         var doc = await db.collection('articles').doc(articleId).get();
@@ -1811,7 +1897,7 @@ window.articleView = async function(articleId) {
         var viewPic = articleImgUrl(a.authorPic);
         if (viewPic) html += '<img src="' + viewPic + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover;border:1px solid var(--border);">';
         var viewAuthorHtml = (typeof usernameTagHtml === 'function')
-            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false })
+            ? usernameTagHtml(a.authorName || 'Anon', a.authorId, { at: false, style: a.authorFaction ? 'color:inherit;' : '' })
             : forumText(a.authorName || 'Anon');
         var viewAuthorClick = (typeof usernameTagHtml !== 'function' && ARTICLE_UID_RE.test(String(a.authorId || '')))
             ? ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + String(a.authorId).replace(/[^A-Za-z0-9_:-]/g, '') + '\')"'
@@ -1872,7 +1958,15 @@ window.articleView = async function(articleId) {
         
         html += '</div>';
         fc.innerHTML = html;
-        document.getElementById('main').scrollTop = 0;
+        fc.removeAttribute('aria-busy');
+        if (silent) {
+            var _ac2 = document.getElementById('articleReplies');
+            if (_ac2 && _silentComments != null) _ac2.innerHTML = _silentComments;
+            var _am2 = document.getElementById('main');
+            if (_am2 && _silentScroll != null) _am2.scrollTop = _silentScroll;
+        } else {
+            document.getElementById('main').scrollTop = 0;
+        }
         
         // Load comments
         articleLoadReplies(articleId);
@@ -1918,7 +2012,7 @@ window.articleVote = async function(articleId) {
                 sendNotification(_ad.authorId, 'upvote', _un + ' upvoted your article "' + (_ad.title || '').substring(0, 40) + '"', 'article', articleId);
             }
         }
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) {}
 };
 
@@ -2124,7 +2218,7 @@ window.articleUpdate = async function() {
         localStorage.removeItem('btc_article_draft');
         window._articleEditId = null;
         if (typeof showToast === 'function') showToast('✏️ Article updated!');
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) { if (status) status.innerHTML = '<span style="color:#ef4444;">Error updating</span>'; }
 };
 
@@ -2133,7 +2227,7 @@ window.articleTogglePin = async function(articleId, pinState) {
     try {
         await db.collection('articles').doc(articleId).update({ pinned: pinState });
         if (typeof showToast === 'function') showToast(pinState ? '📌 Article pinned!' : '📌 Article unpinned');
-        articleView(articleId);
+        articleView(articleId, { silent: true });
     } catch(e) {}
 };
 
