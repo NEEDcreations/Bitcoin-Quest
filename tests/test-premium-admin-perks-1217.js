@@ -348,6 +348,76 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     assert.ok(/function isPremiumActive\(ent, nowMs\) \{ return summarize\(ent, nowMs\)\.active; \}/.test(src));
     const paidLifetime = fs.readFileSync(path.join(root, 'functions/src/paidPremiumLifetime.js'), 'utf8').replace(/\/\/.*$/gm, '');
     assert.ok(!/admin/i.test(paidLifetime), 'paid-Premium lifetime check never reads the admin claim');
+
+    // Red Team #506 (Dec 23) gap M7: the guard must fail if the trial (or
+    // referral week, or minor/Classroom) exclusion is removed from
+    // paidPremiumLifetime.isPaidPremium.
+    const paidCode = paidLifetime.replace(/\/\*[\s\S]*?\*\//g, '');
+    const ipStart = paidCode.indexOf('function isPaidPremium(');
+    assert.ok(ipStart > 0, 'isPaidPremium found');
+    const ipBody = paidCode.slice(ipStart, paidCode.indexOf('\n}', ipStart));
+    [
+        [/if \(inTrial\(ent, now\)\) return false;/, 'trial exclusion'],
+        [/if \(inReferralWeek\(ent, now\)\) return false;/, 'referral week exclusion'],
+        [/if \(hasTrialOrReferralPlan\(ent, user\)\) return false;/, 'trial/referral plan-name exclusion'],
+        [/if \(isMinorOrClassroom\(user, ent\)\) return false;/, 'minor/Classroom exclusion'],
+    ].forEach(function (c) { assert.ok(c[0].test(ipBody), 'isPaidPremium keeps the ' + c[1]); });
+    // And behaviourally, with the real module.
+    const paidMod = require('../functions/src/paidPremiumLifetime');
+    const tNow = Date.UTC(2027, 0, 10);
+    const adultU = { over18: true };
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, adultU, tNow), true);
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, trialUntilMs: tNow + 1000 }, adultU, tNow), false, 'running trial is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, inTrial: true }, adultU, tNow), false, 'inTrial flag is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, referralWeek: true }, adultU, tNow), false, 'referral week is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, { over18: true, kids: true }, tNow), false, 'Kids account is not paid');
+
+    // Red Team #506 (Dec 23) gap M16: an admin perk helper reached through a
+    // renamed wrapper module (e.g. functions/src/lifetimePerk.js). Follow every
+    // local require from functions/index.js, paidPremiumLifetime.js and each
+    // payout module, transitively, and scan each reached module for the helper
+    // names. Modules that define the perk helpers themselves are the sources.
+    const HELPERS = /premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|perkSource|adminPerk/;
+    const allFns = files.slice();
+    function localRequires(f) {
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        const out = [];
+        const re = /require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
+        let m;
+        while ((m = re.exec(src))) {
+            let t = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]));
+            [t, t + '.js', t + '/index.js'].forEach(function (c) { if (allFns.indexOf(c) !== -1 && out.indexOf(c) === -1) out.push(c); });
+        }
+        // Dynamic requires built from string pieces: require('./src/' + 'x').
+        const dyn = /require\(\s*((?:['"][^'"]*['"]\s*\+\s*)+['"][^'"]*['"])\s*\)/g;
+        while ((m = dyn.exec(src))) {
+            const joined = m[1].split('+').map(function (x) { return x.trim().slice(1, -1); }).join('');
+            if (!/^\.{1,2}\//.test(joined)) continue;
+            let t = path.posix.normalize(path.posix.join(path.posix.dirname(f), joined));
+            [t, t + '.js', t + '/index.js'].forEach(function (c) { if (allFns.indexOf(c) !== -1 && out.indexOf(c) === -1) out.push(c); });
+        }
+        return out;
+    }
+    const roots = payout.concat(['functions/src/paidPremiumLifetime.js']);
+    const seen = {};
+    const stack = roots.slice();
+    while (stack.length) {
+        const f = stack.pop();
+        if (seen[f]) continue;
+        seen[f] = true;
+        localRequires(f).forEach(function (d) { if (!seen[d]) stack.push(d); });
+    }
+    const reached = Object.keys(seen).filter(function (f) { return roots.indexOf(f) === -1; });
+    assert.ok(reached.length > 0, 'require graph walked');
+    reached.forEach(function (f) {
+        if (f === 'functions/src/premiumPerks.js') return; // the helper module itself
+        // premium.js defines getPremiumStatus and the Embers allowance, which use the
+        // admin perk helpers on purpose; payout code must not call into it (checked above).
+        if (f === 'functions/src/premium.js') return;
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        assert.ok(!HELPERS.test(src), f + ' (reached from payout code) must not use admin perk access');
+        assert.ok(!/getPremiumStatus|paidActive/.test(src) || /^functions\/src\/premium\.js$/.test(f), f + ' (reached from payout code) must not read getPremiumStatus');
+    });
 });
 
 // ---------- client
