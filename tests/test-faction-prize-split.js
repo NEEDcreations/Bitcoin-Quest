@@ -1245,7 +1245,7 @@ function sameJson(a, b, m) { assert.strictEqual(JSON.stringify(a), JSON.stringif
 const vmAdmin = require('vm');
 function adminDom(handler) {
     function El(tag) { this.tagName = tag; this.children = []; this.style = {}; this._t = ''; this.parentNode = null; this.disabled = false; }
-    El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+    El.prototype.appendChild = function (c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; };
     El.prototype.removeChild = function (c) { this.children = this.children.filter(function (x) { return x !== c; }); c.parentNode = null; return c; };
     Object.defineProperty(El.prototype, 'textContent', { get: function () { return this._t + this.children.map(function (c) { return c.textContent; }).join(''); }, set: function (v) { this._t = String(v); this.children = []; } });
     Object.defineProperty(El.prototype, 'innerHTML', { get: function () { return this._html || ''; }, set: function (v) { this.children = []; this._t = ''; this._html = String(v); } });
@@ -1307,6 +1307,7 @@ test('client: admin list Load more appends the next page once, skips repeats, hi
     assert.strictEqual(ui.heading(), 'Cipher sats wins (3)');
     assert.strictEqual(btn.disabled, false);
     assert.strictEqual(btn._t, 'Load more');
+    assert.strictEqual(ui.host.children[ui.host.children.length - 1], btn.parentNode, 'button stays below the rows just loaded');
     await btn.onclick();
     sameJson(ui.calls[2].args, { cursor: c2 });
     sameJson(ui.cards().map(function (t) { return t.split(' ')[0]; }), ['@n_a', '@n_b', '@n_c', '@n_d']);

@@ -4032,6 +4032,7 @@ window.renderCipherWinsAdmin = async function(container) {
                         if (moreWrap.parentNode) moreWrap.parentNode.removeChild(moreWrap);
                         return;
                     }
+                    el.appendChild(moreWrap); // keep the button under the rows just added
                     moreBtn.disabled = false;
                     moreBtn.textContent = 'Load more';
                 } catch (e) {
