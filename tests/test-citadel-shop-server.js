@@ -1089,6 +1089,31 @@ test('status tells the client the per-building access', async function () {
     assert.deepStrictEqual(Object.keys(signedOut).sort(), ['buildOpen', 'open', 'signedOut', 'success']);
 });
 
+test('Premium launch signal: premium_config/settings.checkoutEnabled must be literally true, missing means not available', async function () {
+    const t0 = setup();
+    assert.strictEqual((await t0.svc.status(ctx(FREE))).premiumAvailable, false, 'no config doc');
+    for (const [val, want] of [[true, true], [false, false], ['true', false], [1, false]]) {
+        const t = setup();
+        t.db.store.set('premium_config/settings', { checkoutEnabled: val });
+        assert.strictEqual((await t.svc.status(ctx(FREE))).premiumAvailable, want, 'checkoutEnabled ' + JSON.stringify(val));
+    }
+    const t2 = setup();
+    t2.db.store.set('premium_config/settings', { lightningEnabled: true });
+    assert.strictEqual((await t2.svc.status(ctx(FREE))).premiumAvailable, false, 'field missing');
+});
+
+test('Premium not deployed: free player buys everyone parts and earns lesson parts; Premium parts refused on the server', async function () {
+    const t = setup({ config: { buildOpen: true } });
+    assert.strictEqual((await t.svc.status(ctx(FREE))).premiumAvailable, false);
+    assert.strictEqual((await buy(t, FREE, 'walls', 1)).success, true);
+    for (const id of ['turret', 'vault', 'keep']) assert.strictEqual((await buy(t, FREE, id, 1)).code, 'not_premium', id);
+    t.db.store.set('users/' + FREE, Object.assign(t.get('users/' + FREE), { citadel: { ownedStages: { walls: 1, vault: 1 }, lessonParts: { lesson_walls: true, lesson_vault: true, lesson_keep: true } } }));
+    assert.strictEqual((await buildPart(t, FREE, 'walls', 1)).success, true);
+    assert.strictEqual((await buildPart(t, FREE, 'vault', 1)).code, 'not_premium');
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).success, true);
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); console.log('✅ ' + t.name); passed++; }

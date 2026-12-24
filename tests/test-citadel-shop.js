@@ -21,7 +21,7 @@ const OLD = NOW - 30 * 86400000;
 // Server access answer used by the view tests (interim split, Dec 23).
 const ACCESS = { buildings: { walls: 'everyone', tower: 'everyone', turret: 'premium', vault: 'premium', keep: 'premium' },
     lessonParts: { lesson_walls: 'everyone', lesson_tower: 'everyone', lesson_turret: 'premium', lesson_vault: 'premium', lesson_keep: 'premium' } };
-function view(u, flags, extra) { return CS.computeView(u, Object.assign({ now: NOW, signedIn: true, flags: flags || CS.DEFAULT_FLAGS, open: true, buildOpen: true, access: ACCESS }, extra || {})); }
+function view(u, flags, extra) { return CS.computeView(u, Object.assign({ now: NOW, signedIn: true, flags: flags || CS.DEFAULT_FLAGS, open: true, buildOpen: true, access: ACCESS, premiumAvailable: true }, extra || {})); }
 function html(u, flags, extra) { return CS.renderHtml(view(u, flags, extra)); }
 
 const ALL_LESSONS = { lesson_walls: true, lesson_turret: true, lesson_vault: true, lesson_tower: true, lesson_keep: true };
@@ -151,7 +151,7 @@ test('closed shop (server open=false) disables buy and build with no buttons', (
     assert.ok(h.includes('data-cs-closed="1"') && h.includes('Start collecting parts Jan 3, 2027. Building opens later.'));
     assert.ok(!h.includes('Building opens Jan 3'), 'no promise that building opens on Jan 3');
     assert.ok(h.indexOf('Start collecting parts Jan 3, 2027') < h.indexOf('cs-progress'), 'banner is at the top');
-    const freeClosed = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, flags: CS.DEFAULT_FLAGS, open: false }));
+    const freeClosed = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, flags: CS.DEFAULT_FLAGS, open: false, access: ACCESS, premiumAvailable: true }));
     assert.ok(freeClosed.includes('data-cs-premium="1"') && freeClosed.includes('Get Premium'));
     assert.ok(freeClosed.includes('Get Premium to buy and build the parts marked Premium.'));
     assert.ok(!freeClosed.includes('when building opens'), 'Premium copy does not tie buying to building');
@@ -289,7 +289,7 @@ test('one server call on open, saved Premium first, server confirms', async () =
         firebase: { functions: () => ({ httpsCallable: name => payload => {
             calls.push(name);
             return Promise.resolve({ data: name === 'getCitadelShopStatus'
-                ? { success: true, premiumActive: true, premiumForParts: true, access: ACCESS, flags: { referralWeekPremiumBuy: false }, stages: {}, weekSpent: 0 }
+                ? { success: true, premiumActive: true, premiumForParts: true, premiumAvailable: true, access: ACCESS, flags: { referralWeekPremiumBuy: false }, stages: {}, weekSpent: 0 }
                 : { success: true } });
         } }) } };
     vm.createContext(ctx);
@@ -297,7 +297,7 @@ test('one server call on open, saved Premium first, server confirms', async () =
     const body = dom.node();
     const p = ctx.window.CitadelShop.render(body);
     const root = body.children[0];
-    assert.ok(root.innerHTML.includes('data-cs-premium="1"'), 'first paint uses the saved copy (not Premium)');
+    assert.ok(!root.innerHTML.includes('data-cs-premium="1"'), 'first paint: Premium not available until the server says so');
     await p;
     assert.deepStrictEqual(calls, ['getCitadelShopStatus']);
     assert.ok(!root.innerHTML.includes('data-cs-premium="1"'), 'server confirmed Premium');
@@ -354,7 +354,32 @@ test('part art: 90 files, 128 in lists, lazy, alt text, icon fallback, note kept
     assert.ok(h.includes('data-cs-all-parts="20"'), 'all 20 parts');
     assert.ok(src.includes("t.classList.contains('cs-art') && t.parentNode) t.parentNode.removeChild(t)"), 'missing picture falls back to icon');
     assert.ok(h.includes('Part pictures are subject to change.'));
-    ['index.html', 'quests.js'].forEach((f) => assert.ok(!read(f).includes('assets/citadel-parts'), f + ' does not preload part pictures'));
+    ['index.html', 'quests.js'].forEach((f) => assert.ok(!read(f).includes('assets/citadel-parts'), f + ' does not preload part pictures'));// ---------- Premium switched off or not deployed (Dec 23) ----------
+test('Premium not available: free player buys everyone parts, Premium parts locked with no Get Premium, price list, date or link', () => {
+    [undefined, false, 'true', 1].forEach(function (sig) {
+        const extra = { premiumAvailable: sig };
+        const v = view(free, null, extra);
+        const h = html(free, null, extra);
+        assert.strictEqual(v.showGetPremium, false, 'signal ' + sig);
+        assert.ok(!h.includes('data-cs-premium="1"'), 'no Get Premium button or link, signal ' + sig);
+        assert.ok(!h.includes('Get Premium') && !h.includes('id="csGetPremium"'));
+        assert.ok(!/\$\d/.test(h) && !h.includes('Founders'), 'no Premium prices');
+        assert.ok(h.includes('data-cs-buy="tower"'), 'everyone building still buyable');
+        v.parts.filter(p => p.access === 'premium' && !p.done).forEach(p => assert.strictEqual(p.action, 'locked'));
+        assert.ok(h.includes('data-cs-group="premium"'), 'Premium parts still shown, locked');
+    });
+    // Missing signal entirely (older server) is also "not available".
+    const h0 = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, open: true, buildOpen: true, access: ACCESS }));
+    assert.ok(!h0.includes('Get Premium') && !/\$\d/.test(h0));
+});
+
+test('Premium available: the normal Get Premium button shows for a free player', () => {
+    const h = html(free, null, { premiumAvailable: true });
+    assert.ok(h.includes('data-cs-premium="1"') && h.includes('Get Premium'));
+    assert.ok(src.includes('premiumAvailable = d.premiumAvailable === true;'), 'client takes the signal only from the server status');
+});
+
+
 });
 
 (async () => {

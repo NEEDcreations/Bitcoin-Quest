@@ -77,6 +77,10 @@
     var access = null;
     var premiumForParts = null;
     var emailVerifiedSrv = null;
+    // Premium launch signal from getCitadelShopStatus (premium_config/settings
+    // .checkoutEnabled). Missing or not true: Premium is not available, so no
+    // Get Premium button, Premium copy or prices are shown.
+    var premiumAvailable = false;
     function buildingAccess(id, acc) {
         acc = acc || access;
         var a = acc && acc.buildings && acc.buildings[id];
@@ -206,7 +210,8 @@
         return {
             premium: premium, premiumForParts: premParts, lapsed: lapsed, signedIn: signedIn, open: open, buildOpen: canBuild,
             emailUnverified: emailUnverified,
-            showGetPremium: !premParts,
+            premiumAvailable: (opt && typeof opt.premiumAvailable === 'boolean') ? opt.premiumAvailable : premiumAvailable === true,
+            showGetPremium: !premParts && ((opt && typeof opt.premiumAvailable === 'boolean') ? opt.premiumAvailable : premiumAvailable === true),
             hasPremiumParts: parts.some(function (p) { return p.access === 'premium'; }),
             referralWeek: f.referralWeekPremiumBuy === true,
             built: built, collected: collected, waiting: collected - built, partsDone: partsDone,
@@ -511,6 +516,7 @@
         if (d.access && typeof d.access === 'object') access = d.access;
         if (typeof d.premiumForParts === 'boolean') premiumForParts = d.premiumForParts;
         if (typeof d.emailVerified === 'boolean') emailVerifiedSrv = d.emailVerified;
+        premiumAvailable = d.premiumAvailable === true;
         if (typeof d.open === 'boolean') shopOpen = d.open;
         if (typeof d.buildOpen === 'boolean') buildOpen = d.buildOpen === true;
     }

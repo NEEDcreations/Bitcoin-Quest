@@ -332,6 +332,20 @@ function createCitadelShopService(deps) {
         };
     }
 
+    // Premium launch signal (Dec 23, 2026: the shop must be able to go live on
+    // Jan 3 with Premium switched off or not deployed). Premium checkout's own
+    // master switch, premium_config/settings.checkoutEnabled (PR #322), read by
+    // the Admin SDK. Only a literal true means Premium is available. Missing
+    // doc, missing field or a read error means not available.
+    async function premiumAvailable() {
+        try {
+            const snap = await db.collection('premium_config').doc('settings').get();
+            return !!(snap.exists && (snap.data() || {}).checkoutEnabled === true);
+        } catch (e) {
+            return false;
+        }
+    }
+
     function isOpen(flags, nowMs) { return nowMs >= OPENS_AT_MS || flags.openEarly === true; }
     // Building needs its own switch and an open shop.
     function isBuildOpen(flags, nowMs) { return !!flags && flags.buildOpen === true && isOpen(flags, nowMs); }
@@ -422,6 +436,9 @@ function createCitadelShopService(deps) {
             // Per-building and per-lesson-part access from the server catalog.
             access: accessMap(),
             emailVerified: emailOk(await emailVerifiedOf(uid)),
+            // Whether Premium can be bought. The client shows Get Premium only
+            // when this is true.
+            premiumAvailable: await premiumAvailable(),
             flags: { referralWeekPremiumBuy: flags.referralWeekPremiumBuy },
             open: isOpen(flags, nowMs),
             buildOpen: isBuildOpen(flags, nowMs),
