@@ -127,7 +127,7 @@
             '.bq-rail-fill{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}' +
             '.bq-rail-card h3{margin:0 0 10px;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
             '.bq-rail-card h3 small{font-size:.65rem;font-weight:700;letter-spacing:0;text-transform:none;color:var(--text-faint)}' +
-            '.bq-rail-card h3.bq-rail-lb-head{cursor:pointer;border-radius:6px;transition:color .15s ease}' +
+            '.bq-rail-card h3.bq-rail-lb-head{cursor:pointer;border-radius:6px;flex-wrap:wrap;row-gap:2px}transition:color .15s ease}' +
             '.bq-rail-card h3.bq-rail-lb-head:hover,.bq-rail-card h3.bq-rail-lb-head:focus-visible{color:var(--accent,#f7931a)}' +
             '.bq-rail-card h3.bq-rail-lb-head:focus-visible{outline:2px solid var(--accent,#f7931a);outline-offset:2px}' +
             '.bq-rail button.bq-rail-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border-radius:9px;cursor:pointer;color:var(--text);font-size:.92rem;font-weight:600;min-width:0;overflow:hidden}' +
@@ -228,7 +228,7 @@
         right.className = 'bq-rail';
         right.setAttribute('aria-label', 'Leaderboard, tools and Bitcoin');
         right.innerHTML =
-            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/Badges <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
+            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/<wbr>Badges <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>' +
                 '<button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>' +
                 '<button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>' +

@@ -20408,7 +20408,7 @@ function initBottomNav() {
         '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
         '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
         '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
-        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;max-width:100%;}' +
         '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
@@ -21809,7 +21809,7 @@ function exploreToolButton(id, label, icon, open) {
     btn.setAttribute('aria-label', label);
     btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
     var name = btn.querySelector('.explore-tool-label');
-    if (name) name.textContent = label;
+    if (name) name.textContent = id === 'exploreToolLb' ? label.replace('/', '/\u200B') : label;
     btn.addEventListener('click', function(ev) {
         ev.preventDefault();
         ev.stopPropagation();
