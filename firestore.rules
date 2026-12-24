@@ -3371,6 +3371,68 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ===== Faction Chats (Jan 3 launch) =====
+    // Every faction chat write (messages, reactions, deletes, pins) and every
+    // leadership write goes through the factionChatAction callable (Admin SDK).
+    // Clients can never create, change or delete any of these docs, so there is
+    // no client self-promotion and no client-side moderation path.
+    // Reads: admins (token claim) read all; a signed-in non-anonymous player
+    // reads only the chat of the faction on their profile RIGHT NOW (a faction
+    // switch loses the old chat on the next read). Before Jan 3, 2027 00:00 ET
+    // only admins read, unless faction_chat_meta/preview is enabled (written by
+    // the server on the staging project only).
+    function fcRealUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function fcLaunched() {
+      return request.time >= timestamp.value('2027-01-03T05:00:00Z')
+        || (request.auth.token.aud == 'bitcoin-quest-staging'
+            && exists(/databases/$(database)/documents/faction_chat_meta/preview)
+            && get(/databases/$(database)/documents/faction_chat_meta/preview).data.get('enabled', false) == true);
+    }
+    function fcMember(faction) {
+      return fcRealUser()
+        && faction in ['cyber_hornets', 'honey_badgers']
+        && fcLaunched()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('faction', '') == faction;
+    }
+
+    // Pin and chat meta for one faction.
+    match /faction_chats/{faction} {
+      allow read: if isAdmin() || fcMember(faction);
+      allow create, update, delete: if false;
+
+      match /messages/{msgId} {
+        allow read: if isAdmin() || fcMember(faction);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Monthly Leader and Officers, one doc per faction per ET month
+    // ({faction}__{YYYY-MM}). Same-faction players read who leads.
+    match /faction_leadership/{docId} {
+      allow read: if isAdmin()
+        || (resource.data.faction in ['cyber_hornets', 'honey_badgers'] && fcMember(resource.data.faction));
+      allow create, update, delete: if false;
+    }
+
+    // Staging preview flag. Server only (read by fcLaunched via get()).
+    // Copies of removed faction chat messages: admins only.
+    match /faction_chat_deleted/{copyId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Monthly faction top lists: server only.
+    match /faction_month_top/{periodKey} {
+      allow read, write: if false;
+    }
+
+    match /faction_chat_meta/{docId} {
+      allow read, write: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

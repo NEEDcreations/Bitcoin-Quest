@@ -1409,11 +1409,22 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         documentIdField,
         false
     );
+    // Faction chats: their messages, their reactions and reply quotes on
+    // other players' messages, pins of their messages, their Leader or
+    // Officer entry, and their rate windows.
+    const factionChatHandlers = require('./factionChats').createFactionChatHandlers({ db: db });
+    await factionChatHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
+
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.
     await deleteUserTree(batcher, db.collection('users').doc(uid), documentIdField);
     deletedDocs++;
+    await batcher.flush();
 
+    // Faction chats again, now that the profile is gone and no new faction
+    // chat post from this account can be accepted, to catch anything posted
+    // while the first pass ran. Safe to run twice.
+    await factionChatHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
     await batcher.flush();
     await deleteAuthUser(authApi, uid);
     await wipeCapsAndUserLimits(db, batcher, uid, documentIdField, {
