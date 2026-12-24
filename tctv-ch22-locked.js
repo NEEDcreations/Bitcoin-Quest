@@ -174,6 +174,7 @@
                 '<button type="button" id="ch22-locked-cta">See the Citadel</button></div>';
             if (root.getComputedStyle && root.getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
             wrap.appendChild(p);
+            fitPanel(p, wrap);
             // Nacho's "Tap me to ask a question" bubble is fixed at z-index 261 and sat over the card on phones.
             doc.body.classList.add('ch22-locked-open');
             p.querySelector('.ch22-locked-x').addEventListener('click', function () { hidePanel(true); });
@@ -186,6 +187,39 @@
         }
         if (focusIt) { try { p.querySelector('#ch22-locked-cta').focus(); } catch (e) {} }
     }
+    // Phones: the video container starts above the visible player (under the TV button rows), and
+    // #tctv-video-row clips it, which cut off the card's top edge and the X. Start the panel at the
+    // visible top (plus a small gap) and end it at the visible bottom.
+    function visibleBand(el) {
+        var r = el.getBoundingClientRect();
+        var top = Math.max(r.top, 0), bottom = Math.min(r.bottom, root.innerHeight || r.bottom);
+        var n = el.parentElement;
+        while (n && n !== doc.documentElement) {
+            var cs = root.getComputedStyle(n);
+            if (cs.overflow !== 'visible' || cs.overflowY !== 'visible') {
+                var pr = n.getBoundingClientRect();
+                top = Math.max(top, pr.top); bottom = Math.min(bottom, pr.bottom);
+            }
+            n = n.parentElement;
+        }
+        return { top: top - r.top, bottom: r.bottom - bottom };
+    }
+    function fitPanel(p, wrap) {
+        try {
+            var b = visibleBand(wrap);
+            p.style.top = (b.top > 0 ? Math.round(b.top) + 8 : 0) + 'px';
+            p.style.bottom = (b.bottom > 0 ? Math.round(b.bottom) : 0) + 'px';
+        } catch (e) {}
+    }
+    var refitTimer = null;
+    function refit() {
+        var p = doc.getElementById('ch22-locked-panel');
+        var wrap = doc.getElementById('tctv-video-container');
+        if (p && wrap) fitPanel(p, wrap);
+    }
+    root.addEventListener('resize', function () { clearTimeout(refitTimer); refitTimer = setTimeout(refit, 100); });
+    root.addEventListener('orientationchange', function () { clearTimeout(refitTimer); refitTimer = setTimeout(refit, 250); });
+
     function hidePanel(restoreFocus) {
         var p = doc.getElementById('ch22-locked-panel');
         if (p && p.parentNode) p.parentNode.removeChild(p);
