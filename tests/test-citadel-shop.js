@@ -18,7 +18,7 @@ vm.runInContext(src, sandbox, { filename: 'citadel-shop.js' });
 const CS = sandbox.window.CitadelShop;
 const NOW = Date.parse('2026-11-19T13:00:00Z');
 const OLD = NOW - 30 * 86400000;
-// Server access answer used by the view tests (interim split, Dec 23).
+// Server access answer used by the view tests (final split, Dec 23).
 const ACCESS = { buildings: { walls: 'everyone', tower: 'everyone', turret: 'premium', vault: 'premium', keep: 'premium' },
     lessonParts: { lesson_walls: 'everyone', lesson_tower: 'everyone', lesson_turret: 'premium', lesson_vault: 'premium', lesson_keep: 'premium' } };
 function view(u, flags, extra) { return CS.computeView(u, Object.assign({ now: NOW, signedIn: true, flags: flags || CS.DEFAULT_FLAGS, open: true, buildOpen: true, access: ACCESS, premiumAvailable: true }, extra || {})); }
