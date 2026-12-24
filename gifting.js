@@ -704,7 +704,14 @@ function _dismissGiftingChild(overlayOrId, reason) {
     if (reason !== 'back' && entry.pushed && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         entry.pushed = false;
         _giftingIgnorePop++;
-        try { history.back(); wentBack = true; } catch (err) { _giftingIgnorePop--; }
+        // popup-stack.js also hears this popstate. It would close whatever
+        // sheet is under this layer (the Inventory sheet lost its panel and
+        // left its full-screen backdrop, which froze the app until refresh).
+        try { window._btcPopupIgnorePop = (window._btcPopupIgnorePop || 0) + 1; } catch (ePop) { /* no window */ }
+        try { history.back(); wentBack = true; } catch (err) {
+            _giftingIgnorePop--;
+            try { window._btcPopupIgnorePop = Math.max(0, (window._btcPopupIgnorePop || 0) - 1); } catch (ePop2) { /* no window */ }
+        }
     }
     _finishGiftingChild(entry);
     return wentBack;

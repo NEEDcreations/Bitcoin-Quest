@@ -250,6 +250,13 @@
             ignorePop--;
             return;
         }
+        // A gifting layer (key picker, cipher window) closed itself with
+        // history.back(). That pop is not the user pressing Back, so leave the
+        // sheet underneath open.
+        if (root._btcPopupIgnorePop > 0) {
+            root._btcPopupIgnorePop--;
+            return;
+        }
         var document = doc();
         if (giftingChildOpen(document)) return;
         if (pushed > 0) pushed--;
