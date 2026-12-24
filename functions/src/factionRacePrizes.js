@@ -257,8 +257,83 @@ function winId(raceId, side, uid) {
     return 'frace_' + raceId + '_' + side + '_' + uid;
 }
 
+// Phil, Dec 23: keep the 121,000 pot and pay it over two calendar months
+// (the 100,000 monthly budget cannot fit it in one). Each recipient's share
+// becomes two cipher_wins rows. The odd sat, if any, goes to part 1:
+// part 1 = ceil(share / 2), part 2 = floor(share / 2). Both are whole sats
+// and add up to the share exactly.
+const INSTALLMENTS = 2;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+// Rewards, Dec 23: every claim costs the player a flat 10 sats (lnFee.js
+// LN_FEE_SATS), so splitting a small share charges it twice and an 11-sat
+// part cannot be claimed at all. A share under 200 sats is paid whole in
+// part 1, with no part 2 row. 200 and up splits. Same rule for both pots.
+const SMALL_SHARE_WHOLE_UNDER = 200;
+
+function splitInstallments(share) {
+    const n = Math.max(0, Math.floor(Number(share) || 0));
+    if (n < SMALL_SHARE_WHOLE_UNDER) return [n, 0];
+    const second = Math.floor(n / 2);
+    return [n - second, second];
+}
+
+function etMonthKey(ms) {
+    return require('./payoutAlerts').etMonthKey(ms);
+}
+
+function nextMonthKey(monthKey) {
+    const parts = String(monthKey).split('-').map(Number);
+    const y = parts[0], m = parts[1];
+    return m === 12 ? (y + 1) + '-01' : y + '-' + String(m + 1).padStart(2, '0');
+}
+
+// UTC instant of 00:00 America/New_York on the 1st of monthKey.
+// US Eastern is UTC-5 in winter and UTC-4 in summer; the 1st is never a
+// DST change day (changes happen on a Sunday), so pick the offset that
+// formats back to the 1st at 00:00.
+function etMonthStartMs(monthKey) {
+    const parts = String(monthKey).split('-').map(Number);
+    const y = parts[0], m = parts[1];
+    const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    for (const off of [5, 4]) {
+        const t = Date.UTC(y, m - 1, 1, off, 0);
+        const s = fmt.format(new Date(t));
+        if (s.slice(0, 10) === monthKey + '-01' && /[ ,]00:00$/.test(s)) return t;
+    }
+    throw new Error('cannot find ET month start for ' + monthKey);
+}
+
+// Installment plan fixed at approval time, from the ET month of approval.
+// Approval in January: part 1 in January, part 2 from February 1.
+function installmentPlan(approvedAtMs) {
+    const first = etMonthKey(approvedAtMs);
+    const second = nextMonthKey(first);
+    return { firstMonth: first, secondMonth: second, secondFromMs: etMonthStartMs(second) };
+}
+
+function monthLabel(monthKey) {
+    const parts = String(monthKey).split('-').map(Number);
+    return MONTHS[parts[1] - 1] + ' ' + parts[0];
+}
+
+function firstDayLabel(monthKey) {
+    const parts = String(monthKey).split('-').map(Number);
+    return MONTHS[parts[1] - 1] + ' 1, ' + parts[0];
+}
+
+// Part 1 keeps the original id, so a row from a single-payment approval
+// still counts as approved. Part 2 gets a fixed suffix.
+// Part 2 is created as 'scheduled' so code from before the split refuses it.
+const SCHEDULED_STATUS = 'scheduled';
+
+function installmentId(baseId, part) {
+    return part === 2 ? baseId + '_p2' : baseId;
+}
+
 module.exports = {
     FACTIONS, DEFAULTS, FLAIR_DAYS, FLAIR_MS, IDENTITY, FINISHER_BADGE, RACE_TARGET, MAX_POT,
     isFaction, other, readConfig, raceIdOf, decideWinner, truncateUid, publicName,
     tallyContributions, exclusionReason, splitPot, buildPot, buildBreakdown, announcementText, grantPatch, winId,
+    SMALL_SHARE_WHOLE_UNDER, SCHEDULED_STATUS, INSTALLMENTS, splitInstallments, etMonthKey, nextMonthKey, etMonthStartMs, installmentPlan, monthLabel, firstDayLabel, installmentId,
 };

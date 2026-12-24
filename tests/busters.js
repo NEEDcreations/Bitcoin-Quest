@@ -388,7 +388,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes('referral-tiers.js?v=20261209_v2804'));
     assert.ok(html.includes('ranking.js?v=20261220_v2878'));
     assert.ok(!html.includes('ranking.js?v=20261210_v2860'));
-    assert.ok(html.includes('faction-race-prizes.js?v=20261216_v2861'));
+    assert.ok(html.includes('faction-race-prizes.js?v=20261223_v2890'));
     assert.ok(!html.includes('faction-race-prizes.js?v=20261105_v2505'));
     assert.ok(!html.includes('ranking.js?v=20261125_v2694'));
     assert.ok(!html.includes('ranking.js?v=20261119_v2683'));
@@ -835,7 +835,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.notStrictEqual(swVersion[1], 'v2605');
     assert.notStrictEqual(swVersion[1], 'v2604');
     assert.notStrictEqual(swVersion[1], 'v2589');
-    assert.ok(html.includes('faction-race-prizes.js?v=20261216_v2861'));
+    assert.ok(html.includes('faction-race-prizes.js?v=20261223_v2890'));
 });
 
 

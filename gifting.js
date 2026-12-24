@@ -2513,7 +2513,7 @@ async function _renderMyWins(el) {
     try {
         var res = await _callCF('listMyCipherWins', {});
         var wins = (res.data && res.data.wins) || [];
-        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown'; });
+        var open = wins.filter(function(w) { return w.status === 'claimable' || w.status === 'pending' || w.status === 'paying' || w.status === 'unknown' || (w.status === 'held_budget' && w.factionInstallments === 2) || (w.status === 'scheduled' && w.factionInstallments === 2 && w.factionInstallment === 2); });
         if (!open.length) { el.innerHTML = ''; return; }
         el.innerHTML = '';
         var h = document.createElement('div');
@@ -2530,14 +2530,43 @@ async function _renderMyWins(el) {
             t.textContent = (w.amount || 0).toLocaleString() + ' sats';
             var s = document.createElement('div');
             s.style.cssText = 'font-size:0.72rem;color:var(--text-muted);';
-            if (w.status === 'claimable') s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — ready to claim';
+            var factionLocked = w.factionInstallments === 2 && w.factionInstallment === 2 && (w.factionLocked === true || !w.factionClaimableFromMs || Date.now() < w.factionClaimableFromMs);
+            if (w.factionInstallments === 2 && w.factionSinglePayment === true) {
+                t.textContent = (w.amount || 0).toLocaleString() + ' sats · faction race prize';
+                if (w.status === 'paying') s.textContent = 'Payment in progress';
+                else if (w.status === 'unknown') s.textContent = 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
+                else if (w.status === 'held_budget') s.textContent = 'This month\'s sats payouts couldn\'t fit this prize, so it is saved and can be claimed after the 1st.';
+                else if (w.status === 'claimable') s.textContent = 'Ready to claim now.';
+                else s.textContent = 'Phil pays this prize.';
+            }
+            else if (w.factionInstallments === 2) {
+                var monthName = function(k) {
+                    var M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+                    var p = String(k || '').split('-');
+                    return M[Number(p[1]) - 1] ? M[Number(p[1]) - 1] + ' ' + p[0] : '';
+                };
+                t.textContent = (w.amount || 0).toLocaleString() + ' sats · faction race prize, part ' + w.factionInstallment + ' of 2';
+                var share = 'Your share is ' + (w.factionShareSats || 0).toLocaleString() + ' sats, paid in two parts. ';
+                if (w.status === 'paying') s.textContent = share + 'Payment in progress';
+                else if (w.status === 'unknown') s.textContent = share + 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
+                else if (w.status === 'held_budget') s.textContent = share + 'This month\'s sats payouts couldn\'t fit this part, so it is saved and can be claimed after the 1st.';
+                else if (w.factionInstallment === 2 && factionLocked) {
+                    var from = w.factionClaimableFromMs ? new Date(w.factionClaimableFromMs).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) : '';
+                    s.textContent = share + 'Part 2 can be claimed from ' + (from || ('the 1st of ' + (monthName(w.factionSecondMonth) || 'next month'))) + ' (Eastern time).';
+                } else if (w.status === 'claimable' || w.status === 'scheduled') {
+                    s.textContent = share + (w.factionInstallment === 1 ? 'Part 1 is ready to claim now (' + (monthName(w.factionFirstMonth) || 'this month') + '). Part 2 opens on the 1st of ' + (monthName(w.factionSecondMonth) || 'next month') + '.' : 'Part 2 is ready to claim.');
+                } else s.textContent = share + 'Phil pays this part.';
+            }
+            else if (w.status === 'claimable') s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — ready to claim';
             else if (w.status === 'paying') s.textContent = 'Payment in progress';
             else if (w.status === 'unknown') s.textContent = 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
             else s.textContent = 'Cipher ' + (w.cipherLabel || '') + ' — Phil pays prizes of 1,000 sats and up';
             mid.appendChild(t);
             mid.appendChild(s);
             card.appendChild(mid);
-            if (w.status === 'claimable' && window._satsDisabled !== true) {
+            var heldReady = w.status === 'held_budget';
+            var scheduledReady = w.status === 'scheduled' && w.factionInstallments === 2 && w.factionInstallment === 2;
+            if ((w.status === 'claimable' || heldReady || scheduledReady) && !factionLocked && window._satsDisabled !== true) {
                 var b = _btn('Claim');
                 b.onclick = function() { window.showCipherClaim(w); };
                 card.appendChild(b);
@@ -3906,7 +3935,17 @@ window.renderCipherWinsAdmin = async function(container) {
             el.appendChild(none);
             return;
         }
-        wins.forEach(function(w) {
+        // Each render gets a number; a "Load more" answer from an older render is dropped.
+        var renderId = (el._cipherWinsRenderId = (el._cipherWinsRenderId || 0) + 1);
+        var seen = {};
+        var shown = 0;
+        function addWins(rows) {
+        rows.forEach(function(w) {
+            if (w && w.id) {
+                if (seen[w.id]) return;
+                seen[w.id] = true;
+            }
+            shown++;
             var card = document.createElement('div');
             card.style.cssText = 'padding:10px;margin-bottom:8px;border:1px solid var(--border,#333);border-radius:10px;font-size:0.78rem;';
             var line = document.createElement('div');
@@ -3938,7 +3977,16 @@ window.renderCipherWinsAdmin = async function(container) {
                 held.textContent = 'Payment not confirmed. Check the wallet before marking this paid.';
                 card.appendChild(held);
             }
-            if (w.status !== 'paid' || w.announced !== true) {
+            var part2Waiting = w.part2NotOpen === true || (w.source === 'faction_race' && Number(w.installment) === 2 && !(Number(w.claimableFromMs) > 0 && Date.now() >= Number(w.claimableFromMs)));
+            if (w.source === 'faction_race' && Number(w.installment) === 2 && w.status !== 'paid') {
+                var when = document.createElement('div');
+                when.style.cssText = 'color:var(--text-muted);margin-top:4px;';
+                when.textContent = 'Faction race prize, part 2 of 2' + (Number(w.claimableFromMs) > 0
+                    ? ': payable from ' + new Date(Number(w.claimableFromMs)).toLocaleDateString('en-US', { timeZone: 'America/New_York', month: 'long', day: 'numeric', year: 'numeric' }) + ' (Eastern time).'
+                    : ': no start date, do not pay.');
+                card.appendChild(when);
+            }
+            if (!part2Waiting && (w.status !== 'paid' || w.announced !== true)) {
                 var b = _btn(w.status === 'paid' ? 'Post Nacho message' : 'Mark paid');
                 b.style.marginTop = '8px';
                 b.onclick = async function() {
@@ -3956,6 +4004,51 @@ window.renderCipherWinsAdmin = async function(container) {
             }
             el.appendChild(card);
         });
+        }
+        addWins(wins);
+        var nextCursor = (res.data && res.data.nextCursor) || null;
+        if (nextCursor) {
+            var moreWrap = document.createElement('div');
+            moreWrap.style.cssText = 'margin:4px 0 8px;';
+            var moreErr = document.createElement('div');
+            moreErr.style.cssText = 'color:#ef4444;font-size:0.8rem;margin-bottom:6px;display:none;';
+            var moreBtn = _btn('Load more');
+            var loadingMore = false;
+            var loadMore = async function() {
+                if (loadingMore) return;
+                loadingMore = true;
+                moreBtn.disabled = true;
+                moreBtn.textContent = 'Loading…';
+                moreErr.style.display = 'none';
+                moreErr.textContent = '';
+                try {
+                    var more = await _callCF('adminListCipherWins', { cursor: nextCursor });
+                    if (el._cipherWinsRenderId !== renderId) return;
+                    addWins((more.data && more.data.wins) || []);
+                    nextCursor = (more.data && more.data.nextCursor) || null;
+                    h.textContent = 'Cipher sats wins (' + shown + ')';
+                    loadingMore = false;
+                    if (!nextCursor) {
+                        if (moreWrap.parentNode) moreWrap.parentNode.removeChild(moreWrap);
+                        return;
+                    }
+                    el.appendChild(moreWrap); // keep the button under the rows just added
+                    moreBtn.disabled = false;
+                    moreBtn.textContent = 'Load more';
+                } catch (e) {
+                    if (el._cipherWinsRenderId !== renderId) return;
+                    loadingMore = false;
+                    moreErr.textContent = 'Could not load more wins. ' + ((e && e.message) || '');
+                    moreErr.style.display = 'block';
+                    moreBtn.disabled = false;
+                    moreBtn.textContent = 'Try again';
+                }
+            };
+            moreBtn.onclick = loadMore;
+            moreWrap.appendChild(moreErr);
+            moreWrap.appendChild(moreBtn);
+            el.appendChild(moreWrap);
+        }
     } catch (e) {
         el.innerHTML = '<div style="color:#ef4444;font-size:0.8rem;">Could not load wins. ' + _esc(e.message || '') + '</div>';
     }
