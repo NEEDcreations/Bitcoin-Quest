@@ -836,6 +836,40 @@ function _bqBindProfilePicExpand(modal) {
     });
     if (img.complete) { if (img.naturalWidth) enable(); else disable(); }
 }
+// With a profile opened from chat (#17): closing the viewer must close only
+// the viewer. popup-stack.js closes it on Escape and Back, but #17's Escape
+// handler then closes the profile, and app.js minimizes chat on the popstate
+// that follows (a real Back, or the history.back() from X, the dark area or
+// Escape).
+(function() {
+    if (window._bqViewerChatFitBound || !window.addEventListener) return;
+    window._bqViewerChatFitBound = true;
+    // Escape: window capture runs before popup-stack.js and #17 (document
+    // capture). Close only the viewer through its own close.
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        if (!window._chatOverlayOpen) return;
+        var v = document.getElementById('profilePicViewer');
+        if (!v) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        _bqCloseProfilePicViewer(v);
+    }, true);
+    // popstate, window capture, first: remember that this pop belongs to the
+    // viewer. Nothing is stopped here, so popup-stack.js and #17 still run.
+    window.addEventListener('popstate', function() {
+        window._bqViewerPopKeepChat = !!(window._chatOverlayOpen &&
+            (document.getElementById('profilePicViewer') || window._bqViewerSelfPop));
+    }, true);
+    // popstate, bubble: runs after popup-stack.js (loaded before the bundle) and
+    // before app.js (later in the bundle). The viewer is already closed and
+    // popup-stack.js has updated its counters; stop app.js from minimizing chat.
+    window.addEventListener('popstate', function(e) {
+        if (!window._bqViewerPopKeepChat) return;
+        window._bqViewerPopKeepChat = false;
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    });
+})();
 // PROFILE_PIC_VIEWER_END
 
 window.showUserProfile = function(uid) {
