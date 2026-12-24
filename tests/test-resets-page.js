@@ -33,15 +33,49 @@ test('page picks the same BIP as the server for 160 weeks', () => {
     for (let w = 0; w < 160; w++) {
         const key = questBoard.weekKey(start + w * 7 * 86400000);
         assert.strictEqual(pageBip(key)[0], bip.bipForWeek(key).number, key);
+        assert.strictEqual(JSON.stringify(sandbox.window.__bqBipCycleInfo(key)), JSON.stringify(bip.cycleInfo(key)), key);
     }
 });
 
+test('page rotation constants match the server', () => {
+    const order = vm.runInNewContext(script.match(/var ORDER = (\[[^\]]*\]);/)[1]);
+    assert.strictEqual(JSON.stringify(order), JSON.stringify(bip.CYCLE_ORDER.map((id) => bip.bipById(id).number)));
+    assert.ok(script.includes("LAUNCH_WEEK = '" + bip.LAUNCH_WEEK + "', ANCHOR = '" + bip.CYCLE_ANCHOR_WEEK +
+        "', START = '" + bip.ORDER_START_WEEK + "', SHOWN = " + bip.SHOWN_BEFORE_START));
+});
+
 test('static fallback rows match the server', () => {
-    const rows = html.match(/<tbody id="bipScheduleRows">([\s\S]*?)<\/tbody>/)[1];
-    const re = /<td class="when">(\d{4}-\d{2}-\d{2})<\/td><td>BIP (\d+) /g;
-    let m, n = 0;
-    while ((m = re.exec(rows))) { assert.strictEqual(Number(m[2]), bip.bipForWeek(m[1]).number, m[1]); n++; }
-    assert.ok(n >= 6);
+    ['bipScheduleRows', 'bipPastRows'].forEach((id) => {
+        const rows = html.match(new RegExp('<tbody id="' + id + '">([\\s\\S]*?)<\\/tbody>'))[1];
+        const re = /<td class="when">(\d{4}-\d{2}-\d{2})[\s\S]*?<small>([^<]*)<\/small><\/td><td>BIP (\d+) /g;
+        let m, n = 0;
+        while ((m = re.exec(rows))) {
+            const c = bip.cycleInfo(m[1]);
+            assert.strictEqual(Number(m[3]), bip.bipForWeek(m[1]).number, m[1]);
+            assert.strictEqual(m[2], c ? 'Cycle ' + c.cycle + ' · ' + c.position + ' of ' + c.length
+                : (m[1] === bip.LAUNCH_WEEK ? 'Launch week' : 'Repeat week'), m[1]);
+            n++;
+        }
+        assert.ok(n >= 6, id);
+    });
+});
+
+test('rendered page shows this week, the next 7, and every past week', () => {
+    ['2026-12-27T17:00:00Z', '2026-12-28T04:59:00Z', '2026-12-28T05:01:00Z', '2027-01-04T05:01:00Z', '2027-07-05T12:00:00Z'].forEach((iso) => {
+        const now = Date.parse(iso);
+        const els = { bipScheduleRows: {}, bipPastRows: {}, bipPastCount: {} };
+        class FakeDate extends Date { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } }
+        vm.runInNewContext(script, { window: {}, document: { getElementById: (id) => els[id] || null }, Intl, Date: FakeDate });
+        const week = bip.weekKeyAt(now);
+        const keys = (h) => [...h.matchAll(/class="when">(\d{4}-\d{2}-\d{2})/g)].map((x) => x[1]);
+        const next = keys(els.bipScheduleRows.innerHTML);
+        const past = keys(els.bipPastRows.innerHTML);
+        assert.strictEqual(next.length, 8, iso);
+        assert.strictEqual(next[0], week, iso);
+        assert.strictEqual(past[past.length - 1], bip.LAUNCH_WEEK, iso);
+        assert.strictEqual(String(past.length), els.bipPastCount.textContent, iso);
+        assert.ok(past.every((k) => k < week), iso);
+    });
 });
 
 test('streak target and title length match the page', () => {
