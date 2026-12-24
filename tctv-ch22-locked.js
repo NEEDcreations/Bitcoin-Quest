@@ -16,7 +16,8 @@
     var ENTRY_ID = 'ch22-locked';
     var NAME = '[REDACTED]';
     var LABEL = 'Locked for Premium members';
-    var LAUNCH = 'Premium launches January 3, 2027';
+    // Launch date switch: window.BQ_LAUNCH_DATE_PUBLIC (set in index.html / 404.html). Only true shows the date.
+    var LAUNCH = root.BQ_LAUNCH_DATE_PUBLIC === true ? 'Premium launches January 3, 2027' : 'Premium is coming soon';
     var ARIA = 'Channel 22, redacted, locked for Premium members';
     var LOCK = '\uD83D\uDD12';
     var GUIDE_ATTR = 'data-ch22-locked-guide';
