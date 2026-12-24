@@ -323,7 +323,7 @@ await test('G2 service worker and cache-buster pins bumped to v2882 for ship', (
     // Ship: sw.js is btc-archive-v2882 and every pin that loads a file changed by PR A is 20261220_v2882.
     const fs = require('fs');
     const rd = (f) => fs.readFileSync(require('path').join(root, f), 'utf8');
-    assert.ok(rd('sw.js').includes("const CACHE_NAME = 'btc-archive-v2884'"), 'sw.js CACHE_NAME is btc-archive-v2884');
+    assert.ok(rd('sw.js').includes("const CACHE_NAME = 'btc-archive-v2886'"), 'sw.js CACHE_NAME is btc-archive-v2886');
     const pins = {
         'index.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
         '404.html': ['bundle.min.js', 'quests.js', 'beats.js', 'notifications.js', 'gifting.js', 'ranking.js', 'global-chat.js', 'reset-reminder-ui.js'],
