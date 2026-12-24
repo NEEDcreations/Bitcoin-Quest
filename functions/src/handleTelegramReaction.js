@@ -710,6 +710,7 @@ async function findMappedChatDocs(db, chatId, messageId) {
     for (const d of (q && q.docs) || []) {
         const data = d.data() || {};
         if (data.source === 'telegram') continue;
+        if (String(d.id).startsWith('tg_')) continue;
         if (data.telegramChatId && String(data.telegramChatId) !== String(chatId)) continue;
         refs.push(d.ref);
     }
@@ -736,6 +737,7 @@ async function findMappedChatDocs(db, chatId, messageId) {
 function stillMapped(ref, data, chatId, messageId) {
     const direct = deterministicDocId(chatId, messageId);
     if (direct && (ref.id === direct || ref.id === direct + ALT_DOC_SUFFIX)) return data.source === 'telegram';
+    if (String(ref.id).startsWith('tg_') && data.source !== 'telegram') return false;
     if (data.source === 'telegram') return data.tgMsgId != null && String(data.tgMsgId) === String(messageId);
     if (data.telegramMsgId == null || String(data.telegramMsgId) !== String(messageId)) return false;
     if (data.telegramChatId && String(data.telegramChatId) !== String(chatId)) return false;

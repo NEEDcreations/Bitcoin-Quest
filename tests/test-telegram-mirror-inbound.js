@@ -25,7 +25,7 @@ function createFakeDb(initial, opts) {
             const ex = store.has(p);
             return { id: p.split('/').pop(), exists: ex, ref: ref(p), data: () => ex ? JSON.parse(JSON.stringify(store.get(p))) : undefined };
         },
-        async set(d) { store.set(p, JSON.parse(JSON.stringify(d))); },
+        async set(d) { if (o.failChatSets && p.startsWith('global_chat/')) throw new Error('UNAVAILABLE'); store.set(p, JSON.parse(JSON.stringify(d))); },
         async update(patch) {
             if (o.failWrites) throw new Error('UNAVAILABLE');
             if (!store.has(p)) throw new Error('NOT_FOUND');
@@ -56,7 +56,7 @@ function createFakeDb(initial, opts) {
             if (o.failWrites) throw new Error('UNAVAILABLE');
             const tx = {
                 get: (r) => r.get(),
-                set: (r, d) => { store.set(r.path, JSON.parse(JSON.stringify(d))); },
+                set: (r, d) => { if (o.failChatSets && r.path.startsWith('global_chat/')) throw new Error('UNAVAILABLE'); store.set(r.path, JSON.parse(JSON.stringify(d))); },
                 update: (r, patch) => {
                     const cur = store.get(r.path); if (!cur) throw new Error('NOT_FOUND');
                     for (const [k, v] of Object.entries(patch)) cur[k] = (v && v.__inc != null) ? (Number(cur[k]) || 0) + v.__inc : JSON.parse(JSON.stringify(v));
@@ -438,6 +438,239 @@ test('HTTP handler source: transient -> 500, wrong secret -> 200 with no work, n
 
 test('allowed_updates lists message, edited_message, channel_post, message_reaction, message_reaction_count', () => {
     assert.deepStrictEqual(I.ALLOWED_UPDATES, ['message', 'edited_message', 'channel_post', 'message_reaction', 'message_reaction_count']);
+});
+
+
+// ---------- v2 review tests ----------
+const reqOf = (body, secret) => ({ method: 'POST', headers: secret === undefined ? { 'x-telegram-bot-api-secret-token': SECRET } : (secret === null ? {} : { 'x-telegram-bot-api-secret-token': secret }), body });
+const withId = (u, id) => Object.assign({ update_id: id }, u);
+const chatDocs = (db) => [...db._store.keys()].filter((k) => k.startsWith('global_chat/'));
+
+test('v2 false file type: HTML bytes labelled image/png are not stored; caption kept, no caption skipped', async () => {
+    const db = dbWithConfig();
+    const d = deps(db, { fetch: createFakeFetch(Object.assign({}, FILES, { d1: { path: 'documents/a.png' } }), { downloadContent: HTML }) });
+    const r1 = await I.processUpdate(msg(30001, from(OTHER), { document: { file_id: 'd1', mime_type: 'image/png' }, caption: 'look' }), d);
+    assert.strictEqual(r1.created, true);
+    const a = db._store.get(gdoc(CHAT, 30001)); assert.strictEqual(a.text, 'look'); assert.ok(!a.imageUrl && !a.gifUrl);
+    const r2 = await I.processUpdate(msg(30002, from(OTHER), { photo: [{ file_id: 'p1' }] }), d);
+    assert.strictEqual(r2.skipped, 'empty_or_media_unavailable');
+    assert.strictEqual(d.bucket._saved.length, 0);
+});
+
+test('v2 stored extension and Content-Type come only from the bytes (PNG bytes named .jpg)', async () => {
+    const db = dbWithConfig();
+    const d = deps(db, { fetch: createFakeFetch({ p1: { path: 'photos/file_1.jpg' } }, { downloadContent: PNG }) });
+    await I.processUpdate(msg(30003, from(OTHER), { photo: [{ file_id: 'p1' }] }), d);
+    assert.strictEqual(d.bucket._saved.length, 1);
+    assert.ok(d.bucket._saved[0].objectPath.endsWith('.png'), d.bucket._saved[0].objectPath);
+    assert.strictEqual(d.bucket._saved[0].contentType, 'image/png');
+    for (const [buf, t] of [[JPEG, 'jpg'], [PNG, 'png'], [GIF, 'gif'], [WEBP, 'webp']]);
+    assert.strictEqual(I.detectImageType(MP4), null);
+    assert.strictEqual(I.detectImageType(HTML), null);
+    assert.strictEqual(I.detectImageType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), null);
+});
+
+test('v2 animations: MP4 keeps caption only; a real GIF animation is stored as .gif', async () => {
+    const db = dbWithConfig();
+    const d = deps(db);
+    await I.processUpdate(msg(30004, from(OTHER), { animation: { file_id: 'a1' } }), d);
+    assert.ok(!db._store.has(gdoc(CHAT, 30004)), 'MP4 animation without caption is skipped');
+    const d2 = deps(db, { fetch: createFakeFetch({ a1: { path: 'animations/a.mp4' } }, { downloadContent: GIF }) });
+    await I.processUpdate(msg(30005, from(OTHER), { animation: { file_id: 'a1' }, caption: 'gif' }), d2);
+    const a = db._store.get(gdoc(CHAT, 30005)); assert.ok(a.gifUrl && a.gifUrl.includes('.gif'));
+    assert.strictEqual(d2.bucket._saved[0].contentType, 'image/gif');
+});
+
+test('v2 oversized sticker: declared sticker size over 10 MB is not downloaded; caption kept', async () => {
+    const db = dbWithConfig(); const d = deps(db);
+    const r = await I.processUpdate(msg(30006, from(OTHER), { sticker: { file_id: 's1', emoji: '😀', file_size: 11 * 1024 * 1024 }, caption: 'big sticker' }), d);
+    assert.strictEqual(r.created, true);
+    assert.strictEqual(d.fetch.calls.length, 0, 'no getFile or download');
+    const a = db._store.get(gdoc(CHAT, 30006)); assert.strictEqual(a.text, 'big sticker'); assert.ok(!a.imageUrl);
+    const r2 = await I.processUpdate(msg(30007, from(OTHER), { sticker: { file_id: 's1', emoji: '😀', file_size: 11 * 1024 * 1024 } }), d);
+    assert.strictEqual(r2.skipped, 'empty_or_media_unavailable', 'no caption: skipped');
+    assert.strictEqual(d.fetch.calls.length, 0, 'no getFile or download');
+});
+
+test('v2 oversized file: getFile file_size over 10 MB skips the download', async () => {
+    const db = dbWithConfig();
+    const base = createFakeFetch(FILES);
+    const f = async (url, o) => {
+        if (url.endsWith('/getFile')) { f.calls.push('getFile'); return { ok: true, status: 200, json: async () => ({ ok: true, result: { file_path: 'photos/x.jpg', file_size: 15 * 1024 * 1024 } }) }; }
+        f.calls.push('download'); return base(url, o);
+    };
+    f.calls = [];
+    const d = deps(db, { fetch: f });
+    const r = await I.processUpdate(msg(30008, from(OTHER), { photo: [{ file_id: 'p1' }], caption: 'huge' }), d);
+    assert.strictEqual(r.created, true);
+    assert.deepStrictEqual(f.calls, ['getFile']);
+    assert.ok(!db._store.get(gdoc(CHAT, 30008)).imageUrl);
+});
+
+test('v2 stream passing 10 MB stops reading and cancels; nothing stored', async () => {
+    const db = dbWithConfig();
+    const big = Buffer.concat([JPEG, Buffer.alloc(11 * 1024 * 1024, 3)]);
+    const d = deps(db, { fetch: createFakeFetch(FILES, { downloadContent: big }) });
+    const r = await I.processUpdate(msg(30009, from(OTHER), { photo: [{ file_id: 'p1' }], caption: 'stream' }), d);
+    assert.strictEqual(r.created, true);
+    assert.strictEqual(d.bucket._saved.length, 0);
+    assert.ok(!db._store.get(gdoc(CHAT, 30009)).imageUrl);
+    // unit: reader stops early and cancels
+    let reads = 0, cancelled = false;
+    const chunk = new Uint8Array(1024 * 1024);
+    const res = { body: { getReader: () => ({ async read() { reads++; return { done: false, value: chunk }; }, async cancel() { cancelled = true; } }) } };
+    const out = await I.readBodyLimited(res, 10 * 1024 * 1024);
+    assert.strictEqual(out.tooBig, true); assert.strictEqual(cancelled, true); assert.ok(reads <= 11, 'reads ' + reads);
+    // content-length over the limit: not read at all
+    let got = false;
+    const res2 = { headers: { get: () => String(20 * 1024 * 1024) }, body: { cancel: async () => {}, getReader: () => ({ async read() { got = true; return { done: true }; } }) } };
+    assert.strictEqual((await I.readBodyLimited(res2, 10 * 1024 * 1024)).tooBig, true);
+    assert.strictEqual(got, false);
+});
+
+test('v2 same update twice through the webhook: one doc, second is a duplicate', async () => {
+    const db = dbWithConfig(); const d = deps(db);
+    const u = withId(msg(30010, from(PHIL), { text: 'twice' }), 900001);
+    const a = await I.handleWebhookRequest(reqOf(u), d);
+    const b = await I.handleWebhookRequest(reqOf(u), d);
+    assert.strictEqual(a.status, 200); assert.strictEqual(b.status, 200);
+    assert.deepStrictEqual(chatDocs(db), [gdoc(CHAT, 30010)]);
+});
+
+test('v2 wrong or missing secret: 200, no reads, writes, downloads or rate counts', async () => {
+    for (const secret of ['wrong-secret', null]) {
+        const db = dbWithConfig(); const d = deps(db);
+        const before = db._store.size;
+        const r = await I.handleWebhookRequest(reqOf(withId(msg(30011, from(PHIL), { photo: [{ file_id: 'p1' }] }), 900002), secret), d);
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(db._store.size, before);
+        assert.strictEqual(d.fetch.calls.length, 0);
+    }
+    const db = dbWithConfig(); const d = deps(db, { env: { TG_BOT_TOKEN: TOKEN } });
+    const before = db._store.size;
+    assert.strictEqual((await I.handleWebhookRequest(reqOf(msg(30012, from(PHIL), { text: 'x' })), d)).status, 200);
+    assert.strictEqual(db._store.size, before, 'unset secret rejects');
+    assert.strictEqual((await I.handleWebhookRequest({ method: 'GET', headers: {} }, deps(db))).status, 405);
+});
+
+test('v2 anonymous admin post stays "Telegram"; reaction from someone other than Phil is ignored', async () => {
+    const db = dbWithConfig({ 'global_chat/g1': { text: 'from app', uid: 'u1', telegramMsgId: '30020', telegramChatId: String(CHAT) } });
+    const d = deps(db);
+    await I.handleWebhookRequest(reqOf(msg(30013, { id: ANON_BOT, is_bot: true, username: 'GroupAnonymousBot', first_name: 'Group' }, { sender_chat: { id: CHAT }, text: 'anon' })), d);
+    const an = db._store.get(gdoc(CHAT, 30013));
+    assert.strictEqual(an.uid, 'tg_' + ANON_BOT); assert.strictEqual(an.name, 'Telegram');
+    await I.handleWebhookRequest(reqOf(react(30020, from(OTHER), [], ['🔥'])), d);
+    await I.handleWebhookRequest(reqOf({ message_reaction: { chat: { id: CHAT }, message_id: 30020, actor_chat: { id: CHAT }, old_reaction: [], new_reaction: [{ type: 'emoji', emoji: '🔥' }] } }), d);
+    assert.ok(!db._store.get('global_chat/g1').reactions || !Object.keys(db._store.get('global_chat/g1').reactions).length);
+    await I.handleWebhookRequest(reqOf(react(30020, from(PHIL), [], ['🔥'])), d);
+    assert.deepStrictEqual(db._store.get('global_chat/g1').reactions, { '🔥': [PHIL_UID] }, 'Phil reaction on a Global-origin message still shows');
+});
+
+test('v2 client-made tg_ doc: not a duplicate, copy goes to alternate id, reactions never touch the client doc', async () => {
+    const squat = { text: 'mine', uid: 'u5', name: 'Someone' };
+    const db = dbWithConfig({ [gdoc(CHAT, 30030)]: squat, 'global_chat/g2': { text: 'app', uid: 'u1', telegramMsgId: '30031', telegramChatId: String(CHAT) }, [gdoc(CHAT, 30031)]: Object.assign({}, squat) });
+    const d = deps(db);
+    const r = await I.processUpdate(msg(30030, from(OTHER), { text: 'real telegram post' }), d);
+    assert.strictEqual(r.created, true);
+    assert.deepStrictEqual(db._store.get(gdoc(CHAT, 30030)), squat, 'client doc untouched');
+    const alt = db._store.get(gdoc(CHAT, 30030) + '_m');
+    assert.ok(alt && alt.source === 'telegram' && alt.text === 'real telegram post');
+    const again = await I.processUpdate(msg(30030, from(OTHER), { text: 'real telegram post' }), d);
+    assert.strictEqual(again.skipped, 'duplicate');
+    // reaction on the Telegram post goes to the alternate copy only
+    await I.processUpdate(react(30030, from(PHIL), [], ['👍']), d);
+    assert.deepStrictEqual(db._store.get(gdoc(CHAT, 30030) + '_m').reactions, { '👍': [PHIL_UID] });
+    assert.ok(!db._store.get(gdoc(CHAT, 30030)).reactions);
+    // reaction on a Global-origin message whose tg_ id is squatted goes to the app message
+    await I.processUpdate(react(30031, from(PHIL), [], ['👍']), d);
+    assert.deepStrictEqual(db._store.get('global_chat/g2').reactions, { '👍': [PHIL_UID] });
+    assert.ok(!db._store.get(gdoc(CHAT, 30031)).reactions);
+    // edit reaches the alternate copy
+    await I.processUpdate({ edited_message: msg(30030, from(OTHER), { text: 'edited' }).message }, d);
+    assert.strictEqual(db._store.get(gdoc(CHAT, 30030) + '_m').text, 'edited');
+    assert.strictEqual(db._store.get(gdoc(CHAT, 30030)).text, 'mine');
+    // both ids squatted: skipped and logged
+    const db2 = dbWithConfig({ [gdoc(CHAT, 30032)]: squat, [gdoc(CHAT, 30032) + '_m']: squat });
+    const r2 = await I.processUpdate(msg(30032, from(OTHER), { text: 'x' }), deps(db2));
+    assert.strictEqual(r2.skipped, 'id_occupied');
+    assert.ok(logLines.some((l) => l.includes('alternate bridged id also used')));
+});
+
+test('v2 rate caps: other sender 20 per 10 min, overall 300, Phil 120; capped returns 200; redelivery not counted twice', async () => {
+    assert.strictEqual(I.RATE_SENDER_MAX, 20); assert.strictEqual(I.RATE_GLOBAL_MAX, 300); assert.strictEqual(I.RATE_PHIL_MAX, 120);
+    const db = dbWithConfig(); const d = deps(db, { now: 1798078000000 });
+    for (let i = 0; i < 20; i++) assert.strictEqual((await I.handleWebhookRequest(reqOf(withId(msg(30100 + i, from(OTHER), { text: 'm' + i }), 910000 + i)), d)).status, 200);
+    assert.strictEqual(chatDocs(db).length, 20);
+    // redelivery of an already counted update is not counted again (still a duplicate)
+    await I.handleWebhookRequest(reqOf(withId(msg(30100, from(OTHER), { text: 'm0' }), 910000)), d);
+    const r = await I.handleWebhookRequest(reqOf(withId(msg(30150, from(OTHER), { text: 'over' }), 910050)), d);
+    assert.strictEqual(r.status, 200);
+    assert.ok(!db._store.has(gdoc(CHAT, 30150)), 'capped sender post not written');
+    // Phil still allowed, with his own higher cap
+    await I.handleWebhookRequest(reqOf(withId(msg(30151, from(PHIL), { text: 'phil' }), 910051)), d);
+    assert.ok(db._store.has(gdoc(CHAT, 30151)));
+    // next window resets
+    const d2 = deps(db, { now: 1798078000000 + I.RATE_WINDOW_MS });
+    await I.handleWebhookRequest(reqOf(withId(msg(30152, from(OTHER), { text: 'later' }), 910052)), d2);
+    assert.ok(db._store.has(gdoc(CHAT, 30152)));
+});
+
+test('v2 overall cap 300 across senders; Phil cap 120', async () => {
+    const db = dbWithConfig(); const d = deps(db, { now: 1798078000000 });
+    for (let i = 0; i < 300; i++) {
+        const sender = 600000000 + Math.floor(i / 20);
+        await I.handleWebhookRequest(reqOf(withId(msg(31000 + i, from(sender), { text: 'x' }), 920000 + i)), d);
+    }
+    assert.strictEqual(chatDocs(db).length, 300);
+    await I.handleWebhookRequest(reqOf(withId(msg(31500, from(PHIL), { text: 'phil over overall' }), 920500)), d);
+    assert.ok(!db._store.has(gdoc(CHAT, 31500)), 'overall cap applies to everyone');
+    const db2 = dbWithConfig(); const d2 = deps(db2, { now: 1798078000000 });
+    for (let i = 0; i < 121; i++) await I.handleWebhookRequest(reqOf(withId(msg(32000 + i, from(PHIL), { text: 'p' }), 930000 + i)), d2);
+    assert.strictEqual(chatDocs(db2).length, 120);
+});
+
+test('v2 kill switch on: 200, no writes, no downloads', async () => {
+    const db = dbWithConfig({ 'config/killSwitch': { enabled: true, mode: 'offline' } });
+    const d = deps(db);
+    const before = db._store.size;
+    const r = await I.handleWebhookRequest(reqOf(withId(msg(30300, from(PHIL), { photo: [{ file_id: 'p1' }], caption: 'c' }), 940000)), d);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(db._store.size, before);
+    assert.strictEqual(d.fetch.calls.length, 0);
+    assert.strictEqual(d.bucket._saved.length, 0);
+    const db2 = dbWithConfig({ 'config/killSwitch': { enabled: false } });
+    await I.handleWebhookRequest(reqOf(withId(msg(30301, from(PHIL), { text: 'on' }), 940001)), deps(db2));
+    assert.ok(db2._store.has(gdoc(CHAT, 30301)), 'switch off: normal');
+    // unreadable kill switch fails closed
+    const db3 = dbWithConfig({}, { failReads: (p) => p === 'config/killSwitch' });
+    const b3 = db3._store.size;
+    assert.strictEqual((await I.handleWebhookRequest(reqOf(msg(30302, from(PHIL), { text: 'x' })), deps(db3))).status, 200);
+    assert.strictEqual(db3._store.size, b3);
+});
+
+test('v2 permanent error: 500 while retries remain, 200 after 10 tries or 2 hours; log has no text', async () => {
+    const db = dbWithConfig({}, { failChatSets: true });
+    const d = deps(db, { now: 1798078000000 });
+    const u = withId(msg(30400, from(PHIL), { text: 'secret words here' }), 950000);
+    const codes = [];
+    for (let i = 0; i < 10; i++) codes.push((await I.handleWebhookRequest(reqOf(u), d)).status);
+    assert.deepStrictEqual(codes.slice(0, 9), Array(9).fill(500));
+    assert.strictEqual(codes[9], 200);
+    assert.ok(logLines.some((l) => l.includes('dropped update after repeated failures')));
+    assert.ok(!logLines.some((l) => l.includes('secret words here')));
+    // age: second failure after 2 hours drops
+    const db2 = dbWithConfig({}, { failChatSets: true });
+    const u2 = withId(msg(30401, from(PHIL), { text: 'y' }), 950001);
+    assert.strictEqual((await I.handleWebhookRequest(reqOf(u2), deps(db2, { now: 1798078000000 }))).status, 500);
+    assert.strictEqual((await I.handleWebhookRequest(reqOf(u2), deps(db2, { now: 1798078000000 + 2 * 60 * 60 * 1000 }))).status, 200);
+});
+
+test('v2 rules: clients cannot create global_chat ids starting with tg_', () => {
+    const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');
+    const block = rules.slice(rules.indexOf('match /global_chat/{msgId} {'));
+    const create = block.slice(block.indexOf('allow create:'), block.indexOf('allow update:'));
+    assert.ok(create.includes('!tgReservedId()'));
+    assert.ok(block.includes("msgId.matches('^tg_.*')"));
 });
 
 chain.then(() => {
