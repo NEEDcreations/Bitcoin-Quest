@@ -72,8 +72,12 @@ test('Dec 27, 11:00 AM ET: note shows', () => {
     const r = w.decide(inp('2026-12-27T16:00:00Z'));
     assert.strictEqual(r.show, true);
 });
-test('Jan 9, 11:59 PM ET: still in window', () => {
-    assert.strictEqual(w.decide(inp('2027-01-10T04:59:59Z')).show, true);
+test('Jan 9, 11:59 PM ET: still in window (launch live)', () => {
+    assert.strictEqual(w.decide(inp('2027-01-10T04:59:59Z', { cfg: ON_LIVE })).show, true);
+});
+test('Jan 9, 11:59 PM ET with launch not live: no note', () => {
+    const r = w.decide(inp('2027-01-10T04:59:59Z'));
+    assert.strictEqual(r.show, false); assert.strictEqual(r.reason, 'launch-not-live');
 });
 test('Jan 10, 12:00 AM ET: window over', () => {
     const r = w.decide(inp('2027-01-10T05:00:00Z'));
@@ -107,13 +111,32 @@ test('Jan 3, 12:00 AM ET with launch live: "is open" text', () => {
     const r = w.decide(inp('2027-01-03T05:00:00Z', { cfg: ON_LIVE }));
     assert.strictEqual(r.show, true); assert.strictEqual(r.variant, 'after');
 });
-test('Jan 3 with launch NOT live: not the "is open" text', () => {
-    const r = w.decide(inp('2027-01-03T15:00:00Z', { cfg: ON }));
+test('Jan 3, 12:00 AM ET with launch NOT live: no note', () => {
+    const r = w.decide(inp('2027-01-03T05:00:00Z', { cfg: ON }));
+    assert.strictEqual(r.show, false); assert.strictEqual(r.reason, 'launch-not-live');
+    assert.strictEqual(r.holdout, false);
+});
+test('Jan 2, 11:59 PM ET (just before Jan 3), launch not live: "opens January 3" text still shows', () => {
+    const r = w.decide(inp('2027-01-03T04:59:59Z', { cfg: ON }));
     assert.strictEqual(r.show, true); assert.strictEqual(r.variant, 'before');
 });
-test('Jan 5 with launchLive false or string: not the "is open" text', () => {
-    assert.strictEqual(w.decide(inp('2027-01-05T15:00:00Z', { cfg: { ok: true, data: { enabled: true, launchLive: false } } })).variant, 'before');
-    assert.strictEqual(w.decide(inp('2027-01-05T15:00:00Z', { cfg: { ok: true, data: { enabled: true, launchLive: 'true' } } })).variant, 'before');
+test('Jan 5 with launchLive missing, false or string: no note', () => {
+    for (const cfg of [ON, { ok: true, data: { enabled: true, launchLive: false } }, { ok: true, data: { enabled: true, launchLive: 'true' } }, { ok: true, data: { enabled: true, launchLive: 1 } }]) {
+        const r = w.decide(inp('2027-01-05T15:00:00Z', { cfg }));
+        assert.strictEqual(r.show, false, JSON.stringify(cfg)); assert.strictEqual(r.reason, 'launch-not-live');
+    }
+});
+test('after Jan 3, launch not live: one showing not used up, later shown once launch is live', () => {
+    // decide() never writes; the browser marks seen only when it shows the note.
+    const hidden = w.decide(inp('2027-01-04T15:00:00Z', { cfg: ON }));
+    assert.strictEqual(hidden.show, false);
+    const later = w.decide(inp('2027-01-06T15:00:00Z', { cfg: ON_LIVE, seenLocal: false, user: { completedQuests: ['q1'], shareCardsShown: 'popup:20270106' } }));
+    assert.strictEqual(later.show, true); assert.strictEqual(later.variant, 'after');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'lapsed-winback.js'), 'utf8');
+    const iShow = src.indexOf('if (!res.show) return;');
+    const iMark = src.indexOf('markSeen(uid);');
+    const iOwn = src.indexOf('ownsVisit = true;');
+    assert.ok(iShow > 0 && iMark > iShow && iOwn > iShow, 'markSeen and ownsVisit come after the show check');
 });
 test('copy matches the spec', () => {
     assert.strictEqual(w.TITLE, 'Welcome back');

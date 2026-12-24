@@ -11,9 +11,10 @@
 //   { premiumUrl: '/...' }       optional same-site Premium link
 // If the doc can't be read, is missing, or enabled isn't true: no note.
 // The "Citadel Spark is open" text needs launchLive === true as well as the
-// clock being on/after Jan 3, 2027, 12:00 AM ET. Otherwise the "opens
-// January 3" text shows (from Jan 3 that is still the honest line while the
-// launch is held).
+// clock being on/after Jan 3, 2027, 12:00 AM ET. The "opens January 3" text
+// shows only before Jan 3. From Jan 3 with launchLive not exactly true, no
+// note shows at all (the date has passed), and the player's one showing is
+// not used up, so the "is open" note can still show once launchLive is set.
 // Holdout G: sticky 20%, the same group as the second-quest nudge (#461) and
 // the holiday prompts (#554): FNV-1a of "second-quest-nudge:" + uid, bucket >= 80.
 // players see nothing, and other prompts are not suppressed for them.
@@ -153,6 +154,7 @@
         if (gap < LAPSED_DAYS) { r.reason = 'not-lapsed'; return r; }
         r.eligible = true;
         if (input.seenLocal === true || seenOnServer(user)) { r.reason = 'already-seen'; return r; }
+        if (now >= LAUNCH_MS && sw.launchLive !== true) { r.reason = 'launch-not-live'; return r; }
         r.variant = variantFor(now, sw.launchLive);
         r.premiumUrl = sw.premiumUrl;
         if (inHoldoutG(auth.uid)) { r.holdout = true; r.reason = 'holdout'; return r; }
