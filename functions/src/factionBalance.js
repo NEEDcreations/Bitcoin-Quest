@@ -69,8 +69,11 @@ function nextRaceId(totals) {
 
 // Plan to start the next race so the loser head start can take effect.
 // Does not write. Requires the current race to have been decided
-// (headStart.afterRaceId === current raceId). Leaves unaffiliated and
-// headStart as they are. Never touches member counts.
+// (headStart.afterRaceId === current raceId). Leaves headStart as it is.
+// Also zeros unaffiliated: from race2 on, chooseFaction only moves the
+// current race's unclaimed points, so race1's unclaimed points could never
+// be claimed. The old value stays in previousTotals (printed by the reset
+// script). Never touches member counts or contributor rows.
 function nearRaceTarget(totals) {
     const t = totals || {};
     const line = RACE_TARGET * (1 - RESET_NEAR_FRAC);
@@ -89,6 +92,7 @@ function planRaceReset(totals, opts) {
         raceId: nxt,
         cyber_hornets: 0,
         honey_badgers: 0,
+        unaffiliated: 0,
     };
     write[usedField] = 0;
     const previousTotals = { cyber_hornets: num(t.cyber_hornets), honey_badgers: num(t.honey_badgers), unaffiliated: num(t.unaffiliated) };

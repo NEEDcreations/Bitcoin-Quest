@@ -303,7 +303,7 @@ test('planRaceReset starts the next race only after a decision', () => {
     assert.strictEqual(plan.previousTotals.cyber_hornets, 8000);
     assert.strictEqual(plan.previousTotals.honey_badgers, 5000);
     assert.strictEqual(plan.previousTotals.unaffiliated, 2346);
-    assert.deepStrictEqual(plan.write, { raceId: 'race2', cyber_hornets: 0, honey_badgers: 0, headStartUsed_race2: 0 });
+    assert.deepStrictEqual(plan.write, { raceId: 'race2', cyber_hornets: 0, honey_badgers: 0, unaffiliated: 0, headStartUsed_race2: 0 });
     const next = Object.assign({}, decided, plan.write);
     assert.strictEqual(b.racePoints(10, 'honey_badgers', next, {}, NOW).points, 11);
     assert.strictEqual(b.planRaceReset({ raceId: 'race1', cyber_hornets: 100, honey_badgers: 50 }).ok, false);
@@ -321,7 +321,7 @@ test('planRaceReset allows a decided near-finish race (the 10% guard is gone) an
     const forced = b.planRaceReset(near);
     assert.strictEqual(forced.ok, true);
     assert.strictEqual(forced.nearTarget, true);
-    assert.deepStrictEqual(forced.write, { raceId: 'race2', cyber_hornets: 0, honey_badgers: 0, headStartUsed_race2: 0 });
+    assert.deepStrictEqual(forced.write, { raceId: 'race2', cyber_hornets: 0, honey_badgers: 0, unaffiliated: 0, headStartUsed_race2: 0 });
     const next = Object.assign({}, near, forced.write);
     assert.strictEqual(b.racePoints(10, 'honey_badgers', next, {}, NOW).points, 11);
     const line = {
@@ -395,12 +395,13 @@ test('server and scoreboard agree on the boost for race1 and later races', () =>
         const hi = 6000 + Math.max(0, gap), lo = 6000 - Math.max(0, -gap);
         const data = f === 'honey_badgers' ? { cyber_hornets: hi, honey_badgers: lo } : { cyber_hornets: lo, honey_badgers: hi };
         if (id !== undefined) data.raceId = id;
-        const serverActive = b.underdogActive(data, f);
         const serverMult = b.underdogMultiplier(data, f);
         const c = runClient(block, data, f);
+        const legacy = !id || id === 'race1';
+        // From race2 on, the label is hidden when the shown value rounds to 1.
+        const serverActive = b.underdogActive(data, f) && (legacy || Math.round(serverMult * 100) / 100 > 1);
         assert.strictEqual(c.shown, serverActive, JSON.stringify({ id, gap, f }));
         assert.ok(Math.abs(c.mult - Math.round(serverMult * 100) / 100) < 1e-9, JSON.stringify({ id, gap, f, client: c.mult, server: serverMult }));
-        const legacy = !id || id === 'race1';
         assert.ok(legacy ? c.rule.includes('trails by 1,000 or more') : c.rule.includes('up to 3×'), 'rule text ' + id);
         n++;
     })));
@@ -408,6 +409,46 @@ test('server and scoreboard agree on the boost for race1 and later races', () =>
     const today = runClient(block, race1Now, 'honey_badgers');
     assert.ok(today.shown); assert.strictEqual(today.mult, 1.2);
     console.log('   server/client cases: ' + n);
+});
+test('reset plan zeros unaffiliated and keeps the old value in previousTotals; no contributor row is touched', () => {
+    const decided = {
+        raceId: 'race1', cyber_hornets: 10000, honey_badgers: 6352.2, unaffiliated: 2346,
+        headStart: { faction: 'honey_badgers', afterRaceId: 'race1', mult: 1.1, points: 1000 },
+    };
+    const plan = b.planRaceReset(decided);
+    assert.strictEqual(plan.ok, true);
+    assert.strictEqual(plan.write.unaffiliated, 0);
+    assert.strictEqual(plan.previousTotals.unaffiliated, 2346);
+    const started = Object.assign({}, decided, plan.write);
+    assert.strictEqual(started.unaffiliated, 0);
+    assert.strictEqual(started.raceId, 'race2');
+    const script = fs.readFileSync(path.join(root, 'functions/scripts/reset_faction_race.js'), 'utf8');
+    assert.ok(!script.includes('contributors'), 'reset script never touches contributor rows');
+    const bal = fs.readFileSync(path.join(root, 'functions/src/factionBalance.js'), 'utf8');
+    assert.ok(!bal.includes('contributors'), 'planRaceReset never touches contributor rows');
+    assert.ok(script.includes("' -> 0'"));
+});
+test('scoreboard hides the next-race boost label when it would show 1x (gaps 0, 4, 5, 10; gap 5 gives 1.005, which the label rounds to 1); race1 label unchanged', () => {
+    const block = clientBoostBlock();
+    const at = (gap, id) => { const d = { cyber_hornets: 6000 + gap, honey_badgers: 6000 }; if (id) d.raceId = id; return d; };
+    [undefined, 'race1'].forEach((id) => {
+        [0, 4, 5, 10, 999].forEach((gap) => {
+            const c = runClient(block, at(gap, id), 'honey_badgers');
+            assert.strictEqual(c.shown, false, 'race1 gap ' + gap);
+        });
+        const live = runClient(block, at(1000, id), 'honey_badgers');
+        assert.ok(live.shown); assert.strictEqual(live.mult, 1.2);
+    });
+    [['race2', 0, false, null], ['race2', 4, false, null], ['race2', 4.9, false, null], ['race2', 5, false, null], ['race2', 5.1, true, 1.01], ['race2', 10, true, 1.01],
+     ['race3', 4, false, null], ['race3', 5, false, null], ['race3', 5.1, true, 1.01] ].forEach(([id, gap, shown, mult]) => {
+        const c = runClient(block, at(gap, id), 'honey_badgers');
+        assert.strictEqual(c.shown, shown, id + ' gap ' + gap);
+        if (shown) assert.strictEqual(c.mult, mult, id + ' gap ' + gap + ' label');
+        // the leader never shows a boost
+        assert.strictEqual(runClient(block, at(gap, id), 'cyber_hornets').shown, false);
+    });
+    // scoring itself is unchanged for small gaps: gap 4 still earns 1.004x
+    assert.strictEqual(b.racePoints(1000, 'honey_badgers', at(4, 'race2'), {}, NOW).points, 1004);
 });
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);

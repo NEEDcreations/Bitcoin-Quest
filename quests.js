@@ -2807,13 +2807,16 @@ function _startFactionScoreboardListener() {
                 var MAX_TOTAL_MULT = 3;
                 var legacyRace = String(data.raceId || 'race1') === 'race1';
                 var gap = theirs - mine;
-                if (legacyRace ? gap >= 1000 : gap > 0) {
-                    var label = '1.2';
-                    if (!legacyRace) {
-                        var m = Math.min(MAX_TOTAL_MULT, 1 + gap / 1000);
-                        var shown = Math.round(m * 100) / 100;
-                        label = shown % 1 === 0 ? String(shown.toFixed(0)) : String(shown);
-                    }
+                var label = '1.2';
+                var showBoost = legacyRace ? gap >= 1000 : gap > 0;
+                if (!legacyRace && showBoost) {
+                    var m = Math.min(MAX_TOTAL_MULT, 1 + gap / 1000);
+                    var shown = Math.round(m * 100) / 100;
+                    // A gap under 5 points rounds to 1.00: no boost worth showing.
+                    if (shown <= 1) showBoost = false;
+                    label = shown % 1 === 0 ? String(shown.toFixed(0)) : String(shown);
+                }
+                if (showBoost) {
                     boostEl.textContent = '🔥 Underdog boost ' + label + '×';
                     boostEl.style.display = 'block';
                 } else {

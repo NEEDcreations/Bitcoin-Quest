@@ -55,7 +55,7 @@ async function main() {
     console.log('nextRaceId: ' + plan.nextRaceId);
     console.log('cyber_hornets: ' + plan.previousTotals.cyber_hornets + ' -> 0');
     console.log('honey_badgers: ' + plan.previousTotals.honey_badgers + ' -> 0');
-    console.log('unaffiliated (unchanged): ' + plan.previousTotals.unaffiliated);
+    console.log('unaffiliated: ' + plan.previousTotals.unaffiliated + ' -> 0');
     console.log('headStartFaction: ' + (plan.headStartFaction || 'none'));
     if (!plan.ok) {
         console.error(plan.reason);
