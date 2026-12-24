@@ -68,6 +68,7 @@
         s.textContent =
             '[' + GUIDE_ATTR + ']:focus-visible,[' + LIST_ATTR + ']:focus-visible,#ch22-locked-panel button:focus-visible{outline:3px solid #f7931a;outline-offset:2px;}' +
             '[' + GUIDE_ATTR + '] .ch22-locked-label,[' + LIST_ATTR + '] .ch22-locked-label{color:#f7c878;}' +
+            'body.ch22-locked-open #nachoAskHint{visibility:hidden!important;}' +
             '#ch22-locked-panel{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.88);padding:10px;box-sizing:border-box;}' +
             '#ch22-locked-panel .ch22-locked-card{position:relative;max-width:22rem;width:100%;text-align:center;background:#0f0f0f;border:2px solid #f7931a;border-radius:14px;padding:14px 16px 16px;box-sizing:border-box;color:#fff;}' +
             '#ch22-locked-panel .ch22-locked-x{position:absolute;top:4px;right:6px;background:transparent;border:0;color:#aaa;font-size:1.1rem;cursor:pointer;padding:4px 8px;}' +
@@ -172,6 +173,8 @@
                 '<button type="button" id="ch22-locked-cta">See the Citadel</button></div>';
             if (root.getComputedStyle && root.getComputedStyle(wrap).position === 'static') wrap.style.position = 'relative';
             wrap.appendChild(p);
+            // Nacho's "Tap me to ask a question" bubble is fixed at z-index 261 and sat over the card on phones.
+            doc.body.classList.add('ch22-locked-open');
             p.querySelector('.ch22-locked-x').addEventListener('click', function () { hidePanel(true); });
             p.querySelector('#ch22-locked-cta').addEventListener('click', function () {
                 hidePanel(false);
@@ -185,6 +188,7 @@
     function hidePanel(restoreFocus) {
         var p = doc.getElementById('ch22-locked-panel');
         if (p && p.parentNode) p.parentNode.removeChild(p);
+        doc.body.classList.remove('ch22-locked-open');
         if (restoreFocus && lastFocus && lastFocus.focus && doc.contains(lastFocus)) { try { lastFocus.focus(); } catch (e) {} }
         lastFocus = null;
     }
@@ -236,6 +240,7 @@
     function removeAll() {
         var nodes = doc.querySelectorAll('[' + GUIDE_ATTR + '],[' + LIST_ATTR + '],[' + EPG_ATTR + '],#ch22-locked-panel');
         for (var i = 0; i < nodes.length; i++) if (nodes[i].parentNode) nodes[i].parentNode.removeChild(nodes[i]);
+        doc.body.classList.remove('ch22-locked-open');
     }
 
     var timer = 0;

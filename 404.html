@@ -1670,9 +1670,12 @@
     @media (max-width:420px) { #citadelTopBanner .ctb-perks > span { white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; } }
     /* Phone layout (Dec 23): top row = castle, Citadel + launch date, Coming soon + arrow; the Premium features sit below across the full banner width in a two-column list, so they no longer stack in a narrow middle column. Desktop (641px and up) is unchanged. */
     @media (max-width:640px) {
-        #citadelTopBanner.citadel-top-banner { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; row-gap:0; padding:12px 14px; }
-        #citadelTopBanner .ctb-head { flex:1 1 8.5rem; }
-        #citadelTopBanner .ctb-status { margin-left:auto; }
+        #citadelTopBanner.citadel-top-banner { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; grid-template-areas:"icon head status go" "perks perks perks perks"; align-items:center; column-gap:10px; row-gap:0; padding:12px 14px; }
+        #citadelTopBanner .ctb-icon { grid-area:icon; }
+        #citadelTopBanner .ctb-head { grid-area:head; }
+        #citadelTopBanner .ctb-status { grid-area:status; justify-self:end; }
+        #citadelTopBanner .ctb-go { grid-area:go; }
+        #citadelTopBanner .ctb-perks { grid-area:perks; }
         #citadelTopBanner .ctb-copy { display:contents; }
         #citadelTopBanner .ctb-head { display:flex; flex-direction:column; gap:2px; min-width:0; }
         #citadelTopBanner .ctb-icon { font-size:2.2rem; margin-right:2px; }
@@ -1680,7 +1683,7 @@
         #citadelTopBanner .ctb-sub { font-size:.76rem; white-space:normal; }
         #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; }
         #citadelTopBanner .ctb-go { font-size:1.6rem; }
-        #citadelTopBanner .ctb-perks { order:10; flex:1 0 100%; box-sizing:border-box; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 12px; margin:9px 0 0; padding:9px 0 0; border-top:1px solid rgba(216,180,254,.32); }
+        #citadelTopBanner .ctb-perks { box-sizing:border-box; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 12px; margin:9px 0 0; padding:9px 0 0; border-top:1px solid rgba(216,180,254,.32); }
         #citadelTopBanner .ctb-perks > span { display:flex; align-items:flex-start; gap:6px; min-width:0; max-width:100%; box-sizing:border-box; background:none; border:0; border-radius:0; padding:0; font-size:.78rem; font-weight:700; line-height:1.3; color:#f5f3ff; text-align:left; white-space:normal; overflow-wrap:normal; word-break:normal; hyphens:manual; }
         #citadelTopBanner .ctb-perks > span::before { content:"\2713" / ""; flex:0 0 auto; color:#c4b5fd; font-weight:900; }
         #citadelTopBanner .ctb-perks > span.ctb-perk-lead { grid-column:1 / -1; justify-self:start; color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-radius:8px; padding:3px 9px; font-weight:900; }
@@ -3102,7 +3105,7 @@
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
     <script src="/ranking.js?v=20261220_v2884" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/tctv-ch22-locked.js?v=20261223_v2889" defer></script>
+    <script src="/tctv-ch22-locked.js?v=20261223_v2886" defer></script>
     <script src="/bundle.min.js?v=20261220_v2882" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
