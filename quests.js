@@ -4990,7 +4990,7 @@ function _renderNookHistory() {
 // so a wrong device clock cannot reveal it early. Staging can open early with
 // the server flag; a device cannot.
 var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2891';
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2892';
 function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
@@ -5017,7 +5017,9 @@ function _renderCitadelTab(body) {
     var show = function () {
         var st = window.CitadelShop && window.CitadelShop.status;
         if (body.isConnected === false || window._questHubTab !== 'citadel') return;
-        if (st && st.open === true && typeof window.CitadelShop.render === 'function') {
+        // Held after Jan 3 until launchOpen (Phil, Dec 23, 2026): the shop shows
+        // its "Opening soon" state instead of the Citadel Spark view.
+        if (st && (st.open === true || st.held === true) && typeof window.CitadelShop.render === 'function') {
             window.CitadelShop.render(body, { keepContent: true });
         }
     };

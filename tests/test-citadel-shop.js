@@ -249,13 +249,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2885 and quests.js loads citadel-shop.js at v2891', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2891'"));
+test('SW is v2885 and quests.js loads citadel-shop.js at v2892', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2892'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2891';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2892';"));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2891'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2892'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
@@ -431,6 +431,12 @@ test('Premium badge icons (128) only on Turret, Vault and Keep parts', () => {
 
 test('pace: "One part a week" near the weekly limit', () => {
     assert.ok(html(free).includes('One part a week.'));
+});
+
+test('held shop is shown by the Citadel tab (quests.js), closed-before-date stays the Spark view', () => {
+    const q = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
+    assert.ok(q.includes('st.open === true || st.held === true'), 'tab shows the shop when the server says held');
+    assert.ok(src.includes('_status = { open: d.open === true, held: d.held === true };'), 'probe keeps held');
 });
 
 (async () => {

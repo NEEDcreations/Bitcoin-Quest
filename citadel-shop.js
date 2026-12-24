@@ -814,12 +814,12 @@
         if (!status) return Promise.resolve(null);
         return status({}).then(function (r) {
             var d = r && r.data;
-            if (!d || d.success !== true) { _status = { open: false }; return _status; }
+            if (!d || d.success !== true) { _status = { open: false, held: false }; return _status; }
             applyStatus(d);
             _lastStatus = d;
-            _status = { open: d.open === true };
+            _status = { open: d.open === true, held: d.held === true };
             return _status;
-        }).catch(function () { _status = { open: false }; return _status; });
+        }).catch(function () { _status = { open: false, held: false }; return _status; });
     }
     var _lastStatus = null;
 
