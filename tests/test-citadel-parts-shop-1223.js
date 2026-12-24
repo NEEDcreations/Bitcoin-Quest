@@ -59,7 +59,7 @@ function makeDb() {
 const OPENS = Date.UTC(2027, 0, 3, 5, 0, 0); // Jan 3, 2027 12:00 AM ET
 const NOW = Date.UTC(2027, 0, 13, 17, 0);
 const OLD = NOW - 60 * 86400000;
-const PAID = { subscriptionUntilMs: NOW + 20 * 86400000, subscriptionPlan: 'monthly' };
+const PAID = { subscriptionUntilMs: NOW + 20 * 86400000, subscriptionPlan: 'monthly', firstPaidInvoiceAtMs: NOW - 86400000 };
 const U = 'userA00000001';
 const V = 'userB00000002';
 

@@ -72,7 +72,7 @@ const PREM = 'premUid000001';
 const FREE = 'freeUid000002';
 const LAPSED = 'lapsUid000003';
 const GUEST = 'guestUid00004';
-const ACTIVE_ENT = { subscriptionUntilMs: NOW + 20 * 86400000, subscriptionPlan: 'monthly' };
+const ACTIVE_ENT = { subscriptionUntilMs: NOW + 20 * 86400000, subscriptionPlan: 'monthly', firstPaidInvoiceAtMs: NOW - 86400000 };
 
 function ctx(uid) { return { auth: { uid: uid, token: { firebase: { sign_in_provider: uid === GUEST ? 'anonymous' : 'password' } } } }; }
 function setup(o) {
