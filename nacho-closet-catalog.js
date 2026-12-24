@@ -1,4 +1,6 @@
 'use strict';
+// Wrapped so its top-level names (e.g. api) never clash with other classic scripts on the page.
+(function () {
 
 // =====================================================================
 // Nacho's Closet — ONE shared config for the new closet items.
@@ -207,3 +209,4 @@ const api = { SPIN_DROP, TIERS, TIER_ORDER, OLD_CLOSET_SLICE, COLORS, THEME_WIND
     ownedList, oldOwnedList, eligible, spinDrop, closetSliceOldItem, planPurchase, publicCatalog, shopError };
 if (typeof module !== 'undefined' && module.exports) module.exports = api;
 if (typeof window !== 'undefined') window.NACHO_CLOSET_CATALOG = api;
+})();
