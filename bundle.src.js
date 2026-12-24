@@ -16709,6 +16709,138 @@ function profileJoinLabel(sources, nowMs) {
 }
 // PROFILE_JOIN_END
 
+// PROFILE_PIC_VIEWER_START (#19): tap the profile picture to see it full size.
+// The viewer is a role=dialog layer, so the shared sheet stack (popup-stack.js)
+// lets Escape and the phone Back button close only the viewer.
+function _bqProfilePicUrlOk(url) {
+    if (typeof sanitizeUrl !== 'function') return '';
+    return sanitizeUrl(url) || '';
+}
+
+function _bqCloseProfilePicViewer(viewer) {
+    if (!viewer || !viewer.parentNode) return;
+    var sheet = window.btcSheet;
+    if (viewer._bqSheetManaged && sheet && typeof sheet.closeTop === 'function' && typeof sheet.top === 'function' && sheet.top() === viewer) {
+        // Chat's #17 Back handler must not take this self-made pop for a Back
+        // press and close the profile underneath (the viewer is already gone
+        // by the time the popstate arrives).
+        if (viewer._bqChatUnder) window._bqViewerSelfPop = true;
+        sheet.closeTop(); // also drops the history entry added for Back
+        return;
+    }
+    viewer.remove();
+    if (viewer._bqTrigger && viewer._bqTrigger.focus && document.contains(viewer._bqTrigger)) {
+        try { viewer._bqTrigger.focus(); } catch (e) {}
+    }
+}
+
+function _bqOpenProfilePicViewer(trigger) {
+    var src = _bqProfilePicUrlOk(trigger.getAttribute('src') || '');
+    if (!src || trigger.style.display === 'none' || (trigger.complete && !trigger.naturalWidth)) return;
+    var old = document.getElementById('profilePicViewer');
+    if (old) old.remove();
+
+    var viewer = document.createElement('div');
+    viewer.id = 'profilePicViewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
+    viewer.setAttribute('aria-label', 'Full profile picture');
+    viewer.setAttribute('tabindex', '-1');
+    // Above the profile (400000, or 530000 when lifted over panels/peers), the forum (2100000-2100005),
+    // Settings (2100008), mobile sheets (2100030), peer dialogs (540000) and rank toasts (620000).
+    viewer.style.cssText = 'position:fixed;inset:0;z-index:2200100;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;cursor:zoom-out;';
+    viewer._bqTrigger = trigger;
+    try { viewer._bqChatUnder = !!window._chatOverlayOpen; } catch (eChat) { viewer._bqChatUnder = false; }
+
+    var img = document.createElement('img');
+    img.alt = (trigger.getAttribute('alt') || 'Profile picture');
+    img.style.cssText = 'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:12px;display:block;cursor:default;';
+    img.onerror = function() { _bqCloseProfilePicViewer(viewer); };
+    img.src = src; // DOM property; src already passed sanitizeUrl
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close full profile picture');
+    closeBtn.textContent = '\u2715';
+    closeBtn.style.cssText = 'position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--border,#333);background:var(--bg-side,#1a1a2e);color:var(--text,#e5e5e5);font-size:1.2rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;';
+
+    viewer.appendChild(img);
+    viewer.appendChild(closeBtn);
+    viewer.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (e.target === viewer || e.target === closeBtn || closeBtn.contains(e.target)) _bqCloseProfilePicViewer(viewer);
+    });
+    document.body.appendChild(viewer);
+
+    var sheet = window.btcSheet;
+    if (sheet && typeof sheet.setCloser === 'function') {
+        viewer._bqSheetManaged = true;
+        sheet.setCloser(viewer, function() {
+            viewer.remove();
+            var t = viewer._bqTrigger;
+            // popup-stack restores its own remembered focus after this; run after it.
+            setTimeout(function() { if (t && t.focus && document.contains(t)) { try { t.focus(); } catch (e) {} } }, 0);
+        });
+        if (typeof sheet.sync === 'function') { try { sheet.sync(); } catch (e) {} }
+    } else {
+        viewer._bqEscFallback = function(e) {
+            if (e.key !== 'Escape' && e.key !== 'Esc') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            _bqCloseProfilePicViewer(viewer);
+        };
+        document.addEventListener('keydown', viewer._bqEscFallback, true);
+        var obs = new MutationObserver(function() {
+            if (!document.contains(viewer)) {
+                document.removeEventListener('keydown', viewer._bqEscFallback, true);
+                obs.disconnect();
+            }
+        });
+        obs.observe(document.body, { childList: true });
+        try { closeBtn.focus(); } catch (e) {}
+    }
+}
+
+function _bqBindProfilePicExpand(modal) {
+    if (!modal) return;
+    var img = modal.querySelector('img.bq-profile-pic');
+    if (!img || img._bqPicBound) return;
+    img._bqPicBound = true;
+    function enable() {
+        if (img.style.display === 'none' || (img.complete && !img.naturalWidth)) return;
+        if (!_bqProfilePicUrlOk(img.getAttribute('src') || '')) return;
+        img.setAttribute('role', 'button');
+        img.setAttribute('tabindex', '0');
+        img.setAttribute('aria-label', 'View full profile picture');
+        img.style.cursor = 'zoom-in';
+    }
+    function disable() {
+        img.removeAttribute('role');
+        img.removeAttribute('tabindex');
+        img.removeAttribute('aria-label');
+        img.style.cursor = '';
+    }
+    img.addEventListener('load', enable);
+    img.addEventListener('error', disable);
+    img.addEventListener('click', function(e) {
+        if (!img.hasAttribute('role')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        _bqOpenProfilePicViewer(img);
+    });
+    img.addEventListener('keydown', function(e) {
+        if (!img.hasAttribute('role')) return;
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            e.stopPropagation();
+            _bqOpenProfilePicViewer(img);
+        }
+    });
+    if (img.complete) { if (img.naturalWidth) enable(); else disable(); }
+}
+// PROFILE_PIC_VIEWER_END
+
 window.showUserProfile = function(uid) {
     if (!uid || !db) return;
 
@@ -16894,7 +17026,7 @@ window.showUserProfile = function(uid) {
         var _isOwnProfile = auth && auth.currentUser && auth.currentUser.uid === uid;
         var avatarHtml = _safePickUrl
             ? '<div style="position:relative;display:inline-block;margin-bottom:8px;">' +
-                '<img src="' + escapeHtml(_safePickUrl) + '" ' +
+                '<img class="bq-profile-pic" alt="' + escapeHtml((uName || 'Bitcoiner') + ' profile picture') + '" src="' + escapeHtml(_safePickUrl) + '" ' +
                 'style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--accent);' + (_hasProfileFrame ? 'box-shadow:0 0 0 3px #f7931a,0 0 16px rgba(247,147,26,0.4);' : '') + 'display:block;" ' +
                 'onerror="this.style.display=\'none\'">' +
                 '</div>'
@@ -17013,6 +17145,7 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        _bqBindProfilePicExpand(document.getElementById('userProfileModal'));
         window.bqLoadPresence(uid, function(seen) {
             var s = getOnlineStatus(seen);
             var dot = document.getElementById('profilePresenceDot');
@@ -17026,6 +17159,7 @@ window.showUserProfile = function(uid) {
             }
             if (label) label.textContent = s.label;
         });
+        if (canMessage && !_isPeer) window._syncPeerSent(uid);
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -17077,6 +17211,38 @@ window._tipFromProfile = function() {
     }
 };
 
+// Which peer requests we sent and are still waiting on, so the profile button
+// does not go back to "Add Peer" on reopen. Keyed by signed-in user.
+window._peerSentTo = window._peerSentTo || {};
+
+window._paintPeerSent = function(btnEl, sent) {
+    if (!btnEl) return;
+    btnEl.disabled = !!sent;
+    btnEl.textContent = sent ? '🧡 Sent!' : '🧡 Add Peer';
+    btnEl.style.background = sent ? 'rgba(249,115,22,0.2)' : 'rgba(249,115,22,0.12)';
+    btnEl.style.cursor = sent ? 'default' : 'pointer';
+};
+
+window._syncPeerSent = function(targetUid) {
+    var btnEl = document.getElementById('peerActionBtn_' + targetUid);
+    if (!btnEl || !auth || !auth.currentUser) return Promise.resolve();
+    if (window._myPeers && window._myPeers.has(targetUid)) return Promise.resolve();
+    var me = auth.currentUser.uid;
+    var key = me + '_' + targetUid;
+    if (window._peerSentTo[key]) window._paintPeerSent(btnEl, true);
+    return db.collection('peer_requests')
+        .where('from', '==', me).where('to', '==', targetUid).limit(1).get().then(function(snap) {
+            // Ignore the answer if the account changed or a tap is in progress.
+            if (!auth.currentUser || auth.currentUser.uid !== me) return;
+            if (btnEl.getAttribute('data-peer-busy') === '1') return;
+            if (snap.empty && snap.metadata && snap.metadata.fromCache) return;
+            var pending = !snap.empty && snap.docs[0].data().status === 'pending';
+            if (pending) window._peerSentTo[key] = true;
+            else delete window._peerSentTo[key];
+            window._paintPeerSent(btnEl, pending);
+        }).catch(function() { /* keep the button as it is */ });
+};
+
 window._sendPeerRequest = async function(btnEl, targetUid) {
     if (!btnEl || btnEl.disabled || btnEl.getAttribute('data-peer-busy') === '1') return;
     var prev = {
@@ -17095,7 +17261,9 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
     var fn = null;
     try {
         fn = firebase.functions().httpsCallable('managePeer');
+        var sentKey = auth.currentUser.uid + '_' + targetUid;
         await fn({ action: 'send', targetUid: targetUid });
+        if (window._peerSentTo) window._peerSentTo[sentKey] = true;
     } catch(e) {
         var code = (e && e.code) ? String(e.code) : '';
         var msg = (e && e.message) ? String(e.message) : 'Error';
@@ -20990,7 +21158,7 @@ function appendExploreTools(menu) {
     row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
         if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
     }));
-    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard/Badges', EXPLORE_TOOL_ICONS.lb, function() {
         if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
     }));
     wrap.appendChild(kicker);
@@ -23981,6 +24149,10 @@ document.addEventListener('btcProfileSaved', function() {
     });
 
     window.addEventListener('popstate', function(e) {
+        // A popstate from gifting closing its own layer is not the topics
+        // browser's Back. Let it through so gifting, popup-stack and app.js
+        // can clear their markers.
+        if (window._btcAppIgnoreGiftingPopUntil && Date.now() <= window._btcAppIgnoreGiftingPopUntil) return;
         if (!_topicsPushed && !_topicsSwallowPop) return;
         var open = topicsBrowserIsOpen();
         _topicsSwallowPop = false;
@@ -29493,6 +29665,20 @@ window.nachoQuizAnswer = function(btn, correct) {
         }
 
         window.addEventListener('popstate', function(e) {
+            // Gifting layers (Inventory sheet, cipher window, key/peer pickers,
+            // claim window) manage their own history. A popstate from gifting
+            // closing its own layer, or a real Back that only closes the top
+            // gifting layer, must not navigate or close chat or other overlays.
+            var _gNow = Date.now();
+            if (window._btcAppIgnoreGiftingPopUntil) {
+                var _gSelf = _gNow <= window._btcAppIgnoreGiftingPopUntil;
+                window._btcAppIgnoreGiftingPopUntil = 0;
+                if (_gSelf) return;
+            }
+            if (window._btcGiftingBackClosedUntil && _gNow <= window._btcGiftingBackClosedUntil) return;
+            if (document.getElementById('decryptCipherOverlay') || document.getElementById('cipherClaimOverlay') ||
+                document.getElementById('peerPickerOverlay') || document.getElementById('keyPickerOverlay') ||
+                document.getElementById('inventorySheetOverlay')) return;
             var state = e.state || {};
             var hash = location.hash.slice(1);
             // Also check clean URL paths
