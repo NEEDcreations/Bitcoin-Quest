@@ -54,8 +54,8 @@ test('no referral-week reward and no in-app-only offers in public copy or source
 });
 test('approved perks present, dropped perks absent, banned claims absent', function () {
     assert.ok(text.indexOf('Embers and Citadel cosmetics unlock with Citadel Spark on Jan 3. Every other perk starts the moment you buy.') !== -1);
-    assert.ok(/Compute Games Pass\. Watching is free, and paying never buys influence\./.test(text));
-    assert.ok(/Paying never changes who wins a battle\./.test(text));
+    assert.ok(/Compute Games Pass\. Watching is free\. Paying never buys wins or influence\./.test(text));
+    assert.ok(/Paying never buys wins or influence\./.test(text));
     assert.ok(/No pool fee when you mine/.test(text));
     assert.ok(/Higher chat limit/.test(text));
     assert.ok(/One username change and one faction change per year/.test(text));

@@ -329,7 +329,7 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     payout.forEach(function (f) {
         // functions/index.js wires the export; that one line is not a read.
         const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/^exports\.getPremiumStatus = premiumFns\.getPremiumStatus;$/m, '');
-        assert.ok(!/premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
+        assert.ok(!/premiumPerks|premiumAccess|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
     });
     // claimSats and the other sats claim paths in functions/index.js read no
     // Premium status except the live #543 paid-Premium lifetime check
@@ -356,6 +356,278 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     assert.ok(/function isPremiumActive\(ent, nowMs\) \{ return summarize\(ent, nowMs\)\.active; \}/.test(src));
     const paidLifetime = fs.readFileSync(path.join(root, 'functions/src/paidPremiumLifetime.js'), 'utf8').replace(/\/\/.*$/gm, '');
     assert.ok(!/admin/i.test(paidLifetime), 'paid-Premium lifetime check never reads the admin claim');
+
+    // Red Team #506 (Dec 23) gap M7: the guard must fail if the trial (or
+    // referral week, or minor/Classroom) exclusion is removed from
+    // paidPremiumLifetime.isPaidPremium.
+    const paidCode = paidLifetime.replace(/\/\*[\s\S]*?\*\//g, '');
+    const ipStart = paidCode.indexOf('function isPaidPremium(');
+    assert.ok(ipStart > 0, 'isPaidPremium found');
+    const ipBody = paidCode.slice(ipStart, paidCode.indexOf('\n}', ipStart));
+    [
+        [/if \(inTrial\(ent, now\)\) return false;/, 'trial exclusion'],
+        [/if \(inReferralWeek\(ent, now\)\) return false;/, 'referral week exclusion'],
+        [/if \(hasTrialOrReferralPlan\(ent, user\)\) return false;/, 'trial/referral plan-name exclusion'],
+        [/if \(isMinorOrClassroom\(user, ent\)\) return false;/, 'minor/Classroom exclusion'],
+    ].forEach(function (c) { assert.ok(c[0].test(ipBody), 'isPaidPremium keeps the ' + c[1]); });
+    // And behaviourally, with the real module.
+    const paidMod = require('../functions/src/paidPremiumLifetime');
+    const tNow = Date.UTC(2027, 0, 10);
+    const adultU = { over18: true };
+    // #322 0aded97c6: a card subscription counts as paid only with proof of a
+    // paid card invoice (firstPaidInvoiceAtMs). Older code ignores the field.
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, firstPaidInvoiceAtMs: tNow - 86400000 }, adultU, tNow), true);
+    // Red Team #506 LOW 3 (Dec 23): once #322 is merged (paidPremiumLifetime.js
+    // mentions firstPaidInvoiceAtMs) the opposite check must run; a missing
+    // cardPaidProven export then fails instead of skipping.
+    const merged322 = paidCode.indexOf('firstPaidInvoiceAtMs') !== -1;
+    if (merged322) assert.strictEqual(typeof paidMod.cardPaidProven, 'function', '#322 is merged: paidPremiumLifetime must export cardPaidProven');
+    if (merged322 || typeof paidMod.cardPaidProven === 'function') {
+        // Opposite check, only where #322's paid-invoice rule is present (the combined stack).
+        assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, adultU, tNow), false, 'card subscription without a paid invoice is not paid');
+    } else {
+        console.log('      skipped: card subscription without a paid invoice is not paid (#322 paid-invoice rule not on this branch)');
+    }
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, trialUntilMs: tNow + 1000 }, adultU, tNow), false, 'running trial is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, inTrial: true }, adultU, tNow), false, 'inTrial flag is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, referralWeek: true }, adultU, tNow), false, 'referral week is not paid');
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, { over18: true, kids: true }, tNow), false, 'Kids account is not paid');
+
+    // Red Team #506 (Dec 23) gap M16: an admin perk helper reached through a
+    // renamed wrapper module (e.g. functions/src/lifetimePerk.js). Follow every
+    // local require from functions/index.js, paidPremiumLifetime.js and each
+    // payout module, transitively, and scan each reached module for the helper
+    // names. Modules that define the perk helpers themselves are the sources.
+    // premiumAccess (the file name) counts too, so a require of #509's
+    // premiumAccess.js is caught even on a branch where that file is not present.
+    const HELPERS = /premiumPerks|premiumAccess|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|perkSource|adminPerk/;
+    const MISSING = {}; // local modules that are required but not in the tree
+    function missingTarget(from, spec) {
+        const t = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+        return [t, t + '.js', t + '/index.js'].some(function (c) { return fs.existsSync(path.join(root, c)); }) ? null : (t.endsWith('.js') ? t : t + '.js');
+    }
+    const allFns = files.slice();
+    const NONLIT = {}; // module -> non-literal require( arguments (Red Team #506 LOW 1)
+    function localRequires(f) {
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        const out = [];
+        // Any require( whose argument is not a plain string literal, not a
+        // concatenation of string literals, and not require.resolve(...) is dynamic.
+        const callRe = /\brequire\(\s*/g;
+        let c;
+        while ((c = callRe.exec(src))) {
+            const rest = src.slice(c.index + c[0].length);
+            if (/^['"]/.test(rest)) continue;
+            if (/^require\.resolve\(/.test(rest)) continue;
+            if (/^(?:['"][^'"]*['"]\s*\+\s*)+['"][^'"]*['"]\s*\)/.test(rest)) continue;
+            (NONLIT[f] = NONLIT[f] || []).push(rest.slice(0, rest.indexOf(')')).trim().slice(0, 60));
+        }
+        const re = /require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
+        let m;
+        while ((m = re.exec(src))) {
+            let t = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]));
+            const before = out.length;
+            [t, t + '.js', t + '/index.js'].forEach(function (c) { if (allFns.indexOf(c) !== -1 && out.indexOf(c) === -1) out.push(c); });
+            if (out.length === before && allFns.indexOf(t) === -1) {
+                const mt = missingTarget(f, m[1]);
+                if (mt && out.indexOf(mt) === -1) { MISSING[mt] = true; out.push(mt); }
+            }
+        }
+        // Dynamic requires built from string pieces: require('./src/' + 'x').
+        const dyn = /require\(\s*((?:['"][^'"]*['"]\s*\+\s*)+['"][^'"]*['"])\s*\)/g;
+        while ((m = dyn.exec(src))) {
+            const joined = m[1].split('+').map(function (x) { return x.trim().slice(1, -1); }).join('');
+            if (!/^\.{1,2}\//.test(joined)) continue;
+            let t = path.posix.normalize(path.posix.join(path.posix.dirname(f), joined));
+            [t, t + '.js', t + '/index.js'].forEach(function (c) { if (allFns.indexOf(c) !== -1 && out.indexOf(c) === -1) out.push(c); });
+        }
+        return out;
+    }
+    // Dec 23 follow-up: functions/index.js loads almost every module, so using it
+    // as a starting point reached #509's premiumAccess.js (private PvP rooms and
+    // Epoch Pass only) and failed for code no payout path uses. index.js is no
+    // longer a starting point. Its own text and its claimSats/payout bodies are
+    // still checked above; here the modules those bodies use are followed instead.
+    const idxSrc = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
+    const idxBind = {}; // local name in index.js -> required module path
+    idxSrc.split('\n').forEach(function (l) {
+        let m = l.match(/^(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (m) { idxBind[m[1]] = m[2]; return; }
+        m = l.match(/^(?:const|let|var)\s+\{([^}]*)\}\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (m) m[1].split(',').forEach(function (part) {
+            const n = part.split(':').pop().trim();
+            if (n) idxBind[n] = m[2];
+        });
+    });
+    function resolveFromIndex(spec) {
+        if (!/^\.{1,2}\//.test(spec)) return null;
+        const t = path.posix.normalize(path.posix.join('functions', spec));
+        const hit = [t, t + '.js', t + '/index.js'].filter(function (c) { return allFns.indexOf(c) !== -1; });
+        if (hit.length) return hit[0];
+        const mt = missingTarget('functions/index.js', spec);
+        if (mt) MISSING[mt] = true;
+        return mt;
+    }
+    // Top-level helpers in index.js, each ending at its matching closing brace
+    // (brace counting skips strings, template literals and comments).
+    function matchBrace(src, open) {
+        let depth = 0;
+        for (let i = open; i < src.length; i++) {
+            const c = src[i];
+            if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i === -1) return src.length; continue; }
+            if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e === -1 ? src.length : e + 1; continue; }
+            if (c === "'" || c === '"' || c === '`') {
+                for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+                continue;
+            }
+            if (c === '{') depth++;
+            else if (c === '}') { depth--; if (depth === 0) return i; }
+        }
+        return src.length;
+    }
+    const idxHelpers = {};
+    const hRe = /^(?:async\s+)?function\s+(\w+)\s*\(/gm;
+    let hm;
+    while ((hm = hRe.exec(idxSrc))) {
+        const open = idxSrc.indexOf('{', hm.index);
+        idxHelpers[hm[1]] = idxSrc.slice(hm.index, open === -1 ? idxSrc.length : matchBrace(idxSrc, open) + 1);
+    }
+    const bodyModules = [];
+    const bodyHelpersSeen = {};
+    function collectBodyModules(label, text) {
+        const code = text.replace(/\/\/.*$/gm, '');
+        (code.match(/\b[A-Za-z_$][\w$]*\b/g) || []).forEach(function (id) {
+            if (idxBind[id]) {
+                const r = resolveFromIndex(idxBind[id]);
+                if (r && bodyModules.indexOf(r) === -1) bodyModules.push(r);
+            } else if (idxHelpers[id] && !bodyHelpersSeen[id] && id !== label) {
+                bodyHelpersSeen[id] = true;
+                collectBodyModules(id, idxHelpers[id]);
+            }
+        });
+        const rq = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+        let q;
+        while ((q = rq.exec(code))) {
+            const r = resolveFromIndex(q[1]);
+            if (r && bodyModules.indexOf(r) === -1) bodyModules.push(r);
+        }
+    }
+    const bodyNames = ['claimSats'].concat((idxSrc.match(/exports\.\w*(?:Sats|withdraw|payout|Faucet)\w*/gi) || []).map(function (x) { return x.replace(/^exports\./, ''); }));
+    // Red Team #506 MEDIUM at bd3edefbb (Dec 23): also scan every index.js export
+    // body that pays sats or touches the sats ledger / balances (dailySpin and
+    // the referral, drip, faction and prediction jobs, for example).
+    const PAYS = /faucet_ledger|cipherSatsBalance|satsBalance|tctvDripSatsEarned|payIfQualified|creditSats|awardSats|paySats/;
+    const exportStarts = [];
+    const exRe = /^exports\.(\w+)\s*=/gm;
+    let ex;
+    while ((ex = exRe.exec(idxSrc))) exportStarts.push([ex[1], ex.index]);
+    exportStarts.forEach(function (e, i) {
+        const end = i + 1 < exportStarts.length ? exportStarts[i + 1][1] : idxSrc.length;
+        if (PAYS.test(idxSrc.slice(e[1], end).replace(/\/\/.*$/gm, '')) && bodyNames.indexOf(e[0]) === -1) bodyNames.push(e[0]);
+    });
+    let bodiesFound = 0;
+    Array.from(new Set(bodyNames)).forEach(function (n) {
+        const at = idxSrc.search(new RegExp('exports\\.' + n + '\\s*='));
+        if (at === -1) return;
+        bodiesFound++;
+        const next = idxSrc.indexOf('\nexports.', at + 10);
+        collectBodyModules(n, idxSrc.slice(at, next === -1 ? idxSrc.length : next));
+    });
+    assert.ok(bodiesFound >= 1, 'index.js payout bodies found: ' + bodiesFound);
+    assert.ok(bodyModules.length > 0, 'modules used by index.js payout bodies found');
+    // Red Team #506 MEDIUM at bd3edefbb (Dec 23): index.js stays out of the start
+    // set, but every module index.js requires that touches faucet_ledger or pays
+    // sats (tctv-drip.js, factionRaceJobs.js, referralService.js, ...) is a root.
+    const indexLedgerRoots = [];
+    Array.from(new Set(Object.keys(idxBind).map(function (k) { return idxBind[k]; }))).forEach(function (spec) {
+        const r = resolveFromIndex(spec);
+        if (!r || MISSING[r] || r === 'functions/src/premium.js') return;
+        const txt = fs.readFileSync(path.join(root, r), 'utf8').replace(/\/\/.*$/gm, '');
+        if (PAYS.test(txt) && indexLedgerRoots.indexOf(r) === -1) indexLedgerRoots.push(r);
+    });
+    assert.ok(indexLedgerRoots.length > 0, 'index.js modules that touch the sats ledger found');
+    const roots = payout.filter(function (f) { return f !== 'functions/index.js'; })
+        .concat(['functions/src/paidPremiumLifetime.js'], bodyModules, indexLedgerRoots)
+        .filter(function (f, i, a) { return a.indexOf(f) === i; });
+    const seen = {};
+    const via = {}; // module -> list of modules that require it (within this walk)
+    const stack = roots.slice();
+    while (stack.length) {
+        const f = stack.pop();
+        if (seen[f]) continue;
+        if (MISSING[f]) { seen[f] = true; continue; }
+        seen[f] = true;
+        localRequires(f).forEach(function (d) {
+            (via[d] = via[d] || []).push(f);
+            if (!seen[d]) stack.push(d);
+        });
+    }
+    // #509's premiumAccess.js (and premiumPerks.js through it) may be reached only
+    // through pvpPrivateRooms.js or epochPass.js, which must write no sats or payouts.
+    const ACCESS = 'functions/src/premiumAccess.js';
+    const ACCESS_USERS = ['functions/src/pvpPrivateRooms.js', 'functions/src/epochPass.js'];
+    function reachedOnlyViaAccessUsers(f, trail) {
+        const from = via[f] || [];
+        if (!from.length) return false;
+        return from.every(function (p) {
+            if (ACCESS_USERS.indexOf(p) !== -1) return true;
+            if (p === ACCESS && trail.indexOf(p) === -1) return reachedOnlyViaAccessUsers(p, trail.concat([p]));
+            return false;
+        });
+    }
+    // Starting points that are not payout files themselves (modules an index.js
+    // payout body uses directly) are scanned too, so a body that starts using
+    // premiumAccess.js directly is caught.
+    const reached = Object.keys(seen).filter(function (f) { return payout.indexOf(f) === -1 && f !== 'functions/src/paidPremiumLifetime.js'; });
+    assert.ok(reached.length > 0, 'require graph walked');
+    reached.forEach(function (f) {
+        // Red Team #506 LOW 2 (Dec 23): the helper modules themselves are fine only
+        // when reached through pvpPrivateRooms.js / epochPass.js. Reached from payout
+        // code (for example a string-built require) they fail.
+        if (f === 'functions/src/premiumPerks.js' || f === ACCESS) {
+            assert.ok(reachedOnlyViaAccessUsers(f, []), f + ' (reached from payout code) must not be loaded by payout code');
+            return;
+        }
+        // premium.js defines getPremiumStatus and the Embers allowance, which use the
+        // admin perk helpers on purpose; payout code must not call into it (checked above).
+        if (f === 'functions/src/premium.js') return;
+        if (MISSING[f]) {
+            assert.ok(!/premiumAccess|premiumPerks/.test(path.posix.basename(f)), f + ' (reached from payout code, not in tree) must not use admin perk access');
+            return;
+        }
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        assert.ok(!HELPERS.test(src), f + ' (reached from payout code) must not use admin perk access');
+        assert.ok(!/getPremiumStatus|paidActive/.test(src) || /^functions\/src\/premium\.js$/.test(f), f + ' (reached from payout code) must not read getPremiumStatus');
+    });
+    // Red Team #506 LOW 1 (Dec 23): a require through a variable or other
+    // non-literal cannot be followed, so it fails in payout files and the modules
+    // they reach.
+    Object.keys(NONLIT).forEach(function (f) {
+        assert.fail(f + ' (payout code) has a non-literal require(' + NONLIT[f].join('; ') + ') that the guard cannot follow');
+    });
+    if (process.env.GUARD_REPORT) console.log('GUARD_REPORT roots=' + roots.length + ' reached=' + Object.keys(seen).length + ' indexLedgerRoots=' + indexLedgerRoots.join(','));
+    // The two allowed users of premiumAccess.js write rooms, Epoch Pass claims,
+    // Embers and cosmetics only: no sats, payouts, withdrawals, faucet records
+    // or sats claim records.
+    ACCESS_USERS.forEach(function (f) {
+        if (!fs.existsSync(path.join(root, f))) return; // not on this branch
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        const cols = [];
+        const cRe = /collection\(\s*([^)]*?)\s*\)/g;
+        let c;
+        while ((c = cRe.exec(src))) cols.push(c[1]);
+        const colConsts = {};
+        const kRe = /(\w+)\s*:\s*['"]([^'"]+)['"]/g;
+        let k;
+        while ((k = kRe.exec(src))) colConsts[k[1]] = k[2];
+        cols.forEach(function (expr) {
+            const lit = expr.match(/^['"]([^'"]+)['"]$/);
+            const name = lit ? lit[1] : (colConsts[expr.replace(/^COL\./, '')] || expr);
+            assert.ok(!/sats|payout|withdraw|faucet|claim_reqs|ledger_sats|ln_|nwc/i.test(name) || /^(epoch_pass_claims)$/.test(name),
+                f + ' must not touch sats or payout collection ' + name);
+        });
+        assert.ok(!/\bsats\b|payout|withdraw|faucet(?!Guard)|nwcUrl|NWCClient/i.test(src), f + ' writes no sats or payouts');
+    });
 });
 
 // ---------- client
@@ -562,6 +834,113 @@ test('ads: admins keep seeing ads, with or without the shared client helper load
     const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
     assert.ok(/function premiumNoAdsApplies\(user\) \{\s*if \(isAdminAccount\(\)\) return false;/.test(src));
 });
+
+// ---------- Red Team #506 at bd3edefbb (Dec 23): planted uses that must be caught.
+// Each case edits a scratch copy of this tree in the OS temp dir, runs this
+// suite there with PLANTED=1 (so the child does not plant again), and expects
+// the guard test to fail. Nothing in the repo is changed.
+if (process.env.PLANTED !== '1') {
+    const { spawnSync } = require('child_process');
+    const os = require('os');
+    const WRAP = 'functions/src/ledgerMath.js'; // neutral-named wrapper
+    function plantRequire(file, spec) {
+        return function (dir) {
+            const fp = path.join(dir, file);
+            fs.writeFileSync(fp, "require('" + spec + "');" + String.fromCharCode(10) + fs.readFileSync(fp, 'utf8'));
+        };
+    }
+    function plantWrapper(file) {
+        return function (dir) {
+            fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
+            plantRequire(file, '../src/ledgerMath')(dir);
+        };
+    }
+    function plantInDailySpin(line) {
+        return function (dir) {
+            const fp = path.join(dir, 'functions/index.js');
+            const src = fs.readFileSync(fp, 'utf8');
+            const at = src.indexOf('exports.dailySpin = ');
+            assert.ok(at > 0, 'dailySpin found');
+            const nl = src.indexOf(String.fromCharCode(10), at);
+            fs.writeFileSync(fp, src.slice(0, nl + 1) + '    ' + line + String.fromCharCode(10) + src.slice(nl + 1));
+        };
+    }
+    const planted = [
+        ['P9 tctv-drip.js requires premiumPerks directly', plantRequire('functions/tctv-drip.js', './src/premiumPerks')],
+        ['P10 tctv-drip.js requires a neutral-named wrapper', plantWrapper('functions/tctv-drip.js')],
+        ['P11 factionRaceJobs.js requires a neutral-named wrapper', function (dir) {
+            fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
+            plantRequire('functions/src/factionRaceJobs.js', './ledgerMath')(dir);
+        }],
+        ['P12 dailySpin body in index.js requires a neutral-named wrapper', function (dir) {
+            fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
+            plantInDailySpin("const lm = require('./src/ledgerMath');")(dir);
+        }],
+        ['P14 referralService.js requires premiumAccess directly', plantRequire('functions/src/referralService.js', './premiumAccess')],
+        ['P4 gifting.js string-built require of premiumPerks', plantRequire('functions/src/gifting.js', "' + './src/premium' + 'Perks")],
+        ['P4c gifting.js requires a neutral wrapper through a variable', function (dir) {
+            fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
+            const fp = path.join(dir, 'functions/src/gifting.js');
+            fs.writeFileSync(fp, "const lmName = './ledgerMath'; require(lmName);" + String.fromCharCode(10) + fs.readFileSync(fp, 'utf8'));
+        }],
+    ];
+    // P4's planted line must be a real string-built require.
+    planted[5][1] = function (dir) {
+        const fp = path.join(dir, 'functions/src/gifting.js');
+        fs.writeFileSync(fp, "require('./src/premium' + 'Perks');" + String.fromCharCode(10) + fs.readFileSync(fp, 'utf8'));
+    };
+    function copyTree(dst) {
+        const list = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+        list.forEach(function (f) {
+            const src = path.join(root, f);
+            if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return;
+            const d = path.join(dst, f);
+            fs.mkdirSync(path.dirname(d), { recursive: true });
+            fs.copyFileSync(src, d);
+        });
+        // Uncommitted edits to tracked files are copied above (working tree files).
+        const nm = path.join(root, 'functions/node_modules');
+        if (fs.existsSync(nm)) fs.symlinkSync(fs.realpathSync(nm), path.join(dst, 'functions/node_modules'));
+    }
+    planted.forEach(function (c) {
+        test('planted use is caught: ' + c[0], function () {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard506-'));
+            try {
+                copyTree(dir);
+                c[1](dir);
+                const r = spawnSync(process.execPath, [path.join(dir, 'tests/test-premium-admin-perks-1217.js')], {
+                    cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { PLANTED: '1' }), timeout: 120000,
+                });
+                const out = (r.stdout || '') + (r.stderr || '');
+                assert.ok(/FAIL  sats claims: payout and sats code never reads/.test(out), c[0] + ' was not caught by the guard (exit ' + r.status + ')');
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+    });
+    test('LOW 3: with #322 merged, a missing cardPaidProven export fails instead of skipping', function () {
+        const paidPath = path.join(root, 'functions/src/paidPremiumLifetime.js');
+        if (fs.readFileSync(paidPath, 'utf8').indexOf('firstPaidInvoiceAtMs') === -1) return; // #322 not merged here
+        assert.ok(fs.readFileSync(paidPath, 'utf8').split(String.fromCharCode(10)).some(function (l) { return l.trim() === 'cardPaidProven,'; }), 'cardPaidProven exported on its own line');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard506-'));
+        try {
+            copyTree(dir);
+            const fp = path.join(dir, 'functions/src/paidPremiumLifetime.js');
+            const src = fs.readFileSync(fp, 'utf8');
+            assert.ok(/cardPaidProven[,:]?/.test(src));
+            fs.writeFileSync(fp, src.replace(/cardPaidProven: cardPaidProven,?/, '').replace(/^\s*cardPaidProven,\s*$/m, ''));
+            const mod = path.join(dir, 'functions/src/paidPremiumLifetime.js');
+            const r = spawnSync(process.execPath, [path.join(dir, 'tests/test-premium-admin-perks-1217.js')], {
+                cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { PLANTED: '1' }), timeout: 120000,
+            });
+            const out = (r.stdout || '') + (r.stderr || '');
+            const stillExported = /cardPaidProven/.test(fs.readFileSync(mod, 'utf8').slice(fs.readFileSync(mod, 'utf8').indexOf('module.exports')));
+            if (!stillExported) assert.ok(/must export cardPaidProven/.test(out), 'missing cardPaidProven export not failed');
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+}
 
 (async function () {
     for (const t of queue) {
