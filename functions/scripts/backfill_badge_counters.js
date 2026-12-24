@@ -59,6 +59,7 @@ const { familyFor } = require('../src/grantBadge');
 const { offsetDateKey } = require('../src/offsetDay');
 const { profileBadgeIds, awardCountsForBonus, serverHoldsBadge, progressAwardIds } = require('../src/badgeProfile');
 const { applyDailyXp } = require('../src/applyDailyXp');
+const raceGuard = require('../src/raceBackfillGuard');
 const badgeXpTable = require('../src/badgeXpTable');
 const rewardNotify = require('../src/rewardNotify');
 const { userLine, grandLine, parseMode } = require('../src/backfillDryRun');
@@ -708,6 +709,30 @@ async function main() {
         });
         await batch.commit();
     }
+    // Race guard (Rewards review of #558): the contributor rows written here
+    // carry no raceId and count as race1. From race2 on, the race writes
+    // (contributor rows and the factionTotals increment) are dropped; badge
+    // counters, awards, XP, notices and the player's own Favor counter still
+    // run. One transaction per user reads factionTotals before writing.
+    let racePointsSkipped = 0;
+    let raceSeen = await raceGuard.currentRaceId(db);
+    const totalsPath = raceGuard.totalsRefOf(db).path;
+    const contribPrefix = db.collection('satoshiFavor').doc('current').collection('contributors').doc('_').path.slice(0, -1);
+    async function commitUserPayment(writes) {
+        if (!args.apply || !writes.length) return;
+        if (writes.length > 450) throw new Error('refusing to split a user payment across batches');
+        const isRace = (w) => w.ref.path === totalsPath || w.ref.path.indexOf(contribPrefix) === 0;
+        const race = writes.filter(isRace);
+        const other = writes.filter(function (w) { return !isRace(w); });
+        if (!race.length) return commitWrites(writes);
+        let skippedPoints = 0;
+        race.forEach(function (w) {
+            if (w.ref.path !== totalsPath) skippedPoints += Number(w.data && w.data.pointsAdded) || 1;
+        });
+        const res = await raceGuard.commitRaceWrites(db, race, other);
+        if (res.raceId) raceSeen = res.raceId;
+        if (res.skipped) racePointsSkipped += skippedPoints;
+    }
     async function commitChunks(writes) {
         const limit = 400;
         for (let i = 0; i < writes.length; i += limit) {
@@ -1019,7 +1044,7 @@ async function main() {
                     });
                 }
             }
-            await commitWrites(payWrites);
+            await commitUserPayment(payWrites);
             for (let m = 0; m < marks.length; m++) {
                 const key = marks[m];
                 const mark = row.topicMarks[key];
@@ -1044,6 +1069,11 @@ async function main() {
         reportLines.forEach(function (line) { console.log(line); });
         console.log(grandLine(reportXp, reportFavor));
     }
+    if (args.dryRun) {
+        raceSeen = await raceGuard.currentRaceId(db);
+        if (raceSeen !== 'race1') racePointsSkipped = counts.pay.favorPoints;
+    }
+    if (raceSeen !== 'race1' || racePointsSkipped > 0) console.log(raceGuard.skipLine(racePointsSkipped, raceSeen, !args.apply));
     console.log('[backfill-counters] users ' + counts.users);
     console.log('[backfill-counters] banned skipped ' + counts.bannedSkipped);
     console.log('[backfill-counters] users with changes ' + counts.usersChanged);
