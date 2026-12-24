@@ -79,7 +79,7 @@
     turnstile: ['Please wait for the security check to finish, then tap the button again.', 'err'],
     checkout_closed: ['Checkout opens soon. Please check back.', 'err'],
     terms_required: ['Please tick the box to agree to the terms.', 'err'],
-    auto_renew_required: ['Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime or pay in bitcoin.', 'err'],
+    auto_renew_required: ['Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime.', 'err'],
     kill_switch: ['Bitcoin Quest is offline for maintenance, so checkout is paused. Please try again later.', 'err'],
     founders_sold_out: ["Founders' Lifetime is sold out or all remaining seats are in checkout. Try again in about 30 minutes.", 'err'],
     hold_exists: ["You already have a Founders' checkout open. Finish it, or try again in about 30 minutes.", 'err'],

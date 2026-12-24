@@ -297,6 +297,9 @@ function isPaidPremiumUnlimitedSats(user, nowMs) {
     var now = Number(nowMs) || Date.now();
     if (p.inTrial === true) return false;
     if (p.trialUntilMs && Number(p.trialUntilMs) > now) return false;
+    // Card subscription without a paid invoice (e.g. unpaid grace after a trial):
+    // the server mirror says false. Display only; claimSats decides on the server.
+    if (p.cardPaidProven === false && p.founders !== true) return false;
     if (p.referralWeek === true) return false;
     if (p.referralWeekUntilMs && Number(p.referralWeekUntilMs) > now) return false;
     if (p.founders !== true && p.expiresAtMs != null && !(Number(p.expiresAtMs) > now)) return false;
