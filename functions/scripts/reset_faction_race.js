@@ -10,13 +10,12 @@
 //
 // Dry run by default. --apply is refused on the live project
 // (bitcoin-education-archive). Use staging or the emulator only.
-// If either faction is within 10% of the race target (9,000+ of 10,000),
-// the script refuses unless --force is also passed. --force does not
-// bypass the live-project refusal or the "race not decided" check.
+// There is no near-finish guard: a decided race always has a faction at the
+// target, so the old 10% guard blocked every normal reset. The script still
+// refuses while the race is not decided (or the next race already started).
 //
 //   node functions/scripts/reset_faction_race.js
 //   node functions/scripts/reset_faction_race.js --apply
-//   node functions/scripts/reset_faction_race.js --apply --force
 //
 // Prints public race scores and race ids only. Not run from CI.
 // Not wired to a schedule or to onFactionTotalsWritten.
@@ -39,7 +38,6 @@ function projectIdOf(admin) {
 
 async function main() {
     const APPLY = process.argv.includes('--apply');
-    const FORCE = process.argv.includes('--force');
     const admin = require('../src/firebaseAdmin.js');
     if (!admin.apps.length) admin.initializeApp();
     const projectId = String(projectIdOf(admin) || '');
@@ -52,15 +50,13 @@ async function main() {
     const db = admin.firestore();
     const snap = await db.collection('satoshiFavor').doc('factionTotals').get();
     const totals = snap.exists ? (snap.data() || {}) : {};
-    const plan = planRaceReset(totals, { force: FORCE });
+    const plan = planRaceReset(totals);
     console.log('currentRaceId: ' + plan.currentRaceId);
     console.log('nextRaceId: ' + plan.nextRaceId);
     console.log('cyber_hornets: ' + plan.previousTotals.cyber_hornets + ' -> 0');
     console.log('honey_badgers: ' + plan.previousTotals.honey_badgers + ' -> 0');
     console.log('unaffiliated (unchanged): ' + plan.previousTotals.unaffiliated);
     console.log('headStartFaction: ' + (plan.headStartFaction || 'none'));
-    console.log('nearTarget: ' + (plan.nearTarget ? 'yes' : 'no'));
-    console.log('force: ' + (FORCE ? 'yes' : 'no'));
     if (!plan.ok) {
         console.error(plan.reason);
         process.exit(1);

@@ -2801,14 +2801,16 @@ function _startFactionScoreboardListener() {
             if (boostEl) {
                 // Keep in sync with functions/src/factionBalance.js. A missing raceId means race1.
                 // race1: live rule, flat 1.2x while trailing by 1,000 or more.
-                // race2 and later: 1 + gap / 2000 while trailing, capped at MAX_UNDERDOG_MULT (2).
-                var MAX_UNDERDOG_MULT = 2;
+                // race2 and later (Phil, Dec 23, 2026, 7:13 PM ET): 1 + gap / 1000 while
+                // trailing, capped at MAX_TOTAL_MULT (3). The join bonus is personal; the
+                // total including it is also capped at 3x on the server.
+                var MAX_TOTAL_MULT = 3;
                 var legacyRace = String(data.raceId || 'race1') === 'race1';
                 var gap = theirs - mine;
                 if (legacyRace ? gap >= 1000 : gap > 0) {
                     var label = '1.2';
                     if (!legacyRace) {
-                        var m = Math.min(MAX_UNDERDOG_MULT, 1 + gap / 2000);
+                        var m = Math.min(MAX_TOTAL_MULT, 1 + gap / 1000);
                         var shown = Math.round(m * 100) / 100;
                         label = shown % 1 === 0 ? String(shown.toFixed(0)) : String(shown);
                     }
@@ -2820,7 +2822,7 @@ function _startFactionScoreboardListener() {
                 var ruleEl = document.getElementById('sfUnderdogRule');
                 if (ruleEl) ruleEl.innerHTML = legacyRace
                     ? '🔥 <b>Underdog boost:</b> while a faction trails by 1,000 or more, its new points count 1.2×. It switches off once the race is close.'
-                    : '🔥 <b>Underdog boost:</b> while a faction trails, its new points count more (1 + the gap / 2,000, up to ' + MAX_UNDERDOG_MULT + '×). It eases off as the gap closes and is about 1× when the race is close.';
+                    : '🔥 <b>Underdog boost:</b> while a faction trails, its new points count more (1 + the gap / 1,000, up to ' + MAX_TOTAL_MULT + '× in total, including the join bonus). It eases off as the gap closes and is about 1× when the race is close.';
             }
         });
         if (elU) elU.textContent = unaffiliated.toLocaleString() + ' pts unclaimed';

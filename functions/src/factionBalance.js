@@ -12,10 +12,12 @@
 //    - race1 (the current race): the live rule, unchanged. While a faction
 //      trails by 1,000 or more race points, its new points count 1.2x. It
 //      turns off once the gap is under 1,000.
-//    - race2 and later (Phil, Dec 23, 2026: up to 2x, starting with the next
-//      race): while a faction trails, its new points count (1 + gap/2,000),
-//      capped at MAX_UNDERDOG_MULT (2). It eases off as the gap closes and is
-//      about 1x when the race is close. There is no on/off gap threshold.
+//    - race2 and later (Phil, Dec 23, 2026, 7:13 PM ET: 3x total max
+//      including the join bonus, adding 1x per 1,000 points behind):
+//      total = min(MAX_TOTAL_MULT, (1 + gap/1,000) x joinBonus), where
+//      joinBonus is 1.25 inside the 7-day window and 1 otherwise. The leader
+//      and ties get 1x before the join bonus. The 3x cap applies to the
+//      TOTAL after the join bonus, so nobody ever goes above 3x.
 //    raceId only changes when the next race is started (planRaceReset), so
 //    shipping this during race1 cannot change race1 scoring.
 // 3. Loser head start: the faction that lost the previous race earns 1.1x on
@@ -23,19 +25,22 @@
 //    totals doc per race (headStartUsed_<raceId>), set by the race-end job.
 //    Stacking with the underdog boost: we take the MAX of the two (the
 //    scaling underdog vs 1.1x), never multiply them. The personal join bonus
-//    still multiplies.
+//    still multiplies. From race2 on, the 3x total cap applies after that.
 //    The head start stays dormant until raceId changes. planRaceReset() and
 //    functions/scripts/reset_faction_race.js do that step. They are not
 //    automatic, and the script refuses --apply on the live project. It also
-//    refuses when either faction is within 10% of the race target, unless
-//    --force is passed.
+//    A decided race always has a faction at the target, so there is no
+//    near-finish guard: a decided race can be reset.
 // 4. Member counts live on satoshiFavor/factionMembers. Clients cannot read
 //    that doc. The join bonus uses those counts. Race scores stay public.
 
 const FACTIONS = ['cyber_hornets', 'honey_badgers'];
-const UNDERDOG_SCALE = 2000;
-// Phil (Dec 23, 2026): the next race's trailing boost is capped at 2x.
-const MAX_UNDERDOG_MULT = 2;
+const UNDERDOG_SCALE = 1000;
+// Phil (Dec 23, 2026, 7:13 PM ET): from the next race, the TOTAL multiplier,
+// join bonus included, is capped at 3x.
+const MAX_TOTAL_MULT = 3;
+// Kept for older callers/tests: the most the underdog part alone can reach.
+const MAX_UNDERDOG_MULT = MAX_TOTAL_MULT;
 // race1 keeps the live flat boost.
 const RACE1_UNDERDOG_GAP = 1000;
 const RACE1_UNDERDOG_MULT = 1.2;
@@ -66,8 +71,6 @@ function nextRaceId(totals) {
 // Does not write. Requires the current race to have been decided
 // (headStart.afterRaceId === current raceId). Leaves unaffiliated and
 // headStart as they are. Never touches member counts.
-// Near the finish (either side within RESET_NEAR_FRAC of RACE_TARGET,
-// i.e. 9,000+ of 10,000): refused unless opts.force is true.
 function nearRaceTarget(totals) {
     const t = totals || {};
     const line = RACE_TARGET * (1 - RESET_NEAR_FRAC);
@@ -103,12 +106,6 @@ function planRaceReset(totals, opts) {
         return Object.assign({
             ok: false,
             reason: 'Race has not been decided, or the next race has already started.',
-        }, base);
-    }
-    if (nearTarget && !force) {
-        return Object.assign({
-            ok: false,
-            reason: 'A faction is within 10% of the race target. Pass --force to reset anyway.',
         }, base);
     }
     return Object.assign({
@@ -215,14 +212,23 @@ function capOf(cap) {
 }
 
 // Underdog multiplier. 1 when this faction's boost is not active.
-// race1: flat 1.2 (live rule). race2 and later: 1 + gap/2,000, capped.
-// Optional cap argument is for tests. Live scoring uses MAX_UNDERDOG_MULT only.
+// race1: flat 1.2 (live rule). race2 and later: 1 + gap/1,000, before the
+// join bonus. This is the faction-level figure the scoreboard shows; it is
+// capped at MAX_TOTAL_MULT because without the join bonus it is the total.
+// Optional cap argument is for tests.
 function underdogMultiplier(totals, faction, cap) {
     if (!underdogActive(totals, faction)) return 1;
     const t = totals || {};
     if (isLegacyBoostRace(t)) return RACE1_UNDERDOG_MULT;
     const gap = num(t[other(faction)]) - num(t[faction]);
     return Math.min(capOf(cap), 1 + gap / UNDERDOG_SCALE);
+}
+
+// Total multiplier for one slice of base points from race2 on: the faction
+// multiplier (underdog, or the larger of underdog and the head start) times
+// the join bonus, capped at MAX_TOTAL_MULT. Never used for race1.
+function cappedTotal(factionMult, joinBonus) {
+    return Math.min(MAX_TOTAL_MULT, factionMult * (joinBonus ? JOIN_BONUS_MULT : 1));
 }
 
 function underdogGap(totals, faction) {
@@ -251,8 +257,15 @@ function racePoints(base, faction, totals, user, nowMs) {
     const factionMult = underdogMultiplier(totals, faction);
     // Head-start slice: max(underdog, 1.1). Rest: underdog only.
     const hsMult = Math.max(factionMult, hsBase > 0 ? HEAD_START_MULT : 1);
-    let pts = hsBase * hsMult + (b - hsBase) * factionMult;
-    if (joinBonus) pts *= JOIN_BONUS_MULT;
+    let pts;
+    if (isLegacyBoostRace(totals)) {
+        // race1: live behavior, unchanged.
+        pts = hsBase * hsMult + (b - hsBase) * factionMult;
+        if (joinBonus) pts *= JOIN_BONUS_MULT;
+    } else {
+        // race2+: cap each slice's TOTAL (after the join bonus) at 3x.
+        pts = hsBase * cappedTotal(hsMult, joinBonus) + (b - hsBase) * cappedTotal(factionMult, joinBonus);
+    }
     const mult = round2(pts / b);
     return { points: round2(pts), mult: mult, underdog: underdog, joinBonus: joinBonus,
         headStart: hsBase > 0, headStartBase: hsBase, headStartField: hsBase > 0 ? headStartUsedField(totals) : null };
@@ -267,6 +280,6 @@ function perMember(totals, faction) {
 }
 
 module.exports = {
-    FACTIONS, UNDERDOG_SCALE, MAX_UNDERDOG_MULT, RACE1_UNDERDOG_GAP, RACE1_UNDERDOG_MULT, LEGACY_BOOST_RACE_ID, RESET_NEAR_FRAC, JOIN_BONUS_MULT, JOIN_BONUS_DAYS, JOIN_BONUS_MS, RACE_TARGET, HEAD_START_MULT, HEAD_START_POINTS,
-    isFaction, raceIdOf, nextRaceId, nearRaceTarget, planRaceReset, headStartRemaining, headStartUsedField, memberField, memberCounts, smallerFaction, smallerFrom, smallerFactionReply, publicFactionTotals, isLegacyBoostRace, underdogActive, underdogMultiplier, underdogGap, joinBonusActive, racePoints, perMember, toMs,
+    FACTIONS, UNDERDOG_SCALE, MAX_UNDERDOG_MULT, MAX_TOTAL_MULT, RACE1_UNDERDOG_GAP, RACE1_UNDERDOG_MULT, LEGACY_BOOST_RACE_ID, RESET_NEAR_FRAC, JOIN_BONUS_MULT, JOIN_BONUS_DAYS, JOIN_BONUS_MS, RACE_TARGET, HEAD_START_MULT, HEAD_START_POINTS,
+    isFaction, raceIdOf, nextRaceId, nearRaceTarget, planRaceReset, headStartRemaining, headStartUsedField, memberField, memberCounts, smallerFaction, smallerFrom, smallerFactionReply, publicFactionTotals, isLegacyBoostRace, underdogActive, underdogMultiplier, cappedTotal, underdogGap, joinBonusActive, racePoints, perMember, toMs,
 };

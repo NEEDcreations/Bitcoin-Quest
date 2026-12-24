@@ -10,8 +10,7 @@ function test(name, fn) {
     catch (e) { console.log('❌ ' + name + ': ' + e.message); failed++; }
 }
 const NOW = Date.UTC(2026, 10, 5);
-// gap 1,698 -> multiplier 1 + 1698/2000 = 1.849
-// gap 1,698 -> next-race multiplier 1 + 1698/2000 = 1.849
+// gap 1,698 -> next-race multiplier 1 + 1698/1000 = 2.698 (Phil, Dec 23, 7:13 PM ET: 1x per 1,000 behind, 3x total max)
 const live = { cyber_hornets: 7259, honey_badgers: 5561, members_cyber_hornets: 60, members_honey_badgers: 40 };
 // Same scores in the next race (race2), where the scaling boost applies.
 const r2 = (t) => Object.assign({ raceId: 'race2' }, t);
@@ -19,11 +18,66 @@ const next = r2(live);
 // Current race as of Dec 23, 2026, 5:03 PM ET. No raceId on the live doc, so it is race1.
 const race1Now = { cyber_hornets: 9835.75, honey_badgers: 6618, unaffiliated: 0 };
 
-test('next race: trailing faction gets 1 + gap/2,000', () => {
-    assert.strictEqual(b.underdogMultiplier(next, 'honey_badgers'), 1.849);
+test('next race: trailing faction gets 1 + gap/1,000', () => {
+    assert.strictEqual(b.underdogMultiplier(next, 'honey_badgers'), 2.698);
     const r = b.racePoints(1, 'honey_badgers', next, { faction: 'honey_badgers' }, NOW);
-    assert.strictEqual(r.points, 1.85); assert.ok(r.underdog);
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', next, {}, NOW).points, 18.49);
+    assert.strictEqual(r.points, 2.7); assert.ok(r.underdog);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', next, {}, NOW).points, 26.98);
+});
+test('next race: Phil\'s check values, no join bonus: 0 = 1x, 500 = 1.5x, 1,000 = 2x, 2,000+ = 3x', () => {
+    const g = (gap) => r2({ cyber_hornets: 10000 + gap, honey_badgers: 10000 });
+    const m = (gap) => b.racePoints(10, 'honey_badgers', g(gap), {}, NOW).points / 10;
+    assert.strictEqual(m(0), 1);
+    assert.strictEqual(m(500), 1.5);
+    assert.strictEqual(m(1000), 2);
+    assert.strictEqual(m(2000), 3);
+    assert.strictEqual(m(2001), 3);
+    assert.strictEqual(m(5000), 3);
+    // ties and the leader: 1x
+    assert.strictEqual(b.racePoints(10, 'cyber_hornets', g(0), {}, NOW).points, 10);
+    assert.strictEqual(b.racePoints(10, 'cyber_hornets', g(500), {}, NOW).points, 10);
+});
+test('next race: Phil\'s check values with the join bonus: 0 = 1.25x, 1,000 = 2.5x, 1,400+ = 3x', () => {
+    const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
+    const g = (gap) => r2({ cyber_hornets: 10000 + gap, honey_badgers: 10000 });
+    const m = (gap, t) => b.racePoints(10, 'honey_badgers', t || g(gap), u, NOW).points / 10;
+    assert.strictEqual(m(0), 1.25);
+    assert.strictEqual(m(1000), 2.5);
+    assert.strictEqual(m(1400), 3);
+    assert.strictEqual(m(1401), 3);
+    assert.strictEqual(m(2000), 3);
+    assert.strictEqual(m(9000), 3);
+    // leader / tie with the join bonus: 1.25x
+    assert.strictEqual(b.racePoints(10, 'cyber_hornets', g(0), { faction: 'cyber_hornets', factionBonusUntil: NOW + 1000 }, NOW).points, 12.5);
+    assert.strictEqual(b.racePoints(10, 'cyber_hornets', g(500), { faction: 'cyber_hornets', factionBonusUntil: NOW + 1000 }, NOW).points, 12.5);
+});
+test('next race: just below and just above the 3x cap, with and without the join bonus', () => {
+    const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
+    const g = (gap) => r2({ cyber_hornets: gap, honey_badgers: 0 });
+    // no join bonus: cap reached at 2,000 behind
+    assert.strictEqual(b.cappedTotal(1 + 1999 / 1000, false), 2.999);
+    assert.strictEqual(b.cappedTotal(1 + 2000 / 1000, false), 3);
+    assert.strictEqual(b.cappedTotal(1 + 2001 / 1000, false), 3);
+    assert.strictEqual(b.racePoints(100, 'honey_badgers', g(1999), {}, NOW).points, 299.9);
+    assert.strictEqual(b.racePoints(100, 'honey_badgers', g(2000), {}, NOW).points, 300);
+    assert.strictEqual(b.racePoints(100, 'honey_badgers', g(2001), {}, NOW).points, 300);
+    // join bonus: cap reached at 1,400 behind; 1,399 is 2.399 x 1.25 = 2.99875
+    assert.ok(Math.abs(b.cappedTotal(1 + 1399 / 1000, true) - 2.99875) < 1e-12);
+    assert.strictEqual(b.cappedTotal(1 + 1400 / 1000, true), 3);
+    assert.strictEqual(b.cappedTotal(1 + 1401 / 1000, true), 3);
+    assert.strictEqual(b.racePoints(10000, 'honey_badgers', g(1399), u, NOW).points, 29987.5);
+    assert.strictEqual(b.racePoints(10000, 'honey_badgers', g(1400), u, NOW).points, 30000);
+    assert.strictEqual(b.racePoints(10000, 'honey_badgers', g(1401), u, NOW).points, 30000);
+    // The cap is on the total AFTER the join bonus: capping only the underdog part
+    // would give 3 x 1.25 = 3.75 here.
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', g(5000), u, NOW).points, 30);
+    assert.strictEqual(b.MAX_TOTAL_MULT, 3);
+    // nobody ever goes above 3x, any gap, any bonus state, any head start
+    [0, 1, 99, 500, 999, 1399, 1400, 1999, 2000, 4321, 10000].forEach((gap) => [u, {}].forEach((user) => [0, 500, 995].forEach((used) => {
+        const t = Object.assign(g(gap), { headStart: { faction: 'honey_badgers', afterRaceId: 'race1', mult: 1.1, points: 1000 }, headStartUsed_race2: used });
+        const r = b.racePoints(10, 'honey_badgers', t, user, NOW);
+        assert.ok(r.points <= 30 + 1e-9, JSON.stringify({ gap, used, points: r.points }));
+    })));
 });
 test('leader gets no boost (race1 and next race)', () => {
     [live, next, race1Now, r2(race1Now)].forEach((t) => {
@@ -33,33 +87,33 @@ test('leader gets no boost (race1 and next race)', () => {
 });
 test('next race: boost still applies when the gap is under 1,000, and eases off when close', () => {
     const close = r2({ cyber_hornets: 7000, honey_badgers: 6001 }); // gap 999
-    assert.strictEqual(b.underdogMultiplier(close, 'honey_badgers'), 1.4995);
-    assert.strictEqual(b.racePoints(1, 'honey_badgers', close, {}, NOW).points, 1.5);
+    assert.strictEqual(b.underdogMultiplier(close, 'honey_badgers'), 1.999);
+    assert.strictEqual(b.racePoints(1, 'honey_badgers', close, {}, NOW).points, 2);
     const nearly = r2({ cyber_hornets: 2, honey_badgers: 1 }); // gap 1
-    assert.strictEqual(b.underdogMultiplier(nearly, 'honey_badgers'), 1.0005);
+    assert.strictEqual(b.underdogMultiplier(nearly, 'honey_badgers'), 1.001);
     const small = r2({ cyber_hornets: 100.5, honey_badgers: 100 }); // gap 0.5
-    assert.strictEqual(b.underdogMultiplier(small, 'honey_badgers'), 1.00025);
+    assert.strictEqual(b.underdogMultiplier(small, 'honey_badgers'), 1.0005);
     assert.strictEqual(b.underdogMultiplier(r2({ cyber_hornets: 5, honey_badgers: 5 }), 'honey_badgers'), 1);
 });
-test('next race: gap of exactly 1,000 is 1.5x', () => {
+test('next race: gap of exactly 1,000 is 2x', () => {
     const edge = r2({ cyber_hornets: 2000, honey_badgers: 1000 });
-    assert.strictEqual(b.underdogMultiplier(edge, 'honey_badgers'), 1.5);
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', edge, {}, NOW).points, 15);
+    assert.strictEqual(b.underdogMultiplier(edge, 'honey_badgers'), 2);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', edge, {}, NOW).points, 20);
 });
-test('next race: cap edge. 1,999 is 1.9995x, 2,000 is exactly 2x, anything above stays at 2x', () => {
+test('next race: cap edge. 1,999 is 2.999x, 2,000 is exactly 3x, anything above stays at 3x', () => {
     const g = (gap) => r2({ cyber_hornets: gap, honey_badgers: 0 });
-    assert.strictEqual(b.MAX_UNDERDOG_MULT, 2);
-    assert.strictEqual(b.underdogMultiplier(g(1999), 'honey_badgers'), 1.9995);
-    assert.strictEqual(b.underdogMultiplier(g(2000), 'honey_badgers'), 2);
-    assert.strictEqual(b.underdogMultiplier(g(2001), 'honey_badgers'), 2);
-    assert.strictEqual(b.underdogMultiplier(g(3000), 'honey_badgers'), 2);
-    assert.strictEqual(b.underdogMultiplier(g(4000), 'honey_badgers'), 2);
-    assert.strictEqual(b.underdogMultiplier(g(8000), 'honey_badgers'), 2);
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', g(2000), {}, NOW).points, 20);
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', g(8000), {}, NOW).points, 20);
+    assert.strictEqual(b.MAX_TOTAL_MULT, 3);
+    assert.strictEqual(b.underdogMultiplier(g(1999), 'honey_badgers'), 2.999);
+    assert.strictEqual(b.underdogMultiplier(g(2000), 'honey_badgers'), 3);
+    assert.strictEqual(b.underdogMultiplier(g(2001), 'honey_badgers'), 3);
+    assert.strictEqual(b.underdogMultiplier(g(3000), 'honey_badgers'), 3);
+    assert.strictEqual(b.underdogMultiplier(g(4000), 'honey_badgers'), 3);
+    assert.strictEqual(b.underdogMultiplier(g(8000), 'honey_badgers'), 3);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', g(2000), {}, NOW).points, 30);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', g(8000), {}, NOW).points, 30);
     // Later races keep the same cap.
-    assert.strictEqual(b.underdogMultiplier({ raceId: 'race3', cyber_hornets: 8000, honey_badgers: 0 }, 'honey_badgers'), 2);
-    assert.strictEqual(b.underdogMultiplier({ raceId: 'race12', cyber_hornets: 500, honey_badgers: 0 }, 'honey_badgers'), 1.25);
+    assert.strictEqual(b.underdogMultiplier({ raceId: 'race3', cyber_hornets: 8000, honey_badgers: 0 }, 'honey_badgers'), 3);
+    assert.strictEqual(b.underdogMultiplier({ raceId: 'race12', cyber_hornets: 500, honey_badgers: 0 }, 'honey_badgers'), 1.5);
 });
 test('race1 is unchanged: same race points as live gh-pages for every gap, join bonus and head start case', () => {
     const { execFileSync } = require('child_process');
@@ -82,7 +136,7 @@ test('race1 is unchanged: same race points as live gh-pages for every gap, join 
         });
     }))));
     assert.ok(cases > 1000, 'cases ' + cases);
-    // Today's race: Badgers trail by 3,217.75, so live 1.2x, not the 2x cap.
+    // Today's race: Badgers trail by 3,217.75, so live 1.2x, not the next race's 3x rule.
     assert.strictEqual(b.underdogMultiplier(race1Now, 'honey_badgers'), 1.2);
     assert.strictEqual(b.racePoints(10, 'honey_badgers', race1Now, {}, NOW).points, 12);
     assert.strictEqual(b.publicFactionTotals(race1Now).underdogMult, 1.2);
@@ -91,33 +145,38 @@ test('race1 is unchanged: same race points as live gh-pages for every gap, join 
     assert.strictEqual(b.racePoints(10, 'honey_badgers', decided, {}, NOW).points, 12);
     console.log('   race1 cases compared with gh-pages: ' + cases);
 });
-test('next race is boosted: same gap, race1 gets 1.2x, race2 gets up to 2x', () => {
-    assert.strictEqual(b.underdogMultiplier(r2(race1Now), 'honey_badgers'), 2);
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', r2(race1Now), {}, NOW).points, 20);
+test('next race is boosted: same gap, race1 gets 1.2x, race2 gets up to 3x', () => {
+    assert.strictEqual(b.underdogMultiplier(r2(race1Now), 'honey_badgers'), 3);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', r2(race1Now), {}, NOW).points, 30);
     const gap999 = { cyber_hornets: 7000, honey_badgers: 6001 };
     assert.strictEqual(b.underdogMultiplier(gap999, 'honey_badgers'), 1);
-    assert.strictEqual(b.underdogMultiplier(r2(gap999), 'honey_badgers'), 1.4995);
+    assert.strictEqual(b.underdogMultiplier(r2(gap999), 'honey_badgers'), 1.999);
     assert.strictEqual(b.isLegacyBoostRace({}), true);
     assert.strictEqual(b.isLegacyBoostRace({ raceId: 'race1' }), true);
     assert.strictEqual(b.isLegacyBoostRace({ raceId: 'race2' }), false);
 });
 test('join bonus stacks only inside its window and for the same faction', () => {
     const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
-    // next race: 1.849 * 1.25 = 2.31125 -> 2.31
-    assert.strictEqual(b.racePoints(1, 'honey_badgers', next, u, NOW).points, 2.31);
-    assert.strictEqual(b.racePoints(1, 'honey_badgers', next, u, NOW + 2000).points, 1.85);
+    // next race: 2.698 * 1.25 = 3.3725, capped at the 3x total
+    assert.strictEqual(b.racePoints(1, 'honey_badgers', next, u, NOW).points, 3);
+    assert.strictEqual(b.racePoints(1, 'honey_badgers', next, u, NOW + 2000).points, 2.7);
+    // below the cap: gap 800 -> 1.8 x 1.25 = 2.25
+    const g800 = r2({ cyber_hornets: 800, honey_badgers: 0 });
+    assert.strictEqual(b.racePoints(1, 'honey_badgers', g800, u, NOW).points, 2.25);
     assert.strictEqual(b.racePoints(1, 'cyber_hornets', next, u, NOW).points, 1);
     // race1: live 1.2 * 1.25 = 1.5
     assert.strictEqual(b.racePoints(1, 'honey_badgers', live, u, NOW).points, 1.5);
     assert.strictEqual(b.racePoints(1, 'honey_badgers', live, u, NOW + 2000).points, 1.2);
 });
-test('next race: join bonus still applies on top of the 2x cap, max combined 2.5x', () => {
+test('next race: join bonus applies on top, and the 3x cap covers the total, max 3x', () => {
     const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
     const far = r2({ cyber_hornets: 8000, honey_badgers: 0 });
     const r = b.racePoints(10, 'honey_badgers', far, u, NOW);
-    assert.strictEqual(r.points, 25);
-    assert.strictEqual(r.points / 10, b.MAX_UNDERDOG_MULT * b.JOIN_BONUS_MULT);
+    assert.strictEqual(r.points, 30);
+    assert.strictEqual(r.points / 10, b.MAX_TOTAL_MULT);
     assert.strictEqual(b.JOIN_BONUS_MULT, 1.25);
+    // gap 1,200: 2.2 x 1.25 = 2.75, under the cap
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', r2({ cyber_hornets: 1200, honey_badgers: 0 }), u, NOW).points, 27.5);
 });
 test('no faction earns base points only', () => {
     assert.strictEqual(b.racePoints(3, null, live, {}, NOW).points, 3);
@@ -150,14 +209,14 @@ test('every server Favor write uses race points', () => {
 test('public totals include the scaling multiplier and no member counts', () => {
     const pub = b.publicFactionTotals(next);
     assert.strictEqual(pub.underdog, 'honey_badgers');
-    assert.strictEqual(pub.underdogMult, 1.849);
+    assert.strictEqual(pub.underdogMult, 2.698);
     assert.strictEqual(pub.cyber_hornets, 7259);
     assert.strictEqual(pub.honey_badgers, 5561);
     assert.ok(!('members_cyber_hornets' in pub));
     assert.ok(!('members_honey_badgers' in pub));
     const close = b.publicFactionTotals(r2({ cyber_hornets: 10, honey_badgers: 9 }));
     assert.strictEqual(close.underdog, 'honey_badgers');
-    assert.strictEqual(close.underdogMult, 1.0005);
+    assert.strictEqual(close.underdogMult, 1.001);
     const race1pub = b.publicFactionTotals(live); // no raceId: race1, live rule
     assert.strictEqual(race1pub.underdog, 'honey_badgers');
     assert.strictEqual(race1pub.underdogMult, 1.2);
@@ -185,31 +244,46 @@ test('head start: ends after the first 1,000 base points (partial slice)', () =>
     assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ headStartUsed_race2: 1000 }), {}, NOW).points, 10);
 });
 test('head start + underdog: max of the two, never multiplied', () => {
-    // next race, gap 1,500 -> 1.75x, which is higher than 1.1x
+    // next race, gap 1,500 -> 2.5x, which is higher than 1.1x
     const r = b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 1500 }), {}, NOW);
-    assert.strictEqual(r.points, 17.5);
-    // next race, gap 100 -> 1.05x, below 1.1x, so the head start 1.1x applies
+    assert.strictEqual(r.points, 25);
+    // next race, gap 50 -> 1.05x, below 1.1x, so the head start 1.1x applies
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 50 }), {}, NOW).points, 11);
+    // next race, gap 100 -> 1.1x, equal to the head start
     assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 100 }), {}, NOW).points, 11);
-    // next race at the cap: 2x, not 2 x 1.1
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 5000 }), {}, NOW).points, 20);
+    // next race at the cap: 3x, not 3 x 1.1
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 5000 }), {}, NOW).points, 30);
     // partial slice: 5 base points inside the head start at 1.1x, 5 outside at 1.05x
-    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 100, headStartUsed_race2: 995 }), {}, NOW).points, 10.75);
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 50, headStartUsed_race2: 995 }), {}, NOW).points, 10.75);
 });
-test('next race starts boosted: reset from a decided race1 gives race2, which uses the 2x-capped boost', () => {
+test('head start with the join bonus stays inside the 3x total', () => {
+    const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
+    // 0-0: head start 1.1 x 1.25 = 1.375
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs(), u, NOW).points, 13.75);
+    // gap 50: max(1.05, 1.1) x 1.25 = 1.375
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 50 }), u, NOW).points, 13.75);
+    // gap 1,500: max(2.5, 1.1) x 1.25 = 3.125, capped at 3
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 1500 }), u, NOW).points, 30);
+    // gap 5,000: capped at 3, never 3 x 1.1 or 3 x 1.25
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 5000 }), u, NOW).points, 30);
+    // partial slice with join bonus: 5 at 1.375, 5 at 1.05 x 1.25 = 1.3125 -> 6.875 + 6.5625
+    assert.strictEqual(b.racePoints(10, 'honey_badgers', hs({ cyber_hornets: 50, headStartUsed_race2: 995 }), u, NOW).points, 13.44);
+});
+test('next race starts boosted: reset from a decided race1 gives race2, which uses the 3x-capped boost', () => {
     const decided = Object.assign({}, race1Now, {
         raceId: 'race1',
         headStart: { faction: 'honey_badgers', afterRaceId: 'race1', mult: 1.1, points: 1000 },
     });
-    const plan = b.planRaceReset(decided, { force: true });
+    const plan = b.planRaceReset(decided);
     assert.strictEqual(plan.ok, true);
     assert.strictEqual(plan.nextRaceId, 'race2');
     const started = Object.assign({}, decided, plan.write);
     assert.strictEqual(b.isLegacyBoostRace(started), false);
     // 0-0 at the start: head start 1.1x for the loser
     assert.strictEqual(b.racePoints(10, 'honey_badgers', started, {}, NOW).points, 11);
-    // Badgers fall behind by 3,000: 2x (capped)
+    // Badgers fall behind by 3,000: 3x (capped)
     const behind = Object.assign({}, started, { cyber_hornets: 3000, honey_badgers: 0, headStartUsed_race2: 1000 });
-    assert.strictEqual(b.underdogMultiplier(behind, 'honey_badgers'), 2);
+    assert.strictEqual(b.underdogMultiplier(behind, 'honey_badgers'), 3);
 });
 test('head start + join bonus: join bonus still applies on top', () => {
     const u = { faction: 'honey_badgers', factionBonusUntil: NOW + 1000 };
@@ -236,16 +310,15 @@ test('planRaceReset starts the next race only after a decision', () => {
     assert.strictEqual(b.planRaceReset(next).ok, false);
     assert.strictEqual(b.nextRaceId({ raceId: 'race12' }), 'race13');
 });
-test('planRaceReset refuses a near-finish race unless force is passed', () => {
+test('planRaceReset allows a decided near-finish race (the 10% guard is gone) and still refuses an undecided one', () => {
     const near = {
         raceId: 'race1', cyber_hornets: 10000, honey_badgers: 6352.2, unaffiliated: 2346,
         headStart: { faction: 'honey_badgers', afterRaceId: 'race1', mult: 1.1, points: 1000 },
     };
     const refused = b.planRaceReset(near);
-    assert.strictEqual(refused.ok, false);
+    assert.strictEqual(refused.ok, true); // decided, winner at 10,000: a normal reset
     assert.strictEqual(refused.nearTarget, true);
-    assert.ok(/10%/.test(refused.reason));
-    const forced = b.planRaceReset(near, { force: true });
+    const forced = b.planRaceReset(near);
     assert.strictEqual(forced.ok, true);
     assert.strictEqual(forced.nearTarget, true);
     assert.deepStrictEqual(forced.write, { raceId: 'race2', cyber_hornets: 0, honey_badgers: 0, headStartUsed_race2: 0 });
@@ -255,7 +328,7 @@ test('planRaceReset refuses a near-finish race unless force is passed', () => {
         raceId: 'race1', cyber_hornets: 9000, honey_badgers: 100,
         headStart: { faction: 'honey_badgers', afterRaceId: 'race1' },
     };
-    assert.strictEqual(b.planRaceReset(line).ok, false);
+    assert.strictEqual(b.planRaceReset(line).ok, true);
     assert.strictEqual(b.planRaceReset(Object.assign({}, line, { cyber_hornets: 8999 })).ok, true);
     // force does not bypass an undecided race
     assert.strictEqual(b.planRaceReset({ raceId: 'race1', cyber_hornets: 10000 }, { force: true }).ok, false);
@@ -263,29 +336,29 @@ test('planRaceReset refuses a near-finish race unless force is passed', () => {
 test('reset script is dry-run first and refuses the live project', () => {
     const src = fs.readFileSync(path.join(root, 'functions/scripts/reset_faction_race.js'), 'utf8');
     assert.ok(src.includes("process.argv.includes('--apply')"));
-    assert.ok(src.includes("process.argv.includes('--force')"));
     assert.ok(src.includes("bitcoin-education-archive"));
     assert.ok(src.includes('Refusing --apply on the live project'));
-    assert.ok(src.includes('within 10%'));
+    assert.ok(!src.includes("includes('--force')"));
+    assert.ok(!src.includes('force: FORCE'));
     assert.ok(src.indexOf("if (!APPLY)") < src.indexOf("doc('factionTotals').set") || src.indexOf('if (!APPLY)') < src.indexOf('.set(plan.write') || src.indexOf('if (!APPLY)') < src.indexOf("doc('factionTotals')"));
     assert.ok(src.includes('planRaceReset'));
-    assert.ok(src.includes('force: FORCE'));
     assert.ok(!/members_/.test(src));
     assert.ok(!/\buid\b/.test(src));
     assert.ok(src.includes("require.main === module"));
 });
-test('scoreboard keeps the live race1 copy and describes the 2x scaling boost for later races', () => {
+test('scoreboard keeps the live race1 copy and describes the 3x scaling boost for later races', () => {
     const quests = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
-    assert.ok(quests.includes('gap / 2000'));
-    assert.ok(quests.includes('MAX_UNDERDOG_MULT'));
-    assert.ok(quests.includes('var MAX_UNDERDOG_MULT = 2'));
-    assert.ok(!quests.includes('var MAX_UNDERDOG_MULT = 3'));
+    assert.ok(quests.includes('gap / 1000'));
+    assert.ok(!quests.includes('gap / 2000'));
+    assert.ok(quests.includes('var MAX_TOTAL_MULT = 3'));
+    assert.ok(!quests.includes('var MAX_UNDERDOG_MULT'));
+    assert.ok(!/2\.5× for new joiners/.test(quests));
+    assert.ok(!/up to 2×/.test(quests));
     assert.ok(quests.includes('Underdog boost'));
     assert.ok(quests.includes("String(data.raceId || 'race1') === 'race1'"));
     assert.ok(quests.includes('id="sfUnderdogRule"'));
     assert.ok(quests.includes('while a faction trails by 1,000 or more, its new points count 1.2×'));
-    assert.ok(quests.includes("up to ' + MAX_UNDERDOG_MULT + '×"));
-    assert.ok(!quests.includes('up to 3×'));
+    assert.ok(quests.includes("up to ' + MAX_TOTAL_MULT + '× in total, including the join bonus"));
     assert.ok(!quests.includes('members_'));
 });
 
@@ -328,7 +401,7 @@ test('server and scoreboard agree on the boost for race1 and later races', () =>
         assert.strictEqual(c.shown, serverActive, JSON.stringify({ id, gap, f }));
         assert.ok(Math.abs(c.mult - Math.round(serverMult * 100) / 100) < 1e-9, JSON.stringify({ id, gap, f, client: c.mult, server: serverMult }));
         const legacy = !id || id === 'race1';
-        assert.ok(legacy ? c.rule.includes('trails by 1,000 or more') : c.rule.includes('up to 2×'), 'rule text ' + id);
+        assert.ok(legacy ? c.rule.includes('trails by 1,000 or more') : c.rule.includes('up to 3×'), 'rule text ' + id);
         n++;
     })));
     // today's race on the scoreboard: Badgers show the live 1.2x

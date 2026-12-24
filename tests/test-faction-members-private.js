@@ -28,7 +28,7 @@ test('public totals omit member counts and averages', () => {
     assert.strictEqual(pub.members_cyber_hornets, undefined);
     assert.strictEqual(pub.avg_cyber_hornets, undefined);
     assert.strictEqual(pub.underdogMult, 1.2); // no raceId: race1 keeps the live 1.2x
-    assert.strictEqual(b.publicFactionTotals(Object.assign({ raceId: 'race2' }, live)).underdogMult, 1.849);
+    assert.strictEqual(b.publicFactionTotals(Object.assign({ raceId: 'race2' }, live)).underdogMult, 2.698);
     assert.deepStrictEqual(b.publicFactionTotals(null), {
         cyber_hornets: 0, honey_badgers: 0, unaffiliated: 0, underdog: null, underdogMult: 1,
     });
@@ -94,7 +94,7 @@ test('the scoreboard and the join hint do not read member counts', () => {
     assert.ok(quests.includes('sfScoreHornets'));
     assert.ok(quests.includes('sfScoreBadgers'));
     assert.ok(quests.includes('Underdog boost'));
-    assert.ok(quests.includes('gap / 2000'));
+    assert.ok(quests.includes('gap / 1000'));
     assert.ok(quests.includes('Underdog boost 1.2')); // race1 placeholder keeps the live label
     assert.ok(quests.includes('while a faction trails'));
     assert.ok(quests.includes('trails by 1,000 or more')); // race1 rules text stays live
