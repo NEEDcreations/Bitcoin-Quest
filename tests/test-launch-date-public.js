@@ -79,8 +79,8 @@ async function browserTests() {
             const srv = await serve(setting);
             const base = 'http://127.0.0.1:' + srv.address().port;
             const tag = 'setting ' + setting;
-            const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
-            const page = await ctx.newPage();
+            let ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+            let page = await ctx.newPage();
             await page.addInitScript(() => { try { localStorage.setItem('age_confirmed', '1'); localStorage.setItem('btc_intro_seen', '1'); localStorage.setItem('btc_onboarding_done', '1'); } catch (e) {} });
             await page.goto(base + '/', { waitUntil: 'load' });
             await page.waitForSelector('#citadelTopBanner', { timeout: 30000 });
@@ -96,6 +96,10 @@ async function browserTests() {
             });
             if (shots && !setting) { const b = await page.$('#citadelTopBanner'); await b.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shots, 'banner-coming-soon-phone.png') }); }
             // Channel 22
+            await ctx.close();
+            ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
+            page = await ctx.newPage();
+            await page.addInitScript(() => { try { localStorage.setItem('age_confirmed', '1'); localStorage.setItem('tctv_lastStation', 'news'); } catch (e) {} });
             await page.goto(base + '/#timechain-tv', { waitUntil: 'domcontentloaded' });
             await page.waitForSelector('#tctv-video-container', { timeout: 30000 });
             await page.waitForTimeout(3500);
