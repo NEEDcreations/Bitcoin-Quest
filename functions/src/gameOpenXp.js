@@ -10,24 +10,31 @@
 //     nothing except the caller's rate-limit counter.
 //   - Once per game per America/New_York calendar day (midnight ET, daylight
 //     saving included).
-//   - At most DAILY_BASE_MAX (25) base XP a day from this source, i.e. 5
-//     different games. The 6th different game that day is recorded but pays 0.
-//   - Double XP, the shared daily taper and the 1,000 daily cap behave as for
-//     other small XP actions: the 25 is the base maximum, planXpGrant doubles
-//     the base once while the Double XP window is open, then the shared taper
-//     runs on the doubled amount against users/{uid}/daily_points/{offsetDay}
-//     (the 5 AM UTC reward day every other grant uses).
-//   - XP only. No OrangeTix, sats, raid damage, Favor or Citadel credit.
+//   - At most DAILY_BASE_MAX (25) XP a day from this source, i.e. 5 different
+//     games. This is a hard limit: Double XP does not raise it (boost: false).
+//   - Opening a game is a tap the server cannot prove, so this XP counts in
+//     the shared 100 XP a day pool for unverified actions
+//     (daily_points/{offsetDay}.unverified, awardEvidence.UNVERIFIED_DAILY_CAP),
+//     like Flex and Beats listens. If only part fits, the part that fits is
+//     paid. If nothing fits, the result is 'daily-limit' and the game is NOT
+//     recorded, so it is not treated as already paid.
+//   - The shared daily taper and the 1,000 daily cap apply as for other small
+//     XP, against users/{uid}/daily_points/{offsetDay} (the 5 AM UTC reward day).
+//   - XP only directly: no OrangeTix, sats, raid damage, Favor or Citadel
+//     credit. The XP itself is normal XP.
 //
 // Record: users/{uid}/game_open_days/{nyDay} = { day, games: {id: true},
 // baseUsed, opens, awarded }. One deterministic doc per player per ET day,
 // read and written inside the same transaction that credits the XP, so double
 // taps, retries and concurrent calls serialize on it and never pay twice.
 // Clients cannot read or write it (catch-all deny in firestore.rules).
+// deleteAccount keeps it with the other daily caps (CAP_SUBCOLLECTIONS) until
+// the Auth user is deleted.
 
 const { planXpGrant } = require('./grantXp');
 const { rewardBlocked } = require('./cipherClaim');
 const { nyDateKey, offsetDateKey } = require('./offsetDay');
+const awardEvidence = require('./awardEvidence');
 
 const GAME_OPEN_XP = 5;
 const DAILY_BASE_MAX = 25;
@@ -148,39 +155,61 @@ function createHandler(opts) {
             const FieldValue = admin.firestore.FieldValue;
             let split = null;
             let awarded = 0;
+            let code = 'source-limit';
+            const dailyData = dailySnap.exists ? (dailySnap.data() || {}) : {};
+            const dailyUsed = Number(dailyData.total || 0);
+            const unverifiedUsed = Math.max(0, Number(dailyData.unverified || 0));
             if (base > 0) {
-                const dailyUsed = dailySnap.exists ? Number((dailySnap.data() || {}).total || 0) : 0;
-                split = planXpGrant({ base: base, user: user, now: nowMs, dailyUsed: dailyUsed });
-                awarded = Math.max(0, Math.floor(Number(split.awarded) || 0));
+                // boost: false keeps the hard 25 a day on Double XP days.
+                split = planXpGrant({ base: base, user: user, now: nowMs, dailyUsed: dailyUsed, boost: false });
+                const tapered = Math.max(0, Math.floor(Number(split.awarded) || 0));
+                const room = Math.max(0, awardEvidence.UNVERIFIED_DAILY_CAP - unverifiedUsed);
+                awarded = Math.min(tapered, room);
                 if (awarded > 0) {
                     tx.update(userRef, {
                         points: FieldValue.increment(awarded),
                         weeklyXP: FieldValue.increment(awarded),
                         monthlyXP: FieldValue.increment(awarded),
                     });
-                    tx.set(dailyRef, { total: split.dailyXp, lastUpdated: FieldValue.serverTimestamp() }, { merge: true });
+                    tx.set(dailyRef, {
+                        total: dailyUsed + awarded,
+                        unverified: unverifiedUsed + awarded,
+                        lastUpdated: FieldValue.serverTimestamp(),
+                    }, { merge: true });
+                    code = awarded < base ? 'awarded-partial' : 'awarded';
+                } else if (room <= 0) {
+                    code = 'daily-limit';
+                } else {
+                    code = 'daily-cap';
                 }
             }
-            games[gameId] = true;
-            tx.set(recordRef, {
-                uid: uid,
-                day: nyDay,
-                games: games,
-                baseUsed: baseUsed + base,
-                opens: Math.max(0, Math.floor(Number(rec.opens) || 0)) + 1,
-                awarded: Math.max(0, Math.floor(Number(rec.awarded) || 0)) + awarded,
-                updatedAt: FieldValue.serverTimestamp(),
-                expireAt: admin.firestore.Timestamp.fromMillis(nowMs + RECORD_KEEP_DAYS * 24 * 3600 * 1000),
-            });
+            // A game that paid nothing because a daily limit was reached is not
+            // recorded, so it is never reported as already paid. The 6th
+            // different game (source limit) is recorded as before.
+            const record = awarded > 0 || base <= 0;
+            if (record) {
+                games[gameId] = true;
+                tx.set(recordRef, {
+                    uid: uid,
+                    day: nyDay,
+                    games: games,
+                    baseUsed: baseUsed + (awarded > 0 ? base : 0),
+                    opens: Math.max(0, Math.floor(Number(rec.opens) || 0)) + 1,
+                    awarded: Math.max(0, Math.floor(Number(rec.awarded) || 0)) + awarded,
+                    updatedAt: FieldValue.serverTimestamp(),
+                    expireAt: admin.firestore.Timestamp.fromMillis(nowMs + RECORD_KEEP_DAYS * 24 * 3600 * 1000),
+                });
+            }
             return {
                 ok: true,
-                code: base > 0 ? (awarded > 0 ? 'awarded' : 'daily-cap') : 'source-limit',
+                code: code,
                 awarded: awarded,
                 base: base,
-                doubled: !!(split && split.doubled),
+                doubled: false,
+                recorded: record,
                 day: nyDay,
                 gameId: gameId,
-                baseUsedToday: baseUsed + base,
+                baseUsedToday: baseUsed + (awarded > 0 ? base : 0),
             };
         });
         if (result && result.rate) throw new HttpsError('resource-exhausted', 'Slow down');

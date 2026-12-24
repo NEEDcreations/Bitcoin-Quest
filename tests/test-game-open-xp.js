@@ -289,14 +289,14 @@ test('no profile: nothing written', async () => {
     assert.strictEqual(t.h.get('users/p1'), undefined);
 });
 
-test('Double XP doubles the base once: 10 a game, 50 a day from this source', async () => {
+test('hard 25 a day: Double XP does not raise game-opening XP (5 a game, 25 a day)', async () => {
     const t = harness({ doubleXpUntil: T0 + 3600 * 1000 });
     const r = await t.run({ gameId: G[0] });
-    assert.strictEqual(r.awarded, 10);
-    assert.strictEqual(r.doubled, true);
-    for (let i = 1; i < 5; i++) assert.strictEqual((await t.run({ gameId: G[i] })).awarded, 10);
+    assert.strictEqual(r.awarded, 5);
+    assert.strictEqual(r.doubled, false);
+    for (let i = 1; i < 5; i++) assert.strictEqual((await t.run({ gameId: G[i] })).awarded, 5);
     assert.strictEqual((await t.run({ gameId: G[5] })).awarded, 0);
-    assert.strictEqual(t.user().points, 150);
+    assert.strictEqual(t.user().points, 125);
     // Expired exactly now: not doubled.
     const e = harness({ doubleXpUntil: T0 });
     assert.strictEqual((await e.run({ gameId: G[0] })).awarded, 5);
@@ -316,8 +316,10 @@ test('shared daily taper and 1,000 cap apply like other small XP', async () => {
     assert.strictEqual(r.awarded, 0);
     assert.strictEqual(r.code, 'daily-cap');
     assert.strictEqual(full.user().points, 100);
-    // Capped open still uses the game for the day.
-    assert.strictEqual((await full.run({ gameId: G[0] })).code, 'already');
+    // A capped open pays nothing, so the game is not recorded as paid.
+    assert.strictEqual(r.recorded, false);
+    assert.strictEqual(full.rec(), undefined);
+    assert.strictEqual((await full.run({ gameId: G[0] })).code, 'daily-cap');
     assert.strictEqual(full.h.get('users/p1/daily_points/' + day).total, 1000);
     const cross = harness();
     cross.h.put('users/p1/daily_points/' + day, { total: 498 });
@@ -406,16 +408,31 @@ test('client: toast only when XP was really given', async () => {
     assert.strictEqual(JSON.stringify(a.calls), JSON.stringify([['awardGameOpenXp', { gameId: 'tca-tothemoon' }]]));
     assert.strictEqual(a.toasts.length, 1);
     assert.ok(a.toasts[0].includes('+5 XP'));
-    for (const reply of [{ ok: true, code: 'already', awarded: 0 }, { ok: true, code: 'source-limit', awarded: 0 }, { ok: false, code: 'guest', awarded: 0 }, { ok: true, code: 'daily-cap', awarded: 0 }]) {
+    for (const reply of [{ ok: true, code: 'already', awarded: 0 }, { ok: true, code: 'source-limit', awarded: 0 }, { ok: false, code: 'guest', awarded: 0 }, ]) {
         const c = clientCtx({ reply: reply });
         c.ctx._popAwardGameOpen('ryracer');
         await tick();
         assert.strictEqual(c.toasts.length, 0, reply.code);
     }
-    const d = clientCtx({ reply: { ok: true, code: 'awarded', awarded: 10, doubled: true } });
+    const d = clientCtx({ reply: { ok: true, code: 'awarded-partial', awarded: 3, recorded: true } });
     d.ctx._popAwardGameOpen('ryracer');
     await tick();
-    assert.ok(d.toasts[0].includes('+10 XP') && d.toasts[0].includes('Double XP'));
+    assert.strictEqual(d.toasts.length, 1);
+    assert.ok(d.toasts[0].includes('+3 XP'));
+});
+
+test('client: daily limit shows one calm message, and a later open can ask again', async () => {
+    for (const code of ['daily-limit', 'daily-cap']) {
+        const c = clientCtx({ reply: { ok: true, code: code, awarded: 0, recorded: false } });
+        c.ctx._popAwardGameOpen('ryracer');
+        await tick();
+        assert.strictEqual(c.toasts.length, 1, code);
+        assert.ok(c.toasts[0].includes('Daily XP limit reached'), c.toasts[0]);
+        assert.ok(!c.toasts[0].includes('+'), 'no XP claimed');
+        c.ctx._popAwardGameOpen('ryracer');
+        await tick();
+        assert.strictEqual(c.calls.length, 2, 'not recorded, so the next open asks again');
+    }
 });
 
 test('client: a failed call is swallowed, and guests or signed-out users send nothing', async () => {
@@ -449,6 +466,70 @@ test('client: opening happens before the XP call and does not depend on it', () 
     // The XP call never sends an amount or a day.
     const body = src.split("httpsCallable('awardGameOpenXp')")[1].split(')')[0];
     assert.strictEqual(body.trim(), '({ gameId: gameId }');
+});
+
+test('unverified pool empty: 5 XP paid and counted in daily_points.unverified', async () => {
+    const day = offsetDateKey(T0);
+    const t = harness();
+    const r = await t.run({ gameId: G[0] });
+    assert.strictEqual(r.awarded, 5);
+    const d = t.h.get('users/p1/daily_points/' + day);
+    assert.strictEqual(d.unverified, 5);
+    assert.strictEqual(d.total, 5);
+});
+
+test('unverified pool partly used: only the part that fits is paid', async () => {
+    const day = offsetDateKey(T0);
+    const t = harness();
+    t.h.put('users/p1/daily_points/' + day, { total: 98, unverified: 98 });
+    const r = await t.run({ gameId: G[0] });
+    assert.strictEqual(r.awarded, 2);
+    assert.strictEqual(r.code, 'awarded-partial');
+    assert.strictEqual(t.user().points, 102);
+    const d = t.h.get('users/p1/daily_points/' + day);
+    assert.strictEqual(d.unverified, 100);
+    assert.strictEqual(d.total, 100);
+    // Paid in part, so the game is used for the day.
+    assert.strictEqual((await t.run({ gameId: G[0] })).code, 'already');
+    // Other verified XP in the daily total does not use the unverified pool.
+    const v = harness();
+    v.h.put('users/p1/daily_points/' + day, { total: 400, unverified: 10 });
+    assert.strictEqual((await v.run({ gameId: G[0] })).awarded, 5);
+});
+
+test('unverified pool full: daily-limit, nothing paid, game not recorded as paid', async () => {
+    const day = offsetDateKey(T0);
+    const t = harness();
+    t.h.put('users/p1/daily_points/' + day, { total: 300, unverified: 100 });
+    const r = await t.run({ gameId: G[0] });
+    assert.strictEqual(r.awarded, 0);
+    assert.strictEqual(r.code, 'daily-limit');
+    assert.strictEqual(r.recorded, false);
+    assert.strictEqual(t.user().points, 100);
+    assert.strictEqual(t.rec(), undefined);
+    assert.strictEqual(t.h.get('users/p1/daily_points/' + day).unverified, 100);
+    assert.strictEqual((await t.run({ gameId: G[0] })).code, 'daily-limit');
+});
+
+test('pool is shared: games stop when the 100 pool is full', async () => {
+    const day = offsetDateKey(T0);
+    const t = harness();
+    t.h.put('users/p1/daily_points/' + day, { total: 90, unverified: 90 });
+    let paid = 0;
+    for (let i = 0; i < 5; i++) paid += (await t.run({ gameId: G[i] })).awarded;
+    assert.strictEqual(paid, 10);
+    assert.strictEqual(t.h.get('users/p1/daily_points/' + day).unverified, 100);
+});
+
+test('deleteAccount keeps game_open_days with the other daily caps', () => {
+    const del = require('../functions/src/deleteAccount');
+    assert.ok(del.CAP_SUBCOLLECTIONS.indexOf('game_open_days') !== -1);
+});
+
+test('guide wording: hard 25, Double XP included, no direct OrangeTix or sats', () => {
+    const g = read('earn-xp-guide.js');
+    assert.ok(g.includes('up to <strong>25 XP</strong> a day, Double XP included'));
+    assert.ok(g.includes('Opening a game pays no OrangeTix or sats directly'));
 });
 
 Promise.all(pending).then(function () {

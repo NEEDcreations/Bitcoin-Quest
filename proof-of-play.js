@@ -319,10 +319,18 @@ function _popEtDayKey() {
     }
 }
 
-function _popShowGameXp(xp, doubled) {
+function _popShowGameXp(xp) {
     try {
         if (typeof window.showToast === 'function') {
-            window.showToast('\uD83C\uDFAE Game opened! +' + xp + ' XP' + (doubled ? ' (Double XP)' : ''));
+            window.showToast('\uD83C\uDFAE Game opened! +' + xp + ' XP');
+        }
+    } catch (e) {}
+}
+
+function _popShowGameLimit() {
+    try {
+        if (typeof window.showToast === 'function') {
+            window.showToast('\uD83C\uDFAE Daily XP limit reached for today. Game-opening XP starts again tomorrow.');
         }
     } catch (e) {}
 }
@@ -343,7 +351,11 @@ function _popAwardGameOpen(gameId) {
         Promise.resolve(p).then(function(res) {
             var d = (res && res.data) || {};
             var xp = parseInt(d.awarded, 10) || 0;
-            if (d.ok === true && d.code === 'awarded' && xp > 0) _popShowGameXp(xp, d.doubled === true);
+            if (d.ok === true && (d.code === 'awarded' || d.code === 'awarded-partial') && xp > 0) _popShowGameXp(xp);
+            else if (d.code === 'daily-limit' || d.code === 'daily-cap') _popShowGameLimit();
+            // A limit can lift later in the day only by a new day; allow a retry
+            // on the next open only when nothing was recorded.
+            if (d.recorded === false && d.code !== 'unknown-game') delete _popXpAsked[key];
         }, function() {
             // Let a later open retry after a network or server error.
             delete _popXpAsked[key];
