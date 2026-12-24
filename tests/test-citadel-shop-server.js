@@ -86,7 +86,7 @@ function setup(o) {
     put('users/' + GUEST, { orangeTickets: 500 });
     put('premium_entitlements/' + PREM, ACTIVE_ENT);
     put('premium_entitlements/' + LAPSED, { subscriptionUntilMs: NOW - 86400000, subscriptionPlan: 'monthly' });
-    if (opt.config) put('config/citadelShop', opt.config);
+    put('config/citadelShop', Object.assign({ launchOpen: true }, opt.config || {}));
     const svc = core.createCitadelShopService({
         db: db,
         nowMs: function () { return opt.now || NOW; },
@@ -964,11 +964,11 @@ test('first window edges: opens Jan 3 12:00 AM ET, stays one window until Jan 11
 test('signed-out status returns only the open state', async function () {
     const before = Date.UTC(2026, 11, 23, 17);
     const closed = await setup({ now: before }).svc.status({});
-    assert.deepStrictEqual(closed, { success: true, open: false, buildOpen: false, signedOut: true });
+    assert.deepStrictEqual(closed, { success: true, open: false, buildOpen: false, held: false, signedOut: true });
     const early = await setup({ now: before, config: { openEarly: true }, staging: true }).svc.status({ auth: null });
     assert.strictEqual(early.open, true, 'staging early-open flag shows for signed-out visitors');
     const after = await setup({ now: Date.UTC(2027, 0, 3, 17) }).svc.status({});
-    assert.deepStrictEqual(after, { success: true, open: true, buildOpen: false, signedOut: true });
+    assert.deepStrictEqual(after, { success: true, open: true, buildOpen: false, held: false, signedOut: true });
     const bad = await setup({ now: Date.UTC(2027, 0, 3, 17), config: { firstWindowEndMs: 12345 } }).svc.status({});
     assert.strictEqual(bad.open, false, 'broken window config keeps the shop closed for signed-out visitors');
 });
@@ -1141,7 +1141,7 @@ test('status tells the client the per-building access', async function () {
     assert.strictEqual(s.premiumForParts, false);
     assert.strictEqual((await t.svc.status(ctx(PREM))).premiumForParts, true);
     const signedOut = await t.svc.status({});
-    assert.deepStrictEqual(Object.keys(signedOut).sort(), ['buildOpen', 'open', 'signedOut', 'success']);
+    assert.deepStrictEqual(Object.keys(signedOut).sort(), ['buildOpen', 'held', 'open', 'signedOut', 'success']);
 });
 
 test('Premium launch signal: premium_config/settings.checkoutEnabled must be literally true, missing means not available', async function () {
@@ -1167,6 +1167,64 @@ test('Premium not deployed: free player buys everyone parts and earns lesson par
     assert.strictEqual((await buildPart(t, FREE, 'vault', 1)).code, 'not_premium');
     assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
     assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).success, true);
+
+// ---------- Hold the shop until Premium is ready (Phil, Dec 23, 2026, 7:39 PM ET) ----------
+test('launchOpen: before Jan 3 closed; after Jan 3 only a literal true opens; held gives the same "held" reason everywhere', async function () {
+    const before = Date.UTC(2027, 0, 2, 17);
+    const after = Date.UTC(2027, 0, 3, 17);
+    const t0 = setup({ now: before, config: { launchOpen: true } });
+    assert.strictEqual((await t0.svc.status(ctx(FREE))).open, false, 'before date, even with launchOpen');
+    assert.strictEqual((await buy(t0, FREE, 'walls', 1)).code, 'not_open');
+    for (const val of [undefined, false, 'true', 1, null]) {
+        const cfg = val === undefined ? { launchOpen: undefined } : { launchOpen: val, buildOpen: true };
+        const t = setup({ now: after, config: cfg });
+        t.db.store.set('config/citadelShop', Object.assign({}, t.get('config/citadelShop'), val === undefined ? {} : { launchOpen: val }));
+        if (val === undefined) { const c = Object.assign({}, t.get('config/citadelShop')); delete c.launchOpen; t.db.store.set('config/citadelShop', c); }
+        const st = await t.svc.status(ctx(FREE));
+        assert.strictEqual(st.open, false, 'launchOpen ' + JSON.stringify(val));
+        assert.strictEqual(st.held, true, 'held ' + JSON.stringify(val));
+        assert.strictEqual(st.buildOpen, false, 'building held');
+        assert.strictEqual((await t.svc.status({})).held, true, 'signed-out held');
+        assert.strictEqual((await buy(t, FREE, 'walls', 1)).code, 'held');
+        assert.strictEqual((await t.svc.build(ctx(FREE), { partId: 'walls', stage: 1, requestId: req() })).code, 'held');
+        assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).code, 'held');
+        assert.strictEqual((await t.svc.lessonGrantPrecheck(ctx(FREE))).fail.code, 'held', 'lesson quiz held');
+    }
+    const t1 = setup({ now: after, config: { launchOpen: true } });
+    const s1 = await t1.svc.status(ctx(FREE));
+    assert.strictEqual(s1.open, true); assert.strictEqual(s1.held, false);
+    assert.strictEqual((await buy(t1, FREE, 'walls', 1)).success, true);
+});
+
+test('launchOpen: staging openEarly still works on staging only, and still needs launchOpen', async function () {
+    const before = Date.UTC(2026, 11, 23, 17);
+    assert.strictEqual((await setup({ now: before, config: { openEarly: true, launchOpen: true }, staging: true }).svc.status(ctx(FREE))).open, true);
+    const te = setup({ now: before, config: { openEarly: true }, staging: true });
+    te.db.store.set('config/citadelShop', { openEarly: true });
+    assert.strictEqual((await te.svc.status(ctx(FREE))).open, false, 'staging early needs launchOpen');
+    assert.strictEqual((await setup({ now: before, config: { openEarly: true, launchOpen: true }, staging: false }).svc.status(ctx(FREE))).open, false, 'live ignores openEarly');
+    assert.strictEqual((await setup({ now: before, config: { openEarly: true }, staging: false }).svc.status(ctx(FREE))).open, false);
+});
+
+test('launchOpen: config read error means closed', async function () {
+    const t = setup({ now: Date.UTC(2027, 0, 3, 17), config: { launchOpen: true } });
+    const orig = t.db.collection.bind(t.db);
+    t.db.collection = function (name) { const c = orig(name); if (name === 'config') return { doc: function () { return { get: function () { return Promise.reject(new Error('down')); } }; } }; return c; };
+    const st = await t.svc.status(ctx(FREE));
+    assert.strictEqual(st.open, false);
+});
+
+test('checkout paused after opening does not close the shop', async function () {
+    const t = setup({ now: Date.UTC(2027, 0, 5, 17), config: { launchOpen: true } });
+    t.db.store.set('premium_config/settings', { checkoutEnabled: true });
+    assert.strictEqual((await t.svc.status(ctx(FREE))).premiumAvailable, true);
+    t.db.store.set('premium_config/settings', { checkoutEnabled: false });
+    const st = await t.svc.status(ctx(FREE));
+    assert.strictEqual(st.open, true, 'shop stays open');
+    assert.strictEqual(st.premiumAvailable, false, 'Premium buttons off');
+    assert.strictEqual((await buy(t, FREE, 'walls', 1)).success, true);
+});
+
 });
 
 (async function () {

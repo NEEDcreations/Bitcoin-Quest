@@ -48,8 +48,8 @@ const DAY_MS = 86400000;
 // and referral-week players; 'premium' = paid Premium or admin only. Moving a
 // building between groups is a one-word change here. The server looks the
 // value up by the catalog id only; anything other than 'everyone' is treated
-// as 'premium' (fail closed). Interim split until Phil picks: Walls and Node
-// Tower for everyone, Lightning Turret, Vault and Keep Premium only.
+// as 'premium' (fail closed). Final split (Phil, Dec 23, 2026, 7:39 PM ET):
+// Walls and Node Tower for everyone, Lightning Turret, Vault and Keep Premium only.
 const PARTS = Object.freeze({
     walls: { stages: 4, price: 75, access: 'everyone' },
     turret: { stages: 2, price: 100, access: 'premium' },
@@ -90,6 +90,7 @@ const MESSAGES = {
     guest: 'Sign in with an account to use the Citadel shop.',
     kill_switch: 'Bitcoin Quest is offline for maintenance. Please try again later.',
     not_open: 'The Citadel opens January 3, 2027 at 12:00 AM ET.',
+        held: 'Opening soon.',
     not_build_open: 'Building opens later.',
     bad_request: 'That request is not valid.',
     not_premium: 'This part needs Premium.',
@@ -312,7 +313,13 @@ function createCitadelShopService(deps) {
     }
 
     async function readFlags() {
-        const snap = await db.collection('config').doc('citadelShop').get();
+        let snap;
+        try {
+            snap = await db.collection('config').doc('citadelShop').get();
+        } catch (e) {
+            // Read error: held and building closed (fail closed).
+            return { badWindow: false, referralWeekPremiumBuy: false, openEarly: false, launchOpen: false, buildOpen: false, firstWindowEndMs: FIRST_WINDOW_END_MS, readError: true };
+        }
         const d = snap.exists ? (snap.data() || {}) : {};
         const firstEnd = Number(d.firstWindowEndMs);
         const windowOk = windowEndOk(d.firstWindowEndMs);
@@ -322,6 +329,11 @@ function createCitadelShopService(deps) {
             badWindow: !windowOk,
             referralWeekPremiumBuy: d.referralWeekPremiumBuy === true,
             openEarly: d.openEarly === true && !!(deps.isStaging && deps.isStaging()),
+            // Hold until Premium is ready (Phil, Dec 23, 2026, 7:39 PM ET: "Hold
+            // both until Premium is ready"). Server-only. Only a literal true
+            // counts. Not tied to checkoutEnabled, so pausing checkout later
+            // does not close an open shop.
+            launchOpen: d.launchOpen === true,
             // Unset: the planned Jan 11, 2027 end (one 120 cap for Jan 3-11).
             firstWindowEndMs: !windowOk ? undefined
                 : (d.firstWindowEndMs === undefined || d.firstWindowEndMs === null) ? FIRST_WINDOW_END_MS
@@ -346,7 +358,10 @@ function createCitadelShopService(deps) {
         }
     }
 
-    function isOpen(flags, nowMs) { return nowMs >= OPENS_AT_MS || flags.openEarly === true; }
+    // Real opening = (Jan 3 reached OR staging openEarly) AND launchOpen === true.
+    function isOpen(flags, nowMs) { return !!flags && flags.launchOpen === true && (nowMs >= OPENS_AT_MS || flags.openEarly === true); }
+    // Held: the date has passed (or staging is open early) but launchOpen is not true.
+    function isHeld(flags, nowMs) { return !!flags && flags.launchOpen !== true && (nowMs >= OPENS_AT_MS || flags.openEarly === true); }
     // Building needs its own switch and an open shop.
     function isBuildOpen(flags, nowMs) { return !!flags && flags.buildOpen === true && isOpen(flags, nowMs); }
 
@@ -422,9 +437,9 @@ function createCitadelShopService(deps) {
         // shop only when the server says it is open. No player data.
         if (!context || !context.auth || !context.auth.uid) {
             const f = await readFlags();
-            if (f.badWindow) return { success: true, open: false, buildOpen: false, signedOut: true };
+            if (f.badWindow) return { success: true, open: false, buildOpen: false, held: isHeld(f, now()), signedOut: true };
             const t = now();
-            return { success: true, open: isOpen(f, t), buildOpen: isBuildOpen(f, t), signedOut: true };
+            return { success: true, open: isOpen(f, t), buildOpen: isBuildOpen(f, t), held: isHeld(f, t), signedOut: true };
         }
         const uid = context.auth.uid;
         const nowMs = now();
@@ -452,6 +467,7 @@ function createCitadelShopService(deps) {
             premiumAvailable: await premiumAvailable(),
             flags: { referralWeekPremiumBuy: flags.referralWeekPremiumBuy },
             open: isOpen(flags, nowMs),
+            held: isHeld(flags, nowMs),
             buildOpen: isBuildOpen(flags, nowMs),
             stages: st.stages,
             ownedStages: st.ownedStages,
@@ -480,7 +496,7 @@ function createCitadelShopService(deps) {
         const nowMs = now();
         const flags = await readFlags();
         if (flags.badWindow) return fail('bad_window_config');
-        if (!isOpen(flags, nowMs)) return fail('not_open');
+        if (!isOpen(flags, nowMs)) return fail(isHeld(flags, nowMs) ? 'held' : 'not_open');
         const createdMs = await deps.accountCreatedMs(uid);
         const verified = await emailVerifiedOf(uid);
         // Access comes from the catalog entry for the validated partId only.
@@ -554,7 +570,7 @@ function createCitadelShopService(deps) {
         const nowMs = now();
         const flags = await readFlags();
         if (flags.badWindow) return fail('bad_window_config');
-        if (!isOpen(flags, nowMs)) return fail('not_open');
+        if (!isOpen(flags, nowMs)) return fail(isHeld(flags, nowMs) ? 'held' : 'not_open');
         if (!isBuildOpen(flags, nowMs)) return fail('not_build_open');
         const createdMs = await deps.accountCreatedMs(uid);
         const verified = await emailVerifiedOf(uid);
@@ -626,7 +642,7 @@ function createCitadelShopService(deps) {
         if (flags.badWindow) return { fail: fail('bad_window_config') };
         // Nothing opens on live before Jan 3, 2027. lqPassed is kept, so a
         // player who passed lessons earlier is granted on the first call after.
-        if (!isOpen(flags, now())) return { fail: fail('not_open') };
+        if (!isOpen(flags, now())) return { fail: fail(isHeld(flags, now()) ? 'held' : 'not_open') };
         const uid = context.auth.uid;
         const nowMs = now();
         const createdMs = await deps.accountCreatedMs(uid);

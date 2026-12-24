@@ -152,8 +152,9 @@ test('closed shop (server open=false) disables buy and build with no buttons', (
     assert.ok(!h.includes('Building opens Jan 3'), 'no promise that building opens on Jan 3');
     assert.ok(h.indexOf('Start collecting parts Jan 3, 2027') < h.indexOf('cs-progress'), 'banner is at the top');
     const freeClosed = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, flags: CS.DEFAULT_FLAGS, open: false, access: ACCESS, premiumAvailable: true }));
-    assert.ok(freeClosed.includes('data-cs-premium="1"') && freeClosed.includes('Get Premium'));
-    assert.ok(freeClosed.includes('Get Premium to buy and build the parts marked Premium.'));
+    // Closed or held shop: no Get Premium button, price or Premium copy.
+    assert.ok(!freeClosed.includes('data-cs-premium="1"') && !freeClosed.includes('Get Premium'));
+    assert.ok(!/\$\d/.test(freeClosed));
     assert.ok(!freeClosed.includes('when building opens'), 'Premium copy does not tie buying to building');
     assert.ok(!freeClosed.includes('January 3, 2027'), 'date is not buried in the Premium copy');
     assert.ok(src.includes("if (typeof d.open === 'boolean') shopOpen = d.open;"), 'open comes from the server status');
@@ -212,7 +213,7 @@ test('inventory shows collected but unbuilt stages; progress counts built', () =
     assert.strictEqual(v.collected, 5);
     assert.strictEqual(v.waiting, 4);
     const h = CS.renderHtml(v);
-    assert.ok(h.includes('1 / 15 parts'));
+    assert.ok(h.includes('5 / 15 parts collected'), 'building closed: progress counts collected parts');
     assert.ok(h.includes('data-cs-waiting="4"'));
     assert.ok(h.includes('data-cs-unbuilt="2">2 collected, not built yet'));
     assert.ok(h.includes('3 / 4 collected · 1 built'));
@@ -331,11 +332,11 @@ test('part art: 90 files, 128 in lists, lazy, alt text, icon fallback, note kept
     const paid = ['01-stone-footing','02-wall-blocks','03-battlement-crown','04-iron-gate','05-turret-base','06-bolt-cannon','07-vault-frame','08-vault-door','09-tower-footing','10-tower-shaft','11-lookout-deck','12-keep-foundation','13-great-hall','14-corner-towers','15-keep-roof-and-banner'];
     const lesson = ['16-wall-banner','17-turret-coil','18-vault-seal','19-tower-lens','20-keep-cornerstone'];
     const want = new Set();
-    paid.forEach((f) => ['', '-locked'].forEach((v) => want.add('citadel-part-' + f + v + '.png')));
+    paid.forEach((f) => ['', '-locked', '-premium'].forEach((v) => want.add('citadel-part-' + f + v + '.png')));
     lesson.forEach((f) => ['', '-locked', '-lesson'].forEach((v) => want.add('citadel-part-' + f + v + '.png')));
     [128, 512].forEach((sz) => {
         const got = fs2.readdirSync(path.join(root, 'assets/citadel-parts/' + sz));
-        assert.strictEqual(got.length, 45, sz + ' has 45 files');
+        assert.strictEqual(got.length, sz === 128 ? 60 : 45, sz + ' file count (128 adds 15 Premium badge versions)');
         got.forEach((g) => assert.ok(want.has(g), 'unexpected file ' + g));
     });
     const h = html(prem);
@@ -380,6 +381,56 @@ test('Premium available: the normal Get Premium button shows for a free player',
 });
 
 
+});
+
+
+test('held after Jan 3: "Opening soon", no date, no price list, no Get Premium, no buy buttons', () => {
+    const h = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, flags: CS.DEFAULT_FLAGS, open: false, held: true, access: ACCESS, premiumAvailable: true }));
+    assert.ok(h.includes('data-cs-held="1"') && h.includes('Opening soon.'));
+    assert.ok(!/Jan(uary)? (3|11)/.test(h.replace(/<[^>]*>/g, ' ')), 'no date');
+    assert.ok(!h.includes('data-cs-premium="1"') && !h.includes('Get Premium'));
+    assert.ok(!h.includes('data-cs-buy='));
+    assert.ok(h.includes('Opening soon</button>'), 'disabled buttons say Opening soon');
+});
+
+test('progress: building closed counts collected parts out of 15, building open counts built parts', () => {
+    const u = { orangeTickets: 0, created: OLD, citadel: { ownedStages: { walls: 3, vault: 1 }, stages: { walls: 1 } } };
+    const closed = CS.computeView(u, { now: NOW, signedIn: true, open: true, buildOpen: false, access: ACCESS });
+    assert.strictEqual(closed.progressLabel, '4 / 15 parts collected');
+    assert.strictEqual(closed.pct, Math.round(4 / 15 * 100));
+    const hc = CS.renderHtml(closed);
+    assert.ok(hc.includes('aria-label="Citadel parts collected"') && hc.includes('aria-valuenow="4"'));
+    assert.ok(hc.includes('<b>Walls</b> 3 / 4 collected'));
+    const open = CS.computeView(u, { now: NOW, signedIn: true, open: true, buildOpen: true, access: ACCESS });
+    assert.strictEqual(open.progressLabel, '1 / 15 parts');
+    const ho = CS.renderHtml(open);
+    assert.ok(ho.includes('aria-label="Citadel parts built"') && ho.includes('aria-valuenow="1"'));
+    assert.ok(ho.includes('<b>Walls</b> 1 / 4'));
+});
+
+test('finished-building previews: six lazy webp pictures with alt text, labeled Preview, subject to change', () => {
+    const h = html(free);
+    assert.ok(h.includes('data-cs-previews="6"'));
+    const imgs = h.match(/<img[^>]*\/assets\/citadel-parts\/preview\/[^>]*>/g) || [];
+    assert.strictEqual(imgs.length, 6);
+    imgs.forEach(i => { assert.ok(i.includes('loading="lazy"') && /alt="Preview of the finished [^"]+, subject to change"/.test(i) && i.includes('.webp')); });
+    assert.ok(h.includes('Preview, subject to change'));
+    const fs2 = require('fs');
+    ['walls', 'node-tower', 'lightning-turret', 'vault', 'keep'].forEach(b => assert.ok(fs2.existsSync(require('path').join(__dirname, '..', 'assets', 'citadel-parts', 'preview', 'citadel-building-' + b + '-preview.webp')), b));
+    assert.ok(fs2.existsSync(require('path').join(__dirname, '..', 'assets', 'citadel-parts', 'preview', 'citadel-complete-preview.webp')));
+});
+
+test('Premium badge icons (128) only on Turret, Vault and Keep parts', () => {
+    const h = html(free);
+    const prem = h.match(/citadel-part-\d\d-[a-z0-9-]+-premium\.png/g) || [];
+    assert.ok(prem.length > 0);
+    prem.forEach(f => { assert.ok(/citadel-part-(05|06|07|08|12|13|14|15)-/.test(f), f); assert.ok(h.includes('/128/' + f)); });
+    const fs2 = require('fs');
+    prem.forEach(f => assert.ok(fs2.existsSync(require('path').join(__dirname, '..', 'assets', 'citadel-parts', '128', f)), f));
+});
+
+test('pace: "One part a week" near the weekly limit', () => {
+    assert.ok(html(free).includes('One part a week.'));
 });
 
 (async () => {

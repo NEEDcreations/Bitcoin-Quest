@@ -82,7 +82,7 @@ function setup(o) {
     db.store.set('users/' + V, { orangeTickets: 1000 });
     if (opt.ent !== null) db.store.set('premium_entitlements/' + U, clone(opt.ent || PAID));
     db.store.set('premium_entitlements/' + V, clone(PAID));
-    if (opt.config) db.store.set('config/citadelShop', clone(opt.config));
+    db.store.set('config/citadelShop', Object.assign({ launchOpen: true }, opt.config ? clone(opt.config) : {}));
     const deps = {
         db: db,
         nowMs: function () { return clock.now; },

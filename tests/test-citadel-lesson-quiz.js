@@ -105,7 +105,7 @@ function setup(o) {
     put('users/' + GUEST, { orangeTickets: 100 });
     put('users/' + BANNED, { orangeTickets: 100, banned: true });
     if (opt.users) Object.keys(opt.users).forEach(function (u) { put('users/' + u, opt.users[u]); });
-    if (opt.config) put('config/citadelShop', opt.config);
+    put('config/citadelShop', Object.assign({ launchOpen: true }, opt.config || {}));
     const nowFn = function () { return clock; };
     const shopSvc = shopCore.createCitadelShopService({
         db: db,
