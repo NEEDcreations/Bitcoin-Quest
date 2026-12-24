@@ -25,6 +25,7 @@ async function test(name, fn) {
 const EXPECTED = {
     onGlobalChatSeedGuard: 'global chat',
     onGuildChatSeedGuard: 'guild chat',
+    onFactionChatSeedGuard: 'faction chat',
     onAnnouncementsSeedGuard: 'GGs',
     onGlobalChatSeedGuardEdit: 'global chat edit',
     onDmSeedGuardEdit: 'DM edit',

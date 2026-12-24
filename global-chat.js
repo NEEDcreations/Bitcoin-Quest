@@ -225,6 +225,37 @@ window._reactTouchEnd = function() {
     clearTimeout(_reactLongPressTimer);
 };
 var _chatTab = 'global'; // 'global', 'announcements', or 'dms'
+// Global tab channel: 'global' or a faction chat id (faction-chat.js, Jan 3).
+var _gcChannel = 'global';
+function _gcFactionChannelOk(ch) {
+    return ch !== 'global' && !!window.bqFactionChat && typeof window.bqFactionChat.canOpen === 'function' && window.bqFactionChat.canOpen(ch);
+}
+// Channel dropdown (Global + the faction chats this player may open). Nothing
+// is added when faction-chat.js is missing or only Global is available.
+function _gcChannelBar() {
+    if (!window.bqFactionChat || typeof window.bqFactionChat.channelSelect !== 'function') return null;
+    return window.bqFactionChat.channelSelect(_gcChannel, function(ch) { window._gcSetChannel(ch); });
+}
+// Hand the Global tab area to faction-chat.js: stop the global listeners and
+// render the faction pane under the dropdown.
+function _gcRenderFactionPane(host, surface) {
+    if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
+    _gcStopTyping();
+    var bar = _gcChannelBar();
+    if (bar) host.appendChild(bar);
+    var pane = document.createElement('div');
+    pane.id = 'gcFactionPane';
+    pane.style.cssText = 'flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden;';
+    host.appendChild(pane);
+    window.bqFactionChat.render(pane, _gcChannel, surface);
+}
+window._gcSetChannel = function(ch) {
+    var next = _gcFactionChannelOk(ch) ? ch : 'global';
+    if (window.bqFactionChat && typeof window.bqFactionChat.stop === 'function') window.bqFactionChat.stop();
+    _gcChannel = next;
+    if (_overlayOpen && _overlayTab === 'global' && document.getElementById('chatOverlayBody')) renderOverlayChat();
+    if (_chatTab === 'global' && document.getElementById('chatContent')) renderGlobalChat();
+};
 var _replyTo = null; // {_id, name, text} when replying
 var _acType = null; // 'hash' or 'at' for autocomplete
 var _acQuery = ''; // current autocomplete search
@@ -512,6 +543,7 @@ window.switchChatTab = function(tab) {
         }
     });
 
+    if (tab !== 'global' && window.bqFactionChat && typeof window.bqFactionChat.stop === 'function') window.bqFactionChat.stop();
     // Unsubscribe from global chat listener when switching away
     if (tab !== 'global' && _chatUnsub) {
         _chatUnsub();
@@ -556,6 +588,12 @@ function _djNowPlayingSlotHtml() {
 function renderGlobalChat() {
     var content = document.getElementById('chatContent');
     if (!content) return;
+    if (_gcFactionChannelOk(_gcChannel)) {
+        content.innerHTML = '';
+        _gcRenderFactionPane(content, 'hub');
+        return;
+    }
+    _gcChannel = 'global';
 
     var isSignedIn = typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
     var hasUsername = typeof currentUser !== 'undefined' && currentUser && currentUser.username;
@@ -588,6 +626,9 @@ function renderGlobalChat() {
                 '</div>'
             ) +
         '</div>';
+
+    var _gcBar = _gcChannelBar();
+    if (_gcBar) content.insertBefore(_gcBar, content.firstChild);
 
     // Input handling: character counter + autocomplete + paste
     var input = document.getElementById('globalChatInput');
@@ -2476,6 +2517,13 @@ function renderOverlayChat() {
         return;
     }
 
+    if (_gcFactionChannelOk(_gcChannel)) {
+        body.innerHTML = tabHtml;
+        _gcRenderFactionPane(body, 'overlay');
+        return;
+    }
+    _gcChannel = 'global';
+
     body.innerHTML = tabHtml +
         _djNowPlayingSlotHtml() +
         '<div id="globalChatMessages" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-height:0;">' +
@@ -2502,6 +2550,9 @@ function renderOverlayChat() {
                 '</div>'
             ) +
         '</div>';
+
+    var _gcOvBar = _gcChannelBar();
+    if (_gcOvBar && body.firstChild) body.insertBefore(_gcOvBar, body.firstChild.nextSibling);
 
     // Wire up input handlers
     var input = document.getElementById('globalChatInput');
@@ -2536,6 +2587,7 @@ function renderOverlayChat() {
 
 window._switchOverlayTab = function(tab) {
     _overlayTab = tab;
+    if (tab !== 'global' && window.bqFactionChat && typeof window.bqFactionChat.stop === 'function') window.bqFactionChat.stop();
     if (_chatUnsub) { _chatUnsub(); _chatUnsub = null; }
     if (tab !== 'announcements' && _annUnsub) { _annUnsub(); _annUnsub = null; }
     renderOverlayChat();
