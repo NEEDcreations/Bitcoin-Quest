@@ -2224,6 +2224,9 @@ function bindChatChildKeys() {
     // history entry chat added when it opened, and keep chat as it was.
     window.addEventListener('popstate', function (e) {
         if (!_overlayOpen) return;
+        // The full profile picture viewer (#19) sits on top of the profile and
+        // has its own Back entry; let the sheet stack close only the viewer.
+        if (document.getElementById('profilePicViewer')) return;
         var top = chatChildTop();
         if (!top) return;
         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
