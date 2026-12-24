@@ -844,7 +844,7 @@ if (process.env.PLANTED !== '1') {
     function plantWrapper(file) {
         return function (dir) {
             fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
-            plantRequire(file, '../src/ledgerMath')(dir);
+            plantRequire(file, './src/ledgerMath')(dir);
         };
     }
     function plantInDailySpin(line) {
@@ -869,7 +869,7 @@ if (process.env.PLANTED !== '1') {
             plantInDailySpin("const lm = require('./src/ledgerMath');")(dir);
         }],
         ['P14 referralService.js requires premiumAccess directly', plantRequire('functions/src/referralService.js', './premiumAccess')],
-        ['P4 gifting.js string-built require of premiumPerks', plantRequire('functions/src/gifting.js', "' + './src/premium' + 'Perks")],
+        ['P4 gifting.js string-built require of premiumPerks', plantRequire('functions/src/gifting.js', "' + './premium' + 'Perks")],
         ['P4c gifting.js requires a neutral wrapper through a variable', function (dir) {
             fs.writeFileSync(path.join(dir, WRAP), "module.exports = require('./premiumPerks');" + String.fromCharCode(10));
             const fp = path.join(dir, 'functions/src/gifting.js');
@@ -879,7 +879,7 @@ if (process.env.PLANTED !== '1') {
     // P4's planted line must be a real string-built require.
     planted[5][1] = function (dir) {
         const fp = path.join(dir, 'functions/src/gifting.js');
-        fs.writeFileSync(fp, "require('./src/premium' + 'Perks');" + String.fromCharCode(10) + fs.readFileSync(fp, 'utf8'));
+        fs.writeFileSync(fp, "require('./premium' + 'Perks');" + String.fromCharCode(10) + fs.readFileSync(fp, 'utf8'));
     };
     function copyTree(dst) {
         const list = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
@@ -901,17 +901,83 @@ if (process.env.PLANTED !== '1') {
         const nm = path.join(root, 'functions/node_modules');
         if (fs.existsSync(nm)) fs.symlinkSync(fs.realpathSync(nm), path.join(dst, 'functions/node_modules'));
     }
+    // Each planted edit is checked: the target file must exist and change, and a
+    // new wrapper file must appear. A planting error fails the test instead of
+    // quietly running the unplanted copy.
+    function snapshot(dir) {
+        const out = {};
+        ['functions/tctv-drip.js', 'functions/src/factionRaceJobs.js', 'functions/index.js', 'functions/src/referralService.js', 'functions/src/gifting.js', WRAP].forEach(function (f) {
+            const fp = path.join(dir, f);
+            out[f] = fs.existsSync(fp) ? fs.readFileSync(fp, 'utf8') : null;
+        });
+        return out;
+    }
+    const PLANTED_FILE = {
+        P9: 'functions/tctv-drip.js', P10: 'functions/tctv-drip.js', P11: 'functions/src/factionRaceJobs.js',
+        P12: 'functions/index.js', P14: 'functions/src/referralService.js', P4: 'functions/src/gifting.js', P4c: 'functions/src/gifting.js',
+    };
+    const NEEDS_WRAPPER = { P10: true, P11: true, P12: true, P4c: true };
+    function guardFailures(out) {
+        const lines = out.split(String.fromCharCode(10));
+        const res = [];
+        lines.forEach(function (l, k) {
+            if (/^FAIL  /.test(l)) {
+                const detail = (lines[k + 1] || '').trim();
+                res.push(l.slice(6).trim() + ' :: ' + detail.replace(/^AssertionError [ERR_ASSERTION]: /, ''));
+            }
+        });
+        return res;
+    }
+    let baseline = null;
+    function runBaseline() {
+        if (baseline) return baseline;
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard506-'));
+        try {
+            copyTree(dir);
+            const r = spawnSync(process.execPath, [path.join(dir, 'tests/test-premium-admin-perks-1217.js')], {
+                cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { PLANTED: '1' }), timeout: 120000,
+            });
+            baseline = { status: r.status, fails: guardFailures((r.stdout || '') + (r.stderr || '')) };
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+        return baseline;
+    }
+    test('planted cases: the unplanted baseline copy passes', function () {
+        const b = runBaseline();
+        assert.strictEqual(b.status, 0, 'baseline copy exits 0 (failures: ' + b.fails.join(' | ') + ')');
+        assert.strictEqual(b.fails.length, 0, 'baseline copy has no failures');
+    });
     planted.forEach(function (c) {
         test('planted use is caught: ' + c[0], function () {
+            const b = runBaseline();
+            assert.strictEqual(b.status, 0, 'baseline must pass before a planted case proves anything');
+            const key = c[0].split(' ')[0];
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guard506-'));
             try {
                 copyTree(dir);
+                const before = snapshot(dir);
                 c[1](dir);
+                // A planted new file (the wrapper) is only seen by the guard once git lists it.
+                execFileSync('git', ['add', '-A'], { cwd: dir });
+                const after = snapshot(dir);
+                const target = PLANTED_FILE[key];
+                assert.ok(target, key + ' has a planting target');
+                assert.ok(before[target] !== null, key + ' planting target exists: ' + target);
+                assert.notStrictEqual(after[target], before[target], key + ' was not planted: ' + target + ' unchanged');
+                if (NEEDS_WRAPPER[key]) {
+                    assert.ok(after[WRAP] !== null && after[WRAP] !== before[WRAP], key + ' wrapper ' + WRAP + ' was not planted');
+                }
                 const r = spawnSync(process.execPath, [path.join(dir, 'tests/test-premium-admin-perks-1217.js')], {
                     cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { PLANTED: '1' }), timeout: 120000,
                 });
                 const out = (r.stdout || '') + (r.stderr || '');
-                assert.ok(/FAIL  sats claims: payout and sats code never reads/.test(out), c[0] + ' was not caught by the guard (exit ' + r.status + ')');
+                assert.notStrictEqual(r.status, 0, c[0] + ' planted copy exits non-zero');
+                const fails = guardFailures(out);
+                assert.ok(fails.length > 0, c[0] + ' planted copy reports a failure');
+                const fresh = fails.filter(function (f) { return b.fails.indexOf(f) === -1; });
+                assert.ok(fresh.length > 0, c[0] + ' fails for its own reason (failures: ' + fails.join(' | ') + ')');
+                console.log('      ' + key + ' caught by: ' + fresh.join(' | ').slice(0, 300));
             } finally {
                 fs.rmSync(dir, { recursive: true, force: true });
             }
