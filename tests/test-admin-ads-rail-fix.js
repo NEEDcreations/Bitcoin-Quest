@@ -171,6 +171,12 @@ async function adminChecks(browser, base) {
     await p.waitForTimeout(3000);
     await p.evaluate(() => window.__signIn());
     await p.waitForTimeout(2500);
+    // Phase 2 (Dec 23): the default holdout is 0, so bring the 20% group
+    // back for this check of the pending-claim holdout path.
+    const defaultPct = await p.evaluate(() => window.bqAds.holdoutPct());
+    await test('phase 2: default holdout is 0 (no-ads group ended)', () => { assert.strictEqual(defaultPct, 0); });
+    await p.evaluate(() => { window.BQ_ADS_HOLDOUT_PCT = 20; window.bqAds.sync(); });
+    await p.waitForTimeout(800);
     const before = await p.evaluate(() => {
         const d = window.bqAds.decide({});
         const slot = document.getElementById('bqAadsHome');

@@ -1070,7 +1070,7 @@ test('RLDA-40 ads.js is pinned at 20261126_v2714 and not protocol-relative', () 
     const html = read('index.html');
     const html404 = read('404.html');
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261223_v2894"'));
     assert.ok(html.includes('id="bqAadsHome"'));
     assert.ok(!html.includes('src="ads.js'));
     const ads = read('ads.js');
@@ -1135,7 +1135,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('ads.js?v=20261126_v2706'));
     assert.ok(!html.includes('ads.js?v=20261126_v2696'));
     assert.ok(!html.includes('twa-mode.js?v=20261126_v2700'));
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261223_v2894"'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2704'));
     assert.ok(read('waitlist.html').includes('src="/waitlist.js?v=20261128_v2744"'));
     assert.ok(!read('waitlist.html').includes('waitlist.js?v=20261126_v2696'));

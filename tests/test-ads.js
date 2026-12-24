@@ -29,6 +29,7 @@ function loadAds(opts) {
         module: { exports: {} },
         exports: {},
         BQ_ADS_NO_BOOT: true,
+        BQ_ADS_VISITOR_ADS: opts.visitorAds === true ? true : undefined,
         BQ_ADS_HOLDOUT_PCT: opts.holdoutPct,
         localStorage: {
             getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
@@ -88,16 +89,16 @@ function test(name, fn) {
     }
 }
 
-test('default holdout percentage is one config value at 20', function () {
+test('default holdout percentage is 0: the 20% no-ads group ended (phase 2, Dec 23)', function () {
     const ads = loadAds();
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
-    assert.strictEqual(ads.holdoutPct(), 20);
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
+    assert.strictEqual(ads.holdoutPct(), 0);
 });
 
-test('holdout percentage can be overridden from one config hook', function () {
+test('holdout percentage can be brought back from one config hook', function () {
     const ads = loadAds({ holdoutPct: 10 });
     assert.strictEqual(ads.holdoutPct(), 10);
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
 });
 
 test('holdout assignment is stable for the same user', function () {
@@ -128,8 +129,8 @@ test('a 10% holdout buckets roughly one in ten ids', function () {
     assert.ok(rate > 0.06 && rate < 0.14, 'got ' + rate);
 });
 
-test('the default 20% holdout buckets roughly one in five ids', function () {
-    const ads = loadAds();
+test('a restored 20% holdout (BQ_ADS_HOLDOUT_PCT = 20) buckets roughly one in five ids', function () {
+    const ads = loadAds({ holdoutPct: 20 });
     let held = 0;
     for (let i = 0; i < 2000; i++) {
         if (ads.inHoldout('uid-' + i)) held++;
@@ -175,14 +176,14 @@ function findAdsUid(ads, prefix) {
 }
 
 test('admins skip the holdout and still see ads', function () {
-    const ads = loadAds({ isAdmin: true });
+    const ads = loadAds({ isAdmin: true, holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'admhold');
     const user = { uid: uid, over18: true };
     const d = ads.decide({ user: user, surface: 'home', path: '/' });
     assert.strictEqual(d.show, true);
     assert.notStrictEqual(d.reason, 'holdout');
     assert.strictEqual(d.experimentGroup, 'ads');
-    const plain = loadAds();
+    const plain = loadAds({ holdoutPct: 20 });
     const h = plain.decide({ user: user, surface: 'home', path: '/' });
     assert.strictEqual(h.show, false);
     assert.strictEqual(h.reason, 'holdout');
@@ -205,7 +206,7 @@ test('admins skip the Premium no-ads perk and still see ads', function () {
 });
 
 test('admins in the holdout bucket who also have Premium still see ads', function () {
-    const ads = loadAds({ isAdmin: true });
+    const ads = loadAds({ isAdmin: true, holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'admboth');
     const user = { uid: uid, over18: true, premium: { active: true } };
     const d = ads.decide({ user: user, surface: 'home', path: '/' });
@@ -216,7 +217,7 @@ test('admins in the holdout bucket who also have Premium still see ads', functio
 });
 
 test('a user-doc admin field does not grant the ads bypass', function () {
-    const ads = loadAds();
+    const ads = loadAds({ holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'fakeadm');
     const d = ads.decide({
         user: { uid: uid, over18: true, admin: true, isAdmin: true, role: 'admin' },
@@ -319,7 +320,7 @@ test('aggregate recorder writes only holdout vs ads counts, never a user or devi
 });
 
 test('next-day return increments the previous day cohort across all daily actives', function () {
-    const ads = loadAds();
+    const ads = loadAds({ holdoutPct: 20 });
     let uid = 'ret-user';
     for (let i = 0; i < 400; i++) {
         if (ads.inHoldout('ret' + i)) { uid = 'ret' + i; break; }
@@ -381,7 +382,7 @@ test('index.html and 404.html include ads.js, the homepage slot, and the AdSense
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     const html404 = fs.readFileSync(path.join(root, '404.html'), 'utf8');
     assert.strictEqual(html, html404, '404.html must match index.html');
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261223_v2894"'));
     assert.ok(html.includes('defer') && html.includes('ads.js'));
     assert.ok(html.includes('id="bqAadsHome"'));
     const heroStart = html.indexOf('id="homeHero"');
@@ -910,4 +911,102 @@ test('BQ_ADS_TEST_EXPORTS adds fill hooks only when process.versions.node is pre
 Promise.all(pending).then(function () {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed > 0 ? 1 : 0);
+});
+
+// ===== Ads phase 2 (Dec 23, 2026) =====
+test('phase 2: a former holdout-bucket adult now sees ads by default', function () {
+    const ads = loadAds();
+    const uid = findHoldoutUid(loadAds({ holdoutPct: 20 }), 'p2hold');
+    const d = ads.decide({ user: { uid: uid, over18: true }, surface: 'home', path: '/' });
+    assert.strictEqual(d.show, true);
+    assert.strictEqual(d.experimentGroup, 'ads');
+});
+
+test('phase 2: new spots are ad surfaces for signed-in 18+ adults', function () {
+    const ads = loadAds();
+    ['topic', 'quests', 'nook', 'profile', 'leaderboard', 'topics', 'learn-menu'].forEach(function (s) {
+        const d = ads.decide({ user: { uid: 'p2-adult', over18: true }, surface: 'home', path: '/', phase2Surface: s });
+        assert.strictEqual(d.show, true, s + ' ' + d.reason);
+        assert.strictEqual(d.surface, s);
+    });
+});
+
+test('phase 2: new spots keep Kids, Classroom, Premium, under-18, no-age, TCTV and geo gates', function () {
+    const ads = loadAds();
+    const spots = ['topic', 'quests', 'nook', 'profile', 'leaderboard', 'topics', 'learn-menu'];
+    spots.forEach(function (s) {
+        const base = { surface: 'home', path: '/', phase2Surface: s };
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'k', over18: true, kids: true } }, base)).reason, 'kids', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'c', over18: true, classroom: true } }, base)).reason, 'classroom', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'p', over18: true, premium: { active: true } } }, base)).reason, 'premium', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'u', over18: true, ageUnder18: true } }, base)).reason, 'age', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'n' } }, base)).reason, 'age', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'g', over18: true }, country: 'DE' }, base)).reason, 'geo', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'x', over18: true }, country: '' }, base)).reason, 'geo', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: null }, base)).show, false, s + ' signed-out');
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'an', isAnonymous: true } }, base)).reason, 'guest', s);
+    });
+    assert.strictEqual(ads.decide({ user: { uid: 't', over18: true }, surface: 'timechain-tv', phase2Surface: 'topic' }).reason, 'tctv');
+    const adm = loadAds({ isAdmin: true });
+    assert.strictEqual(adm.decide({ user: { uid: 'a', over18: true, premium: { active: true } }, surface: 'home', phase2Surface: 'quests' }).show, true);
+});
+
+test('phase 2: visitors get no ads while visitor ads are off (default)', function () {
+    const ads = loadAds();
+    const d = ads.decide({ user: null, surface: 'home', path: '/', visitor: 'adult' });
+    assert.strictEqual(d.show, false);
+    assert.strictEqual(d.reason, 'guest');
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('var VISITOR_ADS = false;') !== -1, 'visitor ads default off');
+    assert.ok(src.indexOf('var ADSENSE_DISPLAY_APPROVED = false;') !== -1, 'AdSense display default off');
+    assert.ok(src.indexOf("home: '4710182334'") !== -1, 'known BQ Home AdSense slot id');
+    const ids = src.match(/data-ad-slot="(\d+)"/g) || [];
+    ids.forEach(function (m) { assert.ok(m.indexOf('4710182334') !== -1, 'no invented slot id ' + m); });
+    const units = src.match(/data-aa="' \+ [A-Z_]+/g) || [];
+    assert.ok(src.indexOf("var AADS_UNIT = '2463147';") !== -1, 'only the existing A-ADS unit');
+});
+
+test('phase 2: with visitor ads on, only an "18 or older" answer unlocks visitor ads', function () {
+    const ads = loadAds({ visitorAds: true });
+    const base = { user: null, surface: 'home', path: '/' };
+    const adult = ads.decide(Object.assign({ visitor: 'adult' }, base));
+    assert.strictEqual(adult.show, true);
+    assert.strictEqual(adult.visitor, true);
+    assert.strictEqual(adult.experimentGroup, null, 'visitors are not in the holdout experiment');
+    ['ask', 'later', 'under'].forEach(function (v) {
+        const d = ads.decide(Object.assign({ visitor: v }, base));
+        assert.strictEqual(d.show, false, v);
+    });
+    assert.strictEqual(ads.decide(Object.assign({ visitor: 'under' }, base)).reason, 'age');
+    assert.strictEqual(ads.decide(Object.assign({ visitor: 'adult', country: 'FR' }, base)).reason, 'geo');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'timechain-tv' }).reason, 'tctv');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'wallet' }).reason, 'sensitive');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'kids' }).show, false);
+    const spot = ads.decide({ user: null, visitor: 'adult', surface: 'home', phase2Surface: 'nook' });
+    assert.strictEqual(spot.show, true);
+});
+
+test('phase 2: signed-in accounts never use a visitor answer', function () {
+    const ads = loadAds();
+    const d = ads.decide({ user: { uid: 'noage' }, visitor: 'adult', surface: 'home', path: '/' });
+    assert.strictEqual(d.show, false);
+    assert.strictEqual(d.reason, 'age');
+    const u = ads.decide({ user: { uid: 'minor', ageUnder18: true }, visitor: 'adult', surface: 'home', path: '/' });
+    assert.strictEqual(u.show, false);
+});
+
+// ===== Ads phase 2 follow-up (Dec 23, 2026, evening) =====
+test('phase 2: adsbygoogle.js is only loaded once AdSense approves the site (Auto ads guard)', function () {
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('var useAdsense = !!preferAdsense && adsenseReady && adsenseAllowed(decision, input);') !== -1);
+    assert.ok(src.indexOf('if (adsenseReady && npaFallbackAllowed(decision, input))') !== -1);
+    assert.ok(src.indexOf('function guardAutoAds(decision)') !== -1);
+    assert.ok(src.indexOf('#google_vignette') !== -1 && src.indexOf('.google-auto-placed') !== -1);
+    assert.strictEqual((src.match(/function anonDocAdult\(/g) || []).length, 1, 'anonDocAdult defined once');
+});
+
+test('phase 2: phone topic pages put the ad near the top, away from Nacho\'s welcome bubble', function () {
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('function placeTopicSlot(host, slot)') !== -1);
+    assert.ok(src.indexOf("matchMedia('(max-width: 900px)')") !== -1);
 });
