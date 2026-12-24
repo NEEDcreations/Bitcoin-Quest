@@ -231,7 +231,64 @@ test('nachoQuizMe renders a question while Nacho Mode is on', function () {
     assert.ok(html.includes('The chat stays blank.'), 'wrong choice missing');
     assert.ok(html.includes('Nacho closes the screen.'), 'wrong choice missing');
     assert.ok(html.includes('<button'), 'choices were not rendered as buttons');
-    assert.ok(html.includes('data-correct="1"'), 'correct choice was not marked');
+    assert.ok(!html.includes('data-correct'), 'the page must not mark the correct choice');
+    assert.ok(!/nachoQuizAnswer\(this,/.test(html), 'the page must not pass the answer to the handler');
+});
+
+function fakeButton(attrs) {
+    return {
+        style: {}, disabled: false, textContent: '',
+        getAttribute: function (name) { return attrs[name] == null ? null : attrs[name]; }
+    };
+}
+function row(question, choices) {
+    var added = [];
+    var buttons = choices.map(function (c) {
+        return fakeButton({ 'data-q': encodeURIComponent(question), 'data-a': encodeURIComponent(c) });
+    });
+    var parent = { querySelectorAll: function () { return buttons; }, appendChild: function (el) { added.push(el); } };
+    buttons.forEach(function (b) { b.parentElement = parent; });
+    return { buttons: buttons, added: added };
+}
+
+test('Quiz Me grades from memory and only claims XP for a right answer', function () {
+    var box = loadQuiz().sandbox;
+    var calls = [];
+    box.localStorage = { setItem: function () {} };
+    box.awardPoints = function () { calls.push([].slice.call(arguments)); };
+    box.Math.random = function () { return 0; };
+    box.nachoQuizMe();
+    var q = box.QUESTION_BANK.smoke[0];
+    var wrong = row(q.q, [q.a].concat(q.wrong));
+    assert.strictEqual(box.nachoQuizAnswer(wrong.buttons[1]), false);
+    assert.strictEqual(calls.length, 0);
+    assert.strictEqual(wrong.buttons[0].style.color, '#22c55e', 'the right answer shows after a wrong pick');
+    var right = row(q.q, [q.a].concat(q.wrong));
+    assert.strictEqual(box.nachoQuizAnswer(right.buttons[0]), true);
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0][0], 10);
+    assert.strictEqual(calls[0][6].quizQuestion, q.q);
+    assert.strictEqual(calls[0][6].quizChoice, q.a);
+    assert.strictEqual(right.added[0].textContent, '✅ Correct!');
+});
+
+test('Conversation Quest hides the answer, shuffles, and promises no XP', function () {
+    var app = read('app.js');
+    var slice = app.slice(app.indexOf('function offerConversationQuiz'), app.indexOf('function nachoChatThinking'));
+    assert.ok(slice.length > 1000);
+    assert.ok(!/data-correct|convoQuizAnswer\(this,/.test(slice));
+    assert.ok(/options: _nqShuffle\(/.test(slice), 'the right answer must not always be first');
+    assert.ok(!/XP|awardPoints/.test(slice), 'the server has no Conversation Quest payout');
+
+    var box = { Math: Math, _convoQuizQuestions: [{ question: 'Q', options: ['b', 'a'], answer: 'a' }], _convoQuizIdx: 0, _convoQuizTotal: 1,
+        setTimeout: function () {}, document: { createElement: function () { return { style: {} }; } } };
+    box.window = box;
+    vm.createContext(box);
+    vm.runInContext(extractFunction(app, 'function _nqChoice(') + '\n' + extractFunction(slice, 'window.convoQuizAnswer = function(btn)') + ';', Object.assign(box, { showConvoQuizQuestion: function () {} }));
+    assert.strictEqual(box.convoQuizAnswer(row('Q', ['b', 'a']).buttons[0]), false);
+    box._convoQuizIdx = 0;
+    assert.strictEqual(box.convoQuizAnswer(row('Q', ['b', 'a']).buttons[1]), true);
+    assert.strictEqual(box._convoQuizScore, 1);
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

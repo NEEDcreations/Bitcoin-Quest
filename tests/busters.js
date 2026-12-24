@@ -1,3 +1,4 @@
+// Cache-buster pin. Release B (Dec 24, 2026): SW btc-archive-v2888 (v2887 is release A). bundle.min.js, beats.js, features.registry.js, gifting.js, nacho-qa.js, quests.js, ranking.js and timechain-tv.js are 20261224_v2888.
 // Cache-buster pin. Staging batch #522 + #518 + #521 (Dec 17, 2026): SW btc-archive-v2871, bundle.min.js, gifting.js, notifications.js and ranking.js 20261218_v2868; desktop-rails.js and global-chat.js stay 20261217_v2866.
 // Cache-buster pin. #500 Home rail Chat card ship: SW btc-archive-v2866, desktop-rails.js and global-chat.js 20261217_v2866, seasonal-themes.js stays 20261217_v2865, bundle.min.js stays 20261217_v2864.
 // Cache-buster pin. #512 Christmas music ship: SW btc-archive-v2865, seasonal-themes.js 20261217_v2865, bundle.min.js stays 20261217_v2864 (other v2863 pins unchanged).
@@ -1183,8 +1184,8 @@ test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () =>
     assert.ok(fs.existsSync(path.join(root, 'crucible-logo.jpg')));
     assert.ok(fs.existsSync(path.join(root, 'pleb-underground-logo.webp')));
     const topics = read('hot-topics.js');
-    assert.ok(topics.includes('More high-signal news: Citadel Wire by Odell'));
-    assert.ok(!topics.includes('Citadel Wire: More high-signal News'));
+    assert.ok(topics.includes('Citadel Wire: More high-signal News'));
+    assert.ok(!topics.includes('More high-signal news: Citadel Wire by Odell'));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

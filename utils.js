@@ -165,6 +165,27 @@ if (typeof window !== 'undefined') {
 }
 /* USERNAME_TAGS_END */
 
+// ---- Partnership level with one peer ----
+// Display only. The server (functions/src/peerLevel.js) keeps the count and
+// level on the signed-in player's own user doc. Names match that file.
+/* PEER_PARTNERSHIP_START */
+var PEER_PARTNERSHIP_NAMES = ['', 'Unconfirmed', 'Opening Channel', 'Routing Nodes', 'Adjusted Fees', 'Balanced Liquidity', 'Wumbo Channel'];
+
+function peerPartnershipText(peerUid, peerData) {
+    var map = peerData;
+    if (!map && typeof currentUser !== 'undefined' && currentUser) map = currentUser.peerData;
+    if (!map || typeof map !== 'object' || typeof peerUid !== 'string' || !Object.prototype.hasOwnProperty.call(map, peerUid)) return '';
+    var row = map[peerUid] || {};
+    var level = Math.floor(Number(row.level));
+    var count = Math.floor(Number(row.giftsExchanged));
+    if (!(level >= 1) || !(count >= 1)) return '';
+    level = Math.min(level, PEER_PARTNERSHIP_NAMES.length - 1);
+    return PEER_PARTNERSHIP_NAMES[level] + ' \u00b7 ' + count.toLocaleString() + (count === 1 ? ' exchange' : ' exchanges');
+}
+
+if (typeof window !== 'undefined') window.peerPartnershipText = peerPartnershipText;
+/* PEER_PARTNERSHIP_END */
+
 // ---- Safe URL ----
 // One shared URL check. Returns the trimmed URL when it is http(s) with a
 // host, a same-site path, or a base64 raster data image, and '' otherwise.

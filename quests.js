@@ -2040,10 +2040,8 @@ async function submitQuest() {
             await db.collection('users').doc(auth.currentUser.uid).update({
                 completedQuests: firebase.firestore.FieldValue.arrayUnion(currentQuest.id)
             });
-            // Increment global quest completion counter
-            db.collection('stats').doc('global').set({
-                questsCompleted: firebase.firestore.FieldValue.increment(1)
-            }, { merge: true }).catch(function() {});
+            // Community stats (#6): the server trigger onUserQuestCompleted counts each
+            // completion, so the browser no longer adds its own +1 to questsCompleted.
         }
     } catch(e) { console.error('Quest completion sync failed:', e); }
 
@@ -5907,11 +5905,11 @@ function _renderTriviaTab(body, optimisticVote) {
             var bg = isCorrect ? 'rgba(34,197,94,0.15)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.15)' : 'var(--card-bg,#1a1a2e)');
             var border = isCorrect ? '#22c55e' : (wasChosen && !isCorrect ? '#ef4444' : 'var(--border)');
             var icon = isCorrect ? '✅' : (wasChosen && !isCorrect ? '❌' : '');
-            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;opacity:' + (isCorrect || wasChosen ? '1' : '0.5') + ';position:relative;overflow:hidden;">' +
+            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;position:relative;overflow:hidden;">' +
                 '<div id="triviaBar_' + i + '" style="position:absolute;left:0;top:0;bottom:0;width:0;background:' + (isCorrect ? 'rgba(34,197,94,0.1)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.03)')) + ';transition:width 0.6s ease-out;border-radius:10px;"></div>' +
                 '<span style="min-width:22px;height:22px;border-radius:50%;border:2px solid ' + border + ';display:flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:800;color:var(--text-faint);position:relative;z-index:1;">' + String.fromCharCode(65 + i) + '</span>' +
-                '<span style="position:relative;z-index:1;flex:1;">' + optText + '</span>' +
-                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text-muted);font-weight:700;min-width:36px;text-align:right;"></span>' +
+                '<span style="position:relative;z-index:1;flex:1;min-width:0;overflow-wrap:anywhere;' + (isCorrect || wasChosen ? '' : 'opacity:0.75;') + '">' + optText + '</span>' +
+                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text);font-weight:700;min-width:36px;white-space:nowrap;text-align:right;"></span>' +
                 (icon ? '<span style="position:relative;z-index:1;">' + icon + '</span>' : '') +
             '</div>';
         } else {
@@ -6403,6 +6401,19 @@ function _drawPollResults(body, htmlPrefix, poll, votes, total, chosen) {
 window._pollVoteReady = false;
 window._pollVoteReadyTimer = null;
 
+// Display only. The vote, the count, and any XP still come from the server.
+function _markPollSaving(btn) {
+    if (!btn) return null;
+    btn.style.opacity = '1';
+    btn.style.borderColor = '#f7931a';
+    var note = document.createElement('span');
+    note.id = 'pollSaving';
+    note.textContent = 'saving\u2026';
+    note.style.cssText = 'margin-left:auto;font-size:0.75rem;font-weight:800;color:var(--text);white-space:nowrap;';
+    btn.appendChild(note);
+    return note;
+}
+
 window.pollVote = function(chosenIdx) {
     // Reject calls that arrive before the delayed button render has settled
     if (!window._pollVoteReady || window._pollSubmitting) return;
@@ -6419,6 +6430,8 @@ window.pollVote = function(chosenIdx) {
     // Disable buttons immediately to prevent double-tap
     var pollBtns = document.querySelectorAll('#pollOptions button');
     pollBtns.forEach(function(b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'default'; });
+    // Show which answer was tapped while the server records the vote.
+    var savingNote = _markPollSaving(pollBtns[chosenIdx]);
 
     var pollId = (p.id ? p.id + '_' + todayKey : 'poll_day_' + todayKey);
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
@@ -6463,7 +6476,8 @@ window.pollVote = function(chosenIdx) {
                 window._pollAwaitingWrite = false;
                 console.error('[POLL] Vote failed:', e);
                 if (typeof showToast === 'function') showToast('⚠️ Vote failed - try again', 3000);
-                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; });
+                if (savingNote && savingNote.parentNode) savingNote.parentNode.removeChild(savingNote);
+                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; b.style.borderColor = 'var(--border)'; });
                 window._pollVoteReady = true;
             });
         } else {
@@ -6658,7 +6672,7 @@ var RAID_BOSS_IMAGES = {
 };
 
 function _getRaidBossImage(boss) {
-    return (boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '';
+    return _smallRaidBossImage((boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '');
 }
 
 function _raidEsc(value) {
@@ -6667,6 +6681,18 @@ function _raidEsc(value) {
     return text.replace(/[&<>"']/g, function (ch) {
         return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
     });
+}
+
+// The original boss pictures are 1024px PNGs of 0.5 to 2 MB each, shown at 72
+// to 260px. Known bosses use the 560px WebP copies in /raid-bosses/ (36 to 68
+// KB). Any other picture is used as given.
+function _smallRaidBossImage(url) {
+    for (var name in RAID_BOSS_IMAGES) {
+        if (RAID_BOSS_IMAGES[name] === url) {
+            return '/raid-bosses/' + url.slice(url.lastIndexOf('/') + 1).replace(/\.png$/, '.webp');
+        }
+    }
+    return url;
 }
 
 function _raidAttr(value) {
@@ -6710,6 +6736,7 @@ function _raidHistoryImageHtml(row) {
     var name = _raidEsc(row.name || 'Boss');
     var emoji = (row.emoji && String(row.emoji).length <= 8 && !/[<>&]/.test(row.emoji)) ? row.emoji : '👾';
     var url = (row.image && /^https:\/\//.test(row.image)) ? row.image : (RAID_BOSS_IMAGES[row.name] || '');
+    url = _smallRaidBossImage(url);
     var frame = '<div style="width:72px;height:72px;border-radius:14px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(139,92,246,0.12);border:2px solid rgba(139,92,246,0.35);font-size:1.8rem;position:relative;overflow:hidden;">' + emoji;
     if (url) {
         frame += '<img src="' + _raidEsc(url) + '" alt="' + name + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\'">';
@@ -10604,7 +10631,9 @@ window._showPinnedBadgeSelector = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'pinnedBadgeSelectorOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var currentPinned = typeof currentUser !== 'undefined' && currentUser ? (currentUser.pinnedBadgeId || '') : '';
@@ -10661,7 +10690,9 @@ window._showChatFlairPicker = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'chatFlairPickerOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var gridHtml = '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:16px 0;">';

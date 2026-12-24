@@ -31,7 +31,7 @@
         { min: 133337, name: 'Cypherpunk', slug: 'cypherpunk' },
         { min: 210000, name: 'Satoshi', slug: 'satoshi' },
         { min: 2100000, name: 'Pepe Stack', slug: 'pepe_stack' },
-        { min: 21000000, name: 'UTXO Hero', slug: 'utxo_hero' }
+        { min: 20999999, name: 'UTXO Hero', slug: 'utxo_hero' }
     ];
     // Badge registry rarity (badges.js _getBadgeRarity) plus Unclaimed (holder count 0).
     // Share-worthy: Unclaimed, Legendary, Epic, Rare. Common is not.

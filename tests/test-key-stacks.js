@@ -66,6 +66,7 @@ async function render(holdings, hooks) {
                 if (k === 'id') node.id = String(v);
             },
             getAttribute: function(k) { return node.attributes[k]; },
+            removeAttribute: function(k) { delete node.attributes[k]; },
             addEventListener: function() {},
             focus: function() {},
         };

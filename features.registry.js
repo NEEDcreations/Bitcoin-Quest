@@ -218,7 +218,7 @@
         { id: 'xp', title: 'XP & Levels', items: [
             { id: 'earn-xp', q: 'How do I earn XP?', a: '', earnXp: true },
             { id: 'xp-cap', q: 'What is the daily XP cap?', a: 'There is one daily cap, from 5:00 UTC: full XP through 500, half through 900, then a quarter until 1,000. Extra XP is not saved. Each tier rounds down. Scholar and Protocol exams are not limited by this cap. Guest XP you already earned, up to 500, does not count against it. The Today card shows the day\'s progress.' },
-            { id: 'ranks', q: 'What are ranks and how do I level up?', a: 'Your rank is a title based on your total XP. It starts at Normie and climbs through Curious, Pleb, Stacker, Maxi, Papa John, Full Node, Whale, Sovereign, Cypherpunk, Satoshi, and Pepe Stack, up to UTXO Hero at 21,000,000 XP. The title and its emoji show on your profile and the leaderboard.' },
+            { id: 'ranks', q: 'What are ranks and how do I level up?', a: 'Your rank is a title based on your total XP. It starts at Normie and climbs through Curious, Pleb, Stacker, Maxi, Papa John, Full Node, Whale, Sovereign, Cypherpunk, Satoshi, and Pepe Stack, up to UTXO Hero at 20,999,999 XP. The title and its emoji show on your profile and the leaderboard.' },
             { id: 'scholar', q: 'What is the Scholar Certification?', a: 'Scholar Certification is a timed exam covering Bitcoin fundamentals such as mining, wallets, Lightning, and security. Pass with 20 of 25 correct to earn your certificate and 2,100 XP, not limited by the daily cap. The Protocol exam pays the same 2,100 XP, once, and is also not limited by the daily cap. Open it from Quest Hub once you have reached a sufficient rank.' },
             { id: 'badges', q: 'What are badges?', a: 'Badges mark things you have done, from chat and quests to hidden goals. Open the leaderboard to see badge progress, and the Nacho section of Settings for what you have equipped.' }
         ]},
@@ -1153,7 +1153,17 @@
         if (/signal|newsletter/.test(s)) return 'signal';
         if (/nacho'?s story|where is nacho/.test(s) && /story|chapter/.test(s)) return 'story';
         if (/dress|closet|outfit/.test(s)) return 'closet';
-        if (/eli5|explain like i/.test(s)) return 'eli5';
+        if (/\beli5\b|explain like i\s*m\s*(5|five)/.test(s)) {
+            // "ELI5 mining" is a question about mining. The help card is only for the feature itself.
+            var eli5Rest = s
+                .replace(/explain like i\s*m\s*(5|five)/g, ' ')
+                .replace(/\beli5\b/g, ' ')
+                .replace(/\b(mode|feature|setting|button|toggle|prompt|tool|option|works?|mean(s|ing)?|used?|using|on|off|turn|enable|disable|open|close)\b/g, ' ')
+                .replace(/\b(what|whats|how|do|does|can|you|i|me|my|it|to|is|are|the|a|an|about|please|just|tell|for|in|of|and)\b/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            return eli5Rest ? null : 'eli5';
+        }
         if (/nacho mode/.test(s)) return 'nacho-mode';
         if (/how do i ask you|ask nacho|mini nacho|ask you a question/.test(s)) return 'mini-nacho';
         if (/learning quest/.test(s)) return 'learning-quests';

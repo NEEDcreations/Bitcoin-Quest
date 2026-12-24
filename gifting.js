@@ -626,6 +626,14 @@ function _bindGiftingPop() {
         }
         var top = _giftingChildren.length ? _giftingChildren[_giftingChildren.length - 1] : null;
         if (!top) return;
+        // Real Back with a gifting layer open: only that layer closes. Tell
+        // app.js, in case it runs after this listener and the layer is gone.
+        if (top.inventory ? !!document.getElementById('questHubOverlay') : !!top.pushed) {
+            try {
+                window._btcGiftingBackClosedUntil = Date.now() + GIFTING_SELF_POP_MS;
+                setTimeout(function() { window._btcGiftingBackClosedUntil = 0; }, 0);
+            } catch (eBack) { /* no window */ }
+        }
         if (top.inventory) {
             setTimeout(function() {
                 if (!document.getElementById('questHubOverlay')) _finishGiftingChild(top);
@@ -688,6 +696,25 @@ function _mountGiftingChild(overlay, returnFocus) {
     }, 30);
 }
 
+// Tell app.js and popup-stack.js that the next popstate comes from gifting
+// closing its own layer with history.back(), not from the player pressing Back.
+// Each listener has its own marker, and a marker nobody consumed expires, so it
+// can never swallow a later real Back press.
+var GIFTING_SELF_POP_MS = 1500;
+function _markGiftingSelfPop() {
+    var until = Date.now() + GIFTING_SELF_POP_MS;
+    try {
+        window._btcPopupIgnorePop = (window._btcPopupIgnorePop || 0) + 1;
+    } catch (e1) { /* no window */ }
+    try {
+        window._btcAppIgnoreGiftingPopUntil = until;
+    } catch (e2) { /* no window */ }
+}
+function _unmarkGiftingSelfPop() {
+    try { window._btcPopupIgnorePop = Math.max(0, (window._btcPopupIgnorePop || 0) - 1); } catch (e1) { /* no window */ }
+    try { window._btcAppIgnoreGiftingPopUntil = 0; } catch (e2) { /* no window */ }
+}
+
 function _dismissGiftingChild(overlayOrId, reason) {
     var id = typeof overlayOrId === 'string' ? overlayOrId : (overlayOrId && overlayOrId.id);
     if (!id) return;
@@ -704,7 +731,14 @@ function _dismissGiftingChild(overlayOrId, reason) {
     if (reason !== 'back' && entry.pushed && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         entry.pushed = false;
         _giftingIgnorePop++;
-        try { history.back(); wentBack = true; } catch (err) { _giftingIgnorePop--; }
+        // popup-stack.js also hears this popstate. It would close whatever
+        // sheet is under this layer (the Inventory sheet lost its panel and
+        // left its full-screen backdrop, which froze the app until refresh).
+        _markGiftingSelfPop();
+        try { history.back(); wentBack = true; } catch (err) {
+            _giftingIgnorePop--;
+            _unmarkGiftingSelfPop();
+        }
     }
     _finishGiftingChild(entry);
     return wentBack;
@@ -759,7 +793,8 @@ function _closeInventoryOverGift() {
     var hash = (window.location && window.location.hash) || '';
     if (hash === '#questhub' && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         _giftingIgnorePop++;
-        try { history.back(); } catch (err) { _giftingIgnorePop--; }
+        _markGiftingSelfPop();
+        try { history.back(); } catch (err) { _giftingIgnorePop--; _unmarkGiftingSelfPop(); }
     }
     _restoreGiftingFocus(entry);
 }
@@ -2203,6 +2238,22 @@ function _copy(parent, title, explain) {
     return mid;
 }
 
+// The sender's name on a key from a peer opens their profile. Keys with no
+// saved sender id keep the plain text title.
+function _tagKeySender(copy, stack) {
+    var title = copy && copy.children ? copy.children[0] : null;
+    var senderUid = stack && stack.items[0] ? stack.items[0].sentBy : '';
+    if (!title || !senderUid || !stack.sender) return;
+    if (typeof window.appendUsernameTag !== 'function' || typeof window.usernameTagUidOk !== 'function' || !window.usernameTagUidOk(senderUid)) return;
+    _installPeopleStacking();
+    title.textContent = String(stack.label || '?') + _times(stack.items.length) + ' from ';
+    var tag = window.appendUsernameTag(title, stack.sender, senderUid, { style: 'color:inherit;' });
+    if (tag) {
+        tag.className = 'notranslate';
+        tag.setAttribute('translate', 'no');
+    }
+}
+
 window.renderKeysAndCiphersPanel = async function(container) {
     var el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) return;
@@ -2475,11 +2526,12 @@ function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
         card.appendChild(lab);
         var phrase = _stackPhrase(stack.label, stack.items.length, stack.sender || 'a peer');
         var hasCipher = (cipherGroups[stack.label] || []).length > 0;
-        _copy(card,
+        var copy = _copy(card,
             phrase,
             hasCipher
                 ? 'You have the ' + stack.label + ' key! Open the ' + stack.label + ' cipher above.'
                 : 'Hold this until you get a ' + stack.label + ' cipher from a gift.');
+        _tagKeySender(copy, stack);
         if (!satsOff && hasCipher) {
             var open = _btn('Open ' + stack.label, 'linear-gradient(135deg,#34d399,#10b981)');
             open.className = 'cipher-open-btn';
@@ -2618,7 +2670,17 @@ function _refreshKeyCheckSession() {
         return !current || m.cipherId !== current.cipherId;
     });
     var head = current ? [current] : [];
-    _keyCheckSession.items = head.concat(rest);
+    // Keep the ciphers already opened before this one, so index still points
+    // at the current cipher. Dropping them made index land on the last item
+    // after the second cipher, and the Next key button disappeared.
+    var before = _keyCheckSession.items.slice(0, _keyCheckSession.index);
+    rest = rest.filter(function(m) {
+        for (var i = 0; i < before.length; i++) {
+            if (before[i] && m && before[i].cipherId === m.cipherId) return false;
+        }
+        return true;
+    });
+    _keyCheckSession.items = before.concat(head, rest);
     return _keyCheckSession;
 }
 
@@ -2954,6 +3016,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     if (!ids.length) { _toast('Pick a key first'); return; }
     var uid = _getUid();
     var peers = [];
+    var peerData = null;
     var matchWait = Promise.race([
         _loadPeerMatches(false),
         new Promise(function(r) { setTimeout(function() { r(null); }, 2500); }),
@@ -2961,6 +3024,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     try {
         var doc = await db.collection('users').doc(uid).get();
         var list = (doc.exists && doc.data().peers) || [];
+        peerData = (doc.exists && doc.data().peerData) || null;
         var profiles = await Promise.all(list.slice(0, 40).map(function(p) {
             return db.collection('public_profiles').doc(p).get().then(function(s) {
                 return { uid: p, name: s.exists ? (s.data().username || s.data().displayName || 'Bitcoiner') : 'Bitcoiner' };
@@ -3011,6 +3075,14 @@ window.showPeerPickerForKeys = async function(keyIds) {
         function paintPeer() {
             _emptyEl(b);
             b.appendChild(_peerNameEl(p.name, 'span'));
+            var bond = typeof window.peerPartnershipText === 'function' ? window.peerPartnershipText(p.uid, peerData) : '';
+            if (bond) {
+                var bondEl = document.createElement('span');
+                bondEl.className = 'kc-peer-bond';
+                bondEl.style.cssText = 'display:block;font-size:0.72rem;font-weight:600;color:#cbd5e1;margin-top:2px;';
+                bondEl.textContent = bond;
+                b.appendChild(bondEl);
+            }
             if (p.needs && p.needs.length) {
                 var tag = document.createElement('span');
                 tag.className = 'kc-match kc-peer-needs';

@@ -238,6 +238,7 @@ const TESTS = [
     { name: 'Badge UI stacking, first paint, Silver contrast, 12px chrome', file: 'test-badge-ui-1203.js' },
     { name: 'Leaderboard prefix and lazy rows', file: 'test-lb-fast.js' },
     { name: 'Search topics placement', file: 'test-search-topics-placement.js' },
+    { name: 'Browse Topics search', file: 'test-topic-search.js' },
     { name: 'Emoji wave and Recent tab', file: 'test-emoji-wave-recent.js' },
     { name: 'Orange GM emoji', file: 'test-gm-emoji.js' },
     { name: 'Treasuries card last-good fallback', file: 'test-treasuries-fallback.js' },

@@ -55,7 +55,7 @@ test('Explore Apps sheet opens with a TOOLS row that calls the old floating butt
     assert.ok(block.includes("kicker.textContent = 'TOOLS'"));
     assert.ok(block.includes("'exploreToolAi', 'AI Tools'"));
     assert.ok(block.includes("'exploreToolMetrics', 'Metrics'"));
-    assert.ok(block.includes("'exploreToolLb', 'Leaderboard'"));
+    assert.ok(block.includes("'exploreToolLb', 'Leaderboard/Badges'"));
     assert.ok(block.includes('window.toggleAITools'));
     assert.ok(block.includes('window.toggleDashboard'));
     assert.ok(block.includes('window.toggleLeaderboard'));

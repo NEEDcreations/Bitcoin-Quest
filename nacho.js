@@ -1013,6 +1013,20 @@ function createNacho() {
             }
             #nacho-avatar .nacho-name { font-size: 0.65rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(220px, 74vw); white-space: normal; padding: 5px 8px; }
         }
+        /* Desktop: the bubble follows Nacho again, so keep it inside the screen when he is
+           near the top or bottom edge. --nacho-bubble-shift is set by _nachoPlaceBubble. */
+        @media (min-width: 901px) {
+            #nacho-bubble.show { transform: translateY(var(--nacho-bubble-shift, 0px)) scale(1); }
+        }
+        /* Phones: when the on-screen keyboard or browser bars shrink the visible area,
+           keep the bubble (and its question box) inside it. Set by _nachoPlaceBubble. */
+        @media (max-width: 900px) {
+            #nacho-bubble.nacho-vv-fit {
+                top: var(--nacho-vv-top, auto) !important;
+                bottom: auto !important;
+                max-height: var(--nacho-vv-max, none) !important;
+            }
+        }
 
         /* Bring-back toggle */
         #nacho-toggle {
@@ -2600,8 +2614,7 @@ window._presentBubbleQuiz = function(q) {
         '<div style="color:var(--text);font-size:0.8rem;margin-bottom:8px;">' + q.question + '</div>';
     var opts = q.options || [];
     for (var qi = 0; qi < opts.length; qi++) {
-        var isRight = qi === q.answer;
-        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this,' + isRight + ')" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
+        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this)" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
     }
     quizHtml += '<button type="button" onclick="event.stopPropagation();if(window.btcDismissBubbleQuiz)window.btcDismissBubbleQuiz(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 10px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
     window._btcBubbleQuiz = q;
@@ -2622,8 +2635,16 @@ window._presentBubbleQuiz = function(q) {
     return false;
 };
 
-window.nachoBubbleQuizAnswer = function(btn, correct) {
-    if (correct && window._btcBubbleQuiz) window._btcBubbleQuizAwarded = String(window._btcBubbleQuiz.question || '');
+// The right answer stays in memory, never in the buttons. The server still grades the XP claim.
+window.nachoBubbleQuizAnswer = function(btn) {
+    var quiz = window._btcBubbleQuiz;
+    if (!quiz) return;
+    var choiceOf = function(b) {
+        try { return decodeURIComponent(b.getAttribute('data-a') || ''); } catch (e) { return ''; }
+    };
+    var rightAnswer = String((quiz.options || [])[quiz.answer] || '');
+    var correct = !!rightAnswer && choiceOf(btn) === rightAnswer;
+    if (correct) window._btcBubbleQuizAwarded = String(quiz.question || '');
     // Track for daily challenge
     try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_quiz_done_' + _t, 'true'); } catch(e) {}
 
@@ -2644,16 +2665,10 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         // Show result text
         var result = document.createElement('div');
         result.style.cssText = 'margin-top:6px;font-size:0.8rem;font-weight:700;color:#22c55e;';
-        result.textContent = '✅ Correct! +5 pts';
+        result.textContent = '✅ Correct!';
         container.appendChild(result);
         // awardPoints() fires its own toast on CF success — don't double-toast here.
-        var _quizQ = '';
-        var _quizA = '';
-        try {
-            _quizQ = decodeURIComponent(btn.getAttribute('data-q') || '');
-            _quizA = decodeURIComponent(btn.getAttribute('data-a') || '');
-        } catch (e) {}
-        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _quizQ, quizChoice: _quizA || btn.textContent });
+        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: String(quiz.question || ''), quizChoice: rightAnswer });
         if (typeof haptic === 'function') haptic('success');
     } else {
         btn.style.background = '#ef4444';
@@ -2662,7 +2677,7 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         btn.style.opacity = '1';
         // Highlight the correct answer
         buttons.forEach(function(b) {
-            if (b !== btn && b.getAttribute('onclick') && b.getAttribute('onclick').indexOf('true') !== -1) {
+            if (b !== btn && rightAnswer && choiceOf(b) === rightAnswer) {
                 b.style.background = '#22c55e';
                 b.style.color = '#fff';
                 b.style.borderColor = '#22c55e';
@@ -3099,20 +3114,54 @@ if (document.readyState === 'loading') {
         }
         return margin;
     }
-    function clampBox(left, top, width, height) {
+    // "Keep Nacho at the bottom" (Settings > Preferences > Advanced Prefs > Nacho).
+    // Off by default: he moves anywhere. On: he stays on the bottom line and only slides sideways.
+    var KEEP_BOTTOM_KEY = 'btc_nacho_keep_bottom';
+    function keepBottom() {
+        try { return localStorage.getItem(KEEP_BOTTOM_KEY) === 'true'; } catch (e) { return false; }
+    }
+    // The desktop chat panel (bottom right, up to 400px wide) while it is open.
+    function _nachoChatPanelBox() {
+        if (window.innerWidth <= 900 || !document.body || !document.body.classList.contains('chat-panel-open')) return null;
+        var p = document.getElementById('chatOverlay');
+        if (!p) return null;
+        var r = p.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8 || r.left >= window.innerWidth || r.right <= 0) return null;
+        if (r.top >= window.innerHeight || r.bottom <= 0) return null;
+        return r;
+    }
+    // His name tag ("Ask me anything...") hangs under his feet on desktop and opens the
+    // question box. Leave room for it so it is never cut off. It is hidden on phones.
+    function nameTagRoom() {
+        var a = getAvatar();
+        var tag = a && a.querySelector ? a.querySelector('.nacho-name') : null;
+        var h = tag ? (tag.offsetHeight || 0) : 0;
+        return h ? h + 6 : 0;
+    }
+    function clampBox(left, top, width, height, below) {
         var w = width || 52;
         var h = height || 52;
         var leftMin = sideMargin();
         var rightMin = rightClearance(top, h);
-        var floor = bottomClearance();
+        var floor = bottomClearance() + (below || 0);
         var maxL = Math.max(leftMin, window.innerWidth - w - rightMin);
         var maxT = Math.max(topInset(), window.innerHeight - h - floor);
         var minT = Math.min(topInset(), maxT);
+        var docked = keepBottom();
+        if (docked) top = maxT;
         var box = {
             left: clamp(left, leftMin, maxL),
             top: clamp(top, minT, maxT)
         };
-        return avoidMobileOverlaps(box.left, box.top, w, h);
+        box = avoidMobileOverlaps(box.left, box.top, w, h);
+        if (docked) box.top = maxT;
+        var chat = _nachoChatPanelBox();
+        if (chat && box.left + w > chat.left - 8 && box.left < chat.right + 8 &&
+            box.top + h > chat.top - 8 && box.top < chat.bottom + 8) {
+            var clearLeft = chat.left - 8 - w;
+            if (clearLeft >= leftMin) box.left = clearLeft;
+        }
+        return box;
     }
     function mascotUnion(left, top, w, h) {
         if (window.innerWidth > 900) {
@@ -3234,9 +3283,12 @@ if (document.readyState === 'loading') {
             bubble.style.width = '';
             bubble.style.removeProperty('right');
             bubble.style.removeProperty('max-height');
+            bubble.style.removeProperty('--nacho-bubble-shift');
             if (bubble.classList.contains('show')) keepBubbleOffInvitePill(bubble);
+            fitPhoneBubbleToVisibleArea(bubble);
             return;
         }
+        bubble.classList.remove('nacho-vv-fit');
         var rect = avatar.getBoundingClientRect();
         var vw = window.innerWidth || 360;
         var gap = 16;
@@ -3257,7 +3309,60 @@ if (document.readyState === 'loading') {
         } else {
             bubble.style.maxWidth = Math.max(140, Math.min(want, Math.max(room, 140))) + 'px';
         }
+        keepDesktopBubbleOnScreen(bubble);
+        // Near the right edge, slide the name tag left so all of it shows.
+        var tag = avatar.querySelector('.nacho-name');
+        if (tag) {
+            var over = rect.left + tag.offsetWidth - (vw - 8);
+            tag.style.left = over > 0 ? (-Math.ceil(over)) + 'px' : '';
+        }
     };
+
+    // Desktop: nudge the open bubble up or down so none of it, including the question box, is off screen.
+    function keepDesktopBubbleOnScreen(bubble) {
+        bubble.style.removeProperty('--nacho-bubble-shift');
+        var c = getContainer();
+        if (!c || !bubble.classList.contains('show')) return;
+        // Layout position, not getBoundingClientRect: the bubble animates its transform,
+        // so a rect read here would still include the last shift.
+        var h = bubble.offsetHeight;
+        if (h < 8) return;
+        var top = c.getBoundingClientRect().top + bubble.offsetTop;
+        var shift = 0;
+        if (top + h > window.innerHeight - 8) shift = (window.innerHeight - 8) - (top + h);
+        if (top + shift < 8) shift = 8 - top;
+        if (Math.abs(shift) >= 1) bubble.style.setProperty('--nacho-bubble-shift', Math.round(shift) + 'px');
+    }
+
+    // Phones: the bubble is anchored to the layout bottom. When the visible area shrinks
+    // (keyboard, browser bars) or moves, fit the bubble inside the visible area instead.
+    function fitPhoneBubbleToVisibleArea(bubble) {
+        var vv = window.visualViewport;
+        bubble.classList.remove('nacho-vv-fit');
+        bubble.style.removeProperty('--nacho-vv-top');
+        bubble.style.removeProperty('--nacho-vv-max');
+        if (!vv || !bubble.classList.contains('show')) return;
+        var hidden = window.innerHeight - (vv.height + vv.offsetTop);
+        if (hidden < 40 && vv.offsetTop < 1) return;
+        var r = bubble.getBoundingClientRect();
+        if (r.height < 8) return;
+        var visTop = vv.offsetTop;
+        var visBottom = vv.offsetTop + vv.height;
+        var navTop = window.innerHeight - bottomClearance();
+        var limit = Math.min(visBottom - 8, navTop - 8);
+        if (hidden < 40) limit = visBottom - 8;
+        var top = r.top;
+        var maxH = 0;
+        if (r.bottom > limit) top = limit - r.height;
+        if (top < visTop + 8) {
+            top = visTop + 8;
+            maxH = Math.max(80, Math.floor(limit - top));
+        }
+        if (Math.abs(top - r.top) < 1 && !maxH) return;
+        bubble.style.setProperty('--nacho-vv-top', Math.round(top) + 'px');
+        if (maxH) bubble.style.setProperty('--nacho-vv-max', maxH + 'px');
+        bubble.classList.add('nacho-vv-fit');
+    }
 
     // Measure layout boxes with the bobbing animation turned off, so a
     // transform is never written back as the saved position.
@@ -3300,7 +3405,8 @@ if (document.readyState === 'loading') {
         if (!off) return;
         var avatarLeft = legacyContainer ? (saved.left + off.x) : saved.left;
         var avatarTop = legacyContainer ? (top + off.y) : top;
-        var box = clampBox(avatarLeft, avatarTop, off.w, off.h);
+        var box = clampBox(avatarLeft, avatarTop, off.w, off.h, nameTagRoom());
+        var docked = keepBottom();
 
         function shiftTo(targetLeft, targetTop) {
             var m = measureAvatar();
@@ -3322,7 +3428,8 @@ if (document.readyState === 'loading') {
         }
         // A resize or rotation only clamps what is on screen. The saved spot
         // stays put so turning the phone back restores it.
-        if (legacyContainer || saved.v !== 2) writePos(POS_KEY, box.left, box.top);
+        // Bottom mode shows the docked spot but keeps the saved free spot for later.
+        if (!docked && (legacyContainer || saved.v !== 2)) writePos(POS_KEY, box.left, box.top);
     }
 
     function placePill(saved) {
@@ -3370,7 +3477,7 @@ if (document.readyState === 'loading') {
         var margin = sideMargin();
         var top = window.innerWidth <= 900 ? 76 : 96;
         var left = window.innerWidth - m.w - margin;
-        var box = clampBox(left, top, m.w, m.h);
+        var box = clampBox(left, top, m.w, m.h, nameTagRoom());
         applyPos(c, m.cr.left + (box.left - m.ar.left), m.cr.top + (box.top - m.ar.top));
         if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         m = measureAvatar();
@@ -3388,7 +3495,10 @@ if (document.readyState === 'loading') {
         else if (onTv()) placeTvDefault();
         else if (c) {
             clearFixed(c);
-            if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
+            // No saved spot yet: dock him from his default spot, with room for the name tag.
+            var def = keepBottom() ? measureAvatar() : null;
+            if (def) placeAvatar({ v: 2, left: def.ar.left, top: def.ar.top });
+            else if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         }
         var pill = readPos(PILL_KEY);
         if (pill) placePill(pill);
@@ -3510,7 +3620,7 @@ if (document.readyState === 'loading') {
         var off = dragSnap || { x: 0, y: 0, w: 80, h: 80 };
         var avatarLeft = originLeft + off.x + dx;
         var avatarTop = originTop + off.y + dy;
-        var box = clampBox(avatarLeft, avatarTop, off.w, off.h);
+        var box = clampBox(avatarLeft, avatarTop, off.w, off.h, nameTagRoom());
         applyPos(mover, box.left - off.x, box.top - off.y);
     }
 
@@ -3539,14 +3649,22 @@ if (document.readyState === 'loading') {
                 if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
                 var off = measureAvatar();
                 if (!off) return;
-                var box = clampBox(off.ar.left, off.ar.top, off.w, off.h);
+                var box = clampBox(off.ar.left, off.ar.top, off.w, off.h, nameTagRoom());
                 if (Math.abs(box.left - off.ar.left) > 1 || Math.abs(box.top - off.ar.top) > 1) {
                     applyPos(c, off.cr.left + (box.left - off.ar.left), off.cr.top + (box.top - off.ar.top));
                     if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
                     off = measureAvatar();
                     if (!off) return;
                 }
-                writePos(POS_KEY, off.ar.left, off.ar.top);
+                var keepTop = off.ar.top;
+                if (keepBottom()) {
+                    var prev = readPos(POS_KEY);
+                    if (prev) {
+                        if (typeof prev.top === 'number') keepTop = prev.top;
+                        else if (typeof prev.bottom === 'number') keepTop = window.innerHeight - prev.bottom - off.h;
+                    }
+                }
+                writePos(POS_KEY, off.ar.left, keepTop);
             }
         });
 
@@ -3568,6 +3686,62 @@ if (document.readyState === 'loading') {
         }
 
         window._nachoRestorePosition();
+
+        // Settings calls this after switching "Keep Nacho at the bottom".
+        window._nachoKeepBottomChanged = function() {
+            window._nachoRestorePosition();
+        };
+        window.toggleNachoKeepBottom = function() {
+            var on = !keepBottom();
+            try { localStorage.setItem(KEEP_BOTTOM_KEY, on ? 'true' : 'false'); } catch (e) {}
+            window._nachoRestorePosition();
+            if (typeof showSettingsPage === 'function') showSettingsPage('prefs');
+        };
+
+        if (window.MutationObserver && document.body && !window._nachoChatWatch) {
+            window._nachoChatWatch = true;
+            var chatWasOpen = document.body.classList.contains('chat-panel-open');
+            new MutationObserver(function() {
+                var open = document.body.classList.contains('chat-panel-open');
+                if (open === chatWasOpen || window._nachoDragging) return;
+                chatWasOpen = open;
+                window._nachoRestorePosition();
+            }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        }
+        // The question box (nacho-qa.js) opens the bubble without placing it. Place it
+        // whenever the bubble opens or its content changes, so it stays on screen.
+        var bubbleEl = document.getElementById('nacho-bubble');
+        if (window.MutationObserver && bubbleEl && !bubbleEl._nachoFitWatch) {
+            bubbleEl._nachoFitWatch = true;
+            var fitTimer = null;
+            var wasShown = bubbleEl.classList.contains('show');
+            new MutationObserver(function(records) {
+                var shown = bubbleEl.classList.contains('show');
+                var opened = shown && !wasShown;
+                wasShown = shown;
+                if (!shown) return;
+                // Ignore the class changes this placement makes itself (nacho-vv-fit).
+                var relevant = opened || records.some(function(m) { return m.type === 'childList'; });
+                if (!relevant) return;
+                clearTimeout(fitTimer);
+                fitTimer = setTimeout(function() {
+                    if (window._nachoPlaceBubble) window._nachoPlaceBubble();
+                }, opened ? 0 : 30);
+            }).observe(bubbleEl, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+        }
+
+        if (window.visualViewport && !window._nachoVvWatch) {
+            window._nachoVvWatch = true;
+            var vvTimer = null;
+            var onVv = function() {
+                clearTimeout(vvTimer);
+                vvTimer = setTimeout(function() {
+                    if (window._nachoPlaceBubble) window._nachoPlaceBubble();
+                }, 60);
+            };
+            window.visualViewport.addEventListener('resize', onVv);
+            window.visualViewport.addEventListener('scroll', onVv);
+        }
 
         if (window.MutationObserver && document.body && !window._nachoTvWatch) {
             window._nachoTvWatch = true;

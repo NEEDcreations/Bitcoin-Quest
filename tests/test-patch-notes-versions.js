@@ -221,12 +221,12 @@ function loadPage(opts) {
 const current = cacheName();
 
 test('the hero shows the current CACHE_NAME at the top of Patch Notes', function () {
-    assert.strictEqual(current, 'v2883');    assert.ok(html.includes('id="pnAppVersion"'));
+    assert.strictEqual(current, 'v2888');    assert.ok(html.includes('id="pnAppVersion"'));
     assert.ok(html.includes('id="pnAppVersionNum"'));
     assert.ok(html.includes('data-sw-cache="' + current + '"'));
     assert.ok(html.includes('App version <span id="pnAppVersionNum">' + current + '</span>'));
     const heroAt = html.indexOf('id="pnAppVersion"');
-    const firstWeek = html.indexOf('id="week-2026-12-20"');
+    const firstWeek = html.indexOf('id="week-2026-12-24"');
     const h1 = html.indexOf('<h1>Patch Notes</h1>');
     assert.ok(heroAt > h1 && heroAt < firstWeek, 'version sits in the hero, above the weeks');
     assert.ok(html.includes("/CACHE_NAME\\s*=\\s*'btc-archive-(v\\d+)'/"));
@@ -235,34 +235,35 @@ test('the hero shows the current CACHE_NAME at the top of Patch Notes', function
 
 test('past weeks have no invented version numbers', function () {
     const weeks = html.match(/<details class="patch"[^>]*>/g) || [];
-    assert.strictEqual(weeks.length, 24);
+    assert.strictEqual(weeks.length, 25);
     weeks.forEach(function (tag) {
         assert.ok(!/\sdata-version="v\d+"/.test(tag), 'recorded version should be absent until known: ' + tag);
     });
     assert.strictEqual((html.match(/class="patch-version"/g) || []).length, 0);
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 24);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 25);
 });
 
 test('Coming soon sits under Latest, starts empty, and has a data hook', function () {
-    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-20"'));
+    const latestEnd = html.indexOf('</details>', html.indexOf('id="week-2026-12-24"'));
     const hookAt = html.indexOf('id="pnUpcomingList"');
     const soonAt = html.indexOf('id="comingSoonPatch"');
-    const nextWeek = html.indexOf('id="week-2026-12-17"');
+    const nextWeek = html.indexOf('id="week-2026-12-20"');
     assert.ok(latestEnd > 0 && hookAt > latestEnd && soonAt > hookAt && soonAt < nextWeek);
     const hook = html.match(/<script type="application\/json" id="pnUpcomingList">([\s\S]*?)<\/script>/);
     assert.ok(hook);
     assert.deepStrictEqual(JSON.parse(hook[1]), [
         "Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.",
-        "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.",
-        "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.",
-        "Guilds come to Factions: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
+        "Citadel Spark arrives January 3, 2027. Anyone can start collecting the basic Citadel parts that day, and Premium unlocks the bigger ones. Building opens later.",
+        "Bitcoin Quest Premium opens January 3, 2027, with Premium checkout, Premium perks, Epoch Passes (cosmetics and Embers) and a public Roadmap.",
+        "Guilds come to Factions on January 3, 2027: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
+        "Satoshi's Favor adds a list of who hashed in the last window.",
         "A Genesis Day whitepaper theme for January 3, if it passes its final preview.",
         "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.",
         "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."
     ]);
     assert.ok(/id="comingSoonPatch"[^>]*hidden/.test(html) || html.includes('id="comingSoonPatch" hidden'));
     assert.ok(html.includes('class="coming-soon-title">Coming soon</h2>'));
-    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 24);
+    assert.strictEqual((html.match(/<h2 class="patch-title"/g) || []).length, 25);
     assert.ok(!html.includes('Latest:'));
 });
 

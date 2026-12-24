@@ -405,6 +405,70 @@ queue.push(test('profile send still treats an already-sent request as sent', asy
     assert.strictEqual(btn.textContent, '🧡 Sent!');
 }));
 
+function sentHarness(rows) {
+    const h = harness();
+    const btn = mockBtn('🧡 Add Peer');
+    h.btn = btn;
+    h.queries = 0;
+    h.rows = rows;
+    h.sandbox.document = { getElementById: id => id === 'peerActionBtn_peer-1234' ? h.btn : null };
+    h.sandbox.db = { collection: function(name) {
+        assert.strictEqual(name, 'peer_requests');
+        const q = { f: {}, where: function(k, op, v) { q.f[k] = v; return q; }, limit: function() { return q; }, get: function() {
+            h.queries++;
+            if (h.rows instanceof Error) return Promise.reject(h.rows);
+            const docs = h.rows.filter(r => r.from === q.f.from && r.to === q.f.to).map(r => ({ data: () => r }));
+            return Promise.resolve({ empty: !docs.length, docs: docs, metadata: { fromCache: !!h.fromCache } });
+        } };
+        return q;
+    } };
+    h.sandbox.window._peerSentTo = {};
+    const src = read('messaging.js');
+    ['window._paintPeerSent = function', 'window._syncPeerSent = function'].forEach(sig => vm.runInContext(extractFunction(src, sig), h.sandbox));
+    return h;
+}
+
+queue.push(test('profile keeps Sent while the request is pending and clears it after', async function() {
+    const h = sentHarness([{ from: 'me', to: 'peer-1234', status: 'pending' }]);
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Sent!');
+    assert.strictEqual(h.btn.disabled, true);
+    h.rows = [];
+    h.btn = mockBtn('🧡 Add Peer');
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Add Peer');
+    assert.strictEqual(h.btn.disabled, false);
+}));
+
+queue.push(test('profile Sent state survives a failed or offline check and never crosses accounts', async function() {
+    const h = sentHarness(new Error('offline'));
+    h.state.mode = 'success';
+    await h.sandbox.window._sendPeerRequest(h.btn, 'peer-1234');
+    h.btn = mockBtn('🧡 Add Peer');
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Sent!');
+    h.rows = [];
+    h.fromCache = true;
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Sent!');
+    h.sandbox.auth.currentUser = { uid: 'someone-else' };
+    h.btn = mockBtn('🧡 Add Peer');
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Add Peer');
+}));
+
+queue.push(test('profile Sent check leaves peers and in-flight taps alone', async function() {
+    const h = sentHarness([]);
+    h.btn.setAttribute('data-peer-busy', '1');
+    h.btn.textContent = '🧡 Sent!';
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.btn.textContent, '🧡 Sent!');
+    h.sandbox.window._myPeers.add('peer-1234');
+    const before = h.queries;
+    await h.sandbox.window._syncPeerSent('peer-1234');
+    assert.strictEqual(h.queries, before);
+}));
+
 queue.push(test('managePeer send accepts their request when they already sent one (mutual)', async function() {
     const h = seqHarness([reverseErr(), { data: { success: true } }]);
     const btn = mockBtn('Add');

@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261224_v2887" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261224_v2888" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -862,7 +862,7 @@
         .bq-rail-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; padding: 12px; min-width: 0; overflow: hidden; }
         .bq-rail-card h3 { margin: 0 0 8px; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); font-weight: 800; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
         .bq-rail-card h3 small { font-size: .65rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text-faint); }
-        .bq-rail-card h3.bq-rail-lb-head { cursor: pointer; border-radius: 6px; transition: color .15s ease; }
+        .bq-rail-card h3.bq-rail-lb-head { cursor: pointer; border-radius: 6px; flex-wrap: wrap; row-gap: 2px; transition: color .15s ease; }
         .bq-rail-card h3.bq-rail-lb-head:hover, .bq-rail-card h3.bq-rail-lb-head:focus-visible { color: var(--accent, #f7931a); }
         .bq-rail-card h3.bq-rail-lb-head:focus-visible { outline: 2px solid var(--accent, #f7931a); outline-offset: 2px; }
         .bq-rail button.bq-rail-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 9px; cursor: pointer; color: var(--text); font-size: .85rem; font-weight: 600; min-width: 0; overflow: hidden; }
@@ -1619,7 +1619,17 @@
     .topic-card-lock { font-size:0.95rem; }
     .topic-card-new { background:var(--accent); color:#fff; font-size:0.65rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; border-radius:999px; padding:2px 8px; line-height:1.4; }
     .topic-card.is-locked { opacity:0.72; }
-    .topics-browser-empty { margin:32px 0; color:var(--text-muted); font-weight:700; }
+    .topics-browser-empty { margin:32px 0 12px; color:var(--text-muted); font-weight:700; }
+    .topics-browser-suggest { margin:0 0 12px; color:var(--accent); font-size:0.75rem; font-weight:800; letter-spacing:0.14em; text-transform:uppercase; }
+    .topics-browser-ask { display:inline-flex; align-items:center; justify-content:center; min-height:44px; margin-top:18px; padding:10px 18px; border:none; border-radius:12px; background:var(--accent); color:#fff; font-weight:800; font-family:inherit; cursor:pointer; }
+    .topics-browser-ask:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+    .topics-browser-ask-note { margin:8px 0 24px; color:var(--text-muted); font-size:0.85rem; }
+    @media (max-width: 700px) {
+        .topics-browser-bar { flex-wrap:wrap; }
+        #topicsBrowserTitle { flex:1 1 auto; }
+        .topics-browser-search { flex:1 1 100%; }
+        .topics-browser-grid { grid-template-columns:1fr; }
+    }
     .topic-card-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     #homeMoreToggle { width:100%; margin:0 0 12px; padding:12px 14px; background:transparent; border:1px dashed #334155; border-radius:12px; color:#94a3b8; font-weight:800; font-family:inherit; cursor:pointer; text-align:left; }
     #homeMore[hidden] { display:none !important; }
@@ -1768,27 +1778,9 @@
         html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #lbFloatBtn {
             display: none !important;
         }
-        /* Nacho's fixed spot (left: 330px) is the left column once the rails are on.
-           Keep him at the bottom and end the left column above him. Phones are unchanged. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-container,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-toggle {
-            bottom: 12px !important;
-        }
-        /* The speech bubble sits beside the deer and used to cover the left column.
-           Park it at the bottom of the center column instead. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble {
-            position: fixed !important;
-            left: calc(100vw - var(--bq-rail-pad, 8px) - var(--bq-rail-w, 200px) - var(--bq-rail-gap, 8px) - 650px + 12px) !important;
-            right: auto !important;
-            bottom: 16px !important;
-            margin: 0 !important;
-            max-width: min(280px, 36vw);
-            max-height: min(240px, 36vh);
-        }
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::before,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::after {
-            display: none !important;
-        }
+        /* Nacho is not pinned here: players can drag him anywhere, and his bubble follows him
+           (nacho.js). "Keep Nacho at the bottom" in Settings docks him. The left column still
+           ends above his default spot. */
     }
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
@@ -2196,7 +2188,7 @@
                     <button type="button" class="bq-rail-row bq-rail-open" data-rail="chat"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>
             </aside>
             <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, tools and Bitcoin">
-                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
+                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/<wbr>Badges <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
                 <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
                     <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
                     <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
@@ -3111,12 +3103,12 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261224_v2887" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/ranking.js?v=20261224_v2888" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/tctv-ch22-locked.js?v=20261223_v2886" defer></script>
-    <script src="/bundle.min.js?v=20261224_v2887" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20261224_v2888" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261220_v2879" defer></script>
+    <script src="/features.registry.js?v=20261224_v2888" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
@@ -3139,7 +3131,7 @@
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261220_v2884" defer></script>
+    <script src="/desktop-rails.js?v=20261224_v2888" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3153,17 +3145,17 @@
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261224_v2887',
+            'quests.js?v=20261224_v2888',
             'hot-topics.js?v=20261128_v2744',
-            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261128_v2744',
-            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2887',
+            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261224_v2888',
+            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2888',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
-            'notifications.js?v=20261220_v2882','gifting.js?v=20261220_v2882','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261220_v2882','gifting.js?v=20261224_v2888','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
             'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261210_v2860',
-            'timechain-tv.js?v=20261220_v2878',
+            'timechain-tv.js?v=20261224_v2888',
             'learning-quests.js?v=20261026_v2377',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
@@ -3451,8 +3443,8 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2887', 'global-chat.js?v=20261220_v2882'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2887', 'global-chat.js?v=20261220_v2882'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261220_v2882'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261220_v2882'],
             'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261220_v2882'],
             'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261220_v2882'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
@@ -3462,11 +3454,11 @@
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
             'learning-quests': ['learning-quests.js?v=20261026_v2377'],
-            'quests':        ['quests.js?v=20261224_v2887'],
-            'questhub':      ['quests.js?v=20261224_v2887'],
-            'app':           ['quests.js?v=20261224_v2887'],
-            'timechain-tv':  ['timechain-tv.js?v=20261220_v2878'],
-            'tv':            ['timechain-tv.js?v=20261220_v2878'],
+            'quests':        ['quests.js?v=20261224_v2888'],
+            'questhub':      ['quests.js?v=20261224_v2888'],
+            'app':           ['quests.js?v=20261224_v2888'],
+            'timechain-tv':  ['timechain-tv.js?v=20261224_v2888'],
+            'tv':            ['timechain-tv.js?v=20261224_v2888'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
         };
         var scripts = _hashScripts[hash];

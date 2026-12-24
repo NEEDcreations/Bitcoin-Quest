@@ -714,6 +714,172 @@ function profileJoinLabel(sources, nowMs) {
 }
 // PROFILE_JOIN_END
 
+// PROFILE_PIC_VIEWER_START (#19): tap the profile picture to see it full size.
+// The viewer is a role=dialog layer, so the shared sheet stack (popup-stack.js)
+// lets Escape and the phone Back button close only the viewer.
+function _bqProfilePicUrlOk(url) {
+    if (typeof sanitizeUrl !== 'function') return '';
+    return sanitizeUrl(url) || '';
+}
+
+function _bqCloseProfilePicViewer(viewer) {
+    if (!viewer || !viewer.parentNode) return;
+    var sheet = window.btcSheet;
+    if (viewer._bqSheetManaged && sheet && typeof sheet.closeTop === 'function' && typeof sheet.top === 'function' && sheet.top() === viewer) {
+        // Chat's #17 Back handler must not take this self-made pop for a Back
+        // press and close the profile underneath (the viewer is already gone
+        // by the time the popstate arrives).
+        if (viewer._bqChatUnder) window._bqViewerSelfPop = true;
+        sheet.closeTop(); // also drops the history entry added for Back
+        return;
+    }
+    viewer.remove();
+    if (viewer._bqTrigger && viewer._bqTrigger.focus && document.contains(viewer._bqTrigger)) {
+        try { viewer._bqTrigger.focus(); } catch (e) {}
+    }
+}
+
+function _bqOpenProfilePicViewer(trigger) {
+    var src = _bqProfilePicUrlOk(trigger.getAttribute('src') || '');
+    if (!src || trigger.style.display === 'none' || (trigger.complete && !trigger.naturalWidth)) return;
+    var old = document.getElementById('profilePicViewer');
+    if (old) old.remove();
+
+    var viewer = document.createElement('div');
+    viewer.id = 'profilePicViewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
+    viewer.setAttribute('aria-label', 'Full profile picture');
+    viewer.setAttribute('tabindex', '-1');
+    // Above the profile (400000, or 530000 when lifted over panels/peers), the forum (2100000-2100005),
+    // Settings (2100008), mobile sheets (2100030), peer dialogs (540000) and rank toasts (620000).
+    viewer.style.cssText = 'position:fixed;inset:0;z-index:2200100;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;cursor:zoom-out;';
+    viewer._bqTrigger = trigger;
+    try { viewer._bqChatUnder = !!window._chatOverlayOpen; } catch (eChat) { viewer._bqChatUnder = false; }
+
+    var img = document.createElement('img');
+    img.alt = (trigger.getAttribute('alt') || 'Profile picture');
+    img.style.cssText = 'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:12px;display:block;cursor:default;';
+    img.onerror = function() { _bqCloseProfilePicViewer(viewer); };
+    img.src = src; // DOM property; src already passed sanitizeUrl
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close full profile picture');
+    closeBtn.textContent = '\u2715';
+    closeBtn.style.cssText = 'position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--border,#333);background:var(--bg-side,#1a1a2e);color:var(--text,#e5e5e5);font-size:1.2rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;';
+
+    viewer.appendChild(img);
+    viewer.appendChild(closeBtn);
+    viewer.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (e.target === viewer || e.target === closeBtn || closeBtn.contains(e.target)) _bqCloseProfilePicViewer(viewer);
+    });
+    document.body.appendChild(viewer);
+
+    var sheet = window.btcSheet;
+    if (sheet && typeof sheet.setCloser === 'function') {
+        viewer._bqSheetManaged = true;
+        sheet.setCloser(viewer, function() {
+            viewer.remove();
+            var t = viewer._bqTrigger;
+            // popup-stack restores its own remembered focus after this; run after it.
+            setTimeout(function() { if (t && t.focus && document.contains(t)) { try { t.focus(); } catch (e) {} } }, 0);
+        });
+        if (typeof sheet.sync === 'function') { try { sheet.sync(); } catch (e) {} }
+    } else {
+        viewer._bqEscFallback = function(e) {
+            if (e.key !== 'Escape' && e.key !== 'Esc') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            _bqCloseProfilePicViewer(viewer);
+        };
+        document.addEventListener('keydown', viewer._bqEscFallback, true);
+        var obs = new MutationObserver(function() {
+            if (!document.contains(viewer)) {
+                document.removeEventListener('keydown', viewer._bqEscFallback, true);
+                obs.disconnect();
+            }
+        });
+        obs.observe(document.body, { childList: true });
+        try { closeBtn.focus(); } catch (e) {}
+    }
+}
+
+function _bqBindProfilePicExpand(modal) {
+    if (!modal) return;
+    var img = modal.querySelector('img.bq-profile-pic');
+    if (!img || img._bqPicBound) return;
+    img._bqPicBound = true;
+    function enable() {
+        if (img.style.display === 'none' || (img.complete && !img.naturalWidth)) return;
+        if (!_bqProfilePicUrlOk(img.getAttribute('src') || '')) return;
+        img.setAttribute('role', 'button');
+        img.setAttribute('tabindex', '0');
+        img.setAttribute('aria-label', 'View full profile picture');
+        img.style.cursor = 'zoom-in';
+    }
+    function disable() {
+        img.removeAttribute('role');
+        img.removeAttribute('tabindex');
+        img.removeAttribute('aria-label');
+        img.style.cursor = '';
+    }
+    img.addEventListener('load', enable);
+    img.addEventListener('error', disable);
+    img.addEventListener('click', function(e) {
+        if (!img.hasAttribute('role')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        _bqOpenProfilePicViewer(img);
+    });
+    img.addEventListener('keydown', function(e) {
+        if (!img.hasAttribute('role')) return;
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            e.stopPropagation();
+            _bqOpenProfilePicViewer(img);
+        }
+    });
+    if (img.complete) { if (img.naturalWidth) enable(); else disable(); }
+}
+// With a profile opened from chat (#17): closing the viewer must close only
+// the viewer. popup-stack.js closes it on Escape and Back, but #17's Escape
+// handler then closes the profile, and app.js minimizes chat on the popstate
+// that follows (a real Back, or the history.back() from X, the dark area or
+// Escape).
+(function() {
+    if (window._bqViewerChatFitBound || !window.addEventListener) return;
+    window._bqViewerChatFitBound = true;
+    // Escape: window capture runs before popup-stack.js and #17 (document
+    // capture). Close only the viewer through its own close.
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        if (!window._chatOverlayOpen) return;
+        var v = document.getElementById('profilePicViewer');
+        if (!v) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        _bqCloseProfilePicViewer(v);
+    }, true);
+    // popstate, window capture, first: remember that this pop belongs to the
+    // viewer. Nothing is stopped here, so popup-stack.js and #17 still run.
+    window.addEventListener('popstate', function() {
+        window._bqViewerPopKeepChat = !!(window._chatOverlayOpen &&
+            (document.getElementById('profilePicViewer') || window._bqViewerSelfPop));
+    }, true);
+    // popstate, bubble: runs after popup-stack.js (loaded before the bundle) and
+    // before app.js (later in the bundle). The viewer is already closed and
+    // popup-stack.js has updated its counters; stop app.js from minimizing chat.
+    window.addEventListener('popstate', function(e) {
+        if (!window._bqViewerPopKeepChat) return;
+        window._bqViewerPopKeepChat = false;
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    });
+})();
+// PROFILE_PIC_VIEWER_END
+
 window.showUserProfile = function(uid) {
     if (!uid || !db) return;
 
@@ -816,6 +982,15 @@ window.showUserProfile = function(uid) {
             return;
         }
         var u = doc.data();
+        // #13: public_profiles can lag a moment behind a save from this device, so
+        // your own profile shows the values you just saved (kept in currentUser).
+        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && String(auth.currentUser.uid) === String(uid) &&
+            typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) {
+            u = Object.assign({}, u);
+            ['bio', 'country', 'website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail'].forEach(function(k) {
+                if (typeof currentUser[k] === 'string') u[k] = currentUser[k];
+            });
+        }
         var uName = typeof u.username === 'string' ? u.username : '';
 
         // — Profile explorer badge tracking —
@@ -881,6 +1056,7 @@ window.showUserProfile = function(uid) {
         var canMessage = auth && auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.uid !== uid;
         var dmEligibility = canMessage ? _canAccountDM(uid) : { ok: false };
         var _isPeer = window._myPeers && window._myPeers.has(uid);
+        var _profileBond = (_isPeer && typeof window.peerPartnershipText === 'function') ? window.peerPartnershipText(uid) : '';
         var _peerBtnId = 'peerActionBtn_' + uid;
         var _peerBtn = _isPeer
             ? '<button id="' + _msgAttr(_peerBtnId) + '" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:default;font-family:inherit;opacity:0.8;">🧡 Peers</button>'
@@ -899,7 +1075,7 @@ window.showUserProfile = function(uid) {
         var _isOwnProfile = auth && auth.currentUser && auth.currentUser.uid === uid;
         var avatarHtml = _safePickUrl
             ? '<div style="position:relative;display:inline-block;margin-bottom:8px;">' +
-                '<img src="' + escapeHtml(_safePickUrl) + '" ' +
+                '<img class="bq-profile-pic" alt="' + escapeHtml((uName || 'Bitcoiner') + ' profile picture') + '" src="' + escapeHtml(_safePickUrl) + '" ' +
                 'style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--accent);' + (_hasProfileFrame ? 'box-shadow:0 0 0 3px #f7931a,0 0 16px rgba(247,147,26,0.4);' : '') + 'display:block;" ' +
                 'onerror="this.style.display=\'none\'">' +
                 '</div>'
@@ -928,28 +1104,31 @@ window.showUserProfile = function(uid) {
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
+                (_profileBond ? '<div style="font-size:0.78rem;color:#f7931a;font-weight:700;margin-top:4px;">🤝 ' + escapeHtml(_profileBond) + '</div>' : '') +
                 '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
                      u.faction === 'honey_badgers' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(168,85,247,0.12);border:1px solid rgba(168,85,247,0.3);border-radius:20px;color:#a855f7;font-weight:700;">🦡 Honey Badgers</span>' :
                      '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:var(--text-faint);">👤 Unaffiliated</span>') +
-                    '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
+                    '<span id="profileCountryChip" style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
                         (u.country ? '🌍 ' + escapeHtml(u.country) : '🌍 Not specified') +
                     '</span>' +
                 '</div>' +
             '</div>' +
             // Bio
-            (u.bio ? '<div style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
+            '<div id="profileBioBox"' + (u.bio ? '' : ' hidden') + ' style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
                 '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">About</div>' +
-                '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio) + '</div>' +
-            '</div>' : '') +
+                '<div id="profileBioText" style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio || '') + '</div>' +
+            '</div>' +
             // Social links
-            ((u.twitter || u.nostr || u.website) ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            '<div id="profileSocialLinks" style="display:' + ((u.twitter || u.nostr || u.website) ? 'flex' : 'none') + ';flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            ((u.twitter || u.nostr || u.website) ? '' +
                 (u.twitter ? '<a href="https://x.com/' + escapeHtml(u.twitter.replace('@','')) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">𝕏 ' + escapeHtml(u.twitter) + '</a>' : '') +
                 (u.nostr ? '<span style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:#8b5cf6;font-size:0.72rem;">🟣 Nostr</span>' : '') +
                 (u.website && !/^(javascript|data|vbscript|blob):/i.test(u.website.trim()) ? '<a href="' + escapeHtml(_normalizeUrl(u.website)) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">🌐 Website</a>' : '') +
-            '</div>' : '') +
+            '' : '') +
+            '</div>' +
             // Stats grid
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;">' +
                 profileStat('🏅', badgeCount, 'Badges') +
@@ -974,6 +1153,7 @@ window.showUserProfile = function(uid) {
             '</div>' : '') +
             // Own prediction stats are filled from prediction_stats after render.
             '<div id="profilePredStats"></div>' +
+            '<div id="profileBadgeProgress"></div>' +
             // Lightning Address & Tip button — always show for other signed-in users
             ((!_isOwnProfile && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? (function() {
                 // Stash tip data on window to avoid inline-onclick escaping issues
@@ -1017,7 +1197,9 @@ window.showUserProfile = function(uid) {
         if (modal) modal.remove();
         var div = document.createElement('div');
         div.innerHTML = html;
+        try { _bqSetupOwnProfileEdit(uid, u, div.firstChild); } catch (eEdit) {} // #13: Edit profile button on your own profile
         document.body.appendChild(div.firstChild);
+        _bqBindProfilePicExpand(document.getElementById('userProfileModal'));
         window.bqLoadPresence(uid, function(seen) {
             var s = getOnlineStatus(seen);
             var dot = document.getElementById('profilePresenceDot');
@@ -1031,6 +1213,7 @@ window.showUserProfile = function(uid) {
             }
             if (label) label.textContent = s.label;
         });
+        if (canMessage && !_isPeer) window._syncPeerSent(uid);
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -1047,12 +1230,187 @@ window.showUserProfile = function(uid) {
                 '</div>';
             });
         }
+        try { if (typeof window._renderProfileBadgeProgress === 'function') window._renderProfileBadgeProgress(uid, u); } catch (e) {}
     }).catch(function(err) {
         console.error('Profile load error:', err);
         var modal = document.getElementById('userProfileModal');
         if (modal) modal.remove();
         if (typeof showToast === 'function') showToast('Could not load profile [' + uid + ']: ' + (err.message || 'permission error'));
     });
+};
+
+// ---- Profile "Badge progress" section (batch 1223, fix #2) ----
+// Read-only. Uses the tier data badges.js already loaded and the profile doc
+// showUserProfile already fetched; makes no database reads of its own.
+window._renderProfileBadgeProgress = function(uid, u) {
+    var box = document.getElementById('profileBadgeProgress');
+    if (!box) return;
+    try {
+        box.innerHTML = '';
+        var fams = window.BADGE_TIER_FAMILIES;
+        var names = window.BADGE_TIER_NAMES;
+        if (!fams || !names || names.length < 5 || typeof window._badgeTierHighest !== 'function') return;
+        var ids = Object.keys(fams).filter(function(id) {
+            var f = fams[id];
+            return f && Array.isArray(f.tiers) && f.tiers.length >= 5;
+        });
+        if (!ids.length) return;
+
+        var esc = function(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+            });
+        };
+        var fmt = function(n) { n = Math.max(0, Math.floor(Number(n) || 0)); return n >= 1000 ? n.toLocaleString() : String(n); };
+        var unit = function(n, label) {
+            label = String(label || '');
+            if (Number(n) === 1) label = label.replace(/\bdays\b/g, 'day').replace(/\bminutes\b/g, 'minute').replace(/\bmins\b/g, 'min');
+            return label;
+        };
+        var catalog = window.BADGE_CATALOG || {};
+        var isHiddenId = function(id) { return !!(catalog[id] && catalog[id].hidden); };
+        var addIds = function(set, arr) { if (Array.isArray(arr)) arr.forEach(function(id) { if (typeof id === 'string') set.add(id); }); };
+
+        var isOwn = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        var cu = (typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) ? currentUser : null;
+        var earned = new Set();
+        var user;
+        if (isOwn) {
+            // Own profile: the live earned set the badge screen uses, plus own lists.
+            try { var live = window.getEarnedBadges ? window.getEarnedBadges() : null; if (live && live.forEach) live.forEach(function(id) { earned.add(id); }); } catch (e1) {}
+            if (cu) { addIds(earned, cu.visibleBadges); addIds(earned, cu.badges); }
+            try { addIds(earned, JSON.parse(localStorage.getItem('btc_hidden_badges') || '[]')); } catch (e2) {}
+            user = cu || u || null;
+        } else {
+            // Someone else: only the public lists of the profile doc already loaded.
+            // Hidden-badge lists are left out so hidden badges are not revealed.
+            if (u) { addIds(earned, u.visibleBadges); addIds(earned, u.badges); }
+            user = u || null;
+        }
+
+        var rows = [];
+        ids.forEach(function(id) {
+            var f = fams[id];
+            var legacy = Object.keys(f.legacy || {});
+            if (!isOwn && legacy.length && legacy.every(isHiddenId)) return;
+            var set = earned;
+            if (!isOwn && legacy.some(isHiddenId)) {
+                set = new Set();
+                earned.forEach(function(b) { if (!isHiddenId(b)) set.add(b); });
+            }
+            // user is only this profile's data; _badgeTierHighest reads fam.field from it.
+            var hv = window._badgeTierHighest(id, set, user);
+            var highest = Math.max(0, Math.min(5, hv.highest || 0));
+            var have = (typeof hv.have === 'number' && isFinite(hv.have)) ? hv.have : null;
+            var next = highest < 5 ? f.tiers[highest] : null;
+            var need = next ? Number(next[0]) || 0 : 0;
+            var share = (have !== null && next && need > 0) ? Math.min(1, have / need) : null;
+            rows.push({ id: id, f: f, highest: highest, have: have, need: need, share: share });
+        });
+        if (!rows.length) return;
+
+        var tierName = function(n) { return (names[n - 1] && names[n - 1].name) || ('Tier ' + n); };
+        var unitOf = function(r) { return r.f.unitLabel || ''; };
+        var markers = function(r) {
+            var h = '<span class="pbp-tiers" role="img" aria-label="' + esc(r.highest ? ('Tier ' + r.highest + ' of 5, ' + tierName(r.highest)) : 'No tier yet, 0 of 5') + '">';
+            for (var k = 1; k <= 5; k++) {
+                var on = k <= r.highest;
+                var col = (names[k - 1] && names[k - 1].color) || 'var(--accent)';
+                h += '<span aria-hidden="true" class="pbp-t' + (on ? ' is-on' : '') + '"' + (on ? ' style="border-color:' + esc(col) + ';color:' + esc(col) + ';"' : '') + '>' + (on ? '✓' : k) + '</span>';
+            }
+            return h + '</span>';
+        };
+        var bar = function(r) {
+            if (r.share === null) return '';
+            var pct = Math.floor(r.share * 100);
+            return '<div class="pbp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + r.need + '" aria-valuenow="' + Math.min(r.have, r.need) + '" aria-label="' + esc(fmt(Math.min(r.have, r.need)) + ' of ' + fmt(r.need) + ' ' + unitOf(r)) + '"><span style="width:' + pct + '%"></span></div>';
+        };
+        var statusLine = function(r) {
+            var ul = unitOf(r);
+            if (r.highest >= 5) {
+                return r.have !== null ? ('💎 All 5 tiers · ' + esc(fmt(r.have) + ' ' + unit(r.have, ul)) + ' total') : '💎 All 5 tiers earned';
+            }
+            var nextName = tierName(r.highest + 1);
+            if (r.have === null) {
+                return r.highest ? (esc(tierName(r.highest)) + ' · ' + r.highest + ' of 5 tiers') : 'No tier yet';
+            }
+            var left = Math.max(0, r.need - r.have);
+            return esc(fmt(Math.min(r.have, r.need)) + ' / ' + fmt(r.need) + ' ' + unit(r.need, ul)) +
+                ' · <strong>' + esc(fmt(left) + ' more ' + unit(left, ul)) + '</strong> to ' + esc(nextName);
+        };
+        var head = function(r) {
+            return '<div class="pbp-head"><span class="pbp-emoji" aria-hidden="true">' + esc(r.f.emoji || '🏅') + '</span>' +
+                '<span class="pbp-name">' + esc(r.f.label || r.id) + '</span>' + markers(r) + '</div>';
+        };
+
+        // Nearly Completed: next tier at least half done, closest first, up to 3.
+        var NEARLY_MIN_SHARE = 0.5;
+        var nearly = rows.filter(function(r) { return r.share !== null && r.highest < 5 && r.share >= NEARLY_MIN_SHARE; })
+            .sort(function(a, b) { return (b.share - a.share) || ((a.need - a.have) - (b.need - b.have)); })
+            .slice(0, 3);
+
+        // List order: in progress (closest first), then maxed, then earned without a count, then not started.
+        var rank = function(r) { return r.share !== null ? (r.highest >= 5 ? 1 : 0) : (r.highest > 0 ? 2 : 3); };
+        var list = rows.slice().sort(function(a, b) {
+            var ra = rank(a), rb = rank(b);
+            if (ra !== rb) return ra - rb;
+            if (ra === 0 && b.share !== a.share) return b.share - a.share;
+            if (ra === 2 && b.highest !== a.highest) return b.highest - a.highest;
+            return String(a.f.label || a.id).localeCompare(String(b.f.label || b.id));
+        });
+        var SHOW = 5;
+
+        var html = '<style>' +
+            '#profileBadgeProgress .pbp{margin:0 0 16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:left;}' +
+            '#profileBadgeProgress .pbp-title{font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}' +
+            '#profileBadgeProgress .pbp-sub{font-size:0.75rem;font-weight:800;color:var(--heading);margin:6px 0;}' +
+            '#profileBadgeProgress .pbp-row{padding:8px 0;border-top:1px solid var(--border);}' +
+            '#profileBadgeProgress .pbp-head{display:flex;align-items:center;gap:6px;min-width:0;}' +
+            '#profileBadgeProgress .pbp-emoji{flex:0 0 auto;font-size:1rem;}' +
+            '#profileBadgeProgress .pbp-name{flex:1 1 auto;min-width:0;font-size:0.8rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+            '#profileBadgeProgress .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
+            '#profileBadgeProgress .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
+            '#profileBadgeProgress .pbp-t.is-on{border-width:2px;}' +
+            '#profileBadgeProgress .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
+            '#profileBadgeProgress .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
+            '#profileBadgeProgress .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
+            '#profileBadgeProgress .pbp-st strong{color:var(--text);}' +
+            '#profileBadgeProgress .pbp-none{font-size:0.75rem;color:var(--text-muted);margin:2px 0 4px;}' +
+            '#profileBadgeProgress .pbp-more[hidden]{display:none;}' +
+            '#profileBadgeProgress .pbp-btn{display:block;width:100%;min-height:44px;margin-top:6px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;}' +
+            '</style>' +
+            '<div class="pbp" role="region" aria-label="Badge progress">' +
+            '<div class="pbp-title">Badge progress</div>' +
+            '<div class="pbp-sub">🔥 Nearly Completed</div>';
+        if (nearly.length) {
+            nearly.forEach(function(r) { html += '<div class="pbp-row">' + head(r) + bar(r) + '<div class="pbp-st">' + statusLine(r) + '</div></div>'; });
+        } else {
+            html += '<div class="pbp-none">Nothing is close to its next tier yet.</div>';
+        }
+        html += '<div class="pbp-sub">All badges</div>';
+        list.forEach(function(r, i) {
+            var row = '<div class="pbp-row">' + head(r) + (r.highest < 5 ? bar(r) : '') + '<div class="pbp-st">' + statusLine(r) + '</div></div>';
+            if (i === SHOW && list.length > SHOW) html += '<div class="pbp-more" id="profileBadgeProgressMore" hidden>';
+            html += row;
+        });
+        if (list.length > SHOW) {
+            html += '</div><button type="button" class="pbp-btn" id="profileBadgeProgressToggle" aria-expanded="false" aria-controls="profileBadgeProgressMore">Show all badges (' + list.length + ')</button>';
+        }
+        html += '</div>';
+        box.innerHTML = html;
+        var btn = document.getElementById('profileBadgeProgressToggle');
+        if (btn) btn.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            var more = document.getElementById('profileBadgeProgressMore');
+            if (!more) return;
+            var open = more.hidden;
+            more.hidden = !open;
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            btn.textContent = open ? 'Show fewer badges' : ('Show all badges (' + list.length + ')');
+        });
+    } catch (err) {
+        try { box.innerHTML = ''; } catch (e3) {}
+    }
 };
 
 // Look up a user profile by username (for leaderboards that store username but not uid)
@@ -1082,6 +1440,38 @@ window._tipFromProfile = function() {
     }
 };
 
+// Which peer requests we sent and are still waiting on, so the profile button
+// does not go back to "Add Peer" on reopen. Keyed by signed-in user.
+window._peerSentTo = window._peerSentTo || {};
+
+window._paintPeerSent = function(btnEl, sent) {
+    if (!btnEl) return;
+    btnEl.disabled = !!sent;
+    btnEl.textContent = sent ? '🧡 Sent!' : '🧡 Add Peer';
+    btnEl.style.background = sent ? 'rgba(249,115,22,0.2)' : 'rgba(249,115,22,0.12)';
+    btnEl.style.cursor = sent ? 'default' : 'pointer';
+};
+
+window._syncPeerSent = function(targetUid) {
+    var btnEl = document.getElementById('peerActionBtn_' + targetUid);
+    if (!btnEl || !auth || !auth.currentUser) return Promise.resolve();
+    if (window._myPeers && window._myPeers.has(targetUid)) return Promise.resolve();
+    var me = auth.currentUser.uid;
+    var key = me + '_' + targetUid;
+    if (window._peerSentTo[key]) window._paintPeerSent(btnEl, true);
+    return db.collection('peer_requests')
+        .where('from', '==', me).where('to', '==', targetUid).limit(1).get().then(function(snap) {
+            // Ignore the answer if the account changed or a tap is in progress.
+            if (!auth.currentUser || auth.currentUser.uid !== me) return;
+            if (btnEl.getAttribute('data-peer-busy') === '1') return;
+            if (snap.empty && snap.metadata && snap.metadata.fromCache) return;
+            var pending = !snap.empty && snap.docs[0].data().status === 'pending';
+            if (pending) window._peerSentTo[key] = true;
+            else delete window._peerSentTo[key];
+            window._paintPeerSent(btnEl, pending);
+        }).catch(function() { /* keep the button as it is */ });
+};
+
 window._sendPeerRequest = async function(btnEl, targetUid) {
     if (!btnEl || btnEl.disabled || btnEl.getAttribute('data-peer-busy') === '1') return;
     var prev = {
@@ -1100,7 +1490,9 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
     var fn = null;
     try {
         fn = firebase.functions().httpsCallable('managePeer');
+        var sentKey = auth.currentUser.uid + '_' + targetUid;
         await fn({ action: 'send', targetUid: targetUid });
+        if (window._peerSentTo) window._peerSentTo[sentKey] = true;
     } catch(e) {
         var code = (e && e.code) ? String(e.code) : '';
         var msg = (e && e.message) ? String(e.message) : 'Error';
@@ -2088,6 +2480,9 @@ window._showInboxList = function() {
 
 window.backToDMList = function() {
     if (typeof closeDM === 'function') closeDM();
+    // #17b: if the chat panel is still open under this DM, go back to its DMs tab
+    // instead of the full chat page. With the panel closed, keep showInbox().
+    if (window._chatOverlayOpen && typeof window._bqBackToPanelDMs === 'function' && window._bqBackToPanelDMs()) return;
     if (typeof showInbox === 'function') showInbox();
 };
 
@@ -2198,6 +2593,299 @@ window.initMessaging = function() {
     restoreBlockedList();
     // DM badge comes from the notifications listener. No second poll.
 };
+
+// OWN_PROFILE_EDIT_START (#13): edit your own profile from the profile window.
+// Saving goes through window.bqSaveProfileFields (ranking.js), the same path
+// Settings' Save Profile uses.
+var _BQ_EDIT_LINKS = [
+    { k: 'website', l: 'Website', p: 'https://yoursite.com', m: 100, t: 'url' },
+    { k: 'twitter', l: 'Twitter/X', p: '@yourusername', m: 30 },
+    { k: 'nostr', l: 'Nostr', p: 'npub... or NIP-05', m: 80 },
+    { k: 'instagram', l: 'Instagram', p: '@yourusername', m: 30 },
+    { k: 'tiktok', l: 'TikTok', p: '@yourusername', m: 30 },
+    { k: 'github', l: 'GitHub', p: 'yourusername', m: 40 },
+    { k: 'contactEmail', l: 'Email (public)', p: 'you@example.com', m: 80, t: 'email' }
+];
+
+function _bqCanEditOwnProfile(uid) {
+    return !!(uid && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous &&
+        String(auth.currentUser.uid) === String(uid) && typeof window.bqSaveProfileFields === 'function');
+}
+
+function _bqEl(tag, css, text) {
+    var el = document.createElement(tag);
+    if (css) el.style.cssText = css;
+    if (text != null) el.textContent = text;
+    return el;
+}
+
+// Updates the visible bio, country and social chips in the open profile in place.
+// Nothing else in the window is touched or re-rendered.
+function _bqRefreshOwnProfileView(modal, vals) {
+    if (!modal) return;
+    var chip = modal.querySelector('#profileCountryChip');
+    if (chip) {
+        chip.textContent = vals.country ? '\uD83C\uDF0D ' + vals.country : '\uD83C\uDF0D Not specified';
+        chip.style.color = vals.country ? 'var(--text-muted)' : 'var(--text-faint)';
+    }
+    var bioBox = modal.querySelector('#profileBioBox');
+    var bioText = modal.querySelector('#profileBioText');
+    if (bioBox && bioText) {
+        bioText.textContent = vals.bio || '';
+        if (vals.bio) bioBox.removeAttribute('hidden'); else bioBox.setAttribute('hidden', '');
+    }
+    var social = modal.querySelector('#profileSocialLinks');
+    if (social) {
+        social.style.display = (vals.twitter || vals.nostr || vals.website) ? 'flex' : 'none';
+        while (social.firstChild) social.removeChild(social.firstChild);
+        var chipCss = 'padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;';
+        if (vals.twitter) {
+            var tw = _bqEl('a', chipCss, '\uD835\uDD4F ' + vals.twitter);
+            tw.href = 'https://x.com/' + String(vals.twitter).replace('@', '');
+            tw.target = '_blank'; tw.rel = 'noopener';
+            social.appendChild(tw);
+        }
+        if (vals.nostr) social.appendChild(_bqEl('span', chipCss + 'color:#8b5cf6;', '\uD83D\uDFE3 Nostr'));
+        if (vals.website && !/^(javascript|data|vbscript|blob):/i.test(String(vals.website).trim())) {
+            var ws = _bqEl('a', chipCss, '\uD83C\uDF10 Website');
+            ws.href = _normalizeUrl(vals.website);
+            ws.target = '_blank'; ws.rel = 'noopener';
+            social.appendChild(ws);
+        }
+    }
+    var nudge = modal.querySelector('#profileCountryNudge');
+    if (nudge && vals.country) nudge.style.display = 'none';
+}
+
+function _bqSetupOwnProfileEdit(uid, u, modal) {
+    if (!modal || modal.id !== 'userProfileModal') modal = document.getElementById('userProfileModal');
+    if (!u) u = {};
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var nudge = null;
+    var kids = modal.querySelectorAll('[onclick]');
+    for (var i = 0; i < kids.length; i++) {
+        if (/showSettings/.test(kids[i].getAttribute('onclick') || '') && /Add your country/.test(kids[i].textContent || '')) { nudge = kids[i]; break; }
+    }
+    if (nudge) nudge.id = 'profileCountryNudge';
+    var card = modal.firstElementChild;
+    if (!card || modal.querySelector('#profileEditBtn')) return;
+    var btn = _bqEl('button', 'display:block;margin:10px auto 0;min-height:44px;padding:8px 18px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;', '\u270F\uFE0F Edit profile');
+    btn.type = 'button';
+    btn.id = 'profileEditBtn';
+    btn._bqProfile = u || {};
+    btn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        _bqOpenOwnProfileEditor(uid, btn);
+    });
+    // Under the header block (avatar, name, faction and country).
+    var header = card.children.length > 1 ? card.children[1] : null;
+    if (header && header.nextSibling) card.insertBefore(btn, header.nextSibling);
+    else card.appendChild(btn);
+}
+
+function _bqOpenOwnProfileEditor(uid, btn) {
+    var modal = document.getElementById('userProfileModal');
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var old = modal.querySelector('#profileEditForm');
+    if (old) return;
+    // Prefill from the profile as shown (own profile already prefers currentUser).
+    var cu = Object.assign({}, btn._bqProfile || {}, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {});
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        cu.lightning = currentUser.lightning || cu.lightning;
+        cu.lightningAddress = currentUser.lightningAddress || cu.lightningAddress;
+    }
+    var inputCss = 'width:100%;min-height:44px;padding:10px;background:var(--input-bg,var(--card-bg));border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;';
+    var labelCss = 'display:block;color:var(--text-muted);font-size:0.8rem;margin:0 0 4px;';
+
+    var form = _bqEl('div', 'text-align:left;margin:0 0 16px;padding:14px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;box-sizing:border-box;max-width:100%;');
+    form.id = 'profileEditForm';
+    form.setAttribute('role', 'group');
+    form.setAttribute('aria-label', 'Edit profile');
+
+    function field(labelText, input) {
+        var wrap = _bqEl('div', 'margin-bottom:12px;');
+        var lab = _bqEl('label', labelCss, labelText);
+        var id = 'bqOwnEdit_' + input.name;
+        input.id = id;
+        lab.htmlFor = id;
+        wrap.appendChild(lab);
+        wrap.appendChild(input);
+        form.appendChild(wrap);
+        return input;
+    }
+
+    var bio = document.createElement('textarea');
+    bio.name = 'bio'; bio.rows = 3; bio.maxLength = 160;
+    bio.placeholder = 'Tell the community about yourself...';
+    bio.style.cssText = inputCss + 'resize:vertical;';
+    bio.value = typeof cu.bio === 'string' ? cu.bio : '';
+    field('Bio', bio);
+
+    var country = document.createElement('select');
+    country.name = 'country';
+    country.style.cssText = inputCss;
+    var none = document.createElement('option');
+    none.value = ''; none.textContent = 'Not specified';
+    country.appendChild(none);
+    var list = Array.isArray(window._countryList) ? window._countryList : [];
+    var cur = typeof cu.country === 'string' ? cu.country : '';
+    if (cur && list.indexOf(cur) === -1) list = list.concat([cur]);
+    list.forEach(function(c) {
+        var o = document.createElement('option');
+        o.value = c; o.textContent = c;
+        country.appendChild(o);
+    });
+    country.value = cur;
+    field('Country', country);
+
+    var inputs = {};
+    _BQ_EDIT_LINKS.forEach(function(d) {
+        var inp = document.createElement('input');
+        inp.type = d.t || 'text';
+        inp.name = d.k;
+        inp.maxLength = d.m;
+        inp.placeholder = d.p;
+        inp.style.cssText = inputCss;
+        inp.value = typeof cu[d.k] === 'string' ? cu[d.k] : '';
+        inputs[d.k] = field(d.l, inp);
+    });
+
+    var lockedLn = String(cu.lightning || cu.lightningAddress || '');
+    var ln = null;
+    if (!lockedLn) {
+        ln = document.createElement('input');
+        ln.type = 'text'; ln.name = 'lightning'; ln.maxLength = 80;
+        ln.placeholder = 'you@walletofsatoshi.com';
+        ln.style.cssText = inputCss;
+        ln.value = '';
+        field('Lightning Address', ln);
+        form.appendChild(_bqEl('p', 'margin:-6px 0 12px;font-size:0.75rem;color:var(--text-muted);line-height:1.45;', 'You can only add one Lightning Address, and it can\'t be changed later. You\'ll confirm it on the next screen.'));
+    }
+
+    var status = _bqEl('div', 'margin:0 0 8px;font-size:0.8rem;color:#ef4444;');
+    status.id = 'profileEditStatus';
+    status.setAttribute('role', 'status');
+    form.appendChild(status);
+
+    var row = _bqEl('div', 'display:flex;gap:8px;');
+    var save = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:#F7931A;color:#1A1208;border:none;border-radius:8px;font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;', 'Save');
+    save.type = 'button'; save.id = 'profileEditSave';
+    var cancel = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.9rem;cursor:pointer;font-family:inherit;', 'Cancel');
+    cancel.type = 'button'; cancel.id = 'profileEditCancel';
+    row.appendChild(save); row.appendChild(cancel);
+    form.appendChild(row);
+
+    var hidden = [];
+    function closeEditor() {
+        if (form._bqClosed) return;
+        form._bqClosed = true;
+        if (form.parentNode) form.parentNode.removeChild(form);
+        hidden.forEach(function(h) { h.el.style.display = h.display; });
+        btn.style.display = '';
+        try { btn.focus(); } catch (e) {}
+    }
+    form._bqCloseEditor = closeEditor;
+    form._bqSaving = function() { return saving; };
+
+    // Hide the read-only bio and social chips while editing; everything else stays.
+    ['#profileBioBox', '#profileSocialLinks'].forEach(function(sel) {
+        var el = modal.querySelector(sel);
+        if (el) { hidden.push({ el: el, display: el.style.display }); el.style.display = 'none'; }
+    });
+    btn.style.display = 'none';
+    btn.parentNode.insertBefore(form, btn.nextSibling);
+
+    cancel.addEventListener('click', function(e) { e.stopPropagation(); closeEditor(); });
+
+    var saving = false;
+    save.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        if (saving) return;
+        if (!_bqCanEditOwnProfile(uid)) { status.textContent = 'Sign in to edit your profile.'; return; }
+        saving = true;
+        save.disabled = true;
+        cancel.disabled = true;
+        save.textContent = 'Saving...';
+        status.textContent = '';
+        var fields = { bio: bio.value, country: country.value, links: {} };
+        _BQ_EDIT_LINKS.forEach(function(d) { fields.links[d.k] = inputs[d.k].value; });
+        if (ln) fields.lightning = ln.value;
+        var res;
+        try { res = await window.bqSaveProfileFields(fields); }
+        catch (err) { res = { ok: false, reason: 'write', error: err }; }
+        if (!document.contains(form)) return;
+        if (res && res.ok) {
+            var shown = Object.assign({}, res.updateData);
+            _bqRefreshOwnProfileView(modal, shown);
+            if (typeof showToast === 'function') showToast('\u2705 Saved');
+            saving = false;
+            closeEditor();
+            if (res.freshLn && typeof window.openWithdrawalAddress === 'function') {
+                window.openWithdrawalAddress({ mode: 'reset', address: res.freshLn, start: 'confirm' });
+            }
+            return;
+        }
+        // Keep what they typed and show the error.
+        saving = false;
+        save.disabled = false;
+        cancel.disabled = false;
+        save.textContent = 'Save';
+        if (res && res.reason === 'seed') status.textContent = '';
+        else if (res && res.message) status.textContent = res.message;
+        else if (res && res.reason === 'signin') status.textContent = 'Sign in to edit your profile.';
+        else status.textContent = '\u274C Error saving profile';
+        if (res && res.reason === 'country') { try { country.focus(); } catch (e2) {} }
+    });
+
+    // Escape closes only the editor (capture phase, before other Escape handlers).
+    var onKey = function(ev) {
+        if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+        if (!document.contains(form)) { document.removeEventListener('keydown', onKey, true); return; }
+        if (saving) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+        closeEditor();
+    };
+    document.addEventListener('keydown', onKey, true);
+    try { bio.focus(); } catch (e3) {}
+}
+
+// OWN_PROFILE_EDIT_END
+// Fit with #17: a profile opened from chat. #17's Escape handler (document
+// capture, bound when chat first opens) runs before the editor's own Escape
+// handler and would close the whole profile. Window capture runs first, so
+// Escape cancels only the edit. While a save is running the edit stays open.
+(function() {
+    if (window._bqProfileEditChatFitBound) return;
+    window._bqProfileEditChatFitBound = true;
+    function editForm() { return document.getElementById('profileEditForm'); }
+    function savingNow(form) { return typeof form._bqSaving === 'function' && form._bqSaving(); }
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        var form = editForm();
+        if (!form) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        if (savingNow(form)) return;
+        if (typeof form._bqCloseEditor === 'function') form._bqCloseEditor();
+    }, true);
+    // Phone Back with the edit form open while chat is closed: the form has no history entry of its
+    // own, so Back removes the entry under it (#17 would then close the profile).
+    // Put that entry back and keep the form and the typed text. Use Cancel or
+    // Escape to leave the edit.
+    window.addEventListener('popstate', function(e) {
+        var form = editForm();
+        if (!form) return;
+        if (window._chatOverlayOpen) return; // #17's Back handler does this while chat is open
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        try {
+            var st = window._chatOverlayOpen ? { modal: 'chat' } : (history.state || null);
+            history.pushState(st, '', window.location.pathname + window.location.hash);
+        } catch (err) {}
+    }, true);
+})();
+
 
 // Auto-init when auth is ready
 if (typeof auth !== 'undefined' && auth && auth.currentUser) {

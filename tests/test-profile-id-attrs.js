@@ -75,20 +75,20 @@ function decode(v) {
 
 const CASES = [
     // file, first line, last line, helper, vars builder, expected data attr, handler names
-    ['quests.js', 7127, 7127, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 7193, 7193, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 3581, 3581, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
-    ['quests.js', 5189, 5189, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
-    ['messaging.js', 886, 886, '_msgAttr', (id) => ({ _peerBtnId: 'peerActionBtn_' + id }), null],
-    ['messaging.js', 887, 887, '_msgAttr', (id) => ({ uid: id, _peerBtnId: 'peerActionBtn_' + id }), 'data-bq-u1'],
-    ['messaging.js', 993, 993, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
-    ['messaging.js', 1004, 1004, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
-    ['messaging.js', 1005, 1005, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
-    ['messaging.js', 1006, 1006, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
-    ['ranking.js', 10366, 10366, '_rankingAttr', (id) => ({ auth: { currentUser: { uid: id } } }), 'data-bq-u1'],
-    ['ranking.js', 11312, 11312, '_rankingAttr', (id) => ({ uid: id, safeName: 'Name' }), 'data-bq-u1'],
-    ['ranking.js', 11318, 11318, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
-    ['ranking.js', 12631, 12631, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
+    ['quests.js', 7154, 7154, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 7220, 7220, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 3579, 3579, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
+    ['quests.js', 5187, 5187, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
+    ['messaging.js', 1062, 1062, '_msgAttr', (id) => ({ _peerBtnId: 'peerActionBtn_' + id }), null],
+    ['messaging.js', 1063, 1063, '_msgAttr', (id) => ({ uid: id, _peerBtnId: 'peerActionBtn_' + id }), 'data-bq-u1'],
+    ['messaging.js', 1173, 1173, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
+    ['messaging.js', 1184, 1184, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
+    ['messaging.js', 1185, 1185, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
+    ['messaging.js', 1186, 1186, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
+    ['ranking.js', 10563, 10563, '_rankingAttr', (id) => ({ auth: { currentUser: { uid: id } } }), 'data-bq-u1'],
+    ['ranking.js', 11485, 11485, '_rankingAttr', (id) => ({ uid: id, safeName: 'Name' }), 'data-bq-u1'],
+    ['ranking.js', 11491, 11491, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
+    ['ranking.js', 12831, 12831, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
     ['beats.js', 2013, 2013, '_beatsIdAttr', (id) => ({ trackId: 'trk1', artistUid: id }), 'data-bq-t2'],
     ['beats.js', 3466, 3466, '_beatsIdAttr', (id) => ({ uid: id, u: { lightningAddress: 'a@b' } }), 'data-bq-t1'],
     ['beats.js', 3539, 3539, '_beatsIdAttr', (id) => ({ uid: id, origIdx: 0 }), 'data-bq-t1'],
@@ -104,7 +104,7 @@ for (const [file, from, to, helper, mk, dataAttr] of CASES) {
             const vars = mk(id);
             vars.__helper = helper;
             let html = render(file, from, to, vars);
-            if (from === 3581 && file === 'quests.js') html = '<span ' + html + '></span>';
+            if (from === 3579 && file === 'quests.js') html = '<span ' + html + '></span>';
             const tags = parseTags(html);
             assert.ok(tags.length >= 1, 'no tag parsed: ' + html);
             for (const t of tags) {
