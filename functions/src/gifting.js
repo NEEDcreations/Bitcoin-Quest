@@ -1742,20 +1742,61 @@ async function readAllDocs(refs) {
     return snaps;
 }
 
+// Page cursor for adminListCipherWins: the last row's createdAt at full
+// precision (seconds and nanoseconds) plus its document id, so rows that share
+// one createdAt (one approval writes up to 400) are never skipped.
+function adminWinsCursorOf(doc) {
+    const c = doc && doc.data().createdAt;
+    if (!c) return null;
+    let seconds;
+    let nanoseconds;
+    if (typeof c.seconds === 'number' && typeof c.nanoseconds === 'number') {
+        seconds = c.seconds;
+        nanoseconds = c.nanoseconds;
+    } else if (typeof c.toMillis === 'function') {
+        const ms = c.toMillis();
+        seconds = Math.floor(ms / 1000);
+        nanoseconds = (ms - seconds * 1000) * 1000000;
+    } else {
+        return null;
+    }
+    return { seconds: seconds, nanoseconds: nanoseconds, id: doc.id };
+}
+
+function readAdminWinsCursor(raw) {
+    if (raw === undefined || raw === null) return null;
+    const bad = function() { return httpsError('invalid-argument', 'Invalid page cursor'); };
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw bad();
+    const seconds = raw.seconds;
+    const nanoseconds = raw.nanoseconds;
+    const id = raw.id;
+    if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < -62135596800 || seconds > 253402300799) throw bad();
+    if (typeof nanoseconds !== 'number' || !Number.isInteger(nanoseconds) || nanoseconds < 0 || nanoseconds > 999999999) throw bad();
+    // Firestore document ids: 1 to 1500 bytes, no "/", not "." or "..", not __.*__.
+    if (typeof id !== 'string' || !id || Buffer.byteLength(id, 'utf8') > 1500 || id.indexOf('/') !== -1 ||
+        id === '.' || id === '..' || /^__.*__$/.test(id)) throw bad();
+    return { seconds: seconds, nanoseconds: nanoseconds, id: id };
+}
+
 const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
     requireAdmin(context);
     // Faction race players now have two rows each (Red Team #555 F7). Default
     // stays the newest 100 for existing callers; they can ask for up to 500 and
-    // page older rows with nextCursor (the last row's createdAt in ms).
+    // page older rows with nextCursor ({ seconds, nanoseconds, id }).
+    // Ordered by createdAt desc, then document id desc (the same order Firestore
+    // uses for createdAt desc alone). QA #555: paging by createdAt only skipped
+    // the rest of a group of rows with the same createdAt.
     const reqLimit = Math.floor(Number(data && data.limit));
     const listLimit = reqLimit >= 1 ? Math.min(reqLimit, 500) : 100;
-    const before = Number(data && data.startAfterMs);
-    let q = db.collection('cipher_wins').orderBy('createdAt', 'desc');
-    if (Number.isFinite(before) && before > 0) q = q.startAfter(new Date(before));
+    if (data && data.startAfterMs !== undefined && data.startAfterMs !== null) {
+        throw httpsError('invalid-argument', 'startAfterMs is no longer supported; use cursor');
+    }
+    const cursor = readAdminWinsCursor(data && data.cursor);
+    let q = db.collection('cipher_wins').orderBy('createdAt', 'desc').orderBy(admin.firestore.FieldPath.documentId(), 'desc');
+    if (cursor) q = q.startAfter(new admin.firestore.Timestamp(cursor.seconds, cursor.nanoseconds), cursor.id);
     const snap = await q.limit(listLimit).get();
     const lastDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
-    const lastCreated = lastDoc && lastDoc.data().createdAt;
-    const nextCursor = snap.docs.length === listLimit && lastCreated && lastCreated.toMillis ? lastCreated.toMillis() : null;
+    const nextCursor = snap.docs.length === listLimit ? adminWinsCursorOf(lastDoc) : null;
     const wins = snap.docs.map(function(d) {
         const w = d.data();
         return {

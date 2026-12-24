@@ -128,6 +128,9 @@ fakeAdmin.firestore.FieldValue = {
     increment: function (n) { return { __op: 'inc', n: n }; },
     arrayUnion: function () { return { __op: 'union', v: [] }; },
 };
+// Real Timestamp and FieldPath classes (no network) for the admin list cursor.
+fakeAdmin.firestore.Timestamp = require(require.resolve('firebase-admin/firestore', { paths: [fnRoot] })).Timestamp;
+fakeAdmin.firestore.FieldPath = require(require.resolve('firebase-admin/firestore', { paths: [fnRoot] })).FieldPath;
 const origLoad = Module._load;
 Module._load = function (req) {
     if (req === 'firebase-admin') return fakeAdmin;
@@ -136,26 +139,68 @@ Module._load = function (req) {
 const gifting = require(path.join(fnRoot, 'src/gifting.js'));
 const factionJobs = require(path.join(fnRoot, 'src/factionRaceJobs.js'));
 
-// Query support for list tests: orderBy(createdAt desc), limit, startAfter(Date).
-// JSON copies drop toMillis, so createdAt is rehydrated on read.
+// Query support for list tests: orderBy(createdAt desc[, __name__ desc]), limit,
+// startAfter. JSON copies drop toMillis, so createdAt is rehydrated on read.
+// Firestore order: createdAt, then document id in the same direction. A cursor
+// with only a time is strictly after that time, so it skips every other row
+// with the same createdAt (the QA #555 bug). A cursor with time and id uses
+// the id tie-break. Times compare at nanosecond precision.
 function reviveTs(v) {
     if (v && typeof v === 'object' && typeof v.ms === 'number' && typeof v.toMillis !== 'function') v.toMillis = function () { return this.ms; };
     return v;
 }
+function tsNanos(c) {
+    if (!c || typeof c !== 'object') return null;
+    if (typeof c.seconds === 'number' && typeof c.nanoseconds === 'number') return c.seconds * 1e9 + c.nanoseconds;
+    if (typeof c.ms === 'number') return c.ms * 1e6;
+    return null;
+}
+function argNanos(a) {
+    if (a instanceof Date) return a.getTime() * 1e6;
+    if (typeof a === 'number') return a * 1e6;
+    return tsNanos(a);
+}
+function isIdField(f) { return f === '__name__' || (f && typeof f === 'object' && String(f) === '__name__'); }
 function addQuerySupport(coll) {
     function query(state) {
         const q = {
             where: function (f, op, v) { return query(Object.assign({}, state, { filters: state.filters.concat([[f, op, v]]) })); },
-            orderBy: function (f, dir) { return query(Object.assign({}, state, { order: [f, dir || 'asc'] })); },
+            orderBy: function (f, dir) { return query(Object.assign({}, state, { orders: state.orders.concat([[f, dir || 'asc']]) })); },
             limit: function (n) { return query(Object.assign({}, state, { limit: n })); },
-            startAfter: function (d) { return query(Object.assign({}, state, { after: d instanceof Date ? d.getTime() : Number(d && d.ms) })); },
+            startAfter: function () { return query(Object.assign({}, state, { after: Array.prototype.slice.call(arguments) })); },
             get: async function () {
                 let docs = (await coll._all()).docs;
                 docs.forEach(function (d) { const v = d.data(); reviveTs(v.createdAt); d.data = function () { return v; }; });
                 state.filters.forEach(function (fl) { if (fl[1] === '==') docs = docs.filter(function (d) { return d.data()[fl[0]] === fl[2]; }); });
-                const ms = function (d) { const c = d.data().createdAt; return c && typeof c.ms === 'number' ? c.ms : 0; };
-                if (state.order) docs.sort(function (a, b) { return state.order[1] === 'desc' ? ms(b) - ms(a) : ms(a) - ms(b); });
-                if (Number.isFinite(state.after)) docs = docs.filter(function (d) { return ms(d) < state.after; });
+                const orders = state.orders.length ? state.orders : [['__name__', 'asc']];
+                const keyed = function (d) {
+                    const k = orders.map(function (o) { return isIdField(o[0]) ? d.id : tsNanos(d.data()[o[0]]); });
+                    k.id = d.id;
+                    return k;
+                };
+                const cmp = function (ka, kb) {
+                    const n = Math.min(orders.length, ka.length, kb.length);
+                    for (let i = 0; i < n; i++) {
+                        const desc = orders[i][1] === 'desc';
+                        let a = ka[i], b = kb[i];
+                        if (a === null) a = -Infinity;
+                        if (b === null) b = -Infinity;
+                        if (a < b) return desc ? 1 : -1;
+                        if (a > b) return desc ? -1 : 1;
+                    }
+                    if (ka.length !== kb.length) return 0;
+                    if (orders.some(function (o) { return isIdField(o[0]); })) return 0;
+                    const desc = orders[orders.length - 1][1] === 'desc';
+                    // A time-only cursor sits on the whole tie: rows with that time are not after it.
+                    if (ka.id === undefined || kb.id === undefined || ka.id === kb.id) return 0;
+                    return (ka.id < kb.id ? -1 : 1) * (desc ? -1 : 1);
+                };
+                docs.sort(function (a, b) { return cmp(keyed(a), keyed(b)); });
+                if (state.after) {
+                    const cur = state.after.map(function (a, i) { return (i > 0 && typeof a === 'string') || isIdField(orders[i] && orders[i][0]) ? a : argNanos(a); });
+                    cur.id = typeof state.after[state.after.length - 1] === 'string' && state.after.length > 1 ? state.after[state.after.length - 1] : undefined;
+                    docs = docs.filter(function (d) { return cmp(keyed(d), cur) > 0; });
+                }
                 if (state.limit) docs = docs.slice(0, state.limit);
                 return { docs: docs, size: docs.length, empty: !docs.length, forEach: function (cb) { docs.forEach(cb); } };
             },
@@ -164,7 +209,7 @@ function addQuerySupport(coll) {
     }
     const all = coll.get;
     coll._all = all;
-    const fresh = function () { return query({ filters: [] }); };
+    const fresh = function () { return query({ filters: [], orders: [] }); };
     coll.where = function (f, op, v) { return fresh().where(f, op, v); };
     coll.orderBy = function (f, dir) { return fresh().orderBy(f, dir); };
     coll.limit = function (n) { return fresh().limit(n); };
@@ -894,13 +939,13 @@ test('F7: adminListCipherWins pages past 100 rows; default unchanged for existin
     resetDb(s);
     const d = await gifting.adminListCipherWins.run({}, ADMIN);
     assert.strictEqual(d.wins.length, 100);
-    assert.ok(d.nextCursor > 0);
+    assert.ok(d.nextCursor && typeof d.nextCursor.id === 'string');
     const big = await gifting.adminListCipherWins.run({ limit: 500 }, ADMIN);
     assert.strictEqual(big.wins.length, 230);
     assert.strictEqual(big.nextCursor, null);
     let all = [], cursor = null, pages = 0;
     do {
-        const p = await gifting.adminListCipherWins.run(cursor ? { startAfterMs: cursor } : {}, ADMIN);
+        const p = await gifting.adminListCipherWins.run(cursor ? { cursor: cursor } : {}, ADMIN);
         all = all.concat(p.wins.map(function (w) { return w.id; }));
         cursor = p.nextCursor;
         pages++;
@@ -1063,6 +1108,135 @@ test('single payment: claim and mark-paid still work and send no part wording', 
     await gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser3' }, ADMIN);
     assert.strictEqual(W('frace_race1_winners_winuser3').status, 'paid');
     resetClock();
+});
+
+
+// QA #555: adminListCipherWins paging skipped rows that share one createdAt.
+function tsOf(seconds, nanoseconds) {
+    return { seconds: seconds, nanoseconds: nanoseconds, ms: seconds * 1000 + Math.floor(nanoseconds / 1e6), toMillis: function () { return this.ms; } };
+}
+function seedWins(rows) {
+    const s = {};
+    rows.forEach(function (r) { s['cipher_wins/' + r[0]] = { uid: 'u_' + r[0], amount: 100, status: 'paid', createdAt: r[1] }; });
+    resetDb(s);
+}
+// Follows whatever cursor the server returns: the old code pages with startAfterMs.
+function pageArgs(cursor, limit) {
+    const a = {};
+    if (limit) a.limit = limit;
+    if (cursor !== null && cursor !== undefined) {
+        if (typeof cursor === 'number') a.startAfterMs = cursor; else a.cursor = cursor;
+    }
+    return a;
+}
+async function pageAll(limit, maxPages) {
+    let all = [], cursor = null, pages = 0;
+    do {
+        const p = await gifting.adminListCipherWins.run(pageArgs(cursor, limit), ADMIN);
+        all = all.concat(p.wins.map(function (w) { return w.id; }));
+        cursor = p.nextCursor;
+        pages++;
+    } while (cursor && pages < (maxPages || 50));
+    return { all: all, pages: pages, stuck: !!cursor };
+}
+function checkOnce(all, ids, label) {
+    assert.strictEqual(new Set(all).size, all.length, label + ': duplicate rows');
+    assert.deepStrictEqual(all.slice().sort(), ids.slice().sort(), label + ': every row exactly once (got ' + all.length + ' of ' + ids.length + ')');
+}
+
+for (const size of [50, 100, 500]) {
+    test('QA paging: 151 rows with one createdAt, page size ' + size + ', every row exactly once', async function () {
+        const t = tsOf(1797800000, 123456000);
+        const ids = [];
+        const rows = [];
+        for (let i = 0; i < 151; i++) { const id = 'tie' + String(i).padStart(3, '0'); ids.push(id); rows.push([id, t]); }
+        seedWins(rows);
+        const r = await pageAll(size);
+        assert.ok(!r.stuck, 'paging did not end');
+        checkOnce(r.all, ids, 'size ' + size);
+        // Newest first, ties by document id descending.
+        assert.deepStrictEqual(r.all, ids.slice().sort().reverse());
+        assert.strictEqual(r.pages, size >= 151 ? 1 : Math.ceil(151 / size));
+    });
+}
+
+test('QA paging: default call with no arguments still returns the newest 100 in the same order', async function () {
+    const rows = [];
+    for (let i = 0; i < 151; i++) rows.push(['tie' + String(i).padStart(3, '0'), tsOf(1797800000, 0)]);
+    for (let i = 0; i < 20; i++) rows.push(['new' + String(i).padStart(2, '0'), tsOf(1797900000 + i * 60, 0)]);
+    seedWins(rows);
+    const d = await gifting.adminListCipherWins.run({}, ADMIN);
+    const want = [];
+    for (let i = 19; i >= 0; i--) want.push('new' + String(i).padStart(2, '0'));
+    for (let i = 150; i >= 71; i--) want.push('tie' + String(i).padStart(3, '0'));
+    assert.deepStrictEqual(d.wins.map(function (w) { return w.id; }), want);
+    assert.deepStrictEqual(d.nextCursor, { seconds: 1797800000, nanoseconds: 0, id: 'tie071' });
+    const none = await gifting.adminListCipherWins.run(undefined, ADMIN);
+    assert.deepStrictEqual(none.wins.map(function (w) { return w.id; }), want);
+});
+
+test('QA paging: different times with page breaks inside ties, every row exactly once', async function () {
+    const rows = [];
+    const ids = [];
+    // Groups of 1..9 rows sharing a time, newest group first, 45 rows.
+    let n = 0;
+    for (let g = 0; g < 9; g++) {
+        for (let k = 0; k <= g; k++) { const id = 'g' + g + '_' + k; rows.push([id, tsOf(1797800000 - g * 3600, 0)]); ids.push(id); n++; }
+    }
+    assert.strictEqual(n, 45);
+    seedWins(rows);
+    for (const size of [2, 4, 5, 7, 10]) {
+        const r = await pageAll(size);
+        assert.ok(!r.stuck, 'paging did not end');
+        checkOnce(r.all, ids, 'size ' + size);
+    }
+});
+
+test('QA paging: cursor keeps nanoseconds, so rows inside one millisecond are not skipped', async function () {
+    const rows = [
+        ['ns_a', tsOf(1797800000, 900000700)],
+        ['ns_b', tsOf(1797800000, 900000500)],
+        ['ns_c', tsOf(1797800000, 900000300)],
+        ['ns_d', tsOf(1797800000, 100000000)],
+    ];
+    seedWins(rows);
+    const p1 = await gifting.adminListCipherWins.run({ limit: 1 }, ADMIN);
+    assert.deepStrictEqual(p1.wins.map(function (w) { return w.id; }), ['ns_a']);
+    assert.deepStrictEqual(p1.nextCursor, { seconds: 1797800000, nanoseconds: 900000700, id: 'ns_a' });
+    const r = await pageAll(1);
+    checkOnce(r.all, ['ns_a', 'ns_b', 'ns_c', 'ns_d'], 'nanoseconds');
+    assert.deepStrictEqual(r.all, ['ns_a', 'ns_b', 'ns_c', 'ns_d']);
+});
+
+test('QA paging: malformed cursor refused; old startAfterMs refused', async function () {
+    seedWins([['a', tsOf(1797800000, 0)], ['b', tsOf(1797700000, 0)]]);
+    const bad = [
+        'abc', 5, true, [], [1797800000, 'a'],
+        {}, { seconds: 1797800000, nanoseconds: 0 },
+        { seconds: '1797800000', nanoseconds: 0, id: 'a' },
+        { seconds: 1797800000.5, nanoseconds: 0, id: 'a' },
+        { seconds: 1797800000, nanoseconds: -1, id: 'a' },
+        { seconds: 1797800000, nanoseconds: 1e9, id: 'a' },
+        { seconds: 1797800000, nanoseconds: 0, id: '' },
+        { seconds: 1797800000, nanoseconds: 0, id: 'x/y' },
+        { seconds: 1797800000, nanoseconds: 0, id: '..' },
+        { seconds: 1797800000, nanoseconds: 0, id: '__x__' },
+        { seconds: 1797800000, nanoseconds: 0, id: 7 },
+        { seconds: NaN, nanoseconds: 0, id: 'a' },
+    ];
+    for (const c of bad) {
+        let code = null;
+        try { await gifting.adminListCipherWins.run({ cursor: c }, ADMIN); } catch (e) { code = e.code; }
+        assert.strictEqual(code, 'invalid-argument', 'cursor ' + JSON.stringify(c));
+    }
+    let code = null;
+    try { await gifting.adminListCipherWins.run({ startAfterMs: 1797800000000 }, ADMIN); } catch (e) { code = e.code; }
+    assert.strictEqual(code, 'invalid-argument', 'startAfterMs refused');
+    // A good cursor still works, and null means the first page.
+    const ok = await gifting.adminListCipherWins.run({ cursor: { seconds: 1797800000, nanoseconds: 0, id: 'a' } }, ADMIN);
+    assert.deepStrictEqual(ok.wins.map(function (w) { return w.id; }), ['b']);
+    const first = await gifting.adminListCipherWins.run({ cursor: null }, ADMIN);
+    assert.deepStrictEqual(first.wins.map(function (w) { return w.id; }), ['a', 'b']);
 });
 
 (async function () {
