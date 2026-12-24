@@ -2235,6 +2235,13 @@ function bindChatChildKeys() {
         // has its own Back entry; let the sheet stack close only the viewer.
         if (document.getElementById('profilePicViewer')) return;
         if (window._bqViewerSelfPop) { window._bqViewerSelfPop = false; return; }
+        // Fit with #13: Back with the profile edit form open keeps the form and the
+        // typed text. Put back the history entry chat added when it opened.
+        if (document.getElementById('profileEditForm')) {
+            if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+            try { history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash); } catch (err) {}
+            return;
+        }
         var top = chatChildTop();
         if (!top) return;
         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
