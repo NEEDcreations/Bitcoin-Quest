@@ -11076,6 +11076,12 @@ function accountDeleteRowHtml(user) {
             '<button onclick="if(typeof ' + (nachoOn ? 'hideNacho' : 'showNacho') + '===\'function\'){' + (nachoOn ? 'hideNacho()' : 'showNacho()') + '}showSettingsPage(\'prefs\')" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (nachoOn ? '#22c55e' : 'var(--bg-side)') + ';color:' + (nachoOn ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (nachoOn ? 'ON' : 'OFF') + '</button></div>' +
             '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:6px;">Your friendly Bitcoin deer guide. Tap – on him to minimize, then tap 🦌 to bring him back.</div>';
 
+        // Keep Nacho at the bottom (off by default). nacho.js reads btc_nacho_keep_bottom.
+        const nachoKeepBottom = localStorage.getItem('btc_nacho_keep_bottom') === 'true';
+        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">' +
+            '<div><span style="color:var(--text);font-size:0.85rem;">Keep Nacho at the bottom</span><div style="color:var(--text-faint);font-size:0.7rem;">Off: drag him anywhere. On: he stays on the bottom line and only moves sideways.</div></div>' +
+            '<button onclick="if(typeof toggleNachoKeepBottom===\'function\')toggleNachoKeepBottom()" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (nachoKeepBottom ? '#22c55e' : 'var(--bg-side)') + ';color:' + (nachoKeepBottom ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (nachoKeepBottom ? 'ON' : 'OFF') + '</button></div>';
+
         // Nacho sound toggle
         const nachoSoundOn = localStorage.getItem('btc_nacho_sound') !== 'false';
         html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">' +
