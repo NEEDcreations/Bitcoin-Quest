@@ -140,6 +140,8 @@ window.initNotifications = function() {
         .limit(20)
         .onSnapshot(function(snap) {
             var listed = 0;
+            var partnerReplay = !window._pushSnapReady;
+            var partnerBacklog = [];
             snap.forEach(function(doc) {
                 if (notifListedInMode(doc.data())) listed++;
             });
@@ -159,7 +161,13 @@ window.initNotifications = function() {
                 }
                 // Partnership level-up popup — fires live when CF writes the notification
                 if (nd.type === 'peer_level_up') {
-                    showPartnershipLevelUpPopup(nd);
+                    var lvlPayload = {};
+                    for (var lvlKey in nd) if (Object.prototype.hasOwnProperty.call(nd, lvlKey)) lvlPayload[lvlKey] = nd[lvlKey];
+                    lvlPayload.id = change.doc.id;
+                    // The first snapshot of each listener start replays the unread
+                    // backlog. Hold those and show at most the newest one.
+                    if (partnerReplay) partnerBacklog.push(lvlPayload);
+                    else showPartnershipLevelUpPopup(lvlPayload);
                 }
                 // A shared cipher prize. No push. The reveal runs once, then
                 // ackCipherShare sets the server flag so the next visit skips it.
@@ -185,6 +193,7 @@ window.initNotifications = function() {
                     if (pt === 'keys_received' || pt === 'peer_request' || pt === 'peer_accepted' || pt === 'peer_level_up' || pt === 'gift_received') window.notePushMoment('gift');
                 }
             });
+            if (partnerBacklog.length) window.showPartnershipBacklog(partnerBacklog);
             window._pushSnapReady = true;
         }, function(err) { console.warn('[notif] Listener error:', err); });
 
@@ -1319,20 +1328,77 @@ window.notifySelfExploration = function(channelCount, pct) {
 };
 
 // ── Partnership Level-Up Popup ─────────────────────────────────────────────
-// Triggered live when the CF writes a peer_level_up notification to Firestore.
-// Session-guarded so it only fires once per level-up event, not on every reload.
+// Triggered when the CF writes a peer_level_up notification to Firestore.
+// Shows once per user, peer and level. The notification is marked read when it
+// shows (the unread listener then skips it on every reload), and a saved
+// per-device record covers the case where that write fails or is offline.
+// Ported from PR #390 (notifications.js part), plus: the unread backlog replayed
+// when the listener starts shows at most the newest level-up, once.
 var _shownPartnershipPopups = new Set();
+var PARTNER_SEEN_KEY = 'bq_partner_lvl_seen_v1';
+
+function _partnerSeenList() {
+    try {
+        var raw = JSON.parse(localStorage.getItem(PARTNER_SEEN_KEY) || '[]');
+        return Array.isArray(raw) ? raw : [];
+    } catch (e) { return []; }
+}
+function _partnerSeenKey(uid, peerId, levelNum) {
+    return String(uid || '') + ':' + String(peerId || '') + ':' + String(levelNum || '');
+}
+function _partnerSeenHas(key) {
+    return _partnerSeenList().indexOf(key) !== -1;
+}
+function _partnerSeenAdd(key) {
+    var list = _partnerSeenList().filter(function(k) { return k !== key; });
+    list.push(key);
+    if (list.length > 200) list = list.slice(list.length - 200);
+    try { localStorage.setItem(PARTNER_SEEN_KEY, JSON.stringify(list)); } catch (e) {}
+}
+function _partnerMarkRead(id) {
+    if (!id || typeof db === 'undefined' || !notifSafeId(id, 128)) return;
+    try { db.collection('notifications').doc(id).update({ read: true }).catch(function() {}); } catch (e) {}
+}
+function _partnerMe(notifData) {
+    return (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : ((notifData && notifData.recipientId) || '');
+}
+function _partnerCreatedMs(nd) {
+    var c = nd && nd.createdAt;
+    if (!c) return 0;
+    if (typeof c.toMillis === 'function') return c.toMillis();
+    if (typeof c.seconds === 'number') return c.seconds * 1000;
+    var n = Number(c);
+    return isFinite(n) ? n : 0;
+}
+// Unread level-ups replayed at startup: older ones are marked read (and saved
+// as seen) without a popup, so only the newest can show, and only once.
+window.showPartnershipBacklog = function(list) {
+    if (!list || !list.length) return;
+    var sorted = list.slice().sort(function(a, b) { return _partnerCreatedMs(b) - _partnerCreatedMs(a); });
+    for (var i = 1; i < sorted.length; i++) {
+        var old = sorted[i];
+        _partnerSeenAdd(_partnerSeenKey(_partnerMe(old), old.peerId || '', old.levelNum || 1));
+        _partnerMarkRead(old.id);
+    }
+    showPartnershipLevelUpPopup(sorted[0]);
+};
 
 window.showPartnershipLevelUpPopup = function(notifData) {
     if (!notifData) return;
     var levelNum  = notifData.levelNum  || 1;
     var levelName = notifData.levelName || 'Opening Channel';
     var peerId    = notifData.peerId    || '';
+    var seenKey = _partnerSeenKey(_partnerMe(notifData), peerId, levelNum);
 
-    // Session guard — prevent double-fire on snapshot replay
-    var guardKey = peerId + '_lvl' + levelNum;
+    // Already shown for this user, peer and level: just make sure the server
+    // copy is read so the next load does not deliver it again.
+    if (notifData.read === true) return;
+    if (_partnerSeenHas(seenKey)) { _partnerMarkRead(notifData.id); return; }
+    var guardKey = seenKey;
     if (_shownPartnershipPopups.has(guardKey)) return;
     _shownPartnershipPopups.add(guardKey);
+    _partnerSeenAdd(seenKey);
+    _partnerMarkRead(notifData.id);
     if (typeof window.claimSessionPopup === 'function') window.claimSessionPopup('levelup');
 
     var LEVEL_META = {
