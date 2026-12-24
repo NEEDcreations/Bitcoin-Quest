@@ -3565,12 +3565,12 @@ window.beatsShowArtistPage = function(uid) {
         }
 
         if (tracks.length === 0) html += '<div style="text-align:center;padding:20px;color:var(--text-faint);">No tracks uploaded yet</div>';
-        html += '</div>'; // close discography container
         html += '</div>'; // close beatsArtistBody
         // App profile body — only injected when the user has a real app account
         if (hasAppProfile) {
             html += '<div id="beatsAppBody" style="display:none;padding:8px 0;"><div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.85rem;">Loading app profile...</div></div>';
         }
+        html += '</div>'; // close artist window card
         overlay.innerHTML = html;
         // After rendering, load the app profile content into beatsAppBody if applicable
         if (hasAppProfile) {
