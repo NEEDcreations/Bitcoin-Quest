@@ -46,6 +46,10 @@
 
     function pvpGuestBanner() {
         if (!isPvpGuest()) return '';
+        // Private rooms: no match there earns anything, so no reward promise.
+        if (pvpState.roomId) {
+            return '<div style="margin:10px 0 0;padding:8px 12px;border:1px solid rgba(247,147,26,0.35);border-radius:8px;color:#fbbf24;font-size:0.8rem;text-align:center;line-height:1.4;">Playing as a guest. Private room battles give no XP, badges or other rewards.</div>';
+        }
         return '<div style="margin:10px 0 0;padding:8px 12px;border:1px solid rgba(247,147,26,0.35);border-radius:8px;color:#fbbf24;font-size:0.8rem;text-align:center;line-height:1.4;">Playing as a guest. Log in to earn XP, badges, OrangeTix and sats, and to chat.</div>';
     }
 
@@ -53,6 +57,9 @@
         // The server stamps guest status when the match starts. Signing in
         // later does not change what this match earns.
         var stampedGuest = pvpState.myStampGuest === true;
+        if (pvpState.matchPrivateRoom === true) {
+            return '<div id="pvpPrivateRewardNote" style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Private room battle: no XP, badges or other rewards.</div>';
+        }
         if (!isPvpGuest() && !stampedGuest) {
             if (pvpState.matchGuest === true) {
                 return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Your opponent played as a guest, so this match earns no XP, badges or stats.</div>';
@@ -72,6 +79,10 @@
     }
 
     function serverPvpWins() {
+        // Badge-only wins (public matches only) once the server has written them.
+        if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpBadgeWins === 'number') {
+            return currentUser.pvpBadgeWins || 0;
+        }
         if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpWins === 'number') {
             return currentUser.pvpWins || 0;
         }
@@ -763,12 +774,16 @@
         }
 
         cleanupPVP();
+        var _roomBack = pvpState.roomId;
+        pvpState.roomId = null;
         pvpState.active = false;
         pvpState.inLobby = false;
         pvpState.inMatch = false;
 
         var overlay = document.getElementById('pvpOverlay');
         if (overlay) overlay.remove();
+        // Back to the private room screen after a room battle.
+        if (_roomBack && typeof window.bqPvpRoomsReturn === 'function') window.bqPvpRoomsReturn(_roomBack);
 
         if (window.location.hash === '#pvp') {
             history.pushState({ home: true }, '', window.location.pathname);
@@ -801,7 +816,7 @@
         // Remove lobby entry
         var db = getDb();
         if (db && pvpState.lobbyDocId) {
-            db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+            removeMyLobbyEntry(db, pvpState.lobbyDocId);
             pvpState.lobbyDocId = null;
         }
 
@@ -973,9 +988,11 @@
                         '<div class="pvp-pulse" style="width:64px;height:64px;border-radius:50%;background:rgba(247,147,26,0.15);border:3px solid var(--accent);margin:0 auto 12px;display:flex;align-items:center;justify-content:center;animation:pvpPulse 2s ease-in-out infinite;">' +
                             '<span style="font-size:1.6rem;">🔍</span>' +
                         '</div>' +
-                        '<div style="color:var(--text);font-weight:700;font-size:0.95rem;">Searching for opponent...</div>' +
-                        '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">First come, first served matchmaking</div>' +
+                        '<div style="color:var(--text);font-weight:700;font-size:0.95rem;">' + (pvpState.roomId ? 'Waiting for a player in your private room...' : 'Searching for opponent...') + '</div>' +
+                        '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">' + (pvpState.roomId ? 'Only players in this room can match with you' : 'First come, first served matchmaking') + '</div>' +
                     '</div>' +
+                    // Private rooms (Premium to open, free to join with a code)
+                    (pvpState.roomId ? '' : '<button type="button" onclick="if(window.bqOpenPvpRooms)bqOpenPvpRooms()" aria-label="Private rooms" style="width:100%;min-height:44px;margin-bottom:16px;padding:10px;background:var(--card-bg,#1a1a2e);border:1px solid var(--accent);border-radius:12px;color:var(--accent);font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">🔒 Private rooms: open one (Premium) or join with a code</button>') +
                     // Share link to challenge a friend
                     '<div style="background:linear-gradient(135deg,rgba(247,147,26,0.08),rgba(247,147,26,0.02));border:2px dashed rgba(247,147,26,0.4);border-radius:16px;padding:16px;margin-bottom:16px;text-align:center;">' +
                         '<div style="font-size:1.3rem;margin-bottom:6px;">🔗⚔️</div>' +
@@ -1040,13 +1057,33 @@
         return (Date.now() - data.lastSeen) < LOBBY_STALE_MS;
     }
 
+    // Private rooms (Premium perk): the waiting list is the room's own lobby,
+    // written by the server (pvpRoomReady). The public lobby is untouched.
+    function lobbyCol(db) {
+        if (pvpState.roomId) return db.collection('pvp_private_rooms').doc(pvpState.roomId).collection('lobby');
+        return db.collection('pvp_lobby');
+    }
+    function removeMyLobbyEntry(db, docId) {
+        if (!docId) return;
+        if (pvpState.roomId) {
+            callPvp('pvpRoomReady', { roomId: pvpState.roomId, ready: false }).catch(function(){});
+            return;
+        }
+        db.collection('pvp_lobby').doc(docId).delete().catch(function(){});
+    }
+    window.pvpEnterRoomBattle = function(roomId) {
+        if (typeof roomId !== 'string' || !/^[A-Za-z0-9]{10,40}$/.test(roomId)) return;
+        pvpState.roomId = roomId;
+        window.enterPVPMode();
+    };
+
     function joinLobby() {
         var db = getDb();
         var uid = getMyUid();
         if (!db || !uid) return;
 
         // Step 1: Try to find and match with an existing waiting player
-        db.collection('pvp_lobby')
+        lobbyCol(db)
             .where('status', '==', 'waiting')
             .limit(10)
             .get()
@@ -1107,7 +1144,10 @@
 
         // set() on an existing doc is an update, and rules only allow lastSeen
         // on update. Delete our own row first, then create a fresh waiting entry.
-        db.collection('pvp_lobby').doc(uid).delete().catch(function(){}).then(function() {
+        // In a private room the server writes the entry (pvpRoomReady).
+        var _enter = pvpState.roomId ? callPvp('pvpRoomReady', {
+            roomId: pvpState.roomId, ready: true, name: lobbyDisplayName(), profilePic: getMyProfilePic()
+        }) : db.collection('pvp_lobby').doc(uid).delete().catch(function(){}).then(function() {
             return db.collection('pvp_lobby').doc(uid).set({
                 uid: uid,
                 name: lobbyDisplayName(),
@@ -1116,7 +1156,8 @@
                 createdAt: firebase.firestore.FieldValue.serverTimestamp(),
                 lastSeen: Date.now()
             });
-        }).then(function() {
+        });
+        _enter.then(function() {
             pvpState.lobbyDocId = uid;
             listenForMatch(uid);
             if (pvpState._lobbyHeartbeat) clearInterval(pvpState._lobbyHeartbeat);
@@ -1126,12 +1167,12 @@
                     pvpState._lobbyHeartbeat = null;
                     return;
                 }
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).update({
+                lobbyCol(db).doc(pvpState.lobbyDocId).update({
                     lastSeen: Date.now()
                 }).catch(function(){});
             }, 5000);
             startMatchmakingPoll(uid, uid);
-            startPracticePromptTimer();
+            if (!pvpState.roomId) startPracticePromptTimer();
         }).catch(function(err) {
             console.error('PVP lobby join error:', err);
             if (typeof showToast === 'function') showToast('⚠️ Failed to join PVP lobby');
@@ -1150,7 +1191,7 @@
             var db = getDb();
             if (!db) return;
 
-            db.collection('pvp_lobby')
+            lobbyCol(db)
                 .where('status', '==', 'waiting')
                 .limit(10)
                 .get()
@@ -1184,7 +1225,7 @@
 
         if (pvpState.lobbyUnsub) pvpState.lobbyUnsub();
 
-        pvpState.lobbyUnsub = db.collection('pvp_lobby').doc(lobbyDocId)
+        pvpState.lobbyUnsub = lobbyCol(db).doc(lobbyDocId)
             .onSnapshot(function(doc) {
                 if (!doc.exists) return;
                 var data = doc.data();
@@ -1199,7 +1240,7 @@
                     pvpState.inMatch = true;
 
                     if (pvpState.lobbyUnsub) { pvpState.lobbyUnsub(); pvpState.lobbyUnsub = null; }
-                    db.collection('pvp_lobby').doc(lobbyDocId).delete().catch(function(){});
+                    removeMyLobbyEntry(db, lobbyDocId);
                     pvpState.lobbyDocId = null;
 
                     listenToMatch(data.matchId);
@@ -1224,15 +1265,17 @@
         pvpState._creatingMatch = true;
 
         // The server picks questions and keeps the answer key.
-        callPvp('pvpCreateMatch', {
+        var payload = {
             lobbyDocId: waitingDocId,
             player2: { name: lobbyDisplayName(), profilePic: getMyProfilePic() }
-        }).then(function(res) {
+        };
+        if (pvpState.roomId) payload.roomId = pvpState.roomId;
+        callPvp('pvpCreateMatch', payload).then(function(res) {
             pvpState._creatingMatch = false;
             var matchId = res && res.data && res.data.matchId;
             if (!matchId) throw new Error('NO_MATCH');
             if (pvpState.lobbyDocId) {
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+                removeMyLobbyEntry(db, pvpState.lobbyDocId);
                 pvpState.lobbyDocId = null;
             }
             pvpState.matchId = matchId;
@@ -1464,6 +1507,7 @@
                 if (data[oppKey] && data[oppKey].name) pvpState.opponentName = String(data[oppKey].name);
                 if (data[myKey] && data[myKey].name) pvpState.myName = String(data[myKey].name);
                 pvpState.matchGuest = data.guestMatch === true;
+                pvpState.matchPrivateRoom = !!data.privateRoomId;
                 pvpState.myStampGuest = !!(data[myKey] && data[myKey].guest === true);
 
                 pvpState.myScore = data[myKey].score;
@@ -1543,11 +1587,11 @@
                             if (opA[fi] && opA[fi].won) oppQWins++;
                         }
                         if (data.forfeitReason === 'manual_leave' && myQWins > oppQWins) {
-                            renderForfeitScreen(true, 'Your opponent left the match. You win!');
+                            renderForfeitScreen(true, 'Your opponent left the match. You win!', data);
                         } else if (data.forfeitReason === 'manual_leave') {
-                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.');
+                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.', data);
                         } else {
-                            renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.');
+                            renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.', data);
                         }
                         scheduleMatchUnsub(12000);
                     }
@@ -1834,7 +1878,8 @@
         var line = document.getElementById('pvpRewardLine');
         if (line && reward && !line.getAttribute('data-set')) {
             line.setAttribute('data-set', '1');
-            if (reward.points > 0) line.textContent = '+' + reward.points + ' XP';
+            if (matchData.privateRoomId) line.textContent = 'Private room battle: no XP, badges or other rewards';
+            else if (reward.points > 0) line.textContent = '+' + reward.points + ' XP';
             else if (reward.outcome === 'void') line.textContent = 'No XP for this match';
             else line.textContent = 'Match recorded';
         }
@@ -1847,6 +1892,9 @@
                     var d = doc.data() || {};
                     var wins = d.pvpWins || 0;
                     var losses = d.pvpLosses || 0;
+                    if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid && typeof d.pvpBadgeWins === 'number') {
+                        currentUser.pvpBadgeWins = d.pvpBadgeWins;
+                    }
                     if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid) {
                         currentUser.pvpWins = wins;
                         currentUser.pvpLosses = losses;
@@ -1856,6 +1904,26 @@
             }
         }
         if (matchData.rewardsGranted) scheduleMatchUnsub(0);
+    }
+
+    // Private rooms: say whether this match counted on the PvP leaderboard.
+    // The server stamps privateRanked when the match is created; only true is Ranked.
+    // privatePairCapped: the room match would have been ranked, but these two
+    // players already had 3 ranked matches today, so it is played as unranked.
+    function pvpRoomModeNote(matchData) {
+        if (!matchData || !matchData.privateRoomId) return '';
+        var ranked = matchData.privateRanked === true;
+        var capped = !ranked && matchData.privatePairCapped === true;
+        if (capped) {
+            return '<div id="pvpRoomModeResult" data-mode="unranked" data-reason="pair-cap" style="display:inline-block;padding:5px 12px;border-radius:999px;font-size:0.75rem;font-weight:800;margin-bottom:12px;background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;">' +
+                '🎮 UNRANKED · not counted: you two already played 3 ranked matches today' +
+                '</div><br>';
+        }
+        return '<div id="pvpRoomModeResult" data-mode="' + (ranked ? 'ranked' : 'unranked') + '" style="display:inline-block;padding:5px 12px;border-radius:999px;font-size:0.75rem;font-weight:800;margin-bottom:12px;' +
+            (ranked ? 'background:rgba(247,147,26,0.18);border:1px solid var(--accent,#f7931a);color:var(--accent,#f7931a);'
+                    : 'background:rgba(148,163,184,0.15);border:1px solid #64748b;color:#cbd5e1;') + '">' +
+            (ranked ? '🏆 RANKED · counted on the PvP leaderboard' : '🎮 UNRANKED · casual, not on the leaderboard') +
+            '</div><br>';
     }
 
     // =============================================
@@ -1903,6 +1971,7 @@
                 '<div style="font-size:4rem;margin-bottom:12px;">' + resultEmoji + '</div>' +
                 '<h1 style="color:' + resultColor + ';font-size:2.2rem;margin:0 0 4px;letter-spacing:3px;">' + resultText + '</h1>' +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:12px;">' + resultSubtext + '</div>' +
+                pvpRoomModeNote(matchData) +
                 pvpGuestResultNote(iWon, isDraw, myData.score) +
                 pvpScoreBar(myData.score, oppData.score, pvpState.opponentName) +
                 // Player cards with result labels
@@ -1940,12 +2009,12 @@
         // Cleanup lobby doc
         var db = getDb();
         if (db && pvpState.lobbyDocId) {
-            db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+            removeMyLobbyEntry(db, pvpState.lobbyDocId);
             pvpState.lobbyDocId = null;
         }
     }
 
-    function renderForfeitScreen(iWin, message) {
+    function renderForfeitScreen(iWin, message, matchData) {
         var overlay = document.getElementById('pvpOverlay');
         if (!overlay) return;
         var emoji = iWin ? '🏆' : '🚪';
@@ -1956,6 +2025,7 @@
                 '<div style="font-size:4rem;margin-bottom:16px;">' + emoji + '</div>' +
                 '<h1 style="color:' + color + ';font-size:1.8rem;margin:0 0 12px;letter-spacing:2px;">' + title + '</h1>' +
                 '<div style="color:var(--text-muted);font-size:0.95rem;margin-bottom:12px;line-height:1.6;">' + message + '</div>' +
+                pvpRoomModeNote(matchData) +
                 '<div id="pvpRewardLine" style="color:var(--accent);font-weight:800;margin-bottom:20px;min-height:1.2em;"></div>' +
                 '<div style="display:flex;gap:12px;justify-content:center;">' +
                     '<button type="button" class="pvp-btn" aria-label="Rematch, return to the lobby" onclick="exitPVPMode(true);enterPVPMode();" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;">Rematch</button>' +
@@ -1984,6 +2054,8 @@
     // PVP BADGE CHECKING
     // =============================================
     function checkPVPBadges() {
+        // Private room matches give no badges, so no "Badge Earned" toast after one.
+        if (pvpState.matchPrivateRoom === true) return;
         var counted = serverPvpWins();
         if (!counted) return;
         PVP_BADGE_DEFS.forEach(function(b) {
@@ -2050,7 +2122,7 @@
             var db = getDb();
             if (db) {
                 // Use non-async delete — best effort on tab close
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+                removeMyLobbyEntry(db, pvpState.lobbyDocId);
             }
         }
     });

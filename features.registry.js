@@ -2700,9 +2700,100 @@
         appKnowledge: appKnowledge,
         appKnowledgeFor: appKnowledgeFor,
         userContext: userContext,
-        wrapUnified: wrapUnified
+        wrapUnified: wrapUnified,
+        tctvCh22CopyLive: tctvCh22CopyLive,
+        tctvCh22Rewrite: tctvCh22Rewrite
     };
 
+    // TCTV channel 22 "BQ Originals" (Premium only) ships with Premium on
+    // Jan 3, 2027. Until then the FAQ, search and Nacho copy keeps saying
+    // 21 channels. Launch gate: Jan 3, 2027 12:00 AM ET. Staging and preview
+    // hosts show the new copy early so QA can check it.
+    var TCTV_CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+    // Early access before Jan 3 fails closed: only the staging Firebase
+    // project or an explicit staging host. bitcoin-quest.pages.dev and its
+    // preview subdomains serve live and never unlock early.
+    function tctvCh22StagingHost(h) {
+        if (!h) return false;
+        h = String(h).toLowerCase().replace(/\.+$/, '');
+        if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
+        if (h === 'dev.bitcoineducation.quest' || h === 'bq-staging.pages.dev') return true;
+        if (/\.bq-staging\.pages\.dev$/.test(h)) return true;
+        if (h === 'bitcoin-quest-staging.web.app' || h === 'bitcoin-quest-staging.firebaseapp.com') return true;
+        return h === 'localhost' || h === '127.0.0.1';
+    }
+    function tctvCh22CopyLive(nowMs) {
+        var now = typeof nowMs === 'number' ? nowMs : Date.now();
+        if (now >= TCTV_CH22_LAUNCH_MS) return true;
+        try {
+            var h = (typeof location !== 'undefined' && location && location.hostname) || '';
+            h = String(h).toLowerCase().replace(/\.+$/, '');
+            if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
+            var cfg = (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) || (typeof window !== 'undefined' && window && window.FIREBASE_CONFIG) || null;
+            if (cfg && cfg.projectId === 'bitcoin-quest-staging') return true;
+            if (tctvCh22StagingHost(h)) return true;
+        } catch (e) {}
+        return false;
+    }
+    function tctvCh22Rewrite(text) {
+        if (typeof text !== 'string') return text;
+        if (text.indexOf('21 channels') === -1 && text.indexOf('21 curated channels') === -1) return text;
+        return text.replace('across 21 channels.', 'across 22 channels, including channel 22, BQ Originals, which is for Premium members.')
+            .replace('21 channels of', '22 channels of')
+            .replace('streams 21 curated channels', 'streams 22 curated channels');
+    }
+    // The Nacho tip "Timechain TV streams 21 curated channels 24/7" lives in
+    // nacho.js TIPS, which is private to the bundle, so rewrite it where it is
+    // shown: #nacho-text. Same Jan 3 launch gate as the FAQ and search copy.
+    function tctvCh22FixNachoTip() {
+        if (typeof document === 'undefined' || !document.getElementById) return;
+        var el = document.getElementById('nacho-text');
+        if (!el || typeof el.innerHTML !== 'string' || el.innerHTML.indexOf('streams 21 curated channels') === -1) return;
+        if (!tctvCh22CopyLive()) return;
+        el.innerHTML = tctvCh22Rewrite(el.innerHTML);
+    }
+    function tctvCh22WatchNachoTip() {
+        if (typeof document === 'undefined' || typeof MutationObserver === 'undefined' || !document.documentElement) return;
+        tctvCh22FixNachoTip();
+        new MutationObserver(tctvCh22FixNachoTip).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    }
+    function tctvCh22ApplyCopy() {
+        if (!tctvCh22CopyLive()) return;
+        var s, k, f;
+        for (s = 0; s < BQ_FAQ.length; s++) {
+            var items = BQ_FAQ[s] && BQ_FAQ[s].items || [];
+            for (k = 0; k < items.length; k++) {
+                if (items[k] && typeof items[k].a === 'string') items[k].a = tctvCh22Rewrite(items[k].a);
+            }
+        }
+        for (f = 0; f < FEATURES.length; f++) {
+            var ft = FEATURES[f];
+            if (!ft) continue;
+            if (typeof ft.desc === 'string') ft.desc = tctvCh22Rewrite(ft.desc);
+            if (typeof ft.kw === 'string' && ft.kw.indexOf('21 channels') !== -1) ft.kw = ft.kw.replace('21 channels', '22 channels bq originals premium');
+            if (ft.guide && typeof ft.guide.desc === 'string') ft.guide.desc = tctvCh22Rewrite(ft.guide.desc);
+        }
+        var lists = [typeof BQ_LEARN_MENU !== 'undefined' ? BQ_LEARN_MENU : null, typeof BQ_EXPLORE_APPS !== 'undefined' ? BQ_EXPLORE_APPS : null];
+        for (var l = 0; l < lists.length; l++) {
+            var arr = lists[l];
+            if (!arr || typeof arr !== 'object') continue;
+            var stack = [arr];
+            while (stack.length) {
+                var node = stack.pop();
+                if (Array.isArray(node)) { for (var m = 0; m < node.length; m++) stack.push(node[m]); continue; }
+                if (!node || typeof node !== 'object') continue;
+                if (typeof node.desc === 'string') node.desc = tctvCh22Rewrite(node.desc);
+                for (var key in node) {
+                    if (Object.prototype.hasOwnProperty.call(node, key) && node[key] && typeof node[key] === 'object') stack.push(node[key]);
+                }
+            }
+        }
+    }
+    try { tctvCh22ApplyCopy(); } catch (e) {}
+    try { tctvCh22WatchNachoTip(); } catch (e) {}
+
+    // Same Jan 3 gate, shared with the channel 22 client (tctv-bq-originals-channel.js).
+    win.tctvCh22CopyLive = tctvCh22CopyLive;
     win.FEATURE_REGISTRY = FEATURES;
     win.BQ_FAQ = BQ_FAQ;
     win.bqSearchFaq = searchFaq;

@@ -234,7 +234,9 @@ service cloud.firestore {
         'lastTriviaDate', 'lastPollDate', 'lastQuestDate', 'triviaStreak',
         'purpleTickets', 'blueTickets', 'pollDays',
         'chatCount', 'dmCount', 'beatsUploads', 'articlesPublished',
-        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
+        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved',
+        // Badge-only PvP totals (public matches only). settlePvpMatch only.
+        'pvpBadgeWins', 'pvpBadgeWinStreak', 'pvpBadgeBestStreak', 'sfHashes', 'sfBlockSolver', 'sfContributions',
         'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'sparkCitizenCount', 'giftsSent', 'onboardingComplete',
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',
@@ -269,7 +271,11 @@ service cloud.firestore {
         'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
         'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
         // One-time daily-streak restore flag (server only; RLDA-92).
-        'outageStreakRestoredAt'
+        'outageStreakRestoredAt',
+        // Premium perks (server only): monthly streak freeze record, written by
+        // recordDailyVisit, and the Premium / Founders' flair, written by
+        // premium.js and recordDailyVisit. A client must not grant itself either.
+        'premiumStreakFreezes', 'premiumFlair'
       ];
     }
 
@@ -1515,7 +1521,13 @@ service cloud.firestore {
       allow read: if request.auth != null
                   && isAdmin();
       allow create: if clientWritesOk() && (request.auth != null
-                    && request.resource.data.reporterUid == request.auth.uid);
+                    && request.resource.data.reporterUid == request.auth.uid)
+                    // Private PvP room reports are written only by the server
+                    // (pvpRoomReport), which marks them serverWritten: true.
+                    // Clients cannot forge a room report or its context.
+                    && !request.resource.data.keys().hasAny([
+                         'source', 'contextMessages', 'contextCount', 'serverWritten',
+                         'roomId', 'roomCode', 'roomOwnerUid', 'messageId']);
     }
 
     // =============================================
@@ -1618,6 +1630,61 @@ service cloud.firestore {
                     && docId == request.auth.uid);
     }
 
+    // Private PvP rooms (Premium perk). Every write is server-side
+    // (pvpRoomCreate, pvpRoomJoin, pvpRoomLeave, pvpRoomClose, pvpRoomKick,
+    // pvpRoomReady, pvpRoomSendMessage): clients cannot create a room, take
+    // ownership, add members, post messages or plant a waiting entry.
+    // Members (and admins) can read.
+    function pvpRoomMember(roomId) {
+      return request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/pvp_private_rooms/$(roomId)).data.get('memberUids', []);
+    }
+    match /pvp_private_rooms/{roomId} {
+      allow read: if request.auth != null
+                  && (isAdmin() || request.auth.uid in resource.data.get('memberUids', []));
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || pvpRoomMember(roomId);
+        allow write: if false;
+      }
+
+      // Room battle queue. pvpRoomReady writes and deletes entries. A member
+      // may only bump lastSeen on their own entry, no faster than every 4s.
+      match /lobby/{uid} {
+        allow read: if isAdmin() || pvpRoomMember(roomId);
+        allow create, delete: if false;
+        allow update: if clientWritesOk() && (request.auth != null
+                      && uid == request.auth.uid
+                      && pvpRoomMember(roomId)
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen'])
+                      && request.resource.data.lastSeen is number
+                      && request.resource.data.lastSeen >= resource.data.lastSeen + 4000
+                      && request.resource.data.lastSeen <= request.time.toMillis() + 5000);
+      }
+    }
+    // Invite codes and the one-open-room-per-host marker: server-only.
+    match /pvp_room_codes/{code} {
+      allow read, write: if false;
+    }
+    match /pvp_room_owners/{uid} {
+      allow read, write: if false;
+    }
+
+    // Epoch Passes - Seasonal Rewards. Progress (claimed tiers) is readable
+    // by its owner only; claims and config are server-only. Season XP comes
+    // from users/{uid}/daily_points, which clients cannot write.
+    match /epoch_pass_progress/{docId} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+    match /epoch_pass_claims/{docId} {
+      allow read, write: if false;
+    }
+    match /epoch_pass_config/{docId} {
+      allow read, write: if false;
+    }
+
     // One lock per player pair, pointing at the pair's latest match
     // (pvpCreateMatch, M5). Server-only.
     match /pvp_pair_locks/{docId} {
@@ -1632,6 +1699,12 @@ service cloud.firestore {
     }
 
     match /pvp_rewards/{matchId} {
+      allow read, write: if false;
+    }
+
+    // Ranked private matches per pair per reward day (win-trading guard,
+    // pvpCreateMatch). Server-only.
+    match /pvp_private_ranked_pairs/{docId} {
       allow read, write: if false;
     }
 
@@ -2553,7 +2626,7 @@ service cloud.firestore {
     }
 
     function tctvStationOk(id) {
-      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials)$');
+      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials|bq-originals)$');
     }
 
     // TCTV public stats — 'views' (cumulative tune-ins) + 'peak' (all-time concurrent).
@@ -3313,6 +3386,33 @@ service cloud.firestore {
         && request.resource.data.optedIn == true;
       allow delete: if clientWritesOk() && (request.auth != null && request.auth.uid == uid);
     }
+
+    // Premium (functions/src/premium.js). Only the Admin SDK writes any of
+    // these. A player may read their own cosmetic allowance. Entitlements,
+    // orders, email-held entitlements, the Founders seat counter, webhook
+    // markers, review rows, rate limits, config and the allowance ledger are
+    // server-only.
+    // Server-only (Red Team L1-1): the doc holds Stripe ids and the frozen
+    // reason. Players read a summary through getPremiumStatus (and the
+    // users/{uid}.premium mirror); no client code reads this doc.
+    match /premium_entitlements/{uid} {
+      allow read, write: if false;
+    }
+    match /premium_allowance/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+    match /premium_email_entitlements/{docId} { allow read, write: if false; }
+    match /premium_orders/{docId} { allow read, write: if false; }
+    match /premium_counters/{docId} { allow read, write: if false; }
+    match /premium_events/{docId} { allow read, write: if false; }
+    match /premium_review/{docId} { allow read, write: if false; }
+    match /premium_rate/{docId} { allow read, write: if false; }
+    match /premium_config/{docId} { allow read, write: if false; }
+    match /premium_allowance_ledger/{docId} { allow read, write: if false; }
+    // Keyed-hash trial markers (card / canonical email) and admin revoke audit.
+    match /premium_trial_markers/{docId} { allow read, write: if false; }
+    match /premium_admin_audit/{docId} { allow read, write: if false; }
 
     match /reset_reminder_claims/{claimId} {
       allow read, write: if false;

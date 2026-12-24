@@ -159,6 +159,8 @@ const COSMETIC_EXACT = new Set([
     'set_tctv_complete', 'set_trails_complete', 'set_scholar_complete', 'set_miner_complete',
     'daily_1', 'daily_5', 'daily_10', 'daily_25', 'daily_50', 'daily_100',
     'tctv_satellite', 'tctv_couch_king',
+    // Premium perks: single-tier, granted by the server (verified) only.
+    'premium_member', 'premium_founders',
 ]);
 
 // These stay in the catalog with real XP, but nothing in this deploy writes the
@@ -534,6 +536,10 @@ function meets(rule, user, ctx) {
     const bag = ctx || {};
     if (src.type === 'counter') {
         let value = Number(badgeTiers.fieldValue(data, src.field) || 0);
+        // PvP win / streak badges read the badge-only totals (public matches
+        // only) once a player has them; absent = same as the public totals.
+        if (src.field === 'pvpWins' && typeof data.pvpBadgeWins === 'number') value = Number(data.pvpBadgeWins) || 0;
+        if (src.field === 'pvpBestStreak' && typeof data.pvpBadgeBestStreak === 'number') value = Number(data.pvpBadgeBestStreak) || 0;
         if (src.field === 'channelsVisited' && Array.isArray(data.visitedChannelsList)) {
             value = Math.max(value, data.visitedChannelsList.length);
         }
