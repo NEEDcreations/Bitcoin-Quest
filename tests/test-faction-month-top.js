@@ -85,6 +85,7 @@ function memoryDb(opts) {
             startAfter: function (s) { q.after = s; return api; },
             get: async function () {
                 if (name === 'users' && q.order === 'monthlyXP' && q.lim === 200 && o.failTopScan) throw new Error('scan unavailable');
+                if (name === 'users' && q.order === 'monthlyXP' && q.lim === 200 && o.hangTopScan) await o.hangTopScan();
                 let rows = Object.keys(store).filter(function (p) {
                     return p.indexOf(name + '/') === 0 && p.split('/').length === name.split('/').length + 1;
                 }).map(function (p) { return { id: p.split('/').pop(), path: p }; });
@@ -367,6 +368,81 @@ test('payouts, tickets, markers and history are identical with and without the f
     assert.strictEqual(a.value.paid, 9);
     assert.ok(withFeature.store['leaderboard_winners/2026-M12']);
     assert.strictEqual(withFeature.store['leaderboard_winners/2026-M12'].winners.length, 9);
+});
+
+function withGuard(promise, ms) {
+    let t;
+    const guard = new Promise(function (resolve) { t = setTimeout(function () { resolve('guard'); }, ms); });
+    return Promise.race([promise.then(function (v) { clearTimeout(t); return v; }), guard]);
+}
+
+function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+
+test('a read that never finishes still reaches the reset, with one failure logged and nothing saved', async function () {
+    const mem = memoryDb({ hangTopScan: function () { return new Promise(function () {}); } });
+    seedMonth(mem);
+    const r = await quiet(function () {
+        return withGuard(lb.settleXp(mem.db, admin, { period: 'monthly', now: MONTH_END, tickets: 100, factionSaveLimitMs: 200 }), 5000);
+    });
+    assert.notStrictEqual(r.value, 'guard', 'settleXp did not finish: the save has no time limit');
+    assert.strictEqual(r.value.paid, 9);
+    assert.ok(mem.store['users/ch01'].orangeTickets === 100, 'winners paid');
+    assert.strictEqual(mem.store['users/ch01'].monthlyXP, 0, 'XP reset');
+    assert.strictEqual(mem.store['users/hb01'].monthlyXP, 0, 'XP reset');
+    assert.strictEqual(mem.store['lb_prize_markers/xp_2026-M12'].status, 'complete');
+    assert.strictEqual(mem.store[SAVE], undefined, 'nothing saved');
+    const fails = r.lines.filter(function (l) { return l.indexOf('SAVE FAILED') !== -1; });
+    assert.strictEqual(fails.length, 1, 'one failure logged');
+    assert.ok(fails[0].indexOf('2026-M12') !== -1);
+    assert.ok(r.lines.every(function (l) { return l.indexOf('chban') === -1 && l.indexOf('CHBAN') === -1; }), 'no uid or name in logs');
+});
+
+test('a read that finishes after the limit writes nothing, and logs no second failure', async function () {
+    let release;
+    const gate = new Promise(function (resolve) { release = resolve; });
+    const mem = memoryDb({ hangTopScan: function () { return gate; } });
+    seedMonth(mem);
+    const r = await quiet(async function () {
+        const result = await withGuard(lb.settleXp(mem.db, admin, { period: 'monthly', now: MONTH_END, tickets: 100, factionSaveLimitMs: 200 }), 5000);
+        assert.notStrictEqual(result, 'guard', 'settleXp did not finish: the save has no time limit');
+        assert.strictEqual(mem.store['users/ch01'].monthlyXP, 0, 'XP reset');
+        release();
+        await sleep(300);
+        return result;
+    });
+    assert.strictEqual(mem.store[SAVE], undefined, 'late save wrote nothing');
+    const fails = r.lines.filter(function (l) { return l.indexOf('SAVE FAILED') !== -1; });
+    assert.strictEqual(fails.length, 1, 'no second failure logged');
+});
+
+test('a late read that fails after the limit is not an unhandled rejection', async function () {
+    let reject;
+    const gate = new Promise(function (resolve, rej) { reject = rej; });
+    const mem = memoryDb({ hangTopScan: function () { return gate; } });
+    seedMonth(mem);
+    const seen = [];
+    const onUnhandled = function (err) { seen.push(err); };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+        const r = await quiet(async function () {
+            const result = await withGuard(lb.settleXp(mem.db, admin, { period: 'monthly', now: MONTH_END, tickets: 100, factionSaveLimitMs: 200 }), 5000);
+            assert.notStrictEqual(result, 'guard', 'settleXp did not finish: the save has no time limit');
+            reject(new Error('late read failed'));
+            await sleep(300);
+        });
+        assert.strictEqual(seen.length, 0, 'unhandled rejection');
+        assert.strictEqual(r.lines.filter(function (l) { return l.indexOf('SAVE FAILED') !== -1; }).length, 1);
+        assert.strictEqual(mem.store[SAVE], undefined);
+    } finally {
+        process.removeListener('unhandledRejection', onUnhandled);
+    }
+});
+
+test('the default save limit is 60 seconds', function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'functions/src/lbPrizes.js'), 'utf8');
+    assert.ok(src.indexOf('const FACTION_SAVE_LIMIT_MS = 60000;') !== -1);
+    const idx = fs.readFileSync(path.join(__dirname, '..', 'functions/index.js'), 'utf8');
+    assert.strictEqual(idx.indexOf('factionSaveLimitMs'), -1, 'production caller does not set the limit');
 });
 
 test('rules keep the new collection server-only', function () {

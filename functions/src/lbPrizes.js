@@ -544,9 +544,37 @@ const FACTIONS = ['cyber_hornets', 'honey_badgers'];
 const FACTION_TOP = 10;
 const FACTION_PAGE = 200;
 const FACTION_MAX_PAGES = 100;
+const FACTION_SAVE_LIMIT_MS = 60000;
 
 // Never throws: a failed save is logged and the payout and reset carry on.
-async function saveFactionMonthTop(db, admin, periodKey) {
+// The save gets FACTION_SAVE_LIMIT_MS. Past that, settleXp carries on to the
+// reset, and the stopped save reads no more and writes nothing.
+async function saveFactionMonthTop(db, admin, periodKey, limitMs) {
+    const limit = Number(limitMs) > 0 ? Number(limitMs) : FACTION_SAVE_LIMIT_MS;
+    const state = { stopped: false };
+    let timer = null;
+    const work = saveFactionMonthTopNow(db, admin, periodKey, state);
+    // A save that fails after the limit must not be an unhandled rejection.
+    work.catch(function () {});
+    const late = new Promise(function (resolve) {
+        timer = setTimeout(function () {
+            state.stopped = true;
+            resolve('late');
+        }, limit);
+    });
+    try {
+        const result = await Promise.race([work, late]);
+        if (result === 'late') {
+            console.error('[MONTHLY RESET] faction month top ' + periodKey + ': SAVE FAILED, stopped after ' + limit + ' ms. Payout and XP reset carry on.');
+            return 'failed';
+        }
+        return result;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function saveFactionMonthTopNow(db, admin, periodKey, state) {
     const tag = '[MONTHLY RESET] faction month top ' + periodKey;
     try {
         const ref = db.collection(FACTION_MONTH_TOP).doc(periodKey);
@@ -561,7 +589,7 @@ async function saveFactionMonthTop(db, admin, periodKey) {
         let last = null;
         let pages = 0;
         let done = false;
-        while (!done && !full()) {
+        while (!done && !full() && !state.stopped) {
             if (++pages > FACTION_MAX_PAGES) throw new Error('stopped after ' + FACTION_MAX_PAGES + ' pages');
             let query = db.collection('users').orderBy('monthlyXP', 'desc').limit(FACTION_PAGE);
             if (last) query = query.startAfter(last);
@@ -604,18 +632,23 @@ async function saveFactionMonthTop(db, admin, periodKey) {
             });
             if (snap.size < FACTION_PAGE) break;
         }
+        if (state.stopped) return 'stopped';
         const counts = FACTIONS.map(function (f) { return f + ' ' + lists[f].length; }).join(', ');
         if (!lists.cyber_hornets.length && !lists.honey_badgers.length) {
             console.warn(tag + ': no faction players with monthly XP, nothing saved.');
             return 'empty';
         }
         // Create only: a save that is already there is never replaced.
+        // No await between this check and the create.
+        if (state.stopped) return 'stopped';
+        let creating;
         try {
-            await ref.create({
+            creating = ref.create({
                 periodKey: periodKey,
                 factions: lists,
                 savedAt: admin.firestore.FieldValue.serverTimestamp()
             });
+            await creating;
         } catch (err) {
             if (err && (err.code === 6 || /already exists/i.test(String(err.message || '')))) {
                 console.log(tag + ': saved by another run, kept.');
@@ -626,6 +659,7 @@ async function saveFactionMonthTop(db, admin, periodKey) {
         console.log(tag + ': saved (' + counts + ').');
         return 'saved';
     } catch (err) {
+        if (state.stopped) return 'stopped';
         console.error(tag + ': SAVE FAILED, payout and XP reset carry on. ' + (err && err.message ? err.message : err));
         return 'failed';
     }
@@ -654,7 +688,7 @@ async function settleXp(db, admin, opts) {
         legacyRefs: legacyRefs
     });
     if (result.action === 'pay') await writeXpHistory(db, admin, periodKey, result);
-    if (period === 'monthly') await saveFactionMonthTop(db, admin, periodKey);
+    if (period === 'monthly') await saveFactionMonthTop(db, admin, periodKey, src.factionSaveLimitMs);
     const reset = await zeroUserField(db, admin, field);
     return {
         periodKey: periodKey,
