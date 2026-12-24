@@ -15,6 +15,7 @@ async function test(name, fn) {
 }
 const pages = ['index.html', '404.html'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]);
 const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics'];
+const CH22 = 'Exclusive Timechain TV channel 22: [REDACTED]';
 
 function bannerBlock(h) {
     const start = h.indexOf('<button type="button" id="citadelTopBanner"');
@@ -24,8 +25,22 @@ function bannerBlock(h) {
 function perkTexts(block) {
     const a = block.indexOf('id="citadelTopBannerPerks"');
     assert.ok(a > 0, 'perks list present');
-    const list = block.slice(a, block.indexOf('</span></span>', a));
-    return [...list.matchAll(/<span role="listitem"[^>]*>([^<]*)<\/span>/g)].map((m) => m[1].trim());
+    const list = block.slice(a);
+    // Each item runs to its own closing </span>, allowing nested tags such as <wbr> and the decorative lock <span>.
+    const out = [];
+    const open = /<span role="listitem"[^>]*>/g;
+    let m;
+    while ((m = open.exec(list))) {
+        let depth = 1;
+        const tag = /<(\/?)span\b[^>]*>/g;
+        tag.lastIndex = m.index + m[0].length;
+        let t, end = -1;
+        while ((t = tag.exec(list))) { depth += t[1] ? -1 : 1; if (depth === 0) { end = t.index; break; } }
+        if (end < 0) break;
+        out.push(list.slice(m.index + m[0].length, end).replace(/<wbr\s*\/?>/gi, '').replace(/<span aria-hidden="true">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim());
+        open.lastIndex = end;
+    }
+    return out;
 }
 
 (async function () {
@@ -34,7 +49,7 @@ function perkTexts(block) {
             const b = bannerBlock(h);
             assert.ok(b.includes('id="citadelTopBannerPerks"'));
             assert.ok(b.indexOf('class="ctb-sub"') < b.indexOf('id="citadelTopBannerPerks"'), 'perks after the Jan 3 cue');
-            assert.ok(b.includes('class="ctb-title">Citadel<') && b.includes('class="ctb-status">Coming soon<'), 'Citadel title and Coming soon kept');
+            assert.ok(b.includes('class="ctb-title">Citadel Spark<') && b.includes('class="ctb-status">Coming soon<'), 'Citadel Spark title and Coming soon kept');
         });
         await test(f + ': leads with no maximum on sats claims', () => {
             assert.strictEqual(perkTexts(bannerBlock(h))[0], PERKS[0]);
@@ -42,10 +57,11 @@ function perkTexts(block) {
         await test(f + ': shows all 5 locked Jan 3 perks in order', () => {
             assert.deepStrictEqual(perkTexts(bannerBlock(h)).slice(0, 5), PERKS);
         });
-        await test(f + ': ends with AND MORE! (6 items total)', () => {
+        await test(f + ': Channel 22 item follows the 5 perks, then AND MORE! (7 items total)', () => {
             const t = perkTexts(bannerBlock(h));
-            assert.strictEqual(t.length, 6, JSON.stringify(t));
-            assert.strictEqual(t[5], 'AND MORE!');
+            assert.strictEqual(t.length, 7, JSON.stringify(t));
+            assert.strictEqual(t[5], CH22);
+            assert.strictEqual(t[6], 'AND MORE!');
         });
         await test(f + ': excludes hidden/unshipped perks (TCTV background audio) and unconfirmed branch perks', () => {
             const b = bannerBlock(h);
@@ -137,8 +153,8 @@ function perkTexts(block) {
                 assert.ok(m.perksScroll <= m.perksClient + 1, 'perks ' + m.perksScroll + ' > ' + m.perksClient);
                 assert.ok(m.rect.x >= 0 && m.rect.x + m.rect.w <= m.vw + 1, 'banner outside viewport ' + JSON.stringify(m.rect));
             });
-            await test(v.name + ' ' + v.width + 'x' + v.height + ': 5 perks + AND MORE! render, readable, not clipped', () => {
-                assert.deepStrictEqual(m.items.map((i) => i.text), ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics', 'AND MORE!']);
+            await test(v.name + ' ' + v.width + 'x' + v.height + ': 5 perks + Channel 22 + AND MORE! render, readable, not clipped', () => {
+                assert.deepStrictEqual(m.items.map((i) => i.text.replace(/^\uD83D\uDD12\s*/, '')), PERKS.concat([CH22, 'AND MORE!']));
                 for (const i of m.items) {
                     assert.ok(i.visible && i.w > 0 && i.h > 0, i.text + ' not visible');
                     assert.ok(!i.clipped, i.text + ' clipped');

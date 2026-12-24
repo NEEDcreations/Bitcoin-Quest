@@ -38,10 +38,13 @@ for (const [f, h] of pages) {
         const start = h.indexOf('<button type="button" id="citadelTopBanner"');
         const block = h.slice(start, h.indexOf('</button>', start));
         assert.ok(block.includes('🏰'));
-        assert.ok(block.includes('class="ctb-title">Citadel<'));
+        assert.ok(block.includes('class="ctb-title">Citadel Spark<'));
         assert.ok(block.includes('class="ctb-status">Coming soon<'));
         assert.ok(!/ongoing/i.test(block) && !/ongoing/i.test(h.match(/<button[^>]*id="citadelTopBanner"[^>]*>/)[0]), 'no Ongoing on the banner');
-        assert.ok(block.includes('January 3, 2027'));
+        // Launch-date switch (Dec 23): static subtitle is "Coming soon"; the inline script adds the date only when BQ_LAUNCH_DATE_PUBLIC is true.
+        assert.ok(block.includes('id="citadelTopBannerSub">Coming soon<'), 'static subtitle is Coming soon');
+        const sw = h.indexOf('window.BQ_LAUNCH_DATE_PUBLIC = true;');
+        assert.ok(sw > 0 && h.indexOf("s.textContent='Launches January 3, 2027'", sw) > sw, 'switch true adds the Jan 3 cue');
     });
     test(f + ': big full-width purple glowing style, desktop and mobile', () => {
         assert.ok(h.includes('#citadelTopBanner.citadel-top-banner { display:flex;'));
