@@ -8612,7 +8612,7 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
             const entSnap = snaps[1];
             const ent = entSnap && entSnap.exists ? (entSnap.data() || {}) : null;
             const isAdmin = !!(context.auth.token && context.auth.token.admin === true);
-            const refusal = nachoClosetPremium.closetBuyRefusal(ent, nowMs, isAdmin);
+            const refusal = nachoClosetPremium.closetBuyRefusal(ent, nowMs, isAdmin, userData);
             if (refusal) {
                 throw new functionsV1.https.HttpsError('permission-denied', nachoClosetPremium.REFUSAL_TEXT[refusal], { closetPremium: refusal });
             }

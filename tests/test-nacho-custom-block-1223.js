@@ -263,6 +263,27 @@ t('Premium gate: launch, paid, trial, referral week, free, unreadable, admin', (
     assert.strictEqual(p.closetBuyRefusal(null, L, true), null, 'admin claim');
     assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { trialUntilMs: L + D }), L, true), 'trial', 'admin on trial follows record');
 });
+t('Premium gate uses shared paidPremiumLifetime.isPaidPremium and excludes each unpaid case', () => {
+    const p = require(path.join(root, 'functions/src/nachoClosetPremium.js'));
+    const src = fs.readFileSync(path.join(root, 'functions/src/nachoClosetPremium.js'), 'utf8');
+    assert.ok(src.includes("require('./paidPremiumLifetime')"), 'calls the shared module');
+    assert.ok(src.includes('paidPremiumLifetime.isPaidPremium(ent, user, nowMs)'));
+    assert.ok(!/premiumSummaryLocal|summarize\(/.test(src.replace(/^\/\/.*$/gm, '')), 'no local copy');
+    const L = p.PREMIUM_LAUNCH_MS, D = 86400000;
+    const paid = { subscriptionUntilMs: L + 30 * D };
+    assert.strictEqual(p.closetBuyRefusal(paid, L, false, {}), null);
+    assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { frozen: true }), L, false, {}), 'not_premium', 'frozen');
+    assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { inTrial: true }), L, false, {}), 'trial', 'inTrial flag');
+    assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { subscriptionPlan: 'trial' }), L, false, {}), 'not_premium', 'plan named trial');
+    assert.strictEqual(p.closetBuyRefusal(paid, L, false, { premium: { plan: 'referral-week' } }), 'not_premium', 'mirror plan named referral');
+    assert.strictEqual(p.closetBuyRefusal({ founders: true, revoked: true }, L, false, {}), 'not_premium', 'revoked founder');
+    assert.strictEqual(p.closetBuyRefusal({ subscriptionUntilMs: L - 1, graceUntilMs: L + 3 * D }, L, false, {}), 'not_premium', 'unpaid grace after paid period ended');
+    assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { startsAtMs: L + D }), L, false, {}), 'not_premium', 'not started');
+    assert.strictEqual(p.closetBuyRefusal(paid, L, false, { ageUnder18: true }), 'not_premium', 'minor account');
+    assert.strictEqual(p.closetBuyRefusal(paid, L, true, { ageUnder18: true }), null, 'admin rule unchanged');
+    assert.strictEqual(p.closetBuyRefusal(Object.assign({}, paid, { referralWeek: true }), L, true, {}), 'referral_week', 'admin on referral week follows record');
+    assert.strictEqual(p.closetBuyRefusal(undefined, L, true, {}), 'unreadable', 'admin still fails closed on unreadable');
+});
 t('server purchase reads the entitlement inside the transaction before charging', () => {
     const src = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
     const s = src.indexOf('exports.spendTickets = ');
