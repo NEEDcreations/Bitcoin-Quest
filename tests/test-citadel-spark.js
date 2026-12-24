@@ -182,7 +182,7 @@ test('index.html and 404.html load citadel-spark.js and tag the Citadel row', ()
 test('Waitlist page: Citadel Spark arrives copy, no back/offline wording', () => {
     const h = read('waitlist.html');
     assert.ok(h.includes('<h1>Your Citadel starts January 3.</h1>'));
-    assert.ok(h.includes('Anyone can collect the basic Citadel parts with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.'));
+    assert.ok(h.includes('Anyone can collect the basic Citadel parts, the Walls and Node Tower, with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.'));
     assert.ok(h.includes('placeholder="Your email"'));
     assert.ok(h.includes('>Save my spot</button>'));
     assert.ok(!/No spam/i.test(h));

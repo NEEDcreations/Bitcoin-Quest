@@ -4992,7 +4992,7 @@ function _renderNookHistory() {
 // so a wrong device clock cannot reveal it early. Staging can open early with
 // the server flag; a device cannot.
 var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2895';
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2896';
 function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {

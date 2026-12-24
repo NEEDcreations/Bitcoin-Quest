@@ -204,7 +204,7 @@
             { id: 'support-project', q: 'How can I support the project?', a: 'We are an independent project built by Bitcoiners, for Bitcoiners, and funded by the community. You can send a Lightning tip with the donate button at the top of the home screen (spontaneousleopard54@zeuspay.com), send on-chain bitcoin from the donate page, use the fiat options listed there, or support the Geyser campaign at geyser.fund/project/bitcoineducationarchive. Every satoshi counts. Thank you for being part of the archive.' }
         ]},
         { id: 'citadel-spark', title: 'Citadel Spark', items: [
-            { id: 'what-is-citadel-spark', q: 'What is Citadel Spark?', a: 'We\'re building Citadels. Citadel Spark arrives January 3, 2027. Anyone can collect the basic Citadel parts with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later. The Citadel modal and the More quests row say LAUNCHING JANUARY 3, 2027.' },
+            { id: 'what-is-citadel-spark', q: 'What is Citadel Spark?', a: 'We\'re building Citadels. Citadel Spark arrives January 3, 2027. Anyone can collect the basic Citadel parts, the Walls and Node Tower, with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later. The Citadel modal and the More quests row say LAUNCHING JANUARY 3, 2027.' },
             { id: 'citadel-waitlist', q: 'How do I get a heads-up when the Citadel gates open?', a: 'Open the Waitlist or the Citadels tab and sign up if you want a heads-up when the gates open. The teaser plays when you press play, with sound on. A short Citadel Spark survey is also in the app. Eligible signed-in accounts get 25 Orange Tickets, once, for sending it.' }
         ]},
         { id: 'account', title: 'Account & Security', items: [
@@ -426,7 +426,7 @@
             openFns: ['openRaidHub', 'showQuestHub'] }),
         R({ id: 'citadel', title: 'Citadel Spark', group: 'Quests', term: 'citadel', priority: 80,
             kw: 'citadel spark waitlist january 3 2027 orange tickets parts gates teaser survey',
-            desc: "We're building Citadels. Citadel Spark arrives January 3, 2027. Anyone can collect the basic Citadel parts with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.",
+            desc: "We're building Citadels. Citadel Spark arrives January 3, 2027. Anyone can collect the basic Citadel parts, the Walls and Node Tower, with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.",
             how: 'Open the Waitlist or the Citadels tab and sign up if you want a heads-up when the gates open. The teaser plays when you press play, with sound on. The Citadel modal and the More quests row say LAUNCHING JANUARY 3, 2027.',
             follow: 'Want to spend tickets in the Nook today instead?',
             hash: 'app/citadel', aliases: ['citadel', 'citadel-spark', 'waitlist', 'citadels'], kind: 'quest', arg: 'citadel', questTab: 'citadel' }),
