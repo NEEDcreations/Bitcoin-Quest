@@ -339,6 +339,54 @@ test('client: after Jan 3 a signed-in player sees the shop only when the server 
     }
 });
 
+test('client: shop file fails to load, Try again adds a fresh script tag and the shop opens', async function () {
+    const code = loadQuestsGate();
+    const page = [];
+    let rendered = 0;
+    function El(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.style = {}; this.attrs = {}; this.parentNode = null; }
+    El.prototype.setAttribute = function (k, v) { this.attrs[k] = v; };
+    El.prototype.addEventListener = function (t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); };
+    El.prototype.appendChild = function (c) { this.children.push(c); return c; };
+    El.prototype.fire = function (t) { (this.listeners[t] || []).slice().forEach(function (f) { f({}); }); };
+    const pageBody = {
+        appendChild: function (c) { c.parentNode = pageBody; page.push(c); return c; },
+        removeChild: function (c) { page.splice(page.indexOf(c), 1); c.parentNode = null; return c; },
+    };
+    const body = new El('div');
+    body.isConnected = true;
+    Object.defineProperty(body, 'innerHTML', { get: function () { return ''; }, set: function () { body.children = []; } });
+    const sandbox = {
+        Date: { now: function () { return OPENS + 1000; }, UTC: Date.UTC },
+        window: { location: { hostname: 'bitcoin-quest.app' }, _questHubTab: 'citadel', CitadelSpark: { renderTab: function () { body.children = []; return true; } } },
+        document: { querySelector: function () { return page[0] || null; }, createElement: function (t) { return new El(t); }, body: pageBody },
+        console: console, __body: body,
+    };
+    const retryButton = function () {
+        const box = body.children[0];
+        return box && box.attrs['data-cs-load-failed'] ? box.children[1] : null;
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(code + '\n_renderCitadelTab(__body);', sandbox);
+    const first = page[0];
+    assert.ok(first && first.tag === 'script');
+    first.fire('error');
+    assert.strictEqual(page.length, 0, 'failed tag taken off the page');
+    assert.ok(retryButton(), 'Try again shown');
+    retryButton().fire('click');
+    assert.strictEqual(page.length, 1, 'one fresh tag');
+    assert.notStrictEqual(page[0], first);
+    // Loads but defines nothing: also dropped, and can be tried again.
+    page[0].fire('load');
+    assert.strictEqual(page.length, 0);
+    retryButton().fire('click');
+    sandbox.window.CitadelShop = { status: null, resetProbe: function () {}, render: function () { rendered++; },
+        probe: function () { this.status = { open: true }; return Promise.resolve(this.status); } };
+    page[0].fire('load');
+    await new Promise(function (r) { setImmediate(r); });
+    assert.strictEqual(rendered, 1, 'shop opens after the retry');
+    assert.strictEqual(retryButton(), null);
+});
+
 // ---------- rules, deletion, app check, kill switch ----------
 test('rules: quiz collections deny all client access; users.citadel is server-only', function () {
     const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');

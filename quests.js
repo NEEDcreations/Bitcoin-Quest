@@ -5059,6 +5059,12 @@ function _renderCitadelTab(body) {
         window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
         return;
     }
+    // A failed script tag never loads again, so take it off the page. The next
+    // Try again (or tab open) then adds a fresh one.
+    var dropScript = function () {
+        if (s && s.parentNode) s.parentNode.removeChild(s);
+        showFailed();
+    };
     var s = document.querySelector('script[src="' + CITADEL_SHOP_SRC + '"]');
     if (!s) {
         s = document.createElement('script');
@@ -5068,9 +5074,9 @@ function _renderCitadelTab(body) {
     }
     s.addEventListener('load', function () {
         if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
-        else showFailed();
+        else dropScript();
     });
-    s.addEventListener('error', function () { showFailed(); });
+    s.addEventListener('error', dropScript);
 }
 
 // ── CHARITY TAB ──
