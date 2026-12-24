@@ -15,7 +15,7 @@
         checkout_paused: 'Checkout is paused right now.',
         kill_switch: 'Bitcoin Quest is offline for maintenance, so checkout is paused. Please try again later.',
         terms_required: 'Please tick the box to agree to the terms.',
-        auto_renew_required: 'Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime or pay in bitcoin.',
+        auto_renew_required: 'Tick the auto-renew box to start a Monthly or Yearly plan. Prefer no renewal? Pick Founders\' Lifetime.',
         founders_sold_out: "Founders' Lifetime is sold out.",
         founders_busy: 'All remaining Founders seats are being checked out right now. Try again in a few minutes.',
         hold_exists: 'You already have a Founders checkout open. Finish it or try again in a few minutes.',
