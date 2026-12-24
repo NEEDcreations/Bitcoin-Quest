@@ -2244,7 +2244,7 @@ function bindChatChildKeys() {
 }
 
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, #profilePicViewer, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
