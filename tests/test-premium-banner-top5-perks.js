@@ -15,7 +15,7 @@ async function test(name, fn) {
 }
 const pages = ['index.html', '404.html'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]);
 const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics'];
-const CH22 = 'Channel 22: [REDACTED]';
+const CH22 = 'Exclusive Timechain TV channel 22: [REDACTED]';
 
 function bannerBlock(h) {
     const start = h.indexOf('<button type="button" id="citadelTopBanner"');
@@ -49,7 +49,7 @@ function perkTexts(block) {
             const b = bannerBlock(h);
             assert.ok(b.includes('id="citadelTopBannerPerks"'));
             assert.ok(b.indexOf('class="ctb-sub"') < b.indexOf('id="citadelTopBannerPerks"'), 'perks after the Jan 3 cue');
-            assert.ok(b.includes('class="ctb-title">Citadel<') && b.includes('class="ctb-status">Coming soon<'), 'Citadel title and Coming soon kept');
+            assert.ok(b.includes('class="ctb-title">Citadel Spark<') && b.includes('class="ctb-status">Coming soon<'), 'Citadel Spark title and Coming soon kept');
         });
         await test(f + ': leads with no maximum on sats claims', () => {
             assert.strictEqual(perkTexts(bannerBlock(h))[0], PERKS[0]);

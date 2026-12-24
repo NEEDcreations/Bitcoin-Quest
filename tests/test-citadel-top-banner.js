@@ -38,7 +38,7 @@ for (const [f, h] of pages) {
         const start = h.indexOf('<button type="button" id="citadelTopBanner"');
         const block = h.slice(start, h.indexOf('</button>', start));
         assert.ok(block.includes('🏰'));
-        assert.ok(block.includes('class="ctb-title">Citadel<'));
+        assert.ok(block.includes('class="ctb-title">Citadel Spark<'));
         assert.ok(block.includes('class="ctb-status">Coming soon<'));
         assert.ok(!/ongoing/i.test(block) && !/ongoing/i.test(h.match(/<button[^>]*id="citadelTopBanner"[^>]*>/)[0]), 'no Ongoing on the banner');
         assert.ok(block.includes('January 3, 2027'));
