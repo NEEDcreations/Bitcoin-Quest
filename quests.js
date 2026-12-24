@@ -4443,6 +4443,10 @@ function _renderNookShop() {
     _nookLoadCatalog();
     var el = document.getElementById('nookTabContent');
     if (!el) return;
+    setTimeout(function() {
+        var cs = document.getElementById('nachoClosetShop');
+        if (cs && typeof window.renderNachoClosetShop === 'function') window.renderNachoClosetShop(cs);
+    }, 0);
     var u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {};
     var tickets = u.orangeTickets || 0;
     var pts = Math.max(0, _spendableXp(u));
@@ -4564,6 +4568,9 @@ function _renderNookShop() {
         html += rowHtml;
     });
     html += '</div>';
+
+    // ─── Nacho's Closet items (same picker as the closet, try-on before buying) ───
+    html += '<div id="nachoClosetShop" style="margin:14px 0 8px;"></div>';
 
     // ─── Raffle ───
     html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Monthly Raffle ───</div>';

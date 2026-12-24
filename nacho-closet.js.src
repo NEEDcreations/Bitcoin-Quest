@@ -1,561 +1,1574 @@
 // © 2024-2026 603BTC LLC. All rights reserved.
 // This code is proprietary. See LICENSE file. Do not copy or redistribute.
 // =============================================
-// 🦌 Nacho's Closet — Collectible Outfits & Accessories
-// Unlock items as your friendship with Nacho grows!
-
-// Multi-equip storage: { hat: 'itemId', shirt: 'itemId', glasses: 'itemId' }
-function getEquippedItems() {
-    try {
-        var data = JSON.parse(localStorage.getItem('btc_nacho_equipped_multi') || '{}');
-        return data;
-    } catch(e) { return {}; }
-}
-
-function getEquippedItem() {
-    var multi = getEquippedItems();
-    return Object.values(multi)[0] || localStorage.getItem('btc_nacho_equipped') || null;
-}
+// 🦌 Nacho's Closet — picker, try-on, colors, Nook closet shop
+// Source of truth: this file (nacho-closet.js.src). build.sh minifies it
+// into nacho-closet.js (terser --compress passes=2 --mangle).
+// New items, prices, odds, colors and sale windows: nacho-closet-catalog.js
+// (copied from functions/src/nachoClosetCatalog.js by build.sh).
 // =============================================
 
-(function() {
-
-// ---- Collectible Items ----
-// RULE: Use the ITEM emoji (not a face wearing it). Position realistically ON Nacho's body.
-const NACHO_ITEMS = [
-    // Level 1 — Just Met (1+ interactions)
-    { id: 'orange_scarf', category: 'shirt', name: 'Bitcoin Scarf', emoji: '🧣', desc: 'A cozy orange scarf with the ₿ symbol.', level: 1, overlay: { top: '68%', left: '50.5%', transform: 'translateX(-50%)', fontSize: '1.8em' }, hidden: false, colorable: true },
-    { id: 'sunglasses', category: 'glasses', name: 'Cool Shades', emoji: '🕶️', desc: 'Sunglasses so cool, even the blockchain can\'t see through them.', level: 1, overlay: { top: '43%', left: '50%', transform: 'translateX(-50%)', fontSize: '1.4em' }, hidden: false },
-    { id: 'bowtie', category: 'shirt', name: 'Fancy Bowtie', emoji: '🎀', desc: 'A dapper bowtie for a distinguished buck. Class and sats.', level: 1, overlay: { top: '64%', left: '50%', transform: 'translateX(-50%)', fontSize: '1.3em' }, hidden: false, colorable: true },
-
-    // Level 2 — Getting Acquainted (10+ interactions)
-    { id: 'mining_helmet', category: 'hat', name: 'Mining Helmet', emoji: '⛑️', desc: 'A safety helmet for a hardworking miner. Ready to find the next block!', level: 2, overlay: { top: '5%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.2em' }, hidden: false },
-    { id: 'lightning_chain', category: 'glasses', name: 'Lightning Chain', emoji: '⚡', desc: 'A chain necklace with a Lightning bolt pendant.', level: 2, overlay: { top: '65%', left: '50%', transform: 'translateX(-50%)', fontSize: '1.4em' }, hidden: false },
-    { id: 'party_hat', category: 'hat', name: 'Party Hat', emoji: '🎉', desc: 'Every day is a party when you\'re stacking sats!', level: 2, overlay: { top: '2%', left: '58%', transform: 'translateX(-50%) rotate(15deg)', fontSize: '1.8em' }, hidden: false, colorable: true },
-
-    // Level 3 — Good Friends (25+ interactions)
-    { id: 'hodl_hoodie', category: 'shirt', name: 'HODL Hoodie', emoji: '🧥', desc: 'A hoodie that says HODL on the back. For diamond-handed deer.', level: 3, overlay: { top: '72%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.2em' }, hidden: false, colorable: true },
-    { id: 'laser_eyes', category: 'glasses', name: 'Laser Eyes', emoji: '🔴', desc: 'The legendary Bitcoin laser eyes. Number go up!', level: 3, overlay: { top: '43%', left: '50.5%', transform: 'translateX(-50%)', fontSize: '0.9em', custom: '🔴  🔴' }, hidden: false },
-    { id: 'wizard_hat', category: 'hat', name: 'Wizard Hat', emoji: '🪄', desc: 'A mystical wizard hat. Nacho casts spells of financial sovereignty!', level: 3, overlay: { top: '-5%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.4em' }, hidden: false, colorable: true },
-    { id: 'crown', category: 'hat', name: 'Royal Crown', emoji: '👑', desc: 'Fit for the king of cryptocurrency. There is no second best!', level: 3, overlay: { top: '3%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.2em' }, hidden: false },
-
-    // Level 4 — Close Friends (50+ interactions)
-    { id: 'steak', category: 'glasses', name: 'Proof of Steak', emoji: '🥩', desc: 'A juicy steak for a hardworking buck. Proof of Steak > Proof of Stake!', level: 4, overlay: { top: '58%', right: '-18%', fontSize: '1.8em', transform: 'rotate(20deg)' }, hidden: false },
-    { id: 'diamond_hooves', category: 'glasses', name: 'Diamond Hooves', emoji: '💎', desc: 'Diamond hooves for a deer with diamond hands. Never selling!', level: 4, overlay: { bottom: '2%', left: '50%', transform: 'translateX(-50%)', fontSize: '1.4em', custom: '💎💎' }, hidden: false },
-    { id: 'astronaut', category: 'hat', name: 'Moon Helmet', emoji: '🪖', desc: 'To the moon! A space helmet for the ultimate HODLer.', level: 4, overlay: { top: '8%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.8em' }, hidden: false },
-    { id: 'cape_permanent', category: 'shirt', name: 'Hero Cape', emoji: '🦸', desc: 'A permanent cape for a Bitcoin hero. Earned, not given!', level: 4, overlay: { top: '55%', right: '-15%', fontSize: '2.4em', transform: 'rotate(-12deg)' }, hidden: false, colorable: true },
-
-    // Level 5 — Best Buds (100+ interactions) — HIDDEN until unlocked!
-    { id: 'golden_antlers', category: 'hat', name: '???', emoji: '✨', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, overlay: { top: '0.5%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.4em' }, hidden: true, revealName: 'Golden Antlers', revealEmoji: '✨', revealDesc: 'Antlers plated in pure gold. Only the closest friends get to see these shine!' },
-    { id: 'satoshi_cloak', category: 'shirt', name: '???', emoji: '🧥', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, overlay: { top: '68%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.4em' }, hidden: true, revealName: 'Satoshi\'s Cloak', revealEmoji: '🧥', revealDesc: 'A mysterious cloak worn by Satoshi himself. Legend says it grants anonymity to any deer who wears it.' },
-    { id: 'flame_aura', category: 'glasses', name: '???', emoji: '🔥', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, overlay: { top: '25%', left: '50%', transform: 'translateX(-50%)', fontSize: '3.5em' }, hidden: true, revealName: 'Flame Aura', revealEmoji: '🔥', revealDesc: 'A blazing aura of pure Bitcoin energy. The ultimate flex for Nacho\'s best friend!' },
-    { id: 'rainbow_antlers', category: 'hat', name: '???', emoji: '🌈', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, overlay: { top: '2%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.8em' }, hidden: true, revealName: 'Rainbow Antlers', revealEmoji: '🌈', revealDesc: 'Prismatic rainbow antlers that shimmer in every color. Legendary!' },
-
-    // Secret — Easter egg only
-    { id: 'bitcoin_eyes', category: 'glasses', name: '???', emoji: '₿', desc: 'How do you find this one?', level: 1, overlay: { top: '43%', left: '50.5%', transform: 'translateX(-50%)', fontSize: '1.2em', custom: '₿  ₿' }, hidden: true, revealName: 'Bitcoin Eyes', revealEmoji: '₿', revealDesc: 'Eyes made of pure Bitcoin. You found the secret! Nacho sees everything in sats now.' },
-
-    // Seasonal — toggled via localStorage
-    { id: 'santa_hat', category: 'hat', name: 'Santa Hat', emoji: '🎅', desc: 'Ho ho HODL! A festive Santa hat for the holiday season.', level: 1, overlay: { top: '1%', left: '54%', transform: 'translateX(-50%) rotate(15deg)', fontSize: '2.2em' }, hidden: false, seasonal: 'december' },
-    { id: 'pumpkin', category: 'hat', name: 'Pumpkin Head', emoji: '🎃', desc: 'Spooky season! A jack-o-lantern for Halloween.', level: 1, overlay: { top: '8%', left: '50%', transform: 'translateX(-50%)', fontSize: '2.8em' }, hidden: false, seasonal: 'october' },
-    { id: 'halving_pickaxe', category: 'glasses', name: 'Golden Pickaxe', emoji: '⛏️', desc: 'A golden pickaxe to celebrate the halving! Limited edition.', level: 1, overlay: { top: '22%', right: '-15%', fontSize: '2.2em', transform: 'rotate(30deg)' }, hidden: false, seasonal: 'april' },
-];
-
-// ---- Inject CSS for overlay animations ----
-var closetStyle = document.createElement('style');
-closetStyle.textContent = `
-    @keyframes nachoEquipPop {
-        0% { transform: scale(0) rotate(-45deg); opacity: 0; }
-        50% { transform: scale(1.5) rotate(10deg); opacity: 1; }
-        70% { transform: scale(0.9) rotate(-5deg); }
-        100% { transform: scale(1) rotate(0deg); opacity: 1; }
-    }
-    @keyframes nachoEquipGlow {
-        0% { filter: drop-shadow(0 0 0px transparent); }
-        30% { filter: drop-shadow(0 0 12px rgba(247,147,26,0.8)); }
-        100% { filter: drop-shadow(0 0 4px rgba(247,147,26,0.3)); }
-    }
-    @keyframes nachoUnequip {
-        0% { transform: scale(1); opacity: 1; }
-        40% { transform: scale(1.3) rotate(15deg); opacity: 0.8; }
-        100% { transform: scale(0) rotate(-30deg); opacity: 0; }
-    }
-    @keyframes nachoItemFloat {
-        0%, 100% { transform: translateY(0); }
-        50% { transform: translateY(-3px); }
-    }
-    @keyframes nachoLaserPulse {
-        0%, 100% { opacity: 0.8; filter: drop-shadow(0 0 4px #ff0000); }
-        50% { opacity: 1; filter: drop-shadow(0 0 10px #ff0000) drop-shadow(0 0 20px #ff3300); }
-    }
-    @keyframes nachoSparkle {
-        0%, 100% { filter: drop-shadow(0 0 4px rgba(255,215,0,0.3)); }
-        50% { filter: drop-shadow(0 0 10px rgba(255,215,0,0.8)) drop-shadow(0 0 20px rgba(255,215,0,0.4)); }
-    }
-    @keyframes nachoCloakWave {
-        0%, 100% { transform: translateX(-50%) rotate(-2deg); }
-        50% { transform: translateX(-50%) rotate(2deg); }
-    }
-    .nacho-overlay-item {
-        position: absolute;
-        pointer-events: none;
-        z-index: 3;
-    }
-    .nacho-overlay-item.equipping {
-        animation: nachoEquipPop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards,
-                   nachoEquipGlow 0.8s ease-out forwards;
-    }
-    .nacho-overlay-item.unequipping {
-        animation: nachoUnequip 0.35s ease-in forwards;
-    }
-    .nacho-overlay-item.idle-float {
-        animation: nachoItemFloat 3s ease-in-out infinite;
-    }
-    .nacho-overlay-item.idle-laser {
-        animation: nachoLaserPulse 1.5s ease-in-out infinite;
-    }
-    .nacho-overlay-item.idle-sparkle {
-        animation: nachoSparkle 2s ease-in-out infinite;
-    }
-    .nacho-overlay-item.idle-wave {
-        animation: nachoCloakWave 4s ease-in-out infinite;
-    }
-`;
-document.head.appendChild(closetStyle);
-
-// ---- Get idle animation class for each item ----
-function getIdleAnimation(itemId) {
-    switch(itemId) {
-        case 'laser_eyes': return 'idle-laser';
-        case 'golden_antlers': return 'idle-sparkle';
-        case 'satoshi_cloak': return 'idle-wave';
-        case 'lightning_chain': return 'idle-float';
-        case 'diamond_hooves': return 'idle-sparkle';
-        default: return 'idle-float';
-    }
-}
-
-// ---- Get friendship level ----
-function getFriendLevel() {
-    var interactions = parseInt(localStorage.getItem('btc_nacho_interactions') || '0');
-    if (interactions >= 750) return 5;
-    if (interactions >= 350) return 4;
-    if (interactions >= 100) return 3;
-    if (interactions >= 10) return 2;
-    if (interactions >= 1) return 1;
-    return 0;
-}
-
-// ---- Get unlocked items ----
-function getUnlockedItems() {
-    var level = getFriendLevel();
-    return NACHO_ITEMS.filter(function(item) { return item.level <= level; });
-}
-
-// ---- Get equipped item (legacy single-item — now uses multi-equip above) ----
-
-// ---- Equip an item (with animation) ----
-window.equipNachoItem = function(itemId) {
-    if (!itemId) {
-        localStorage.removeItem('btc_nacho_equipped_multi');
-        renderNachoOverlay();
-        return;
-    }
-    
-    var level = getFriendLevel();
-    var item = NACHO_ITEMS.find(function(i) { return i.id === itemId; });
-    var spinUnlocked = JSON.parse(localStorage.getItem('btc_spin_closet_items') || '[]');
-    
-    if (item && item.level > level && spinUnlocked.indexOf(itemId) === -1) {
-        showToast('🔒 Need a higher friendship level to wear this!');
-        return;
-    }
-
-    var equipped = getEquippedItems();
-    var category = item ? item.category || 'misc' : 'misc';
-    var isEquipped = equipped[category] === itemId;
-
-    if (isEquipped) {
-        // Unequip
-        delete equipped[category];
-        if (typeof forceShowBubble === 'function') forceShowBubble('Back to natural in the ' + category + ' department! 🦌');
-    } else {
-        // Equip (replaces same category)
-        equipped[category] = itemId;
-        
-        // Nacho reacts
-        if (typeof forceShowBubble === 'function') {
-            var reactions = {
-                'orange_scarf': "Looking cozy! This scarf really brings out my orange. 🧣🦌",
-                'mining_helmet': "Safety first! Time to mine some blocks! ⛑️⛏️",
-                'lightning_chain': "Bling bling! Fast as Lightning! ⚡🦌",
-                'hodl_hoodie': "HODL gang! This hoodie makes me feel unstoppable! 🧥💎",
-                'laser_eyes': "LASER EYES ACTIVATED! Number go up! 🔴🔴🚀",
-                'steak': "Mmm, Proof of Steak! Way better than Proof of Stake! 🥩😋",
-                'golden_antlers': "These golden antlers are MAGNIFICENT! Only for my best friends! 👑✨",
-                'satoshi_cloak': "Who am I? Nobody knows... I am Satoshi Nachoamoto! 🧙🦌"
-            };
-            forceShowBubble(reactions[itemId] || "Looking fresh with my " + (item.hidden ? item.revealName : item.name) + "! 🦌");
-        }
-    }
-
-    localStorage.setItem('btc_nacho_equipped_multi', JSON.stringify(equipped));
-    renderNachoOverlay(true);
-    if (typeof nachoPlaySound === 'function') nachoPlaySound('coin');
-
-    // Re-render closet UI if open
-    if (document.getElementById('nachoClosetGrid')) {
-        renderNachoClosetUI(document.getElementById('nachoClosetGrid').parentElement);
-    }
+window.nachoNickname = function() {
+    return localStorage.getItem('btc_nacho_nickname') || 'Nacho';
 };
 
-// ---- Render equipped item overlay on Nacho avatar ----
-window.renderNachoOverlay = function(animate) {
-    // Remove all old overlays
-    document.querySelectorAll('.nacho-overlay-item').forEach(el => el.remove());
+(function() {
+'use strict';
 
-    var equipped = getEquippedItems();
+// ---------------------------------------------------------------- helpers
+function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+}
+function readJSON(key, fallback) {
+    try {
+        var v = JSON.parse(localStorage.getItem(key) || 'null');
+        return v == null ? fallback : v;
+    } catch (e) { return fallback; }
+}
+function writeJSON(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) {}
+}
+function nn() { return window.nachoNickname(); }
+function cat() { return window.NACHO_CLOSET_CATALOG || null; }
+
+var SLOTS = [
+    { id: 'hat',     label: 'Hats' },
+    { id: 'glasses', label: 'Glasses' },
+    { id: 'shirt',   label: 'Outfits' },
+    { id: 'neck',    label: 'Neck' },
+    { id: 'held',    label: 'Held items' },
+    { id: 'shoes',   label: 'Shoes' },
+    { id: 'effect',  label: 'Effects' },
+    { id: 'block',   label: 'Blocks' }
+];
+var SLOT_IDS = SLOTS.map(function(s) { return s.id; });
+var SLOT_LABEL = {};
+SLOTS.forEach(function(s) { SLOT_LABEL[s.id] = s.label; });
+// Draw order, back to front.
+var LAYER_ORDER = ['block-back', 'effect', 'shirt-back', 'shoes', 'shirt', 'neck', 'held', 'glasses', 'hat', 'hat-front'];
+
+var THEMES = [
+    { id: 'all', label: 'All' },
+    { id: 'bitcoin', label: 'Bitcoin' },
+    { id: 'christmas', label: 'Christmas' },
+    { id: 'classic', label: 'Classic' },
+    { id: 'fun', label: 'Fun' }
+];
+
+var LEVEL_MIN = [0, 1, 10, 100, 350, 750];
+var LEVEL_NAMES = ['Strangers', 'Just Met', 'Getting Acquainted', 'Good Friends', 'Close Friends', 'Best Buds'];
+var LEVEL_EMOJI = ['❓', '🦌', '👋', '😊', '🧡', '💛'];
+
+// Existing closet colors were stored as hue-rotate degrees. Map them to real colors.
+var LEGACY_HUE = { '0deg': 'default', '25deg': 'orange', '340deg': 'red', '270deg': 'purple', '200deg': 'blue',
+    '120deg': 'green', '45deg': 'gold', '310deg': 'pink', '175deg': 'cyan', '90deg': 'lime' };
+var PALETTE = [
+    { id: 'orange', name: 'Bitcoin Orange', hex: '#f7931a' },
+    { id: 'black',  name: 'Black',          hex: '#1f1f23' },
+    { id: 'white',  name: 'White',          hex: '#f4f4f5' },
+    { id: 'red',    name: 'Red',            hex: '#dc2626' },
+    { id: 'green',  name: 'Green',          hex: '#16a34a' },
+    { id: 'blue',   name: 'Blue',           hex: '#2563eb' },
+    { id: 'gold',   name: 'Gold',           hex: '#eab308' },
+    { id: 'pink',   name: 'Pink',           hex: '#ec4899' },
+    { id: 'purple', name: 'Purple',         hex: '#7c3aed' },
+    { id: 'cyan',   name: 'Cyan',           hex: '#06b6d4' },
+    { id: 'lime',   name: 'Lime',           hex: '#84cc16' }
+];
+function paletteColor(id) {
+    for (var i = 0; i < PALETTE.length; i++) if (PALETTE[i].id === id) return PALETTE[i];
+    return null;
+}
+
+// ---------------------------------------------------------------- art
+// All art is inline SVG in the deer art's own 200x200 space (nacho-deer.svg),
+// so every piece sits on the same spot at any size. Recolor parts use
+// fill/stroke "var(--nc)"; everything else keeps its own colors.
+var B_PATH = 'M4 1 H6 V3 H7.5 C9.3 3 10.3 4 10.3 5.4 C10.3 6.3 9.8 7 9 7.4 C10.1 7.7 10.8 8.6 10.8 9.8 C10.8 11.4 9.6 12.5 7.7 12.5 H6 V14.5 H4 V12.5 H2.8 V11 H4 V4.5 H2.8 V3 H4 Z M6 4.6 V6.8 H7.2 C7.9 6.8 8.3 6.4 8.3 5.7 C8.3 5 7.9 4.6 7.2 4.6 Z M6 8.3 V11 H7.4 C8.2 11 8.7 10.5 8.7 9.65 C8.7 8.8 8.2 8.3 7.4 8.3 Z';
+function bMark(cx, cy, h, fill) {
+    var s = h / 15.5;
+    return '<path d="' + B_PATH + '" transform="translate(' + (cx - 6.8 * s).toFixed(2) + ' ' + (cy - 7.75 * s).toFixed(2) + ') scale(' + s.toFixed(3) + ')" fill="' + (fill || '#fff') + '"/>';
+}
+var OL = '#3b2412'; // outline
+var C = 'var(--nc)';
+
+// Legacy emoji art kept as emoji (a redraw looked worse or changed the meaning).
+function emojiArt(txt, x, y, size, extra) {
+    return '<text x="' + x + '" y="' + y + '" font-size="' + size + '" text-anchor="middle" dominant-baseline="central"' + (extra || '') + '>' + txt + '</text>';
+}
+
+var ART = {
+    // Custom Block fallback picture; the live drawing is blockArtSVG.
+    custom_block: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2"><rect x="64" y="150" width="72" height="44" rx="3" fill="' + C + '"/></g>' }],
+    // ----- existing items, redrawn -----
+    sunglasses: [{ svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M60 99 H50 M140 99 H150" stroke-width="3" stroke-linecap="round"/><rect x="61" y="91" width="35" height="23" rx="8" fill="#1c1c22"/><rect x="104" y="91" width="35" height="23" rx="8" fill="#1c1c22"/><path d="M96 99 Q100 95 104 99" fill="none" stroke-width="3"/></g><path d="M67 96 L77 96 L70 109 L66 109 Z" fill="#fff" opacity=".28"/><path d="M110 96 L120 96 L113 109 L109 109 Z" fill="#fff" opacity=".28"/>' }],
+    laser_eyes: [{ color: true, svg: '<g style="color:' + C + '"><ellipse cx="84" cy="103" rx="10" ry="9.5" fill="' + C + '" opacity=".35"/><ellipse cx="120" cy="103" rx="10" ry="9.5" fill="' + C + '" opacity=".35"/><ellipse cx="84" cy="103" rx="6.5" ry="6.5" fill="' + C + '"/><ellipse cx="120" cy="103" rx="6.5" ry="6.5" fill="' + C + '"/><circle cx="84" cy="103" r="3" fill="#fff" opacity=".85"/><circle cx="120" cy="103" r="3" fill="#fff" opacity=".85"/><path d="M80 104 L8 128 L8 112 Z" fill="' + C + '" opacity=".28"/><path d="M124 104 L192 128 L192 112 Z" fill="' + C + '" opacity=".28"/></g>' }],
+    bitcoin_eyes: [{ svg: '<circle cx="84" cy="103" r="9" fill="#f7931a" stroke="#b8650a" stroke-width="1.5"/>' + bMark(84, 103, 11) + '<circle cx="120" cy="103" r="9" fill="#f7931a" stroke="#b8650a" stroke-width="1.5"/>' + bMark(120, 103, 11) }],
+    mining_helmet: [{ svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M60 78 Q60 40 100 40 Q140 40 140 78 Z" fill="#f6c343"/><path d="M50 78 Q100 70 150 78 L152 85 Q100 78 48 85 Z" fill="#e0a526"/><rect x="90" y="50" width="20" height="17" rx="5" fill="#fff7d6"/><path d="M100 40 V46" stroke-width="3"/></g><circle cx="100" cy="58.5" r="5" fill="#fffbe8"/><path d="M72 52 Q80 46 90 46" stroke="#fff" stroke-width="3" fill="none" opacity=".6" stroke-linecap="round"/>' }],
+    party_hat: [{ color: true, svg: '<g transform="rotate(14 124 62)" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M106 66 L124 8 L142 66 Z" fill="' + C + '"/><path d="M104 66 Q124 60 144 66" stroke-width="4" fill="none"/><circle cx="124" cy="8" r="5" fill="#fff" /></g><circle cx="120" cy="40" r="2.5" fill="#fff" opacity=".85"/><circle cx="128" cy="52" r="2.5" fill="#fff" opacity=".85"/>' }],
+    wizard_hat: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M66 66 Q72 30 92 18 Q104 10 118 4 Q112 22 122 40 L134 66 Z" fill="' + C + '"/><ellipse cx="100" cy="67" rx="44" ry="8" fill="' + C + '"/><path d="M70 60 Q100 54 130 60 L131 65 Q100 59 69 65 Z" fill="#000" opacity=".22"/></g><path d="M92 40 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2 Z" fill="#ffe27a"/><path d="M110 50 l1.5 3 3 1.5 -3 1.5 -1.5 3 -1.5 -3 -3 -1.5 3 -1.5 Z" fill="#ffe27a"/>' }],
+    crown: [{ svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M66 66 L62 30 L80 46 L100 22 L120 46 L138 30 L134 66 Z" fill="#f6c343"/><rect x="65" y="60" width="70" height="9" rx="3" fill="#e0a526"/></g><circle cx="100" cy="64.5" r="3" fill="#dc2626"/><circle cx="82" cy="64.5" r="2.5" fill="#2563eb"/><circle cx="118" cy="64.5" r="2.5" fill="#16a34a"/><circle cx="62" cy="30" r="3" fill="#f6c343" stroke="' + OL + '" stroke-width="1.5"/><circle cx="138" cy="30" r="3" fill="#f6c343" stroke="' + OL + '" stroke-width="1.5"/>' }],
+    santa_hat: [{ svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M64 66 Q66 36 100 32 Q140 28 150 50 Q156 62 146 70 Q140 56 128 56 L128 66 Z" fill="#d8262c"/><rect x="60" y="60" width="76" height="13" rx="6.5" fill="#fff"/><circle cx="148" cy="72" r="8" fill="#fff"/></g>' }],
+    pumpkin: [{ svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><rect x="95" y="50" width="10" height="12" rx="3" fill="#5b8a2a"/><ellipse cx="100" cy="106" rx="54" ry="50" fill="#f08a1c"/><ellipse cx="100" cy="106" rx="36" ry="50" fill="none" opacity=".5"/><ellipse cx="100" cy="106" rx="18" ry="50" fill="none" opacity=".5"/></g><path d="M76 98 L88 92 L86 106 Z M124 98 L112 92 L114 106 Z" fill="#3b1d05"/><path d="M74 120 Q80 128 86 121 Q92 130 100 122 Q108 130 114 121 Q120 128 126 120 Q120 138 100 138 Q80 138 74 120 Z" fill="#3b1d05"/>' }],
+    golden_antlers: [{ svg: '<g fill="none" stroke="#d4a017" stroke-width="8" stroke-linecap="round"><path d="M70 65 L55 30 L45 40"/><path d="M55 30 L60 15"/><path d="M55 30 L40 20"/><path d="M130 65 L145 30 L155 40"/><path d="M145 30 L140 15"/><path d="M145 30 L160 20"/></g><g fill="none" stroke="#ffe27a" stroke-width="2.5" stroke-linecap="round"><path d="M68 62 L54 31"/><path d="M132 62 L146 31"/></g><path d="M52 22 l1.5 3 3 1.5 -3 1.5 -1.5 3 -1.5 -3 -3 -1.5 3 -1.5 Z" fill="#fff6c2"/>' }],
+    rainbow_antlers: [{ svg: '<defs><linearGradient id="ncRainbow" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ef4444"/><stop offset=".25" stop-color="#f59e0b"/><stop offset=".5" stop-color="#22c55e"/><stop offset=".75" stop-color="#3b82f6"/><stop offset="1" stop-color="#a855f7"/></linearGradient></defs><g fill="none" stroke="url(#ncRainbow)" stroke-width="8" stroke-linecap="round"><path d="M70 65 L55 30 L45 40"/><path d="M55 30 L60 15"/><path d="M55 30 L40 20"/><path d="M130 65 L145 30 L155 40"/><path d="M145 30 L140 15"/><path d="M145 30 L160 20"/></g>' }],
+    orange_scarf: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M64 146 Q100 158 136 146 Q134 166 120 169 Q100 173 80 169 Q66 166 64 146 Z" fill="' + C + '"/><path d="M108 166 L104 190 L116 188 L118 166 Z" fill="' + C + '"/></g>' + bMark(90, 159, 14) }],
+    bowtie: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M96 156 L72 146 Q68 156 72 166 Z" fill="' + C + '"/><path d="M104 156 L128 146 Q132 156 128 166 Z" fill="' + C + '"/><rect x="94" y="150" width="12" height="12" rx="3" fill="' + C + '"/></g><path d="M97 153 L103 159" stroke="#fff" stroke-width="1.5" opacity=".4"/>' }],
+    hodl_hoodie: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M66 160 Q100 172 134 160 L140 196 L60 196 Z" fill="' + C + '"/><path d="M84 165 Q100 180 116 165" fill="none"/><path d="M94 172 V184 M106 172 V184" stroke="#fff" stroke-width="2"/></g><text x="100" y="193" font-size="9" font-weight="bold" text-anchor="middle" fill="#fff" font-family="Arial, sans-serif">HODL</text>' }],
+    cape_permanent: [
+        { layer: 'shirt-back', color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M70 150 Q40 160 36 200 L164 200 Q160 160 130 150 Z" fill="' + C + '"/></g><path d="M50 170 Q46 186 48 198 M150 170 Q154 186 152 198" stroke="#000" stroke-width="1.5" fill="none" opacity=".2"/>' },
+        { color: true, svg: '<path d="M72 149 Q100 160 128 149" stroke="' + C + '" stroke-width="6" fill="none" stroke-linecap="round"/><circle cx="100" cy="157" r="4" fill="#f6c343" stroke="' + OL + '" stroke-width="1.5"/>' }
+    ],
+    satoshi_cloak: [
+        { layer: 'shirt-back', svg: '<path d="M66 150 Q38 162 34 200 L166 200 Q162 162 134 150 Z" fill="#2b2b3a" stroke="' + OL + '" stroke-width="2"/>' },
+        { svg: '<path d="M64 140 Q100 128 136 140 L142 160 Q100 146 58 160 Z" fill="#2b2b3a" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"/><path d="M60 160 Q100 176 140 160 L136 196 Q100 206 64 196 Z" fill="#343446" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"/><path d="M100 170 V196" stroke="#1d1d28" stroke-width="2"/>' }
+    ],
+    lightning_chain: [{ svg: '<path d="M70 148 Q100 176 130 148" fill="none" stroke="#d4a017" stroke-width="3.5" stroke-dasharray="4 2"/><circle cx="100" cy="172" r="10" fill="#f6c343" stroke="' + OL + '" stroke-width="2"/><path d="M102 164 L95 173 H100 L98 180 L106 170 H101 Z" fill="#7a4b00"/>' }],
+    steak: [{ svg: '<g transform="rotate(18 168 142)" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M150 132 Q168 122 184 132 Q192 144 180 154 Q162 160 152 150 Q144 142 150 132 Z" fill="#9b4a2f"/><path d="M154 135 Q168 128 180 135 Q186 144 177 150 Q163 154 155 147 Q150 141 154 135 Z" fill="#c9664a"/></g><path d="M160 150 L176 150" stroke="#f3dcc0" stroke-width="3" stroke-linecap="round"/><rect x="174" y="146" width="12" height="7" rx="2" fill="#f3dcc0" stroke="' + OL + '" stroke-width="1.5"/>' }],
+    diamond_hooves: [{ svg: '<g stroke="#0e7490" stroke-width="1.5" stroke-linejoin="round"><path d="M74 196 L80 186 H92 L98 196 L86 204 Z" fill="#67e8f9"/><path d="M80 186 L86 196 L92 186 M74 196 H98 M86 196 V204" fill="none"/><path d="M104 196 L110 186 H122 L128 196 L116 204 Z" fill="#67e8f9"/><path d="M110 186 L116 196 L122 186 M104 196 H128 M116 196 V204" fill="none"/></g>' }],
+    flame_aura: [{ svg: '<g opacity=".9"><path d="M52 150 Q30 120 50 90 Q52 110 62 112 Q58 80 80 62 Q76 84 88 92" fill="#fb923c" opacity=".55"/><path d="M148 150 Q170 120 150 90 Q148 110 138 112 Q142 80 120 62 Q124 84 112 92" fill="#fb923c" opacity=".55"/><path d="M56 146 Q42 124 54 104 Q56 118 62 120" fill="#fde047" opacity=".7"/><path d="M144 146 Q158 124 146 104 Q144 118 138 120" fill="#fde047" opacity=".7"/></g>' }],
+    astronaut: [{ svg: '<circle cx="100" cy="108" r="60" fill="#bfe3ff" opacity=".28" stroke="#e5e7eb" stroke-width="5"/><circle cx="100" cy="108" r="60" fill="none" stroke="#9ca3af" stroke-width="1.5"/><path d="M66 80 Q74 62 96 56" stroke="#fff" stroke-width="4" fill="none" opacity=".7" stroke-linecap="round"/><rect x="62" y="160" width="76" height="12" rx="6" fill="#e5e7eb" stroke="#9ca3af" stroke-width="2"/>' }],
+    halving_pickaxe: [{ svg: '<g transform="rotate(28 166 110)" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><rect x="163" y="70" width="6" height="80" rx="3" fill="#9a6232"/><path d="M136 76 Q166 58 196 76 Q166 68 136 76 Z" fill="#f6c343" stroke-width="2"/><path d="M138 72 Q166 56 194 72 L196 78 Q166 62 136 78 Z" fill="#f6c343"/></g>' }],
+
+    // ----- new items -----
+    btc_beanie: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M62 74 Q62 36 100 36 Q138 36 138 74 Z" fill="' + C + '"/><rect x="58" y="68" width="84" height="14" rx="6" fill="' + C + '"/><circle cx="100" cy="32" r="7" fill="' + C + '"/></g><path d="M62 75 H138 M62 78.5 H138" stroke="#000" stroke-width="1" opacity=".18"/><circle cx="100" cy="75" r="6.5" fill="#f7931a" stroke="' + OL + '" stroke-width="1.2"/>' + bMark(100, 75, 8) }],
+    top_hat: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><ellipse cx="100" cy="66" rx="48" ry="8" fill="' + C + '"/><path d="M72 66 V22 Q72 16 78 16 H122 Q128 16 128 22 V66 Z" fill="' + C + '"/><rect x="72" y="52" width="56" height="10" fill="#b91c1c"/></g><path d="M80 24 V48" stroke="#fff" stroke-width="2.5" opacity=".25" stroke-linecap="round"/>' }],
+    elf_hat: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M64 68 Q70 34 104 30 Q140 26 150 46 Q156 58 142 62 Q132 48 122 56 L134 68 Z" fill="' + C + '"/><rect x="60" y="62" width="78" height="12" rx="6" fill="#c8202a"/></g><circle cx="146" cy="64" r="6" fill="#f6c343" stroke="' + OL + '" stroke-width="1.5"/>' }],
+    btc_shades: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M62 98 H50 M138 98 H150" stroke-width="3" stroke-linecap="round"/><rect x="62" y="90" width="34" height="24" rx="6" fill="' + C + '"/><rect x="104" y="90" width="34" height="24" rx="6" fill="' + C + '"/><path d="M96 98 H104" stroke-width="3"/></g>' + bMark(79, 102, 15, '#1f1f23') + bMark(121, 102, 15, '#1f1f23') }],
+    round_glasses: [{ color: true, svg: '<g fill="rgba(255,255,255,.18)" stroke="' + C + '" stroke-width="3"><circle cx="82" cy="102" r="17"/><circle cx="118" cy="102" r="17"/><path d="M99 100 Q100 96 101 100" fill="none"/><path d="M65 100 L50 96 M135 100 L150 96" fill="none"/></g><path d="M74 94 L80 90" stroke="#fff" stroke-width="2" opacity=".7" stroke-linecap="round"/>' }],
+    ski_goggles: [{ color: true, svg: '<path d="M52 92 Q100 84 148 92 L150 104 Q100 98 50 104 Z" fill="#1f1f23"/><g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><rect x="56" y="88" width="88" height="30" rx="14" fill="' + C + '"/><rect x="62" y="93" width="76" height="20" rx="10" fill="#bfe3ff" opacity=".85"/></g><path d="M70 98 L84 98 L76 110 L68 110 Z" fill="#fff" opacity=".6"/>' }],
+    btc_tee: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M70 158 L56 168 L64 180 L72 174 L72 198 L128 198 L128 174 L136 180 L144 168 L130 158 Q100 170 70 158 Z" fill="' + C + '"/></g><circle cx="100" cy="183" r="10" fill="#fff" opacity=".92"/>' + bMark(100, 183, 13, '#f7931a') }],
+    xmas_sweater: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M68 156 L54 168 L62 182 L70 176 L70 198 L130 198 L130 176 L138 182 L146 168 L132 156 Q100 168 68 156 Z" fill="' + C + '"/></g><path d="M70 168 H130 M70 190 H130" stroke="#fff" stroke-width="3" stroke-dasharray="3 3"/><path d="M100 174 l2.5 5 5.5 .5 -4 3.7 1.2 5.3 -5.2 -2.8 -5.2 2.8 1.2 -5.3 -4 -3.7 5.5 -.5 Z" fill="#fff"/><path d="M72 198 V194 M80 198 V194 M88 198 V194 M96 198 V194 M104 198 V194 M112 198 V194 M120 198 V194" stroke="#000" stroke-width="1" opacity=".2"/>' }],
+    tuxedo: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M68 156 L54 168 L62 182 L70 176 L70 198 L130 198 L130 176 L138 182 L146 168 L132 156 Q100 168 68 156 Z" fill="' + C + '"/></g><path d="M88 160 L100 176 L112 160 L106 198 H94 Z" fill="#fff"/><path d="M96 168 L91 165 V173 Z M104 168 L109 165 V173 Z" fill="#111"/><rect x="97" y="166" width="6" height="5" fill="#111"/><circle cx="100" cy="184" r="1.6" fill="#111"/><circle cx="100" cy="191" r="1.6" fill="#111"/>' }],
+    coin_pendant: [{ color: true, svg: '<path d="M70 148 Q100 176 130 148" fill="none" stroke="' + C + '" stroke-width="3.5"/><circle cx="100" cy="174" r="10" fill="' + C + '" stroke="' + OL + '" stroke-width="2"/>' + bMark(100, 174, 12, '#7a4b00') }],
+    bell_collar: [{ color: true, svg: '<path d="M66 150 Q100 164 134 150 L134 158 Q100 172 66 158 Z" fill="' + C + '" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"/><circle cx="78" cy="156" r="1.8" fill="#fff" opacity=".8"/><circle cx="122" cy="156" r="1.8" fill="#fff" opacity=".8"/><path d="M92 166 Q92 160 100 160 Q108 160 108 166 L110 176 H90 Z" fill="#f6c343" stroke="' + OL + '" stroke-width="1.8" stroke-linejoin="round"/><circle cx="100" cy="177" r="2.2" fill="#a8740a"/>' }],
+    bandana: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M66 149 Q100 160 134 149 L130 157 Q100 166 70 157 Z" fill="' + C + '"/><path d="M92 158 L108 158 L100 184 Z" fill="' + C + '"/></g><circle cx="100" cy="166" r="2" fill="#fff" opacity=".75"/><circle cx="94" cy="162" r="1.5" fill="#fff" opacity=".75"/><circle cx="106" cy="162" r="1.5" fill="#fff" opacity=".75"/>' }],
+    btc_coin: [{ color: true, svg: '<circle cx="168" cy="150" r="15" fill="' + C + '" stroke="' + OL + '" stroke-width="2"/><circle cx="168" cy="150" r="11" fill="none" stroke="#000" stroke-width="1.2" opacity=".25"/>' + bMark(168, 150, 15, '#fff') }],
+    candy_cane: [{ color: true, svg: '<defs><clipPath id="ncCaneClip"><path d="M164 190 V136 Q164 122 174 122 Q184 122 184 134"/></clipPath></defs><path d="M164 190 V136 Q164 122 174 122 Q184 122 184 134" fill="none" stroke="#fff" stroke-width="9" stroke-linecap="round"/><g clip-path="url(#ncCaneClip)" stroke="' + C + '" stroke-width="5"><path d="M156 184 L172 174 M156 170 L172 160 M156 156 L172 146 M156 142 L172 132 M160 128 L176 118 M172 126 L188 116"/></g><path d="M164 190 V136 Q164 122 174 122 Q184 122 184 134" fill="none" stroke="' + OL + '" stroke-width="9.5" stroke-linecap="round" opacity="0"/><path d="M159.5 190 V136 Q159.5 117.5 174 117.5 Q188.5 117.5 188.5 134 M168.5 190 V136" fill="none" stroke="' + OL + '" stroke-width="1.6" stroke-linecap="round"/>' }],
+    gift_box: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><rect x="150" y="140" width="36" height="30" rx="2" fill="' + C + '"/><rect x="147" y="133" width="42" height="9" rx="2" fill="' + C + '"/><rect x="165" y="133" width="6" height="37" fill="#f6c343"/><path d="M168 133 Q158 122 154 130 Q156 135 168 133 Z M168 133 Q178 122 182 130 Q180 135 168 133 Z" fill="#f6c343"/></g>' }],
+    balloon: [{ color: true, svg: '<path d="M168 150 Q160 166 170 176 T164 196" fill="none" stroke="#6b7280" stroke-width="1.5"/><g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><ellipse cx="168" cy="126" rx="17" ry="21" fill="' + C + '"/><path d="M165 147 L171 147 L168 151 Z" fill="' + C + '"/></g><ellipse cx="162" cy="118" rx="4" ry="6" fill="#fff" opacity=".45"/>' }],
+    btc_sneakers: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M70 186 H84 Q86 194 94 195 L96 200 H68 Q66 192 70 186 Z" fill="' + C + '"/><path d="M106 186 H120 Q122 194 130 195 L132 200 H104 Q102 192 106 186 Z" fill="' + C + '"/></g><path d="M67 197 H96 M103 197 H132" stroke="#fff" stroke-width="3"/><path d="M74 189 L80 191 M110 189 L116 191" stroke="#fff" stroke-width="1.5"/>' }],
+    snow_boots: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M69 180 H85 L86 194 L96 195 L97 201 H66 Q65 190 69 180 Z" fill="' + C + '"/><path d="M105 180 H121 Q125 190 124 201 H103 L104 195 L114 194 Z" fill="' + C + '" transform="scale(-1 1) translate(-230 0)"/></g><path d="M66 181 H86 M114 181 H134" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M66 200 H97 M103 200 H134" stroke="#1f1f23" stroke-width="2.5"/>' }],
+    rain_boots: [{ color: true, svg: '<g stroke="' + OL + '" stroke-width="2" stroke-linejoin="round"><path d="M69 178 H85 L86 193 L97 195 L97 201 H66 Q65 188 69 178 Z" fill="' + C + '"/><path d="M115 178 H131 Q135 188 134 201 H103 L103 195 L114 193 Z" fill="' + C + '"/></g><path d="M66 200 H97 M103 200 H134" stroke="#1f1f23" stroke-width="2.5"/><path d="M73 182 V192 M119 182 V192" stroke="#fff" stroke-width="2" opacity=".5"/>' }],
+    hash_sparkles: [{ color: true, svg: '<g fill="' + C + '"><circle cx="40" cy="70" r="9"/>' + bMark(40, 70, 11) + '<circle cx="162" cy="60" r="8"/>' + bMark(162, 60, 10) + '<circle cx="30" cy="140" r="7"/>' + bMark(30, 140, 9) + '<circle cx="172" cy="150" r="7"/>' + bMark(172, 150, 9) + '</g><path d="M150 30 l2 4 4 2 -4 2 -2 4 -2 -4 -4 -2 4 -2 Z M46 40 l1.5 3 3 1.5 -3 1.5 -1.5 3 -1.5 -3 -3 -1.5 3 -1.5 Z" fill="#fde047"/>' }],
+    string_lights: [{ color: true, svg: '<path d="M44 128 Q100 160 156 128" fill="none" stroke="#2f5d34" stroke-width="2"/><g stroke="' + OL + '" stroke-width="1.2"><ellipse cx="56" cy="136" rx="4" ry="6" fill="#ef4444"/><ellipse cx="74" cy="144" rx="4" ry="6" fill="#facc15"/><ellipse cx="92" cy="148" rx="4" ry="6" fill="#3b82f6"/><ellipse cx="110" cy="148" rx="4" ry="6" fill="#22c55e"/><ellipse cx="128" cy="143" rx="4" ry="6" fill="' + C + '"/><ellipse cx="145" cy="135" rx="4" ry="6" fill="#ec4899"/></g>' }],
+    snowfall: [{ color: true, svg: '<g fill="' + C + '" stroke="#94a3b8" stroke-width=".8"><circle cx="40" cy="40" r="3.5"/><circle cx="70" cy="20" r="2.5"/><circle cx="130" cy="18" r="3"/><circle cx="165" cy="44" r="3.5"/><circle cx="24" cy="100" r="3"/><circle cx="178" cy="104" r="3"/><circle cx="36" cy="170" r="3.5"/><circle cx="170" cy="176" r="3"/><circle cx="150" cy="80" r="2"/><circle cx="50" cy="90" r="2"/></g>' }]
+};
+// Coin sparkles: the ₿ marks above are drawn on top of the colored discs.
+(function() {
+    var a = ART.hash_sparkles[0];
+    a.svg = '<g>' + a.svg.replace('<g fill="' + C + '">', '<g fill="' + C + '">') + '</g>';
+})();
+
+// ---------------------------------------------------------------- items
+// Existing items keep ids, names, levels and meaning. slot is where they are worn.
+var LEGACY = [
+    { id: 'orange_scarf', slot: 'shirt', name: 'Bitcoin Scarf', emoji: '🧣', desc: 'A cozy orange scarf with the ₿ symbol.', level: 1, colorable: true, color: 'orange', theme: 'bitcoin' },
+    { id: 'sunglasses', slot: 'glasses', name: 'Cool Shades', emoji: '🕶️', desc: "Sunglasses so cool, even the blockchain can't see through them.", level: 1, theme: 'classic' },
+    { id: 'bowtie', slot: 'shirt', name: 'Fancy Bowtie', emoji: '🎀', desc: 'A dapper bowtie for a distinguished buck. Class and sats.', level: 1, colorable: true, color: 'red', theme: 'classic' },
+    { id: 'mining_helmet', slot: 'hat', name: 'Mining Helmet', emoji: '⛑️', desc: 'A safety helmet for a hardworking miner. Ready to find the next block!', level: 2, theme: 'bitcoin' },
+    { id: 'lightning_chain', slot: 'neck', name: 'Lightning Chain', emoji: '⚡', desc: 'A chain necklace with a Lightning bolt pendant.', level: 2, theme: 'bitcoin' },
+    { id: 'party_hat', slot: 'hat', name: 'Party Hat', emoji: '🎉', desc: "Every day is a party when you're stacking sats!", level: 2, colorable: true, color: 'pink', theme: 'fun' },
+    { id: 'hodl_hoodie', slot: 'shirt', name: 'HODL Hoodie', emoji: '🧥', desc: 'A hoodie that says HODL on the back. For diamond-handed deer.', level: 3, colorable: true, color: 'blue', theme: 'bitcoin' },
+    { id: 'laser_eyes', slot: 'glasses', name: 'Laser Eyes', emoji: '🔴', desc: 'The legendary Bitcoin laser eyes. Number go up!', level: 3, colorable: true, color: 'red', theme: 'bitcoin' },
+    { id: 'wizard_hat', slot: 'hat', name: 'Wizard Hat', emoji: '🪄', desc: 'A mystical wizard hat. Nacho casts spells of financial sovereignty!', level: 3, colorable: true, color: 'purple', theme: 'fun' },
+    { id: 'crown', slot: 'hat', name: 'Royal Crown', emoji: '👑', desc: 'Fit for the king of cryptocurrency. There is no second best!', level: 3, theme: 'classic' },
+    { id: 'steak', slot: 'held', name: 'Proof of Steak', emoji: '🥩', desc: 'A juicy steak for a hardworking buck. Proof of Steak > Proof of Stake!', level: 4, theme: 'fun' },
+    { id: 'diamond_hooves', slot: 'shoes', name: 'Diamond Hooves', emoji: '💎', desc: 'Diamond hooves for a deer with diamond hands. Never selling!', level: 4, theme: 'bitcoin' },
+    { id: 'astronaut', slot: 'hat', name: 'Moon Helmet', emoji: '🪖', desc: 'To the moon! A space helmet for the ultimate HODLer.', level: 4, theme: 'bitcoin' },
+    { id: 'cape_permanent', slot: 'shirt', name: 'Hero Cape', emoji: '🦸', desc: 'A permanent cape for a Bitcoin hero. Earned, not given!', level: 4, colorable: true, color: 'red', theme: 'classic' },
+    { id: 'golden_antlers', slot: 'hat', name: '???', emoji: '✨', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, hidden: true, revealName: 'Golden Antlers', revealEmoji: '✨', revealDesc: "Antlers plated in pure gold. Only the closest friends get to see these shine!", theme: 'classic' },
+    { id: 'satoshi_cloak', slot: 'shirt', name: '???', emoji: '🧥', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, hidden: true, revealName: "Satoshi's Cloak", revealEmoji: '🧥', revealDesc: 'A mysterious cloak worn by Satoshi himself. Legend says it grants anonymity to any deer who wears it.', theme: 'bitcoin' },
+    { id: 'flame_aura', slot: 'effect', name: '???', emoji: '🔥', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, hidden: true, revealName: 'Flame Aura', revealEmoji: '🔥', revealDesc: "A blazing aura of pure Bitcoin energy. The ultimate flex for Nacho's best friend!", theme: 'bitcoin' },
+    { id: 'rainbow_antlers', slot: 'hat', name: '???', emoji: '🌈', desc: 'Reach Best Buds friendship to reveal this item!', level: 5, hidden: true, revealName: 'Rainbow Antlers', revealEmoji: '🌈', revealDesc: 'Prismatic rainbow antlers that shimmer in every color. Legendary!', theme: 'fun' },
+    { id: 'bitcoin_eyes', slot: 'glasses', name: '???', emoji: '₿', desc: 'How do you find this one?', level: 1, hidden: true, revealName: 'Bitcoin Eyes', revealEmoji: '₿', revealDesc: 'Eyes made of pure Bitcoin. You found the secret! Nacho sees everything in sats now.', theme: 'bitcoin' },
+    { id: 'santa_hat', slot: 'hat', name: 'Santa Hat', emoji: '🎅', desc: 'Ho ho HODL! A festive Santa hat for the holiday season.', level: 1, seasonal: 'december', theme: 'christmas' },
+    { id: 'pumpkin', slot: 'hat', name: 'Pumpkin Head', emoji: '🎃', desc: 'Spooky season! A jack-o-lantern for Halloween.', level: 1, seasonal: 'october', theme: 'fun' },
+    { id: 'halving_pickaxe', slot: 'held', name: 'Golden Pickaxe', emoji: '⛏️', desc: 'A golden pickaxe to celebrate the halving! Limited edition.', level: 1, seasonal: 'april', theme: 'bitcoin' }
+];
+
+var ITEMS = [];
+var BY_ID = {};
+function buildItems() {
+    ITEMS = [];
+    BY_ID = {};
+    LEGACY.forEach(function(it) {
+        var o = {};
+        for (var k in it) o[k] = it[k];
+        o.legacy = true;
+        o.hidden = !!it.hidden;
+        ITEMS.push(o);
+        BY_ID[o.id] = o;
+    });
+    var c = cat();
+    if (c && Array.isArray(c.ITEMS)) {
+        c.ITEMS.forEach(function(n) {
+            if (BY_ID[n.id]) return;
+            var o = { id: n.id, slot: n.slot, name: n.name, desc: n.desc, theme: n.theme, price: n.price,
+                spin: !!n.spin, colorable: true, color: n.color, isNew: true, hidden: false, level: 0,
+                tier: n.tier || null, colors: Array.isArray(n.colors) ? n.colors : null, desc: n.desc || '' };
+            ITEMS.push(o);
+            BY_ID[o.id] = o;
+        });
+    }
+}
+buildItems();
+
+function tierName(t) {
+    var c = cat();
+    if (c && c.TIERS && c.TIERS[t]) return c.TIERS[t].name;
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+}
+function itemName(it) { return it.hidden ? (it.revealName || it.name) : it.name; }
+function itemDesc(it) { return it.hidden ? (it.revealDesc || it.desc) : it.desc; }
+
+// ---------------------------------------------------------------- friendship
+function interactions() {
+    var n = parseInt(localStorage.getItem('btc_nacho_interactions') || '0', 10);
+    return isNaN(n) ? 0 : n;
+}
+function friendLevel() {
+    var e = interactions();
+    return e >= 750 ? 5 : e >= 350 ? 4 : e >= 100 ? 3 : e >= 10 ? 2 : e >= 1 ? 1 : 0;
+}
+
+// Friendship label now uses the same thresholds as closet unlocks
+// (1, 10, 100, 350, 750). The old label here used 0, 10, 50, 150, 500.
+window.getNachoFriendship = function() {
+    var lvl = friendLevel();
+    return { level: lvl, name: LEVEL_NAMES[lvl], emoji: LEVEL_EMOJI[lvl] };
+};
+
+// ---------------------------------------------------------------- ownership
+function spinOwned() {
+    var a = readJSON('btc_spin_closet_items', []);
+    return Array.isArray(a) ? a : [];
+}
+// New items owned: written only by the server (users/{uid}.nachoClosetOwned).
+// The local copy is a display cache of what the server last said.
+var serverOwnedNew = null;
+function ownedNew() {
+    if (serverOwnedNew) return serverOwnedNew;
+    var a = readJSON('btc_nacho_closet_owned', []);
+    return Array.isArray(a) ? a.filter(function(x) { return typeof x === 'string'; }) : [];
+}
+function setOwnedNew(list, fromServer) {
+    if (!Array.isArray(list)) return;
+    var clean = list.filter(function(x) { return typeof x === 'string'; });
+    if (fromServer) serverOwnedNew = clean;
+    writeJSON('btc_nacho_closet_owned', clean);
+    refreshAll();
+}
+window.nachoClosetSetOwned = setOwnedNew;
+
+function isOwned(it) {
+    if (!it) return false;
+    if (it.isNew) return ownedNew().indexOf(it.id) !== -1;
+    if (it.level <= friendLevel()) return true;
+    return spinOwned().indexOf(it.id) !== -1;
+}
+function isSecretHidden(it) {
+    return !!(it.hidden && !isOwned(it));
+}
+function monthName() {
+    return new Date().toLocaleString('en', { month: 'long' }).toLowerCase();
+}
+function inSeason(it) {
+    return !it.seasonal || monthName().indexOf(it.seasonal) !== -1;
+}
+function themeAvailable(theme) {
+    var c = cat();
+    if (!c) return true;
+    try { return c.inWindow(theme, Date.now()); } catch (e) { return true; }
+}
+// Listed in the closet grid?
+function isListed(it, equipped) {
+    if (isSecretHidden(it)) return false;
+    if (it.seasonal && !inSeason(it)) return !!(equipped && equipped[it.slot] === it.id);
+    if (it.isNew && !isOwned(it) && !themeAvailable(it.theme)) return false;
+    return true;
+}
+
+// ---------------------------------------------------------------- equipped + migration
+// btc_nacho_equipped_multi maps slot -> item id. Old saves used the item's old
+// category, so Lightning Chain, Proof of Steak, Diamond Hooves, Flame Aura and
+// Golden Pickaxe sat in "glasses". Each item now goes to its own slot.
+function migrateEquipped() {
+    var rawStr = null;
+    try { rawStr = localStorage.getItem('btc_nacho_equipped_multi'); } catch (e) { return {}; }
+    var raw = null;
+    var parsedOk = true;
+    if (rawStr != null) {
+        try { raw = JSON.parse(rawStr); } catch (e) { parsedOk = false; }
+    } else {
+        var single = null;
+        try { single = localStorage.getItem('btc_nacho_equipped'); } catch (e) {}
+        if (single && BY_ID[single]) raw = { legacy: single };
+    }
+    var out = {};
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        var keys = Object.keys(raw);
+        // Pass 1: items stored under their own slot win.
+        keys.forEach(function(k) {
+            var v = raw[k];
+            if (typeof v !== 'string') return;
+            var it = BY_ID[v];
+            if (it && it.slot === k) out[k] = v;
+        });
+        // Pass 2: items stored under another slot move to their own slot.
+        keys.forEach(function(k) {
+            var v = raw[k];
+            if (typeof v !== 'string') return;
+            var it = BY_ID[v];
+            if (it && it.slot !== k && !out[it.slot]) out[it.slot] = v;
+        });
+        // Pass 3: unknown ids stay under their saved key if that key is a slot.
+        keys.forEach(function(k) {
+            var v = raw[k];
+            if (typeof v !== 'string' || BY_ID[v]) return;
+            if (SLOT_IDS.indexOf(k) !== -1 && !out[k]) out[k] = v;
+        });
+    }
+    var outStr = JSON.stringify(out);
+    try {
+        if (!parsedOk || (rawStr != null && rawStr !== outStr) || (rawStr == null && Object.keys(out).length)) {
+            localStorage.setItem('btc_nacho_equipped_multi', outStr);
+        }
+        if (localStorage.getItem('btc_nacho_equipped') != null) localStorage.removeItem('btc_nacho_equipped');
+        localStorage.setItem('btc_nacho_closet_slots_v2', '1');
+    } catch (e) {}
+    return out;
+}
+function getEquippedItems() {
+    return migrateEquipped();
+}
+function saveEquipped(map) {
+    writeJSON('btc_nacho_equipped_multi', map || {});
+}
+function getEquippedItem() {
+    var e = getEquippedItems();
+    return Object.values(e)[0] || null;
+}
+window.nachoClosetMigrate = migrateEquipped;
+
+// ---------------------------------------------------------------- colors
+function savedColorId(it) {
+    var v = null;
+    try { v = localStorage.getItem('btc_closet_color_' + it.id); } catch (e) {}
+    if (!v) return 'default';
+    if (LEGACY_HUE[v]) return LEGACY_HUE[v];
+    if (paletteColor(v)) return v;
+    return 'default';
+}
+function itemFill(it, colorId) {
+    var cid = colorId || savedColorId(it);
+    if (cid === 'default') cid = it.color || 'orange';
+    var p = paletteColor(cid);
+    return p ? p.hex : '#f7931a';
+}
+
+// ---------------------------------------------------------------- rendering
+function artFor(it) {
+    return ART[it.id] || null;
+}
+function svgWrap(inner, it, colorId, cls, style) {
+    var fill = it && it.colorable ? itemFill(it, colorId) : '#f7931a';
+    return '<svg class="' + (cls || '') + '" viewBox="0 0 200 200" aria-hidden="true" focusable="false" style="--nc:' + fill + ';' + (style || '') + '">' + inner + '</svg>';
+}
+// Thumbnails: crop to the part of the deer the item sits on.
+var THUMB_BOX = { hat: '30 0 140 100', glasses: '40 70 120 70', shirt: '30 120 140 82', neck: '50 130 100 70',
+    held: '120 100 80 100', shoes: '50 160 100 46', effect: '0 0 200 200' };
+function thumbSVG(it) {
+    if (it.id === BLOCK_ID) {
+        var bs = readBlockSettings();
+        blockInkColor = blockColorFor(null);
+        return '<svg viewBox="-90 -64 380 310" aria-hidden="true" focusable="false" style="--nc:' + itemFill(it) + ';width:100%;height:100%;display:block;"><image href="/nacho-deer.svg" x="0" y="0" width="200" height="200"/>' + blockArtSVG(bs.pos, bs.height, blockCacheRead(bs.height)) + '</svg>';
+    }
+    var art = artFor(it);
+    if (!art) return '<span style="font-size:2rem;">' + esc(it.hidden ? it.revealEmoji : it.emoji) + '</span>';
+    var inner = '';
+    if (it.slot !== 'effect') inner += '<image href="/nacho-deer.svg" x="0" y="0" width="200" height="200"/>';
+    LAYER_ORDER.forEach(function(layer) {
+        art.forEach(function(p) {
+            var pl = p.layer || it.slot;
+            if (pl === layer || (layer === it.slot && pl === it.slot)) {
+                if (inner.indexOf(p.svg) === -1) inner += p.svg;
+            }
+        });
+    });
+    var vb = it.id === 'steak' || it.id === 'halving_pickaxe' ? '100 40 100 130' : (THUMB_BOX[it.slot] || '0 0 200 200');
+    if (it.slot === 'shoes') vb = '50 160 100 48';
+    return '<svg viewBox="' + vb + '" aria-hidden="true" focusable="false" style="--nc:' + (it.colorable ? itemFill(it) : '#f7931a') + ';width:100%;height:100%;display:block;">' + inner + '</svg>';
+}
+
+// Draw an outfit on a stage element that holds the deer <img>.
+// outfit: slot -> id. colors: optional id -> color id (try-on colors).
+function drawOutfit(stage, outfit, colors, animateSlot) {
+    if (!stage) return;
+    stage.querySelectorAll('.nacho-closet-layer').forEach(function(n) { n.remove(); });
+    var img = stage.querySelector('img');
+    if (img && !img.style.zIndex) { img.style.position = 'relative'; img.style.zIndex = '2'; }
+    var pieces = [];
+    Object.keys(outfit || {}).forEach(function(slot) {
+        var it = BY_ID[outfit[slot]];
+        if (it) pieces.push(it);
+    });
+    LAYER_ORDER.forEach(function(layer) {
+        pieces.forEach(function(it) {
+            var art = artFor(it);
+            var cid = colors && colors[it.id];
+            if (!art) {
+                if ((it.slot) !== layer) return;
+                var s = document.createElement('span');
+                s.className = 'nacho-closet-layer nacho-overlay-item';
+                s.textContent = it.hidden ? it.revealEmoji : it.emoji;
+                stage.appendChild(s);
+                return;
+            }
+            art.forEach(function(p) {
+                var pl = p.layer || it.slot;
+                if (pl !== layer) return;
+                var wrap = document.createElement('div');
+                wrap.className = 'nacho-closet-layer' + (pl === 'shirt-back' ? ' nc-behind' : '') +
+                    (animateSlot && animateSlot === it.slot ? ' nc-pop' : '');
+                wrap.setAttribute('data-item', it.id);
+                wrap.innerHTML = svgWrap(p.svg, p.color ? it : null, cid, 'nc-svg');
+                stage.appendChild(wrap);
+            });
+        });
+    });
+    drawBlock(stage, outfit, colors);
+}
+window.nachoClosetDraw = drawOutfit;
+
+// ---------------------------------------------------------------- Custom Block
+// Phil, Dec 23 6:55 PM ET: shows any Bitcoin block the player picks, under,
+// above, left or right of Nacho. Number and position are saved locally, the
+// same way item colors are (btc_closet_block_custom_block). Ownership stays
+// server-only (nachoClosetOwned).
+var BLOCK_ID = 'custom_block';
+var BLOCK_KEY = 'btc_closet_block_' + BLOCK_ID;
+var BLOCK_CACHE_KEY = 'btc_closet_block_cache_v1';
+var BLOCK_POSITIONS = ['under', 'above', 'left', 'right'];
+var BLOCK_POS_LABEL = { under: 'Under', above: 'Above', left: 'Left', right: 'Right' };
+var BLOCK_QUICK = [
+    { h: 0, label: 'Genesis (0)' },
+    { h: 57043, label: 'Pizza Day (57,043)' },
+    { h: 210000, label: '1st halving (210,000)' },
+    { h: 420000, label: '2nd halving (420,000)' },
+    { h: 630000, label: '3rd halving (630,000)' },
+    { h: 840000, label: '4th halving (840,000)' }
+];
+var MEMPOOL = 'https://mempool.space/api';
+var blockMem = {};        // height -> details (this page load)
+var blockPending = {};    // height -> Promise
+var blockTip = null;      // { h, at }
+var blockTipPending = null;
+var blockSeq = 0;         // ignores late answers
+var blockTimer = null;
+var blockState = { input: null, status: '', msg: '', height: null, details: null };
+var blockDraft = null;    // try-on settings while the item is not owned
+
+function blockFmt(n) {
+    n = String(n);
+    return n.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+// Whole numbers only: digits, optional thousands separators or spaces.
+function parseBlockInput(raw) {
+    if (typeof raw === 'number') raw = String(raw);
+    if (typeof raw !== 'string') return { ok: false, why: 'text' };
+    var s = raw.trim();
+    if (!s) return { ok: false, why: 'empty' };
+    if (/^-/.test(s)) return { ok: false, why: 'negative' };
+    if (/^\d+\.\d*$|^\.\d+$/.test(s)) return { ok: false, why: 'decimal' };
+    if (/^\d{1,3}(,\d{3})+$/.test(s)) s = s.replace(/,/g, '');
+    s = s.replace(/\s+/g, '');
+    if (!/^\d+$/.test(s)) return { ok: false, why: 'text' };
+    s = s.replace(/^0+(?=\d)/, '');
+    if (s.length > 9) return { ok: false, why: 'future' };
+    return { ok: true, height: parseInt(s, 10) };
+}
+function blockInputMessage(why) {
+    if (why === 'empty') return 'Type a block number.';
+    if (why === 'negative') return 'Block numbers start at 0.';
+    if (why === 'decimal') return 'Use a whole block number, like 840000.';
+    if (why === 'future') return 'That block hasn\'t been mined yet.';
+    return 'Use numbers only, like 840000.';
+}
+function readBlockSettings() {
+    var v = readJSON(BLOCK_KEY, null);
+    var h = 0, pos = 'under';
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if (typeof v.height === 'number' && isFinite(v.height) && Math.floor(v.height) === v.height && v.height >= 0 && v.height <= 99999999) h = v.height;
+        if (BLOCK_POSITIONS.indexOf(v.pos) !== -1) pos = v.pos;
+    }
+    return { height: h, pos: pos };
+}
+function blockOwned() {
+    var it = BY_ID[BLOCK_ID];
+    return !!(it && isOwned(it));
+}
+// Settings shown now: saved ones when owned, the try-on draft otherwise.
+function blockSettings(mode) {
+    var saved = readBlockSettings();
+    if (blockDraft) { // try-on when not owned, or a change waiting for the server check
+        return { height: blockDraft.height != null ? blockDraft.height : saved.height, pos: blockDraft.pos || saved.pos };
+    }
+    return saved;
+}
+function writeBlockSettings(next, mode) {
+    var cur = blockSettings(mode);
+    var merged = { height: next.height != null ? next.height : cur.height, pos: BLOCK_POSITIONS.indexOf(next.pos) !== -1 ? next.pos : cur.pos };
+    if (blockOwned()) {
+        // Show the change right away, save it only after the server checks
+        // the number (0..tip) and position. If the check function is not
+        // deployed yet, keep the local check (tip already verified above).
+        blockDraft = merged;
+        blockServerCheck(merged);
+    } else {
+        blockDraft = merged;
+    }
+    return merged;
+}
+var blockCheckSeq = 0;
+function blockServerCheck(want) {
+    var seq = ++blockCheckSeq;
+    var done = function(ok, msg) {
+        if (seq !== blockCheckSeq) return;
+        if (ok) {
+            writeJSON(BLOCK_KEY, want);
+            if (blockDraft === want) blockDraft = null;
+        } else {
+            blockDraft = null;
+            blockState.msg = msg || 'Could not save that block.';
+        }
+        paintBlockEverywhere();
+    };
+    try {
+        if (typeof firebase === 'undefined' || !firebase.functions || !firebase.auth || !firebase.auth().currentUser) { done(true); return; }
+        firebase.functions().httpsCallable('checkNachoCustomBlock')({ height: want.height, pos: want.pos }).then(function(r) {
+            done(!!(r && r.data && r.data.ok));
+        }, function(err) {
+            var code = err && err.code ? String(err.code) : '';
+            if (/not-found|unimplemented/.test(code)) { done(true); return; }
+            done(false, (err && err.message) || 'Could not save that block.');
+        });
+    } catch (e) { done(true); }
+}
+
+// ---- block data cache (a mined block never changes) ----
+function blockCacheRead(h) {
+    if (blockMem[h]) return blockMem[h];
+    var all = readJSON(BLOCK_CACHE_KEY, null);
+    var d = all && typeof all === 'object' ? all[String(h)] : null;
+    if (d && typeof d === 'object' && typeof d.time === 'number' && isFinite(d.time)) {
+        var clean = { time: d.time };
+        blockMem[h] = clean;
+        return clean;
+    }
+    return null;
+}
+function blockCacheWrite(h, d) {
+    blockMem[h] = d;
+    var all = readJSON(BLOCK_CACHE_KEY, null);
+    if (!all || typeof all !== 'object' || Array.isArray(all)) all = {};
+    all[String(h)] = d;
+    var keys = Object.keys(all);
+    if (keys.length > 40) keys.slice(0, keys.length - 40).forEach(function(k) { delete all[k]; });
+    writeJSON(BLOCK_CACHE_KEY, all);
+}
+function fetchText(url) {
+    return fetch(url, { cache: 'no-store' }).then(function(r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.text();
+    });
+}
+function getBlockTip(force) {
+    if (!force && blockTip && Date.now() - blockTip.at < 600000) return Promise.resolve(blockTip.h);
+    if (blockTipPending) return blockTipPending;
+    blockTipPending = fetchText(MEMPOOL + '/blocks/tip/height').then(function(t) {
+        var n = parseInt(String(t).trim(), 10);
+        blockTipPending = null;
+        if (!isFinite(n) || n < 0) throw new Error('bad tip');
+        blockTip = { h: n, at: Date.now() };
+        return n;
+    }, function(e) { blockTipPending = null; throw e; });
+    return blockTipPending;
+}
+function getBlockDetails(h) {
+    var c = blockCacheRead(h);
+    if (c) return Promise.resolve(c);
+    if (blockPending[h]) return blockPending[h];
+    var p = fetchText(MEMPOOL + '/block-height/' + h).then(function(hash) {
+        hash = String(hash).trim();
+        if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('bad hash');
+        return fetch(MEMPOOL + '/block/' + hash, { cache: 'no-store' }).then(function(r) {
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            return r.json();
+        });
+    }).then(function(b) {
+        // Only the number and date are kept or shown: no miner, no transaction
+        // count, nothing miners wrote into the block.
+        if (!b || b.height !== h || typeof b.timestamp !== 'number' || !isFinite(b.timestamp)) throw new Error('bad block');
+        var d = { time: b.timestamp };
+        blockCacheWrite(h, d);
+        delete blockPending[h];
+        return d;
+    }, function(e) { delete blockPending[h]; throw e; });
+    blockPending[h] = p;
+    return p;
+}
+function blockDate(ts, short) {
+    try {
+        var d = new Date(ts * 1000);
+        return short ? d.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+            : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+    } catch (e) { return ''; }
+}
+
+// Look up one typed/picked height. Late answers (older seq) are ignored.
+function lookupBlock(h, seq, force) {
+    blockState.height = h;
+    blockState.details = blockCacheRead(h);
+    blockState.status = blockState.details ? 'ok' : 'loading';
+    blockState.msg = '';
+    paintBlockEverywhere();
+    var known = blockTip && Date.now() - blockTip.at < 600000 ? Promise.resolve(blockTip.h) : getBlockTip(force);
+    return known.then(function(tip) {
+        if (seq !== blockSeq) return;
+        if (h > tip) {
+            blockState.status = 'future';
+            blockState.msg = 'Block ' + blockFmt(h) + ' hasn\'t been mined yet. The latest block is ' + blockFmt(tip) + '.';
+            paintBlockEverywhere();
+            return;
+        }
+        blockConfirmHeight(h);
+        if (blockState.details && !force) { blockState.status = 'ok'; paintBlockEverywhere(); return; }
+        return getBlockDetails(h).then(function(d) {
+            if (seq !== blockSeq) return;
+            blockState.details = d;
+            blockState.status = 'ok';
+            paintBlockEverywhere();
+        }, function() {
+            if (seq !== blockSeq) return;
+            blockState.status = 'failed';
+            blockState.details = null;
+            paintBlockEverywhere();
+        });
+    }, function() {
+        if (seq !== blockSeq) return;
+        // Tip unknown: still try the block itself; a future block answers 404.
+        if (blockState.details && !force) return;
+        return getBlockDetails(h).then(function(d) {
+            if (seq !== blockSeq) return;
+            blockState.details = d;
+            blockState.status = 'ok';
+            blockConfirmHeight(h);
+            paintBlockEverywhere();
+        }, function() {
+            if (seq !== blockSeq) return;
+            blockState.status = 'failed';
+            paintBlockEverywhere();
+        });
+    });
+}
+function startBlockLookup(h, force) {
+    var seq = ++blockSeq;
+    return lookupBlock(h, seq, force);
+}
+function onBlockTyped(value) {
+    blockState.input = value;
+    if (blockTimer) clearTimeout(blockTimer);
+    var seq = ++blockSeq; // anything in flight is now stale
+    var p = parseBlockInput(value);
+    if (!p.ok) {
+        blockState.status = p.why === 'empty' ? '' : 'invalid';
+        blockState.msg = p.why === 'empty' ? '' : blockInputMessage(p.why);
+        paintBlockEverywhere();
+        return;
+    }
+    blockState.status = 'typing';
+    blockTimer = setTimeout(function() {
+        blockTimer = null;
+        if (seq !== blockSeq) return;
+        lookupBlock(p.height, seq, false);
+    }, 450);
+}
+
+// ---- art ----
+// Cube in deer units. Returns svg for the given position.
+function blockArtSVG(pos, height, details) {
+    var num = blockFmt(height);
+    var size = num.length >= 9 ? 13 : num.length >= 7 ? 15 : 18;
+    var date = details && details.time ? blockDate(details.time, true) : '';
+    var x, y, w = 72, hh = 44, dx = 10, dy = 9;
+    if (pos === 'above') { x = 100 - w / 2; y = -58; }
+    else if (pos === 'left') { x = -84; y = 112; }
+    else if (pos === 'right') { x = 212; y = 112; }
+    else { x = 100 - w / 2; y = 194; }
+    var top = 'M' + x + ' ' + y + ' l' + dx + ' -' + dy + ' h' + w + ' l-' + dx + ' ' + dy + ' Z';
+    var side = 'M' + (x + w) + ' ' + y + ' l' + dx + ' -' + dy + ' v' + hh + ' l-' + dx + ' ' + dy + ' Z';
+    var g = '<g class="nc-block-cube" stroke="' + OL + '" stroke-width="2" stroke-linejoin="round">' +
+        '<path d="' + top + '" fill="var(--nc)"/><path d="' + top + '" fill="#fff" opacity=".28" stroke="none"/>' +
+        '<path d="' + side + '" fill="var(--nc)"/><path d="' + side + '" fill="#000" opacity=".25" stroke="none"/>' +
+        '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + hh + '" rx="3" fill="var(--nc)"/>' +
+        '</g>';
+    var ink = blockInk();
+    g += '<text x="' + (x + w / 2) + '" y="' + (y + (date ? 20 : 27)) + '" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="' + size + '" fill="' + ink + '">' + num + '</text>';
+    if (date) g += '<text x="' + (x + w / 2) + '" y="' + (y + 36) + '" text-anchor="middle" font-family="Arial, sans-serif" font-size="10" fill="' + ink + '">' + date + '</text>';
+    return g;
+}
+var blockInkColor = 'orange';
+function blockInk() {
+    var p = paletteColor(blockInkColor);
+    var hex = p ? p.hex : '#f7931a';
+    var r = parseInt(hex.slice(1, 3), 16), gg = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+    return (0.299 * r + 0.587 * gg + 0.114 * b) > 150 ? '#1f1f23' : '#ffffff';
+}
+function blockColorFor(colors) {
+    var it = BY_ID[BLOCK_ID];
+    var cid = colors && colors[BLOCK_ID];
+    if (!cid && ui.selected === BLOCK_ID && ui.previewColor) cid = ui.previewColor;
+    var fillId = cid || (it ? savedColorId(it) : 'default');
+    if (fillId === 'default') fillId = (it && it.color) || 'orange';
+    return fillId;
+}
+function drawBlock(stage, outfit, colors) {
+    if (!outfit || outfit.block !== BLOCK_ID || !BY_ID[BLOCK_ID]) return;
+    var mode = stage.classList && stage.classList.contains('nc-stage') ? (stage._ncMode || 'closet') : 'avatar';
+    var st = blockSettings(mode === 'avatar' ? 'closet' : mode);
+    if (mode === 'avatar' && !blockOwned()) return;
+    var h = st.height;
+    // In the closet/shop preview, a valid typed number shows right away.
+    if (mode !== 'avatar' && ui.selected === BLOCK_ID && blockState.input != null) {
+        var p = parseBlockInput(blockState.input);
+        if (p.ok && blockState.status !== 'future') h = p.height;
+    }
+    var details = blockCacheRead(h);
+    blockInkColor = blockColorFor(colors);
+    var fill = itemFill(BY_ID[BLOCK_ID], colors && colors[BLOCK_ID] ? colors[BLOCK_ID] : (ui.selected === BLOCK_ID && ui.previewColor ? ui.previewColor : null));
+    var wrap = document.createElement('div');
+    wrap.className = 'nacho-closet-layer nc-block-layer' + (st.pos === 'under' ? ' nc-behind' : '');
+    wrap.setAttribute('data-item', BLOCK_ID);
+    wrap.setAttribute('data-pos', st.pos);
+    wrap.innerHTML = '<svg class="nc-svg" viewBox="0 0 200 200" aria-hidden="true" focusable="false" style="--nc:' + fill + ';overflow:visible">' + blockArtSVG(st.pos, h, details) + '</svg>';
+    stage.appendChild(wrap);
+    keepBlockOnScreen(wrap, stage);
+}
+// Keep the block inside the screen and off the app's fixed buttons.
+function keepBlockOnScreen(wrap, stage) {
+    try {
+        if (typeof wrap.getBoundingClientRect !== 'function') return;
+        var svg = wrap.querySelector('svg');
+        var cube = wrap.querySelector('.nc-block-cube');
+        if (!svg || !cube) return;
+        var run = function() {
+            var r = cube.getBoundingClientRect();
+            if (!r.width) return;
+            var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+            var m = 4, dx = 0, dy = 0;
+            if (r.left < m) dx = m - r.left;
+            else if (r.right > vw - m) dx = (vw - m) - r.right;
+            if (r.top < m) dy = m - r.top;
+            else if (r.bottom > vh - m) dy = (vh - m) - r.bottom;
+            if (dx || dy) svg.style.transform = 'translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px)';
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run); else setTimeout(run, 0);
+    } catch (e) {}
+}
+
+// ---- setup panel ----
+function blockSetupVisible(mode) {
+    if (ui.selected !== BLOCK_ID) return false;
+    var it = BY_ID[BLOCK_ID];
+    if (!it) return false;
+    return true;
+}
+function blockSetupHTML(mode) {
+    var st = blockSettings(mode);
+    var inputVal = blockState.input != null ? blockState.input : String(st.height);
+    var owned = blockOwned();
+    var h = '<div class="nc-block-setup" data-nc="blocksetup">';
+    h += '<label class="nc-block-label" for="ncBlockNum_' + mode + '">Block number</label>';
+    h += '<div class="nc-block-row"><input id="ncBlockNum_' + mode + '" class="nc-block-input" data-block="input" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="' + esc(inputVal) + '" aria-describedby="ncBlockMsg_' + mode + '"></div>';
+    h += '<div class="nc-block-quick" role="group" aria-label="Quick picks">';
+    BLOCK_QUICK.forEach(function(q) {
+        h += '<button type="button" class="nc-chip" data-block="quick" data-h="' + q.h + '">' + esc(q.label) + '</button>';
+    });
+    h += '<button type="button" class="nc-chip" data-block="latest">Latest block</button></div>';
+    h += '<div class="nc-block-label" id="ncBlockPos_' + mode + '">Position</div>';
+    h += '<div class="nc-block-pos" role="group" aria-labelledby="ncBlockPos_' + mode + '">';
+    BLOCK_POSITIONS.forEach(function(p) {
+        h += '<button type="button" class="nc-chip" data-block="pos" data-pos="' + p + '" aria-pressed="' + (st.pos === p) + '">' + BLOCK_POS_LABEL[p] + '</button>';
+    });
+    h += '</div>';
+    h += '<div class="nc-block-msg" id="ncBlockMsg_' + mode + '" data-nc="blockmsg" role="status" aria-live="polite"></div>';
+    h += '<div class="nc-block-details" data-nc="blockdetails"></div>';
+    if (!owned) h += '<div class="nc-block-note">' + (mode === 'shop' ? 'Trying it on. Your block is saved once you own it.' : 'Preview only. Your block is saved once you own it.') + '</div>';
+    h += '</div>';
+    return h;
+}
+function fillBlockSetup(root, mode) {
+    var box = root.querySelector('[data-nc="blocksetup"]');
+    if (!box) return;
+    var msg = box.querySelector('[data-nc="blockmsg"]');
+    var det = box.querySelector('[data-nc="blockdetails"]');
+    var st = blockSettings(mode);
+    var h = st.height;
+    var typed = blockState.input != null ? parseBlockInput(blockState.input) : null;
+    var text = '';
+    if (blockState.status === 'invalid' || blockState.status === 'future') text = blockState.msg;
+    else if (blockState.status === 'loading' || blockState.status === 'typing') text = 'Looking up block…';
+    msg.textContent = text;
+    det.textContent = '';
+    if (blockState.status === 'invalid') return;
+    if (typed && typed.ok) h = typed.height;
+    else if (blockState.input != null && !typed.ok) return;
+    var title = document.createElement('div');
+    title.className = 'nc-block-title';
+    title.textContent = 'Block ' + blockFmt(h);
+    det.appendChild(title);
+    if (blockState.status === 'future') return;
+    var d = blockState.height === h ? blockState.details : blockCacheRead(h);
+    if (d) {
+        var l1 = document.createElement('div');
+        l1.textContent = 'Date: ' + (blockDate(d.time) || 'unavailable');
+        det.appendChild(l1);
+    } else if (blockState.status === 'failed' && blockState.height === h) {
+        var f = document.createElement('div');
+        f.textContent = 'Details unavailable.';
+        det.appendChild(f);
+        var rb = document.createElement('button');
+        rb.type = 'button';
+        rb.className = 'nc-btn';
+        rb.setAttribute('data-block', 'retry');
+        rb.textContent = 'Retry';
+        det.appendChild(rb);
+    }
+}
+function paintBlockEverywhere() {
+    views.forEach(function(v) {
+        if (!v.el || !document.contains(v.el)) return;
+        var root = v.el.querySelector('.nc-root');
+        if (!root) return;
+        fillBlockSetup(root, v.mode);
+        paintPreview(v);
+    });
+    renderNachoOverlay(false);
+}
+// A typed number is kept once it is confirmed to exist (tip known and not
+// above it, or its details loaded). Saved only if the item is owned.
+var blockEditMode = 'closet';
+function blockConfirmHeight(h) {
+    if (blockState.input == null) return;
+    var p = parseBlockInput(blockState.input);
+    if (p.ok && p.height === h) commitBlockHeight(h, blockEditMode);
+}
+function commitBlockHeight(h, mode) {
+    writeBlockSettings({ height: h }, mode);
+}
+function handleBlockControl(t, v, root) {
+    var kind = t.getAttribute('data-block');
+    var mode = v.mode;
+    if (kind === 'quick') {
+        var h = parseInt(t.getAttribute('data-h'), 10);
+        blockState.input = String(h);
+        var inp = root.querySelector('[data-block="input"]');
+        if (inp) inp.value = String(h);
+        if (blockTimer) clearTimeout(blockTimer);
+        commitBlockHeight(h, mode);
+        startBlockLookup(h, false);
+        renderNachoOverlay(false);
+        refreshAll();
+        return true;
+    }
+    if (kind === 'latest') {
+        var seq = ++blockSeq;
+        blockState.status = 'loading';
+        fillBlockSetup(root, mode);
+        getBlockTip(true).then(function(tip) {
+            if (seq !== blockSeq) return;
+            blockState.input = String(tip);
+            commitBlockHeight(tip, mode);
+            lookupBlock(tip, seq, false);
+            refreshAll();
+        }, function() {
+            if (seq !== blockSeq) return;
+            blockState.status = 'failed';
+            blockState.msg = '';
+            paintBlockEverywhere();
+        });
+        return true;
+    }
+    if (kind === 'pos') {
+        var p = t.getAttribute('data-pos');
+        if (BLOCK_POSITIONS.indexOf(p) === -1) return true;
+        writeBlockSettings({ pos: p }, mode);
+        renderNachoOverlay(false);
+        refreshAll();
+        focusIn(v, '[data-block="pos"][data-pos="' + p + '"]');
+        return true;
+    }
+    if (kind === 'retry') {
+        var hh = blockState.height != null ? blockState.height : blockSettings(mode).height;
+        if (blockState.status === 'failed' && !blockTip) {
+            // tip failed earlier too
+        }
+        startBlockLookup(hh, true);
+        return true;
+    }
+    return false;
+}
+// Called when the block becomes the selected item: look up its saved number.
+function blockOnSelect(mode) {
+    var st = blockSettings(mode);
+    blockState.input = null;
+    startBlockLookup(st.height, false);
+}
+
+function renderNachoOverlay(animate, animateSlot) {
+    document.querySelectorAll('#nacho-avatar .nacho-overlay-item, #nacho-avatar .nacho-closet-layer').forEach(function(e) { e.remove(); });
     var avatar = document.getElementById('nacho-avatar');
     if (!avatar) return;
-
-    Object.values(equipped).forEach(function(itemId) {
-        var item = NACHO_ITEMS.find(function(i) { return i.id === itemId; });
-        if (!item) return;
-
-        var emoji = item.hidden ? item.revealEmoji : item.emoji;
-        var idleClass = getIdleAnimation(item.id);
-
-        var overlay = document.createElement('span');
-        overlay.className = 'nacho-overlay-item' + (animate ? ' equipping' : ' ' + idleClass);
-        overlay.id = 'nacho-overlay-' + item.id;
-        overlay.textContent = item.overlay.custom || emoji;
-        
-        if (item.overlay.custom) {
-            overlay.style.letterSpacing = '-0.1em';
-            overlay.style.whiteSpace = 'nowrap';
-        }
-
-        for (var prop in item.overlay) {
-            if (prop !== 'filter' && prop !== 'custom') {
-                overlay.style[prop] = item.overlay[prop];
-            }
-        }
-
-        if (item.colorable) {
-            var savedHue = localStorage.getItem('btc_closet_color_' + item.id);
-            if (savedHue && savedHue !== '0deg') {
-                overlay.style.filter = 'hue-rotate(' + savedHue + ')';
-            }
-        }
-
-        if (animate) {
-            overlay.addEventListener('animationend', function handler() {
-                overlay.classList.remove('equipping');
-                overlay.classList.add(idleClass);
-                overlay.removeEventListener('animationend', handler);
-            }, { once: true });
-        }
-
-        avatar.appendChild(overlay);
+    if (avatar.getAttribute('data-tctv') === '1') return; // couch Nacho keeps its own layout
+    var eq = getEquippedItems();
+    // Drop pieces the player can't wear (e.g. edited storage) from the drawing only.
+    var show = {};
+    Object.keys(eq).forEach(function(slot) {
+        var it = BY_ID[eq[slot]];
+        if (!it || isOwned(it)) show[slot] = eq[slot];
     });
+    drawOutfit(avatar, show, null, animate ? (animateSlot || '*') : null);
+}
+window.renderNachoOverlay = renderNachoOverlay;
 
-    if (animate) spawnEquipParticles(avatar);
-};
-// ---- Sparkle particles on equip ----
-function spawnEquipParticles(avatar) {
-    var rect = avatar.getBoundingClientRect();
-    var sparkles = ['✨', '⭐', '💫', '🌟'];
-    for (var i = 0; i < 6; i++) {
-        (function(idx) {
-            setTimeout(function() {
-                var p = document.createElement('div');
-                p.className = 'nacho-trail';
-                p.textContent = sparkles[idx % sparkles.length];
-                p.style.left = (rect.left + Math.random() * rect.width) + 'px';
-                p.style.top = (rect.top + Math.random() * rect.height) + 'px';
-                p.style.fontSize = (0.8 + Math.random() * 0.8) + 'rem';
-                document.body.appendChild(p);
-                setTimeout(function() { if (p.parentNode) p.remove(); }, 800);
-            }, idx * 80);
-        })(i);
+// ---------------------------------------------------------------- CSS
+var style = document.createElement('style');
+style.textContent = [
+'.nacho-closet-layer{position:absolute;inset:0;pointer-events:none;z-index:3}',
+'.nacho-closet-layer.nc-behind{z-index:1}',
+'.nacho-closet-layer .nc-svg{width:100%;height:100%;display:block;overflow:visible}',
+'.nacho-closet-layer.nc-pop{animation:ncPop .35s ease-out}',
+'@keyframes ncPop{0%{transform:scale(.85);opacity:.3}100%{transform:scale(1);opacity:1}}',
+'.nc-block-layer{pointer-events:none}',
+'.nc-block-setup{margin-top:8px;border-top:1px solid var(--border);padding-top:6px;font-size:.78rem}',
+'.nc-block-label{display:block;font-weight:700;color:var(--text-muted);margin:4px 0 3px;font-size:.72rem}',
+'.nc-block-input{width:100%;min-height:44px;border-radius:10px;border:1px solid var(--border);background:var(--bg-card,transparent);color:var(--text);font-size:16px;padding:6px 10px}',
+'.nc-block-quick,.nc-block-pos{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px}',
+'.nc-block-quick .nc-chip,.nc-block-pos .nc-chip{min-height:44px}',
+'.nc-block-pos .nc-chip{flex:1 1 0;justify-content:center}',
+'.nc-block-msg{min-height:1.1em;color:var(--text-muted);margin-top:2px}',
+'.nc-block-details{margin-top:2px;line-height:1.4}',
+'.nc-block-details .nc-btn{min-height:44px;margin-top:4px}',
+'.nc-block-title{font-weight:800;color:var(--accent)}',
+'.nc-block-note{color:var(--text-faint);font-size:.7rem;margin-top:3px}',
+'.nc-root{font-family:inherit;color:var(--text);text-align:left}',
+'.nc-root *{box-sizing:border-box}',
+'.nc-preview{position:sticky;top:0;z-index:5;background:var(--bg-side,#1a1a2e);border:1px solid var(--border);border-radius:14px;padding:8px 8px 6px;margin-bottom:10px}',
+'.nc-stage{position:relative;width:min(46vw,190px);height:min(46vw,190px);margin:0 auto;background:radial-gradient(circle,rgba(247,147,26,.12) 0%,transparent 70%)}',
+'.nc-stage>img{position:relative;z-index:2;width:100%;height:100%;display:block}',
+'.nc-status{text-align:center;font-size:.78rem;color:var(--text-muted);margin-top:2px;min-height:1.2em;line-height:1.35}',
+'.nc-status strong{color:var(--accent)}',
+'.nc-colors{display:flex;gap:6px;overflow-x:auto;padding:6px 2px 2px;justify-content:flex-start;scrollbar-width:thin}',
+'.nc-swatch{flex:0 0 auto;width:44px;height:44px;border-radius:50%;border:2px solid var(--border);cursor:pointer;padding:0;position:relative}',
+'.nc-swatch[aria-pressed="true"]{border:3px solid var(--accent,#f7931a);box-shadow:0 0 0 2px var(--bg-side,#1a1a2e) inset}',
+'.nc-swatch.nc-default{background:conic-gradient(#f7931a,#f4f4f5,#1f1f23,#f7931a)}',
+'.nc-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}',
+'.nc-btn{min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font:inherit;font-weight:700;font-size:.8rem;cursor:pointer;flex:1 1 auto}',
+'.nc-btn.nc-primary{background:linear-gradient(135deg,#f7931a,#e8720c);border-color:#f7931a;color:#fff}',
+'.nc-btn.nc-buy{background:linear-gradient(135deg,#16a34a,#15803d);border-color:#16a34a;color:#fff}',
+'.nc-btn[disabled]{opacity:.5;cursor:not-allowed}',
+'.nc-btn:focus-visible,.nc-tab:focus-visible,.nc-chip:focus-visible,.nc-card:focus-visible,.nc-swatch:focus-visible{outline:3px solid var(--accent,#f7931a);outline-offset:2px}',
+'.nc-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0 6px;scrollbar-width:thin}',
+'.nc-tab{flex:0 0 auto;min-height:44px;padding:6px 12px;border-radius:999px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font:inherit;font-weight:700;font-size:.8rem;cursor:pointer;white-space:nowrap}',
+'.nc-tab[aria-selected="true"]{background:var(--accent,#f7931a);border-color:var(--accent,#f7931a);color:#fff}',
+'.nc-tab .nc-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-left:5px;vertical-align:middle}',
+'.nc-themes{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}',
+'.nc-chip{min-height:36px;padding:4px 12px;border-radius:999px;border:1px dashed var(--border);background:none;color:var(--text-muted);font:inherit;font-weight:600;font-size:.76rem;cursor:pointer}',
+'.nc-chip[aria-pressed="true"]{border-style:solid;border-color:var(--accent);color:var(--accent);background:var(--accent-bg,rgba(247,147,26,.1))}',
+'.nc-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}',
+'@media (min-width:700px){.nc-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}',
+'.nc-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:44px;padding:6px 4px 7px;border-radius:12px;border:2px solid var(--border);background:var(--card-bg);color:var(--text);font:inherit;cursor:pointer;text-align:center}',
+'.nc-card[aria-pressed="true"]{border-color:#f7931a;background:var(--accent-bg,rgba(247,147,26,.15))}',
+'.nc-card.nc-selected{box-shadow:0 0 0 2px var(--accent,#f7931a)}',
+'.nc-card.nc-locked .nc-thumb{opacity:.55}',
+'.nc-thumb{width:64px;height:64px;display:flex;align-items:center;justify-content:center}',
+'.nc-name{font-size:.72rem;font-weight:700;line-height:1.25;overflow-wrap:anywhere}',
+'.nc-state{font-size:.66rem;line-height:1.25;color:var(--text-muted)}',
+'.nc-state.nc-wearing{color:#f7931a;font-weight:800}',
+'.nc-state.nc-owned{color:#16a34a;font-weight:700}',
+'.nc-tag{font-size:.6rem;color:var(--text-faint)}',
+'.nc-tier{font-size:.6rem;font-weight:800;letter-spacing:.4px;text-transform:uppercase;border-radius:6px;padding:1px 6px;border:1px solid var(--border)}',
+'.nc-tier-rare{color:#2563eb;border-color:#2563eb}',
+'.nc-tier-epic{color:#9333ea;border-color:#9333ea}',
+'.nc-tier-legendary{color:#d97706;border-color:#d97706}',
+'.nc-friend{font-size:.76rem;color:var(--text-muted);margin:10px 0 4px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}',
+'.nc-bar{height:4px;background:var(--border);border-radius:4px;overflow:hidden;margin-bottom:6px}',
+'.nc-bar>div{height:100%;background:linear-gradient(90deg,#f97316,#eab308)}',
+'.nc-confirm{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:16px}',
+'.nc-dialog{background:var(--bg-side,#1a1a2e);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:16px;max-width:340px;width:100%}',
+'.nc-dialog h3{margin:0 0 8px;font-size:1rem;color:var(--heading,var(--text))}',
+'.nc-empty{grid-column:1/-1;color:var(--text-muted);font-size:.8rem;padding:12px;text-align:center}',
+'.nc-shop-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;font-size:.8rem}',
+'@media (prefers-reduced-motion:reduce){.nacho-closet-layer.nc-pop{animation:none}.nc-root *{transition:none!important}}'
+].join('\n');
+document.head.appendChild(style);
+
+// ---------------------------------------------------------------- picker state
+var views = []; // { el, mode: 'closet'|'shop' }
+var ui = { slot: 'hat', theme: 'all', selected: null, previewColor: null, shopTry: {} , shopColor: {} };
+
+function wearingMap(mode) {
+    var eq = getEquippedItems();
+    if (mode !== 'shop') return eq;
+    var m = {};
+    for (var k in eq) m[k] = eq[k];
+    for (var s in ui.shopTry) {
+        if (ui.shopTry[s]) m[s] = ui.shopTry[s]; else delete m[s];
+    }
+    return m;
+}
+
+// Display only. The server decides every purchase (spendTickets) and fails
+// closed. Paid Premium from the users/{uid}.premium mirror: active, not a trial.
+var PREMIUM_LAUNCH_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
+function clientPaidPremium() {
+    try {
+        if (Date.now() < PREMIUM_LAUNCH_MS) return false;
+        var u = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var p = u && u.premium;
+        if (!p || typeof p !== 'object' || p.active !== true || p.inTrial === true) return false;
+        if (p.referralWeek === true || p.inReferralWeek === true) return false;
+        return true;
+    } catch (e) { return false; }
+}
+function premiumLockText() {
+    return Date.now() < PREMIUM_LAUNCH_MS ? '🔒 Premium members from Jan 3, or win it from the Daily Spin' : '🔒 Premium members, or win it from the Daily Spin';
+}
+
+function unlockLine(it) {
+    if (it.isNew && !clientPaidPremium()) return premiumLockText().replace('🔒 ', '');
+    if (it.isNew) {
+        var bits = [];
+        if (it.price != null) bits.push(it.price + ' tickets in the Nook shop');
+        if (it.spin) bits.push('rare Daily Spin win');
+        return 'Get it for ' + bits.join(' or ');
+    }
+    var need = LEVEL_MIN[it.level] || 1;
+    var left = Math.max(0, need - interactions());
+    return 'Unlocks at friendship level ' + it.level + ' (' + LEVEL_NAMES[it.level] + ')' + (left ? ', ' + left + ' more interaction' + (left === 1 ? '' : 's') : '');
+}
+
+function stateLine(it, mode, wearing) {
+    if (wearing) return { text: mode === 'shop' && ui.shopTry[it.slot] === it.id ? 'Trying on' : 'Wearing ✓', cls: 'nc-wearing' };
+    if (isOwned(it)) return { text: it.isNew ? 'Owned' : 'Available', cls: it.isNew ? 'nc-owned' : '' };
+    if (it.isNew && !clientPaidPremium()) return { text: '🔒 Premium · or rare spin', cls: '' };
+    if (mode === 'shop' && it.isNew) return { text: it.price + ' 🎫', cls: '' };
+    if (it.isNew) return { text: '🔒 ' + it.price + ' 🎫 or rare spin', cls: '' };
+    return { text: '🔒 Level ' + it.level, cls: '' };
+}
+
+function itemsForView(mode, equipped) {
+    return ITEMS.filter(function(it) {
+        if (it.slot !== ui.slot) return false;
+        if (ui.theme !== 'all' && it.theme !== ui.theme) return false;
+        if (mode === 'shop') return !!it.isNew || isOwned(it);
+        return isListed(it, equipped);
+    });
+}
+
+function previewHTML(mode) {
+    return '<div class="nc-preview">' +
+        '<div class="nc-stage" data-nc="stage"><img src="/nacho-deer.svg" alt="' + esc(nn()) + ' preview" onerror="this.style.visibility=\'hidden\'"></div>' +
+        '<div class="nc-status" data-nc="status" aria-live="polite"></div>' +
+        '<div class="nc-colors" data-nc="colors" role="group" aria-label="Colors" hidden></div>' +
+        '<div class="nc-actions" data-nc="actions"></div>' +
+        '<div data-nc="blockhost"></div>' +
+        '</div>';
+}
+
+function renderView(v) {
+    var el = v.el;
+    if (!el) return;
+    var mode = v.mode;
+    buildItems();
+    var eq = wearingMap(mode);
+    var h = '<div class="nc-root" data-mode="' + mode + '">';
+    if (mode === 'shop') {
+        var tix = (typeof currentUser !== 'undefined' && currentUser && currentUser.orangeTickets) || 0;
+        h += '<div class="nc-shop-head"><strong>🦌 ' + esc(nn()) + "'s Closet items</strong><span>Your balance: <strong>" + esc(tix) + '</strong> 🎫</span></div>';
+    } else {
+        h += '<div style="font-size:0.75rem;color:var(--text-faint);letter-spacing:1px;margin-bottom:8px;font-weight:700;">🦌 ' + esc(nn()) + "'s Closet</div>";
+    }
+    h += previewHTML(mode);
+    h += '<div class="nc-tabs" role="tablist" aria-label="Item types">';
+    SLOTS.forEach(function(s) {
+        var worn = eq[s.id] ? '<span class="nc-dot" aria-hidden="true"></span>' : '';
+        h += '<button type="button" class="nc-tab" role="tab" data-slot="' + s.id + '" aria-selected="' + (ui.slot === s.id) + '">' + esc(s.label) + worn + '</button>';
+    });
+    h += '</div>';
+    h += '<div class="nc-themes" role="group" aria-label="Themes">';
+    THEMES.forEach(function(t) {
+        h += '<button type="button" class="nc-chip" data-theme="' + t.id + '" aria-pressed="' + (ui.theme === t.id) + '">' + esc(t.label) + '</button>';
+    });
+    h += '</div>';
+    h += '<div class="nc-grid" data-nc="grid">';
+    var list = itemsForView(mode, eq);
+    if (!list.length) h += '<div class="nc-empty">Nothing here right now. Try another type or theme.</div>';
+    list.forEach(function(it) {
+        var wearing = eq[it.slot] === it.id;
+        var owned = isOwned(it);
+        var st = stateLine(it, mode, wearing);
+        var label = itemName(it) + ', ' + st.text.replace('🔒 ', 'Locked. ').replace(' ✓', '');
+        h += '<button type="button" class="nc-card' + (wearing ? '' : '') + (owned ? '' : ' nc-locked') + (ui.selected === it.id ? ' nc-selected' : '') + '" data-item="' + esc(it.id) + '" aria-pressed="' + wearing + '" aria-label="' + esc(label) + '">' +
+            '<span class="nc-thumb">' + thumbSVG(it) + '</span>' +
+            '<span class="nc-name">' + esc(itemName(it)) + '</span>' +
+            '<span class="nc-state ' + st.cls + '">' + esc(st.text) + '</span>' +
+            (it.isNew && it.tier ? '<span class="nc-tier nc-tier-' + esc(it.tier) + '">' + esc(tierName(it.tier)) + '</span>' : '') +
+            (it.isNew && it.spin ? '<span class="nc-tag">Also a rare spin win</span>' : '') +
+            (it.seasonal ? '<span class="nc-tag">🗓️ ' + esc(it.seasonal) + '</span>' : '') +
+            (it.isNew && !themeAvailable(it.theme) && owned ? '<span class="nc-tag">Yours all year</span>' : '') +
+            '</button>';
+    });
+    h += '</div>';
+    if (mode !== 'shop') {
+        var lvl = friendLevel();
+        var n = interactions();
+        var next = '';
+        for (var i = 1; i <= 5; i++) {
+            if (n < LEVEL_MIN[i]) { next = 'Next level in ' + (LEVEL_MIN[i] - n) + ' more interactions'; break; }
+        }
+        var f = window.getNachoFriendship();
+        h += '<div class="nc-friend"><span>Friendship: <strong style="color:var(--accent)">' + esc(f.emoji + ' ' + f.name) + '</strong></span><span>' + n + ' interactions</span></div>' +
+            (next ? '<div style="font-size:.72rem;color:var(--text-faint)">' + esc(next) + '</div>' : '') +
+            '<div class="nc-bar"><div style="width:' + Math.min(100, Math.round(n / 750 * 100)) + '%"></div></div>';
+    }
+    h += '</div>';
+    el.innerHTML = h;
+    paintPreview(v);
+    bindView(v);
+}
+
+function currentColorFor(it, mode) {
+    if (ui.selected === it.id && ui.previewColor) return ui.previewColor;
+    if (mode === 'shop' && ui.shopColor[it.id]) return ui.shopColor[it.id];
+    return savedColorId(it);
+}
+
+function paintPreview(v, animateSlot) {
+    var root = v.el.querySelector('.nc-root');
+    if (!root) return;
+    var mode = v.mode;
+    var stage = root.querySelector('[data-nc="stage"]');
+    var outfit = wearingMap(mode);
+    var sel = ui.selected ? BY_ID[ui.selected] : null;
+    var previewingLocked = false;
+    if (sel && sel.id === BLOCK_ID && mode === 'shop' && outfit.block !== BLOCK_ID && ui.shopTry.block !== null) {
+        outfit = Object.assign({}, outfit);
+        outfit.block = BLOCK_ID;
+    }
+    if (sel && ui.previewOnly && sel.slot) {
+        outfit = Object.assign({}, outfit);
+        outfit[sel.slot] = sel.id;
+        previewingLocked = !isOwned(sel);
+    }
+    var colors = {};
+    Object.keys(outfit).forEach(function(s) {
+        var it = BY_ID[outfit[s]];
+        if (it) colors[it.id] = currentColorFor(it, mode);
+    });
+    if (stage) stage._ncMode = mode;
+    drawOutfit(stage, outfit, colors, animateSlot);
+
+    // status line
+    var status = root.querySelector('[data-nc="status"]');
+    var names = [];
+    Object.keys(outfit).forEach(function(s) { var it = BY_ID[outfit[s]]; if (it) names.push(itemName(it)); });
+    var txt = names.length ? 'Wearing: <strong>' + esc(names.join(', ')) + '</strong>' : 'Nothing on yet. Tap an item to try it!';
+    if (sel) {
+        if (previewingLocked) txt = 'Previewing <strong>' + esc(itemName(sel)) + '</strong> (not saved). ' + esc(unlockLine(sel));
+        else txt = '<strong>' + esc(itemName(sel)) + ':</strong> ' + esc(itemDesc(sel));
+    }
+    status.innerHTML = txt;
+
+    // colors
+    var cwrap = root.querySelector('[data-nc="colors"]');
+    if (sel && sel.colorable) {
+        var cur = currentColorFor(sel, mode);
+        var ch = '<button type="button" class="nc-swatch nc-default" data-color="default" aria-pressed="' + (cur === 'default') + '" aria-label="Original color" title="Original color"></button>';
+        PALETTE.forEach(function(p) {
+            if (sel.isNew && sel.colors && sel.colors.indexOf(p.id) === -1) return;
+            if (p.id === 'cyan' || p.id === 'lime') { if (!sel.legacy) return; }
+            ch += '<button type="button" class="nc-swatch" data-color="' + p.id + '" aria-pressed="' + (cur === p.id) + '" aria-label="' + esc(p.name) + '" title="' + esc(p.name) + '" style="background:' + p.hex + '"></button>';
+        });
+        cwrap.innerHTML = ch;
+        cwrap.hidden = false;
+    } else {
+        cwrap.innerHTML = '';
+        cwrap.hidden = true;
+    }
+
+    // actions
+    var a = root.querySelector('[data-nc="actions"]');
+    var ah = '';
+    if (mode === 'shop') {
+        if (sel && sel.isNew && !isOwned(sel)) {
+            var avail = themeAvailable(sel.theme);
+            if (!clientPaidPremium()) ah += '<div class="nc-prem-lock">' + esc(premiumLockText()) + '</div>';
+            else ah += '<button type="button" class="nc-btn nc-buy" data-act="buy"' + (avail ? '' : ' disabled') + '>' + (avail ? 'Buy for ' + sel.price + ' 🎫' : 'Not for sale right now') + '</button>';
+        }
+        ah += '<button type="button" class="nc-btn" data-act="cleartry">Stop trying on</button>';
+    } else {
+        ah += '<button type="button" class="nc-btn" data-act="surprise">🎲 Surprise me</button>';
+        ah += '<button type="button" class="nc-btn" data-act="takeoff">Take everything off</button>';
+        if (sel && sel.isNew && !isOwned(sel)) ah += '<button type="button" class="nc-btn nc-primary" data-act="toshop">See it in the Nook shop</button>';
+    }
+    a.innerHTML = ah;
+
+    // Custom Block setup, kept in the sticky preview.
+    var host = root.querySelector('[data-nc="blockhost"]');
+    if (host) {
+        if (blockSetupVisible(mode)) {
+            stage._ncMode = mode;
+            var keep = host.querySelector('[data-block="input"]');
+            var focused = keep && document.activeElement === keep;
+            var caret = focused ? keep.selectionStart : null;
+            if (!keep) host.innerHTML = blockSetupHTML(mode);
+            else {
+                // Update position buttons in place so typing keeps focus.
+                var stp = blockSettings(mode);
+                host.querySelectorAll('[data-block="pos"]').forEach(function(b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-pos') === stp.pos)); });
+            }
+            fillBlockSetup(root, mode);
+            if (focused) {
+                var again = host.querySelector('[data-block="input"]');
+                try { again.focus({ preventScroll: true }); if (caret != null) again.setSelectionRange(caret, caret); } catch (e) {}
+            }
+        } else if (host.innerHTML) {
+            host.innerHTML = '';
+        }
     }
 }
 
-// ---- Render Nacho's Closet UI (for settings) ----
-window.getNachoFriendship = function() {
-    const interactions = parseInt(localStorage.getItem('btc_nacho_interactions') || '0');
-    const levels = [
-        { name: 'Stranger', emoji: '🦌', min: 0 },
-        { name: 'Acquaintance', emoji: '🤝', min: 10 },
-        { name: 'Pleb Friend', emoji: '🧡', min: 50 },
-        { name: 'HODL Buddy', emoji: '💎', min: 150 },
-        { name: 'Maxi Mentor', emoji: '👑', min: 500 }
-    ];
-    
-    let current = levels[0];
-    for (const l of levels) {
-        if (interactions >= l.min) current = l;
+function refreshAll() {
+    views = views.filter(function(v) { return v.el && document.contains(v.el); });
+    views.forEach(function(v) { renderView(v); });
+}
+
+function equipSlot(it, mode) {
+    if (mode === 'shop') {
+        if (ui.shopTry[it.slot] === it.id) ui.shopTry[it.slot] = null;
+        else ui.shopTry[it.slot] = it.id;
+        return;
     }
-    return current;
-};
+    var eq = getEquippedItems();
+    if (eq[it.slot] === it.id) delete eq[it.slot];
+    else eq[it.slot] = it.id;
+    saveEquipped(eq);
+    renderNachoOverlay(true, it.slot);
+}
 
-window.renderNachoClosetUI = function(container) {
-    var level = getFriendLevel();
-    var equippedMap = getEquippedItems();
-    var interactions = parseInt(localStorage.getItem('btc_nacho_interactions') || '0');
-    var friendship = typeof getNachoFriendship === 'function' ? getNachoFriendship() : { level: 0, name: 'Strangers', emoji: '❓' };
-
-    var nextThresholds = [1, 10, 100, 350, 750];
-    var nextLevel = '';
-    for (var i = 0; i < nextThresholds.length; i++) {
-        if (interactions < nextThresholds[i]) {
-            nextLevel = '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Next level in ' + (nextThresholds[i] - interactions) + ' more interactions</div>';
-            break;
-        }
-    }
-
-    // ---- Nacho Preview (shows equipped items on deer) ----
-    var previewHtml = '';
-    var itemsListText = [];
-    
-    Object.values(equippedMap).forEach(function(itemId) {
-        var item = NACHO_ITEMS.find(function(i) { return i.id === itemId; });
-        if (!item) return;
-        
-        var emoji = item.hidden ? item.revealEmoji : item.emoji;
-        if (item.overlay.custom) emoji = item.overlay.custom;
-        
-        var style = 'position:absolute;font-size:' + (item.overlay.fontSize || '1.5rem') + ';';
-        if (item.overlay.top) style += 'top:' + item.overlay.top + ';';
-        if (item.overlay.bottom) style += 'bottom:' + item.overlay.bottom + ';';
-        if (item.overlay.left) style += 'left:' + item.overlay.left + ';';
-        if (item.overlay.right) style += 'right:' + item.overlay.right + ';';
-        if (item.overlay.transform) style += 'transform:' + item.overlay.transform + ';';
-        style += 'z-index:5;pointer-events:none;';
-        
-        if (item.colorable) {
-            var hue = localStorage.getItem('btc_closet_color_' + item.id);
-            if (hue && hue !== '0deg') style += 'filter:hue-rotate(' + hue + ');';
-        }
-        
-        previewHtml += '<span style="' + style + '">' + emoji + '</span>';
-        itemsListText.push(item.hidden ? item.revealName : item.name);
+function bindView(v) {
+    var root = v.el.querySelector('.nc-root');
+    if (!root || root._ncBound) return;
+    root._ncBound = true;
+    root.addEventListener('input', function(ev) {
+        var t = ev.target;
+        if (!t || t.getAttribute('data-block') !== 'input') return;
+        blockEditMode = v.mode;
+        onBlockTyped(t.value);
     });
-var nickname = (typeof nachoNickname === 'function') ? nachoNickname() : 'Nacho';
-    var html = '<div style="font-size:0.75rem;color:var(--text-faint);letter-spacing:1px;margin-bottom:10px;font-weight:700;">🦌 ' + escapeHtml(nickname) + '\'s Closet</div>';
+    root.addEventListener('click', function(ev) {
+        var t = ev.target.closest('button');
+        if (!t || !root.contains(t)) return;
+        var mode = v.mode;
+        if (t.hasAttribute('data-block')) { blockEditMode = mode; handleBlockControl(t, v, root); return; }
+        if (t.classList.contains('nc-tab')) {
+            ui.slot = t.getAttribute('data-slot');
+            ui.selected = null; ui.previewOnly = false; ui.previewColor = null;
+            refreshAll();
+            focusIn(v, '.nc-tab[data-slot="' + ui.slot + '"]');
+            return;
+        }
+        if (t.classList.contains('nc-chip')) {
+            ui.theme = t.getAttribute('data-theme');
+            refreshAll();
+            focusIn(v, '.nc-chip[data-theme="' + ui.theme + '"]');
+            return;
+        }
+        if (t.classList.contains('nc-card')) {
+            var it = BY_ID[t.getAttribute('data-item')];
+            if (!it) return;
+            ui.selected = it.id;
+            ui.previewColor = null;
+            if (isOwned(it)) {
+                ui.previewOnly = false;
+                equipSlot(it, mode);
+            } else {
+                // Locked or not owned: preview on the preview Nacho only.
+                var outfit = wearingMap(mode);
+                ui.previewOnly = !(outfit[it.slot] === it.id);
+                if (!ui.previewOnly) ui.selected = null;
+            }
+            var slot = it.slot;
+            if (it.id === BLOCK_ID) { blockEditMode = mode; blockOnSelect(mode); }
+            refreshAllBut(v);
+            renderView(v);
+            paintPreview(v, slot);
+            focusIn(v, '.nc-card[data-item="' + it.id + '"]');
+            return;
+        }
+        if (t.classList.contains('nc-swatch')) {
+            var s = ui.selected ? BY_ID[ui.selected] : null;
+            if (!s) return;
+            var cid = t.getAttribute('data-color');
+            ui.previewColor = cid;
+            if (isOwned(s)) {
+                try { localStorage.setItem('btc_closet_color_' + s.id, cid); } catch (e) {}
+                renderNachoOverlay(false);
+            } else if (mode === 'shop') {
+                ui.shopColor[s.id] = cid;
+            }
+            refreshAll();
+            focusIn(v, '.nc-swatch[data-color="' + cid + '"]');
+            return;
+        }
+        var act = t.getAttribute('data-act');
+        if (act === 'takeoff') {
+            saveEquipped({});
+            ui.selected = null; ui.previewOnly = false;
+            renderNachoOverlay(false);
+            refreshAll();
+        } else if (act === 'surprise') {
+            surprise();
+        } else if (act === 'cleartry') {
+            ui.shopTry = {}; ui.selected = null; ui.previewOnly = false;
+            refreshAll();
+        } else if (act === 'toshop') {
+            openNookShop();
+        } else if (act === 'buy') {
+            var b = BY_ID[ui.selected];
+            if (b) confirmBuy(b, v);
+        }
+    });
+    root.addEventListener('keydown', function(ev) {
+        if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
+        var t = ev.target.closest('.nc-tab');
+        if (!t) return;
+        var tabs = Array.prototype.slice.call(root.querySelectorAll('.nc-tab'));
+        var i = tabs.indexOf(t);
+        var j = ev.key === 'ArrowRight' ? (i + 1) % tabs.length : (i - 1 + tabs.length) % tabs.length;
+        ev.preventDefault();
+        tabs[j].click();
+    });
+}
+function focusIn(v, sel) {
+    try {
+        var n = v.el.querySelector(sel);
+        if (n) n.focus({ preventScroll: true });
+    } catch (e) {}
+}
+function refreshAllBut(keep) {
+    views.forEach(function(v) { if (v !== keep && v.el && document.contains(v.el)) renderView(v); });
+}
 
-    // Nacho preview avatar
-    html += '<div id="nachoClosetPreview" style="text-align:center;margin-bottom:16px;background:radial-gradient(circle,rgba(247,147,26,0.08) 0%,transparent 70%);border-radius:16px;padding:16px 0 8px;">' +
-        '<div style="position:relative;display:inline-block;width:120px;height:120px;">' +
-            '<img src="nacho-deer.svg" alt="Nacho" style="width:120px;height:120px;position:relative;z-index:2;">' +
-            previewHtml +
-        '</div>' +
-        '<div style="color:var(--text-muted);font-size:0.75rem;margin-top:4px;">' + (itemsListText.length > 0 ? '✨ Wearing: <strong style="color:var(--accent);">' + itemsListText.join(', ') + '</strong>' : 'No item equipped — tap one below!') + '</div>' +
-    '</div>';
+function surprise() {
+    var eq = {};
+    SLOTS.forEach(function(s) {
+        var pool = ITEMS.filter(function(it) { return it.slot === s.id && isOwned(it) && !isSecretHidden(it) && inSeason(it); });
+        if (!pool.length) return;
+        if (Math.random() < 0.25 && s.id !== 'hat' && s.id !== 'shirt') return; // leave some slots bare for variety
+        eq[s.id] = pool[Math.floor(Math.random() * pool.length)].id;
+    });
+    saveEquipped(eq);
+    ui.selected = null; ui.previewOnly = false;
+    renderNachoOverlay(true);
+    refreshAll();
+}
 
-    html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">' +
-        '<span style="color:var(--text);font-size:0.85rem;">Friendship: <strong style="color:var(--accent);">' + friendship.emoji + ' ' + friendship.name + '</strong></span>' +
-        '<span style="color:var(--text-muted);font-size:0.8rem;">' + interactions + ' interactions</span></div>' + nextLevel;
+function openNookShop() {
+    try {
+        window._nookSubTab = 'shop';
+        if (typeof hideUsernamePrompt === 'function') hideUsernamePrompt();
+        if (location.hash !== '#nook') location.hash = '#nook';
+        else window.dispatchEvent(new HashChangeEvent('hashchange'));
+        setTimeout(function() {
+            var n = document.getElementById('nachoClosetShop');
+            if (n) n.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 900);
+    } catch (e) {}
+}
 
-    var maxInteractions = 750;
-    var pct = Math.min(100, Math.round((interactions / maxInteractions) * 100));
-    html += '<div style="height:4px;background:var(--border);border-radius:4px;margin:10px 0 16px;overflow:hidden;">' +
-        '<div style="height:100%;background:linear-gradient(90deg,#f97316,#eab308);width:' + pct + '%;border-radius:4px;transition:width 0.5s;"></div></div>';
-
-    html += '<div id="nachoClosetGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">';
-
-    var currentMonth = new Date().toLocaleString('en', { month: 'long' }).toLowerCase();
-    for (var j = 0; j < NACHO_ITEMS.length; j++) {
-        var item = NACHO_ITEMS[j];
-        // Skip seasonal items outside their month
-        if (item.seasonal && currentMonth.indexOf(item.seasonal) === -1) continue;
-        var unlocked = item.level <= level;
-        var isEquipped = Object.values(equippedMap).includes(item.id);
-        var isHidden = item.hidden && !unlocked;
-
-        var displayName = isHidden ? '???' : (item.hidden && unlocked ? item.revealName : item.name);
-        var displayEmoji = isHidden ? '❓' : (item.hidden && unlocked ? item.revealEmoji : item.emoji);
-
-        html += '<div onclick="' + (unlocked ? 'equipNachoItem(\'' + item.id + '\')' : '') + '" style="' +
-            'background:' + (isEquipped ? 'var(--accent-bg,rgba(247,147,26,0.15))' : 'var(--card-bg,#1a1a2e)') + ';' +
-            'border:2px solid ' + (isEquipped ? '#f7931a' : unlocked ? 'var(--border,#333)' : 'rgba(100,100,100,0.2)') + ';' +
-            'border-radius:12px;padding:12px 8px;text-align:center;cursor:' + (unlocked ? 'pointer' : 'default') + ';' +
-            'opacity:' + (unlocked ? '1' : '0.4') + ';transition:all 0.2s;position:relative;' +
-            '"' + (unlocked ? ' onmouseover="this.style.transform=\'scale(1.05)\';this.style.borderColor=\'#f7931a\'" onmouseout="this.style.transform=\'scale(1)\';this.style.borderColor=\'' + (isEquipped ? '#f7931a' : 'var(--border,#333)') + '\'"' : '') + '>' +
-            '<div style="font-size:1.8rem;margin-bottom:4px;' + (isEquipped ? 'animation:nachoItemFloat 2s ease-in-out infinite;' : '') + '">' + displayEmoji + '</div>' +
-            '<div style="font-size:0.7rem;color:' + (unlocked ? 'var(--text)' : 'var(--text-faint)') + ';font-weight:600;line-height:1.3;">' + displayName + '</div>' +
-            (isEquipped ? '<div style="font-size:0.6rem;color:#f7931a;font-weight:700;margin-top:2px;">✓ EQUIPPED</div>' : '') +
-            (isEquipped && item.colorable ? '<div onclick="event.stopPropagation();if(typeof showColorPicker===\'function\')showColorPicker(\'' + item.id + '\')" style="font-size:0.65rem;color:var(--accent);cursor:pointer;margin-top:4px;font-weight:600;padding:2px 6px;background:var(--accent-bg,rgba(247,147,26,0.1));border-radius:4px;display:inline-block;">🎨 Color</div>' : '') +
-            (!unlocked && !isHidden ? '<div style="font-size:0.55rem;color:var(--text-faint);margin-top:2px;">Lvl ' + item.level + '</div>' : '') +
-            (isHidden ? '<div style="font-size:0.55rem;color:var(--text-faint);margin-top:2px;">🔒</div>' : '') +
-            (item.seasonal ? '<div style="font-size:0.5rem;color:var(--accent);margin-top:2px;">🗓️ ' + item.seasonal + '</div>' : '') +
-            '</div>';
+// ---------------------------------------------------------------- buying
+var buyBusy = false;
+function confirmBuy(it, v) {
+    var old = document.getElementById('ncBuyConfirm');
+    if (old) old.remove();
+    var signedIn = typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+    var bal = (typeof currentUser !== 'undefined' && currentUser && currentUser.orangeTickets) || 0;
+    var wrap = document.createElement('div');
+    wrap.id = 'ncBuyConfirm';
+    wrap.className = 'nc-confirm';
+    var color = ui.shopColor[it.id] || savedColorId(it);
+    var msg;
+    if (!signedIn) msg = '<p>Sign in with an account to buy closet items.</p>';
+    else msg = '<p>Buy <strong>' + esc(itemName(it)) + '</strong> for <strong>' + esc(it.price) + ' 🎫</strong>?</p>' +
+        '<p style="color:var(--text-muted);font-size:.85rem">Your balance: ' + esc(bal) + ' 🎫' + (bal >= it.price ? ' → ' + esc(bal - it.price) + ' 🎫 after' : '. Not enough tickets.') + '</p>';
+    wrap.innerHTML = '<div class="nc-dialog" role="dialog" aria-modal="true" aria-labelledby="ncBuyTitle">' +
+        '<h3 id="ncBuyTitle">Confirm purchase</h3>' + msg +
+        '<div style="display:flex;gap:8px;margin-top:12px">' +
+        '<button type="button" class="nc-btn" data-c="cancel">Cancel</button>' +
+        (signedIn && bal >= it.price ? '<button type="button" class="nc-btn nc-buy" data-c="ok">Buy</button>' : '') +
+        '</div><div data-c="err" role="alert" style="color:#ef4444;font-size:.8rem;margin-top:8px"></div></div>';
+    document.body.appendChild(wrap);
+    var prevFocus = document.activeElement;
+    function close() {
+        wrap.remove();
+        document.removeEventListener('keydown', onKey, true);
+        try { if (prevFocus) prevFocus.focus({ preventScroll: true }); } catch (e) {}
     }
+    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    document.addEventListener('keydown', onKey, true);
+    wrap.addEventListener('click', function(e) {
+        if (e.target === wrap) return close();
+        var b = e.target.closest('button');
+        if (!b) return;
+        if (b.getAttribute('data-c') === 'cancel') return close();
+        if (b.getAttribute('data-c') === 'ok') {
+            if (buyBusy) return;
+            buyBusy = true;
+            b.disabled = true;
+            b.textContent = 'Buying…';
+            var fn = firebase.functions().httpsCallable('spendTickets');
+            fn({ itemId: it.id, quantity: 1 }).then(function(r) {
+                var d = r && r.data;
+                if (d && d.success) {
+                    if (typeof currentUser !== 'undefined' && currentUser) {
+                        currentUser.orangeTickets = d.newTickets;
+                        if (d.inventory && Array.isArray(d.inventory.nachoClosetOwned)) currentUser.nachoClosetOwned = d.inventory.nachoClosetOwned;
+                    }
+                    if (d.inventory && Array.isArray(d.inventory.nachoClosetOwned)) setOwnedNew(d.inventory.nachoClosetOwned, true);
+                    if (color && color !== 'default') { try { localStorage.setItem('btc_closet_color_' + it.id, color); } catch (e) {} }
+                    if (it.id === BLOCK_ID && blockDraft) { writeJSON(BLOCK_KEY, blockDraft); blockDraft = null; }
+                    if (typeof showToast === 'function') showToast('✅ Bought ' + itemName(it) + '! Find it in ' + nn() + "'s Closet.");
+                    close();
+                } else {
+                    throw new Error('Purchase failed');
+                }
+            }).catch(function(err) {
+                var e2 = wrap.querySelector('[data-c="err"]');
+                if (e2) e2.textContent = (err && err.message) || 'Purchase failed. Try again.';
+                b.disabled = false;
+                b.textContent = 'Buy';
+            }).then(function() { buyBusy = false; });
+        }
+    });
+    var first = wrap.querySelector('[data-c="ok"]') || wrap.querySelector('[data-c="cancel"]');
+    if (first) first.focus();
+}
 
-    html += '</div>';
-
-    html += '<div style="margin-top:12px;padding:10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;min-height:40px;">' +
-        '<div style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;" id="nachoItemDesc">' +
-        (equipped ? (function() {
-            var eq = NACHO_ITEMS.find(function(i) { return i.id === equipped; });
-            if (!eq) return 'Tap an item to equip it on ' + escapeHtml(nickname) + '!';
-            var dn = eq.hidden ? eq.revealDesc : eq.desc;
-            return '<strong style="color:var(--accent);">' + (eq.hidden ? eq.revealName : eq.name) + ':</strong> ' + dn;
-        })() : 'Tap an unlocked item to equip it on ' + escapeHtml(nickname) + '!<br>Tap again to unequip.') +
-        '</div></div>';
-
-    container.innerHTML = html;
+// ---------------------------------------------------------------- public UI entry points
+window.renderNachoClosetUI = function(container) {
+    if (!container) return;
+    migrateEquipped();
+    var v = null;
+    for (var i = 0; i < views.length; i++) if (views[i].el === container) v = views[i];
+    if (!v) { v = { el: container, mode: 'closet' }; views.push(v); }
+    v.mode = 'closet';
+    renderView(v);
+};
+window.renderNachoClosetShop = function(container) {
+    if (!container) return;
+    migrateEquipped();
+    var v = null;
+    for (var i = 0; i < views.length; i++) if (views[i].el === container) v = views[i];
+    if (!v) { v = { el: container, mode: 'shop' }; views.push(v); }
+    v.mode = 'shop';
+    renderView(v);
 };
 
-// ---- Nacho talks about the closet ----
-var _closetNickname = (typeof nachoNickname === 'function') ? nachoNickname() : 'Nacho';
+// Old color popup kept for any old caller: colors now change only that item.
+window.showColorPicker = function(id) {
+    var it = BY_ID[id];
+    if (!it) return;
+    ui.selected = id;
+    ui.slot = it.slot;
+    refreshAll();
+};
+window._applyClosetColor = function(id, color) {
+    var it = BY_ID[id];
+    if (!it || !isOwned(it)) return;
+    var cid = LEGACY_HUE[color] || color;
+    try { localStorage.setItem('btc_closet_color_' + id, cid); } catch (e) {}
+    renderNachoOverlay(false);
+    refreshAll();
+};
+
+// Equip/unequip kept for old callers. Refuses items the player doesn't have.
+window.equipNachoItem = function(id) {
+    if (!id) {
+        saveEquipped({});
+        renderNachoOverlay(false);
+        refreshAll();
+        return;
+    }
+    var it = BY_ID[id];
+    if (!it) return;
+    if (!isOwned(it)) {
+        if (typeof showToast === 'function') showToast(it.isNew ? '🔒 Get this item in the Nook shop or as a rare Daily Spin win!' : '🔒 Need a higher friendship level to wear this!');
+        return;
+    }
+    equipSlot(it, 'closet');
+    refreshAll();
+};
+
+// Spin prize "closet item" (server no longer picks it; kept for callers).
+window.earnNachoClosetItem = function() {
+    var lvl = friendLevel();
+    var won = spinOwned();
+    var pool = LEGACY.filter(function(o) { return !(o.level <= lvl) && won.indexOf(o.id) === -1; });
+    if (!pool.length) {
+        if (typeof showToast === 'function') showToast("👔 You've unlocked all closet items! +10 bonus tickets!");
+        if (typeof awardSpinPrize === 'function') awardSpinPrize({ type: 'ticket', value: 10 });
+        return;
+    }
+    var a = pool[Math.floor(Math.random() * pool.length)];
+    won.push(a.id);
+    writeJSON('btc_spin_closet_items', won);
+    if (typeof showToast === 'function') showToast('🎁 RARE SPIN! Unlocked: ' + (a.hidden && a.revealEmoji || a.emoji) + ' ' + (a.hidden && a.revealName || a.name) + '! Check the closet!');
+    refreshAll();
+};
+
+// ---------------------------------------------------------------- tips + new item notices
 window.NACHO_CLOSET_TIPS = [
-    { pose: 'cool', text: "Did you know I have a whole closet of outfits, {name}? Check Settings → Stats → " + escapeHtml(_closetNickname) + "'s Closet to dress me up! 👔🦌" },
-    { pose: 'celebrate', text: "The more we interact, the more items you unlock for me to wear! Check my closet in Settings! 🧣⚡" },
-    { pose: 'eyes', text: "I heard there are some mystery items in my closet that only my closest friends get to see... 👀🔒" },
-    { pose: 'fire', text: "Proof of Steak > Proof of Stake. Ask me about it... or better yet, unlock it in my closet! 🥩🦌" },
-    { pose: 'cheese', text: "Fashion tip from a deer: orange goes with everything. Especially Bitcoin orange. Check my closet in Settings! 🟠" },
+    { pose: 'cool', text: "Did you know I have a whole closet of outfits, {name}? Check Settings → Stats → " + esc(nn()) + "'s Closet to dress me up! 👔🦌" },
+    { pose: 'celebrate', text: 'The more we interact, the more items you unlock for me to wear! Check my closet in Settings! 🧣⚡' },
+    { pose: 'eyes', text: 'I heard there are some mystery items in my closet that only my closest friends get to see... 👀🔒' },
+    { pose: 'fire', text: 'Proof of Steak > Proof of Stake. Ask me about it... or better yet, unlock it in my closet! 🥩🦌' },
+    { pose: 'cheese', text: 'Fashion tip from a deer: orange goes with everything. Especially Bitcoin orange. Check my closet in Settings! 🟠' }
 ];
 
-// ---- Check for newly unlocked items ----
 window.checkNachoNewItems = function() {
-    var level = getFriendLevel();
-    var notified = JSON.parse(localStorage.getItem('btc_nacho_items_notified') || '[]');
-    var newItems = NACHO_ITEMS.filter(function(item) {
-        return item.level <= level && !notified.includes(item.id);
-    });
-
-    if (newItems.length > 0) {
-        for (var i = 0; i < newItems.length; i++) {
-            notified.push(newItems[i].id);
-        }
-        localStorage.setItem('btc_nacho_items_notified', JSON.stringify(notified));
-
-        var item = newItems[0];
-        var displayName = item.hidden ? item.revealName : item.name;
-        var displayEmoji = item.hidden ? item.revealEmoji : item.emoji;
-
-        var _nn = (typeof nachoNickname === 'function') ? nachoNickname() : 'Nacho';
-        return { pose: 'celebrate', text: "🎁 New item unlocked: " + displayEmoji + " " + displayName + "! Go to Settings → Stats → " + escapeHtml(_nn) + "'s Closet to try it on, {name}! 🦌" };
+    var lvl = friendLevel();
+    var notified = readJSON('btc_nacho_items_notified', []);
+    if (!Array.isArray(notified)) notified = [];
+    var fresh = LEGACY.filter(function(e) { return e.level <= lvl && notified.indexOf(e.id) === -1; });
+    if (fresh.length > 0) {
+        for (var r = 0; r < fresh.length; r++) notified.push(fresh[r].id);
+        writeJSON('btc_nacho_items_notified', notified);
+        if (typeof syncCelebratedState === 'function') syncCelebratedState();
+        var i = fresh[0];
+        var tip = { pose: 'celebrate', text: '🎁 New item unlocked: ' + (i.hidden ? i.revealEmoji : i.emoji) + ' ' + itemName(i) + '! Go to Settings → Stats → ' + esc(nn()) + "'s Closet to try it on, {name}! 🦌" };
+        if (typeof notifySelfClosetItem === 'function') notifySelfClosetItem(itemName(i), i.hidden ? i.revealEmoji : i.emoji);
+        return tip;
     }
     return null;
 };
 
-// ---- Render overlay on page load ----
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', function() { setTimeout(renderNachoOverlay, 1500); });
-} else {
-    setTimeout(renderNachoOverlay, 1500);
-}
+migrateEquipped();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function() { setTimeout(renderNachoOverlay, 1500); });
+else setTimeout(renderNachoOverlay, 1500);
 
 })();
-
-// ---- Win a closet item from the spin wheel ----
-window.earnNachoClosetItem = function() {
-    var level = getFriendLevel();
-    var spinUnlocked = JSON.parse(localStorage.getItem('btc_spin_closet_items') || '[]');
-    
-    // Find items that aren't unlocked by level or spin
-    var pool = NACHO_ITEMS.filter(function(item) {
-        var byLevel = item.level <= level;
-        var bySpin = spinUnlocked.includes(item.id);
-        return !byLevel && !bySpin;
-    });
-
-    if (pool.length === 0) {
-        // All items owned — give 10 tickets
-        if (typeof showToast === 'function') showToast('👔 You\'ve unlocked all closet items! +10 bonus tickets!');
-        if (typeof awardSpinPrize === 'function') awardSpinPrize({ type: 'ticket', value: 10 });
-        return;
-    }
-
-    // Pick a random rare item from the pool
-    var item = pool[Math.floor(Math.random() * pool.length)];
-    spinUnlocked.push(item.id);
-    localStorage.setItem('btc_spin_closet_items', JSON.stringify(spinUnlocked));
-
-    var displayName = item.hidden ? (item.revealName || item.name) : item.name;
-    var displayEmoji = item.hidden ? (item.revealEmoji || item.emoji) : item.emoji;
-
-    if (typeof showToast === 'function') {
-        showToast('🎁 RARE SPIN! Unlocked: ' + displayEmoji + ' ' + displayName + '! Check the closet!');
-    }
-    
-    // Refresh closet if open
-    if (document.getElementById('nachoClosetGrid') && typeof renderNachoClosetUI === 'function') {
-        renderNachoClosetUI(document.getElementById('nachoClosetGrid').parentElement);
-    }
-    
-    // Sync to Firestore
-    if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth.currentUser && !auth.currentUser.isAnonymous) {
-        db.collection('users').doc(auth.currentUser.uid).update({
-            spinClosetItems: spinUnlocked
-        }).catch(function(){});
-    }
-};
-
-// ---- Color Picker for Closet Items ----
-window.showColorPicker = function(itemId) {
-    var existing = document.getElementById('nachoColorPicker');
-    if (existing) existing.remove();
-
-    var colors = [
-        { name: 'Default', hue: '0deg' },
-        { name: 'Bitcoin Orange', hue: '25deg' },
-        { name: 'Crimson', hue: '340deg' },
-        { name: 'Royal Purple', hue: '270deg' },
-        { name: 'Ocean Blue', hue: '200deg' },
-        { name: 'Forest Green', hue: '120deg' },
-        { name: 'Gold', hue: '45deg' },
-        { name: 'Hot Pink', hue: '310deg' },
-        { name: 'Cyan', hue: '175deg' },
-        { name: 'Lime', hue: '90deg' },
-    ];
-
-    var savedHue = localStorage.getItem('btc_closet_color_' + itemId) || '0deg';
-
-    var picker = document.createElement('div');
-    picker.id = 'nachoColorPicker';
-    picker.style.cssText = 'position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
-    picker.onclick = function(e) { if (e.target === picker) picker.remove(); };
-
-    var card = document.createElement('div');
-    card.style.cssText = 'background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:16px;padding:24px;max-width:320px;width:100%;text-align:center;';
-
-    var item = null;
-    if (typeof NACHO_ITEMS !== 'undefined') {
-        item = NACHO_ITEMS.find(function(i) { return i.id === itemId; });
-    }
-
-    var html = '<div style="font-size:2rem;margin-bottom:8px;">' + (item ? item.emoji : '🎨') + '</div>' +
-        '<div style="color:var(--heading,#fff);font-weight:700;margin-bottom:4px;">' + (item ? item.name : 'Item') + '</div>' +
-        '<div style="color:var(--text-muted);font-size:0.8rem;margin-bottom:16px;">Choose a color</div>' +
-        '<div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:16px;">';
-
-    colors.forEach(function(c) {
-        var isActive = savedHue === c.hue;
-        html += '<button onclick="window._applyClosetColor(\'' + itemId + '\',\'' + c.hue + '\')" style="width:100%;aspect-ratio:1;border-radius:50%;border:' + (isActive ? '3px solid var(--accent,#f7931a)' : '2px solid var(--border)') + ';cursor:pointer;background:var(--card-bg);display:flex;align-items:center;justify-content:center;font-size:1.2rem;filter:hue-rotate(' + c.hue + ');box-shadow:' + (isActive ? '0 0 12px rgba(247,147,26,0.5)' : 'none') + ';" title="' + c.name + '">' + (item ? item.emoji : '⬤') + '</button>';
-    });
-
-    html += '</div>' +
-        '<button onclick="document.getElementById(\'nachoColorPicker\').remove()" style="padding:10px 24px;background:var(--accent,#f7931a);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;">Done</button>';
-
-    card.innerHTML = html;
-    picker.appendChild(card);
-    document.body.appendChild(picker);
-};
-
-window._applyClosetColor = function(itemId, hue) {
-    localStorage.setItem('btc_closet_color_' + itemId, hue);
-    // Apply to live overlay
-    var overlay = document.querySelector('#nacho-overlay');
-    if (overlay) {
-        overlay.style.filter = hue === '0deg' ? 'none' : 'hue-rotate(' + hue + ')';
-    }
-    // Refresh picker to show active state
-    if (typeof showColorPicker === 'function') showColorPicker(itemId);
-    // Refresh closet UI if visible
-    if (typeof renderNachoClosetUI === 'function') {
-        var container = document.getElementById('nachoClosetContainer');
-        if (container) renderNachoClosetUI(container);
-    }
-};

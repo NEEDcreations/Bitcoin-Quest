@@ -4911,6 +4911,47 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
         if (totalFreezes > 0) update.streakFreezes = admin.firestore.FieldValue.increment(totalFreezes);
         if (reward.rare) update.spinHitRare = true;
         if (reward.closet) update.spinClosetAwards = admin.firestore.FieldValue.increment(1);
+        // Closet rewards, decided and saved by the server in this transaction.
+        // 1) Existing 5% Closet slice: one existing closet item from the gift
+        //    list the player does not own, saved to spinClosetItems like gifts.
+        //    All owned: 5 Orange Tickets instead. The 25 XP stays.
+        // 2) Separate 2% roll for a new closet item: tier first (Rare 1.4,
+        //    Epic 0.5, Legendary 0.1), then an item in that tier the player
+        //    does not own. Whole tier owned: 5 / 10 / 25 Orange Tickets.
+        let closetSlice = null;
+        let closetDrop = null;
+        let extraTickets = 0;
+        if (reward.closet) {
+            try {
+                const pick = nachoClosetCatalog.closetSliceOldItem(userData, spinUnitRandom());
+                if (pick.kind === 'old') {
+                    update.spinClosetItems = admin.firestore.FieldValue.arrayUnion(pick.itemId);
+                    closetSlice = { kind: 'old', itemId: pick.itemId };
+                } else {
+                    extraTickets += pick.tickets;
+                    closetSlice = { kind: 'oldFull', tickets: pick.tickets };
+                }
+            } catch (sliceErr) {
+                console.warn('[SPIN] closet slice pick skipped:', sliceErr && sliceErr.message);
+            }
+        }
+        try {
+            const drop = nachoClosetCatalog.spinDrop(userData, spinNow, spinUnitRandom(), spinUnitRandom(), spinUnitRandom());
+            if (drop && drop.kind === 'new') {
+                update.nachoClosetOwned = admin.firestore.FieldValue.arrayUnion(drop.item.id);
+                closetDrop = { kind: 'new', tier: drop.tier, itemId: drop.item.id, name: drop.item.name, slot: drop.item.slot };
+            } else if (drop && drop.kind === 'tierFull') {
+                extraTickets += drop.tickets;
+                closetDrop = { kind: 'tierFull', tier: drop.tier, tickets: drop.tickets };
+            }
+        } catch (dropErr) {
+            console.warn('[SPIN] closet drop skipped:', dropErr && dropErr.message);
+        }
+        // Written after the ticket write above, so a wheel ticket prize is kept.
+        if (extraTickets > 0) {
+            totalTickets += extraTickets;
+            update.orangeTickets = admin.firestore.FieldValue.increment(totalTickets);
+        }
         const spinRankPrev = await rewardNotify.readRankPrev(tx, db, uid, userData.points || 0, totalPts);
         tx.update(userRef, update);
         if (totalPts > 0) {
@@ -4980,7 +5021,10 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
             pts: totalPts,
             tickets: totalTickets,
             freezes: totalFreezes,
-            closet: reward.closet,
+            // Old cached clients pick a closet item locally whenever closet is true.
+            // Always false now; the slice is reported in closetSlice instead.
+            closet: false,
+            closetSliceHit: !!reward.closet,
             rare: reward.rare,
             rareLabel,
             doubled: spinDoubled,
@@ -4988,6 +5032,12 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
             countedDay: !isBonusSpin,
             breakthrough: breakthroughPayload,
             forcedTopTier: !!(breakthroughPlan && breakthroughPlan.completes),
+            closetDrop,
+            closetSlice,
+            // Server's saved old closet items, so any client can mirror them.
+            closetItems: nachoClosetCatalog.oldOwnedList(userData).concat(closetSlice && closetSlice.kind === 'old' ? [closetSlice.itemId] : []),
+            closetOwned: nachoClosetCatalog.ownedList(userData).concat(closetDrop && closetDrop.kind === 'new' ? [closetDrop.itemId] : []),
+            closetServerPick: true,
         };
     });
 
@@ -8454,10 +8504,63 @@ exports.incrementWeeklyChallenge = functionsV1.https.onCall(async (data, context
 
 // Item catalog lives in ./src/nookShop.js (server is the only price authority).
 const nookShop = require('./src/nookShop');
+const nachoClosetCatalog = require('./src/nachoClosetCatalog');
+const nachoClosetPremium = require('./src/nachoClosetPremium');
 const NOOK_SHOP_ITEMS = nookShop.ITEMS;
 
 exports.getNookShopCatalog = functionsV1.https.onCall(async () => {
-    return { items: nookShop.publicCatalog() };
+    return { items: nookShop.publicCatalog(), closet: nachoClosetCatalog.publicCatalog(Date.now()) };
+});
+
+// Custom Block: the server checks a chosen block number (whole number, 0 up
+// to the current tip) and position before the client saves it. Nothing is
+// stored on the server; the choice is saved locally like item colors.
+// Only the owner of custom_block may set it. Returns the block date only.
+let nachoBlockTipCache = { h: null, at: 0 };
+async function nachoBlockTip() {
+    if (nachoBlockTipCache.h != null && Date.now() - nachoBlockTipCache.at < 60000) return nachoBlockTipCache.h;
+    const r = await fetch('https://mempool.space/api/blocks/tip/height');
+    if (!r.ok) throw new Error('tip HTTP ' + r.status);
+    const n = parseInt(String(await r.text()).trim(), 10);
+    if (!Number.isInteger(n) || n < 0) throw new Error('bad tip');
+    nachoBlockTipCache = { h: n, at: Date.now() };
+    return n;
+}
+exports.checkNachoCustomBlock = functionsV1.https.onCall(async (data, context) => {
+    if (!context.auth || context.auth.token.firebase.sign_in_provider === 'anonymous') {
+        throw new functionsV1.https.HttpsError('unauthenticated', 'Sign in to set your Custom Block.');
+    }
+    const height = (data || {}).height;
+    const pos = (data || {}).pos;
+    if (typeof height !== 'number' || !Number.isInteger(height) || height < 0) {
+        throw new functionsV1.https.HttpsError('invalid-argument', 'Use a whole block number from 0 up.');
+    }
+    if (['under', 'above', 'left', 'right'].indexOf(pos) === -1) {
+        throw new functionsV1.https.HttpsError('invalid-argument', 'Position must be under, above, left or right.');
+    }
+    const snap = await db.collection('users').doc(context.auth.uid).get();
+    const owned = snap.exists ? nachoClosetCatalog.ownedList(snap.data()) : [];
+    if (owned.indexOf('custom_block') === -1) {
+        throw new functionsV1.https.HttpsError('permission-denied', 'You do not own the Custom Block.');
+    }
+    let tip;
+    try { tip = await nachoBlockTip(); } catch (e) {
+        throw new functionsV1.https.HttpsError('unavailable', 'Could not check the latest block. Try again.');
+    }
+    if (height > tip) {
+        throw new functionsV1.https.HttpsError('failed-precondition', 'Block ' + height + ' has not been mined yet. The latest block is ' + tip + '.');
+    }
+    let date = null;
+    try {
+        const hr = await fetch('https://mempool.space/api/block-height/' + height);
+        const hash = hr.ok ? String(await hr.text()).trim() : '';
+        if (/^[0-9a-f]{64}$/.test(hash)) {
+            const br = await fetch('https://mempool.space/api/block/' + hash);
+            const b = br.ok ? await br.json() : null;
+            if (b && b.height === height && typeof b.timestamp === 'number') date = b.timestamp;
+        }
+    } catch (e) { date = null; }
+    return { ok: true, height, pos, tip, date };
 });
 
 exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
@@ -8469,7 +8572,10 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
 
     const uid = context.auth.uid;
     const itemId = nookShop.cleanId((data || {}).itemId);
-    const item = nookShop.getItem(itemId);
+    const closetItem = nachoClosetCatalog.getItem(itemId);
+    const item = closetItem
+        ? { type: 'closet', name: closetItem.name, cost: closetItem.price }
+        : nookShop.getItem(itemId);
     if (!item || item.retired) throw new functionsV1.https.HttpsError('invalid-argument', 'Unknown item.');
 
     const userRef = db.collection('users').doc(uid);
@@ -8493,14 +8599,27 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
 
     const shopResult = await db.runTransaction(async (tx) => {
         const reads = [tx.get(userRef)];
+        // New closet items: buying needs paid Premium, read in this transaction.
+        const closetEntRef = closetItem ? db.collection('premium_entitlements').doc(uid) : null;
+        if (closetEntRef) reads.push(tx.get(closetEntRef));
         if (capDailyRef) reads.push(tx.get(capDailyRef));
         if (capMonthRef) reads.push(tx.get(capMonthRef));
         const snaps = await Promise.all(reads);
         const userDoc = snaps[0];
         if (!userDoc.exists) throw new functionsV1.https.HttpsError('not-found', 'User not found');
         const userData = userDoc.data();
-        const dailySnap = capDailyRef ? snaps[1] : null;
-        const monthSnap = capMonthRef ? snaps[capDailyRef ? 2 : 1] : null;
+        if (closetItem) {
+            const entSnap = snaps[1];
+            const ent = entSnap && entSnap.exists ? (entSnap.data() || {}) : null;
+            const isAdmin = !!(context.auth.token && context.auth.token.admin === true);
+            const refusal = nachoClosetPremium.closetBuyRefusal(ent, nowMs, isAdmin);
+            if (refusal) {
+                throw new functionsV1.https.HttpsError('permission-denied', nachoClosetPremium.REFUSAL_TEXT[refusal], { closetPremium: refusal });
+            }
+        }
+        const capBase = closetEntRef ? 2 : 1;
+        const dailySnap = capDailyRef ? snaps[capBase] : null;
+        const monthSnap = capMonthRef ? snaps[capDailyRef ? capBase + 1 : capBase] : null;
         const caps = {
             daily: dailySnap && dailySnap.exists ? (dailySnap.data().count || 0) : 0,
             monthly: monthSnap && monthSnap.exists ? (monthSnap.data().count || 0) : 0,
@@ -8508,7 +8627,12 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
 
         let p;
         try {
-            p = nookShop.plan(itemId, (data || {}).quantity, userData, caps, nowMs);
+            if (closetItem) {
+                const cp = nachoClosetCatalog.planPurchase(itemId, userData, nowMs);
+                p = { item, qty: 1, totalCost: cp.totalCost, units: 0, field: null, doubleXpUntil: 0, cosmetic: null, closet: cp.item.id };
+            } else {
+                p = nookShop.plan(itemId, (data || {}).quantity, userData, caps, nowMs);
+            }
         } catch (e) {
             if (e.shopCode) throw new functionsV1.https.HttpsError(e.shopCode, e.message);
             throw e;
@@ -8535,6 +8659,9 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
         }
         if (p.field && p.units > 0) update[p.field] = admin.firestore.FieldValue.increment(p.units);
         if (p.cosmetic) update.ownedCosmetics = admin.firestore.FieldValue.arrayUnion(p.cosmetic);
+        // New closet items: ownership recorded only here (server). Separate from
+        // spinClosetItems so closet badges that count that list do not change.
+        if (p.closet) update.nachoClosetOwned = admin.firestore.FieldValue.arrayUnion(p.closet);
 
         const shopPlan = require('./src/badgeProgress').planShopPurchase({ type: item.type, quantity: item.type === 'raffle' ? p.units : qty });
         update.shopPurchases = admin.firestore.FieldValue.increment(shopPlan.shopPurchases);
@@ -8587,9 +8714,11 @@ exports.spendTickets = functionsV1.https.onCall(async (data, context) => {
             secondRigCharges: userData.secondRigCharges || 0,
             spamHasherCharges: userData.spamHasherCharges || 0,
             ownedCosmetics: (userData.ownedCosmetics || []).slice(),
+            nachoClosetOwned: nachoClosetCatalog.ownedList(userData),
         };
         if (p.field) inv[p.field] = (inv[p.field] || 0) + p.units;
         if (p.cosmetic) inv.ownedCosmetics.push(p.cosmetic);
+        if (p.closet) inv.nachoClosetOwned.push(p.closet);
 
         return {
             success: true,

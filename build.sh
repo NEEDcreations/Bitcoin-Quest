@@ -13,6 +13,17 @@ SOURCES="seed-guard.js seed-guard-ui.js channel_index.js utils.js raid-hp.js bad
 # so a Cloud Functions deploy, which uploads only that directory, can load it.
 cp functions/referral-tiers.js referral-tiers.js
 
+# Nacho's Closet: the .src file is the source; nacho-closet.js is its minified build.
+# The shared new-item config lives in functions/ so Cloud Functions can load it.
+export PATH="/home/box/.npm/_npx/ce069792d930b475/node_modules/terser/bin:$PATH"
+if command -v terser >/dev/null 2>&1; then
+    terser nacho-closet.js.src -o nacho-closet.js --compress passes=2 --mangle
+else
+    echo "terser not found; copying nacho-closet.js.src unminified"
+    cp nacho-closet.js.src nacho-closet.js
+fi
+cp functions/src/nachoClosetCatalog.js nacho-closet-catalog.js
+
 echo "📦 Building bundle from source files..."
 cat $SOURCES > bundle.src.js
 

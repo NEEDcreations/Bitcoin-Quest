@@ -1641,6 +1641,37 @@
                     rewardText = (reward.label || (landed && landed.label) || 'Spin complete');
                 }
                 mirrorServerSpin(reward);
+                var closetDropText = '';
+                try {
+                    if (reward && reward.closetServerPick) {
+                        // New server: it picked and saved the items. Mirror its lists.
+                        if (Array.isArray(reward.closetItems)) {
+                            var localOld = (typeof safeJSON === 'function') ? safeJSON('btc_spin_closet_items', []) : [];
+                            if (!Array.isArray(localOld)) localOld = [];
+                            var mergedOld = localOld.slice();
+                            reward.closetItems.forEach(function(id) { if (typeof id === 'string' && mergedOld.indexOf(id) === -1) mergedOld.push(id); });
+                            try { localStorage.setItem('btc_spin_closet_items', JSON.stringify(mergedOld)); } catch (e) {}
+                        }
+                        if (Array.isArray(reward.closetOwned) && typeof window.nachoClosetSetOwned === 'function') {
+                            window.nachoClosetSetOwned(reward.closetOwned, true);
+                        }
+                        var names = { orange_scarf:'Bitcoin Scarf 🧣', sunglasses:'Cool Shades 🕶️', bowtie:'Fancy Bowtie 🎀', mining_helmet:'Mining Helmet ⛑️', lightning_chain:'Lightning Chain ⚡', party_hat:'Party Hat 🎉', hodl_hoodie:'HODL Hoodie 🧥', laser_eyes:'Laser Eyes 🔴', wizard_hat:'Wizard Hat 🪄', crown:'Royal Crown 👑', steak:'Proof of Steak 🥩', diamond_hooves:'Diamond Hooves 💎', astronaut:'Moon Helmet 🪖', cape_permanent:'Hero Cape 🦸' };
+                        var cs = reward.closetSlice;
+                        if (cs && cs.kind === 'old') {
+                            rewardText = '👔 Closet item: ' + (names[cs.itemId] || cs.itemId) + '.' + ((reward.pts > 0) ? (' +' + reward.pts + ' XP') : '');
+                            emoji = '👔';
+                        } else if (cs && cs.kind === 'oldFull') {
+                            rewardText = '👔 You already own every closet item from the spin. +' + (Number(cs.tickets) || 0) + ' 🎫' + ((reward.pts > 0) ? (' and +' + reward.pts + ' XP') : '') + '.';
+                            emoji = '👔';
+                        }
+                        var cd = reward.closetDrop;
+                        if (cd && cd.kind === 'new') {
+                            closetDropText = '🎁 Rare closet drop: ' + String(cd.name || cd.itemId) + ' (' + String(cd.tier || '') + ')! Find it in the closet.';
+                        } else if (cd && cd.kind === 'tierFull') {
+                            closetDropText = '🎁 Rare closet drop: you already own every ' + String(cd.tier || '') + ' item available now. +' + (Number(cd.tickets) || 0) + ' 🎫.';
+                        }
+                    }
+                } catch (e) {}
                 if (((reward.tickets || 0) >= 100 || reward.rare) && (typeof window.bqModeAllows !== 'function' || window.bqModeAllows('confetti'))) {
                     if (typeof launchConfetti === 'function') launchConfetti();
                     if (typeof playBadgeSound === 'function') playBadgeSound();
@@ -1655,6 +1686,12 @@
                 var line = document.createElement('div');
                 line.style.cssText = 'color:var(--heading);font-weight:700;font-size:1.1rem;';
                 line.textContent = rewardText;
+                if (closetDropText) {
+                    var dropLine = document.createElement('div');
+                    dropLine.style.cssText = 'color:var(--accent);font-weight:700;font-size:0.95rem;margin-top:6px;';
+                    dropLine.textContent = closetDropText;
+                    line.appendChild(dropLine);
+                }
                 var giftReady = document.createElement('div');
                 giftReady.id = 'spinGiftReady';
                 giftReady.className = 'spin-gift-ready';

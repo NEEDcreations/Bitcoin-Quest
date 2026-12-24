@@ -4357,6 +4357,10 @@ async function loadUser(uid, prefetchedDoc) {
                 var mergedItems = [...new Set([...existingItems, ...currentUser.spinClosetItems])];
                 localStorage.setItem('btc_spin_closet_items', JSON.stringify(mergedItems));
             }
+            // New closet items: the server list is the truth (display cache only).
+            if (typeof window.nachoClosetSetOwned === 'function') {
+                window.nachoClosetSetOwned(Array.isArray(currentUser.nachoClosetOwned) ? currentUser.nachoClosetOwned : [], true);
+            }
             if (typeof window.refreshScholarFromProfile === 'function') window.refreshScholarFromProfile(currentUser);
             // Restore milestone/celebration state from Firestore (prevents re-triggering)
             if (currentUser.nachoMilestones) {

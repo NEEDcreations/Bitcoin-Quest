@@ -379,6 +379,8 @@ service cloud.firestore {
                         // Bonus spin server flag (CF-only, one-time use)
                         'bonusSpinGranted',
                         'ownedCosmetics', 'spinClosetItems',
+                        // New Nacho closet items (dailySpin rare drop, spendTickets). Server only.
+                        'nachoClosetOwned',
                         // Titles and chat flair (titleFlair callable only)
                         'activeTitle', 'earnedTitles', 'chatFlairEmoji', 'earnedFlair',
                         'grandfatheredTitles', 'grandfatheredFlair',
