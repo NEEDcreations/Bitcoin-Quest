@@ -726,7 +726,7 @@ function createPremiumHandlers(deps) {
     // Shared order + provider session creation.
     // who: { uid|null, email|null, holdKey, rateKey, customerId|null }
     async function startOrder(q, who, cfg, nowMs, src, channel) {
-        if (q.rail === 'lightning' && (!cfg.lightningEnabled || !cfg.btcpayHost)) throw fail('failed-precondition', 'Bitcoin checkout opens soon.', 'lightning_closed');
+        if (q.rail === 'lightning' && !bitcoinOpen(cfg)) throw fail('failed-precondition', 'Bitcoin checkout opens soon.', 'lightning_closed');
         const orderId = newId();
         const provider = q.rail === 'card' ? 'stripe' : 'btcpay';
         // Phil, Nov 18: every plan is charged at purchase and Premium starts
@@ -2522,7 +2522,7 @@ function createPremiumHandlers(deps) {
         const elig = await eligibilityFor(auth, cfg, nowMs, userSnap.exists ? userSnap.data() : null);
         const offers = [];
         const combos = [['monthly', 'card'], ['yearly', 'card'], ['founders', 'card']];
-        if (cfg.lightningEnabled && cfg.btcpayHost) combos.push(['yearly', 'lightning'], ['founders', 'lightning'], ['months', 'lightning']);
+        if (bitcoinOpen(cfg)) combos.push(['yearly', 'lightning'], ['founders', 'lightning'], ['months', 'lightning']);
         combos.forEach(function (p) {
             const q = pricing.quote({ plan: p[0], rail: p[1], months: p[0] === 'months' ? 1 : undefined, nowMs: nowMs, existingUserEligible: elig.ok }, cfg);
             offers.push({ plan: q.plan, rail: q.rail, amountCents: q.amountCents, baseCents: q.baseCents, discounts: q.discounts });
@@ -2556,11 +2556,11 @@ function createPremiumHandlers(deps) {
             foundersRefundPolicy: { id: pricing.FOUNDERS_REFUND_POLICY.id, text: pricing.FOUNDERS_REFUND_POLICY.text },
             autoRenewConsent: { id: pricing.AUTO_RENEW_CONSENT.id, text: pricing.AUTO_RENEW_CONSENT.text },
             checkoutOpen: checkoutOpenNow,
-            lightningOpen: cfg.lightningEnabled === true && !!cfg.btcpayHost && !paused,
+            lightningOpen: bitcoinOpen(cfg) && !paused,
             checkoutPaused: paused,
             pausedReason: paused ? 'kill_switch' : null,
             // The app follows a bitcoin checkout link only on this exact host.
-            btcpayHost: cfg.lightningEnabled ? cfg.btcpayHost : null,
+            btcpayHost: bitcoinOpen(cfg) ? cfg.btcpayHost : null,
             existingUserOffer: elig.ok ? { pct: cfg.existingUserDiscountPct, endsAtMs: cfg.existingUserDiscountEndsAtMs } : null,
             foundersLeft: foundersLeft(counterSnap.exists ? counterSnap.data() : null, nowMs),
             offers: offers,
@@ -2824,12 +2824,22 @@ async function purgePremiumForAccount(db, uid, nowMs) {
 // ---------------------------------------------------------------- bind
 
 // Projects without a BTCPay store yet. Remove staging once its store exists.
-const BTCPAY_OFF_PROJECTS = Object.freeze([STAGING_PROJECT]);
+// Live is listed too (Phil, Dec 24, 2026, 4:36 AM ET: launch Premium with card
+// payments only, add bitcoin a couple of weeks later). While live is listed, the
+// BTCPay secrets stay unbound, premiumBtcpayWebhook is not exported, and bitcoin
+// checkout stays closed whatever premium_config/settings says.
+const BTCPAY_OFF_PROJECTS = Object.freeze([STAGING_PROJECT, LIVE_PROJECT]);
+// Bitcoin can be offered only where BTCPay is bound and the settings open it.
+function bitcoinOpen(cfg) {
+    return !btcpayOff(process.env) && !!cfg && cfg.lightningEnabled === true && !!cfg.btcpayHost;
+}
 function envProject(env) {
     if (env.GCLOUD_PROJECT) return env.GCLOUD_PROJECT;
     try { return (JSON.parse(env.FIREBASE_CONFIG || '{}').projectId) || ''; } catch (e) { return ''; }
 }
+// PREMIUM_BTCPAY=on forces it on, for a project listed above.
 function btcpayOff(env) {
+    if (env.PREMIUM_BTCPAY === 'on') return false;
     return env.PREMIUM_BTCPAY === 'off' || BTCPAY_OFF_PROJECTS.indexOf(envProject(env)) !== -1;
 }
 
