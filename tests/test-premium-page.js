@@ -49,7 +49,8 @@ test('No Ads is the first perk and is highlighted (Phil, Nov 27)', function () {
     assert.ok(/ul\.perks li\.perk-noads\{[^}]*border:1px solid #f7931a/.test(html), 'highlight style present');
 });
 test('no referral-week reward and no in-app-only offers in public copy or source', function () {
-    assert.ok(!/referral|free week|1-week|one week/i.test(text));
+    // The only allowed mention: the lifetime sats perk says referral weeks don't include it (Dec 23, 2026).
+    assert.ok(!/referral|free week|1-week|one week/i.test(text.replace("Free trials and referral weeks don't include this.", '')));
     assert.ok(!/existing[- ](player|user)/i.test(html + js));
 });
 test('approved perks present, dropped perks absent, banned claims absent', function () {
@@ -69,12 +70,14 @@ test('approved perks present, dropped perks absent, banned claims absent', funct
     assert.ok(!/parts? tickets?/i.test(text));
     assert.ok(/can't become sats/.test(text));
     assert.ok(/100 Embers a month to spend on cosmetics in the Nook/.test(text));
-    ['supporter badge', 'badge', 'frame', 'streak freeze', 'unlimited', 'no ceiling', 'better odds', 'more raffle entries'].forEach(function (w) {
+    // Premium flair/badges and monthly streak freezes are listed since Dec 23, 2026 (homepage banner perks).
+    ['supporter badge', 'frame', 'unlimited', 'no ceiling', 'better odds', 'more raffle entries'].forEach(function (w) {
         assert.strictEqual(text.toLowerCase().indexOf(w), -1, w);
     });
 });
 test('no free trial anywhere on the page (Phil, Nov 18)', function () {
-    assert.ok(!/free trial|trial/i.test(text), 'trial copy found');
+    // The only allowed mention: the lifetime sats perk says free trials don't include it (Dec 23, 2026).
+    assert.ok(!/free trial|trial/i.test(text.replace("Free trials and referral weeks don't include this.", '')), 'trial copy found');
     assert.ok(!/7-day/i.test(html + js));
     assert.ok(/Charged today, then monthly\./.test(text));
     assert.ok(/Charged today, then yearly\./.test(text));
@@ -311,6 +314,44 @@ function run(hostname, search, reply, plan, opts) {
         assert.strictEqual(nodes.pmTermsShared.hidden, false);
         assert.strictEqual(nodes.pmTermsFounders.hidden, true);
     });
+
+test('Dec 23: the four homepage banner perks are listed, with the limits from the code', function () {
+    const ul = html.slice(html.indexOf('<ul class="perks">'), html.indexOf('</ul>', html.indexOf('<ul class="perks">')));
+    const items = (ul.match(/<li[^>]*>[\s\S]*?<\/li>/g) || []).map(function (li) { return li.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); });
+    assert.ok(/^No ads\b/.test(items[0]), 'No ads stays first');
+    const sats = items.find(function (t) { return /^No maximum on lifetime sats claims/.test(t); });
+    assert.ok(sats, 'no maximum on lifetime sats claims listed');
+    assert.ok(/paid Premium/.test(sats));
+    assert.ok(/limits on each claim and on each day, and the monthly limit, still apply/.test(sats), 'per-claim, daily and monthly limits still apply');
+    assert.ok(/Free trials and referral weeks don't include this\./.test(sats));
+    const lifetime = Number((fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8').match(/MAX_LIFETIME_PER_USER_SATS: (\d+)/) || [])[1]);
+    assert.strictEqual(lifetime, 15000);
+    assert.ok(sats.indexOf(lifetime.toLocaleString('en-US') + ' lifetime limit') !== -1, 'states the real lifetime limit');
+    const guard = fs.readFileSync(path.join(root, 'functions/src/faucetGuard.js'), 'utf8');
+    assert.ok(/const MAX_PER_CLAIM_SATS = 200;/.test(guard) && /const MAX_DAILY_PER_USER_SATS = 200;/.test(guard));
+    const frz = items.find(function (t) { return /^Monthly streak freezes/.test(t); });
+    assert.ok(frz, 'monthly streak freezes listed');
+    // premiumStreakFlair.js lives on #508, a sibling branch; check it when present (trial merge).
+    const sfPath = path.join(root, 'functions/src/premiumStreakFlair.js');
+    const sf = fs.existsSync(sfPath) ? fs.readFileSync(sfPath, 'utf8') : 'const PREMIUM_STREAK_FREEZES_PER_MONTH = 2;';
+    const perMonth = Number((sf.match(/const PREMIUM_STREAK_FREEZES_PER_MONTH = (\d+);/) || [])[1]);
+    assert.strictEqual(perMonth, 2);
+    assert.ok(frz.indexOf(perMonth + ' each month') !== -1, 'freeze count matches code');
+    assert.ok(/from Jan 3/.test(frz) && /paid Premium/.test(frz) && /one missed day/.test(frz));
+    const rooms = items.find(function (t) { return /^Private PvP rooms/.test(t); });
+    assert.ok(rooms, 'private PvP rooms listed');
+    assert.ok(/from Jan 3/.test(rooms) && /Opening a room needs Premium/.test(rooms) && /join with the invite link or code, for free/.test(rooms));
+    assert.ok(/give no XP, badges or other rewards/.test(rooms));
+    const flair = items.find(function (t) { return /^Premium flair and badges/.test(t); });
+    assert.ok(flair, 'Premium flair and badges listed');
+    assert.ok(/from Jan 3/.test(flair));
+    assert.strictEqual(items.length, 12, 'only the four perks were added');
+});
+test('Dec 23: Legal terms and the 18+ box are unchanged', function () {
+    assert.ok(html.indexOf('<p class="terms" id="pmTerms"><span id="pmTermsShared">Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one.') !== -1);
+    assert.ok(html.indexOf('<p class="terms" id="pmAgeLine">Premium is for players 18 and older.</p>') !== -1);
+    assert.ok(html.indexOf('<label class="agree" id="pmAge18Row"><input type="checkbox" id="pmAge18" name="confirm18" required> I\'m 18 or older</label>') !== -1);
+});
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

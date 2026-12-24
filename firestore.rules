@@ -234,7 +234,9 @@ service cloud.firestore {
         'lastTriviaDate', 'lastPollDate', 'lastQuestDate', 'triviaStreak',
         'purpleTickets', 'blueTickets', 'pollDays',
         'chatCount', 'dmCount', 'beatsUploads', 'articlesPublished',
-        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
+        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved',
+        // Badge-only PvP totals (public matches only). settlePvpMatch only.
+        'pvpBadgeWins', 'pvpBadgeWinStreak', 'pvpBadgeBestStreak', 'sfHashes', 'sfBlockSolver', 'sfContributions',
         'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'sparkCitizenCount', 'giftsSent', 'onboardingComplete',
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',
@@ -1697,6 +1699,12 @@ service cloud.firestore {
     }
 
     match /pvp_rewards/{matchId} {
+      allow read, write: if false;
+    }
+
+    // Ranked private matches per pair per reward day (win-trading guard,
+    // pvpCreateMatch). Server-only.
+    match /pvp_private_ranked_pairs/{docId} {
       allow read, write: if false;
     }
 
