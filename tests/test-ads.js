@@ -994,3 +994,19 @@ test('phase 2: signed-in accounts never use a visitor answer', function () {
     const u = ads.decide({ user: { uid: 'minor', ageUnder18: true }, visitor: 'adult', surface: 'home', path: '/' });
     assert.strictEqual(u.show, false);
 });
+
+// ===== Ads phase 2 follow-up (Dec 23, 2026, evening) =====
+test('phase 2: adsbygoogle.js is only loaded once AdSense approves the site (Auto ads guard)', function () {
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('var useAdsense = !!preferAdsense && adsenseReady && adsenseAllowed(decision, input);') !== -1);
+    assert.ok(src.indexOf('if (adsenseReady && npaFallbackAllowed(decision, input))') !== -1);
+    assert.ok(src.indexOf('function guardAutoAds(decision)') !== -1);
+    assert.ok(src.indexOf('#google_vignette') !== -1 && src.indexOf('.google-auto-placed') !== -1);
+    assert.strictEqual((src.match(/function anonDocAdult\(/g) || []).length, 1, 'anonDocAdult defined once');
+});
+
+test('phase 2: phone topic pages put the ad near the top, away from Nacho\'s welcome bubble', function () {
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('function placeTopicSlot(host, slot)') !== -1);
+    assert.ok(src.indexOf("matchMedia('(max-width: 900px)')") !== -1);
+});

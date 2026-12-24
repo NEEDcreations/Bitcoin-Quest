@@ -867,15 +867,6 @@
         return doc.over18 === true && doc.ageUnder18 !== true && doc.ageConfirmBlocked !== true;
     }
 
-    // Username-only accounts are Firebase anonymous sessions (RLDA-57), but
-    // they can answer the server 18+ check once they have a username. Their
-    // fresh server doc counts when it has a username and over18 === true.
-    function anonDocAdult(doc) {
-        if (!doc || typeof doc.username !== 'string' || !doc.username.trim()) return false;
-        if (isKidsAccount(doc) || isClassroomAccount(doc)) return false;
-        return doc.over18 === true && doc.ageUnder18 !== true && doc.ageConfirmBlocked !== true;
-    }
-
     /**
      * Decide whether ads may show, and which experiment group (if any)
      * this daily-active belongs to. Guests, users without a known adult
@@ -913,7 +904,6 @@
         }
         var visitor = false;
         var aDoc = guest ? P2.anonDoc() : null;
-        var aDocGate = guest ? P2.anonDoc() : null;
         var visitorBlockedDoc = !!(aDoc && (isKidsAccount(aDoc) || isClassroomAccount(aDoc) || (isPremiumAccount(aDoc) && !isAdminAccount()) || aDoc.ageUnder18 === true || aDoc.ageConfirmBlocked === true));
         if (guest && aDoc && anonDocAdult(aDoc) && !visitorBlockedDoc) {
             // Username-only anonymous account that confirmed 18+ on the server.
@@ -934,11 +924,11 @@
             reason = 'unknown';
         } else if (tctv) {
             reason = 'tctv';
-        } else if (isKidsAccount(user) || (aDocGate && isKidsAccount(aDocGate))) {
+        } else if (isKidsAccount(user) || (aDoc && isKidsAccount(aDoc))) {
             reason = 'kids';
-        } else if (isClassroomAccount(user) || (aDocGate && isClassroomAccount(aDocGate))) {
+        } else if (isClassroomAccount(user) || (aDoc && isClassroomAccount(aDoc))) {
             reason = 'classroom';
-        } else if ((isPremiumAccount(user) || (aDocGate && isPremiumAccount(aDocGate))) && !admin) {
+        } else if ((isPremiumAccount(user) || (aDoc && isPremiumAccount(aDoc))) && !admin) {
             reason = 'premium';
         } else if (guest && visitorState === 'adult' && !visitorBlockedDoc) {
             if (geoBlocked) {
@@ -1284,10 +1274,13 @@
         var adsenseReady = P2.adsenseDisplayOn();
         // Learn quests and the arcade keep their existing AdSense units (they
         // collapse when nothing fills). New phase-2 spots use A-ADS for now.
-        var useAdsense = !!preferAdsense && adsenseAllowed(decision, input);
+        // Until Google approves the site, adsbygoogle.js is never loaded, so
+        // AdSense Auto ads (on for the site) cannot run anywhere. Learn quests
+        // and the arcade use A-ADS until then too.
+        var useAdsense = !!preferAdsense && adsenseReady && adsenseAllowed(decision, input);
         var kind = '';
         if (decision.skipAads) {
-            if (npaFallbackAllowed(decision, input)) { fillAdsense(slot, input); kind = 'adsense'; }
+            if (adsenseReady && npaFallbackAllowed(decision, input)) { fillAdsense(slot, input); kind = 'adsense'; }
             else clearSlot(slot);
         } else if (useAdsense) {
             fillAdsense(slot, input); kind = 'adsense';
@@ -1468,7 +1461,7 @@
         var hostInfo = P2.phase2Host(decision.surface);
         if (!hostInfo || !hostInfo.el) { hideAllSlots(); return; }
         P2.ensurePhase2Style();
-        var slot = P2.ensureEndSlot(PHASE2_SLOT_ID, hostInfo.el);
+        var slot = P2.ensureEndSlot(PHASE2_SLOT_ID, hostInfo.el, decision.surface);
         clearOtherSlots(PHASE2_SLOT_ID);
         P2.clearAskMark(slot);
         var before = slot.innerHTML;
@@ -1490,7 +1483,7 @@
         if (P2.PHASE2_SURFACES[surface]) {
             var h = P2.phase2Host(surface);
             if (!h || !h.el) return false;
-            slot = P2.ensureEndSlot(PHASE2_SLOT_ID, h.el);
+            slot = P2.ensureEndSlot(PHASE2_SLOT_ID, h.el, surface);
         } else if (surface === 'home') {
             slot = ensureHomeSlot();
         } else if (surface === 'learning-quests') {
@@ -1662,7 +1655,7 @@
                             var hs = P2.phase2Host(p2now);
                             var sl = document.getElementById(PHASE2_SLOT_ID);
                             // Menus re-render and drop the slot; put it back.
-                            slotMissing = (!hs || !hs.el || !sl || sl.parentNode !== hs.el || hs.el.lastElementChild !== sl) ? '|missing' : '';
+                            slotMissing = (!hs || !hs.el || !sl || sl.parentNode !== hs.el || (p2now === 'topic' ? !P2.topicSlotPlaced(hs.el, sl) : hs.el.lastElementChild !== sl)) ? '|missing' : '';
                         }
                         now = p2now + slotMissing + '|' + (document.getElementById('msgs') ? document.getElementById('msgs').children.length : 0) + '|' + questHubTabSafe();
                     } catch (e) {}
@@ -1714,6 +1707,132 @@
                 });
             }
         }
+    }
+
+    // ---- AdSense Auto ads guard (Dec 23, 2026) -----------------------------
+    // Auto ads is ON for the site in AdSense. It only runs once adsbygoogle.js is
+    // on the page. Until Google approves the site, adsbygoogle.js is never loaded
+    // (see fillSlot), so Auto ads cannot run. If it is ever loaded (after approval,
+    // or by something else), this guard:
+    //  - removes Google ads that Auto ads placed outside our own slots, and any
+    //    vignette or anchor overlay, whenever the viewer may not see ads (Kids,
+    //    Classroom, paid Premium, guests, not confirmed 18+, wallet/claim pages,
+    //    TCTV), and reloads once if Auto ads ran earlier in this tab;
+    //  - hides Google vignette/anchor overlays and pauses ad requests while chat,
+    //    a Learn/Explore menu, a sheet, profile, leaderboard, topics browser or
+    //    quest screen is open;
+    //  - removes Auto ads in-page placements everywhere, so only our chosen spots
+    //    show ads (Home stays at one spot, after the Citadel banner).
+    var AUTO_ADS_OVERLAY_SELECTOR = '#google_vignette, ins.adsbygoogle[data-anchor-status], ins.adsbygoogle[data-anchor-shown], [data-vignette-loaded], .grippy-host';
+    var AUTO_ADS_PLACED_SELECTOR = '.google-auto-placed, ins.adsbygoogle[data-ad-slot=""]';
+    var adsenseEverLoaded = false;
+
+    function adsenseLibraryLive() {
+        if (adsenseEverLoaded || personalizedAdsLive) return true;
+        if (adsenseScriptPresent()) { adsenseEverLoaded = true; return true; }
+        try { if (root.adsbygoogle && root.adsbygoogle.loaded) { adsenseEverLoaded = true; return true; } } catch (e) {}
+        return false;
+    }
+
+    function nodeInOurSlot(el) {
+        try { return !!(el && el.closest && el.closest('.bq-ad-slot')); } catch (e) { return false; }
+    }
+
+    function removeAutoAdsNodes(overlaysOnly) {
+        if (typeof document === 'undefined' || !document.querySelectorAll) return 0;
+        var sel = overlaysOnly ? AUTO_ADS_OVERLAY_SELECTOR : (AUTO_ADS_OVERLAY_SELECTOR + ', ' + AUTO_ADS_PLACED_SELECTOR + ', ins.adsbygoogle, iframe[src*="googlesyndication"], iframe[src*="doubleclick"], [id^="google_ads_"], [id^="aswift_"]');
+        var nodes = document.querySelectorAll(sel);
+        var n = 0, i, el, top;
+        for (i = 0; i < nodes.length; i++) {
+            el = nodes[i];
+            if (!overlaysOnly && nodeInOurSlot(el)) continue;
+            top = el;
+            // Remove the outer Auto ads wrapper when there is one.
+            try {
+                var wrap = el.closest && el.closest('.google-auto-placed, #google_vignette, .grippy-host');
+                if (wrap && !nodeInOurSlot(wrap)) top = wrap;
+            } catch (e) {}
+            if (top.parentNode) { top.parentNode.removeChild(top); n++; }
+        }
+        return n;
+    }
+
+    function setAutoOverlayHidden(hide) {
+        if (typeof document === 'undefined' || !document.querySelectorAll) return;
+        var nodes = document.querySelectorAll(AUTO_ADS_OVERLAY_SELECTOR + ', ' + AUTO_ADS_PLACED_SELECTOR);
+        var i, el;
+        for (i = 0; i < nodes.length; i++) {
+            el = nodes[i];
+            if (!el || !el.style) continue;
+            if (hide) {
+                if (el.getAttribute('data-bq-auto-hidden') === '1') continue;
+                el.setAttribute('data-bq-auto-hidden', '1');
+                el.style.setProperty('display', 'none', 'important');
+            } else if (el.getAttribute('data-bq-auto-hidden') === '1') {
+                el.removeAttribute('data-bq-auto-hidden');
+                el.style.removeProperty('display');
+            }
+        }
+    }
+
+    function shown(el) {
+        if (!el || el.hidden) return false;
+        try {
+            var cs = root.getComputedStyle ? root.getComputedStyle(el) : null;
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        } catch (e) {}
+        return true;
+    }
+
+    // Chat, menus, sheets and dialogs that an Auto ads overlay could cover.
+    function autoAdsUiOpen() {
+        if (typeof document === 'undefined') return false;
+        var b = document.body;
+        if (b && b.classList && b.classList.contains('chat-panel-open')) return true;
+        var chat = document.getElementById('chatOverlay');
+        if (chat && chat.classList && chat.classList.contains('chat-panel-open')) return true;
+        var ids = ['mobileLearnMenu', 'appsMenu', 'userProfileModal', 'questHubOverlay', 'topicsBrowser', 'lqHub', 'popOverlay'];
+        var i, el;
+        for (i = 0; i < ids.length; i++) {
+            el = document.getElementById(ids[i]);
+            if (el && shown(el)) return true;
+        }
+        var menus = ['homeLearnMenu', 'homeAppsMenu'];
+        for (i = 0; i < menus.length; i++) {
+            el = document.getElementById(menus[i]);
+            if (el && el.style && el.style.display && el.style.display !== 'none') return true;
+        }
+        var lb = document.getElementById('leaderboard');
+        if (lb && lb.classList && lb.classList.contains('open') && !lb.classList.contains('minimized')) return true;
+        var quest = document.getElementById('questModal');
+        if (quest && shown(quest) && ((quest.classList && quest.classList.contains('open')) || (quest.style && (quest.style.display === 'flex' || quest.style.display === 'block')) || quest.getAttribute('aria-hidden') === 'false')) return true;
+        return sensitiveUiOpen();
+    }
+
+    var AUTO_RELOAD_KEY = 'bq_ads_auto_reload';
+    function guardAutoAds(decision) {
+        if (typeof document === 'undefined') return;
+        var live = adsenseLibraryLive();
+        var d = decision || null;
+        if (!d) { try { d = decide({}); } catch (e) { d = null; } }
+        var allowed = !!(d && d.show === true);
+        if (!allowed) {
+            // Viewer or page may not see ads: take out every Google ad.
+            removeAutoAdsNodes(false);
+            var reason = d ? d.reason : '';
+            if (live && reason && reason !== 'unknown' && reason !== 'surface') {
+                var already = false;
+                try { already = sessionStorage.getItem(AUTO_RELOAD_KEY) === '1'; } catch (e) {}
+                if (!already && root.location && typeof root.location.reload === 'function') {
+                    try { sessionStorage.setItem(AUTO_RELOAD_KEY, '1'); } catch (e2) {}
+                    try { root.location.reload(); } catch (e3) {}
+                }
+            }
+            return;
+        }
+        // Allowed viewer: Auto ads may not add placements of its own.
+        removeAutoAdsNodes(false);
+        setAutoOverlayHidden(autoAdsUiOpen());
     }
 
     var P2 = {};
@@ -1933,10 +2052,42 @@
         return { el: null };
     }
 
-    function ensureEndSlot(id, host) {
+    // Phone topic pages: Nacho's welcome bubble is a fixed sheet across the
+    // bottom, so an ad at the end of #msgs sits under it. Put the ad near the
+    // top instead, after the first content block (not right after breadcrumbs).
+    function topicPhoneTop() {
+        try { return !!(root.matchMedia && root.matchMedia('(max-width: 900px)').matches); } catch (e) { return false; }
+    }
+    function topicAnchor(host) {
+        var kids = host.children, first = null, i;
+        for (i = 0; i < kids.length; i++) {
+            if (kids[i].id === PHASE2_SLOT_ID) continue;
+            if (!first) { first = kids[i]; if (!(kids[i].classList && kids[i].classList.contains('breadcrumbs'))) return kids[i]; continue; }
+            return kids[i];
+        }
+        return first;
+    }
+    function topicSlotPlaced(host, slot) {
+        if (!slot || slot.parentNode !== host) return false;
+        if (!topicPhoneTop()) return host.lastElementChild === slot;
+        var a = topicAnchor(host);
+        if (!a) return true;
+        return a.nextElementSibling === slot;
+    }
+    function placeTopicSlot(host, slot) {
+        if (topicSlotPlaced(host, slot)) return;
+        if (!topicPhoneTop()) { host.appendChild(slot); return; }
+        var a = topicAnchor(host);
+        if (a && a.nextSibling) host.insertBefore(slot, a.nextSibling);
+        else if (a) host.appendChild(slot);
+        else host.appendChild(slot);
+    }
+
+    function ensureEndSlot(id, host, surface) {
         if (!host) return null;
         var slot = document.getElementById(id);
-        if (slot && slot.parentNode === host && host.lastElementChild === slot) return slot;
+        var topicTop = surface === 'topic';
+        if (slot && slot.parentNode === host && (topicTop ? topicSlotPlaced(host, slot) : host.lastElementChild === slot)) return slot;
         if (!slot) {
             slot = document.createElement('div');
             slot.id = id;
@@ -1944,7 +2095,8 @@
             slot.hidden = true;
             slot.setAttribute('aria-label', 'Advertisement');
         }
-        host.appendChild(slot);
+        if (topicTop) placeTopicSlot(host, slot);
+        else host.appendChild(slot);
         return slot;
     }
 
@@ -2065,6 +2217,7 @@
     P2.phase2Surface = phase2Surface;
     P2.phase2Host = phase2Host;
     P2.ensureEndSlot = ensureEndSlot;
+    P2.topicSlotPlaced = topicSlotPlaced;
     P2.ensurePhase2Style = ensurePhase2Style;
     P2.watchFill = watchFill;
     P2.renderAgeAsk = renderAgeAsk;
@@ -2152,6 +2305,33 @@
         api.fillAdsense = fillAdsense;
         api.fillSlot = fillSlot;
     }
+
+    var syncBeforeAutoGuard = sync;
+    sync = function (input) {
+        var result;
+        try { result = syncBeforeAutoGuard(input); } finally {
+            try { guardAutoAds(result && typeof result.show === 'boolean' ? result : null); } catch (e) {}
+        }
+        return result;
+    };
+    try {
+        if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+            var autoMo = new MutationObserver(function (list) {
+                var hit = false;
+                for (var i = 0; i < list.length && !hit; i++) {
+                    var added = list[i].addedNodes || [];
+                    for (var j = 0; j < added.length; j++) {
+                        var n = added[j];
+                        if (!n || n.nodeType !== 1) continue;
+                        var id = n.id || '';
+                        if (id === 'google_vignette' || (n.classList && n.classList.contains('google-auto-placed')) || (n.matches && n.matches('ins.adsbygoogle, iframe[src*="googlesyndication"], [id^="aswift_"]'))) { hit = true; break; }
+                    }
+                }
+                if (hit) { try { guardAutoAds(null); } catch (e) {} }
+            });
+            autoMo.observe(document.body, { childList: true, subtree: true });
+        }
+    } catch (e) {}
 
     root.bqAds = api;
     if (typeof module !== 'undefined' && module.exports) {

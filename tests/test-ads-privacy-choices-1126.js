@@ -33,6 +33,9 @@ function loadAds(opts) {
         exports: {},
         BQ_ADS_NO_BOOT: true,
         BQ_ADS_TEST_EXPORTS: true,
+        // Phase 2 (Dec 23): AdSense display waits for Google's approval. These
+        // checks cover the NPA AdSense fallback as it works once approved.
+        BQ_ADSENSE_DISPLAY_APPROVED: opts.adsenseApproved === false ? undefined : true,
         process: { versions: { node: process.versions.node } },
         BQ_ADS_HOLDOUT_PCT: opts.holdoutPct,
         ADS_EEA_ENABLED: opts.eeaEnabled,
@@ -1143,6 +1146,25 @@ pending.push(test('the home slot is moved out of #homeHero so signed-in Home can
     assert.ok(slot.classList.contains('bq-ad-reserved'));
 }));
 
+// ===== Ads phase 2 (Dec 23, 2026): no adsbygoogle.js before AdSense approval =====
+pending.push(test('phase 2: before AdSense approval, an opted-out adult on Home gets no AdSense box and adsbygoogle.js never loads', async function () {
+    const env = loadAdsDom({ navigator: { globalPrivacyControl: false }, adsenseApproved: false });
+    const ads = env.api;
+    ads.rememberCountry('US');
+    const user = await withEligibleDoc(env, 'p2npa');
+    ads.setShareOptOut(true);
+    const home = env.document.createElement('div');
+    home.id = 'bqAadsHome';
+    home.className = 'bq-ad-slot bq-ad-slot-home';
+    env.document.body.appendChild(home);
+    const d = ads.decide({ user: user, surface: 'home', country: 'US', gpc: false });
+    assert.strictEqual(d.show, true);
+    assert.strictEqual(d.skipAads, true);
+    ads.fillSlot(home, d, { user: user, surface: 'home', country: 'US', gpc: false }, false);
+    assert.strictEqual(home.hidden, true);
+    assert.strictEqual(adsenseScripts(env.document).length, 0);
+}));
+
 pending.reduce(function (chain, run) {
     return chain.then(run);
 }, Promise.resolve()).then(function () {
@@ -1150,3 +1172,4 @@ pending.reduce(function (chain, run) {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed > 0 ? 1 : 0);
 });
+
