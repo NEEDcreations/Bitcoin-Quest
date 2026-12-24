@@ -451,6 +451,50 @@ function createFactionChatHandlers(deps) {
         for (let b = 0; b < RATE_BUCKETS.length; b++) {
             await batcher.remove(db.collection('rate_limits').doc('fchat_' + RATE_BUCKETS[b] + '_' + uid));
         }
+        // Deleted-message copies: copies of their own messages go entirely.
+        // On copies of other people's messages that they removed, their uid
+        // and name as the remover are cleared; the role stays.
+        const copies = await allDocs(db.collection(DELETED_COPIES));
+        for (let i = 0; i < copies.length; i++) {
+            const c = copies[i].data() || {};
+            if (c.authorUid === uid) {
+                await batcher.remove(copies[i].ref);
+                out.copies = (out.copies || 0) + 1;
+            } else if (c.removedByUid === uid) {
+                await batcher.update(copies[i].ref, { removedByUid: '', removedByName: label });
+                out.copies = (out.copies || 0) + 1;
+            }
+        }
+        // Monthly top lists: drop their uid and name from every saved month.
+        // A missing collection reads as empty. Each doc is rewritten in a
+        // transaction so two deletions at once cannot bring a name back.
+        // Capped like the leaderboard_winners scan: the newest months first.
+        let tops = [];
+        try {
+            let tq = db.collection('faction_month_top');
+            if (typeof tq.orderBy === 'function') tq = tq.orderBy('savedAt', 'desc');
+            if (typeof tq.limit === 'function') tq = tq.limit(FACTION_TOP_SCAN_CAP);
+            tops = await allDocs(tq);
+        } catch (e) { tops = []; }
+        for (let i = 0; i < tops.length; i++) {
+            const ref = tops[i].ref;
+            await db.runTransaction(async function (t) {
+                const d = snapData(await t.get(ref));
+                if (!d || !d.factions || typeof d.factions !== 'object') return;
+                let changed = false;
+                const next = {};
+                Object.keys(d.factions).forEach(function (f) {
+                    const list = d.factions[f];
+                    if (!Array.isArray(list)) { next[f] = list; return; }
+                    next[f] = list.filter(function (row) {
+                        const mine = row && row.uid === uid;
+                        if (mine) changed = true;
+                        return !mine;
+                    });
+                });
+                if (changed) t.set(ref, { factions: next }, { merge: true });
+            });
+        }
         return out;
     }
 
@@ -558,6 +602,8 @@ function createFactionChatHandlers(deps) {
         const faction = requireFaction(data.faction);
         const mid = requireId(data.msgId, 'message');
         let gone = false;
+        let removedRole = '';
+        const reason = cleanReason(data.reason);
         await db.runTransaction(async function (t) {
             gone = false;
             const now = nowMs();
@@ -569,10 +615,13 @@ function createFactionChatHandlers(deps) {
             const m = snapData(await t.get(ref));
             const chat = snapData(await t.get(chatDoc(faction)));
             const rate = await readRate(t, 'mod', uid);
+            const copyRef = db.collection(DELETED_COPIES).doc(faction + '__' + mid);
+            const copyExists = !!(await t.get(copyRef)).exists;
             // Already gone: a retry still finishes the pin and quote cleanup.
             if (!m) { gone = true; return; }
             const role = modRole(uid, adminCaller, userFaction, faction, lead, now);
             const own = m.uid === uid;
+            removedRole = adminCaller ? 'admin' : (own && role !== 'leader' && role !== 'officer' ? 'author' : (role || 'author'));
             if (role === 'admin') {
                 // ok
             } else if (role === 'leader' || role === 'officer') {
@@ -583,6 +632,12 @@ function createFactionChatHandlers(deps) {
             }
             if (m.seedBlocked === true && role !== 'admin') throw fail('permission-denied', 'Only an admin can remove that message.');
             applyRate(t, rate, now)();
+            // The copy and the delete commit together.
+            if (!copyExists) {
+                t.set(copyRef, buildDeletedCopy(faction, mid, m, {
+                    byUid: uid, byName: safeUsername(c.user), byRole: removedRole, reason: reason, seed: looksLikeSeed(m),
+                }, now));
+            }
             t.delete(ref);
             if (chat && chat.pin && chat.pin.msgId === mid) t.set(chatDoc(faction), { pin: null }, { merge: true });
         });
@@ -858,9 +913,41 @@ function createFactionChatHandlers(deps) {
         return out;
     }
 
+    // Admins only. Expired copies are not shown, because TTL deletion can lag.
+    async function actDeletedMessages(uid, data, context) {
+        if (!isAdminCtx(context)) throw fail('permission-denied', 'Admins only.');
+        const now = nowMs();
+        const faction = data.faction ? requireFaction(data.faction) : '';
+        const docs = await allDocs(db.collection(DELETED_COPIES));
+        const rows = [];
+        docs.forEach(function (d) {
+            const c = d.data() || {};
+            if (faction && c.faction !== faction) return;
+            const exp = c.expireAt;
+            const expMs = exp && typeof exp.toMillis === 'function' ? exp.toMillis()
+                : (exp instanceof Date ? exp.getTime() : (exp && typeof exp.ms === 'number' ? exp.ms : (typeof exp === 'number' ? exp : (typeof exp === 'string' ? (Date.parse(exp) || 0) : (exp && typeof exp._seconds === 'number' ? exp._seconds * 1000 : 0)))));
+            if (expMs && expMs <= now) return;
+            const row = {
+                id: d.id, faction: c.faction, msgId: c.msgId,
+                authorUid: c.authorUid || '', authorName: c.authorName || '', authorRole: c.authorRole || '',
+                removedByUid: c.removedByUid || '', removedByName: c.removedByName || '', removedByRole: c.removedByRole || '',
+                removedAtMs: c.removedAtMs || 0, seedRemoved: c.seedRemoved === true, expireAtMs: expMs,
+            };
+            if (c.seedRemoved !== true) {
+                row.text = c.text || '';
+                if (c.replyToText) { row.replyToName = c.replyToName || ''; row.replyToText = c.replyToText; }
+                if (c.reason) row.reason = c.reason;
+            }
+            rows.push(row);
+        });
+        rows.sort(function (a, b) { return b.removedAtMs - a.removedAtMs; });
+        return { ok: true, messages: rows.slice(0, 200) };
+    }
+
     const ACTIONS = {
         status: actStatus,
         leaderCandidates: actLeaderCandidates,
+        deletedMessages: actDeletedMessages,
         send: actSend,
         react: actReact,
         delete: actDelete,
@@ -954,6 +1041,114 @@ async function scrubRemovedPaths(db, paths) {
     return n;
 }
 
+// Copies of removed faction chat messages, for admins only (rules deny all
+// client access; admins read them through the deletedMessages action).
+//   faction_chat_deleted/{faction}__{msgId}
+// Seed-phrase removals, and any message that looks like a seed phrase, are
+// saved without text, quote or reason.
+const DELETED_COPIES = 'faction_chat_deleted';
+const DELETED_COPY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const FACTION_TOP_SCAN_CAP = 240;
+const REASON_MAX = 200;
+
+// A Firestore timestamp, which a TTL policy can use.
+function copyTimestamp(ms) {
+    try { return require('firebase-admin/firestore').Timestamp.fromMillis(ms); } catch (e) { return new Date(ms); }
+}
+
+function looksLikeSeed(m) {
+    if (!m) return false;
+    if (m.seedBlocked === true) return true;
+    const text = typeof m.text === 'string' ? m.text : '';
+    const quote = typeof m.replyToText === 'string' ? m.replyToText : '';
+    if (text && seedGuard.hasSeedPhrase(text)) return true;
+    if (quote && seedGuard.hasSeedPhrase(quote)) return true;
+    if (text && quote && seedGuard.hasSeedPhrase(quote + ' ' + text)) return true;
+    return false;
+}
+
+function cleanReason(raw) {
+    if (typeof raw !== 'string') return '';
+    const r = cleanText(raw).trim();
+    if (!r) return '';
+    if (seedGuard.hasSeedPhrase(r)) return '';
+    return Array.from(r).slice(0, REASON_MAX).join('');
+}
+
+function buildDeletedCopy(faction, mid, m, by, now) {
+    const seed = by.seed === true;
+    const doc = {
+        faction: faction,
+        msgId: mid,
+        authorUid: String(m.uid || ''),
+        authorName: Array.from(String(m.name || 'Player')).slice(0, USERNAME_MAX).join(''),
+        authorRole: String(m.role || 'member'),
+        removedByUid: String(by.byUid || ''),
+        removedByName: String(by.byName || ''),
+        removedByRole: String(by.byRole || ''),
+        removedAtMs: now,
+        seedRemoved: seed,
+        expireAt: copyTimestamp(now + DELETED_COPY_TTL_MS),
+    };
+    if (!seed) {
+        doc.text = String(m.text || '');
+        if (m.replyTo) {
+            doc.replyToName = String(m.replyToName || '');
+            doc.replyToText = String(m.replyToText || '');
+        }
+        if (by.reason) doc.reason = by.reason;
+    }
+    return doc;
+}
+
+function docAt(db, p) {
+    if (typeof db.doc === 'function') return db.doc(p);
+    const parts = p.split('/');
+    let ref = db.collection(parts[0]).doc(parts[1]);
+    for (let i = 2; i < parts.length; i += 2) ref = ref.collection(parts[i]).doc(parts[i + 1]);
+    return ref;
+}
+
+// Seed guard: save a copy without any text, then delete, in one batch. A
+// message already gone is left alone. Safe to run twice.
+async function recordSeedRemoval(db, path, now) {
+    const hit = factionMessagePath(path);
+    if (!db || !hit || typeof db.batch !== 'function') return false;
+    const ref = docAt(db, path);
+    const snap = await ref.get();
+    if (!snap || !snap.exists) return false;
+    const m = snap.data() || {};
+    const copyRef = db.collection(DELETED_COPIES).doc(hit.faction + '__' + hit.msgId);
+    const batch = db.batch();
+    batch.set(copyRef, buildDeletedCopy(hit.faction, hit.msgId, m, { byUid: '', byName: '', byRole: 'seed_guard', seed: true }, now));
+    batch.delete(ref);
+    await batch.commit();
+    return true;
+}
+
+function buildSeedCopy(path, m, now) {
+    const hit = factionMessagePath(path);
+    if (!hit) return null;
+    return {
+        id: hit.faction + '__' + hit.msgId,
+        doc: buildDeletedCopy(hit.faction, hit.msgId, m || {}, { byUid: '', byName: '', byRole: 'seed_guard', seed: true }, now),
+    };
+}
+
+// A delete that cannot finish yet hides the message instead. Keep the no-text
+// copy now, while the message is still stored. Never replaces an existing copy.
+async function recordSeedHidden(db, path, now) {
+    const c = buildSeedCopy(path, null, now);
+    if (!db || !c) return false;
+    const copyRef = db.collection(DELETED_COPIES).doc(c.id);
+    if ((await copyRef.get()).exists) return false;
+    const snap = await docAt(db, path).get();
+    if (!snap || !snap.exists) return false;
+    const full = buildSeedCopy(path, snap.data() || {}, now);
+    await copyRef.set(full.doc);
+    return true;
+}
+
 function bindFactionChats(functionsV1, deps) {
     const handlers = createFactionChatHandlers(Object.assign({ HttpsError: functionsV1.https.HttpsError }, deps || {}));
     const opts = { enforceAppCheck: true, timeoutSeconds: 30 };
@@ -982,6 +1177,11 @@ module.exports = {
     REMOVED_LABEL: REMOVED_LABEL,
     scrubRemovedMessage: scrubRemovedMessage,
     scrubRemovedPaths: scrubRemovedPaths,
+    recordSeedRemoval: recordSeedRemoval,
+    recordSeedHidden: recordSeedHidden,
+    buildSeedCopy: buildSeedCopy,
+    DELETED_COPIES: DELETED_COPIES,
+    DELETED_COPY_TTL_MS: DELETED_COPY_TTL_MS,
     staffRole: staffRole,
     monthKeyOf: monthKeyOf,
     monthStartMs: monthStartMs,

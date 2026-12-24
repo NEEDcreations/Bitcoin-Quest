@@ -539,7 +539,38 @@ function makeSeedGuardServer(deps) {
     // Last-resort hide when a delete cannot finish yet (a preview cleanup
     // still needs the document, or the delete itself failed). The words are
     // replaced so a retry can see seedBlocked and finish the real delete.
+    // Faction chat: the admin copy (no text) and the delete go in one batch.
+    // Returns true when it handled the path.
+    async function seedCopyBeforeHide(path) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
+        const fc = require('./factionChats');
+        if (typeof fc.recordSeedHidden === 'function') await fc.recordSeedHidden(db, path, now());
+    }
+
+    async function seedCopyInstead(path) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return false;
+        const fc = require('./factionChats');
+        if (typeof fc.recordSeedRemoval !== 'function') return false;
+        return fc.recordSeedRemoval(db, path, now());
+    }
+
+    // Adds the no-text admin copy of a faction chat message to the batch that
+    // deletes it, so the copy and the delete commit together.
+    async function addSeedCopy(batch, path, fallback) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
+        const fc = require('./factionChats');
+        if (typeof fc.buildSeedCopy !== 'function') return;
+        let m = fallback || {};
+        try {
+            const snap = await db.doc(path).get();
+            if (snap && snap.exists) m = snap.data() || {};
+        } catch (e) { /* use the event data */ }
+        const c = fc.buildSeedCopy(path, m, now());
+        if (c) batch.set(db.collection(fc.DELETED_COPIES).doc(c.id), c.doc);
+    }
+
     async function hideDoc(channel, ctx, path, docData) {
+        try { await seedCopyBeforeHide(path); } catch (e) { return e; }
         const fields = SCAN_FIELDS[channel] || ['text'];
         const d = docData || {};
         const patch = {};
@@ -566,6 +597,7 @@ function makeSeedGuardServer(deps) {
     async function dropOne(channel, ctx, path) {
         try {
             if (DELETE_POST[channel]) {
+                if (await seedCopyInstead(path)) return null;
                 await db.doc(path).delete();
                 return null;
             }
@@ -647,7 +679,7 @@ function makeSeedGuardServer(deps) {
             const p = list[i];
             try {
                 if (DELETE_POST[channel]) {
-                    await db.doc(p).delete();
+                    if (!(await seedCopyInstead(p))) await db.doc(p).delete();
                 } else if (channel === 'bio' || channel === 'artist_bio') {
                     await db.doc(p).update({ [writeFieldName(ctx, 'bio')]: '' });
                 }
@@ -740,7 +772,10 @@ function makeSeedGuardServer(deps) {
                 createdAtMs: now(),
             };
             const batch = db.batch();
-            if (DELETE_POST[channel]) batch.delete(ctx.ref);
+            if (DELETE_POST[channel]) {
+                await addSeedCopy(batch, ctx.ref.path, data);
+                batch.delete(ctx.ref);
+            }
             else if (channel === 'bio' || channel === 'artist_bio') {
                 batch.update(ctx.ref, { [writeFieldName(ctx, 'bio')]: '' });
             }

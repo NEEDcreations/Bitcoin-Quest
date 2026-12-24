@@ -3418,6 +3418,17 @@ service cloud.firestore {
     }
 
     // Staging preview flag. Server only (read by fcLaunched via get()).
+    // Copies of removed faction chat messages: admins only.
+    match /faction_chat_deleted/{copyId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Monthly faction top lists: server only.
+    match /faction_month_top/{periodKey} {
+      allow read, write: if false;
+    }
+
     match /faction_chat_meta/{docId} {
       allow read, write: if false;
     }

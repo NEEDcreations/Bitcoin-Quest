@@ -54,7 +54,7 @@
     }
     function canOpen(f) { return channels().indexOf(f) !== -1; }
 
-    var st = { faction: '', pane: null, surface: '', unsub: null, pinUnsub: null, msgs: [], pin: null, status: null, replyTo: null, busy: false, managing: false, picks: {}, leaderPanel: false, leaderData: null, leaderBusy: false };
+    var st = { faction: '', pane: null, surface: '', unsub: null, pinUnsub: null, msgs: [], pin: null, status: null, replyTo: null, busy: false, managing: false, picks: {}, leaderPanel: false, leaderData: null, leaderBusy: false, deletedPanel: false, deletedData: null };
 
     function el(tag, attrs, text) {
         var n = document.createElement(tag);
@@ -206,6 +206,16 @@
             });
             box.appendChild(lb);
             if (st.leaderPanel) box.appendChild(leaderPickPanel());
+            var db2 = el('button', { type: 'button', style: 'align-self:flex-start;padding:4px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.04);color:var(--text);font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;' }, st.deletedPanel ? 'Close removed messages' : '\u{1F5D1}\uFE0F Removed messages');
+            db2.addEventListener('click', function () {
+                st.deletedPanel = !st.deletedPanel;
+                if (!st.deletedPanel) { paint(); return; }
+                st.deletedData = null;
+                paint();
+                call('deletedMessages', { faction: st.faction }).then(function (out) { st.deletedData = out || { failed: true }; if (st.deletedPanel) paint(); });
+            });
+            box.appendChild(db2);
+            if (st.deletedPanel) box.appendChild(deletedPanel());
         }
         return box;
     }
@@ -330,6 +340,24 @@
         return p;
     }
 
+    // Admins: copies of removed messages in this faction chat.
+    function deletedPanel() {
+        var p = el('div', { style: 'border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;font-size:0.72rem;max-height:260px;overflow-y:auto;' });
+        var d = st.deletedData;
+        if (!d) { p.appendChild(el('div', null, 'Loading...')); return p; }
+        if (d.failed || !Array.isArray(d.messages)) { p.appendChild(el('div', null, 'Could not load removed messages.')); return p; }
+        if (!d.messages.length) { p.appendChild(el('div', null, 'No removed messages kept for this chat.')); return p; }
+        d.messages.forEach(function (m) {
+            var r = el('div', { style: 'display:flex;flex-direction:column;gap:2px;border-top:1px solid var(--border);padding-top:4px;' });
+            var who = (m.removedByRole === 'seed_guard') ? 'seed phrase guard' : ((m.removedByName || 'someone') + ' (' + (m.removedByRole || '') + ')');
+            r.appendChild(el('div', { style: 'color:var(--text-muted);' }, (m.authorName || 'Player') + ' \u00B7 removed by ' + who + ' \u00B7 ' + new Date(m.removedAtMs || 0).toLocaleString()));
+            r.appendChild(el('div', null, m.seedRemoved ? '[not kept: possible seed phrase]' : String(m.text || '')));
+            if (!m.seedRemoved && m.reason) r.appendChild(el('div', { style: 'color:var(--text-muted);' }, 'Reason: ' + m.reason));
+            p.appendChild(r);
+        });
+        return p;
+    }
+
     function paintPin() {
         var host = st.pane && st.pane.querySelector('#fcPin');
         if (!host) return;
@@ -409,7 +437,9 @@
             if (m.uid === myUid || (staff && m.role !== 'admin')) {
                 bar.appendChild(smallBtn('\u{1F5D1}\uFE0F', 'Delete', function () {
                     if (!window.confirm('Delete this message?')) return;
-                    call('delete', { faction: st.faction, msgId: m._id });
+                    var why = '';
+                    if (staff && m.uid !== myUid && typeof window.prompt === 'function') why = String(window.prompt('Reason (optional, admins only see it):') || '').slice(0, 200);
+                    call('delete', why ? { faction: st.faction, msgId: m._id, reason: why } : { faction: st.faction, msgId: m._id });
                 }));
             }
             var l = lead();

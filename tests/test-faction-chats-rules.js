@@ -238,6 +238,32 @@ async function main() {
         await assertSucceeds(getDocs(hMsgs(adminDb)));
     });
 
+    // ---- Deleted-message copies and monthly top lists ----
+    await env.withSecurityRulesDisabled(async function (ctx) {
+        const d = ctx.firestore();
+        await setDoc(doc(d, 'faction_chat_deleted/' + HB + '__m1'), { faction: HB, msgId: 'm1', text: 'removed text', authorUid: 'hMem' });
+        await setDoc(doc(d, 'faction_month_top/2026-M12'), { periodKey: '2026-M12', factions: {} });
+    });
+    await check('deleted-message copies: admins can read, nobody writes', async function () {
+        await assertSucceeds(getDoc(doc(adminDb, 'faction_chat_deleted/' + HB + '__m1')));
+        await assertSucceeds(getDocs(collection(adminDb, 'faction_chat_deleted')));
+        await assertFails(setDoc(doc(adminDb, 'faction_chat_deleted/' + HB + '__m2'), { text: 'x' }));
+        await assertFails(deleteDoc(doc(adminDb, 'faction_chat_deleted/' + HB + '__m1')));
+    });
+    await check('deleted-message copies: players, Leaders, Officers, anonymous and signed-out cannot read or list', async function () {
+        for (const who of [hMem, hLead, hOff, bMem, anon, nobody]) {
+            await assertFails(getDoc(doc(who, 'faction_chat_deleted/' + HB + '__m1')));
+            await assertFails(getDocs(collection(who, 'faction_chat_deleted')));
+            await assertFails(setDoc(doc(who, 'faction_chat_deleted/' + HB + '__m1'), { text: 'changed' }));
+        }
+    });
+    await check('monthly top lists are server-only, even for admins', async function () {
+        for (const who of [adminDb, hMem, hLead, nobody]) {
+            await assertFails(getDoc(doc(who, 'faction_month_top/2026-M12')));
+            await assertFails(setDoc(doc(who, 'faction_month_top/2026-M12'), { x: 1 }));
+        }
+    });
+
     await check('preview flag disabled: back to admin-only before launch', async function () {
         await env.withSecurityRulesDisabled(async function (ctx) { await setDoc(doc(ctx.firestore(), 'faction_chat_meta/preview'), { enabled: false }); });
         if (!live) await assertFails(getDocs(bMsgs(bMem)));
