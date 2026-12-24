@@ -1470,18 +1470,23 @@ window.showPartnershipLevelUpPopup = function(notifData) {
 
         document.body.appendChild(overlay);
         overlay.addEventListener('click', function(e) {
-            if (e.target === overlay) overlay.remove();
+            if (e.target === overlay) closePartnershipPopup();
         });
 
-        // Auto-dismiss after 12s
-        setTimeout(function() {
+        // No auto-dismiss: the popup stays until the player closes it
+        // (Let's go!, tapping outside, or Escape).
+        function closePartnershipPopup() {
             var m = document.getElementById('partnershipLevelUpModal');
-            if (m) m.style.animation = 'fadeOut 0.4s ease-in forwards';
-            setTimeout(function() {
-                var m2 = document.getElementById('partnershipLevelUpModal');
-                if (m2) m2.remove();
-            }, 400);
-        }, 12000);
+            if (m) m.remove();
+            document.removeEventListener('keydown', onPartnershipEsc);
+        }
+        function onPartnershipEsc(e) {
+            if (e.key === 'Escape') closePartnershipPopup();
+        }
+        document.addEventListener('keydown', onPartnershipEsc);
+        overlay.querySelectorAll('button').forEach(function(b) {
+            if (/Let/.test(b.textContent)) b.addEventListener('click', function() { document.removeEventListener('keydown', onPartnershipEsc); });
+        });
     });
 };
 
