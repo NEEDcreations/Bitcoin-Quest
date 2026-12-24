@@ -99,7 +99,14 @@ async function main() {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
     assert.ok(scanned.indexOf('exploreTopicTimer') !== -1, 'exploreTopicTimer enforces App Check');
-    assert.strictEqual(scanned.length, 67, 'protected callable count');
+    // #322 N-3: every Premium callable enforces App Check (the public checkout
+    // and the Stripe webhook are onRequest endpoints, protected by Turnstile
+    // and signature checks instead).
+    ['createPremiumCheckout', 'createPremiumPortal', 'claimPremiumByEmail', 'getPremiumStatus',
+     'claimPremiumAllowance', 'adminRevokePremium'].forEach(function (name) {
+        assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
+    });
+    assert.strictEqual(scanned.length, 73, 'protected callable count');
     ['setUsername', 'nostrAuth', 'lnAuthChallenge', 'lnAuthVerify', 'totpCheck', 'totpStatus', 'totpSetup', 'totpVerify', 'issueRecoveryCodes', 'recordDailyVisit', 'dailySpin', 'contributeRaid', 'contributeFavor', 'hashForFavor', 'searchUsers', 'pollVote'].forEach(function (name) {
         assert.strictEqual(scanned.indexOf(name), -1, name + ' is not an App Check callable');
     });
