@@ -17,15 +17,21 @@ const catalog = require(path.join(fnDir, 'src/nachoClosetCatalog.js'));
 let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log('ok', name); } catch (e) { fail++; console.log('FAIL', name, '-', e && e.message); } }
 const ctx = (uid, extra) => ({ auth: { uid, token: Object.assign({ firebase: { sign_in_provider: 'password' } }, extra || {}) } });
-async function call(fn, data, c) { try { return { ok: true, data: await fn.run(data, c) }; } catch (e) { return { ok: false, code: e.code, message: e.message, details: e.details }; } }
+let FAKE = null;
+async function call(fn, data, c) {
+  // Fake clock only while the handler runs: gRPC deadlines use Date.now.
+  if (FAKE != null) { const off = FAKE - RealNow(); Date.now = () => RealNow() + off; }
+  try { return await callInner(fn, data, c); } finally { Date.now = RealNow; }
+}
+async function callInner(fn, data, c) { try { return { ok: true, data: await fn.run(data, c) }; } catch (e) { return { ok: false, code: e.code, message: e.message, details: e.details }; } }
 async function setUser(uid, data) { await db.collection('users').doc(uid).set(Object.assign({ displayName: uid, orangeTickets: 1000 }, data)); }
 async function getUser(uid) { return (await db.collection('users').doc(uid).get()).data() || {}; }
 async function setEnt(uid, data) { const ref = db.collection('premium_entitlements').doc(uid); if (data === null) await ref.delete(); else await ref.set(data); }
 
 const RealNow = Date.now;
 const LAUNCH = Date.UTC(2027, 0, 3, 5);
-function atTime(ms) { Date.now = () => ms; }
-function realTime() { Date.now = RealNow; }
+function atTime(ms) { FAKE = ms; } // offset clock: time still advances, so gRPC deadlines work
+function realTime() { FAKE = null; Date.now = RealNow; }
 const AFTER = Date.UTC(2027, 0, 4, 17);
 const DAY = 86400000;
 
