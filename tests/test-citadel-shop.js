@@ -18,7 +18,10 @@ vm.runInContext(src, sandbox, { filename: 'citadel-shop.js' });
 const CS = sandbox.window.CitadelShop;
 const NOW = Date.parse('2026-11-19T13:00:00Z');
 const OLD = NOW - 30 * 86400000;
-function view(u, flags, extra) { return CS.computeView(u, Object.assign({ now: NOW, signedIn: true, flags: flags || CS.DEFAULT_FLAGS, open: true, buildOpen: true }, extra || {})); }
+// Server access answer used by the view tests (interim split, Dec 23).
+const ACCESS = { buildings: { walls: 'everyone', tower: 'everyone', turret: 'premium', vault: 'premium', keep: 'premium' },
+    lessonParts: { lesson_walls: 'everyone', lesson_tower: 'everyone', lesson_turret: 'premium', lesson_vault: 'premium', lesson_keep: 'premium' } };
+function view(u, flags, extra) { return CS.computeView(u, Object.assign({ now: NOW, signedIn: true, flags: flags || CS.DEFAULT_FLAGS, open: true, buildOpen: true, access: ACCESS }, extra || {})); }
 function html(u, flags, extra) { return CS.renderHtml(view(u, flags, extra)); }
 
 const ALL_LESSONS = { lesson_walls: true, lesson_turret: true, lesson_vault: true, lesson_tower: true, lesson_keep: true };
@@ -41,20 +44,27 @@ test('referral-week flag defaults off', () => {
     assert.ok(html(free, { referralWeekPremiumBuy: true }).includes('data-cs-referral'), 'staging can turn it on');
 });
 
-test('non-Premium sees Get Premium and no buy', () => {
+test('free player sees buy buttons on everyone buildings, Premium lock and Get Premium only on Premium buildings', () => {
     const v = view(free);
     assert.strictEqual(v.showGetPremium, true);
     const h = html(free);
     assert.ok(h.includes('data-cs-premium="1"') && h.includes('Get Premium'));
-    assert.ok(!h.includes('data-cs-buy'), 'no buy buttons');
-    assert.ok(!h.includes('data-cs-build'), 'no build buttons');
-    v.parts.forEach(p => assert.strictEqual(p.action, 'locked'));
-    assert.strictEqual((h.match(/Premium only/g) || []).length, 10, '5 shop cards + 5 lesson parts locked');
+    assert.ok(h.includes('data-cs-buy="tower"'), 'free player can buy Node Tower');
+    assert.ok(!h.includes('data-cs-buy="vault"') && !h.includes('data-cs-buy="keep"') && !h.includes('data-cs-buy="turret"'), 'Premium buildings have no buy button');
+    v.parts.filter(p => p.access === 'premium' && !p.done).forEach(p => assert.strictEqual(p.action, 'locked'));
+    assert.ok(h.indexOf('data-cs-group="everyone"') < h.indexOf('data-cs-group="premium"'), 'everyone buildings first');
+    assert.ok(h.indexOf('>For everyone</h3>') < h.indexOf('data-cs-group="everyone"'));
+    assert.ok(h.indexOf('data-cs-group="premium"') < h.indexOf('id="csGetPremium"'), 'Get Premium sits with the Premium buildings');
+    assert.strictEqual((h.match(/data-cs-premium-tag="1"/g) || []).length, 3, 'Premium tag on the 3 Premium buildings');
+    assert.ok(!h.includes('Premium unlocks buying') && !h.includes('Get Premium to buy Citadel parts.'));
+    // Before the server answers, every building is treated as Premium.
+    const pre = CS.computeView(free, { now: NOW, signedIn: true, open: true, buildOpen: true });
+    pre.parts.filter(p => !p.done).forEach(p => assert.strictEqual(p.action, 'locked'));
 });
 
 test('Premium sees buy buttons and no Get Premium', () => {
     const h = html(prem);
-    assert.ok(!h.includes('data-cs-premium'));
+    assert.ok(!h.includes('data-cs-premium="1"'));
     // 45 used leaves 75, below every open stage price, so nothing is buyable yet.
     assert.ok(!h.includes('data-cs-buy='));
     const fresh = JSON.parse(JSON.stringify(prem)); fresh.citadel.weekSpent = 15; // 105 left
@@ -90,12 +100,12 @@ test('lesson parts show owned and earned from lessons for free players', () => {
     assert.strictEqual((h.match(/data-earned="1">Owned, earned from lessons</g) || []).length, 5);
 });
 
-test('lesson part build is locked without Premium, with a Get Premium path', () => {
+test('lesson part build follows its building: everyone lesson parts open to free players, Premium ones locked', () => {
     const v = view(free);
-    v.lessons.forEach(l => assert.strictEqual(l.action, 'locked'));
+    v.lessons.forEach(l => assert.strictEqual(l.action, l.access === 'everyone' ? 'build' : 'locked'));
     const h = html(free);
-    assert.ok(!h.includes('data-cs-build'));
-    assert.ok(h.includes('Building with lesson parts needs Premium. <button class="cs-link" type="button" data-cs-premium="1">Get Premium</button>'));
+    assert.ok(h.includes('Everyone earns all five lesson parts. Building the ones from Premium buildings needs Premium.'));
+    assert.strictEqual((h.match(/data-cs-build=/g) || []).length, 2, 'Wall Banner and Tower Lens can be built by a free player');
     const pv = view(prem);
     pv.lessons.forEach(l => assert.strictEqual(l.action, 'build'));
     assert.strictEqual((html(prem).match(/data-cs-build=/g) || []).length, 5);
@@ -110,8 +120,9 @@ test('unearned lesson parts are not shown as owned', () => {
     assert.ok(h.includes('Part pictures are subject to change.'));
 });
 
-test('click handler re-checks Premium before any buy or build call', () => {
-    assert.ok(/if \(!u \|\| !\(u\.premium && u\.premium\.active === true\)\) \{ openPremium\(\); return; \}/.test(src));
+test('click handler leaves the per-building decision to the server', () => {
+    assert.ok(!/u\.premium\.active === true\)\) \{ openPremium\(\); return; \}/.test(src));
+    assert.ok(src.includes('No Premium check here: the server decides per building'));
 });
 
 test('callable stubs use httpsCallable names', () => {
@@ -142,7 +153,7 @@ test('closed shop (server open=false) disables buy and build with no buttons', (
     assert.ok(h.indexOf('Start collecting parts Jan 3, 2027') < h.indexOf('cs-progress'), 'banner is at the top');
     const freeClosed = CS.renderHtml(CS.computeView(free, { now: NOW, signedIn: true, flags: CS.DEFAULT_FLAGS, open: false }));
     assert.ok(freeClosed.includes('data-cs-premium="1"') && freeClosed.includes('Get Premium'));
-    assert.ok(freeClosed.includes('Get Premium to buy Citadel parts.'));
+    assert.ok(freeClosed.includes('Get Premium to buy and build the parts marked Premium.'));
     assert.ok(!freeClosed.includes('when building opens'), 'Premium copy does not tie buying to building');
     assert.ok(!freeClosed.includes('January 3, 2027'), 'date is not buried in the Premium copy');
     assert.ok(src.includes("if (typeof d.open === 'boolean') shopOpen = d.open;"), 'open comes from the server status');
@@ -212,12 +223,12 @@ test('inventory shows collected but unbuilt stages; progress counts built', () =
     assert.ok(!ho.includes('data-cs-build-part'));
 });
 
-test('non-Premium with collected parts sees no build action', () => {
+test('lapsed player with collected parts can build everyone buildings only', () => {
     const lapsed = JSON.parse(JSON.stringify(collector)); lapsed.premium = { active: false, lapsedAt: 1 };
     const v = view(lapsed);
-    v.parts.filter(p => p.toBuild > 0).forEach(p => assert.strictEqual(p.buildAction, 'locked'));
+    v.parts.filter(p => p.toBuild > 0).forEach(p => assert.strictEqual(p.buildAction, p.access === 'everyone' ? 'build' : 'locked'));
     const h = CS.renderHtml(v);
-    assert.ok(!h.includes('data-cs-build-part=') && !h.includes('data-cs-build='));
+    (h.match(/data-cs-build-part="(\w+)"/g) || []).forEach(m => assert.ok(/walls|tower/.test(m), m));
 });
 
 test('buttons stay 44px and the new copy has no unsafe markup', () => {
@@ -237,13 +248,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2885 and quests.js loads citadel-shop.js at v2887', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2887'"));
+test('SW is v2885 and quests.js loads citadel-shop.js at v2891', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2891'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2887';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2891';"));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2887'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2891'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
@@ -278,7 +289,7 @@ test('one server call on open, saved Premium first, server confirms', async () =
         firebase: { functions: () => ({ httpsCallable: name => payload => {
             calls.push(name);
             return Promise.resolve({ data: name === 'getCitadelShopStatus'
-                ? { success: true, premiumActive: true, flags: { referralWeekPremiumBuy: false }, stages: {}, weekSpent: 0 }
+                ? { success: true, premiumActive: true, premiumForParts: true, access: ACCESS, flags: { referralWeekPremiumBuy: false }, stages: {}, weekSpent: 0 }
                 : { success: true } });
         } }) } };
     vm.createContext(ctx);
@@ -286,10 +297,10 @@ test('one server call on open, saved Premium first, server confirms', async () =
     const body = dom.node();
     const p = ctx.window.CitadelShop.render(body);
     const root = body.children[0];
-    assert.ok(root.innerHTML.includes('data-cs-premium'), 'first paint uses the saved copy (not Premium)');
+    assert.ok(root.innerHTML.includes('data-cs-premium="1"'), 'first paint uses the saved copy (not Premium)');
     await p;
     assert.deepStrictEqual(calls, ['getCitadelShopStatus']);
-    assert.ok(!root.innerHTML.includes('data-cs-premium'), 'server confirmed Premium');
+    assert.ok(!root.innerHTML.includes('data-cs-premium="1"'), 'server confirmed Premium');
     assert.strictEqual((root.listeners.click || []).length, 1);
     assert.ok(!body.listeners.click, 'no listener on the shared hub body');
 });

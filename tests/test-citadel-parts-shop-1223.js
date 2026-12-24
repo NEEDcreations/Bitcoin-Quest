@@ -89,6 +89,7 @@ function setup(o) {
         isOffline: async function () { return opt.offline === true; },
         isGuest: async function (c) { return !!(c && c.guest); },
         accountCreatedMs: async function (uid) { return opt.created !== undefined ? opt.created : OLD; },
+        emailVerified: async function (uid) { return !(opt.unverified && opt.unverified.indexOf(uid) !== -1); },
         isStaging: function () { return opt.staging === true; },
         log: function () {},
     };
@@ -158,14 +159,16 @@ test('a check issued before open cannot be submitted before open', async functio
 });
 
 // ---------- Premium gate ----------
-test('Premium gate: free and lapsed players cannot buy; owned parts stay after Premium ends', async function () {
+test('Premium gate: free and lapsed players cannot buy Premium buildings; owned parts stay after Premium ends', async function () {
     const free = setup({ ent: null });
-    assert.strictEqual((await free.shop.buy(ctx(U), { partId: 'walls', stage: 1, requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await free.shop.buy(ctx(U), { partId: 'vault', stage: 1, requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await free.shop.buy(ctx(U), { partId: 'walls', stage: 1, requestId: req() })).success, true);
     assert.strictEqual((await free.shop.status(ctx(U))).premiumActive, false);
-    const lapsed = setup({ ent: { subscriptionUntilMs: NOW - 1000 }, user: { orangeTickets: 10, citadel: { ownedStages: { walls: 2 }, lessonParts: { lesson_keep: true } } } });
-    assert.strictEqual((await lapsed.shop.buy(ctx(U), { partId: 'walls', stage: 3, requestId: req() })).code, 'not_premium');
+    const lapsed = setup({ ent: { subscriptionUntilMs: NOW - 1000 }, user: { orangeTickets: 300, citadel: { ownedStages: { walls: 2 }, lessonParts: { lesson_keep: true } } } });
+    assert.strictEqual((await lapsed.shop.buy(ctx(U), { partId: 'vault', stage: 1, requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await lapsed.shop.buy(ctx(U), { partId: 'walls', stage: 3, requestId: req() })).success, true);
     const s = await lapsed.shop.status(ctx(U));
-    assert.strictEqual(s.ownedStages.walls, 2, 'bought stages kept');
+    assert.strictEqual(s.ownedStages.walls, 3, 'bought stages kept, plus the everyone part bought after Premium ended');
     assert.strictEqual(s.lessonParts.lesson_keep, true, 'lesson parts kept');
 });
 
@@ -179,14 +182,15 @@ test('Premium gate: free players can still earn lesson parts', async function ()
 
 test('Premium gate: trial cannot buy; admin claim counts as Premium; a user-doc admin flag does not', async function () {
     const trial = setup({ ent: Object.assign({}, PAID, { trialUntilMs: NOW + 86400000 }) });
-    assert.strictEqual((await trial.shop.buy(ctx(U), { partId: 'walls', stage: 1, requestId: req() })).code, 'trial');
+    assert.strictEqual((await trial.shop.buy(ctx(U), { partId: 'vault', stage: 1, requestId: req() })).code, 'trial');
+    assert.strictEqual((await trial.shop.buy(ctx(U), { partId: 'walls', stage: 1, requestId: req() })).success, true);
     const admin = setup({ ent: null });
     assert.strictEqual((await admin.shop.status(ctx(U, { admin: true }))).premiumActive, true);
     assert.strictEqual((await admin.shop.buy(ctx(U, { admin: true }), { partId: 'walls', stage: 1, requestId: req() })).success, true);
     const fake = setup({ ent: null, user: { orangeTickets: 1000, admin: true } });
-    assert.strictEqual((await fake.shop.buy(ctx(U, { admin: 'true' }), { partId: 'walls', stage: 1, requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await fake.shop.buy(ctx(U, { admin: 'true' }), { partId: 'vault', stage: 1, requestId: req() })).code, 'not_premium');
     const adminTrial = setup({ ent: Object.assign({}, PAID, { trialUntilMs: NOW + 86400000 }) });
-    assert.strictEqual((await adminTrial.shop.buy(ctx(U, { admin: true }), { partId: 'walls', stage: 1, requestId: req() })).code, 'trial', 'admin with a trial record follows the record');
+    assert.strictEqual((await adminTrial.shop.buy(ctx(U, { admin: true }), { partId: 'vault', stage: 1, requestId: req() })).code, 'trial', 'admin with a trial record follows the record');
 });
 
 // ---------- caps ----------

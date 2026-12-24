@@ -42,13 +42,38 @@ const PURCHASE_KEEP_MONTHS = 13;
 const DAY_MS = 86400000;
 
 // Draft catalog (Rewards draft, Nov 19, 2026). Source of truth for prices.
+// access (Phil, Dec 23, 2026, 6:57 PM ET: "allow basic items to be purchased
+// and built by any player. but the bigger and complex/fun stuff is premium
+// only"): 'everyone' = any signed-in, eligible player, including free, trial
+// and referral-week players; 'premium' = paid Premium or admin only. Moving a
+// building between groups is a one-word change here. The server looks the
+// value up by the catalog id only; anything other than 'everyone' is treated
+// as 'premium' (fail closed). Interim split until Phil picks: Walls and Node
+// Tower for everyone, Lightning Turret, Vault and Keep Premium only.
 const PARTS = Object.freeze({
-    walls: { stages: 4, price: 75 },
-    turret: { stages: 2, price: 100 },
-    vault: { stages: 2, price: 120 },
-    tower: { stages: 3, price: 100 },
-    keep: { stages: 4, price: 115 },
+    walls: { stages: 4, price: 75, access: 'everyone' },
+    turret: { stages: 2, price: 100, access: 'premium' },
+    vault: { stages: 2, price: 120, access: 'premium' },
+    tower: { stages: 3, price: 100, access: 'everyone' },
+    keep: { stages: 4, price: 115, access: 'premium' },
 });
+
+// 'everyone' or 'premium' for a catalog building id. Unknown ids are 'premium'.
+function partAccess(partId) {
+    if (typeof partId !== 'string' || !Object.prototype.hasOwnProperty.call(PARTS, partId)) return 'premium';
+    return PARTS[partId].access === 'everyone' ? 'everyone' : 'premium';
+}
+function lessonAccess(lessonPartId) {
+    if (typeof lessonPartId !== 'string' || !Object.prototype.hasOwnProperty.call(LESSON_PART_MAP, lessonPartId)) return 'premium';
+    return partAccess(LESSON_PART_MAP[lessonPartId].part);
+}
+function accessMap() {
+    const buildings = {};
+    const lessons = {};
+    Object.keys(PARTS).forEach(function (id) { buildings[id] = partAccess(id); });
+    Object.keys(LESSON_PART_MAP).forEach(function (id) { lessons[id] = lessonAccess(id); });
+    return { buildings: buildings, lessonParts: lessons };
+}
 
 // Decided by team for now (Phil, Nov 19); change freely. Same ids as the
 // client CONFIG.LESSON_PART_MAP. lesson = users/{uid}.lqPassed id.
@@ -67,7 +92,8 @@ const MESSAGES = {
     not_open: 'The Citadel opens January 3, 2027 at 12:00 AM ET.',
     not_build_open: 'Building opens later.',
     bad_request: 'That request is not valid.',
-    not_premium: 'Buying and building parts needs Premium.',
+    not_premium: 'This part needs Premium.',
+    email_unverified: 'Verify your email to buy, build or earn Citadel parts.',
     trial: 'Parts can be bought once your paid Premium starts.',
     flag_off: 'Referral-week Premium cannot buy parts right now.',
     account_age: 'Parts buying opens when your account is ' + MIN_ACCOUNT_AGE_DAYS + ' days old.',
@@ -178,6 +204,11 @@ function lessonGrantBlocked(user, ledger) {
     return rewardBlocked(user || {}, ledger || {});
 }
 
+// Verified email (Phil, Nov 26, 2026: verified email plus a 7-day-old account
+// to earn or buy parts, the same rule as sats claims). Read from the server's
+// own Auth record (deps.emailVerified), never a profile field.
+function emailOk(verified) { return verified === true; }
+
 function tooYoung(createdMs, nowMs) {
     return MIN_ACCOUNT_AGE_DAYS > 0 && !(Number.isFinite(createdMs) && nowMs - createdMs >= MIN_ACCOUNT_AGE_DAYS * DAY_MS);
 }
@@ -209,6 +240,16 @@ function premiumSummaryLocal(ent, nowMs) {
         inTrial: active && trialUntil > nowMs,
         inReferralWeek: e.referralWeek === true || referralUntil > nowMs,
     };
+}
+
+// Ended trial, still covered only by the unpaid post-trial grace, never paid.
+function unpaidTrialGrace(ent, nowMs) {
+    const e = ent || {};
+    const trialUntil = Number(e.trialUntilMs) || 0;
+    if (!(trialUntil > 0 && nowMs >= trialUntil)) return false;
+    if (e.founders === true) return false;
+    if ((Number(e.prepaidUntilMs) || 0) > nowMs) return false;
+    return !(Number(e.firstPaidInvoiceAtMs) > 0);
 }
 
 function cleanMap(m) { return m && typeof m === 'object' ? m : {}; }
@@ -322,7 +363,33 @@ function createCitadelShopService(deps) {
         if (!s.active) return 'not_premium';
         if (buying && s.inTrial && !TRIAL_CAN_BUY) return 'trial';
         if (buying && s.inReferralWeek && flags.referralWeekPremiumBuy !== true) return 'flag_off';
+        // Own F-1 check (Red Team, Dec 23): an ended trial still inside its
+        // unpaid grace (subscriptionUntilMs = trial end + 3 days) reads as
+        // active and not in trial, but nothing was paid. A trial that never
+        // turned into a paid invoice (firstPaidInvoiceAtMs, #322 F-1) does not
+        // count as paid for Premium buildings. Founders and prepaid (bitcoin)
+        // time are paid. A paying member in a failed-renewal grace has a paid
+        // invoice, so keeps access.
+        if (unpaidTrialGrace(ent, nowMs)) return 'trial';
         return null;
+    }
+
+    // Premium access for one building (or its lesson part), decided only by the
+    // catalog access value for that id. 'everyone' buildings skip the Premium
+    // check; everything else needs paid Premium or admin.
+    function accessGate(access, ent, flags, nowMs, buying, context) {
+        if (access === 'everyone') return null;
+        return premiumGate(ent, flags, nowMs, buying, context);
+    }
+
+    // What this caller may buy or build, for the status answer.
+    function premiumForCaller(ent, flags, nowMs, context) {
+        return premiumGate(ent, flags, nowMs, true, context) === null;
+    }
+
+    async function emailVerifiedOf(uid) {
+        if (typeof deps.emailVerified !== 'function') return false; // fail closed
+        try { return (await deps.emailVerified(uid)) === true; } catch (e) { return false; }
     }
 
     async function status(context) {
@@ -349,6 +416,12 @@ function createCitadelShopService(deps) {
         return {
             success: true,
             premiumActive: premiumState(ent, nowMs, context).active,
+            // Paid Premium (or admin) for Premium-only buildings, after trial,
+            // referral-week and unpaid trial-grace checks.
+            premiumForParts: premiumForCaller(ent, flags, nowMs, context),
+            // Per-building and per-lesson-part access from the server catalog.
+            access: accessMap(),
+            emailVerified: emailOk(await emailVerifiedOf(uid)),
             flags: { referralWeekPremiumBuy: flags.referralWeekPremiumBuy },
             open: isOpen(flags, nowMs),
             buildOpen: isBuildOpen(flags, nowMs),
@@ -381,6 +454,9 @@ function createCitadelShopService(deps) {
         if (flags.badWindow) return fail('bad_window_config');
         if (!isOpen(flags, nowMs)) return fail('not_open');
         const createdMs = await deps.accountCreatedMs(uid);
+        const verified = await emailVerifiedOf(uid);
+        // Access comes from the catalog entry for the validated partId only.
+        const access = partAccess(partId);
         const wk = weekInfo(nowMs, flags.firstWindowEndMs);
         const r = refs(uid, requestId, wk.key);
 
@@ -390,9 +466,10 @@ function createCitadelShopService(deps) {
             if (!s[1].exists) return fail('no_profile');
             const user = s[1].data() || {};
             if (rewardBlocked(user, s[4].exists ? (s[4].data() || {}) : {})) return fail('banned');
-            const pg = premiumGate(s[3].exists ? s[3].data() : null, flags, nowMs, true, context);
+            const pg = accessGate(access, s[3].exists ? s[3].data() : null, flags, nowMs, true, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
+            if (!emailOk(verified)) return fail('email_unverified');
             const st = stateFrom(user);
             // Stage order follows what the player has collected, not built.
             const have = st.ownedStages[partId];
@@ -452,6 +529,9 @@ function createCitadelShopService(deps) {
         if (!isOpen(flags, nowMs)) return fail('not_open');
         if (!isBuildOpen(flags, nowMs)) return fail('not_build_open');
         const createdMs = await deps.accountCreatedMs(uid);
+        const verified = await emailVerifiedOf(uid);
+        // Lesson parts follow the access of the building they belong to.
+        const access = lessonId ? lessonAccess(lessonId) : partAccess(partId);
         const subtype = lessonId ? 'lesson' : 'part';
         const r = refs(uid, requestId, weekInfo(nowMs, flags.firstWindowEndMs).key);
 
@@ -460,9 +540,10 @@ function createCitadelShopService(deps) {
             if (s[0].exists) return replayOf(s[0].data(), uid, 'build', subtype);
             if (!s[1].exists) return fail('no_profile');
             if (rewardBlocked(s[1].data() || {}, s[3].exists ? (s[3].data() || {}) : {})) return fail('banned');
-            const pg = premiumGate(s[2].exists ? s[2].data() : null, flags, nowMs, false, context);
+            const pg = accessGate(access, s[2].exists ? s[2].data() : null, flags, nowMs, false, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
+            if (!emailOk(verified)) return fail('email_unverified');
             const st = stateFrom(s[1].data() || {});
             if (lessonId) {
                 if (!st.lessonParts[lessonId]) return fail('not_owned');
@@ -522,6 +603,7 @@ function createCitadelShopService(deps) {
         const nowMs = now();
         const createdMs = await deps.accountCreatedMs(uid);
         if (tooYoung(createdMs, nowMs)) return { fail: fail('account_age') };
+        if (!emailOk(await emailVerifiedOf(uid))) return { fail: fail('email_unverified') };
         return { uid: uid, nowMs: nowMs };
     }
 
@@ -543,6 +625,10 @@ function createCitadelShopService(deps) {
 module.exports = {
     createCitadelShopService,
     premiumSummaryLocal,
+    unpaidTrialGrace,
+    partAccess,
+    lessonAccess,
+    accessMap,
     weekInfo,
     windowEndOk,
     FIRST_WINDOW_END_MS,

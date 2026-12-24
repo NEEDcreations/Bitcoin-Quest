@@ -113,6 +113,7 @@ function setup(o) {
         isOffline: async function () { return opt.offline === true; },
         isGuest: async function (c) { return c.auth.uid === GUEST; },
         accountCreatedMs: async function (uid) { return opt.created && uid in opt.created ? opt.created[uid] : OLD; },
+        emailVerified: async function (uid) { return !(opt.unverified && opt.unverified.indexOf(uid) !== -1); },
         isStaging: function () { return false; },
         log: function (m) { logs.push(m); },
     });
@@ -859,6 +860,25 @@ test('no em-dashes in new code', function () {
         assert.ok(!s.includes('\u2014') && !/\\u2014/.test(s), f);
     });
     assert.ok(!quizSrc.includes('\u2014') && !/\\u2014/.test(quizSrc));
+});
+
+test('unverified email cannot start or submit a lesson check, and nothing is granted', async function () {
+    const t = setup({ unverified: [A] });
+    const before = JSON.stringify([...t.db.store]);
+    const r = await issue(t, A, 'lesson_walls');
+    assert.strictEqual(r.code, 'email_unverified');
+    assert.strictEqual(r.message, 'Verify your email to buy, build or earn Citadel parts.');
+    assert.strictEqual(JSON.stringify([...t.db.store]), before);
+    const ok = setup();
+    const q = await issue(ok, A, 'lesson_walls');
+    assert.ok(q.quizId, 'verified player gets a set');
+    // Verification lost between issue and submit: submit refused, no grant.
+    const lost = setup({ unverified: [A] });
+    lost.db.store = ok.db.store;
+    const s = await submit(lost, A, q.quizId, keyOf(ok, q.quizId));
+    assert.strictEqual(s.code, 'email_unverified');
+    const u = ok.get('users/' + A) || {};
+    assert.ok(!(u.citadel && u.citadel.lessonParts && u.citadel.lessonParts.lesson_walls));
 });
 
 (async function () {

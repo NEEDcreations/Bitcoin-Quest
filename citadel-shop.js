@@ -1,6 +1,7 @@
 // Citadel shop (client only). Lazy-loaded with quests.js and drawn into the
-// Quest Hub Citadel tab. Everyone can see it. Only Premium members can buy or
-// build. The server is the authority for Premium, prices, the weekly OrangeTix
+// Quest Hub Citadel tab. Everyone can see it. Phil, Dec 23, 2026: any player
+// can buy and build the basic parts; the bigger parts are Premium only. Which
+// building is which comes from the server's status answer (access). The server is the authority for Premium, prices, the weekly OrangeTix
 // cap, part ownership, account age and the referral-week flag; this file only
 // shows what it is told and calls the callables listed in NOTES.md.
 (function () {
@@ -69,8 +70,27 @@
     ];
     var TOTAL_STAGES = 15;
 
+    // Per-building access from getCitadelShopStatus: { buildings: {id: 'everyone'|'premium'},
+    // lessonParts: {id: ...} }. Until the server answers, every building counts
+    // as Premium (fail closed), so a free player never sees a buy button the
+    // server would refuse.
+    var access = null;
+    var premiumForParts = null;
+    var emailVerifiedSrv = null;
+    function buildingAccess(id, acc) {
+        acc = acc || access;
+        var a = acc && acc.buildings && acc.buildings[id];
+        return a === 'everyone' ? 'everyone' : 'premium';
+    }
+    function lessonPartAccess(id, part, acc) {
+        acc = acc || access;
+        var a = acc && acc.lessonParts && acc.lessonParts[id];
+        if (a === 'everyone' || a === 'premium') return a;
+        return buildingAccess(part, acc);
+    }
+
     // The 5 lesson parts. Free and Premium players both earn and keep them.
-    // Building with them is Premium-only. Each is earned by passing one Learning
+    // Building with them follows the building they belong to. Each is earned by passing one Learning
     // Quest; `lesson` is the server-only lqPassed id, `slug` the lqProgress key.
     var LESSON_PARTS = CONFIG.LESSON_PART_MAP;
 
@@ -118,7 +138,13 @@
         var now = (opt && opt.now) || Date.now();
         var c = u.citadel || {};
         var premium = !!(u.premium && u.premium.active === true);
-        var lapsed = !premium && !!(u.premium && u.premium.lapsedAt);
+        // Paid Premium for Premium-only buildings, as the server decided it
+        // (trials, referral weeks and unpaid trial grace excluded). Falls back
+        // to the plain Premium flag only if an older server omits it.
+        var premParts = (opt && typeof opt.premiumForParts === 'boolean') ? opt.premiumForParts
+            : (typeof premiumForParts === 'boolean' ? premiumForParts : premium);
+        var lapsed = !premParts && !!(u.premium && u.premium.lapsedAt);
+        var emailUnverified = (opt && typeof opt.emailVerified === 'boolean') ? opt.emailVerified === false : emailVerifiedSrv === false;
         var signedIn = !!(opt && opt.signedIn !== undefined ? opt.signedIn : (u && Object.keys(u).length));
         var stagesIn = c.stages || {};
         var ownedIn = c.ownedStages || {};
@@ -148,33 +174,40 @@
         var parts = PARTS.map(function (p) {
             var have = owned[p.id];
             var done = have >= p.stages;
+            var acc = buildingAccess(p.id, opt && opt.access);
+            var allowed = acc === 'everyone' ? signedIn : premParts;
             var action = 'locked';
             var reason = '';
-            if (premium && !done) {
+            if (allowed && !done) {
                 if (!open) { action = 'disabled'; reason = 'not_open'; }
                 else if (tooNew) { action = 'disabled'; reason = 'account_age'; }
+                else if (emailUnverified) { action = 'disabled'; reason = 'email_unverified'; }
                 else if (p.price > remaining) { action = 'disabled'; reason = 'weekly_cap'; }
                 else if (p.price > balance) { action = 'disabled'; reason = 'balance'; }
                 else action = 'buy';
             } else if (done) action = 'complete';
             var b = builtBy[p.id];
             var toBuild = have - b;
-            var buildAction = toBuild <= 0 ? 'none' : (!premium ? 'locked' : (canBuild ? 'build' : 'soon'));
+            var buildAction = toBuild <= 0 ? 'none' : (!allowed ? 'locked' : (canBuild ? 'build' : 'soon'));
             return { id: p.id, name: p.name, icon: p.icon, price: p.price, stages: p.stages, have: have, done: done, action: action, reason: reason,
-                built: b, toBuild: toBuild, buildStage: b + 1, buildAction: buildAction };
+                access: acc, allowed: allowed, built: b, toBuild: toBuild, buildStage: b + 1, buildAction: buildAction };
         });
         var lessons = LESSON_PARTS.map(function (lp) {
             var has = lessonOwned[lp.id] === true;
             var isBuilt = lessonBuilt[lp.id] === true;
-            var action = !has ? 'not_earned' : (isBuilt ? 'built' : (!premium ? 'locked' : (canBuild ? 'build' : 'soon')));
+            var lacc = lessonPartAccess(lp.id, lp.part, opt && opt.access);
+            var lallowed = lacc === 'everyone' ? signedIn : premParts;
+            var action = !has ? 'not_earned' : (isBuilt ? 'built' : (!lallowed ? 'locked' : (canBuild ? 'build' : 'soon')));
             // The lesson check earns a part (never builds one). Free for everyone
             // signed in once the shop is open; building stays behind buildOpen.
             var quiz = !has && open && signedIn;
-            return { id: lp.id, name: lp.name, part: lp.part, lesson: lp.lesson, title: lp.title, check: lp.check, owned: has, built: isBuilt, action: action, quiz: quiz };
+            return { id: lp.id, name: lp.name, part: lp.part, lesson: lp.lesson, title: lp.title, check: lp.check, owned: has, built: isBuilt, action: action, quiz: quiz, access: lacc };
         });
         return {
-            premium: premium, lapsed: lapsed, signedIn: signedIn, open: open, buildOpen: canBuild,
-            showGetPremium: !premium,
+            premium: premium, premiumForParts: premParts, lapsed: lapsed, signedIn: signedIn, open: open, buildOpen: canBuild,
+            emailUnverified: emailUnverified,
+            showGetPremium: !premParts,
+            hasPremiumParts: parts.some(function (p) { return p.access === 'premium'; }),
             referralWeek: f.referralWeekPremiumBuy === true,
             built: built, collected: collected, waiting: collected - built, partsDone: partsDone,
             progressLabel: CONFIG.PROGRESS_LABEL_MODE === 'parts'
@@ -238,7 +271,7 @@
 
     function buildBtn(p) {
         if (p.buildAction === 'build') {
-            return '<button class="cs-btn cs-buy" type="button" data-cs-build-part="' + p.id + '" data-stage="' + p.buildStage + '">' + icon('castle', 18) + ' Build stage ' + p.buildStage + '</button>';
+            return '<button class="cs-btn cs-buy" type="button" data-cs-build-part="' + p.id + '" data-stage="' + p.buildStage + '">' + icon('castle', 18) + ' Build part ' + p.buildStage + '</button>';
         }
         if (p.buildAction === 'soon') return '<button class="cs-btn cs-locked" type="button" disabled aria-disabled="true" data-reason="not_build_open">' + icon('lock', 18) + ' Building opens later</button>';
         if (p.buildAction === 'locked') return '<button class="cs-btn cs-locked" type="button" disabled aria-disabled="true">' + icon('lock', 18) + ' Premium only</button>';
@@ -257,7 +290,7 @@
                 ? '<div class="cs-btn cs-owned">' + icon('check', 18) + ' Complete</div>'
                 : '<div class="cs-btn cs-owned" data-cs-collected="1">' + icon('check', 18) + ' All parts collected</div>';
         } else if (p.action === 'disabled') {
-            var why = p.reason === 'not_open' ? 'Opens Jan 3, 2027' : p.reason === 'weekly_cap' ? 'Weekly limit reached' : p.reason === 'account_age' ? 'Account too new' : 'Not enough OrangeTix';
+            var why = p.reason === 'not_open' ? 'Opens Jan 3, 2027' : p.reason === 'weekly_cap' ? 'Weekly limit reached' : p.reason === 'account_age' ? 'Account too new' : p.reason === 'email_unverified' ? 'Verify your email' : 'Not enough OrangeTix';
             btn = '<button class="cs-btn cs-locked" type="button" disabled aria-disabled="true" data-reason="' + p.reason + '">' + why + '</button>';
         } else {
             btn = '<button class="cs-btn cs-buy" type="button" data-cs-buy="' + p.id + '" data-stage="' + (p.have + 1) + '">' + icon('ticket', 18) + ' Buy \u00b7 ' + p.price + ' OrangeTix</button>';
@@ -271,7 +304,7 @@
                 var st = p.have > idx ? 'owned' : 'locked';
                 return artImg(file, st, (file ? artTitle(file) : p.name) + (st === 'owned' ? ' (collected)' : ' (locked, not collected yet)'), p.icon, 44);
             })() + '</div>' +
-            '<div><h3>' + p.name + '</h3><div class="cs-sub">' + sub + '</div></div></div>' + btn + bb + '</article>';
+            '<div><h3>' + p.name + (p.access === 'premium' ? ' <span class="cs-tag cs-prem" data-cs-premium-tag="1">Premium</span>' : '') + '</h3><div class="cs-sub">' + sub + '</div></div></div>' + btn + bb + '</article>';
     }
 
     var v0signedIn = true;
@@ -294,42 +327,53 @@
         if (!v.open) h += '<div class="cs-banner" data-cs-closed="1" role="status">Start collecting parts Jan 3, 2027. Building opens later.</div>';
         else if (!v.buildOpen) h += '<div class="cs-banner" data-cs-build-closed="1" role="status">Building opens later.</div>';
         h += '<section class="cs-panel cs-progress" aria-label="Citadel progress"><div class="cs-prow"><div class="cs-plabel">' + v.progressLabel + '</div>' +
-            '<div class="cs-meta">' + (v.premium
+            '<div class="cs-meta">' + (v.signedIn
                 ? fmt(v.balance) + ' OrangeTix \u00b7 ' + v.spent + ' / ' + v.cap + ' used this week'
-                : 'Premium unlocks buying') + '</div></div>' +
+                : 'Sign in to buy parts') + '</div></div>' +
             '<div class="cs-track" role="progressbar" aria-valuemin="0" aria-valuemax="' + TOTAL_STAGES + '" aria-valuenow="' + v.built + '" aria-label="Citadel stages built"><div class="cs-fill" style="width:' + v.pct + '%"></div></div>';
         if (v.waiting > 0) h += '<p class="cs-note" data-cs-waiting="' + v.waiting + '">' + v.waiting + ' collected ' + (v.waiting === 1 ? 'part' : 'parts') + ' waiting to be built.</p>';
         if (v.premium || v.collected > 0) {
             h += '<div class="cs-breakdown">' + v.parts.map(function (p) { return '<div><b>' + p.name + '</b> ' + p.built + ' / ' + p.stages + '</div>'; }).join('') + '</div>' +
                 '<p class="cs-note">A basic Citadel is 15 parts across five buildings. Parts are paid with OrangeTix you\u2019ve earned. Paying never speeds up collecting parts.</p>';
         }
-        if (v.premium) {
+        if (v.signedIn) {
             h += '<p class="cs-note" data-cs-remaining="' + v.remaining + '">' + (v.atCap
                 ? 'You\u2019ve used this week\u2019s ' + v.cap + ' OrangeTix for parts. Buying opens again next week.'
                 : v.remaining + ' OrangeTix left for parts this week.') + '</p>';
             if (v.tooNew) h += '<p class="cs-note">Parts buying opens when your account is ' + CONFIG.MIN_ACCOUNT_AGE_DAYS + ' days old.</p>';
+            if (v.emailUnverified) h += '<p class="cs-note" data-cs-email="1">Verify your email to buy, build or earn Citadel parts.</p>';
         }
-        if (v.lapsed && CONFIG.LAPSED_PARTS_MODE === 'keep_paused') h += '<p class="cs-note">Your parts are kept. Buying and building pause until Premium is renewed.</p>';
+        if (v.lapsed && CONFIG.LAPSED_PARTS_MODE === 'keep_paused') h += '<p class="cs-note">Your parts are kept. You can keep buying and building the parts marked for everyone.</p>';
         h += '</section>';
 
-        if (v.showGetPremium) {
-            h += '<section class="cs-panel cs-cta" id="csGetPremium"><div class="cs-kicker">Premium</div>' +
-                '<p class="cs-copy">Get Premium to buy Citadel parts. Plans from $5 a month, $50 a year, or Founders\u2019 Lifetime for $150 (500 seats). Your other Premium perks start when you buy.</p>' +
+        var premiumCta = '';
+        if (v.showGetPremium && v.hasPremiumParts) {
+            premiumCta = '<section class="cs-panel cs-cta" id="csGetPremium"><div class="cs-kicker">Premium</div>' +
+                '<p class="cs-copy">Get Premium to buy and build the parts marked Premium. Plans from $5 a month, $50 a year, or Founders\u2019 Lifetime for $150 (500 seats). Your other Premium perks start when you buy.</p>' +
                 (v.referralWeek ? '<p class="cs-copy" data-cs-referral="1">Referral week: Premium can be bought here this week.</p>' : '') +
                 '<button class="cs-btn cs-primary" type="button" data-cs-premium="1">' + icon('sparkles', 18) + ' Get Premium</button></section>';
         }
 
         h += '<div class="cs-head"><h2>Lesson parts</h2><span class="cs-hint">Earned from lessons, kept for good</span></div>' +
             '<section class="cs-panel cs-list">' + v.lessons.map(lessonRow).join('') +
-            (v.premium ? '' : '<p class="cs-note">Building with lesson parts needs Premium. <button class="cs-link" type="button" data-cs-premium="1">Get Premium</button></p>') + '</section>';
+            (v.lessons.some(function (l) { return l.access === 'premium'; }) && !v.premiumForParts ? '<p class="cs-note">Everyone earns all five lesson parts. Building the ones from Premium buildings needs Premium.</p>' : '') + '</section>';
 
         var all = allParts(v);
         _allParts = all;
         h += '<div class="cs-head"><h2>All 20 parts</h2><span class="cs-hint">15 bought with OrangeTix · 5 from lessons</span></div>' +
             '<section class="cs-panel"><div class="cs-tiles" data-cs-all-parts="' + all.length + '">' + all.map(artTile).join('') + '</div>' +
             '<p class="cs-note" data-cs-art-note="1">Part pictures are subject to change.</p></section>';
-        h += '<div class="cs-head"><h2>Parts shop</h2><span class="cs-hint">Draft prices \u00b7 OrangeTix</span></div>' +
-            '<div class="cs-grid">' + v.parts.map(partCard).join('') + '</div>';
+        var everyone = v.parts.filter(function (p) { return p.access === 'everyone'; });
+        var premOnly = v.parts.filter(function (p) { return p.access !== 'everyone'; });
+        h += '<div class="cs-head"><h2>Parts shop</h2><span class="cs-hint">Draft prices \u00b7 OrangeTix</span></div>';
+        if (everyone.length) {
+            h += '<div class="cs-head cs-subhead"><h3>For everyone</h3><span class="cs-hint">Any player can buy and build these</span></div>' +
+                '<div class="cs-grid" data-cs-group="everyone">' + everyone.map(partCard).join('') + '</div>';
+        }
+        if (premOnly.length) {
+            h += '<div class="cs-head cs-subhead"><h3>Premium parts</h3><span class="cs-hint">Paid Premium</span></div>' +
+                '<div class="cs-grid" data-cs-group="premium">' + premOnly.map(partCard).join('') + '</div>' + premiumCta;
+        }
 
         h += '<div class="cs-head"><h2>Parts inventory</h2><span class="cs-hint">Collected and built parts</span></div><section class="cs-panel cs-inv">';
         if (v.collected === 0) {
@@ -357,6 +401,8 @@
         '[data-theme="light"] .bq-cshop{--cs-surface:#ffffff;--cs-bg:#f8fafc;--cs-dim:#475569;--cs-glow:rgba(194,65,12,0.18);--cs-ok:#15803d;}',
         '.bq-cshop .cs-icon{display:inline-block;flex-shrink:0;vertical-align:middle;}',
         '.bq-cshop .cs-banner{margin:0 0 16px;padding:12px 14px;border-radius:12px;border:1px solid var(--cs-accent);background:rgba(247,147,26,0.14);color:var(--heading);font-size:0.95rem;font-weight:800;line-height:1.35;text-align:center;box-sizing:border-box;}',
+        '.bq-cshop .cs-subhead h3{font-size:0.95rem;margin:0;}',
+        '.bq-cshop .cs-tag.cs-prem{background:rgba(247,147,26,0.18);border:1px solid var(--cs-accent);color:var(--heading);font-size:0.7rem;padding:1px 6px;border-radius:999px;margin-left:6px;vertical-align:middle;}',
         '.bq-cshop .cs-panel{background:var(--cs-surface);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:16px;min-width:0;max-width:100%;box-sizing:border-box;}',
         '.bq-cshop .cs-prow{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px;flex-wrap:wrap;}',
         '.bq-cshop .cs-plabel{font-size:1rem;font-weight:800;color:var(--heading);}',
@@ -462,6 +508,9 @@
             u.premium.active = d.premiumActive;
         }
         if (d.flags) flags = { referralWeekPremiumBuy: d.flags.referralWeekPremiumBuy === true };
+        if (d.access && typeof d.access === 'object') access = d.access;
+        if (typeof d.premiumForParts === 'boolean') premiumForParts = d.premiumForParts;
+        if (typeof d.emailVerified === 'boolean') emailVerifiedSrv = d.emailVerified;
         if (typeof d.open === 'boolean') shopOpen = d.open;
         if (typeof d.buildOpen === 'boolean') buildOpen = d.buildOpen === true;
     }
@@ -693,8 +742,8 @@
         if (!t || !live()) return;
         if (t.hasAttribute('data-cs-quiz')) { openQuiz(t.getAttribute('data-cs-quiz')); return; }
         if (t.hasAttribute('data-cs-premium')) { openPremium(); return; }
-        var u = user();
-        if (!u || !(u.premium && u.premium.active === true)) { openPremium(); return; }
+        // No Premium check here: the server decides per building and refuses
+        // with its own message. Locked Premium parts have no buy button.
         if (t.hasAttribute('data-cs-buy')) {
             runAction(CALLABLES.buy, { partId: t.getAttribute('data-cs-buy'), stage: Number(t.getAttribute('data-stage')), requestId: reqId() }, t);
         } else if (t.hasAttribute('data-cs-build')) {

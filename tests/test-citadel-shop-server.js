@@ -93,6 +93,7 @@ function setup(o) {
         isOffline: async function () { return opt.offline === true; },
         isGuest: async function (c) { return c.auth.uid === GUEST; },
         accountCreatedMs: async function (uid) { return opt.created && uid in opt.created ? opt.created[uid] : OLD; },
+        emailVerified: async function (uid) { return !(opt.unverified && opt.unverified.indexOf(uid) !== -1); },
         isStaging: function () { return opt.staging === true; },
         log: function (m) { logs.push(m); },
     });
@@ -258,20 +259,28 @@ test('another player cannot replay someone else\u2019s requestId', async functio
 });
 
 // ---------- gates ----------
-test('free player buy is rejected with no writes', async function () {
+test('free player cannot buy a Premium building, with no writes', async function () {
     const t = setup();
     const before = JSON.stringify([...t.db.store]);
-    const r = await buy(t, FREE, 'walls', 1);
+    const r = await buy(t, FREE, 'vault', 1);
     assert.strictEqual(r.success, false);
     assert.strictEqual(r.code, 'not_premium');
     assert.strictEqual(JSON.stringify([...t.db.store]), before);
 });
 
+test('free player buys an everyone building (Walls)', async function () {
+    const t = setup();
+    const r = await buy(t, FREE, 'walls', 1);
+    assert.strictEqual(r.success, true);
+    assert.strictEqual(t.get('users/' + FREE).orangeTickets, 425);
+});
+
 test('lapsed Premium cannot buy or build, and keeps bought stages', async function () {
     const t = setup({ config: { buildOpen: true } });
-    assert.strictEqual((await buy(t, LAPSED, 'walls', 3)).code, 'not_premium');
+    assert.strictEqual((await buy(t, LAPSED, 'vault', 1)).code, 'not_premium');
+    assert.strictEqual((await buy(t, LAPSED, 'walls', 3)).success, true);
     t.db.store.set('users/' + LAPSED, { orangeTickets: 500, citadel: { stages: { walls: 2 }, lessonParts: { lesson_walls: true } } });
-    assert.strictEqual((await t.svc.build(ctx(LAPSED), { lessonPartId: 'lesson_walls', requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await t.svc.build(ctx(LAPSED), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
     const s = await t.svc.status(ctx(LAPSED));
     assert.strictEqual(s.premiumActive, false);
     assert.strictEqual(s.stages.walls, 2);
@@ -358,17 +367,19 @@ test('referral-week Premium buys only when config/citadelShop flag is on', async
     const ent = Object.assign({}, ACTIVE_ENT, { referralWeekUntilMs: NOW + 86400000 });
     const t = setup();
     t.db.store.set('premium_entitlements/' + PREM, ent);
-    assert.strictEqual((await buy(t, PREM, 'walls', 1)).code, 'flag_off');
+    assert.strictEqual((await buy(t, PREM, 'vault', 1)).code, 'flag_off');
+    assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
     const t2 = setup({ config: { referralWeekPremiumBuy: true } });
     t2.db.store.set('premium_entitlements/' + PREM, ent);
-    assert.strictEqual((await buy(t2, PREM, 'walls', 1)).success, true);
+    assert.strictEqual((await buy(t2, PREM, 'vault', 1)).success, true);
 });
 
 test('trial Premium cannot buy (TRIAL_CAN_BUY false)', async function () {
     const t = setup();
     t.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { trialUntilMs: NOW + 86400000 }));
     assert.strictEqual(core.TRIAL_CAN_BUY, false);
-    assert.strictEqual((await buy(t, PREM, 'walls', 1)).code, 'trial');
+    assert.strictEqual((await buy(t, PREM, 'vault', 1)).code, 'trial');
+    assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
 });
 
 // ---------- lesson parts ----------
@@ -432,7 +443,8 @@ test('build: Premium only, owned lesson part only, once, no OrangeTix', async fu
     const fu = t.get('users/' + FREE);
     fu.citadel = { lessonParts: { lesson_walls: true } };
     t.db.store.set('users/' + FREE, fu);
-    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).success, true);
 });
 
 // ---------- week math ----------
@@ -529,9 +541,10 @@ test('frozen, revoked and pending-start entitlements cannot buy or build', async
         t.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, ent));
         t.db.store.set('users/' + PREM, Object.assign(t.get('users/' + PREM), { citadel: { lessonParts: { lesson_keep: true } } }));
         const beforeTickets = t.get('users/' + PREM).orangeTickets;
-        assert.strictEqual((await buy(t, PREM, 'walls', 1)).code, 'not_premium');
+        assert.strictEqual((await buy(t, PREM, 'vault', 1)).code, 'not_premium');
         assert.strictEqual((await t.svc.build(ctx(PREM), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
         assert.strictEqual(t.get('users/' + PREM).orangeTickets, beforeTickets);
+        assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
         assert.strictEqual((await t.svc.status(ctx(PREM))).premiumActive, false);
     }
     await notPremium({ frozen: true });
@@ -702,7 +715,9 @@ test('cannot build a part that is not collected, or out of order', async functio
 test('paid build keeps Premium, ban and kill switch checks', async function () {
     const free = setup({ config: { buildOpen: true } });
     free.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
-    assert.strictEqual((await buildPart(free, FREE, 'walls', 1)).code, 'not_premium');
+    free.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1, vault: 1 } } });
+    assert.strictEqual((await buildPart(free, FREE, 'vault', 1)).code, 'not_premium');
+    assert.strictEqual((await buildPart(free, FREE, 'walls', 1)).success, true);
     const banned = setup({ config: { buildOpen: true } });
     banned.db.store.set('users/' + PREM, { orangeTickets: 500, banned: true, citadel: { ownedStages: { walls: 1 } } });
     assert.strictEqual((await buildPart(banned, PREM, 'walls', 1)).code, 'banned');
@@ -908,6 +923,170 @@ test('no em-dashes in server code', function () {
         const s = fs.readFileSync(path.join(root, f), 'utf8');
         assert.ok(!s.includes('\u2014') && !/\\u2014/.test(s), f);
     });
+});
+
+// ---------- Dec 23 who-can-buy change, verified email, trial grace ----------
+const ACCESS_EVERYONE = ['walls', 'tower'];
+const ACCESS_PREMIUM = ['turret', 'vault', 'keep'];
+function tickets(t, uid) { return t.get('users/' + uid).orangeTickets; }
+
+test('access split: Walls and Node Tower for everyone, Lightning Turret, Vault and Keep Premium only', function () {
+    ACCESS_EVERYONE.forEach(id => assert.strictEqual(core.partAccess(id), 'everyone', id));
+    ACCESS_PREMIUM.forEach(id => assert.strictEqual(core.partAccess(id), 'premium', id));
+    assert.strictEqual(core.partAccess('constructor'), 'premium');
+    assert.strictEqual(core.partAccess('__proto__'), 'premium');
+    assert.strictEqual(core.lessonAccess('lesson_walls'), 'everyone');
+    assert.strictEqual(core.lessonAccess('lesson_tower'), 'everyone');
+    ['lesson_turret', 'lesson_vault', 'lesson_keep'].forEach(id => assert.strictEqual(core.lessonAccess(id), 'premium', id));
+    assert.strictEqual(ACCESS_EVERYONE.reduce((n, id) => n + core.PARTS[id].stages, 0), 7);
+    assert.strictEqual(ACCESS_PREMIUM.reduce((n, id) => n + core.PARTS[id].stages, 0), 8);
+});
+
+test('free player buys Walls; Premium buildings refused with nothing charged', async function () {
+    const t = setup();
+    assert.strictEqual((await buy(t, FREE, 'walls', 1)).success, true);
+    assert.strictEqual(tickets(t, FREE), 425);
+    assert.strictEqual((await buy(t, FREE, 'tower', 1)).code, 'weekly_cap', 'shared cap: 75 + 100 > 120');
+    for (const id of ACCESS_PREMIUM) {
+        const before = JSON.stringify([...t.db.store]);
+        const r = await buy(t, FREE, id, 1);
+        assert.strictEqual(r.code, 'not_premium', id);
+        assert.strictEqual(r.message, 'This part needs Premium.');
+        assert.strictEqual(JSON.stringify([...t.db.store]), before, id + ' no writes');
+    }
+    const t2 = setup();
+    assert.strictEqual((await buy(t2, FREE, 'tower', 1)).success, true);
+});
+
+test('trial and referral-week players buy everyone buildings only', async function () {
+    const trial = setup();
+    trial.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { trialUntilMs: NOW + 86400000 }));
+    assert.strictEqual((await buy(trial, PREM, 'walls', 1)).success, true);
+    assert.strictEqual((await buy(trial, PREM, 'keep', 1)).code, 'trial');
+    const ref = setup();
+    ref.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { referralWeekUntilMs: NOW + 86400000 }));
+    assert.strictEqual((await buy(ref, PREM, 'tower', 1)).success, true);
+    assert.strictEqual((await buy(ref, PREM, 'vault', 1)).code, 'flag_off');
+});
+
+test('ended trial in its unpaid 3-day grace is not paid for Premium buildings, but buys everyone buildings', async function () {
+    const grace = { subscriptionUntilMs: NOW + 2 * 86400000, subscriptionPlan: 'monthly', trialUntilMs: NOW - 86400000 };
+    const t = setup();
+    t.db.store.set('premium_entitlements/' + PREM, grace);
+    const s = await t.svc.status(ctx(PREM));
+    assert.strictEqual(s.premiumActive, true, 'still reads active');
+    assert.strictEqual(s.premiumForParts, false, 'but not paid for Premium parts');
+    const before = tickets(t, PREM);
+    assert.strictEqual((await buy(t, PREM, 'vault', 1)).code, 'trial');
+    assert.strictEqual(tickets(t, PREM), before);
+    assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
+    const paid = setup();
+    paid.db.store.set('premium_entitlements/' + PREM, Object.assign({}, grace, { firstPaidInvoiceAtMs: NOW - 3600000 }));
+    assert.strictEqual((await paid.svc.status(ctx(PREM))).premiumForParts, true);
+    assert.strictEqual((await buy(paid, PREM, 'vault', 1)).success, true);
+    const renew = setup();
+    renew.db.store.set('premium_entitlements/' + PREM, { subscriptionUntilMs: NOW + 86400000, subscriptionPlan: 'monthly' });
+    assert.strictEqual((await buy(renew, PREM, 'vault', 1)).success, true);
+    const founder = setup();
+    founder.db.store.set('premium_entitlements/' + PREM, Object.assign({}, grace, { founders: true }));
+    assert.strictEqual((await buy(founder, PREM, 'vault', 1)).success, true);
+    assert.strictEqual(core.unpaidTrialGrace(grace, NOW), true);
+    assert.strictEqual(core.unpaidTrialGrace(Object.assign({}, grace, { prepaidUntilMs: NOW + 86400000 }), NOW), false);
+});
+
+test('revoked Premium cannot buy Premium buildings, keeps parts, buys everyone buildings', async function () {
+    const t = setup();
+    t.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { revoked: true }));
+    t.db.store.set('users/' + PREM, { orangeTickets: 500, citadel: { ownedStages: { vault: 1 } } });
+    assert.strictEqual((await buy(t, PREM, 'vault', 2)).code, 'not_premium');
+    assert.strictEqual((await t.svc.status(ctx(PREM))).ownedStages.vault, 1, 'parts kept');
+    assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
+});
+
+test('Premium ending keeps parts; the player goes on buying everyone parts only', async function () {
+    const t = setup();
+    t.db.store.set('premium_entitlements/' + LAPSED, { subscriptionUntilMs: NOW - 86400000, subscriptionPlan: 'monthly' });
+    t.db.store.set('users/' + LAPSED, { orangeTickets: 500, citadel: { ownedStages: { keep: 2, vault: 1 } } });
+    assert.strictEqual((await buy(t, LAPSED, 'keep', 3)).code, 'not_premium');
+    assert.strictEqual((await buy(t, LAPSED, 'tower', 1)).success, true);
+    const s = await t.svc.status(ctx(LAPSED));
+    assert.strictEqual(s.ownedStages.keep, 2);
+    assert.strictEqual(s.ownedStages.vault, 1);
+});
+
+test('120 cap is shared across everyone and Premium buildings', async function () {
+    const t = setup();
+    assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
+    assert.strictEqual((await buy(t, PREM, 'turret', 1)).code, 'weekly_cap');
+    assert.strictEqual(tickets(t, PREM), 425);
+    const f = setup();
+    assert.strictEqual((await buy(f, FREE, 'tower', 1)).success, true);
+    assert.strictEqual((await buy(f, FREE, 'walls', 1)).code, 'weekly_cap');
+});
+
+test('forged client premium, access or building fields are ignored', async function () {
+    const t = setup();
+    const forged = { premium: true, premiumActive: true, premiumForParts: true, access: 'everyone', building: 'walls', part: 'walls', admin: true };
+    for (const id of ACCESS_PREMIUM) {
+        const r = await t.svc.buy(ctx(FREE), Object.assign({ partId: id, stage: 1, requestId: req() }, forged));
+        assert.strictEqual(r.code, 'not_premium', id);
+    }
+    assert.strictEqual(tickets(t, FREE), 500);
+    const b = setup({ config: { buildOpen: true } });
+    b.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { vault: 1 }, lessonParts: { lesson_keep: true } } });
+    assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ partId: 'vault', stage: 1, requestId: req() }, forged))).code, 'not_premium');
+    assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ lessonPartId: 'lesson_keep', requestId: req() }, forged))).code, 'not_premium');
+    assert.strictEqual((await t.svc.buy(ctx(FREE), { partId: 'walls ', stage: 1, requestId: req() })).code, 'bad_request');
+});
+
+test('build split with buildOpen on: free player builds everyone buildings and their lesson parts only', async function () {
+    const t = setup({ config: { buildOpen: true } });
+    t.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1, tower: 1, keep: 1 }, lessonParts: { lesson_walls: true, lesson_keep: true } } });
+    assert.strictEqual((await buildPart(t, FREE, 'walls', 1)).success, true);
+    assert.strictEqual((await buildPart(t, FREE, 'tower', 1)).success, true);
+    assert.strictEqual((await buildPart(t, FREE, 'keep', 1)).code, 'not_premium');
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).success, true);
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
+    const closed = setup();
+    closed.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+    assert.strictEqual((await buildPart(closed, FREE, 'walls', 1)).code, 'not_build_open', 'buildOpen stays off');
+});
+
+test('unverified email is refused on buy, build and lesson claims, with nothing charged', async function () {
+    const t = setup({ unverified: [FREE, PREM], config: { buildOpen: true } });
+    t.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 }, lessonParts: { lesson_walls: true } } });
+    const before = JSON.stringify([...t.db.store]);
+    const r = await buy(t, FREE, 'walls', 1);
+    assert.strictEqual(r.code, 'email_unverified');
+    assert.strictEqual(r.message, 'Verify your email to buy, build or earn Citadel parts.');
+    assert.strictEqual((await buy(t, PREM, 'vault', 1)).code, 'email_unverified');
+    assert.strictEqual((await buildPart(t, FREE, 'walls', 1)).code, 'email_unverified');
+    assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).code, 'email_unverified');
+    assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).code, 'email_unverified');
+    assert.strictEqual((await t.svc.lessonGrantPrecheck(ctx(FREE))).fail.code, 'email_unverified');
+    assert.strictEqual(JSON.stringify([...t.db.store]), before, 'nothing written');
+    assert.strictEqual((await t.svc.status(ctx(FREE))).emailVerified, false);
+    t.db.store.set('users/' + FREE, Object.assign(t.get('users/' + FREE), { emailVerified: true, email_verified: true }));
+    assert.strictEqual((await buy(t, FREE, 'walls', 2)).code, 'email_unverified');
+});
+
+test('email check reads the Auth record and fails closed without the dependency', async function () {
+    const src = fs.readFileSync(path.join(root, 'functions/src/citadelShopFns.js'), 'utf8');
+    assert.ok(src.includes('rec.email && rec.emailVerified === true'), 'email comes from the Auth record');
+    const shopSrc = fs.readFileSync(path.join(root, 'functions/src/citadelShop.js'), 'utf8');
+    assert.ok(shopSrc.includes("if (typeof deps.emailVerified !== 'function') return false; // fail closed"));
+});
+
+test('status tells the client the per-building access', async function () {
+    const t = setup();
+    const s = await t.svc.status(ctx(FREE));
+    assert.deepStrictEqual(s.access.buildings, { walls: 'everyone', turret: 'premium', vault: 'premium', tower: 'everyone', keep: 'premium' });
+    assert.strictEqual(s.access.lessonParts.lesson_walls, 'everyone');
+    assert.strictEqual(s.access.lessonParts.lesson_keep, 'premium');
+    assert.strictEqual(s.premiumForParts, false);
+    assert.strictEqual((await t.svc.status(ctx(PREM))).premiumForParts, true);
+    const signedOut = await t.svc.status({});
+    assert.deepStrictEqual(Object.keys(signedOut).sort(), ['buildOpen', 'open', 'signedOut', 'success']);
 });
 
 (async function () {

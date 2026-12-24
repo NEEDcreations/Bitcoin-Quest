@@ -37,6 +37,21 @@ function factory(functionsV1, opts) {
     const db = opts.db;
     const admin = opts.admin;
 
+    // One Auth lookup per uid per short window, shared by the age and email checks.
+    const authCache = new Map();
+    async function authRecord(uid) {
+        const hit = authCache.get(uid);
+        if (hit && Date.now() - hit.at < 5000) return hit.rec;
+        try {
+            const rec = await admin.auth().getUser(uid);
+            authCache.set(uid, { at: Date.now(), rec: rec });
+            if (authCache.size > 500) authCache.clear();
+            return rec;
+        } catch (e) {
+            return null;
+        }
+    }
+
     function service() {
         return core.createCitadelShopService({
             db: db,
@@ -44,12 +59,15 @@ function factory(functionsV1, opts) {
             isOffline: function () { return require('./killSwitch').isOffline(db); },
             isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
             accountCreatedMs: async function (uid) {
-                try {
-                    const rec = await admin.auth().getUser(uid);
-                    return new Date(rec.metadata && rec.metadata.creationTime).getTime();
-                } catch (e) {
-                    return NaN; // unknown age fails the age check (fail closed)
-                }
+                const rec = await authRecord(uid);
+                return rec ? new Date(rec.metadata && rec.metadata.creationTime).getTime() : NaN; // unknown age fails the age check (fail closed)
+            },
+            // Verified email from the Auth record (same rule as sats claims:
+            // an email on the account and emailVerified === true). Never a
+            // profile field. A failed lookup counts as unverified.
+            emailVerified: async function (uid) {
+                const rec = await authRecord(uid);
+                return !!(rec && rec.email && rec.emailVerified === true);
             },
             premiumSummary: premiumSummary,
             isStaging: function () { return projectId() === STAGING_PROJECT; },
