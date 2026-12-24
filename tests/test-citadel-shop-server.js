@@ -371,8 +371,63 @@ test('referral-week Premium buys only when config/citadelShop flag is on', async
     assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true);
     const t2 = setup({ config: { referralWeekPremiumBuy: true } });
     t2.db.store.set('premium_entitlements/' + PREM, ent);
-    assert.strictEqual((await buy(t2, PREM, 'vault', 1)).success, true);
+    // Phil Dec 23 + security review: referral weeks never count as paid Premium,
+    // even with the old staging flag on.
+    assert.strictEqual((await buy(t2, PREM, 'vault', 1)).success, false);
+    assert.strictEqual((await buy(t2, PREM, 'walls', 1)).success, true);
 });
+
+function adminCtx(uid) { const c = ctx(uid); c.auth.token.admin = true; return c; }
+const buildP = (t, uid, partId, stage, c) => t.svc.build(c || ctx(uid), { partId: partId, stage: stage, requestId: req() });
+
+test('shared isPaidPremium: trial, unpaid trial grace, referral week, frozen and revoked are refused Premium parts, buy and build; everyone parts still allowed', async function () {
+    const D = 86400000;
+    const cases = {
+        trial: Object.assign({}, ACTIVE_ENT, { trialUntilMs: NOW + 3 * D }),
+        unpaidGrace: { subscriptionUntilMs: NOW + 2 * D, subscriptionPlan: 'monthly', trialUntilMs: NOW - D },
+        referralWeek: Object.assign({}, ACTIVE_ENT, { referralWeek: true }),
+        frozen: Object.assign({}, ACTIVE_ENT, { frozen: true, firstPaidInvoiceAtMs: NOW - D }),
+        revoked: Object.assign({}, ACTIVE_ENT, { revoked: true, firstPaidInvoiceAtMs: NOW - D }),
+    };
+    for (const [name, ent] of Object.entries(cases)) {
+        const t = setup({ config: { buildOpen: true, referralWeekPremiumBuy: true } });
+        t.db.store.set('premium_entitlements/' + PREM, ent);
+        t.db.store.set('users/' + PREM, Object.assign({}, t.get('users/' + PREM), { citadel: { ownedStages: { vault: 1 } } }));
+        assert.strictEqual((await t.svc.status(ctx(PREM))).premiumForParts, false, name + ' status');
+        assert.notStrictEqual((await buy(t, PREM, 'vault', 2)).success, true, name + ' buy vault');
+        assert.notStrictEqual((await buildP(t, PREM, 'vault', 1)).success, true, name + ' build vault');
+        assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true, name + ' buy walls');
+        const st = t.get('users/' + PREM).citadel;
+        assert.ok(!st.ownedStages || !st.ownedStages.vault || st.ownedStages.vault === 1, name + ' nothing bought');
+    }
+});
+
+test('shared isPaidPremium: paid member (and founders, prepaid) can buy a Premium part; kids/Classroom account cannot', async function () {
+    const t = setup();
+    t.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { firstPaidInvoiceAtMs: NOW - 86400000 }));
+    assert.strictEqual((await buy(t, PREM, 'vault', 1)).success, true);
+    const t2 = setup();
+    t2.db.store.set('premium_entitlements/' + PREM, Object.assign({}, ACTIVE_ENT, { firstPaidInvoiceAtMs: NOW - 86400000 }));
+    t2.db.store.set('users/' + PREM, Object.assign({}, t2.get('users/' + PREM), { classroom: true }));
+    assert.notStrictEqual((await buy(t2, PREM, 'vault', 1)).success, true, 'classroom');
+    assert.strictEqual((await buy(t2, PREM, 'walls', 1)).success, true, 'classroom everyone part');
+});
+
+test('admin counts as Premium for Premium parts, except an admin on a trial or referral week', async function () {
+    const t = setup();
+    assert.strictEqual((await t.svc.buy(adminCtx(FREE), { partId: 'vault', stage: 1, requestId: req() })).success, true, 'admin no record');
+    const t2 = setup();
+    t2.db.store.set('premium_entitlements/' + FREE, Object.assign({}, ACTIVE_ENT, { trialUntilMs: NOW + 86400000 }));
+    assert.notStrictEqual((await t2.svc.buy(adminCtx(FREE), { partId: 'vault', stage: 1, requestId: req() })).success, true, 'admin on trial');
+});
+
+test('paid check reads the entitlement in the purchase transaction and calls the shared isPaidPremium', () => {
+    const src2 = require('fs').readFileSync(require('path').join(__dirname, '..', 'functions', 'src', 'citadelShop.js'), 'utf8');
+    assert.ok(src2.includes('paidPremiumLifetime.isPaidPremium(ent, user || {}, nowMs)'));
+    assert.ok(src2.includes('accessGate(access, s[3].exists ? s[3].data() : null, user, flags'));
+    assert.ok(src2.includes('accessGate(access, s[2].exists ? s[2].data() : null, s[1].data() || {}, flags'));
+});
+
 
 test('trial Premium cannot buy (TRIAL_CAN_BUY false)', async function () {
     const t = setup();

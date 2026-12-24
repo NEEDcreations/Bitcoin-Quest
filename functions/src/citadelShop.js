@@ -372,33 +372,44 @@ function createCitadelShopService(deps) {
         return { active: true, inTrial: false, inReferralWeek: false };
     }
 
-    function premiumGate(ent, flags, nowMs, buying, context) {
+    // Security review (Dec 23): paid Premium for Premium-only buildings comes
+    // from the shared paidPremiumLifetime.isPaidPremium(ent, user, now) on the
+    // premium_entitlements record, never summarize().active or the
+    // users.premium mirror. It excludes trials, referral weeks, frozen and
+    // revoked accounts, and kids/Classroom accounts. #322's version also
+    // requires a real paid card invoice; once #322 merges, this build calls
+    // that version. The logic is not copied here. Until then the shop's own
+    // unpaid trial-grace check (unpaidTrialGrace) still refuses an ended
+    // trial inside its unpaid grace.
+    const paidPremiumLifetime = require('./paidPremiumLifetime');
+    function premiumGate(ent, user, flags, nowMs, buying, context) {
+        // Admins (verified admin claim) count as Premium unless their own
+        // record is a trial, a referral week or unpaid trial grace, which
+        // follows that record.
+        if (isAdminCaller(context)) {
+            const a = summary(ent, nowMs);
+            const inTrialOrRef = a.active && (a.inTrial || a.inReferralWeek);
+            if (!inTrialOrRef && !unpaidTrialGrace(ent, nowMs)) return null;
+        }
+        if (paidPremiumLifetime.isPaidPremium(ent, user || {}, nowMs) && !unpaidTrialGrace(ent, nowMs)) return null;
         const s = premiumState(ent, nowMs, context);
-        if (!s.active) return 'not_premium';
-        if (buying && s.inTrial && !TRIAL_CAN_BUY) return 'trial';
-        if (buying && s.inReferralWeek && flags.referralWeekPremiumBuy !== true) return 'flag_off';
-        // Own F-1 check (Red Team, Dec 23): an ended trial still inside its
-        // unpaid grace (subscriptionUntilMs = trial end + 3 days) reads as
-        // active and not in trial, but nothing was paid. A trial that never
-        // turned into a paid invoice (firstPaidInvoiceAtMs, #322 F-1) does not
-        // count as paid for Premium buildings. Founders and prepaid (bitcoin)
-        // time are paid. A paying member in a failed-renewal grace has a paid
-        // invoice, so keeps access.
+        if (buying && s.active && s.inTrial && !TRIAL_CAN_BUY) return 'trial';
+        if (buying && s.active && s.inReferralWeek && flags.referralWeekPremiumBuy !== true) return 'flag_off';
         if (unpaidTrialGrace(ent, nowMs)) return 'trial';
-        return null;
+        return 'not_premium';
     }
 
     // Premium access for one building (or its lesson part), decided only by the
     // catalog access value for that id. 'everyone' buildings skip the Premium
     // check; everything else needs paid Premium or admin.
-    function accessGate(access, ent, flags, nowMs, buying, context) {
+    function accessGate(access, ent, user, flags, nowMs, buying, context) {
         if (access === 'everyone') return null;
-        return premiumGate(ent, flags, nowMs, buying, context);
+        return premiumGate(ent, user, flags, nowMs, buying, context);
     }
 
     // What this caller may buy or build, for the status answer.
-    function premiumForCaller(ent, flags, nowMs, context) {
-        return premiumGate(ent, flags, nowMs, true, context) === null;
+    function premiumForCaller(ent, user, flags, nowMs, context) {
+        return premiumGate(ent, user, flags, nowMs, true, context) === null;
     }
 
     async function emailVerifiedOf(uid) {
@@ -432,7 +443,7 @@ function createCitadelShopService(deps) {
             premiumActive: premiumState(ent, nowMs, context).active,
             // Paid Premium (or admin) for Premium-only buildings, after trial,
             // referral-week and unpaid trial-grace checks.
-            premiumForParts: premiumForCaller(ent, flags, nowMs, context),
+            premiumForParts: premiumForCaller(ent, user, flags, nowMs, context),
             // Per-building and per-lesson-part access from the server catalog.
             access: accessMap(),
             emailVerified: emailOk(await emailVerifiedOf(uid)),
@@ -483,7 +494,7 @@ function createCitadelShopService(deps) {
             if (!s[1].exists) return fail('no_profile');
             const user = s[1].data() || {};
             if (rewardBlocked(user, s[4].exists ? (s[4].data() || {}) : {})) return fail('banned');
-            const pg = accessGate(access, s[3].exists ? s[3].data() : null, flags, nowMs, true, context);
+            const pg = accessGate(access, s[3].exists ? s[3].data() : null, user, flags, nowMs, true, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
             if (!emailOk(verified)) return fail('email_unverified');
@@ -557,7 +568,7 @@ function createCitadelShopService(deps) {
             if (s[0].exists) return replayOf(s[0].data(), uid, 'build', subtype);
             if (!s[1].exists) return fail('no_profile');
             if (rewardBlocked(s[1].data() || {}, s[3].exists ? (s[3].data() || {}) : {})) return fail('banned');
-            const pg = accessGate(access, s[2].exists ? s[2].data() : null, flags, nowMs, false, context);
+            const pg = accessGate(access, s[2].exists ? s[2].data() : null, s[1].data() || {}, flags, nowMs, false, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
             if (!emailOk(verified)) return fail('email_unverified');
