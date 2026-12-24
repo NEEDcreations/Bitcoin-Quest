@@ -40,11 +40,13 @@ async function getAllInChunks(db, refs) {
 
 // Read-only. Contribution = race points stamped with this faction on the
 // contributor docs (factionPoints, falling back to pointsAdded).
-async function loadContributors(db, admin, faction, nowMs) {
+// Only rows of raceId count (a missing raceId on a row means race1), so
+// race2's pot never counts race1 points.
+async function loadContributors(db, admin, faction, nowMs, raceId) {
     const snap = await db.collection('satoshiFavor').doc('current').collection('contributors')
         .where('faction', '==', faction).get();
     const rows = [];
-    snap.forEach(function (d) { rows.push(d.data() || {}); });
+    snap.forEach(function (d) { const row = d.data() || {}; if (P.rowInRace(row, raceId)) rows.push(row); });
     const by = P.tallyContributions(rows, faction);
     const uids = Object.keys(by);
     if (!uids.length) return [];
@@ -119,8 +121,8 @@ async function loadFrozenRecipients(db, admin, uids, nowMs) {
 async function computeBreakdown(db, admin, raceId, winner, nowMs) {
     const cfg = await readConfig(db);
     const [w, l] = await Promise.all([
-        loadContributors(db, admin, winner, nowMs),
-        loadContributors(db, admin, P.other(winner), nowMs),
+        loadContributors(db, admin, winner, nowMs, raceId),
+        loadContributors(db, admin, P.other(winner), nowMs, raceId),
     ]);
     return P.buildBreakdown({ raceId: raceId, winner: winner, config: cfg, nowMs: nowMs, winnerContributors: w, loserContributors: l });
 }
@@ -174,7 +176,8 @@ async function finishRace(db, admin, raceId, nowMs) {
             const faction = side === 'winner' ? r.winner : r.loser;
             const snap = await db.collection('satoshiFavor').doc('current').collection('contributors').where('faction', '==', faction).get();
             const uids = {};
-            snap.forEach(function (d) { const u = (d.data() || {}).uid; if (u) uids[u] = true; });
+            // Only players who contributed in THIS race get its awards.
+            snap.forEach(function (d) { const row = d.data() || {}; if (!P.rowInRace(row, raceId)) return; const u = row.uid; if (u) uids[u] = true; });
             const list = Object.keys(uids);
             const flairStart = Number(r.decidedAtMs) || nowMs;
             for (let i = 0; i < list.length; i += 400) {

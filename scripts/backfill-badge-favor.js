@@ -39,6 +39,7 @@ const { rewardBlocked } = require('../functions/src/cipherClaim');
 const badgeRules = require('../functions/src/badgeRules');
 const { collectIds, canonicalBadgeId, awardCountsForBonus } = require('../functions/src/badgeProfile');
 const { userLine, grandLine, parseMode } = require('../functions/src/backfillDryRun');
+const raceGuard = require('../functions/src/raceBackfillGuard');
 
 const SERVER_LIST_FIELDS = ['badges', 'visibleBadges', 'donationBadges'];
 const HIDDEN_LIST_FIELDS = ['hiddenBadges'];
@@ -220,15 +221,20 @@ async function main() {
     const reportLines = [];
     let reportFavor = 0;
     let cursor = null;
-    let batch = db.batch();
-    let pending = 0;
+    // Race guard (Rewards review of #558): contributor rows here carry no
+    // raceId and count as race1. From race2 on, no race points are added.
+    // Each user's rows and their share of the totals go in one transaction
+    // that reads factionTotals, so a race that starts mid-run cannot slip in.
+    let racePointsSkipped = 0;
+    let raceSeen = await raceGuard.currentRaceId(db);
+    const totalsRef = raceGuard.totalsRefOf(db);
 
-    async function flush() {
-        if (!args.apply || pending === 0) return;
-        await batch.commit();
-        counts.written += pending;
-        batch = db.batch();
-        pending = 0;
+    async function commitUserRace(raceWrites, bucket, points) {
+        if (!args.apply || !raceWrites.length) return;
+        const res = await raceGuard.commitRaceWrites(db, raceWrites, []);
+        raceSeen = res.raceId;
+        if (res.skipped) racePointsSkipped += points;
+        else counts.written += raceWrites.length - 1; // not counting the totals write
     }
 
     while (true) {
@@ -279,36 +285,36 @@ async function main() {
                 reportLines.push(userLine(userDoc.id, 0, plan.missing.length));
                 reportFavor += plan.missing.length;
             }
+            const userRaceWrites = [];
             plan.missing.forEach(function (row) {
                 counts.missing += 1;
                 counts.byFaction[factionBucket(plan.faction)] += 1;
                 if (!args.apply) return;
-                batch.set(contrib.doc(row.docId), Object.assign({}, row.doc, {
+                userRaceWrites.push({ ref: contrib.doc(row.docId), data: Object.assign({}, row.doc, {
                     timestamp: admin.firestore.FieldValue.serverTimestamp(),
-                }));
-                pending += 1;
+                }) });
             });
-            if (pending >= 400) await flush();
+            if (plan.missing.length > 0) {
+                const bucket = factionBucket(plan.faction);
+                userRaceWrites.push({ ref: totalsRef, merge: true, data: {
+                    [bucket]: admin.firestore.FieldValue.increment(plan.missing.length),
+                    lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+                } });
+                await commitUserRace(userRaceWrites, bucket, plan.missing.length);
+            }
         }
         cursor = snap.docs[snap.docs.length - 1];
         if (snap.size < PAGE) break;
     }
-    await flush();
-    if (args.apply) {
-        const inc = admin.firestore.FieldValue.increment;
-        const totals = {};
-        ['cyber_hornets', 'honey_badgers', 'unaffiliated'].forEach(function (bucket) {
-            if (counts.byFaction[bucket] > 0) totals[bucket] = inc(counts.byFaction[bucket]);
-        });
-        if (Object.keys(totals).length) {
-            totals.lastUpdated = admin.firestore.FieldValue.serverTimestamp();
-            await db.collection('satoshiFavor').doc('factionTotals').set(totals, { merge: true });
-        }
+    if (args.dryRun) {
+        raceSeen = await raceGuard.currentRaceId(db);
+        if (raceSeen !== 'race1') racePointsSkipped = counts.missing;
     }
     if (args.dryRun) {
         reportLines.forEach(function (line) { console.log(line); });
         console.log(grandLine(0, reportFavor));
     }
+    if (raceSeen !== 'race1' || racePointsSkipped > 0) console.log(raceGuard.skipLine(racePointsSkipped, raceSeen, !args.apply));
     console.log(args.apply ? 'applied' : 'dry-run');
     console.log('cyber_hornets: ' + counts.byFaction.cyber_hornets);
     console.log('honey_badgers: ' + counts.byFaction.honey_badgers);

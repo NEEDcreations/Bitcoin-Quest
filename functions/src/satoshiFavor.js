@@ -398,6 +398,8 @@ async function creditDailyAllThree(uid, day) {
       faction: faction,
       pointsAdded: 1,
       factionPoints: race.points,
+      // Which race these points belong to. Missing on older rows = race1.
+      raceId: require('./factionRacePrizes').raceIdOf(totalsDoc && totalsDoc.exists ? totalsDoc.data() : {}),
     });
     const factionField = faction === 'cyber_hornets' ? 'cyber_hornets' : faction === 'honey_badgers' ? 'honey_badgers' : 'unaffiliated';
     transaction.set(totalsRef, {
@@ -678,6 +680,8 @@ exports.contributeFavor = functionsV1.https.onCall(async (data, context) => {
       faction,
       pointsAdded: pointsToAdd,
       factionPoints: race.points,
+      // Which race these points belong to. Missing on older rows = race1.
+      raceId: require('./factionRacePrizes').raceIdOf(totalsDoc.exists ? totalsDoc.data() : {}),
     });
 
     // Update faction totals doc atomically
@@ -1499,8 +1503,15 @@ exports.backfillFactionTotals = functionsV1.https.onCall(async (data, context) =
   const contributorsRef = db.collection('satoshiFavor').doc('current').collection('contributors');
   const totalsRef = db.collection('satoshiFavor').doc('factionTotals');
 
-  // Fetch all contributor docs
-  const snap = await contributorsRef.get();
+  // Only rebuild the CURRENT race from its own rows (a row with no raceId is
+  // race1). Without this, race2's totals would be rebuilt from race1 rows and
+  // race2 could be decided at once.
+  const totalsBefore = await totalsRef.get();
+  const racePrizes = require('./factionRacePrizes');
+  const currentRaceId = racePrizes.raceIdOf(totalsBefore.exists ? totalsBefore.data() : {});
+  const allSnap = await contributorsRef.get();
+  const raceDocs = allSnap.docs.filter(doc => racePrizes.rowInRace(doc.data() || {}, currentRaceId));
+  const snap = { size: raceDocs.length, docs: raceDocs, forEach: (fn) => raceDocs.forEach(fn) };
   console.log(`[BACKFILL] Found ${snap.size} contributor docs`);
 
   // Collect unique UIDs
