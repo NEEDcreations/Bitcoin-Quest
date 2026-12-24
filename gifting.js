@@ -3935,7 +3935,17 @@ window.renderCipherWinsAdmin = async function(container) {
             el.appendChild(none);
             return;
         }
-        wins.forEach(function(w) {
+        // Each render gets a number; a "Load more" answer from an older render is dropped.
+        var renderId = (el._cipherWinsRenderId = (el._cipherWinsRenderId || 0) + 1);
+        var seen = {};
+        var shown = 0;
+        function addWins(rows) {
+        rows.forEach(function(w) {
+            if (w && w.id) {
+                if (seen[w.id]) return;
+                seen[w.id] = true;
+            }
+            shown++;
             var card = document.createElement('div');
             card.style.cssText = 'padding:10px;margin-bottom:8px;border:1px solid var(--border,#333);border-radius:10px;font-size:0.78rem;';
             var line = document.createElement('div');
@@ -3994,6 +4004,50 @@ window.renderCipherWinsAdmin = async function(container) {
             }
             el.appendChild(card);
         });
+        }
+        addWins(wins);
+        var nextCursor = (res.data && res.data.nextCursor) || null;
+        if (nextCursor) {
+            var moreWrap = document.createElement('div');
+            moreWrap.style.cssText = 'margin:4px 0 8px;';
+            var moreErr = document.createElement('div');
+            moreErr.style.cssText = 'color:#ef4444;font-size:0.8rem;margin-bottom:6px;display:none;';
+            var moreBtn = _btn('Load more');
+            var loadingMore = false;
+            var loadMore = async function() {
+                if (loadingMore) return;
+                loadingMore = true;
+                moreBtn.disabled = true;
+                moreBtn.textContent = 'Loading…';
+                moreErr.style.display = 'none';
+                moreErr.textContent = '';
+                try {
+                    var more = await _callCF('adminListCipherWins', { cursor: nextCursor });
+                    if (el._cipherWinsRenderId !== renderId) return;
+                    addWins((more.data && more.data.wins) || []);
+                    nextCursor = (more.data && more.data.nextCursor) || null;
+                    h.textContent = 'Cipher sats wins (' + shown + ')';
+                    loadingMore = false;
+                    if (!nextCursor) {
+                        if (moreWrap.parentNode) moreWrap.parentNode.removeChild(moreWrap);
+                        return;
+                    }
+                    moreBtn.disabled = false;
+                    moreBtn.textContent = 'Load more';
+                } catch (e) {
+                    if (el._cipherWinsRenderId !== renderId) return;
+                    loadingMore = false;
+                    moreErr.textContent = 'Could not load more wins. ' + ((e && e.message) || '');
+                    moreErr.style.display = 'block';
+                    moreBtn.disabled = false;
+                    moreBtn.textContent = 'Try again';
+                }
+            };
+            moreBtn.onclick = loadMore;
+            moreWrap.appendChild(moreErr);
+            moreWrap.appendChild(moreBtn);
+            el.appendChild(moreWrap);
+        }
     } catch (e) {
         el.innerHTML = '<div style="color:#ef4444;font-size:0.8rem;">Could not load wins. ' + _esc(e.message || '') + '</div>';
     }

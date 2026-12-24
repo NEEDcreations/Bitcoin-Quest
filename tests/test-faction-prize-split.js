@@ -1239,6 +1239,108 @@ test('QA paging: malformed cursor refused; old startAfterMs refused', async func
     assert.deepStrictEqual(first.wins.map(function (w) { return w.id; }), ['a', 'b']);
 });
 
+
+function sameJson(a, b, m) { assert.strictEqual(JSON.stringify(a), JSON.stringify(b), m); }
+// Admin screen "Load more" (client gifting.js renderCipherWinsAdmin) on a minimal DOM.
+const vmAdmin = require('vm');
+function adminDom(handler) {
+    function El(tag) { this.tagName = tag; this.children = []; this.style = {}; this._t = ''; this.parentNode = null; this.disabled = false; }
+    El.prototype.appendChild = function (c) { c.parentNode = this; this.children.push(c); return c; };
+    El.prototype.removeChild = function (c) { this.children = this.children.filter(function (x) { return x !== c; }); c.parentNode = null; return c; };
+    Object.defineProperty(El.prototype, 'textContent', { get: function () { return this._t + this.children.map(function (c) { return c.textContent; }).join(''); }, set: function (v) { this._t = String(v); this.children = []; } });
+    Object.defineProperty(El.prototype, 'innerHTML', { get: function () { return this._html || ''; }, set: function (v) { this.children = []; this._t = ''; this._html = String(v); } });
+    const src = read('gifting.js');
+    const a = src.indexOf('function _btn('), b = src.indexOf('\n}\n', a) + 3;
+    const e = src.indexOf('window.renderCipherWinsAdmin = async function(container) {'), f = src.indexOf('\n};\n', e) + 4;
+    assert.ok(a > 0 && e > 0);
+    const calls = [];
+    const sandbox = {
+        document: { createElement: function (tag) { return new El(tag); }, getElementById: function () { return null; } },
+        _callCF: async function (name, args) { calls.push({ name: name, args: args }); return handler(name, args, calls.length); },
+        _esc: function (x) { return String(x); },
+        _toast: function () {},
+        window: { _isAdminClaim: true }, console: console,
+    };
+    vmAdmin.createContext(sandbox);
+    vmAdmin.runInContext(src.slice(a, b) + src.slice(e, f), sandbox);
+    const host = new El('div');
+    const all = function (node, out) { node.children.forEach(function (c) { out.push(c); all(c, out); }); return out; };
+    return {
+        calls: calls,
+        host: host,
+        render: function () { return sandbox.window.renderCipherWinsAdmin(host); },
+        cards: function () { return host.children.filter(function (c) { return /^\d[\d,]* sats — /.test(c.children[0] ? c.children[0]._t : ''); }).map(function (c) { return c.children[1]._t; }); },
+        heading: function () { return host.children[0] ? host.children[0]._t : ''; },
+        button: function () { return all(host, []).filter(function (c) { return c.tagName === 'button' && /Load more|Loading|Try again/.test(c._t); })[0] || null; },
+        text: function () { return host.textContent + (host._html || ''); },
+    };
+}
+function winPage(ids, next) {
+    return { data: { wins: ids.map(function (id) { return { id: id, uid: 'u_' + id, username: 'n_' + id, amount: 100, status: 'paid', announced: true }; }), nextCursor: next } };
+}
+const tick = function () { return new Promise(function (r) { setImmediate(r); }); };
+
+test('client: admin list Load more appends the next page once, skips repeats, hides when done', async function () {
+    const c1 = { seconds: 1, nanoseconds: 0, id: 'b' };
+    const c2 = { seconds: 1, nanoseconds: 0, id: 'c' };
+    let release;
+    const ui = adminDom(function (name, args, n) {
+        if (!args.cursor) return winPage(['a', 'b'], c1);
+        if (args.cursor === c1) return new Promise(function (r) { release = function () { r(winPage(['b', 'c'], c2)); }; });
+        return winPage(['d'], null);
+    });
+    await ui.render();
+    sameJson(ui.calls[0], { name: 'adminListCipherWins', args: {} }, 'first page call unchanged');
+    sameJson(ui.cards(), ['@n_a · cipher  · key their own · roll ?', '@n_b · cipher  · key their own · roll ?']);
+    assert.strictEqual(ui.heading(), 'Cipher sats wins (2)');
+    const btn = ui.button();
+    assert.ok(btn && btn._t === 'Load more', 'Load more shown when there is a next page');
+    const p = btn.onclick();
+    await tick();
+    assert.strictEqual(btn.disabled, true, 'disabled while loading');
+    await btn.onclick(); // second tap while loading does nothing
+    assert.strictEqual(ui.calls.length, 2);
+    sameJson(ui.calls[1].args, { cursor: c1 });
+    release();
+    await p;
+    sameJson(ui.cards().map(function (t) { return t.split(' ')[0]; }), ['@n_a', '@n_b', '@n_c'], 'b not repeated');
+    assert.strictEqual(ui.heading(), 'Cipher sats wins (3)');
+    assert.strictEqual(btn.disabled, false);
+    assert.strictEqual(btn._t, 'Load more');
+    await btn.onclick();
+    sameJson(ui.calls[2].args, { cursor: c2 });
+    sameJson(ui.cards().map(function (t) { return t.split(' ')[0]; }), ['@n_a', '@n_b', '@n_c', '@n_d']);
+    assert.strictEqual(ui.button(), null, 'button gone on the last page');
+});
+
+test('client: admin list Load more shows an error with retry; no button when one page holds everything', async function () {
+    const c1 = { seconds: 1, nanoseconds: 0, id: 'a' };
+    let fail = true;
+    const ui = adminDom(function (name, args) {
+        if (!args.cursor) return winPage(['a'], c1);
+        if (fail) { fail = false; throw new Error('network down');
+        }
+        return winPage(['b'], null);
+    });
+    await ui.render();
+    const btn = ui.button();
+    await btn.onclick();
+    assert.ok(/Could not load more wins\. network down/.test(ui.text()), ui.text());
+    assert.strictEqual(btn._t, 'Try again');
+    assert.strictEqual(btn.disabled, false);
+    sameJson(ui.cards().map(function (t) { return t.split(' ')[0]; }), ['@n_a']);
+    await btn.onclick();
+    sameJson(ui.calls[2].args, { cursor: c1 }, 'retry asks for the same page');
+    sameJson(ui.cards().map(function (t) { return t.split(' ')[0]; }), ['@n_a', '@n_b']);
+    assert.ok(!/Could not load more wins/.test(ui.text()));
+
+    const one = adminDom(function () { return winPage(['a', 'b'], null); });
+    await one.render();
+    assert.strictEqual(one.button(), null);
+    assert.strictEqual(one.heading(), 'Cipher sats wins (2)');
+    assert.strictEqual(one.cards().length, 2);
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }
