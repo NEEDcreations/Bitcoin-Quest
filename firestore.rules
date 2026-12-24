@@ -3382,6 +3382,14 @@ service cloud.firestore {
       return request.auth != null
         && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
+    // Guilds open Jan 3, 2027 00:00 ET. Before then only admins read, plus
+    // staging tokens while the staging preview flag is on (same as faction chats).
+    function guildLaunched() {
+      return request.time >= timestamp.value('2027-01-03T05:00:00Z')
+        || (request.auth.token.aud == 'bitcoin-quest-staging'
+            && exists(/databases/$(database)/documents/faction_chat_meta/preview)
+            && get(/databases/$(database)/documents/faction_chat_meta/preview).data.get('enabled', false) == true);
+    }
     function guildMyFaction() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('faction', '');
     }
@@ -3390,6 +3398,7 @@ service cloud.firestore {
     }
     function guildInGuild(gid) {
       return guildRealUser()
+        && guildLaunched()
         && exists(/databases/$(database)/documents/guild_members/$(request.auth.uid))
         && guildSeat().get('guildId', '') == gid
         && guildSeat().get('faction', '') == guildMyFaction();
@@ -3402,7 +3411,7 @@ service cloud.firestore {
     // The card carries no uids.
     match /guilds/{guildId} {
       allow read: if isAdmin()
-        || (guildRealUser() && resource.data.faction in ['cyber_hornets', 'honey_badgers']
+        || (guildLaunched() && guildRealUser() && resource.data.faction in ['cyber_hornets', 'honey_badgers']
             && resource.data.faction == guildMyFaction());
       allow create, update, delete: if false;
 
@@ -3420,7 +3429,7 @@ service cloud.firestore {
 
     // The player's one seat. Owner read only.
     match /guild_members/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if request.auth != null && request.auth.uid == uid && (isAdmin() || guildLaunched());
       allow create, update, delete: if false;
     }
 
@@ -3432,7 +3441,7 @@ service cloud.firestore {
     // Pending invites: the invitee, or the Leader/Officers of that guild.
     match /guild_invites/{docId} {
       allow read: if isAdmin()
-        || (guildRealUser() && (resource.data.inviteeUid == request.auth.uid
+        || (guildLaunched() && guildRealUser() && (resource.data.inviteeUid == request.auth.uid
             || guildStaff(resource.data.guildId)));
       allow create, update, delete: if false;
     }
@@ -3440,7 +3449,7 @@ service cloud.firestore {
     // Pending join requests: the requester, or the Leader/Officers of that guild.
     match /guild_requests/{docId} {
       allow read: if isAdmin()
-        || (guildRealUser() && (resource.data.uid == request.auth.uid
+        || (guildLaunched() && guildRealUser() && (resource.data.uid == request.auth.uid
             || guildStaff(resource.data.guildId)));
       allow create, update, delete: if false;
     }

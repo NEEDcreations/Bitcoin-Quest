@@ -527,6 +527,43 @@ function users() {
         assert.ok(rosterOk(w, gid), JSON.stringify({ g: w.store['guilds/' + gid], ms: ms, seats: keys(w, 'guild_members/') }));
     });
 
+    await test('deleting a player who took a renamed Leader old name does not blank that other guild Leader name', async function () {
+        const u = users();
+        u.L = user('OldName', 'cyber_hornets');
+        const w = world(u);
+        const g2 = await makeGuild(w, 'C', 'Other Hive');
+        await addMember(w, g2, 'C', 'B');
+        // C renamed later; the card keeps the old display name snapshot.
+        w.store['guilds/' + g2].leaderName = 'OldName';
+        w.store['users/C'].username = 'Cnew';
+        const before = JSON.stringify(w.store['guilds/' + g2]);
+        await w.purge('L');
+        assert.strictEqual(JSON.stringify(w.store['guilds/' + g2]), before, 'unrelated guild card changed');
+    });
+
+    await test('deleting a player never repairs or closes a guild they did not lead, even if its Leader roster row is missing', async function () {
+        const u = users();
+        u.L = user('Same', 'cyber_hornets');
+        const w = world(u);
+        const g2 = await makeGuild(w, 'C', 'Other Hive');
+        await addMember(w, g2, 'C', 'B');
+        w.store['guilds/' + g2].leaderName = 'Same';
+        delete w.store['guilds/' + g2 + '/members/C'];
+        const before = JSON.stringify(w.store['guilds/' + g2]);
+        await w.purge('L');
+        assert.strictEqual(w.store['guilds/' + g2].status, 'active', 'unrelated guild closed');
+        assert.strictEqual(JSON.stringify(w.store['guilds/' + g2]), before, 'unrelated guild changed');
+        assert.ok(w.store['guild_members/B'], 'member seat removed');
+    });
+
+    await test('leader deleted after handing off nothing: own guild card name is relabelled', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.purge('L');
+        assert.notStrictEqual(w.store['guilds/' + gid].leaderName, 'Lname');
+    });
+
     await test('more messages than one batch (450) are all removed', async function () {
         const w = world(users());
         const gid = await makeGuild(w, 'L', 'Hive Mind');

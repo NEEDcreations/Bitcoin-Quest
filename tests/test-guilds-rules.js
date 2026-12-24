@@ -77,9 +77,16 @@ async function main() {
         projectId: 'demo-guild-rules',
         firestore: { rules: rules, host: host[0], port: Number(host[1]) },
     });
+    // Default contexts are staging tokens, and the preview flag is on, so the
+    // access checks below also run before Jan 3. Live-audience contexts and
+    // the launch gate are checked separately.
     function as(uid, extra) {
-        return env.authenticatedContext(uid, Object.assign({ firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
+        return env.authenticatedContext(uid, Object.assign({ aud: 'bitcoin-quest-staging', firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
     }
+    function asLive(uid, extra) {
+        return env.authenticatedContext(uid, Object.assign({ aud: 'bitcoin-education-archive', firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
+    }
+    const preLaunch = Date.now() < Date.UTC(2027, 0, 3, 5, 0, 0);
     await env.withSecurityRulesDisabled(async function (ctx) {
         const d = ctx.firestore();
         const put = function (p, v) { return setDoc(doc(d, p), v); };
@@ -91,6 +98,7 @@ async function main() {
         await put('users/dave', { faction: 'honey_badgers', username: 'Dave' });
         await put('guilds/g1', { faction: 'cyber_hornets', status: 'active', name: 'Hive Mind', symbol: 'x', description: '', memberCount: 3, officerCount: 0, leaderName: 'Alice' });
         await put('guilds/g2', { faction: 'honey_badgers', status: 'active', name: 'Den', symbol: 'x', description: '', memberCount: 1, officerCount: 0, leaderName: 'Carol' });
+        await put('faction_chat_meta/preview', { enabled: true });
         await put('guild_members/alice', { guildId: 'g1', faction: 'cyber_hornets', role: 'leader' });
         await put('guild_members/eve', { guildId: 'g1', faction: 'cyber_hornets', role: 'member' });
         // Dave switched faction; his seat is stale until the trigger clears it.
@@ -190,6 +198,42 @@ async function main() {
             await assertFails(getDoc(doc(who, 'guild_invite_senders/g1__bob')));
             await assertFails(setDoc(doc(who, 'guild_invite_senders/g1__bob'), { invitedByUid: 'bob' }));
         }
+    });
+
+    await check('invite sender records cannot be listed by clients, even admins', async function () {
+        for (const who of [alice, bob, eve, carol, adminDb]) {
+            await assertFails(getDocs(collection(who, 'guild_invite_senders')));
+            await assertFails(getDocs(query(collection(who, 'guild_invite_senders'), where('invitedByUid', '==', 'alice'))));
+        }
+    });
+
+    // ---- Jan 3 gate ----
+    if (preLaunch) {
+        await check('before Jan 3, live-project token: guild cards, roster, chat, seat, invites and requests are denied', async function () {
+            const la = asLive('alice');
+            const le = asLive('eve');
+            await assertFails(getDoc(doc(la, 'guilds/g1')));
+            await assertFails(getDocs(collection(la, 'guilds')));
+            await assertFails(getDoc(doc(le, 'guilds/g1/members/alice')));
+            await assertFails(getDocs(collection(le, 'guilds/g1/messages')));
+            await assertFails(getDoc(doc(la, 'guild_members/alice')));
+            await assertFails(getDocs(query(collection(la, 'guild_invites'), where('inviteeUid', '==', 'alice'))));
+            await assertFails(getDocs(query(collection(la, 'guild_requests'), where('uid', '==', 'alice'))));
+        });
+        await check('before Jan 3, staging token without the preview flag: denied; with it: allowed', async function () {
+            await assertSucceeds(getDoc(doc(alice, 'guilds/g1')));
+            await env.withSecurityRulesDisabled(async function (ctx) { await setDoc(doc(ctx.firestore(), 'faction_chat_meta/preview'), { enabled: false }); });
+            await assertFails(getDoc(doc(alice, 'guilds/g1')));
+            await assertFails(getDoc(doc(alice, 'guild_members/alice')));
+            await env.withSecurityRulesDisabled(async function (ctx) { await setDoc(doc(ctx.firestore(), 'faction_chat_meta/preview'), { enabled: true }); });
+        });
+        await check('before Jan 3, live-project token with the preview flag on: still denied', async function () {
+            await assertFails(getDoc(doc(asLive('alice'), 'guilds/g1')));
+        });
+    }
+    await check('admins read guild cards before and after launch', async function () {
+        await assertSucceeds(getDoc(doc(adminDb, 'guilds/g1')));
+        await assertSucceeds(getDoc(doc(asLive('root', { admin: true }), 'guilds/g1')));
     });
 
     // No client writes anywhere

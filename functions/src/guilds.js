@@ -836,12 +836,19 @@ function createGuildHandlers(deps) {
         // 1. Seat, roster row, counts, Leader handoff or close.
         const seatBefore = snapData(await seats().doc(uid).get());
         const ledGuilds = new Set();
-        if (seatBefore && seatBefore.guildId) ledGuilds.add(String(seatBefore.guildId));
+        // Guilds this player leads or led, by uid: the seat says leader, or
+        // the roster row says leader. Used for the card name below.
+        const ledByUid = new Set();
+        if (seatBefore && seatBefore.guildId) {
+            ledGuilds.add(String(seatBefore.guildId));
+            if (seatBefore.role === ROLE_LEADER) ledByUid.add(String(seatBefore.guildId));
+        }
         // Guilds whose roster still lists the player (a seat lost earlier).
         const guildDocs = await allDocs(guilds());
         for (let i = 0; i < guildDocs.length; i++) {
             const m = snapData(await guildDocs[i].ref.collection('members').doc(uid).get());
             if (m) ledGuilds.add(guildDocs[i].id);
+            if (m && m.role === ROLE_LEADER) ledByUid.add(guildDocs[i].id);
         }
         out.seat = await releaseSeatForDeletion(uid);
 
@@ -912,27 +919,21 @@ function createGuildHandlers(deps) {
             const p = await repairLeaderless(gid, uid);
             if (p !== 'none') out.seat = out.seat + '+' + p;
         }
-        // A retry after a crash between the seat exit and this repair finds
-        // no seat and no roster row. The card of a guild whose Leader never
-        // handed off still shows the deleted player's name, so check those.
-        if (myName) {
-            for (let i = 0; i < guildDocs.length; i++) {
-                const gid = guildDocs[i].id;
-                const g = guildDocs[i].data() || {};
-                if (ledGuilds.has(gid) || g.status !== 'active' || g.leaderName !== myName) continue;
-                const p = await repairLeaderless(gid, uid);
-                if (p !== 'none') out.seat = out.seat + '+' + p;
+        // No name-based repair: a card name is only a snapshot, and matching
+        // it could repair or close a guild this player never led.
+        // leaderName on the card has no uid, so the card is relabelled only
+        // for guilds this player led by uid (seat or roster row read above).
+        // Matching by name could blank another guild's Leader name when the
+        // deleted player later took a renamed Leader's old name.
+        for (const gid of ledByUid) {
+            const g = snapData(await guilds().doc(gid).get());
+            // A guild that handed off now shows the new Leader: leave it.
+            if (!g || g.leaderName === label) continue;
+            if (g.status === 'active') {
+                const roster = await allDocs(guilds().doc(gid).collection('members'));
+                if (roster.some(function (m) { return (m.data() || {}).role === ROLE_LEADER; })) continue;
             }
-        }
-        // leaderName is a display name with no uid. Usernames are unique, so
-        // a card still showing the deleted player's name is theirs (for
-        // example a guild closed while they led it). After the handoff or
-        // close above.
-        if (myName) {
-            for (let i = 0; i < guildDocs.length; i++) {
-                const g = snapData(await guildDocs[i].ref.get());
-                if (g && g.leaderName === myName) await batcher.update(guildDocs[i].ref, { leaderName: label });
-            }
+            await batcher.update(guilds().doc(gid), { leaderName: label });
         }
 
         // 5. Per-player rate windows.
