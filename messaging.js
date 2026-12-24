@@ -1151,6 +1151,7 @@ window.showUserProfile = function(uid) {
             '</div>' : '') +
             // Own prediction stats are filled from prediction_stats after render.
             '<div id="profilePredStats"></div>' +
+            '<div id="profileBadgeProgress"></div>' +
             // Lightning Address & Tip button — always show for other signed-in users
             ((!_isOwnProfile && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? (function() {
                 // Stash tip data on window to avoid inline-onclick escaping issues
@@ -1227,12 +1228,187 @@ window.showUserProfile = function(uid) {
                 '</div>';
             });
         }
+        try { if (typeof window._renderProfileBadgeProgress === 'function') window._renderProfileBadgeProgress(uid, u); } catch (e) {}
     }).catch(function(err) {
         console.error('Profile load error:', err);
         var modal = document.getElementById('userProfileModal');
         if (modal) modal.remove();
         if (typeof showToast === 'function') showToast('Could not load profile [' + uid + ']: ' + (err.message || 'permission error'));
     });
+};
+
+// ---- Profile "Badge progress" section (batch 1223, fix #2) ----
+// Read-only. Uses the tier data badges.js already loaded and the profile doc
+// showUserProfile already fetched; makes no database reads of its own.
+window._renderProfileBadgeProgress = function(uid, u) {
+    var box = document.getElementById('profileBadgeProgress');
+    if (!box) return;
+    try {
+        box.innerHTML = '';
+        var fams = window.BADGE_TIER_FAMILIES;
+        var names = window.BADGE_TIER_NAMES;
+        if (!fams || !names || names.length < 5 || typeof window._badgeTierHighest !== 'function') return;
+        var ids = Object.keys(fams).filter(function(id) {
+            var f = fams[id];
+            return f && Array.isArray(f.tiers) && f.tiers.length >= 5;
+        });
+        if (!ids.length) return;
+
+        var esc = function(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+            });
+        };
+        var fmt = function(n) { n = Math.max(0, Math.floor(Number(n) || 0)); return n >= 1000 ? n.toLocaleString() : String(n); };
+        var unit = function(n, label) {
+            label = String(label || '');
+            if (Number(n) === 1) label = label.replace(/\bdays\b/g, 'day').replace(/\bminutes\b/g, 'minute').replace(/\bmins\b/g, 'min');
+            return label;
+        };
+        var catalog = window.BADGE_CATALOG || {};
+        var isHiddenId = function(id) { return !!(catalog[id] && catalog[id].hidden); };
+        var addIds = function(set, arr) { if (Array.isArray(arr)) arr.forEach(function(id) { if (typeof id === 'string') set.add(id); }); };
+
+        var isOwn = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        var cu = (typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) ? currentUser : null;
+        var earned = new Set();
+        var user;
+        if (isOwn) {
+            // Own profile: the live earned set the badge screen uses, plus own lists.
+            try { var live = window.getEarnedBadges ? window.getEarnedBadges() : null; if (live && live.forEach) live.forEach(function(id) { earned.add(id); }); } catch (e1) {}
+            if (cu) { addIds(earned, cu.visibleBadges); addIds(earned, cu.badges); }
+            try { addIds(earned, JSON.parse(localStorage.getItem('btc_hidden_badges') || '[]')); } catch (e2) {}
+            user = cu || u || null;
+        } else {
+            // Someone else: only the public lists of the profile doc already loaded.
+            // Hidden-badge lists are left out so hidden badges are not revealed.
+            if (u) { addIds(earned, u.visibleBadges); addIds(earned, u.badges); }
+            user = u || null;
+        }
+
+        var rows = [];
+        ids.forEach(function(id) {
+            var f = fams[id];
+            var legacy = Object.keys(f.legacy || {});
+            if (!isOwn && legacy.length && legacy.every(isHiddenId)) return;
+            var set = earned;
+            if (!isOwn && legacy.some(isHiddenId)) {
+                set = new Set();
+                earned.forEach(function(b) { if (!isHiddenId(b)) set.add(b); });
+            }
+            // user is only this profile's data; _badgeTierHighest reads fam.field from it.
+            var hv = window._badgeTierHighest(id, set, user);
+            var highest = Math.max(0, Math.min(5, hv.highest || 0));
+            var have = (typeof hv.have === 'number' && isFinite(hv.have)) ? hv.have : null;
+            var next = highest < 5 ? f.tiers[highest] : null;
+            var need = next ? Number(next[0]) || 0 : 0;
+            var share = (have !== null && next && need > 0) ? Math.min(1, have / need) : null;
+            rows.push({ id: id, f: f, highest: highest, have: have, need: need, share: share });
+        });
+        if (!rows.length) return;
+
+        var tierName = function(n) { return (names[n - 1] && names[n - 1].name) || ('Tier ' + n); };
+        var unitOf = function(r) { return r.f.unitLabel || ''; };
+        var markers = function(r) {
+            var h = '<span class="pbp-tiers" role="img" aria-label="' + esc(r.highest ? ('Tier ' + r.highest + ' of 5, ' + tierName(r.highest)) : 'No tier yet, 0 of 5') + '">';
+            for (var k = 1; k <= 5; k++) {
+                var on = k <= r.highest;
+                var col = (names[k - 1] && names[k - 1].color) || 'var(--accent)';
+                h += '<span aria-hidden="true" class="pbp-t' + (on ? ' is-on' : '') + '"' + (on ? ' style="border-color:' + esc(col) + ';color:' + esc(col) + ';"' : '') + '>' + (on ? '✓' : k) + '</span>';
+            }
+            return h + '</span>';
+        };
+        var bar = function(r) {
+            if (r.share === null) return '';
+            var pct = Math.floor(r.share * 100);
+            return '<div class="pbp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + r.need + '" aria-valuenow="' + Math.min(r.have, r.need) + '" aria-label="' + esc(fmt(Math.min(r.have, r.need)) + ' of ' + fmt(r.need) + ' ' + unitOf(r)) + '"><span style="width:' + pct + '%"></span></div>';
+        };
+        var statusLine = function(r) {
+            var ul = unitOf(r);
+            if (r.highest >= 5) {
+                return r.have !== null ? ('💎 All 5 tiers · ' + esc(fmt(r.have) + ' ' + unit(r.have, ul)) + ' total') : '💎 All 5 tiers earned';
+            }
+            var nextName = tierName(r.highest + 1);
+            if (r.have === null) {
+                return r.highest ? (esc(tierName(r.highest)) + ' · ' + r.highest + ' of 5 tiers') : 'No tier yet';
+            }
+            var left = Math.max(0, r.need - r.have);
+            return esc(fmt(Math.min(r.have, r.need)) + ' / ' + fmt(r.need) + ' ' + unit(r.need, ul)) +
+                ' · <strong>' + esc(fmt(left) + ' more ' + unit(left, ul)) + '</strong> to ' + esc(nextName);
+        };
+        var head = function(r) {
+            return '<div class="pbp-head"><span class="pbp-emoji" aria-hidden="true">' + esc(r.f.emoji || '🏅') + '</span>' +
+                '<span class="pbp-name">' + esc(r.f.label || r.id) + '</span>' + markers(r) + '</div>';
+        };
+
+        // Nearly Completed: next tier at least half done, closest first, up to 3.
+        var NEARLY_MIN_SHARE = 0.5;
+        var nearly = rows.filter(function(r) { return r.share !== null && r.highest < 5 && r.share >= NEARLY_MIN_SHARE; })
+            .sort(function(a, b) { return (b.share - a.share) || ((a.need - a.have) - (b.need - b.have)); })
+            .slice(0, 3);
+
+        // List order: in progress (closest first), then maxed, then earned without a count, then not started.
+        var rank = function(r) { return r.share !== null ? (r.highest >= 5 ? 1 : 0) : (r.highest > 0 ? 2 : 3); };
+        var list = rows.slice().sort(function(a, b) {
+            var ra = rank(a), rb = rank(b);
+            if (ra !== rb) return ra - rb;
+            if (ra === 0 && b.share !== a.share) return b.share - a.share;
+            if (ra === 2 && b.highest !== a.highest) return b.highest - a.highest;
+            return String(a.f.label || a.id).localeCompare(String(b.f.label || b.id));
+        });
+        var SHOW = 5;
+
+        var html = '<style>' +
+            '#profileBadgeProgress .pbp{margin:0 0 16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:left;}' +
+            '#profileBadgeProgress .pbp-title{font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}' +
+            '#profileBadgeProgress .pbp-sub{font-size:0.75rem;font-weight:800;color:var(--heading);margin:6px 0;}' +
+            '#profileBadgeProgress .pbp-row{padding:8px 0;border-top:1px solid var(--border);}' +
+            '#profileBadgeProgress .pbp-head{display:flex;align-items:center;gap:6px;min-width:0;}' +
+            '#profileBadgeProgress .pbp-emoji{flex:0 0 auto;font-size:1rem;}' +
+            '#profileBadgeProgress .pbp-name{flex:1 1 auto;min-width:0;font-size:0.8rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+            '#profileBadgeProgress .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
+            '#profileBadgeProgress .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
+            '#profileBadgeProgress .pbp-t.is-on{border-width:2px;}' +
+            '#profileBadgeProgress .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
+            '#profileBadgeProgress .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
+            '#profileBadgeProgress .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
+            '#profileBadgeProgress .pbp-st strong{color:var(--text);}' +
+            '#profileBadgeProgress .pbp-none{font-size:0.75rem;color:var(--text-muted);margin:2px 0 4px;}' +
+            '#profileBadgeProgress .pbp-more[hidden]{display:none;}' +
+            '#profileBadgeProgress .pbp-btn{display:block;width:100%;min-height:44px;margin-top:6px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;}' +
+            '</style>' +
+            '<div class="pbp" role="region" aria-label="Badge progress">' +
+            '<div class="pbp-title">Badge progress</div>' +
+            '<div class="pbp-sub">🔥 Nearly Completed</div>';
+        if (nearly.length) {
+            nearly.forEach(function(r) { html += '<div class="pbp-row">' + head(r) + bar(r) + '<div class="pbp-st">' + statusLine(r) + '</div></div>'; });
+        } else {
+            html += '<div class="pbp-none">Nothing is close to its next tier yet.</div>';
+        }
+        html += '<div class="pbp-sub">All badges</div>';
+        list.forEach(function(r, i) {
+            var row = '<div class="pbp-row">' + head(r) + (r.highest < 5 ? bar(r) : '') + '<div class="pbp-st">' + statusLine(r) + '</div></div>';
+            if (i === SHOW && list.length > SHOW) html += '<div class="pbp-more" id="profileBadgeProgressMore" hidden>';
+            html += row;
+        });
+        if (list.length > SHOW) {
+            html += '</div><button type="button" class="pbp-btn" id="profileBadgeProgressToggle" aria-expanded="false" aria-controls="profileBadgeProgressMore">Show all badges (' + list.length + ')</button>';
+        }
+        html += '</div>';
+        box.innerHTML = html;
+        var btn = document.getElementById('profileBadgeProgressToggle');
+        if (btn) btn.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            var more = document.getElementById('profileBadgeProgressMore');
+            if (!more) return;
+            var open = more.hidden;
+            more.hidden = !open;
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            btn.textContent = open ? 'Show fewer badges' : ('Show all badges (' + list.length + ')');
+        });
+    } catch (err) {
+        try { box.innerHTML = ''; } catch (e3) {}
+    }
 };
 
 // Look up a user profile by username (for leaderboards that store username but not uid)
