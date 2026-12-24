@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Channel 22 drip time (Red Team #507 MEDIUM, Dec 23, 2026): tctvDripCheckin
 // runs the full ch22 gate with the entitlement read in the same transaction,
-// so ch22 drip time needs paid Premium (or admin), refuses Kids and ineligible
+// so ch22 drip time needs Premium, trial and referral weeks included (or admin), refuses Kids and ineligible
 // seats, and stays closed before Jan 3 for non-admins.
 // Runs the real tctvDripCheckin against the Firestore + Auth emulators.
 // The Originals list is empty in the repo, so this test adds one test-only
@@ -134,7 +134,7 @@ async function earnsNothing(kind, station) {
 test('setup', setup);
 
 if (PHASE === 'after') {
-    test('after Jan 3: paid Premium on channel 22 earns drip time', () => earns('paid', CH22));
+    test('after Jan 3: Premium on channel 22 earns drip time', () => earns('paid', CH22));
     test('after Jan 3: an admin without Premium earns drip time on channel 22', () => earns('admin', CH22));
     test('after Jan 3: a free account on channel 22 earns no drip time (paid earns)', async () => {
         await earns('paid', CH22);
@@ -164,7 +164,7 @@ if (PHASE === 'after') {
     });
 } else {
     test('before Jan 3: an admin earns drip time on channel 22', () => earns('admin', CH22));
-    test('before Jan 3: paid Premium earns no drip time on channel 22 (launch gate kept; admin earns)', async () => {
+    test('before Jan 3: Premium earns no drip time on channel 22 (launch gate kept; admin earns)', async () => {
         await earns('admin', CH22);
         await earnsNothing('paid', CH22);
     });
@@ -175,6 +175,40 @@ if (PHASE === 'after') {
     test('before Jan 3: another channel, admin still earns drip time', () => earns('admin', OTHER));
 }
 
+// Red Team #507 (Dec 23): if reading the Premium record fails, the drip
+// check-in must fail closed and credit nobody, Premium included.
+let failEntRead = false;
+const realRunTransaction = db.runTransaction.bind(db);
+db.runTransaction = function (fn, opts) {
+    return realRunTransaction(function (tx) {
+        const realGet = tx.get.bind(tx);
+        tx.get = function (ref) {
+            if (failEntRead && ref && typeof ref.path === 'string' && ref.path.indexOf('premium_entitlements/') === 0) {
+                return Promise.reject(new Error('forced premium_entitlements read failure'));
+            }
+            return realGet(ref);
+        };
+        return fn(tx);
+    }, opts);
+}
+async function readFails(kind, station) {
+    const uid = await account(kind);
+    failEntRead = true;
+    let r = null, err = null;
+    try { r = await checkin(uid, station); } catch (e) { err = e; }
+    finally { failEntRead = false; }
+    const w = (await db.collection('tctv_drip_watch').doc('pot1_' + uid).get()).data() || {};
+    assert.ok(err || (r && r.res && !(Number(r.res.credited) > 0)), kind + ' read failure credited: ' + JSON.stringify(r));
+    assert.strictEqual(Number(w.seconds) || 0, 0, kind + ' read failure wrote seconds: ' + JSON.stringify(w));
+    assert.ok(!(r && r.credited > 0), kind + ' read failure credited');
+}
+if (PHASE === 'after') {
+    test('after Jan 3: Premium record read fails: a Premium account on channel 22 is credited nothing', () => readFails('paid', CH22));
+    test('after Jan 3: Premium record read fails: an admin on channel 22 is credited nothing', () => readFails('admin', CH22));
+    test('after Jan 3: Premium record read works again afterwards: Premium still earns', () => earns('paid', CH22));
+} else {
+    test('before Jan 3: Premium record read fails: an admin on channel 22 is credited nothing', () => readFails('admin', CH22));
+}
 test('source: the drip check reads the entitlement inside the transaction and uses the full gate', function () {
     const src = fs.readFileSync(path.join(root, 'functions/tctv-drip.js'), 'utf8');
     const txAt = src.indexOf('return db.runTransaction(async (tx) => {');

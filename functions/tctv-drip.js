@@ -88,7 +88,8 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
         if (logic.isAgentOrBlocked(user)) return { ok: false, reason: 'ineligible' };
         const prev = wSnap.exists ? (wSnap.data() || {}) : {};
         // Channel 22 (BQ Originals) drip time needs the same access as the watch
-        // heartbeat: paid Premium (or admin), not a kid or ineligible seat, and
+        // heartbeat: Premium incl. trial and referral weeks (or admin), not a kid or
+        // ineligible seat, and
         // only after the Jan 3 launch. The entitlement is read in this same
         // transaction, before any write; a read error fails the transaction.
         const prPeek = prSnap.exists ? (prSnap.data() || {}) : null;
