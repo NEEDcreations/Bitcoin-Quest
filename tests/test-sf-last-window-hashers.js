@@ -201,7 +201,7 @@ function loadFront() {
     assert.ok(a > 0 && b > a);
     const ctx = { window: {}, console };
     vm.createContext(ctx);
-    vm.runInContext(src.slice(a, b) + '\nthis.api = { sort: _sfSortLastWindowHashers, agg: _sfAggregateLastWindowHashDocs, render: _sfRenderLastWindowHashers };', ctx);
+    vm.runInContext(src.slice(a, b) + '\nthis.api = { sort: _sfSortLastWindowHashers, fill: _sfFillLastWindowHashers, render: _sfRenderLastWindowHashers };', ctx);
     return ctx.api;
 }
 
@@ -211,12 +211,16 @@ test('frontend: sort most to least with deterministic ties; bad rows dropped', (
     assert.strictEqual(JSON.stringify(rows.map(r => r.uid)), JSON.stringify(['c', 'a', 'b', 'd']));
 });
 
-test('frontend: fallback aggregation of hash records matches backend', () => {
+test('frontend: a window without a stored list shows nothing and never reads hash records', () => {
+    const src = read('quests.js');
+    const block = src.slice(src.indexOf('// ---- Last SF Window hashers list'), src.indexOf('var _lastWindowUnsub = null;'));
+    assert.ok(!/collection\(|\.get\(/.test(block), 'no Firestore reads in the hashers block');
     const api = loadFront();
-    const docs = [{ uid: 'u1', username: 'Ambro' }, { uid: 'u2', username: 'LOm' }, { uid: 'u1', username: 'Ambro' }];
-    const f = api.agg(docs).map(h => [h.uid, h.username, h.hashes]);
-    const b = H.aggregateHashers(docs).hashers.map(h => [h.uid, h.username, h.hashes]);
-    assert.strictEqual(JSON.stringify(f), JSON.stringify(b));
+    const slot = { innerHTML: '' };
+    api.fill(slot, { cycleId: 'c1', totalHashes: 5 });
+    assert.strictEqual(slot.innerHTML, '');
+    api.fill(slot, { cycleId: 'c1', totalHashes: 5, hasherCount: 1, hashers: [{ uid: 'u1', username: 'Ambro', hashes: 5 }] });
+    assert.ok(slot.innerHTML.includes('Ambro'));
 });
 
 test('frontend: renderer escapes usernames even if a name slipped past the name filter', () => {
@@ -363,13 +367,13 @@ async function browserSuite() {
                 assert.strictEqual(o.overflowX, false, 'no horizontal overflow');
                 assert.ok(/4 hashers/.test(o.text));
             });
-            await btest(vp.name + ': legacy window without hashers falls back to counting that cycle\'s hash records', async () => {
+            await btest(vp.name + ': window without a stored list shows no list and never reads hash records', async () => {
                 const docs = [];
                 for (let i = 0; i < 70; i++) docs.push({ uid: 'u1', username: 'Ambro', cycleId: 'cycle_T' });
                 for (let i = 0; i < 44; i++) docs.push({ uid: 'u2', username: 'LOm', cycleId: 'cycle_T' });
                 const o = await renderCard(browser, base, vp, baseLw, docs);
-                assert.strictEqual(o.queried, 1);
-                assert.strictEqual(JSON.stringify(o.rows.map(r => r.name + ' ' + r.count)), JSON.stringify(['@Ambro 70 hashes', '@LOm 44 hashes']));
+                assert.strictEqual(o.queried, 0);
+                assert.strictEqual(o.hasList, false);
                 assert.ok(/No winner this window/.test(o.text));
             });
             await btest(vp.name + ': legacy window with no hash records shows the card unchanged (no list, no error)', async () => {

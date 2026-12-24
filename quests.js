@@ -3447,9 +3447,7 @@ function _loadDifficultyHistoryBlocks() {
 // ---- Last SF Window hashers list (Dec 20, 2026) ----
 // Phil: show who hashed in the last SF window and their total hashes, most to least.
 // Display only: reads satoshiFavor/lastWindow.hashers (written by the server after
-// the window closes). For a window closed before that list existed, falls back to
-// counting the public per-hash records of that window's cycleId.
-var _sfLastHashersCache = {};
+// the window closes). Shows no list until the server has written one.
 function _sfHasherNameMissing(name) {
     if (typeof _sfStoredNameMissing === 'function') return _sfStoredNameMissing(name);
     var t = String(name == null ? '' : name).trim();
@@ -3473,21 +3471,11 @@ function _sfSortLastWindowHashers(list) {
     });
     return rows;
 }
-function _sfAggregateLastWindowHashDocs(docs) {
-    var byUid = {};
-    (Array.isArray(docs) ? docs : []).forEach(function(d) {
-        if (!d || typeof d.uid !== 'string' || !d.uid) return;
-        var row = byUid[d.uid] || (byUid[d.uid] = { uid: d.uid, username: null, hashes: 0 });
-        row.hashes++;
-        if (!_sfHasherNameMissing(d.username)) row.username = String(d.username).trim();
-    });
-    return _sfSortLastWindowHashers(Object.keys(byUid).map(function(k) { return byUid[k]; }));
-}
 function _sfEscHtml(s) {
     if (typeof escapeHtml === 'function') return escapeHtml(s);
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
-// Returns '' when there is nothing to show (legacy window, fallback failed).
+// Returns '' when there is nothing to show (no usable rows).
 function _sfRenderLastWindowHashers(list, opts) {
     opts = opts || {};
     var rows = _sfSortLastWindowHashers(list);
@@ -3532,28 +3520,11 @@ function _sfRenderLastWindowHashers(list, opts) {
 }
 function _sfFillLastWindowHashers(slot, d) {
     if (!slot) return;
-    if (Array.isArray(d.hashers)) {
-        slot.innerHTML = _sfRenderLastWindowHashers(d.hashers, { hasherCount: d.hasherCount, emptyWindow: Number(d.totalHashes || 0) === 0 });
-        if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
-        return;
-    }
-    // Legacy window (closed before hashers were recorded): count this cycle's hash records.
-    var cycleId = typeof d.cycleId === 'string' ? d.cycleId : '';
-    if (!cycleId || typeof db === 'undefined') return;
-    var apply = function(rows) {
-        if (!slot.isConnected && slot.isConnected !== undefined) return;
-        slot.innerHTML = _sfRenderLastWindowHashers(rows, { emptyWindow: Number(d.totalHashes || 0) === 0 && rows.length === 0 });
-        if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
-    };
-    if (_sfLastHashersCache[cycleId]) { apply(_sfLastHashersCache[cycleId]); return; }
-    db.collection('satoshiFavor').doc('current').collection('hashes').where('cycleId', '==', cycleId).get().then(function(snap) {
-        var docs = [];
-        snap.forEach(function(x) { docs.push(x.data() || {}); });
-        if (!docs.length && Number(d.totalHashes || 0) > 0) return; // records gone: show nothing
-        var rows = _sfAggregateLastWindowHashDocs(docs);
-        _sfLastHashersCache[cycleId] = rows;
-        apply(rows);
-    }).catch(function() { /* leave the card as it was */ });
+    // The server adds hashers[] shortly after each window closes. Until then show no
+    // list; never count hash records here (every open card would re-read the window).
+    if (!Array.isArray(d.hashers)) return;
+    slot.innerHTML = _sfRenderLastWindowHashers(d.hashers, { hasherCount: d.hasherCount, emptyWindow: Number(d.totalHashes || 0) === 0 });
+    if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
 }
 
 var _lastWindowUnsub = null;
