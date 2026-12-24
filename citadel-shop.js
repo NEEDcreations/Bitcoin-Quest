@@ -809,19 +809,37 @@
     // Asks the server once whether the shop is open, without drawing anything.
     // quests.js calls this before it swaps the Citadel Spark view for the shop.
     var _status = null;
-    function probe() {
-        var u = user();
+    // A failed status call (App Check not ready yet, network) is not "closed".
+    // Retry a few times with a short delay; if it still fails, report failed so
+    // the Citadel tab shows a Try again button instead of the old closed view.
+    var PROBE_RETRY_MS = [800, 1600, 3200];
+    function wait(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+    function probeOnce() {
         var status = callable(CALLABLES.status);
-        if (!status) return Promise.resolve(null);
+        if (!status) return Promise.reject(new Error('no callable'));
         return status({}).then(function (r) {
             var d = r && r.data;
-            if (!d || d.success !== true) { _status = { open: false, held: false }; return _status; }
+            if (!d || d.success !== true) throw new Error('bad status');
+            return d;
+        });
+    }
+    function probe(attempt) {
+        attempt = attempt || 0;
+        return probeOnce().then(function (d) {
             applyStatus(d);
             _lastStatus = d;
-            _status = { open: d.open === true, held: d.held === true };
+            _status = { open: d.open === true, held: d.held === true, failed: false };
             return _status;
-        }).catch(function () { _status = { open: false, held: false }; return _status; });
+        }).catch(function () {
+            if (attempt < PROBE_RETRY_MS.length) {
+                return wait(PROBE_RETRY_MS[attempt]).then(function () { return probe(attempt + 1); });
+            }
+            _status = { open: false, held: false, failed: true };
+            return _status;
+        });
     }
+    // Clears a failed answer so the next probe asks the server again.
+    function resetProbe() { if (_status && _status.failed) _status = null; }
     var _lastStatus = null;
 
     function render(body, opt) {
@@ -861,6 +879,7 @@
         CALLABLES: CALLABLES,
         openPremium: openPremium,
         probe: probe,
+        resetProbe: resetProbe,
         get status() { return _status; },
         openQuiz: openQuiz,
         closeQuiz: closeQuiz,

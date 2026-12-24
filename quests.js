@@ -4990,7 +4990,7 @@ function _renderNookHistory() {
 // so a wrong device clock cannot reveal it early. Staging can open early with
 // the server flag; a device cannot.
 var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2893';
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2894';
 function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
@@ -5014,9 +5014,35 @@ function _renderCitadelTab(body) {
     // Everyone, signed out included, asks the server. getCitadelShopStatus
     // answers signed-out visitors with only the open state. The shop shows only
     // when the server says open; otherwise the Citadel Spark view stays.
+    var showFailed = function () {
+        if (body.isConnected === false || window._questHubTab !== 'citadel') return;
+        body.innerHTML = '';
+        var box = document.createElement('div');
+        box.setAttribute('data-cs-load-failed', '1');
+        box.style.cssText = 'text-align:center;padding:32px 16px;';
+        var msg = document.createElement('div');
+        msg.style.cssText = 'font-size:0.95rem;font-weight:700;color:var(--heading);margin-bottom:14px;';
+        msg.textContent = 'The Citadel shop could not load.';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-btn';
+        btn.setAttribute('data-cs-load-retry', '1');
+        btn.textContent = 'Try again';
+        btn.style.cssText = 'padding:10px 22px;border-radius:12px;border:0;font-weight:800;background:#f59e0b;color:#111;cursor:pointer;';
+        btn.addEventListener('click', function () {
+            btn.disabled = true;
+            btn.textContent = 'Loading…';
+            if (window.CitadelShop && window.CitadelShop.resetProbe) window.CitadelShop.resetProbe();
+            _renderCitadelTab(body);
+        });
+        box.appendChild(msg);
+        box.appendChild(btn);
+        body.appendChild(box);
+    };
     var show = function () {
         var st = window.CitadelShop && window.CitadelShop.status;
         if (body.isConnected === false || window._questHubTab !== 'citadel') return;
+        if (st && st.failed === true) { showFailed(); return; }
         // Held after Jan 3 until launchOpen (Phil, Dec 23, 2026): the shop shows
         // its "Opening soon" state instead of the Citadel Spark view.
         if (st && (st.open === true || st.held === true) && typeof window.CitadelShop.render === 'function') {
@@ -5025,8 +5051,10 @@ function _renderCitadelTab(body) {
     };
     _citadelSparkView(body);
     if (window.CitadelShop) {
+        // A failed earlier answer is asked again on the next open.
+        if (window.CitadelShop.resetProbe) window.CitadelShop.resetProbe();
         if (window.CitadelShop.status) { show(); return; }
-        window.CitadelShop.probe().then(show).catch(function () {});
+        window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
         return;
     }
     var s = document.querySelector('script[src="' + CITADEL_SHOP_SRC + '"]');
@@ -5037,8 +5065,10 @@ function _renderCitadelTab(body) {
         document.body.appendChild(s);
     }
     s.addEventListener('load', function () {
-        if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () {});
+        if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
+        else showFailed();
     });
+    s.addEventListener('error', function () { showFailed(); });
 }
 
 // ── CHARITY TAB ──

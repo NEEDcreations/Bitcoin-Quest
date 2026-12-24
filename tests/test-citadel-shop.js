@@ -252,13 +252,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2885 and quests.js loads citadel-shop.js at v2893', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2893'"));
+test('SW is v2894 and quests.js loads citadel-shop.js at v2894', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2894'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2893';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2894';"));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2893'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2894'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
@@ -439,7 +439,50 @@ test('pace: "One part a week" near the weekly limit', () => {
 test('held shop is shown by the Citadel tab (quests.js), closed-before-date stays the Spark view', () => {
     const q = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
     assert.ok(q.includes('st.open === true || st.held === true'), 'tab shows the shop when the server says held');
-    assert.ok(src.includes('_status = { open: d.open === true, held: d.held === true };'), 'probe keeps held');
+    assert.ok(src.includes('_status = { open: d.open === true, held: d.held === true, failed: false };'), 'probe keeps held');
+});
+
+function probeCtx(answers) {
+    const calls = [];
+    const ctx = { window: {}, console, currentUser: null, setTimeout,
+        firebase: { functions: () => ({ httpsCallable: name => () => {
+            calls.push(name);
+            const a = answers.shift();
+            if (a === 'fail') { const e = new Error('Security check did not load.'); e.code = 'app-check-unavailable'; return Promise.reject(e); }
+            return Promise.resolve({ data: a });
+        } }) } };
+    vm.createContext(ctx);
+    vm.runInContext(src, ctx);
+    return { CS: ctx.window.CitadelShop, calls };
+}
+
+test('status call fails early (App Check not ready): probe retries and uses the later open answer', async () => {
+    const t = probeCtx(['fail', 'fail', { success: true, open: true, held: false }]);
+    const st = await t.CS.probe();
+    assert.strictEqual(t.calls.length, 3, 'two retries after the first failure');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(st)), { open: true, held: false, failed: false });
+});
+
+test('status call keeps failing: probe reports failed, not closed, and the next open asks again', async () => {
+    const t = probeCtx(['fail', 'fail', 'fail', 'fail', { success: true, open: true, held: false }]);
+    const st = await t.CS.probe();
+    assert.strictEqual(t.calls.length, 4, 'first call plus three retries');
+    assert.strictEqual(st.failed, true);
+    assert.strictEqual(t.CS.status.failed, true);
+    t.CS.resetProbe();
+    assert.strictEqual(t.CS.status, null, 'failed answer cleared');
+    const again = await t.CS.probe();
+    assert.strictEqual(again.open, true);
+    assert.strictEqual(again.failed, false);
+});
+
+test('Citadel tab shows Try again when the status call failed, never the closed view', () => {
+    const q = read('quests.js');
+    const fn = q.slice(q.indexOf('function _renderCitadelTab(body)'), q.indexOf('// ── CHARITY TAB ──'));
+    assert.ok(fn.includes('st.failed === true) { showFailed(); return; }'));
+    assert.ok(fn.includes("'Try again'") || fn.includes("textContent = 'Try again'"));
+    assert.ok(fn.includes('data-cs-load-retry'));
+    assert.ok(fn.includes('resetProbe'));
 });
 
 (async () => {
