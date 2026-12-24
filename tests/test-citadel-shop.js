@@ -272,7 +272,8 @@ test('Citadel tab keeps the live Citadel Spark view and only asks the server aft
     assert.ok(fn.includes('st.open === true'), 'server open flag decides');
     const spark = q.slice(q.indexOf('function _citadelSparkView(body)'), fnStart);
     assert.ok(spark.includes('window.CitadelSpark.renderTab(body)'));
-    assert.ok(spark.includes('USE XP TO CONSTRUCT YOUR OWN CITADEL'));
+    assert.ok(spark.includes('COLLECT CITADEL PARTS WITH ORANGETIX'));
+    assert.ok(!spark.includes('USE XP'), 'parts take OrangeTix, not XP');
 });
 function fakeDom() {
     function node() {
