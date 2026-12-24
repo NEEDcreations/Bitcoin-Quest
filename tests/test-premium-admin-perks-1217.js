@@ -321,7 +321,7 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     payout.forEach(function (f) {
         // functions/index.js wires the export; that one line is not a read.
         const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/^exports\.getPremiumStatus = premiumFns\.getPremiumStatus;$/m, '');
-        assert.ok(!/premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
+        assert.ok(!/premiumPerks|premiumAccess|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|getPremiumStatus|perkSource|paidActive|adminPerk/.test(src), f + ' must not use admin perk access');
     });
     // claimSats and the other sats claim paths in functions/index.js read no
     // Premium status except the live #543 paid-Premium lifetime check
@@ -385,7 +385,14 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     // local require from functions/index.js, paidPremiumLifetime.js and each
     // payout module, transitively, and scan each reached module for the helper
     // names. Modules that define the perk helpers themselves are the sources.
-    const HELPERS = /premiumPerks|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|perkSource|adminPerk/;
+    // premiumAccess (the file name) counts too, so a require of #509's
+    // premiumAccess.js is caught even on a branch where that file is not present.
+    const HELPERS = /premiumPerks|premiumAccess|hasPremiumPerkAccess|adminGrantsPerk|embersEntitlementFor|perkSource|adminPerk/;
+    const MISSING = {}; // local modules that are required but not in the tree
+    function missingTarget(from, spec) {
+        const t = path.posix.normalize(path.posix.join(path.posix.dirname(from), spec));
+        return [t, t + '.js', t + '/index.js'].some(function (c) { return fs.existsSync(path.join(root, c)); }) ? null : (t.endsWith('.js') ? t : t + '.js');
+    }
     const allFns = files.slice();
     function localRequires(f) {
         const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
@@ -394,7 +401,12 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         let m;
         while ((m = re.exec(src))) {
             let t = path.posix.normalize(path.posix.join(path.posix.dirname(f), m[1]));
+            const before = out.length;
             [t, t + '.js', t + '/index.js'].forEach(function (c) { if (allFns.indexOf(c) !== -1 && out.indexOf(c) === -1) out.push(c); });
+            if (out.length === before && allFns.indexOf(t) === -1) {
+                const mt = missingTarget(f, m[1]);
+                if (mt && out.indexOf(mt) === -1) { MISSING[mt] = true; out.push(mt); }
+            }
         }
         // Dynamic requires built from string pieces: require('./src/' + 'x').
         const dyn = /require\(\s*((?:['"][^'"]*['"]\s*\+\s*)+['"][^'"]*['"])\s*\)/g;
@@ -406,25 +418,155 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         }
         return out;
     }
-    const roots = payout.concat(['functions/src/paidPremiumLifetime.js']);
+    // Dec 23 follow-up: functions/index.js loads almost every module, so using it
+    // as a starting point reached #509's premiumAccess.js (private PvP rooms and
+    // Epoch Pass only) and failed for code no payout path uses. index.js is no
+    // longer a starting point. Its own text and its claimSats/payout bodies are
+    // still checked above; here the modules those bodies use are followed instead.
+    const idxSrc = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
+    const idxBind = {}; // local name in index.js -> required module path
+    idxSrc.split('\n').forEach(function (l) {
+        let m = l.match(/^(?:const|let|var)\s+(\w+)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (m) { idxBind[m[1]] = m[2]; return; }
+        m = l.match(/^(?:const|let|var)\s+\{([^}]*)\}\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (m) m[1].split(',').forEach(function (part) {
+            const n = part.split(':').pop().trim();
+            if (n) idxBind[n] = m[2];
+        });
+    });
+    function resolveFromIndex(spec) {
+        if (!/^\.{1,2}\//.test(spec)) return null;
+        const t = path.posix.normalize(path.posix.join('functions', spec));
+        const hit = [t, t + '.js', t + '/index.js'].filter(function (c) { return allFns.indexOf(c) !== -1; });
+        if (hit.length) return hit[0];
+        const mt = missingTarget('functions/index.js', spec);
+        if (mt) MISSING[mt] = true;
+        return mt;
+    }
+    // Top-level helpers in index.js, each ending at its matching closing brace
+    // (brace counting skips strings, template literals and comments).
+    function matchBrace(src, open) {
+        let depth = 0;
+        for (let i = open; i < src.length; i++) {
+            const c = src[i];
+            if (c === '/' && src[i + 1] === '/') { i = src.indexOf('\n', i); if (i === -1) return src.length; continue; }
+            if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); i = e === -1 ? src.length : e + 1; continue; }
+            if (c === "'" || c === '"' || c === '`') {
+                for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+                continue;
+            }
+            if (c === '{') depth++;
+            else if (c === '}') { depth--; if (depth === 0) return i; }
+        }
+        return src.length;
+    }
+    const idxHelpers = {};
+    const hRe = /^(?:async\s+)?function\s+(\w+)\s*\(/gm;
+    let hm;
+    while ((hm = hRe.exec(idxSrc))) {
+        const open = idxSrc.indexOf('{', hm.index);
+        idxHelpers[hm[1]] = idxSrc.slice(hm.index, open === -1 ? idxSrc.length : matchBrace(idxSrc, open) + 1);
+    }
+    const bodyModules = [];
+    const bodyHelpersSeen = {};
+    function collectBodyModules(label, text) {
+        const code = text.replace(/\/\/.*$/gm, '');
+        (code.match(/\b[A-Za-z_$][\w$]*\b/g) || []).forEach(function (id) {
+            if (idxBind[id]) {
+                const r = resolveFromIndex(idxBind[id]);
+                if (r && bodyModules.indexOf(r) === -1) bodyModules.push(r);
+            } else if (idxHelpers[id] && !bodyHelpersSeen[id] && id !== label) {
+                bodyHelpersSeen[id] = true;
+                collectBodyModules(id, idxHelpers[id]);
+            }
+        });
+        const rq = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+        let q;
+        while ((q = rq.exec(code))) {
+            const r = resolveFromIndex(q[1]);
+            if (r && bodyModules.indexOf(r) === -1) bodyModules.push(r);
+        }
+    }
+    const bodyNames = ['claimSats'].concat((idxSrc.match(/exports\.\w*(?:Sats|withdraw|payout|Faucet)\w*/gi) || []).map(function (x) { return x.replace(/^exports\./, ''); }));
+    let bodiesFound = 0;
+    Array.from(new Set(bodyNames)).forEach(function (n) {
+        const at = idxSrc.search(new RegExp('exports\\.' + n + '\\s*='));
+        if (at === -1) return;
+        bodiesFound++;
+        const next = idxSrc.indexOf('\nexports.', at + 10);
+        collectBodyModules(n, idxSrc.slice(at, next === -1 ? idxSrc.length : next));
+    });
+    assert.ok(bodiesFound >= 1, 'index.js payout bodies found: ' + bodiesFound);
+    assert.ok(bodyModules.length > 0, 'modules used by index.js payout bodies found');
+    const roots = payout.filter(function (f) { return f !== 'functions/index.js'; })
+        .concat(['functions/src/paidPremiumLifetime.js'], bodyModules)
+        .filter(function (f, i, a) { return a.indexOf(f) === i; });
     const seen = {};
+    const via = {}; // module -> list of modules that require it (within this walk)
     const stack = roots.slice();
     while (stack.length) {
         const f = stack.pop();
         if (seen[f]) continue;
+        if (MISSING[f]) { seen[f] = true; continue; }
         seen[f] = true;
-        localRequires(f).forEach(function (d) { if (!seen[d]) stack.push(d); });
+        localRequires(f).forEach(function (d) {
+            (via[d] = via[d] || []).push(f);
+            if (!seen[d]) stack.push(d);
+        });
     }
-    const reached = Object.keys(seen).filter(function (f) { return roots.indexOf(f) === -1; });
+    // #509's premiumAccess.js (and premiumPerks.js through it) may be reached only
+    // through pvpPrivateRooms.js or epochPass.js, which must write no sats or payouts.
+    const ACCESS = 'functions/src/premiumAccess.js';
+    const ACCESS_USERS = ['functions/src/pvpPrivateRooms.js', 'functions/src/epochPass.js'];
+    function reachedOnlyViaAccessUsers(f, trail) {
+        const from = via[f] || [];
+        if (!from.length) return false;
+        return from.every(function (p) {
+            if (ACCESS_USERS.indexOf(p) !== -1) return true;
+            if (p === ACCESS && trail.indexOf(p) === -1) return reachedOnlyViaAccessUsers(p, trail.concat([p]));
+            return false;
+        });
+    }
+    // Starting points that are not payout files themselves (modules an index.js
+    // payout body uses directly) are scanned too, so a body that starts using
+    // premiumAccess.js directly is caught.
+    const reached = Object.keys(seen).filter(function (f) { return payout.indexOf(f) === -1 && f !== 'functions/src/paidPremiumLifetime.js'; });
     assert.ok(reached.length > 0, 'require graph walked');
     reached.forEach(function (f) {
         if (f === 'functions/src/premiumPerks.js') return; // the helper module itself
         // premium.js defines getPremiumStatus and the Embers allowance, which use the
         // admin perk helpers on purpose; payout code must not call into it (checked above).
         if (f === 'functions/src/premium.js') return;
+        if ((f === ACCESS || f === 'functions/src/premiumPerks.js') && reachedOnlyViaAccessUsers(f, [])) return;
+        if (MISSING[f]) {
+            assert.ok(!/premiumAccess|premiumPerks/.test(path.posix.basename(f)), f + ' (reached from payout code, not in tree) must not use admin perk access');
+            return;
+        }
         const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
         assert.ok(!HELPERS.test(src), f + ' (reached from payout code) must not use admin perk access');
         assert.ok(!/getPremiumStatus|paidActive/.test(src) || /^functions\/src\/premium\.js$/.test(f), f + ' (reached from payout code) must not read getPremiumStatus');
+    });
+    // The two allowed users of premiumAccess.js write rooms, Epoch Pass claims,
+    // Embers and cosmetics only: no sats, payouts, withdrawals, faucet records
+    // or sats claim records.
+    ACCESS_USERS.forEach(function (f) {
+        if (!fs.existsSync(path.join(root, f))) return; // not on this branch
+        const src = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+        const cols = [];
+        const cRe = /collection\(\s*([^)]*?)\s*\)/g;
+        let c;
+        while ((c = cRe.exec(src))) cols.push(c[1]);
+        const colConsts = {};
+        const kRe = /(\w+)\s*:\s*['"]([^'"]+)['"]/g;
+        let k;
+        while ((k = kRe.exec(src))) colConsts[k[1]] = k[2];
+        cols.forEach(function (expr) {
+            const lit = expr.match(/^['"]([^'"]+)['"]$/);
+            const name = lit ? lit[1] : (colConsts[expr.replace(/^COL\./, '')] || expr);
+            assert.ok(!/sats|payout|withdraw|faucet|claim_reqs|ledger_sats|ln_|nwc/i.test(name) || /^(epoch_pass_claims)$/.test(name),
+                f + ' must not touch sats or payout collection ' + name);
+        });
+        assert.ok(!/\bsats\b|payout|withdraw|faucet(?!Guard)|nwcUrl|NWCClient/i.test(src), f + ' writes no sats or payouts');
     });
 });
 
