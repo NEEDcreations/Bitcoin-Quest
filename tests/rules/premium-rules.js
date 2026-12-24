@@ -95,6 +95,13 @@ const parts = emu.split(':');
         await expect('read admin audit', function () { return getDoc(doc(me, 'premium_admin_audit', 'a1')); }, false);
         await expect('forge admin audit', function () { return setDoc(doc(me, 'premium_admin_audit', 'a2'), { action: 'restore' }); }, false);
         await expect('set users.premium on own profile', function () { return updateDoc(doc(me, 'users', 'p1'), { premium: { active: true, founders: true } }); }, false);
+        // Premium perks: monthly streak freeze record and Premium / Founders' flair.
+        await expect('self-grant Premium streak freezes (update)', function () { return updateDoc(doc(me, 'users', 'p1'), { premiumStreakFreezes: { month: '2026-12', used: 0 } }); }, false);
+        await expect('reset used Premium streak freezes', function () { return updateDoc(doc(me, 'users', 'p1'), { 'premiumStreakFreezes.used': 0 }); }, false);
+        await expect('self-grant Premium flair', function () { return updateDoc(doc(me, 'users', 'p1'), { premiumFlair: { kind: 'founders', expiresAtMs: null } }); }, false);
+        await expect('self-grant Premium badge list stays blocked', function () { return updateDoc(doc(me, 'users', 'p1'), { visibleBadges: ['premium_member', 'premium_founders'] }); }, false);
+        await expect('plant Premium freezes on profile create', function () { return setDoc(doc(other, 'users', 'p2'), { premiumStreakFreezes: { month: '2026-12', used: 0 }, premiumFlair: { kind: 'premium' } }); }, false);
+        await expect('write Premium flair on public profile', function () { return setDoc(doc(me, 'public_profiles', 'p1'), { premiumFlair: { kind: 'founders' } }, { merge: true }); }, false);
         await expect('control: ordinary own-profile update still works', function () { return updateDoc(doc(me, 'users', 'p1'), { ghostMode: true }); }, true);
     } finally {
         await env.cleanup();
