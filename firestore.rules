@@ -239,7 +239,7 @@ service cloud.firestore {
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',
         'questsPassed', 'lqPassed', 'spinDays', 'spinStreak', 'spinHitRare',
-        'spinClosetAwards', 'tipsVerified', 'tipsSentSats', 'tipsReceived',
+        'spinClosetAwards', 'spinClosetServerPaid', 'tipsVerified', 'tipsSentSats', 'tipsReceived',
         'raidDamageAllTime', 'raidBossesDefeated', 'raidWins', 'streakFreezesUsed',
         'giftsOpened', 'giftShoutoutWon', 'keyPeersDistinct', 'peerKeyCiphers',
         'cipherFullRing', 'cipherSatsPaid', 'cipherBiggestWin', 'cipherSatsBalance', 'peerBestLevel', 'peersAtL3',

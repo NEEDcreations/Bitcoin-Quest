@@ -100,6 +100,11 @@ t('server wires picks; old clients never told closet:true', () => {
     assert.ok(idx.includes('closet: false,'));
     assert.ok(idx.includes('closetServerPick: true,'));
     assert.ok(idx.includes('if (reward.closet) update.spinClosetAwards = admin.firestore.FieldValue.increment(1);'));
+    // Paid marker sits inside the pick's try block, so a failed pick stays owed.
+    const slice = idx.slice(idx.indexOf('nachoClosetCatalog.closetSliceOldItem('), idx.indexOf('} catch (sliceErr)'));
+    assert.ok(slice.includes('update.spinClosetServerPaid = admin.firestore.FieldValue.increment(1);'));
+    assert.strictEqual(idx.split('update.spinClosetServerPaid').length, 2);
+    assert.ok(fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8').includes("'spinClosetAwards', 'spinClosetServerPaid',"));
 });
 t('new client uses server lists, keeps old-server fallback', () => {
     const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');

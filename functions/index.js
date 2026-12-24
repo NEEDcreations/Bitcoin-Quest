@@ -4931,6 +4931,9 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
                     extraTickets += pick.tickets;
                     closetSlice = { kind: 'oldFull', tickets: pick.tickets };
                 }
+                // Marks this win as paid here, so the past-wins grant
+                // (awards - spinClosetServerPaid) never pays it again.
+                update.spinClosetServerPaid = admin.firestore.FieldValue.increment(1);
             } catch (sliceErr) {
                 console.warn('[SPIN] closet slice pick skipped:', sliceErr && sliceErr.message);
             }
