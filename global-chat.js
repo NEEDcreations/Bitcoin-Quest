@@ -2184,8 +2184,67 @@ function bindChatTitleClearance() {
     });
 }
 
+// #17: closing something opened from inside chat must leave chat open on the
+// same tab, at the same scroll position.
+var CHAT_CHILD_IDS = ['userProfileModal', 'chatRulesOverlay', 'dmWindow', 'dmInbox', 'reportModal', 'dmUnblockPrompt', 'dmGifPicker', 'dmImagePreview', 'distressWarning', 'tipOverlay', 'usernameModal'];
+
+function chatChildShown(el) {
+    if (!el) return false;
+    if (el.id === 'usernameModal') return !!(el.classList && el.classList.contains('open'));
+    if (el.style && el.style.display === 'none') return false;
+    return true;
+}
+
+// The topmost open window that sits above the chat panel, or null.
+function chatChildTop() {
+    var best = null, bestZ = -Infinity;
+    for (var i = 0; i < CHAT_CHILD_IDS.length; i++) {
+        var el = document.getElementById(CHAT_CHILD_IDS[i]);
+        if (!chatChildShown(el)) continue;
+        var z = parseInt(el.style && el.style.zIndex, 10);
+        if (isNaN(z)) { try { z = parseInt(window.getComputedStyle(el).zIndex, 10); } catch (e) { z = 0; } }
+        if (isNaN(z)) z = 0;
+        if (!best || z >= bestZ) { best = el; bestZ = z; }
+    }
+    return best;
+}
+
+function chatCloseChild(el) {
+    if (!el) return;
+    if (el.id === 'dmWindow' && typeof window.closeDM === 'function') { window.closeDM(); return; }
+    if (el.id === 'usernameModal') { el.classList.remove('open'); return; }
+    if (el.remove) el.remove();
+}
+
+function bindChatChildKeys() {
+    if (window._chatChildKeysBound) return;
+    window._chatChildKeysBound = true;
+    // Phone Back: app.js closes the chat panel on any back press while it is open.
+    // If a window opened from chat is on top, close only that window, put back the
+    // history entry chat added when it opened, and keep chat as it was.
+    window.addEventListener('popstate', function (e) {
+        if (!_overlayOpen) return;
+        var top = chatChildTop();
+        if (!top) return;
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        chatCloseChild(top);
+        try { history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash); } catch (err) {}
+    }, true);
+    // Escape closes the top window opened from chat (these windows have no Escape
+    // handling of their own). Chat has no Escape close, so it stays open.
+    document.addEventListener('keydown', function (e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        if (!_overlayOpen) return;
+        var top = chatChildTop();
+        if (!top) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        chatCloseChild(top);
+    }, true);
+}
+
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -2251,10 +2310,13 @@ function bindChatOutsideClose() {
         if (!start || !_overlayOpen) return;
         if (start.id != null && e.pointerId != null && e.pointerId !== start.id) return;
         if (chatSurfaceHit(e.target)) return;
+        // Something opened from chat is still on top: this tap belongs to it, not to chat.
+        if (chatChildTop()) return;
         if (Math.abs(e.clientX - start.x) > 10 || Math.abs(e.clientY - start.y) > 10) return;
         if (typeof window.toggleChatOverlay === 'function') window.toggleChatOverlay();
     }, true);
     document.addEventListener('pointercancel', function () { _chatOutside = null; }, true);
+    bindChatChildKeys();
 }
 
 window.toggleChatOverlay = function() {
