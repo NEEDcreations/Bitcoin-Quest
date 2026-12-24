@@ -216,6 +216,7 @@ const TESTS = [
     { name: 'IRL Sync attributes', file: 'test-irl-sync-attrs.js' },
     { name: 'Bitcoin Buddy attributes', file: 'test-bitcoin-buddy-attrs.js' },
     { name: 'Nacho daily Buddy Pool promo', file: 'test-nacho-daily-buddy-promo.js' },
+    { name: 'Bitcoin Buddy matching emulator', file: 'test-buddy-match-emulator.js' },
     { name: 'Lightning tips attributes', file: 'test-lightning-tips-attrs.js' },
     { name: 'Shared escapeHtml', file: 'test-escape-shared.js' },
     { name: 'Shared url check', file: 'test-url-check.js' },
