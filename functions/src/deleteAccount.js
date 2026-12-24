@@ -1409,6 +1409,15 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         documentIdField,
         false
     );
+    // Guilds: seat and Leader handoff, their guild chat messages, invites,
+    // requests, leftover roster rows and rate windows. Before the profile
+    // doc goes, so the users/{uid} removal trigger finds the seat already
+    // released. Both are idempotent, so either order is safe.
+    if (typeof db.runTransaction === 'function') {
+        const guildHandlers = require('./guilds').createGuildHandlers({ db: db });
+        await guildHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
+    }
+
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.
     await deleteUserTree(batcher, db.collection('users').doc(uid), documentIdField);

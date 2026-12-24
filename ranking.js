@@ -515,6 +515,7 @@ var APP_CHECK_CALLABLES = {
     exploreTopicTimer: 1,
     gradeQuest: 1,
     gradeScholarExam: 1,
+    guildAction: 1,
     issueCertificate: 1,
     leaderboardRank: 1,
     linkGuestAccount: 1,
