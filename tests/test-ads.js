@@ -29,6 +29,7 @@ function loadAds(opts) {
         module: { exports: {} },
         exports: {},
         BQ_ADS_NO_BOOT: true,
+        BQ_ADS_VISITOR_ADS: opts.visitorAds === true ? true : undefined,
         BQ_ADS_HOLDOUT_PCT: opts.holdoutPct,
         localStorage: {
             getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
@@ -910,4 +911,86 @@ test('BQ_ADS_TEST_EXPORTS adds fill hooks only when process.versions.node is pre
 Promise.all(pending).then(function () {
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed > 0 ? 1 : 0);
+});
+
+// ===== Ads phase 2 (Dec 23, 2026) =====
+test('phase 2: a former holdout-bucket adult now sees ads by default', function () {
+    const ads = loadAds();
+    const uid = findHoldoutUid(loadAds({ holdoutPct: 20 }), 'p2hold');
+    const d = ads.decide({ user: { uid: uid, over18: true }, surface: 'home', path: '/' });
+    assert.strictEqual(d.show, true);
+    assert.strictEqual(d.experimentGroup, 'ads');
+});
+
+test('phase 2: new spots are ad surfaces for signed-in 18+ adults', function () {
+    const ads = loadAds();
+    ['topic', 'quests', 'nook', 'profile', 'leaderboard', 'topics', 'learn-menu'].forEach(function (s) {
+        const d = ads.decide({ user: { uid: 'p2-adult', over18: true }, surface: 'home', path: '/', phase2Surface: s });
+        assert.strictEqual(d.show, true, s + ' ' + d.reason);
+        assert.strictEqual(d.surface, s);
+    });
+});
+
+test('phase 2: new spots keep Kids, Classroom, Premium, under-18, no-age, TCTV and geo gates', function () {
+    const ads = loadAds();
+    const spots = ['topic', 'quests', 'nook', 'profile', 'leaderboard', 'topics', 'learn-menu'];
+    spots.forEach(function (s) {
+        const base = { surface: 'home', path: '/', phase2Surface: s };
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'k', over18: true, kids: true } }, base)).reason, 'kids', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'c', over18: true, classroom: true } }, base)).reason, 'classroom', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'p', over18: true, premium: { active: true } } }, base)).reason, 'premium', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'u', over18: true, ageUnder18: true } }, base)).reason, 'age', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'n' } }, base)).reason, 'age', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'g', over18: true }, country: 'DE' }, base)).reason, 'geo', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'x', over18: true }, country: '' }, base)).reason, 'geo', s);
+        assert.strictEqual(ads.decide(Object.assign({ user: null }, base)).show, false, s + ' signed-out');
+        assert.strictEqual(ads.decide(Object.assign({ user: { uid: 'an', isAnonymous: true } }, base)).reason, 'guest', s);
+    });
+    assert.strictEqual(ads.decide({ user: { uid: 't', over18: true }, surface: 'timechain-tv', phase2Surface: 'topic' }).reason, 'tctv');
+    const adm = loadAds({ isAdmin: true });
+    assert.strictEqual(adm.decide({ user: { uid: 'a', over18: true, premium: { active: true } }, surface: 'home', phase2Surface: 'quests' }).show, true);
+});
+
+test('phase 2: visitors get no ads while visitor ads are off (default)', function () {
+    const ads = loadAds();
+    const d = ads.decide({ user: null, surface: 'home', path: '/', visitor: 'adult' });
+    assert.strictEqual(d.show, false);
+    assert.strictEqual(d.reason, 'guest');
+    const src = fs.readFileSync(path.join(root, 'ads.js'), 'utf8');
+    assert.ok(src.indexOf('var VISITOR_ADS = false;') !== -1, 'visitor ads default off');
+    assert.ok(src.indexOf('var ADSENSE_DISPLAY_APPROVED = false;') !== -1, 'AdSense display default off');
+    assert.ok(src.indexOf("home: '4710182334'") !== -1, 'known BQ Home AdSense slot id');
+    const ids = src.match(/data-ad-slot="(\d+)"/g) || [];
+    ids.forEach(function (m) { assert.ok(m.indexOf('4710182334') !== -1, 'no invented slot id ' + m); });
+    const units = src.match(/data-aa="' \+ [A-Z_]+/g) || [];
+    assert.ok(src.indexOf("var AADS_UNIT = '2463147';") !== -1, 'only the existing A-ADS unit');
+});
+
+test('phase 2: with visitor ads on, only an "18 or older" answer unlocks visitor ads', function () {
+    const ads = loadAds({ visitorAds: true });
+    const base = { user: null, surface: 'home', path: '/' };
+    const adult = ads.decide(Object.assign({ visitor: 'adult' }, base));
+    assert.strictEqual(adult.show, true);
+    assert.strictEqual(adult.visitor, true);
+    assert.strictEqual(adult.experimentGroup, null, 'visitors are not in the holdout experiment');
+    ['ask', 'later', 'under'].forEach(function (v) {
+        const d = ads.decide(Object.assign({ visitor: v }, base));
+        assert.strictEqual(d.show, false, v);
+    });
+    assert.strictEqual(ads.decide(Object.assign({ visitor: 'under' }, base)).reason, 'age');
+    assert.strictEqual(ads.decide(Object.assign({ visitor: 'adult', country: 'FR' }, base)).reason, 'geo');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'timechain-tv' }).reason, 'tctv');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'wallet' }).reason, 'sensitive');
+    assert.strictEqual(ads.decide({ user: null, visitor: 'adult', surface: 'kids' }).show, false);
+    const spot = ads.decide({ user: null, visitor: 'adult', surface: 'home', phase2Surface: 'nook' });
+    assert.strictEqual(spot.show, true);
+});
+
+test('phase 2: signed-in accounts never use a visitor answer', function () {
+    const ads = loadAds();
+    const d = ads.decide({ user: { uid: 'noage' }, visitor: 'adult', surface: 'home', path: '/' });
+    assert.strictEqual(d.show, false);
+    assert.strictEqual(d.reason, 'age');
+    const u = ads.decide({ user: { uid: 'minor', ageUnder18: true }, visitor: 'adult', surface: 'home', path: '/' });
+    assert.strictEqual(u.show, false);
 });

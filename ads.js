@@ -908,7 +908,7 @@
         var visitorState = null;
         if (guest && P2.visitorAdsOn()) {
             visitorState = P2.visitorAgeState(input);
-        } else if (guest && allowExplicitUser(input) && Object.prototype.hasOwnProperty.call(input, 'visitor')) {
+        } else if (guest && P2.visitorAdsOn() && allowExplicitUser(input) && Object.prototype.hasOwnProperty.call(input, 'visitor')) {
             visitorState = input.visitor || null;
         }
         var visitor = false;
