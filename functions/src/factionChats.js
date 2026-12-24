@@ -623,7 +623,9 @@ function createFactionChatHandlers(deps) {
     }
 
     // A Leader or Officer pick: real account, same faction, not banned, not locked.
-    async function assertPickable(t, faction, targetUid) {
+    // officerRules: the level 10+ and verified email rule is for Officers
+    // only. Leader picks pass false.
+    async function assertPickable(t, faction, targetUid, officerRules) {
         if (typeof targetUid !== 'string' || !UID_RE.test(targetUid)) throw fail('invalid-argument', 'Invalid player.');
         const u = snapData(await t.get(db.collection('users').doc(targetUid)));
         const lock = snapData(await t.get(db.collection('account_locks').doc(targetUid)));
@@ -631,10 +633,12 @@ function createFactionChatHandlers(deps) {
         if (String(u.faction || '') !== faction) throw fail('failed-precondition', 'That player is not in this faction.');
         if (u.banned === true || u.ban_reason) throw fail('failed-precondition', 'That player cannot hold a faction role.');
         if (lock && lock.locked === true) throw fail('failed-precondition', 'That player cannot hold a faction role.');
-        if (playerLevel(u.points) < OFFICER_MIN_LEVEL) throw fail('failed-precondition', 'Officers must be level ' + OFFICER_MIN_LEVEL + ' or higher.');
-        let rec = null;
-        try { rec = await getAuthUser(targetUid); } catch (e) { rec = null; }
-        if (!rec || rec.emailVerified !== true) throw fail('failed-precondition', 'Officers need a verified email.');
+        if (officerRules) {
+            if (playerLevel(u.points) < OFFICER_MIN_LEVEL) throw fail('failed-precondition', 'Officers must be level ' + OFFICER_MIN_LEVEL + ' or higher.');
+            let rec = null;
+            try { rec = await getAuthUser(targetUid); } catch (e) { rec = null; }
+            if (!rec || rec.emailVerified !== true) throw fail('failed-precondition', 'Officers need a verified email.');
+        }
         return u;
     }
     async function assertRealAccount(targetUid) {
@@ -712,7 +716,7 @@ function createFactionChatHandlers(deps) {
             const role = modRole(uid, adminCaller, userFaction, faction, lead, now);
             if (role !== 'leader' && role !== 'admin') throw fail('permission-denied', 'Only this month\'s faction Leader can choose Officers.');
             const picked = {};
-            for (let i = 0; i < pickUids.length; i++) picked[pickUids[i]] = await assertPickable(t, faction, pickUids[i]);
+            for (let i = 0; i < pickUids.length; i++) picked[pickUids[i]] = await assertPickable(t, faction, pickUids[i], true);
             const officers = Array.isArray(lead.officers) ? lead.officers.slice() : [];
             const next = mutate.apply(officers, lead, picked, now);
             applyRate(t, rate, now)();
@@ -771,8 +775,92 @@ function createFactionChatHandlers(deps) {
         });
     }
 
+    // Admin Leader panel: last month's top player per faction, from the
+    // server-only monthly save faction_month_top/{periodKey}. The save's
+    // periodKey is the UTC month that closed (YYYY-Mmm). The monthly reset
+    // runs at 00:00 UTC on the 1st (7 PM ET on the last day), while Leader
+    // months are ET months, so the save for ET month K is keyed by K - 1 and
+    // is offered for K from the reset until K ends.
+    const FACTION_MONTH_TOP = 'faction_month_top';
+    function periodKeyBefore(leaderMonth) {
+        let y = Number(leaderMonth.slice(0, 4));
+        let m = Number(leaderMonth.slice(5, 7)) - 1;
+        if (m < 1) { m = 12; y -= 1; }
+        return y + '-M' + String(m).padStart(2, '0');
+    }
+
+    // Same checks setLeader applies, read outside a transaction.
+    async function leaderRefusal(faction, targetUid) {
+        if (typeof targetUid !== 'string' || !UID_RE.test(targetUid)) return 'invalid player';
+        try { await assertRealAccount(targetUid); } catch (e) { return 'not a signed-in account or deleted'; }
+        const u = snapData(await db.collection('users').doc(targetUid).get());
+        const lock = snapData(await db.collection('account_locks').doc(targetUid).get());
+        if (!u) return 'account deleted';
+        if (String(u.faction || '') !== faction) return 'left the faction';
+        if (u.banned === true || u.ban_reason) return 'banned';
+        if (lock && lock.locked === true) return 'account locked';
+        return '';
+    }
+
+    async function actLeaderCandidates(uid, data, context) {
+        if (!isAdminCtx(context)) throw fail('permission-denied', 'Admins only.');
+        const now = nowMs();
+        const cur = monthKeyOf(now);
+        let months;
+        if (data.month == null || data.month === '') months = [cur, nextMonthKey(cur)];
+        else months = [resolveMonth(data.month, now)];
+        const factions = data.faction ? [requireFaction(data.faction)] : Object.keys(FACTION_IDS);
+        const out = { ok: true, months: [] };
+        for (let k = 0; k < months.length; k++) {
+            const key = months[k];
+            const periodKey = periodKeyBefore(key);
+            const save = snapData(await db.collection(FACTION_MONTH_TOP).doc(periodKey).get());
+            const entry = { month: key, periodKey: periodKey, saved: !!save, factions: {} };
+            for (let f = 0; f < factions.length; f++) {
+                const faction = factions[f];
+                const lead = snapData(await leadRef(faction, key).get());
+                const res = {
+                    currentLeader: lead && lead.leaderUid ? { uid: String(lead.leaderUid), name: String(lead.leaderName || '') } : null,
+                    saved: !!save,
+                    pick: null,
+                    skipped: [],
+                    checked: 0,
+                };
+                const list = save && save.factions && Array.isArray(save.factions[faction]) ? save.factions[faction].slice(0, 10) : [];
+                for (let i = 0; i < list.length; i++) {
+                    const row = list[i] || {};
+                    res.checked++;
+                    const why = await leaderRefusal(faction, row.uid);
+                    const info = {
+                        rank: i + 1, name: String(row.name || 'Player'),
+                        ghostMode: row.ghostMode === true, bannedAtSave: row.banned === true, lockedAtSave: row.locked === true,
+                    };
+                    if (why) { res.skipped.push(Object.assign(info, { reason: why })); continue; }
+                    const u = snapData(await db.collection('users').doc(row.uid).get()) || {};
+                    let rec = null;
+                    try { rec = await getAuthUser(row.uid); } catch (e) { rec = null; }
+                    res.pick = {
+                        uid: row.uid,
+                        name: safeUsername(u),
+                        rank: i + 1,
+                        monthlyXP: Number(row.monthlyXP) || 0,
+                        ghostMode: row.ghostMode === true,
+                        level: playerLevel(u.points),
+                        emailVerified: !!(rec && rec.emailVerified === true),
+                        alreadyLeader: !!(lead && lead.leaderUid === row.uid),
+                    };
+                    break;
+                }
+                entry.factions[faction] = res;
+            }
+            out.months.push(entry);
+        }
+        return out;
+    }
+
     const ACTIONS = {
         status: actStatus,
+        leaderCandidates: actLeaderCandidates,
         send: actSend,
         react: actReact,
         delete: actDelete,

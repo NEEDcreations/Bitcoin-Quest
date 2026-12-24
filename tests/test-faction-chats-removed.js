@@ -157,7 +157,7 @@ function world(opts) {
     const o = opts || {};
     const init = {};
     const extraPeople = o.people || {};
-    // Officer and Leader picks need level 10+ (server points) and a verified email.
+    // Officer picks need level 10+ (server points) and a verified email.
     Object.keys(PEOPLE).forEach(function (uid) { init['users/' + uid] = Object.assign({ points: 6102 }, PEOPLE[uid]); });
     Object.keys(extraPeople).forEach(function (uid) { init['users/' + uid] = extraPeople[uid]; });
     Object.assign(init, o.seed || {});
@@ -307,11 +307,117 @@ function officersOf(w) {
         assert.deepStrictEqual(officersOf(w), []);
     });
 
-    await test('setLeader uses the same check: a level 9 or unverified Leader pick is refused', async function () {
-        const w = world({ people: people, unverified: ['unver0000001'] });
-        await rejects(w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'lvlNine0001' }), 'failed-precondition', /level 10/);
-        await rejects(w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'unver0000001' }), 'failed-precondition', /verified email/);
-        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'okLvl000001' });
+    await test('Leaders keep the other checks only: a level 9 player with no verified email can be Leader, but not Officer', async function () {
+        const w = world({ people: Object.assign({}, people, { lowUnver001: { username: 'LowUnverified', faction: HB, points: 2140 } }), unverified: ['lowUnver001', 'unver0000001'] });
+        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'lowUnver001' });
+        assert.strictEqual(w.store['faction_leadership/' + HB + '__2027-01'].leaderUid, 'lowUnver001');
+        await rejects(w.act(ctx('lowUnver001'), { action: 'setOfficers', uids: ['lvlNine0001', 'off1Hornet'] }), 'failed-precondition', /level 10/);
+        await rejects(w.act(adminCtx(), { action: 'addOfficer', faction: HB, uid: 'lvlNine0001' }), 'failed-precondition', /level 10/);
+        await rejects(w.act(adminCtx(), { action: 'setOfficers', faction: HB, uids: ['unver0000001', 'off1Hornet'] }), 'failed-precondition', /verified email/);
+        await rejects(w.act(adminCtx(), { action: 'addOfficer', faction: HB, uid: 'unver0000001' }), 'failed-precondition', /verified email/);
+        // Leaders still need the other checks.
+        w.store['users/lowUnver001'].faction = BG;
+        await rejects(w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'lowUnver001' }), 'failed-precondition', /not in this faction/);
+    });
+
+    // ---------- admin Leader panel ----------
+    const DEC31_8PM = Date.UTC(2027, 0, 1, 1, 0, 0);   // Dec 31, 2026 8:00 PM ET (after the 7 PM ET reset)
+    const JAN1_1AM = Date.UTC(2027, 0, 1, 6, 0, 0);    // Jan 1, 2027 1:00 AM ET
+    function row(uid, name, xp, extra) { return Object.assign({ uid: uid, name: name, monthlyXP: xp, faction: HB, qualifies: true, banned: false, locked: false, ghostMode: false }, extra || {}); }
+    function panelWorld(opts) {
+        const o = opts || {};
+        const people2 = {
+            topNever001: { username: 'NeverPosted', faction: HB, points: 100 },
+            topBanned01: { username: 'TopBanned', faction: HB, points: 9000, banned: true },
+            topLeft0001: { username: 'TopLeft', faction: BG, points: 9000 },
+            topGhost001: { username: 'TopGhost', faction: HB, points: 8000 },
+        };
+        const seed = {};
+        if (o.save !== false) {
+            seed['faction_month_top/2026-M12'] = { periodKey: '2026-M12', savedAt: 1, factions: {
+                cyber_hornets: o.hornets || [row('topBanned01', 'TopBanned', 500), row('topLeft0001', 'TopLeft', 400), row('topNever001', 'NeverPosted', 300, { ghostMode: !!o.ghost }), row('leadHornet', 'LeadHornet', 200)],
+                honey_badgers: o.badgers || [row('leadBadger', 'LeadBadger', 700, { faction: BG })],
+            } };
+        }
+        return world({ now: o.now || DEC31_8PM, people: people2, seed: seed, unverified: ['topNever001'] });
+    }
+    function jan(out) { return out.months.filter(function (m) { return m.month === '2027-01'; })[0]; }
+
+    await test('Leader panel: December save offered for January before midnight ET on Jan 1 (Dec 31 evening)', async function () {
+        const w = panelWorld();
+        const out = await w.act(adminCtx(), { action: 'leaderCandidates' });
+        assert.deepStrictEqual(out.months.map(function (m) { return m.month; }), ['2026-12', '2027-01']);
+        const j = jan(out);
+        assert.strictEqual(j.periodKey, '2026-M12');
+        assert.strictEqual(j.saved, true);
+        assert.strictEqual(j.factions[HB].pick.uid, 'topNever001', 'never posted player offered');
+        assert.strictEqual(j.factions[BG].pick.uid, 'leadBadger');
+    });
+
+    await test('Leader panel: same December save offered for January after midnight ET on Jan 1', async function () {
+        const w = panelWorld({ now: JAN1_1AM });
+        const out = await w.act(adminCtx(), { action: 'leaderCandidates' });
+        assert.deepStrictEqual(out.months.map(function (m) { return m.month; }), ['2027-01', '2027-02']);
+        assert.strictEqual(jan(out).periodKey, '2026-M12');
+        assert.strictEqual(jan(out).factions[HB].pick.uid, 'topNever001');
+    });
+
+    await test('Leader panel: skips show why; level and email are info only; ghost mode shown to admin', async function () {
+        const w = panelWorld({ ghost: true });
+        const f = jan(await w.act(adminCtx(), { action: 'leaderCandidates' })).factions[HB];
+        assert.deepStrictEqual(f.skipped.map(function (x) { return x.reason; }), ['banned', 'left the faction']);
+        assert.strictEqual(f.pick.rank, 3);
+        assert.strictEqual(f.pick.ghostMode, true);
+        assert.strictEqual(f.pick.level, 2);
+        assert.strictEqual(f.pick.emailVerified, false);
+        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: f.pick.uid, month: '2027-01' });
+        assert.strictEqual(w.store['faction_leadership/' + HB + '__2027-01'].leaderUid, 'topNever001');
+    });
+
+    await test('Leader panel: no save, empty faction, all 10 not qualifying, deleted player', async function () {
+        let w = panelWorld({ save: false });
+        let j = jan(await w.act(adminCtx(), { action: 'leaderCandidates' }));
+        assert.strictEqual(j.saved, false);
+        assert.strictEqual(j.factions[HB].pick, null);
+        w = panelWorld({ badgers: [] });
+        j = jan(await w.act(adminCtx(), { action: 'leaderCandidates' }));
+        assert.strictEqual(j.factions[BG].checked, 0);
+        assert.strictEqual(j.factions[BG].pick, null);
+        assert.ok(j.factions[HB].pick);
+        const ten = [];
+        for (let i = 0; i < 10; i++) ten.push(row('topBanned01', 'TopBanned', 100 - i));
+        w = panelWorld({ hornets: ten });
+        j = jan(await w.act(adminCtx(), { action: 'leaderCandidates' }));
+        assert.strictEqual(j.factions[HB].pick, null);
+        assert.strictEqual(j.factions[HB].skipped.length, 10);
+        w = panelWorld({ hornets: [row('deletedUid1', 'GonePlayer', 900), row('topNever001', 'NeverPosted', 300)] });
+        j = jan(await w.act(adminCtx(), { action: 'leaderCandidates' }));
+        assert.strictEqual(j.factions[HB].skipped[0].reason, 'not a signed-in account or deleted');
+        assert.strictEqual(j.factions[HB].pick.uid, 'topNever001');
+    });
+
+    await test('Leader panel: Leader already set is shown; same pick flagged alreadyLeader', async function () {
+        const w = panelWorld();
+        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'leadHornet', month: '2027-01' });
+        let f = jan(await w.act(adminCtx(), { action: 'leaderCandidates' })).factions[HB];
+        assert.strictEqual(f.currentLeader.uid, 'leadHornet');
+        assert.strictEqual(f.pick.alreadyLeader, false);
+        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'topNever001', month: '2027-01' });
+        await w.act(adminCtx(), { action: 'setLeader', faction: HB, uid: 'topNever001', month: '2027-01' });
+        f = jan(await w.act(adminCtx(), { action: 'leaderCandidates' })).factions[HB];
+        assert.strictEqual(f.currentLeader.uid, 'topNever001');
+        assert.strictEqual(f.pick.alreadyLeader, true);
+    });
+
+    await test('Leader panel: non-admin refused, and status for players never carries the save', async function () {
+        const w = panelWorld();
+        // Before Jan 3 a non-admin is stopped by the launch gate; after it, by the admin check.
+        await rejects(w.act(ctx('memHornet1'), { action: 'leaderCandidates' }), 'failed-precondition');
+        w.setNow(fc.LAUNCH_MS + 1000);
+        await rejects(w.act(ctx('leadHornet'), { action: 'leaderCandidates' }), 'permission-denied');
+        await rejects(w.act(ctx('memHornet1'), { action: 'leaderCandidates' }), 'permission-denied');
+        const st = await w.act(adminCtx(), { action: 'status' });
+        assert.strictEqual(JSON.stringify(st).indexOf('ghostMode'), -1);
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

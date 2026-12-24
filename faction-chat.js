@@ -54,7 +54,7 @@
     }
     function canOpen(f) { return channels().indexOf(f) !== -1; }
 
-    var st = { faction: '', pane: null, surface: '', unsub: null, pinUnsub: null, msgs: [], pin: null, status: null, replyTo: null, busy: false, managing: false, picks: {} };
+    var st = { faction: '', pane: null, surface: '', unsub: null, pinUnsub: null, msgs: [], pin: null, status: null, replyTo: null, busy: false, managing: false, picks: {}, leaderPanel: false, leaderData: null, leaderBusy: false };
 
     function el(tag, attrs, text) {
         var n = document.createElement(tag);
@@ -198,7 +198,85 @@
             box.appendChild(mb);
             if (st.managing) box.appendChild(officerPanel(l));
         }
+        if (isAdmin()) {
+            var lb = el('button', { type: 'button', style: 'align-self:flex-start;padding:4px 10px;border-radius:8px;border:1px solid var(--border);background:rgba(255,255,255,0.04);color:var(--text);font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;' }, st.leaderPanel ? 'Close Leader picks' : '👑 Leader picks from last month');
+            lb.addEventListener('click', function () {
+                st.leaderPanel = !st.leaderPanel;
+                if (st.leaderPanel) loadLeaderPicks(); else paint();
+            });
+            box.appendChild(lb);
+            if (st.leaderPanel) box.appendChild(leaderPickPanel());
+        }
         return box;
+    }
+
+    // Admins: last month's top player of this faction, from the server-only
+    // monthly save, rechecked live by the server. Level and email status are
+    // shown for information only.
+    function loadLeaderPicks() {
+        st.leaderData = null;
+        paint();
+        return call('leaderCandidates', { faction: st.faction }).then(function (out) {
+            st.leaderData = out || { failed: true };
+            if (st.leaderPanel) paint();
+        });
+    }
+
+    function leaderPickPanel() {
+        var p = el('div', { style: 'border:1px solid var(--border);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;font-size:0.72rem;' });
+        var d = st.leaderData;
+        if (!d) { p.appendChild(el('div', null, 'Loading...')); return p; }
+        if (d.failed || !Array.isArray(d.months)) { p.appendChild(el('div', null, 'Could not load last month\'s top players.')); return p; }
+        d.months.forEach(function (mo) {
+            var f = (mo.factions || {})[st.faction];
+            if (!f) return;
+            var box = el('div', { style: 'display:flex;flex-direction:column;gap:3px;padding-top:4px;border-top:1px solid var(--border);' });
+            box.appendChild(el('div', { style: 'font-weight:800;color:var(--heading);' }, 'Leader for ' + mo.month));
+            box.appendChild(el('div', null, f.currentLeader ? ('Current Leader: ' + f.currentLeader.name) : 'No Leader set for this month yet.'));
+            if (!mo.saved) {
+                box.appendChild(el('div', null, 'No top players saved for ' + mo.periodKey + ' yet.'));
+            } else if (!f.checked) {
+                box.appendChild(el('div', null, 'No players saved for this faction last month.'));
+            } else if (!f.pick) {
+                box.appendChild(el('div', null, 'None of the top ' + f.checked + ' can be Leader now.'));
+            }
+            (f.skipped || []).forEach(function (x) {
+                var flags = [];
+                if (x.ghostMode) flags.push('ghost mode');
+                if (x.bannedAtSave) flags.push('banned at save');
+                if (x.lockedAtSave) flags.push('locked at save');
+                box.appendChild(el('div', { style: 'color:var(--text-muted);' }, 'Skipped #' + x.rank + ' ' + x.name + ': ' + x.reason + '.' + (flags.length ? ' (' + flags.join(', ') + ')' : '')));
+            });
+            if (f.pick) {
+                var pk = f.pick;
+                var line = el('div', { style: 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;' });
+                line.appendChild(el('span', null, 'Top eligible: #' + pk.rank));
+                line.appendChild(nameEl(pk.name));
+                line.appendChild(el('span', null, '· ' + pk.monthlyXP + ' XP last month · level ' + pk.level + ' · email ' + (pk.emailVerified ? 'verified' : 'not verified')));
+                if (pk.ghostMode) line.appendChild(el('span', { style: 'color:#f59e0b;font-weight:700;' }, '· ghost mode'));
+                box.appendChild(line);
+                if (pk.alreadyLeader) {
+                    box.appendChild(el('div', null, 'Already the Leader for this month.'));
+                } else {
+                    var b = smallBtn('👑 Make Leader', 'Make Leader', function () {
+                        if (st.leaderBusy) return;
+                        var msg = 'Make ' + pk.name + ' the ' + FACTIONS[st.faction].short + ' Leader for ' + mo.month + '?';
+                        if (f.currentLeader) msg = 'Replace ' + f.currentLeader.name + ' as the ' + FACTIONS[st.faction].short + ' Leader for ' + mo.month + ' with ' + pk.name + '?';
+                        if (!window.confirm(msg)) return;
+                        st.leaderBusy = true;
+                        b.disabled = true;
+                        call('setLeader', { faction: st.faction, uid: pk.uid, month: mo.month }).then(function (o) {
+                            st.leaderBusy = false;
+                            if (o) { toast('Leader set.'); refreshStatus(); }
+                            loadLeaderPicks();
+                        });
+                    });
+                    box.appendChild(b);
+                }
+            }
+            p.appendChild(box);
+        });
+        return p;
     }
 
     // Leader (or admin): remove Officers one by one, or pick 2-5 from recent
