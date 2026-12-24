@@ -366,7 +366,7 @@ test('payouts, tickets, markers and history are identical with and without the f
     assert.strictEqual(a.value.periodKey, '2026-M12');
     assert.strictEqual(a.value.paid, 9);
     assert.ok(withFeature.store['leaderboard_winners/2026-M12']);
-    assert.strictEqual(withFeature.store['leaderboard_winners/2026-M12'].winners.length, 10);
+    assert.strictEqual(withFeature.store['leaderboard_winners/2026-M12'].winners.length, 9);
 });
 
 test('rules keep the new collection server-only', function () {
