@@ -496,6 +496,9 @@ const BADGE_DEFS = [
     { id: 'combo_legend', name: 'Legend Mode',  emoji: '🏆', desc: 'Hit all 8 features in one session',        check: () => localStorage.getItem('btc_badge_earned_combo_legend') === '1', pts: 250 },
 
     // ---- Weekly Community Challenge ----
+    // Premium perks. Server-granted only; shown when visibleBadges has the id.
+    { id: 'premium_member', name: 'Premium', emoji: '⭐', desc: 'Bitcoin Quest Premium member', check: () => false, pts: 0 },
+    { id: 'premium_founders', name: "Founders'", emoji: '🏆', desc: "Founders' Lifetime member", check: () => false, pts: 0 },
     { id: 'weekly_hero',  name: 'Community Hero', emoji: '⚡', desc: 'Participated in a weekly community challenge', check: () => localStorage.getItem('btc_badge_earned_weekly_hero') === '1', pts: 100 },
 
     // ---- Badge Set Completion Bonuses (hidden until earned) ----
