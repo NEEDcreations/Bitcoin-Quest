@@ -56,6 +56,7 @@ function memDb(initial) {
     function collection(collPath) {
         const q = query(collPath, [], 0);
         q.doc = function (id) { return docRef(collPath + '/' + (id || ('auto' + (++autoId)))); };
+        q.get = async function () { return runQuery(store, q); };
         return q;
     }
     function runQuery(snapStore, q) {
@@ -155,7 +156,8 @@ const PEOPLE = {
 function world(opts) {
     const o = opts || {};
     const init = {};
-    Object.keys(PEOPLE).forEach(function (uid) { init['users/' + uid] = PEOPLE[uid]; });
+    // Officer and Leader picks need level 10+ (server points) and a verified email.
+    Object.keys(PEOPLE).forEach(function (uid) { init['users/' + uid] = Object.assign({ points: 6102 }, PEOPLE[uid]); });
     Object.assign(init, o.seed || {});
     const mem = memDb(init);
     let clock = o.now || JAN10;
@@ -169,7 +171,7 @@ function world(opts) {
         getAuthUser: async function (uid) {
             if (uid === 'anonUid0001') return { uid: uid, providerData: [] };
             if (!PEOPLE[uid]) throw new Error('no user');
-            return { uid: uid, providerData: [{ providerId: 'google.com' }] };
+            return { uid: uid, providerData: [{ providerId: 'google.com' }], emailVerified: true };
         },
     });
     return {
@@ -341,7 +343,7 @@ async function post(w, uid, f, text, c) {
         await w.act(adminCtx(), { action: 'setLeader', faction: BG, uid: 'leadBadger' });
         await rejects(w.act(adminCtx(), { action: 'setOfficers', uids: ['memBadger1', 'leadBadger'] }), 'invalid-argument');
         await rejects(w.act(adminCtx(), { action: 'setOfficers', faction: BG, uids: ['memBadger1', 'memHornet1'] }), 'failed-precondition');
-        w.store['users/badgerTwo1'] = user('BadgerTwo', BG);
+        w.store['users/badgerTwo1'] = user('BadgerTwo', BG, { points: 6102 });
         PEOPLE.badgerTwo1 = w.store['users/badgerTwo1'];
         const r = await w.act(adminCtx(), { action: 'setOfficers', faction: BG, uids: ['memBadger1', 'badgerTwo1'] });
         assert.strictEqual(r.officerCount, 2);

@@ -660,6 +660,17 @@ function makeSeedGuardServer(deps) {
         return firstError;
     }
 
+    // A removed or hidden faction chat message must not stay visible through
+    // its pin copy or the quotes on replies. Runs after every drop, including
+    // repeats, and is safe to run twice. A failure is thrown so the retry
+    // finishes it. Only faction chat message paths are touched.
+    async function scrubFactionCopies(channel, paths) {
+        if (channel !== 'faction_chat' && channel !== 'global_chat' && channel !== 'announcements') return;
+        const list = (paths || []).filter(function (p) { return typeof p === 'string' && p; });
+        if (!list.length) return;
+        await require('./factionChats').scrubRemovedPaths(db, list);
+    }
+
     // ctx: { channel: 'global_chat'|'dm'|'dm_preview', ref, data, senderUid,
     //        recipientUid, convoRef (dm), ids: [..] }
     async function handleMessage(ctx) {
@@ -769,6 +780,7 @@ function makeSeedGuardServer(deps) {
         if (inc.locksDone && inc.alerted) {
             const removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
             if (removeError || dropError) throw removeError || dropError;
+            await scrubFactionCopies(channel, postedPaths(inc, ctx, windowInfo));
             return { hit: true, redacted: true, removed: true, repeat: true };
         }
         // The event no longer carries the phrase (already deleted, or hidden
@@ -780,6 +792,9 @@ function makeSeedGuardServer(deps) {
         // A post still stored, or a preview that must be cleaned before that
         // post can be deleted: retry before locking or alerting.
         if (dropHeld) throw dropError || new Error('seed phrase post still stored');
+        if (scan.hits.length || windowInfo) {
+            await scrubFactionCopies(channel, windowInfo ? windowInfo.refs : postedPaths(inc, ctx, null));
+        }
 
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;

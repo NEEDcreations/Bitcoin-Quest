@@ -3387,7 +3387,8 @@ service cloud.firestore {
     }
     function fcLaunched() {
       return request.time >= timestamp.value('2027-01-03T05:00:00Z')
-        || (exists(/databases/$(database)/documents/faction_chat_meta/preview)
+        || (request.auth.token.aud == 'bitcoin-quest-staging'
+            && exists(/databases/$(database)/documents/faction_chat_meta/preview)
             && get(/databases/$(database)/documents/faction_chat_meta/preview).data.get('enabled', false) == true);
     }
     function fcMember(faction) {

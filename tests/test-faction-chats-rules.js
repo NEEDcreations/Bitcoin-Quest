@@ -77,8 +77,13 @@ async function main() {
         projectId: 'demo-fchat-rules',
         firestore: { rules: rules, host: host[0], port: Number(host[1]) },
     });
+    // Default contexts carry the staging project as the token audience, so the
+    // preview flag applies to them. Live-audience contexts are made below.
     function as(uid, extra) {
-        return env.authenticatedContext(uid, Object.assign({ firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
+        return env.authenticatedContext(uid, Object.assign({ aud: 'bitcoin-quest-staging', firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
+    }
+    function asLive(uid, extra) {
+        return env.authenticatedContext(uid, Object.assign({ aud: 'bitcoin-education-archive', firebase: { sign_in_provider: 'google.com' } }, extra || {})).firestore();
     }
     const HB = 'cyber_hornets';
     const BG = 'honey_badgers';
@@ -196,6 +201,43 @@ async function main() {
         await assertFails(getDoc(doc(hMem, 'faction_leadership/' + HB + '__2027-01')));
         await assertSucceeds(getDocs(bMsgs(hMem)));
     });
+    // ---- Preview flag is bound to the staging project ----
+    await seed(true);
+    if (!live) {
+        await check('preview flag on, live-project token: players still cannot read faction chats, pins or leadership', async function () {
+            const lh = asLive('hLead');
+            const lm = asLive('hMem');
+            const lb = asLive('bMem');
+            await assertFails(getDocs(hMsgs(lm)));
+            await assertFails(getDoc(doc(lm, 'faction_chats/' + HB + '/messages/h1')));
+            await assertFails(getDoc(doc(lh, 'faction_chats/' + HB)));
+            await assertFails(getDoc(doc(lh, 'faction_leadership/' + HB + '__2027-01')));
+            await assertFails(getDocs(bMsgs(lb)));
+        });
+        await check('preview flag on, token with no audience claim: still denied', async function () {
+            const nm = env.authenticatedContext('hMem', { firebase: { sign_in_provider: 'google.com' } }).firestore();
+            await assertFails(getDocs(hMsgs(nm)));
+        });
+    }
+    await check('preview flag on, staging token: member reads own faction chat only', async function () {
+        await assertSucceeds(getDocs(hMsgs(hMem)));
+        await assertFails(getDocs(bMsgs(hMem)));
+    });
+    await check('preview flag on, live-project admin token still reads', async function () {
+        await assertSucceeds(getDocs(hMsgs(asLive('root', { admin: true }))));
+    });
+    await seed(false);
+    if (!live) {
+        await check('no preview flag, staging token: players cannot read before launch (date gate unchanged)', async function () {
+            await assertFails(getDocs(hMsgs(hMem)));
+            await assertFails(getDoc(doc(hMem, 'faction_chats/' + HB)));
+            await assertFails(getDocs(bMsgs(asLive('bMem'))));
+        });
+    }
+    await check('no preview flag: admins still read', async function () {
+        await assertSucceeds(getDocs(hMsgs(adminDb)));
+    });
+
     await check('preview flag disabled: back to admin-only before launch', async function () {
         await env.withSecurityRulesDisabled(async function (ctx) { await setDoc(doc(ctx.firestore(), 'faction_chat_meta/preview'), { enabled: false }); });
         if (!live) await assertFails(getDocs(bMsgs(bMem)));

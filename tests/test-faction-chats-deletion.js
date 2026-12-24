@@ -198,12 +198,13 @@ const PEOPLE = {
 function world(opts) {
     const o = opts || {};
     const init = {};
-    Object.keys(PEOPLE).forEach(function (uid) { init['users/' + uid] = PEOPLE[uid]; });
+    // Officer and Leader picks need level 10+ (server points) and a verified email.
+    Object.keys(PEOPLE).forEach(function (uid) { init['users/' + uid] = Object.assign({ points: 6102 }, PEOPLE[uid]); });
     const db = memDb(init);
     const h = fc.createFactionChatHandlers({
         db: db, admin: admin, nowMs: function () { return AFTER; },
         projectId: o.projectId === undefined ? 'bitcoin-education-archive' : o.projectId,
-        getAuthUser: async function (uid) { return { uid: uid, providerData: [{ providerId: 'google.com' }] }; },
+        getAuthUser: async function (uid) { return { uid: uid, providerData: [{ providerId: 'google.com' }], emailVerified: true }; },
     });
     return {
         db: db, store: db.store, h: h,
@@ -363,6 +364,68 @@ async function withLeadership(w) {
         assert.ok(/match \/faction_chat_meta\/\{docId\} \{\s*allow read, write: if false;/.test(rules), 'clients denied on preview flag');
         const idx = require('fs').readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
         assert.ok(!/faction_chat_meta/.test(idx), 'index.js writes preview flag elsewhere');
+    });
+
+    await test('orphan quote matches the quoted author uid even after that player renamed', async function () {
+        const w = world();
+        const M = 'faction_chats/' + HB + '/messages/';
+        w.store[M + 'gone1'] = undefined; delete w.store[M + 'gone1'];
+        w.store[M + 'q1'] = { uid: 'memHornet2', name: 'MemberTwo', text: 'reply', replyTo: 'gone1', replyToUid: 'memHornet1', replyToName: 'OldNameOne', replyToText: 'old quote' };
+        w.store[M + 'q2'] = { uid: 'memHornet2', name: 'MemberTwo', text: 'reply', replyTo: 'gone2', replyToUid: 'memHornet2', replyToName: 'MemberHornet', replyToText: 'someone else' };
+        await w.purge('memHornet1');
+        assert.strictEqual(w.store[M + 'q1'].replyToText, '[deleted]', 'uid match wins over a renamed name');
+        assert.strictEqual(w.store[M + 'q2'].replyToText, 'someone else', 'a quote with another uid is not touched by a name match');
+    });
+
+    await test('older orphan quote with no uid still matches by name', async function () {
+        const w = world();
+        const M = 'faction_chats/' + HB + '/messages/';
+        w.store[M + 'q3'] = { uid: 'memHornet2', name: 'MemberTwo', text: 'reply', replyTo: 'gone3', replyToName: 'MemberHornet', replyToText: 'old quote' };
+        await w.purge('memHornet1');
+        assert.strictEqual(w.store[M + 'q3'].replyToText, '[deleted]');
+    });
+
+    await test('orphan pin matches the pinned author uid; a same-name pin by another uid stays', async function () {
+        const w = world();
+        w.store['faction_chats/' + HB] = { pin: { msgId: 'goneP', uid: 'memHornet1', name: 'OldNameOne', text: 'pinned' } };
+        await w.purge('memHornet1');
+        assert.ok(!w.store['faction_chats/' + HB].pin, 'orphan pin cleared by uid');
+        const w2 = world();
+        w2.store['faction_chats/' + HB] = { pin: { msgId: 'goneQ', uid: 'memHornet2', name: 'MemberHornet', text: 'pinned' } };
+        await w2.purge('memHornet1');
+        assert.ok(w2.store['faction_chats/' + HB].pin, 'pin of another uid kept');
+    });
+
+    await test('older orphan pin with no uid still matches by name', async function () {
+        const w = world();
+        w.store['faction_chats/' + HB] = { pin: { msgId: 'goneR', name: 'MemberHornet', text: 'pinned' } };
+        await w.purge('memHornet1');
+        assert.ok(!w.store['faction_chats/' + HB].pin);
+    });
+
+    await test('a message posted while deletion runs is removed by the second pass after the profile is gone', async function () {
+        const w = world();
+        const M = 'faction_chats/' + HB + '/messages/';
+        await post(w, 'memHornet1', HB, 'early');
+        let injected = false;
+        const origBatch = w.db.batch;
+        w.db.batch = function () {
+            const b = origBatch();
+            const d = b.delete;
+            b.delete = function (ref) {
+                if (!injected && ref.path === 'users/memHornet1') {
+                    injected = true;
+                    w.store[M + 'late1'] = { uid: 'memHornet1', name: 'MemberHornet', text: 'posted mid deletion', reactions: {} };
+                    w.store[M + 'lateR'] = { uid: 'memHornet2', name: 'MemberTwo', text: 'reply', replyTo: 'late1', replyToUid: 'memHornet1', replyToName: 'MemberHornet', replyToText: 'posted mid deletion' };
+                }
+                return d.call(b, ref);
+            };
+            return b;
+        };
+        await w.purge('memHornet1');
+        assert.ok(injected, 'late post simulated');
+        assert.ok(!w.store[M + 'late1'], 'late message removed');
+        assert.strictEqual(w.store[M + 'lateR'].replyToText, '[deleted]', 'quote of late message labelled');
     });
 
     console.log(passed + ' passed, ' + failed + ' failed');

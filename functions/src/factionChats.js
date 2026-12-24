@@ -22,9 +22,11 @@
 // (checked here on every call, and validUntilMs is on the doc for the client).
 //
 // Collections (server writes only):
-//   faction_chats/{faction}                    pin: { msgId, text, name, atMs }
+//   faction_chats/{faction}                    pin: { msgId, text, name, atMs,
+//                                              uid (author), byUid (who pinned) }
 //   faction_chats/{faction}/messages/{mid}     uid, name, text, ts, atMs, role,
 //                                              linksOk, replyTo*, reactions
+//                                              replyToUid (quoted author) on replies
 //   faction_leadership/{faction}__{YYYY-MM}    leaderUid, leaderName, officers,
 //                                              officerUids, validFromMs, validUntilMs
 //   faction_chat_meta/preview                  { enabled } on the staging project
@@ -33,6 +35,7 @@
 
 const chatProfanity = require('./chatProfanity');
 const seedGuard = require('./seedGuard');
+const rewardNotify = require('./rewardNotify');
 
 const FACTION_IDS = Object.freeze({ cyber_hornets: true, honey_badgers: true });
 const FACTION_LABEL = Object.freeze({ cyber_hornets: 'Cyber Hornets', honey_badgers: 'Honey Badgers' });
@@ -365,8 +368,12 @@ function createFactionChatHandlers(deps) {
             // still knows which pin belonged to them.
             const chatRef = chatDoc(faction);
             const chat = snapData(await chatRef.get());
-            const pinOrphan = chat && chat.pin && chat.pin.msgId && myName && chat.pin.name === myName
-                && !all.some(function (d) { return d.id === chat.pin.msgId; });
+            // An orphan pin (its message already gone) matches on the stored
+            // author uid; the name is only a fallback for pins with no uid.
+            const pinUid = chat && chat.pin && typeof chat.pin.uid === 'string' && chat.pin.uid ? chat.pin.uid : '';
+            const pinOrphan = chat && chat.pin && chat.pin.msgId
+                && !all.some(function (d) { return d.id === chat.pin.msgId; })
+                && (pinUid ? pinUid === uid : !!(myName && chat.pin.name === myName));
             if (chat && chat.pin && (mineIds.has(chat.pin.msgId) || pinOrphan)) {
                 await batcher.update(chatRef, { pin: null });
                 out.pins++;
@@ -384,8 +391,11 @@ function createFactionChatHandlers(deps) {
                 const m = d.data() || {};
                 if (m.uid === uid) continue;
                 const patch = {};
+                const quotedUid = typeof m.replyToUid === 'string' && m.replyToUid ? m.replyToUid : '';
                 const quotedMine = m.replyTo && (mineIds.has(m.replyTo)
-                    || (!ids.has(m.replyTo) && m.replyToName && mineNames.has(m.replyToName)));
+                    || (!ids.has(m.replyTo) && (quotedUid
+                        ? quotedUid === uid
+                        : !!(m.replyToName && mineNames.has(m.replyToName)))));
                 if (quotedMine && (m.replyToName !== label || m.replyToText !== label)) {
                     patch.replyToName = label;
                     patch.replyToText = label;
@@ -502,6 +512,7 @@ function createFactionChatHandlers(deps) {
                 doc.replyTo = replyTo;
                 doc.replyToName = Array.from(String(orig.name || 'Player')).slice(0, USERNAME_MAX).join('');
                 doc.replyToText = Array.from(String(orig.text || '')).slice(0, REPLY_QUOTE_MAX).join('');
+                doc.replyToUid = String(orig.uid || '');
             }
             t.create(ref, doc);
         });
@@ -546,7 +557,9 @@ function createFactionChatHandlers(deps) {
         const adminCaller = isAdminCtx(context);
         const faction = requireFaction(data.faction);
         const mid = requireId(data.msgId, 'message');
+        let gone = false;
         await db.runTransaction(async function (t) {
+            gone = false;
             const now = nowMs();
             const c = await readCaller(t, uid);
             const userFaction = assertCallerOk(c, adminCaller);
@@ -556,7 +569,8 @@ function createFactionChatHandlers(deps) {
             const m = snapData(await t.get(ref));
             const chat = snapData(await t.get(chatDoc(faction)));
             const rate = await readRate(t, 'mod', uid);
-            if (!m) throw fail('not-found', 'That message is gone.');
+            // Already gone: a retry still finishes the pin and quote cleanup.
+            if (!m) { gone = true; return; }
             const role = modRole(uid, adminCaller, userFaction, faction, lead, now);
             const own = m.uid === uid;
             if (role === 'admin') {
@@ -572,6 +586,8 @@ function createFactionChatHandlers(deps) {
             t.delete(ref);
             if (chat && chat.pin && chat.pin.msgId === mid) t.set(chatDoc(faction), { pin: null }, { merge: true });
         });
+        await scrubRemovedMessage(db, faction, mid);
+        if (gone) throw fail('not-found', 'That message is gone.');
         return { ok: true };
     }
 
@@ -594,10 +610,12 @@ function createFactionChatHandlers(deps) {
             t.set(chatDoc(faction), {
                 pin: unpin ? null : {
                     msgId: mid,
+                    uid: String(m.uid || ''),
                     name: Array.from(String(m.name || 'Player')).slice(0, USERNAME_MAX).join(''),
                     text: Array.from(String(m.text || '')).slice(0, MSG_MAX).join(''),
                     atMs: now,
                     byRole: role,
+                    byUid: String(uid || ''),
                 },
             }, { merge: true });
         });
@@ -613,6 +631,10 @@ function createFactionChatHandlers(deps) {
         if (String(u.faction || '') !== faction) throw fail('failed-precondition', 'That player is not in this faction.');
         if (u.banned === true || u.ban_reason) throw fail('failed-precondition', 'That player cannot hold a faction role.');
         if (lock && lock.locked === true) throw fail('failed-precondition', 'That player cannot hold a faction role.');
+        if (playerLevel(u.points) < OFFICER_MIN_LEVEL) throw fail('failed-precondition', 'Officers must be level ' + OFFICER_MIN_LEVEL + ' or higher.');
+        let rec = null;
+        try { rec = await getAuthUser(targetUid); } catch (e) { rec = null; }
+        if (!rec || rec.emailVerified !== true) throw fail('failed-precondition', 'Officers need a verified email.');
         return u;
     }
     async function assertRealAccount(targetUid) {
@@ -775,6 +797,75 @@ function createFactionChatHandlers(deps) {
     return { factionChatAction: factionChatAction, purgeDeletedAccount: purgeDeletedAccount };
 }
 
+// A faction chat message that is gone (deleted by its author or a moderator,
+// or removed or hidden by the seed guard) must not stay visible through the
+// pin copy or through reply quotes. Clears the pin if it pins that message and
+// labels the quote on every reply whose replyTo is that message, in batches.
+// Safe to run twice. Reads the faction messages collection directly, so no index.
+const REMOVED_LABEL = '[removed]';
+const SCRUB_BATCH = 400;
+
+// Player level as the app numbers it: Normie is level 1, then one level per
+// server threshold in rewardNotify.LEVELS that the server-side points reach.
+const OFFICER_MIN_LEVEL = 10;
+function playerLevel(points) {
+    const p = typeof points === 'number' && isFinite(points) ? points : 0;
+    let n = 1;
+    rewardNotify.LEVELS.forEach(function (l) { if (p >= l.min) n++; });
+    return n;
+}
+
+function factionMessagePath(p) {
+    const m = /^faction_chats\/([^/]+)\/messages\/([^/]+)$/.exec(String(p || ''));
+    return m && FACTION_IDS[m[1]] ? { faction: m[1], msgId: m[2] } : null;
+}
+
+async function scrubRemovedMessage(db, faction, msgId) {
+    const out = { pin: false, quotes: 0 };
+    if (!db || !FACTION_IDS[faction] || typeof msgId !== 'string' || !msgId) return out;
+    const chatRef = db.collection('faction_chats').doc(faction);
+    await db.runTransaction(async function (t) {
+        const snap = await t.get(chatRef);
+        const chat = snap && snap.exists ? (snap.data() || {}) : null;
+        if (chat && chat.pin && chat.pin.msgId === msgId) {
+            t.set(chatRef, { pin: null }, { merge: true });
+            out.pin = true;
+        }
+    });
+    const col = chatRef.collection('messages');
+    // Every reply to that message, read straight from the messages
+    // collection and filtered by replyTo. No query, so no index is needed.
+    // Labels are written in batches of SCRUB_BATCH.
+    const all = await col.get();
+    const todo = (all && all.docs ? all.docs : []).filter(function (d) {
+        const m = d.data() || {};
+        return m.replyTo === msgId && !(m.replyToText === REMOVED_LABEL && m.replyToName === REMOVED_LABEL);
+    });
+    for (let i = 0; i < todo.length; i += SCRUB_BATCH) {
+        const chunk = todo.slice(i, i + SCRUB_BATCH);
+        await db.runTransaction(async function (t) {
+            chunk.forEach(function (d) { t.update(d.ref, { replyToName: REMOVED_LABEL, replyToText: REMOVED_LABEL }); });
+        });
+        out.quotes += chunk.length;
+    }
+    return out;
+}
+
+// Called by the seed guard after it removes or hides posted docs. Only
+// faction chat message paths are handled.
+async function scrubRemovedPaths(db, paths) {
+    const seen = new Set();
+    let n = 0;
+    for (let i = 0; i < (paths || []).length; i++) {
+        const hit = factionMessagePath(paths[i]);
+        if (!hit || seen.has(paths[i])) continue;
+        seen.add(paths[i]);
+        await scrubRemovedMessage(db, hit.faction, hit.msgId);
+        n++;
+    }
+    return n;
+}
+
 function bindFactionChats(functionsV1, deps) {
     const handlers = createFactionChatHandlers(Object.assign({ HttpsError: functionsV1.https.HttpsError }, deps || {}));
     const opts = { enforceAppCheck: true, timeoutSeconds: 30 };
@@ -798,6 +889,11 @@ module.exports = {
     validateOfficerSet: validateOfficerSet,
     emojiOk: emojiOk,
     planRate: planRate,
+    playerLevel: playerLevel,
+    OFFICER_MIN_LEVEL: OFFICER_MIN_LEVEL,
+    REMOVED_LABEL: REMOVED_LABEL,
+    scrubRemovedMessage: scrubRemovedMessage,
+    scrubRemovedPaths: scrubRemovedPaths,
     staffRole: staffRole,
     monthKeyOf: monthKeyOf,
     monthStartMs: monthStartMs,
