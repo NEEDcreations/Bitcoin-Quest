@@ -888,9 +888,16 @@ if (process.env.PLANTED !== '1') {
             if (!fs.existsSync(src) || !fs.statSync(src).isFile()) return;
             const d = path.join(dst, f);
             fs.mkdirSync(path.dirname(d), { recursive: true });
-            fs.copyFileSync(src, d);
+        });
+        list.forEach(function (f) {
+            const src2 = path.join(root, f);
+            if (!fs.existsSync(src2) || !fs.statSync(src2).isFile()) return;
+            fs.copyFileSync(src2, path.join(dst, f));
         });
         // Uncommitted edits to tracked files are copied above (working tree files).
+        // The guard lists files with git ls-files, so the scratch copy needs a repo.
+        execFileSync('git', ['init', '-q'], { cwd: dst });
+        execFileSync('git', ['add', '-A'], { cwd: dst });
         const nm = path.join(root, 'functions/node_modules');
         if (fs.existsSync(nm)) fs.symlinkSync(fs.realpathSync(nm), path.join(dst, 'functions/node_modules'));
     }
@@ -926,7 +933,8 @@ if (process.env.PLANTED !== '1') {
                 cwd: dir, encoding: 'utf8', env: Object.assign({}, process.env, { PLANTED: '1' }), timeout: 120000,
             });
             const out = (r.stdout || '') + (r.stderr || '');
-            const stillExported = /cardPaidProven/.test(fs.readFileSync(mod, 'utf8').slice(fs.readFileSync(mod, 'utf8').indexOf('module.exports')));
+            const mtxt = fs.readFileSync(mod, 'utf8');
+            const stillExported = /cardPaidProven/.test(mtxt.slice(mtxt.lastIndexOf('module.exports')));
             if (!stillExported) assert.ok(/must export cardPaidProven/.test(out), 'missing cardPaidProven export not failed');
         } finally {
             fs.rmSync(dir, { recursive: true, force: true });
