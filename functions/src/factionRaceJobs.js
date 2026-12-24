@@ -350,10 +350,15 @@ function factory(deps) {
                             createdAt: admin.firestore.FieldValue.serverTimestamp(),
                         };
                         // Part 1: claimable now (the month of approval).
-                        t.create(db.collection('cipher_wins').doc(p.id), Object.assign({}, base, {
+                        // A share under 200 sats is paid whole here and has no
+                        // part 2 (Rewards, Dec 23): mark it singlePayment so the
+                        // player text never says "part 1 of 2". installments
+                        // stays 2, because the retry check reads it.
+                        const singleRow = !(parts[1] > 0) ? { singlePayment: true } : {};
+                        t.create(db.collection('cipher_wins').doc(p.id), Object.assign({}, base, singleRow, {
                             status: 'claimable',
                             amount: parts[0], installment: 1,
-                            cipherLabel: 'Faction race pot of sats, part 1 of 2',
+                            cipherLabel: singleRow.singlePayment ? 'Faction race pot of sats' : 'Faction race pot of sats, part 1 of 2',
                         }));
                         // Part 2: claimable from 00:00 ET on the 1st of the next month.
                         // Status 'scheduled' (Red Team #555 F2): the live claim and

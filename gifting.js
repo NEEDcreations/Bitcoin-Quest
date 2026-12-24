@@ -2531,7 +2531,15 @@ async function _renderMyWins(el) {
             var s = document.createElement('div');
             s.style.cssText = 'font-size:0.72rem;color:var(--text-muted);';
             var factionLocked = w.factionInstallments === 2 && w.factionInstallment === 2 && (w.factionLocked === true || !w.factionClaimableFromMs || Date.now() < w.factionClaimableFromMs);
-            if (w.factionInstallments === 2) {
+            if (w.factionInstallments === 2 && w.factionSinglePayment === true) {
+                t.textContent = (w.amount || 0).toLocaleString() + ' sats · faction race prize';
+                if (w.status === 'paying') s.textContent = 'Payment in progress';
+                else if (w.status === 'unknown') s.textContent = 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.';
+                else if (w.status === 'held_budget') s.textContent = 'This month\'s sats payouts couldn\'t fit this prize, so it is saved and can be claimed after the 1st.';
+                else if (w.status === 'claimable') s.textContent = 'Ready to claim now.';
+                else s.textContent = 'Phil pays this prize.';
+            }
+            else if (w.factionInstallments === 2) {
                 var monthName = function(k) {
                     var M = ['January','February','March','April','May','June','July','August','September','October','November','December'];
                     var p = String(k || '').split('-');

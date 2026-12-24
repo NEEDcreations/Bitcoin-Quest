@@ -910,6 +910,161 @@ test('F7: adminListCipherWins pages past 100 rows; default unchanged for existin
     resetClock();
 });
 
+// ── Rewards #555 text fix: small shares read as one payment (Dec 23) ──
+function textSeed() {
+    const s = smallSeed();
+    s['faction_race_results/' + RACE + '/breakdown/winners'].recipients[0].sats = 150;
+    return s;
+}
+const ID150 = 'frace_race1_winners_winuser1';
+const ID200 = 'frace_race1_winners_winuser4';
+async function myRow(uid, id) {
+    const mine = await gifting.listMyCipherWins.run({}, player(uid));
+    return mine.wins.filter(function (w) { return w.id === id; })[0];
+}
+// Minimal DOM so the real client _renderMyWins can run and its text be read.
+function miniDom(wins) {
+    function El(tag) { this.tagName = tag; this.children = []; this.style = {}; this._t = ''; this.className = ''; }
+    El.prototype.appendChild = function (c) { this.children.push(c); return c; };
+    Object.defineProperty(El.prototype, 'textContent', { get: function () { return this._t + this.children.map(function (c) { return c.textContent; }).join(''); }, set: function (v) { this._t = String(v); } });
+    Object.defineProperty(El.prototype, 'innerHTML', { get: function () { return ''; }, set: function () { this.children = []; this._t = ''; } });
+    const src = read('gifting.js');
+    const a = src.indexOf('function _btn('), b = src.indexOf('\n}\n', a) + 3;
+    const c = src.indexOf('function _card('), d = src.indexOf('\n}\n', c) + 3;
+    const e = src.indexOf('async function _renderMyWins('), f = src.indexOf('\n}\n', e) + 3;
+    assert.ok(a > 0 && c > 0 && e > 0);
+    const vm = require('vm');
+    const sandbox = {
+        document: { createElement: function (tag) { return new El(tag); } },
+        _callCF: async function () { return { data: { wins: wins } }; },
+        window: {}, console: console,
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(src.slice(a, b) + src.slice(c, d) + src.slice(e, f) + '\nthis.render = _renderMyWins;', sandbox);
+    return async function () {
+        const host = new El('div');
+        await sandbox.render(host);
+        // host: heading, then one card per shown row; card: mid (title, text) [+ Claim]
+        return host.children.slice(1).map(function (card) {
+            const mid = card.children[0];
+            return { title: mid.children[0]._t, text: mid.children[1]._t, claim: card.children.length > 1 };
+        });
+    };
+}
+
+test('single payment: 150 and 199 rows carry singlePayment and label "Faction race pot of sats"; 200 and 201 rows unchanged', async function () {
+    at(DEC_20);
+    resetDb(textSeed());
+    const res = await factionFn().run(APPROVE, ADMIN);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+    [ID150, 'frace_race1_winners_winuser2', 'frace_race1_winners_winuser3', 'frace_race1_losers_loseuser1'].forEach(function (id) {
+        const w = W(id);
+        assert.strictEqual(w.singlePayment, true, id);
+        assert.strictEqual(w.cipherLabel, 'Faction race pot of sats', id);
+        assert.strictEqual(w.installments, 2, id + ' installments kept');
+        assert.strictEqual(w.installment, 1, id);
+        assert.strictEqual(w.status, 'claimable', id);
+        assert.strictEqual(w.amount, w.shareSats, id + ' whole share');
+        assert.ok(!W(id + '_p2'), id + ' no part 2');
+    });
+    assert.strictEqual(W(ID150).amount, 150);
+    [ID200, 'frace_race1_winners_winuser5', 'frace_race1_losers_loseuser2'].forEach(function (id) {
+        const w = W(id);
+        assert.ok(!('singlePayment' in w), id + ' split row has no flag');
+        assert.strictEqual(w.cipherLabel, 'Faction race pot of sats, part 1 of 2', id);
+        assert.strictEqual(w.installments, 2, id);
+        assert.ok(W(id + '_p2'), id + ' part 2');
+        assert.ok(!('singlePayment' in W(id + '_p2')), id + ' part 2 has no flag');
+        assert.strictEqual(W(id + '_p2').cipherLabel, 'Faction race pot of sats, part 2 of 2', id);
+    });
+    // Retry keeps the flag and adds nothing.
+    const ids = winRows();
+    const r2 = await factionFn().run(APPROVE, ADMIN);
+    assert.ok(r2.results.every(function (r) { return r.status === 'already_approved'; }));
+    assert.deepStrictEqual(winRows(), ids);
+    assert.strictEqual(W(ID150).singlePayment, true);
+    // Player list passes the flag through only for single-payment rows.
+    const p150 = await myRow('winuser1', ID150);
+    assert.ok(p150 && p150.factionSinglePayment === true && p150.factionInstallments === 2 && p150.factionShareSats === 150, JSON.stringify(p150));
+    const p200 = await myRow('winuser4', ID200);
+    assert.ok(p200 && !('factionSinglePayment' in p200) && p200.factionInstallments === 2, JSON.stringify(p200));
+    // Admin list shows the single-payment label.
+    const lst = await gifting.adminListCipherWins.run({ limit: 500 }, ADMIN);
+    assert.strictEqual(lst.wins.filter(function (w) { return w.id === ID150; })[0].cipherLabel, 'Faction race pot of sats');
+    assert.strictEqual(lst.wins.filter(function (w) { return w.id === ID200; })[0].cipherLabel, 'Faction race pot of sats, part 1 of 2');
+    // Admin split note.
+    assert.ok(/An odd sat goes to part 1\. Shares under 200 sats are paid in one part\.<\/div>/.test(read('faction-race-prizes.js')));
+    resetClock();
+});
+
+test('My Wins text: 150 single payment in claimable, paying, unknown, held and paid; 200 keeps two-part text; no flag reads as before', async function () {
+    at(DEC_20);
+    resetDb(textSeed());
+    await factionFn().run(APPROVE, ADMIN);
+    const base150raw = await myRow('winuser1', ID150);
+    const base200 = await myRow('winuser4', ID200);
+    const base199 = await myRow('winuser3', 'frace_race1_winners_winuser3');
+    const p2of200 = await myRow('winuser4', ID200 + '_p2');
+    assert.ok(base199 && base199.factionSinglePayment === true && base199.amount === 199, JSON.stringify(base199));
+    assert.ok(base150raw && base200 && p2of200);
+    const noFlag150 = Object.assign({}, base150raw); delete noFlag150.factionSinglePayment;
+    const TWO = {
+        claimable: 'Your share is 200 sats, paid in two parts. Part 1 is ready to claim now (December 2026). Part 2 opens on the 1st of January 2027.',
+        paying: 'Your share is 200 sats, paid in two parts. Payment in progress',
+        unknown: 'Your share is 200 sats, paid in two parts. Payment needs confirmation. Don\'t claim again — Phil will sort it out.',
+        held_budget: 'Your share is 200 sats, paid in two parts. This month\'s sats payouts couldn\'t fit this part, so it is saved and can be claimed after the 1st.',
+        pending: 'Your share is 200 sats, paid in two parts. Phil pays this part.',
+    };
+    const ONE = {
+        claimable: 'Ready to claim now.',
+        paying: 'Payment in progress',
+        unknown: 'Payment needs confirmation. Don\'t claim again — Phil will sort it out.',
+        held_budget: 'This month\'s sats payouts couldn\'t fit this prize, so it is saved and can be claimed after the 1st.',
+        pending: 'Phil pays this prize.',
+    };
+    for (const st of ['claimable', 'paying', 'unknown', 'held_budget', 'pending']) {
+      for (const base150 of [base150raw, base199]) {
+        const one = await miniDom([Object.assign({}, base150, { status: st })])();
+        assert.strictEqual(one.length, 1, st + ' single row shown');
+        assert.strictEqual(one[0].title, base150.amount.toLocaleString() + ' sats · faction race prize', st);
+        assert.strictEqual(one[0].text, ONE[st], st);
+        assert.ok(!/part|two parts/i.test(one[0].title + ' ' + one[0].text), st + ' no part wording');
+        assert.strictEqual(one[0].claim, st === 'claimable' || st === 'held_budget', st + ' Claim button');
+
+        const two = await miniDom([Object.assign({}, base200, { status: st })])();
+        assert.strictEqual(two.length, 1, st + ' 200 row shown');
+        assert.strictEqual(two[0].title, '100 sats · faction race prize, part 1 of 2', st);
+        assert.strictEqual(two[0].text, TWO[st], st);
+
+        // A row without the flag (e.g. written before this fix) reads as before.
+        const old = await miniDom([Object.assign({}, noFlag150, { status: st })])();
+        assert.strictEqual(old[0].title, '150 sats · faction race prize, part 1 of 2', st);
+        assert.strictEqual(old[0].text, TWO[st].replace('200 sats', '150 sats'), st);
+      }
+    }
+    // Part 2 of the 200 share, before its date.
+    const p2 = await miniDom([p2of200])();
+    assert.strictEqual(p2[0].title, '100 sats · faction race prize, part 2 of 2');
+    assert.ok(/^Your share is 200 sats, paid in two parts\. Part 2 can be claimed from /.test(p2[0].text), p2[0].text);
+    // Paid rows are not listed in My Wins, with or without the flag.
+    for (const w of [base150raw, base199, base200, noFlag150]) assert.strictEqual((await miniDom([Object.assign({}, w, { status: 'paid' })])()).length, 0);
+    resetClock();
+});
+
+test('single payment: claim and mark-paid still work and send no part wording', async function () {
+    at(DEC_20);
+    resetDb(Object.assign(textSeed(), monthDoc(1000)));
+    await factionFn().run(APPROVE, ADMIN);
+    const c = await claim('winuser1', ID150);
+    assert.strictEqual(c.success, true, JSON.stringify(c));
+    assert.ok(!/part/i.test(JSON.stringify(c)), JSON.stringify(c));
+    assert.strictEqual(W(ID150).status, 'paid');
+    assert.strictEqual(committed(), 1150);
+    await gifting.adminMarkCipherWinPaid.run({ winId: 'frace_race1_winners_winuser3' }, ADMIN);
+    assert.strictEqual(W('frace_race1_winners_winuser3').status, 'paid');
+    resetClock();
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }
