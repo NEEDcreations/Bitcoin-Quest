@@ -39,7 +39,9 @@
 (function (root) {
     'use strict';
 
-    var HOLDOUT_PCT = 20;
+    // Phase 2 (Phil, Dec 23, 9:06 PM ET): the 20% no-ads group ends.
+    // Set window.BQ_ADS_HOLDOUT_PCT = 20 to bring it back.
+    var HOLDOUT_PCT = 0;
     var AADS_UNIT = '2463147';
     var AADS_SRC = 'https://acceptable.a-ads.com/2463147/?size=Adaptive';
     var ADSENSE_CLIENT = 'ca-pub-7244515226002177';
@@ -856,6 +858,24 @@
         return !!ALLOWED_SURFACES[surface];
     }
 
+    // Username-only accounts are Firebase anonymous sessions (RLDA-57), but
+    // they can answer the server 18+ check once they have a username. Their
+    // fresh server doc counts when it has a username and over18 === true.
+    function anonDocAdult(doc) {
+        if (!doc || typeof doc.username !== 'string' || !doc.username.trim()) return false;
+        if (isKidsAccount(doc) || isClassroomAccount(doc)) return false;
+        return doc.over18 === true && doc.ageUnder18 !== true && doc.ageConfirmBlocked !== true;
+    }
+
+    // Username-only accounts are Firebase anonymous sessions (RLDA-57), but
+    // they can answer the server 18+ check once they have a username. Their
+    // fresh server doc counts when it has a username and over18 === true.
+    function anonDocAdult(doc) {
+        if (!doc || typeof doc.username !== 'string' || !doc.username.trim()) return false;
+        if (isKidsAccount(doc) || isClassroomAccount(doc)) return false;
+        return doc.over18 === true && doc.ageUnder18 !== true && doc.ageConfirmBlocked !== true;
+    }
+
     /**
      * Decide whether ads may show, and which experiment group (if any)
      * this daily-active belongs to. Guests, users without a known adult
@@ -866,6 +886,14 @@
         input = input || {};
         var user = userForAge(input);
         var surface = currentSurface(input);
+        // Phase 2: an open overlay (profile, leaderboard, topics, Learn sheet,
+        // Quests/Nook) or a topic page is the screen the player sees.
+        if (typeof document !== 'undefined' && P2.phase2On() && !isTimechainTvSurface(input)) {
+            var p2s = P2.phase2Surface();
+            if (p2s) surface = p2s;
+        } else if (input && input.phase2Surface && P2.PHASE2_SURFACES[input.phase2Surface]) {
+            surface = input.phase2Surface;
+        }
         var tctv = isTimechainTvSurface(input) || surface === 'timechain-tv';
         var kidsSurface = isKidsSurface(input);
         var sensitive = isSensitiveSurface(input);
@@ -875,6 +903,24 @@
         var unknown = isUserUnknown(input);
         var guest = isGuestUser(user);
         var adult = hasKnownAdultAge(user);
+        // Phase 2 visitors: signed-out visitors and bare guests who answered
+        // "I'm 18 or older" on the inline check (only when visitor ads are on).
+        var visitorState = null;
+        if (guest && P2.visitorAdsOn()) {
+            visitorState = P2.visitorAgeState(input);
+        } else if (guest && allowExplicitUser(input) && Object.prototype.hasOwnProperty.call(input, 'visitor')) {
+            visitorState = input.visitor || null;
+        }
+        var visitor = false;
+        var aDoc = guest ? P2.anonDoc() : null;
+        var aDocGate = guest ? P2.anonDoc() : null;
+        var visitorBlockedDoc = !!(aDoc && (isKidsAccount(aDoc) || isClassroomAccount(aDoc) || (isPremiumAccount(aDoc) && !isAdminAccount()) || aDoc.ageUnder18 === true || aDoc.ageConfirmBlocked === true));
+        if (guest && aDoc && anonDocAdult(aDoc) && !visitorBlockedDoc) {
+            // Username-only anonymous account that confirmed 18+ on the server.
+            guest = false;
+            adult = true;
+            user = aDoc;
+        }
         var id = unknown ? null : assignmentId(user);
         var admin = isAdminAccount();
         var holdout = !unknown && !guest && adult && !admin && inHoldout(id, pct);
@@ -888,14 +934,27 @@
             reason = 'unknown';
         } else if (tctv) {
             reason = 'tctv';
-        } else if (isKidsAccount(user)) {
+        } else if (isKidsAccount(user) || (aDocGate && isKidsAccount(aDocGate))) {
             reason = 'kids';
-        } else if (isClassroomAccount(user)) {
+        } else if (isClassroomAccount(user) || (aDocGate && isClassroomAccount(aDocGate))) {
             reason = 'classroom';
-        } else if (isPremiumAccount(user) && !admin) {
+        } else if ((isPremiumAccount(user) || (aDocGate && isPremiumAccount(aDocGate))) && !admin) {
             reason = 'premium';
+        } else if (guest && visitorState === 'adult' && !visitorBlockedDoc) {
+            if (geoBlocked) {
+                reason = 'geo';
+            } else if (kidsSurface) {
+                reason = 'kids-surface';
+            } else if (sensitive) {
+                reason = 'sensitive';
+            } else if (!isAllowedSurface(surface) && !PHASE2_SURFACES[surface]) {
+                reason = 'surface';
+            } else {
+                show = true;
+                visitor = true;
+            }
         } else if (guest) {
-            reason = 'guest';
+            reason = visitorState === 'under' ? 'age' : 'guest';
         } else if (!adult) {
             reason = 'age';
         } else if (geoBlocked) {
@@ -907,7 +966,7 @@
         } else if (holdout) {
             reason = 'holdout';
             experimentGroup = 'holdout';
-        } else if (!isAllowedSurface(surface)) {
+        } else if (!isAllowedSurface(surface) && !(P2.phase2On() && P2.PHASE2_SURFACES[surface])) {
             reason = 'surface';
         } else {
             show = true;
@@ -938,6 +997,8 @@
             npa: !!(show && optedOut),
             skipAads: !!(show && optedOut),
             privacyOptOut: !!optedOut,
+            visitor: visitor,
+            visitorState: visitorState,
             geoBlocked: !!geoBlocked,
             country: readCountry(input).value || null
         };
@@ -1082,13 +1143,30 @@
 
     function clearSlot(slot) {
         if (!slot) return;
+        slot._bqFillKey = null;
+        slot._bqFillHtml = null;
+        if (slot.classList) slot.classList.remove('bq-ad-collapsed');
+        if (slot.removeAttribute) slot.removeAttribute('data-bq-age-ask');
         reserveHomeSlot(slot, false);
         slot.hidden = true;
         slot.innerHTML = '';
     }
 
+    // Phase 2: a visitor (signed-out or bare guest) who answered the inline
+    // 18+ check, or a username-only account whose server doc says 18+.
+    function phase2AdultFill(input) {
+        try {
+            var u = userForAge(input);
+            if (!isGuestUser(u)) return false;
+            var a = P2.anonDoc();
+            if (a && anonDocAdult(a)) return true;
+            if (a && (isKidsAccount(a) || isClassroomAccount(a) || a.ageUnder18 === true || a.ageConfirmBlocked === true)) return false;
+            return P2.visitorAdsOn() && P2.visitorAgeState(input) === 'adult';
+        } catch (e) { return false; }
+    }
+
     function fillAllowed(input) {
-        if (!hasKnownAdultAge(userForAge(input))) return false;
+        if (!hasKnownAdultAge(userForAge(input)) && !phase2AdultFill(input)) return false;
         if (fillsBlocked(input)) return false;
         return true;
     }
@@ -1182,6 +1260,7 @@
             '<ins class="adsbygoogle" style="display:block;position:relative;z-index:0;"' +
             ' data-ad-client="' + ADSENSE_CLIENT + '"' +
             ' data-ad-format="horizontal"' +
+            (slot.id === 'bqAadsHome' && P2.ADSENSE_SLOT_IDS.home ? ' data-ad-slot="' + P2.ADSENSE_SLOT_IDS.home + '"' : '') +
             ' data-full-width-responsive="true"' +
             (npa ? ' data-npa-on-unknown="1"' : '') +
             '></ins>';
@@ -1199,14 +1278,32 @@
             clearSlot(slot);
             return;
         }
+        // Phase 2: AdSense display units wait for Google's approval. Until
+        // then every display spot uses A-ADS, and an opted-out (NPA) viewer
+        // gets no ad instead of an empty AdSense box.
+        var adsenseReady = P2.adsenseDisplayOn();
+        // Learn quests and the arcade keep their existing AdSense units (they
+        // collapse when nothing fills). New phase-2 spots use A-ADS for now.
         var useAdsense = !!preferAdsense && adsenseAllowed(decision, input);
+        var kind = '';
         if (decision.skipAads) {
-            if (npaFallbackAllowed(decision, input)) fillAdsense(slot, input);
+            if (npaFallbackAllowed(decision, input)) { fillAdsense(slot, input); kind = 'adsense'; }
             else clearSlot(slot);
-            return;
+        } else if (useAdsense) {
+            fillAdsense(slot, input); kind = 'adsense';
+        } else {
+            fillAads(slot, input); kind = 'aads';
         }
-        if (useAdsense) fillAdsense(slot, input);
-        else fillAads(slot, input);
+        if (kind && !slot.hidden && slot.id !== PHASE2_SLOT_ID) {
+            var key = kind + '|' + slot.innerHTML.length;
+            if (slot._bqFillKey !== key || slot._bqFillHtml !== slot.innerHTML) {
+                slot._bqFillKey = key;
+                slot._bqFillHtml = slot.innerHTML;
+                P2.watchFill(slot, kind);
+            } else if (slot.classList && slot.classList.contains('bq-ad-collapsed')) {
+                slot.hidden = true;
+            }
+        }
     }
 
     function hideAllSlots() {
@@ -1315,6 +1412,7 @@
         var decision = decide(input);
         recordDailyAggregate(decision, input && input.now, input && input.firestore);
         if (!decision.show) {
+            if (phase2Ask(decision)) return decision;
             hideAllSlots();
             return decision;
         }
@@ -1343,10 +1441,74 @@
             fillSlot(arcadeSlot, decision, input, true);
             clearSlot(typeof document !== 'undefined' ? document.getElementById('bqAadsHome') : null);
             clearSlot(typeof document !== 'undefined' ? document.getElementById('bqAdsenseLearn') : null);
+        } else if (P2.PHASE2_SURFACES[decision.surface]) {
+            phase2Fill(decision, input);
         } else {
             hideAllSlots();
         }
         return decision;
+    }
+
+    var PHASE2_SLOT_ID = 'bqAdPhase2';
+    function questHubTabSafe() {
+        try { return document.getElementById('questHubBody') ? String(root._questHubTab || 'quiz') : ''; } catch (e) { return ''; }
+    }
+
+    function clearOtherSlots(keepId) {
+        if (typeof document === 'undefined') return;
+        var slots = document.querySelectorAll('.bq-ad-slot');
+        for (var i = 0; i < slots.length; i++) {
+            if (slots[i].id !== keepId) clearSlot(slots[i]);
+        }
+    }
+
+    // One ad per screen: the phase-2 slot is the only one filled, placed at
+    // the end of the visible list/page, in normal flow.
+    function phase2Fill(decision, input) {
+        var hostInfo = P2.phase2Host(decision.surface);
+        if (!hostInfo || !hostInfo.el) { hideAllSlots(); return; }
+        P2.ensurePhase2Style();
+        var slot = P2.ensureEndSlot(PHASE2_SLOT_ID, hostInfo.el);
+        clearOtherSlots(PHASE2_SLOT_ID);
+        P2.clearAskMark(slot);
+        var before = slot.innerHTML;
+        var wasHidden = slot.hidden;
+        fillSlot(slot, decision, input, false);
+        if (!slot.hidden && slot.innerHTML) {
+            var kind = slot.querySelector('ins.adsbygoogle') ? 'adsense' : (slot.querySelector('iframe[data-aa]') ? 'aads' : '');
+            if (!(before === slot.innerHTML && !wasHidden)) P2.watchFill(slot, kind);
+            else if (slot.classList.contains('bq-ad-collapsed')) slot.hidden = true;
+        }
+    }
+
+    function phase2Ask(decision) {
+        if (typeof document === 'undefined') return false;
+        if (!decision || !decision.visitorState || decision.visitorState !== 'ask') return false;
+        if (!P2.visitorAdsOn()) return false;
+        var surface = decision.surface;
+        var slot = null;
+        if (P2.PHASE2_SURFACES[surface]) {
+            var h = P2.phase2Host(surface);
+            if (!h || !h.el) return false;
+            slot = P2.ensureEndSlot(PHASE2_SLOT_ID, h.el);
+        } else if (surface === 'home') {
+            slot = ensureHomeSlot();
+        } else if (surface === 'learning-quests') {
+            var hub = document.getElementById('lqHub');
+            slot = ensureSurfaceSlot('bqAdsenseLearn', hub && (hub.querySelector('div') || hub));
+        } else if (surface === 'proof-of-play' || surface === 'arcade') {
+            var overlay = document.getElementById('popOverlay');
+            if (!overlay) return false;
+            var body = overlay.querySelector('#popBody') || overlay;
+            slot = ensureSurfaceSlot('bqAdsenseArcade', body.parentNode || overlay);
+        } else {
+            return false;
+        }
+        if (!slot) return false;
+        clearOtherSlots(slot.id);
+        reserveHomeSlot(slot, false);
+        P2.renderAgeAsk(slot);
+        return true;
     }
 
     function hookFn(obj, name, after) {
@@ -1399,9 +1561,21 @@
         authObj.onAuthStateChanged(function (signed) {
             if (!signed || signed.isAnonymous === true) {
                 freshUserDoc = null;
+                // Phase 2: read an anonymous session's own doc (server) so a
+                // username-only account that confirmed 18+ can be recognised,
+                // and Kids / Classroom / Premium / under-18 flags still apply.
+                if (signed && signed.isAnonymous === true && signed.uid) {
+                    var auid = String(signed.uid);
+                    P2.setAnon(auid);
+                    markUserKnown();
+                    P2.fetchAnonDoc(auid).then(function () { sync(); });
+                    return;
+                }
+                P2.resetAnon();
                 markUserKnown();
                 return;
             }
+            P2.resetAnon();
             var uid = String(signed.uid || '');
             if (root) root._bqAdsAuthReady = true;
             // A later auth event must not blank a slot that was already
@@ -1467,6 +1641,26 @@
         hookFn(window, 'leaveTimechainTV', function () { sync(); });
         hookFn(window, 'renderTimechainTV', function () { hideAllSlots(); });
         hookFn(window, 'renderMarketplace', function () { sync({ surface: 'marketplace' }); });
+        // Phase 2 overlays and tabs.
+        ['toggleLeaderboard', 'minimizeLeaderboard', 'showUserProfile', 'openTopicsBrowser',
+         'closeTopicsBrowser', 'toggleMobileLearnMenu', 'closeMobileSheets', 'showQuestHub',
+         '_renderQuestHubTab', '_closeQuestScreen', 'openNookInventory', 'goHome'].forEach(function (name) {
+            hookFn(window, name, function () { setTimeout(function () { sync(); }, 60); });
+        });
+        if (!window._bqAdsP2Clicks) {
+            window._bqAdsP2Clicks = true;
+            document.addEventListener('click', function () { setTimeout(function () { sync(); }, 250); }, true);
+            // Overlays are added/removed from <body>; re-sync when that happens.
+            if (typeof MutationObserver === 'function' && document.body) {
+                var lastP2 = '';
+                var mo2 = new MutationObserver(function () {
+                    var now = '';
+                    try { now = P2.phase2Surface() + '|' + (document.getElementById('msgs') ? document.getElementById('msgs').children.length : 0) + '|' + questHubTabSafe(); } catch (e) {}
+                    if (now !== lastP2) { lastP2 = now; setTimeout(function () { sync(); }, 80); }
+                });
+                mo2.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
+            }
+        }
         if (!window._bqAdsPopstate) {
             window._bqAdsPopstate = true;
             window.addEventListener('popstate', function () { sync(); });
@@ -1511,6 +1705,368 @@
             }
         }
     }
+
+    var P2 = {};
+
+// ===== Ads phase 2 (Dec 23, 2026) =====
+// Phil, Dec 23, 9:06 PM ET: "unleash the next phase of ads, I want all users
+// seeing ads now and more of them throughout the app".
+//  - The 20% no-ads comparison group ends: HOLDOUT_PCT is 0. Set
+//    window.BQ_ADS_HOLDOUT_PCT = 20 (one line) to bring it back.
+//  - More in-flow display spots: topic pages, Quests list end, Nook, profile,
+//    leaderboard, and the Learn menus (desktop Browse topics, phone Learn sheet).
+//    window.BQ_ADS_PHASE2 = false turns the new spots off (Home, Learn quests
+//    and arcade keep working as before).
+//  - Signed-out visitors, bare guests and username-only accounts can answer the
+//    same two-button 18+ check inline, in the ad spot, once. Only an "I'm 18 or
+//    older" answer saved on that account (server) or, for signed-out visitors,
+//    in this browser, unlocks ads. OFF by default (VISITOR_ADS = false) because
+//    the Privacy Policy says "We never show ads to guests" and Phil chose on
+//    Nov 25 "Guests see no ads until they sign up and confirm 18+".
+//  - AdSense display units stay off (ADSENSE_DISPLAY_APPROVED = false) until
+//    Google approves the site. Until then every spot uses A-ADS unit 2463147.
+//  - A spot that gets no ad collapses fully (no empty "Ad" box).
+    var PHASE2 = true;
+    var VISITOR_ADS = false;
+    var ADSENSE_DISPLAY_APPROVED = false;
+    // Known AdSense ad unit ids only. Never invent ids.
+    var ADSENSE_SLOT_IDS = { home: '4710182334' };
+
+    function phase2On() {
+        try { if (root && root.BQ_ADS_PHASE2 === false) return false; } catch (e) {}
+        return PHASE2;
+    }
+    function visitorAdsOn() {
+        try { if (root && root.BQ_ADS_VISITOR_ADS === true) return true; } catch (e) {}
+        return VISITOR_ADS;
+    }
+    function adsenseDisplayOn() {
+        try { if (root && root.BQ_ADSENSE_DISPLAY_APPROVED === true) return true; } catch (e) {}
+        return ADSENSE_DISPLAY_APPROVED;
+    }
+
+    var VISITOR_AGE_KEY = 'bq_ads_visitor_age18';
+    var VISITOR_UNDER_KEY = 'bq_ads_visitor_under18';
+    var visitorLaterThisPage = false;
+    var anonAccount = null; // { uid, anon: true, doc|null, loaded }
+
+    function sessionGet(k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } }
+    function sessionSet(k, v) { try { sessionStorage.setItem(k, v); } catch (e) {} }
+
+    function authCurrent() {
+        try {
+            var fb = adsFirebase();
+            if (fb && fb.auth) return fb.auth().currentUser || null;
+            if (typeof auth !== 'undefined' && auth) return auth.currentUser || null;
+        } catch (e) {}
+        return null;
+    }
+
+    // 'account'  signed-in, non-anonymous account (existing rules)
+    // 'anon'     Firebase anonymous session (bare guest or username-only)
+    // 'signedout' no Firebase user
+    function viewerKind() {
+        var u = authCurrent();
+        if (!u) return 'signedout';
+        if (u.isAnonymous === true) return 'anon';
+        return 'account';
+    }
+
+    function anonDoc() {
+        var u = authCurrent();
+        if (!u || u.isAnonymous !== true || !anonAccount || anonAccount.uid !== String(u.uid)) return null;
+        return anonAccount.doc || null;
+    }
+
+    function fetchAnonDoc(uid) {
+        var db = adsFirestore(null);
+        if (!db || !uid) return Promise.resolve(null);
+        var req;
+        try { req = db.collection('users').doc(uid).get({ source: 'server' }); } catch (e) { req = db.collection('users').doc(uid).get(); }
+        return Promise.resolve(req).then(function (snap) {
+            var u = authCurrent();
+            if (!u || String(u.uid) !== uid) return null;
+            var data = null;
+            if (snap && snap.exists) {
+                if (snap.metadata && snap.metadata.fromCache === true) return anonAccount;
+                data = {};
+                var d = snap.data() || {};
+                for (var k in d) if (Object.prototype.hasOwnProperty.call(d, k)) data[k] = d[k];
+            }
+            anonAccount = { uid: uid, doc: data, loaded: true };
+            return anonAccount;
+        }).catch(function () {
+            anonAccount = { uid: uid, doc: null, loaded: true };
+            return anonAccount;
+        });
+    }
+
+    function hasUsernameField(doc) {
+        return !!(doc && typeof doc.username === 'string' && doc.username.trim().length > 0);
+    }
+
+    // Visitor age state: 'adult', 'under', 'later', 'ask', or null (not a visitor case).
+    function visitorAgeState(input) {
+        if (!visitorAdsOn()) return null;
+        input = input || {};
+        if (allowExplicitUser(input) && Object.prototype.hasOwnProperty.call(input, 'visitor')) {
+            return input.visitor || null;
+        }
+        if (typeof document === 'undefined') return null;
+        var kind = viewerKind();
+        if (kind === 'account') return null;
+        if (kind === 'anon') {
+            var doc = anonDoc();
+            if (doc) {
+                if (doc.ageUnder18 === true || doc.ageConfirmBlocked === true) return 'under';
+                if (isKidsAccount(doc) || isClassroomAccount(doc)) return 'under';
+                if (hasUsernameField(doc)) {
+                    // Username-only account: the normal server age check applies.
+                    return doc.over18 === true ? 'adult' : null;
+                }
+            } else if (!anonAccount || !anonAccount.loaded) {
+                return null; // doc not loaded yet: no ads, no prompt
+            }
+        }
+        if (storageGet(VISITOR_UNDER_KEY) === '1' || sessionGet(VISITOR_UNDER_KEY) === '1') return 'under';
+        if (storageGet(VISITOR_AGE_KEY) === '1') return 'adult';
+        if (visitorLaterThisPage) return 'later';
+        return 'ask';
+    }
+
+    function visitorAnswer(answer) {
+        if (answer === 'adult') {
+            storageSet(VISITOR_AGE_KEY, '1');
+            try { storageRemove(VISITOR_UNDER_KEY); } catch (e) {}
+        } else if (answer === 'under') {
+            storageSet(VISITOR_UNDER_KEY, '1');
+            try { storageRemove(VISITOR_AGE_KEY); } catch (e2) {}
+        } else {
+            visitorLaterThisPage = true;
+        }
+        sync();
+    }
+
+    function storageRemove(k) { try { localStorage.removeItem(k); } catch (e) {} }
+
+    // ---- extra surfaces -------------------------------------------------
+    function elVisible(el) {
+        if (!el) return false;
+        if (el.hidden) return false;
+        try {
+            var cs = root.getComputedStyle ? root.getComputedStyle(el) : null;
+            if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
+        } catch (e) {}
+        return true;
+    }
+
+    var APP_ROUTES = { forum: 1, marketplace: 1, 'bitcoin-beats': 1, 'irl-sync': 1, dms: 1, lightning: 1, chat: 1, 'first-purchase': 1, trails: 1, 'learning-quests': 1, 'timechain-tv': 1, tv: 1, home: 1, wallet: 1, claim: 1, withdraw: 1 };
+
+    function topicPageShowing() {
+        if (typeof document === 'undefined') return false;
+        var page = '';
+        try { page = String((typeof currentPage !== 'undefined' && currentPage) || ''); } catch (e) {}
+        if (!page || APP_ROUTES[page]) return false;
+        var home = document.getElementById('home');
+        if (!home || !home.classList.contains('hidden')) return false;
+        var msgs = document.getElementById('msgs');
+        if (!msgs || !elVisible(msgs)) return false;
+        if (!msgs.children || msgs.children.length === 0) return false;
+        var fc = document.getElementById('forumContainer');
+        if (fc && elVisible(fc) && fc.children.length) return false;
+        return true;
+    }
+
+    var QUEST_LIST_TABS = { quiz: 1, trivia: 1, poll: 1 };
+
+    function questHubTab() {
+        var body = typeof document !== 'undefined' ? document.getElementById('questHubBody') : null;
+        if (!body) return '';
+        var ov = document.getElementById('questHubOverlay');
+        if (ov && !elVisible(ov)) return '';
+        var t = '';
+        try { t = String(root._questHubTab || 'quiz'); } catch (e) { t = 'quiz'; }
+        return t;
+    }
+
+    // Returns the extra phase-2 surface on screen, or ''.
+    function phase2Surface() {
+        if (typeof document === 'undefined' || !phase2On()) return '';
+        if (document.getElementById('userProfileModal')) return 'profile';
+        var lb = document.getElementById('leaderboard');
+        if (lb && lb.classList && lb.classList.contains('open') && !lb.classList.contains('minimized')) return 'leaderboard';
+        var tb = document.getElementById('topicsBrowser');
+        if (tb && !tb.hidden) return 'topics';
+        if (document.getElementById('mobileLearnMenu')) return 'learn-menu';
+        var qt = questHubTab();
+        if (qt === 'nook') return 'nook';
+        if (QUEST_LIST_TABS[qt]) return 'quests';
+        if (qt) return '';
+        if (topicPageShowing()) return 'topic';
+        return '';
+    }
+
+    var PHASE2_SURFACES = { topic: 1, quests: 1, nook: 1, profile: 1, leaderboard: 1, topics: 1, 'learn-menu': 1 };
+
+    function phase2Host(surface) {
+        var d = document;
+        if (surface === 'topic') return { el: d.getElementById('msgs'), where: 'end' };
+        if (surface === 'quests' || surface === 'nook') return { el: d.getElementById('questHubBody'), where: 'end' };
+        if (surface === 'profile') {
+            var pm = d.getElementById('userProfileModal');
+            var card = pm && pm.firstElementChild;
+            return { el: card || null, where: 'end' };
+        }
+        if (surface === 'leaderboard') return { el: d.getElementById('leaderboard'), where: 'end' };
+        if (surface === 'topics') return { el: d.getElementById('topicsBrowserBody') || d.getElementById('topicsBrowser'), where: 'end' };
+        if (surface === 'learn-menu') return { el: d.getElementById('mobileLearnMenu'), where: 'end' };
+        return { el: null };
+    }
+
+    function ensureEndSlot(id, host) {
+        if (!host) return null;
+        var slot = document.getElementById(id);
+        if (slot && slot.parentNode === host && host.lastElementChild === slot) return slot;
+        if (!slot) {
+            slot = document.createElement('div');
+            slot.id = id;
+            slot.className = 'bq-ad-slot bq-ad-slot-p2';
+            slot.hidden = true;
+            slot.setAttribute('aria-label', 'Advertisement');
+        }
+        host.appendChild(slot);
+        return slot;
+    }
+
+    // ---- styles ----------------------------------------------------------
+    function ensurePhase2Style() {
+        if (typeof document === 'undefined' || document.getElementById('bqAdsPhase2Css')) return;
+        var s = document.createElement('style');
+        s.id = 'bqAdsPhase2Css';
+        s.textContent =
+            '.bq-ad-slot-p2{margin:16px auto;max-width:728px;width:100%;box-sizing:border-box;padding:0 4px;}' +
+            '#leaderboard .bq-ad-slot-p2{margin:10px auto;}' +
+            '.bq-ad-slot.bq-ad-collapsed{display:none!important;}' +
+            '.bq-ad-slot iframe,.bq-ad-slot ins.adsbygoogle{min-height:0;}' +
+            '.bq-ad-age{border:1px solid rgba(247,147,26,0.35);border-radius:12px;padding:10px 12px;text-align:center;font-size:0.85rem;color:var(--text,#e2e8f0);background:rgba(247,147,26,0.05);}' +
+            '.bq-ad-age p{margin:0 0 8px;}' +
+            '.bq-ad-age button{font:inherit;font-weight:700;border-radius:10px;padding:8px 12px;margin:2px 4px;cursor:pointer;min-height:40px;border:1px solid rgba(247,147,26,0.6);background:transparent;color:var(--heading,#fff);}' +
+            '.bq-ad-age button.bq-ad-age-later{border-color:transparent;color:var(--text-muted,#94a3b8);font-weight:600;}';
+        (document.head || document.documentElement).appendChild(s);
+    }
+
+    // ---- collapse when no ad loads ---------------------------------------
+    var NO_FILL_MS = 6000;
+    function collapseSlot(slot) {
+        if (!slot) return;
+        slot.classList && slot.classList.add('bq-ad-collapsed');
+        slot.hidden = true;
+    }
+    function uncollapseSlot(slot) {
+        if (slot && slot.classList) slot.classList.remove('bq-ad-collapsed');
+    }
+
+    function watchAdsenseFill(slot) {
+        var ins = slot.querySelector && slot.querySelector('ins.adsbygoogle');
+        if (!ins) return;
+        var check = function () {
+            var st = ins.getAttribute && ins.getAttribute('data-ad-status');
+            if (st === 'unfilled') { collapseSlot(slot); return true; }
+            if (st === 'filled') { uncollapseSlot(slot); return true; }
+            return false;
+        };
+        if (check()) return;
+        if (typeof MutationObserver === 'function') {
+            var mo = new MutationObserver(function () { if (check()) mo.disconnect(); });
+            mo.observe(ins, { attributes: true, attributeFilter: ['data-ad-status'] });
+        }
+        setTimeout(function () {
+            if (!slot.isConnected) return;
+            if (check()) return;
+            // No status and no iframe after the wait: nothing loaded.
+            if (!(ins.querySelector && ins.querySelector('iframe'))) collapseSlot(slot);
+        }, NO_FILL_MS);
+    }
+
+    function watchAadsFill(slot) {
+        var f = slot.querySelector && slot.querySelector('iframe[data-aa]');
+        if (!f) return;
+        var settled = false;
+        var measure = function () {
+            if (!slot.isConnected || slot.hidden && !slot.classList.contains('bq-ad-collapsed')) return;
+            var h = 0;
+            try { h = f.getBoundingClientRect().height; } catch (e) {}
+            if (h >= 20) { settled = true; uncollapseSlot(slot); slot.hidden = false; }
+        };
+        f.addEventListener('load', function () { setTimeout(measure, 300); setTimeout(measure, 1500); });
+        f.addEventListener('error', function () { collapseSlot(slot); });
+        if (typeof ResizeObserver === 'function') {
+            try { new ResizeObserver(measure).observe(f); } catch (e) {}
+        }
+        setTimeout(function () {
+            if (!slot.isConnected) return;
+            var h = 0;
+            try { h = f.getBoundingClientRect().height; } catch (e) {}
+            if (h < 20) collapseSlot(slot);
+        }, NO_FILL_MS);
+    }
+
+    function watchFill(slot, kind) {
+        if (!slot) return;
+        uncollapseSlot(slot);
+        try {
+            if (kind === 'adsense') watchAdsenseFill(slot);
+            else if (kind === 'aads') watchAadsFill(slot);
+        } catch (e) {}
+    }
+
+    // ---- inline 18+ check ------------------------------------------------
+    function renderAgeAsk(slot) {
+        if (!slot) return;
+        ensurePhase2Style();
+        uncollapseSlot(slot);
+        if (slot.getAttribute('data-bq-age-ask') === '1' && slot.querySelector('.bq-ad-age')) { slot.hidden = false; return; }
+        slot.innerHTML = '<div class="bq-ad-age" role="group" aria-label="Quick age check">' +
+            '<p>Quick age check: ads only show to people 18 or older.</p>' +
+            '<button type="button" data-bq-age="adult">I\'m 18 or older</button>' +
+            '<button type="button" data-bq-age="under">I\'m under 18</button>' +
+            '<button type="button" class="bq-ad-age-later" data-bq-age="later">Not now</button>' +
+            '</div>';
+        slot.setAttribute('data-bq-age-ask', '1');
+        slot.hidden = false;
+        var btns = slot.querySelectorAll('button[data-bq-age]');
+        for (var i = 0; i < btns.length; i++) {
+            btns[i].addEventListener('click', function (ev) {
+                visitorAnswer(ev.currentTarget.getAttribute('data-bq-age'));
+            });
+        }
+    }
+
+    function clearAskMark(slot) {
+        if (slot && slot.getAttribute && slot.getAttribute('data-bq-age-ask') === '1') slot.removeAttribute('data-bq-age-ask');
+    }
+
+    // expose to outer scope through root-less closure: attach to api holder
+    P2.phase2On = phase2On;
+    P2.visitorAdsOn = visitorAdsOn;
+    P2.adsenseDisplayOn = adsenseDisplayOn;
+    P2.visitorAgeState = visitorAgeState;
+    P2.visitorAnswer = visitorAnswer;
+    P2.phase2Surface = phase2Surface;
+    P2.phase2Host = phase2Host;
+    P2.ensureEndSlot = ensureEndSlot;
+    P2.ensurePhase2Style = ensurePhase2Style;
+    P2.watchFill = watchFill;
+    P2.renderAgeAsk = renderAgeAsk;
+    P2.clearAskMark = clearAskMark;
+    P2.fetchAnonDoc = fetchAnonDoc;
+    P2.viewerKind = viewerKind;
+    P2.anonDoc = anonDoc;
+    P2.PHASE2_SURFACES = PHASE2_SURFACES;
+    P2.ADSENSE_SLOT_IDS = ADSENSE_SLOT_IDS;
+    P2.collapseSlot = collapseSlot;
+    P2.resetAnon = function () { anonAccount = null; };
+    P2.setAnon = function (uid) { anonAccount = { uid: uid, doc: null, loaded: false }; };
 
     var api = {
         HOLDOUT_PCT: HOLDOUT_PCT,

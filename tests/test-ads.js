@@ -88,16 +88,16 @@ function test(name, fn) {
     }
 }
 
-test('default holdout percentage is one config value at 20', function () {
+test('default holdout percentage is 0: the 20% no-ads group ended (phase 2, Dec 23)', function () {
     const ads = loadAds();
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
-    assert.strictEqual(ads.holdoutPct(), 20);
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
+    assert.strictEqual(ads.holdoutPct(), 0);
 });
 
-test('holdout percentage can be overridden from one config hook', function () {
+test('holdout percentage can be brought back from one config hook', function () {
     const ads = loadAds({ holdoutPct: 10 });
     assert.strictEqual(ads.holdoutPct(), 10);
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
 });
 
 test('holdout assignment is stable for the same user', function () {
@@ -128,8 +128,8 @@ test('a 10% holdout buckets roughly one in ten ids', function () {
     assert.ok(rate > 0.06 && rate < 0.14, 'got ' + rate);
 });
 
-test('the default 20% holdout buckets roughly one in five ids', function () {
-    const ads = loadAds();
+test('a restored 20% holdout (BQ_ADS_HOLDOUT_PCT = 20) buckets roughly one in five ids', function () {
+    const ads = loadAds({ holdoutPct: 20 });
     let held = 0;
     for (let i = 0; i < 2000; i++) {
         if (ads.inHoldout('uid-' + i)) held++;
@@ -175,14 +175,14 @@ function findAdsUid(ads, prefix) {
 }
 
 test('admins skip the holdout and still see ads', function () {
-    const ads = loadAds({ isAdmin: true });
+    const ads = loadAds({ isAdmin: true, holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'admhold');
     const user = { uid: uid, over18: true };
     const d = ads.decide({ user: user, surface: 'home', path: '/' });
     assert.strictEqual(d.show, true);
     assert.notStrictEqual(d.reason, 'holdout');
     assert.strictEqual(d.experimentGroup, 'ads');
-    const plain = loadAds();
+    const plain = loadAds({ holdoutPct: 20 });
     const h = plain.decide({ user: user, surface: 'home', path: '/' });
     assert.strictEqual(h.show, false);
     assert.strictEqual(h.reason, 'holdout');
@@ -205,7 +205,7 @@ test('admins skip the Premium no-ads perk and still see ads', function () {
 });
 
 test('admins in the holdout bucket who also have Premium still see ads', function () {
-    const ads = loadAds({ isAdmin: true });
+    const ads = loadAds({ isAdmin: true, holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'admboth');
     const user = { uid: uid, over18: true, premium: { active: true } };
     const d = ads.decide({ user: user, surface: 'home', path: '/' });
@@ -216,7 +216,7 @@ test('admins in the holdout bucket who also have Premium still see ads', functio
 });
 
 test('a user-doc admin field does not grant the ads bypass', function () {
-    const ads = loadAds();
+    const ads = loadAds({ holdoutPct: 20 });
     const uid = findHoldoutUid(ads, 'fakeadm');
     const d = ads.decide({
         user: { uid: uid, over18: true, admin: true, isAdmin: true, role: 'admin' },
@@ -319,7 +319,7 @@ test('aggregate recorder writes only holdout vs ads counts, never a user or devi
 });
 
 test('next-day return increments the previous day cohort across all daily actives', function () {
-    const ads = loadAds();
+    const ads = loadAds({ holdoutPct: 20 });
     let uid = 'ret-user';
     for (let i = 0; i < 400; i++) {
         if (ads.inHoldout('ret' + i)) { uid = 'ret' + i; break; }
