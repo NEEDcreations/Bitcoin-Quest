@@ -4124,8 +4124,10 @@ function _closeQuestScreen() {
         window._qhPopHandler = null;
     }
     if (window.location.hash === '#questhub') {
-        try { history.replaceState({ home: true }, '', (window._qhReturnPath || '/')); } catch (e) {}
-        if (typeof goHome === 'function') goHome(true);
+        var ret = window._qhReturnPath || '/';
+        var stayOnTctv = !!(document.body && document.body.classList.contains('tctv-active')) || window._tctvActive === true || /#(?:timechain-tv|tv)(?:\/|$|\?)/i.test(ret);
+        try { history.replaceState(stayOnTctv ? { page: 'timechain-tv' } : { home: true }, '', ret); } catch (e) {}
+        if (!stayOnTctv && typeof goHome === 'function') goHome(true);
     }
 }
 
@@ -4139,7 +4141,7 @@ function _ensureQuestScreen() {
     var narrow = window.innerWidth <= 430;
     var align = window.innerWidth <= 900 ? 'flex-start' : 'center';
     var pad = narrow ? '56px 12px 140px' : (window.innerWidth <= 900 ? '12px 12px 140px' : '20px');
-    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:300000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
     overlay.onclick = function(e) {
         if (e.target === overlay && !window._flexJustCompleted) _closeQuestScreen();
     };
