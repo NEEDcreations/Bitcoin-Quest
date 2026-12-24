@@ -7497,7 +7497,7 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // Scheduled job: auto-reset expired Satoshi's Favor every minute (even with 0 users online).
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
-exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', memory: '512MiB' }, async (event) => {
     try {
         await require('./src/scalingCounters').foldFavorCounters(db, admin);
     } catch (e) {
@@ -7510,6 +7510,14 @@ exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'U
         }
     } catch (e) {
         console.warn('[SF-CRON] reset failed:', e.message);
+    }
+    // Last SF Window hashers list (recording only; runs after the reset and
+    // never changes it). Adds hashers[] to satoshiFavor/lastWindow.
+    try {
+        const hw = await require('./src/sfLastWindowHashers').recordLastWindowHashers(db, Date.now());
+        if (hw && hw.wrote) console.log('[SF-CRON] lastWindow hashers recorded:', hw.hasherCount);
+    } catch (e) {
+        console.warn('[SF-CRON] lastWindow hashers failed:', e && e.message);
     }
     try {
         await announceFavorEnding(db, admin, Date.now());
