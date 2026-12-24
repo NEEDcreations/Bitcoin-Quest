@@ -224,12 +224,15 @@ test('inventory shows collected but unbuilt stages; progress counts built', () =
     assert.ok(!ho.includes('data-cs-build-part'));
 });
 
-test('lapsed player with collected parts can build everyone buildings only', () => {
+test('lapsed player can build bought parts of every building once building is open; buying Premium parts stays locked', () => {
     const lapsed = JSON.parse(JSON.stringify(collector)); lapsed.premium = { active: false, lapsedAt: 1 };
     const v = view(lapsed);
-    v.parts.filter(p => p.toBuild > 0).forEach(p => assert.strictEqual(p.buildAction, p.access === 'everyone' ? 'build' : 'locked'));
+    v.parts.filter(p => p.toBuild > 0).forEach(p => assert.strictEqual(p.buildAction, 'build', p.id));
+    v.parts.filter(p => p.access === 'premium' && !p.done).forEach(p => assert.strictEqual(p.action, 'locked', p.id + ' buy stays locked'));
     const h = CS.renderHtml(v);
-    (h.match(/data-cs-build-part="(\w+)"/g) || []).forEach(m => assert.ok(/walls|tower/.test(m), m));
+    assert.ok(h.includes('you can still build the parts you already bought'));
+    const closed = view(lapsed, null, { buildOpen: false });
+    closed.parts.filter(p => p.toBuild > 0).forEach(p => assert.strictEqual(p.buildAction, 'soon', p.id));
 });
 
 test('buttons stay 44px and the new copy has no unsafe markup', () => {
@@ -249,13 +252,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2885 and quests.js loads citadel-shop.js at v2892', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2892'"));
+test('SW is v2885 and quests.js loads citadel-shop.js at v2893', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2893'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2892';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2893';"));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2892'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2893'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 

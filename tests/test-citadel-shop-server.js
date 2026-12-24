@@ -395,7 +395,9 @@ test('shared isPaidPremium: trial, unpaid trial grace, referral week, frozen and
         t.db.store.set('users/' + PREM, Object.assign({}, t.get('users/' + PREM), { citadel: { ownedStages: { vault: 1 } } }));
         assert.strictEqual((await t.svc.status(ctx(PREM))).premiumForParts, false, name + ' status');
         assert.notStrictEqual((await buy(t, PREM, 'vault', 2)).success, true, name + ' buy vault');
-        assert.notStrictEqual((await buildP(t, PREM, 'vault', 1)).success, true, name + ' build vault');
+        // Phil, Dec 23, 2026, 8:07 PM ET: a bought stage the player already owns can be built without Premium.
+        assert.strictEqual((await buildP(t, PREM, 'vault', 1)).success, true, name + ' builds owned vault stage');
+        assert.notStrictEqual((await buildP(t, PREM, 'vault', 2)).success, true, name + ' unowned vault stage refused');
         assert.strictEqual((await buy(t, PREM, 'walls', 1)).success, true, name + ' buy walls');
         const st = t.get('users/' + PREM).citadel;
         assert.ok(!st.ownedStages || !st.ownedStages.vault || st.ownedStages.vault === 1, name + ' nothing bought');
@@ -771,7 +773,9 @@ test('paid build keeps Premium, ban and kill switch checks', async function () {
     const free = setup({ config: { buildOpen: true } });
     free.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
     free.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1, vault: 1 } } });
-    assert.strictEqual((await buildPart(free, FREE, 'vault', 1)).code, 'not_premium');
+    // Phil, Dec 23, 2026, 8:07 PM ET: owned bought stages can be built without Premium; unowned ones cannot.
+    assert.strictEqual((await buildPart(free, FREE, 'vault', 1)).success, true);
+    assert.strictEqual((await buildPart(free, FREE, 'vault', 2)).code, 'not_premium', 'unowned stage still needs Premium');
     assert.strictEqual((await buildPart(free, FREE, 'walls', 1)).success, true);
     const banned = setup({ config: { buildOpen: true } });
     banned.db.store.set('users/' + PREM, { orangeTickets: 500, banned: true, citadel: { ownedStages: { walls: 1 } } });
@@ -1089,7 +1093,9 @@ test('forged client premium, access or building fields are ignored', async funct
     assert.strictEqual(tickets(t, FREE), 500);
     const b = setup({ config: { buildOpen: true } });
     b.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { vault: 1 }, lessonParts: { lesson_keep: true } } });
-    assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ partId: 'vault', stage: 1, requestId: req() }, forged))).code, 'not_premium');
+    // Owned bought stage: buildable without Premium since Phil's Dec 23, 8:07 PM ET rule; forged fields still cannot build an unowned stage.
+    assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ partId: 'vault', stage: 1, requestId: req() }, forged))).success, true);
+    assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ partId: 'vault', stage: 2, requestId: req() }, forged))).code, 'not_premium');
     assert.strictEqual((await b.svc.build(ctx(FREE), Object.assign({ lessonPartId: 'lesson_keep', requestId: req() }, forged))).code, 'not_premium');
     assert.strictEqual((await t.svc.buy(ctx(FREE), { partId: 'walls ', stage: 1, requestId: req() })).code, 'bad_request');
 });
@@ -1099,7 +1105,8 @@ test('build split with buildOpen on: free player builds everyone buildings and t
     t.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1, tower: 1, keep: 1 }, lessonParts: { lesson_walls: true, lesson_keep: true } } });
     assert.strictEqual((await buildPart(t, FREE, 'walls', 1)).success, true);
     assert.strictEqual((await buildPart(t, FREE, 'tower', 1)).success, true);
-    assert.strictEqual((await buildPart(t, FREE, 'keep', 1)).code, 'not_premium');
+    assert.strictEqual((await buildPart(t, FREE, 'keep', 1)).success, true, 'owned bought Keep stage can be built');
+    assert.strictEqual((await buildPart(t, FREE, 'keep', 2)).code, 'not_premium', 'unowned Keep stage refused');
     assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_walls', requestId: req() })).success, true);
     assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
     const closed = setup();
@@ -1164,7 +1171,8 @@ test('Premium not deployed: free player buys everyone parts and earns lesson par
     for (const id of ['turret', 'vault', 'keep']) assert.strictEqual((await buy(t, FREE, id, 1)).code, 'not_premium', id);
     t.db.store.set('users/' + FREE, Object.assign(t.get('users/' + FREE), { citadel: { ownedStages: { walls: 1, vault: 1 }, lessonParts: { lesson_walls: true, lesson_vault: true, lesson_keep: true } } }));
     assert.strictEqual((await buildPart(t, FREE, 'walls', 1)).success, true);
-    assert.strictEqual((await buildPart(t, FREE, 'vault', 1)).code, 'not_premium');
+    assert.strictEqual((await buildPart(t, FREE, 'vault', 1)).success, true, 'owned bought Vault stage can be built');
+    assert.strictEqual((await buildPart(t, FREE, 'vault', 2)).code, 'not_premium', 'unowned Vault stage refused');
     assert.strictEqual((await t.svc.build(ctx(FREE), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium');
     assert.strictEqual((await t.svc.claimLessons(ctx(FREE))).success, true);
 
@@ -1223,6 +1231,39 @@ test('checkout paused after opening does not close the shop', async function () 
     assert.strictEqual(st.open, true, 'shop stays open');
     assert.strictEqual(st.premiumAvailable, false, 'Premium buttons off');
     assert.strictEqual((await buy(t, FREE, 'walls', 1)).success, true);
+});
+
+
+test('ended Premium builds a bought Keep stage it owns, refused an unowned one, refused buying; free player refused unowned; Premium lesson part stays refused', async function () {
+    const D = 86400000;
+    const t = setup({ config: { buildOpen: true } });
+    t.db.store.set('premium_entitlements/' + LAPSED, { subscriptionUntilMs: NOW - 2 * D, subscriptionPlan: 'monthly', firstPaidInvoiceAtMs: NOW - 30 * D });
+    t.db.store.set('users/' + LAPSED, Object.assign({}, t.get('users/' + LAPSED), { citadel: { ownedStages: { keep: 2 }, stages: {}, lessonParts: { lesson_keep: true } } }));
+    assert.strictEqual((await t.svc.status(ctx(LAPSED))).premiumForParts, false);
+    assert.strictEqual((await buildPart(t, LAPSED, 'keep', 1)).success, true, 'owned keep stage 1');
+    assert.strictEqual((await buildPart(t, LAPSED, 'keep', 2)).success, true, 'owned keep stage 2');
+    const un = await buildPart(t, LAPSED, 'keep', 3);
+    assert.notStrictEqual(un.success, true, 'unowned keep stage 3');
+    assert.strictEqual((await buy(t, LAPSED, 'keep', 3)).code, 'not_premium', 'buying still needs Premium');
+    assert.strictEqual((await t.svc.build(ctx(LAPSED), { lessonPartId: 'lesson_keep', requestId: req() })).code, 'not_premium', 'lesson part still needs Premium');
+    const k = t.get('users/' + LAPSED).citadel;
+    assert.strictEqual(k.stages.keep, 2);
+    assert.ok(!k.lessonBuilt || !k.lessonBuilt.lesson_keep);
+    // Free player who never had Premium and owns no Keep stage.
+    const f = setup({ config: { buildOpen: true } });
+    f.db.store.set('users/' + FREE, { orangeTickets: 500, citadel: { ownedStages: { walls: 1 } } });
+    assert.strictEqual((await buildPart(f, FREE, 'keep', 1)).code, 'not_premium');
+    assert.strictEqual((await buy(f, FREE, 'keep', 1)).code, 'not_premium');
+    // Other checks still apply to an owned Premium stage: ban, verified email, building switch.
+    const b = setup({ config: { buildOpen: true } });
+    b.db.store.set('users/' + LAPSED, { orangeTickets: 0, banned: true, citadel: { ownedStages: { keep: 1 } } });
+    assert.strictEqual((await buildPart(b, LAPSED, 'keep', 1)).code, 'banned');
+    const e = setup({ config: { buildOpen: true }, unverified: [LAPSED] });
+    e.db.store.set('users/' + LAPSED, { orangeTickets: 0, citadel: { ownedStages: { keep: 1 } } });
+    assert.strictEqual((await buildPart(e, LAPSED, 'keep', 1)).code, 'email_unverified');
+    const c = setup({ config: { buildOpen: false } });
+    c.db.store.set('users/' + LAPSED, { orangeTickets: 0, citadel: { ownedStages: { keep: 1 } } });
+    assert.strictEqual((await buildPart(c, LAPSED, 'keep', 1)).code, 'not_build_open');
 });
 
 });

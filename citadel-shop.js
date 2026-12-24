@@ -195,7 +195,8 @@
             } else if (done) action = 'complete';
             var b = builtBy[p.id];
             var toBuild = have - b;
-            var buildAction = toBuild <= 0 ? 'none' : (!allowed ? 'locked' : (canBuild ? 'build' : 'soon'));
+            // Bought parts can be built even after Premium ends (Phil, Dec 23, 2026).
+            var buildAction = toBuild <= 0 ? 'none' : (canBuild ? 'build' : 'soon');
             return { id: p.id, name: p.name, icon: p.icon, price: p.price, stages: p.stages, have: have, done: done, action: action, reason: reason,
                 access: acc, allowed: allowed, built: b, toBuild: toBuild, buildStage: b + 1, buildAction: buildAction };
         });
@@ -372,7 +373,7 @@
             if (v.tooNew) h += '<p class="cs-note">Parts buying opens when your account is ' + CONFIG.MIN_ACCOUNT_AGE_DAYS + ' days old.</p>';
             if (v.emailUnverified) h += '<p class="cs-note" data-cs-email="1">Verify your email to buy, build or earn Citadel parts.</p>';
         }
-        if (v.lapsed && CONFIG.LAPSED_PARTS_MODE === 'keep_paused') h += '<p class="cs-note">Your parts are kept. You can keep buying and building the parts marked for everyone.</p>';
+        if (v.lapsed && CONFIG.LAPSED_PARTS_MODE === 'keep_paused') h += '<p class="cs-note">Your parts are kept, and you can still build the parts you already bought. You can keep buying the parts marked for everyone; renew Premium to buy the parts marked Premium.</p>';
         h += '</section>';
 
         var premiumCta = '';

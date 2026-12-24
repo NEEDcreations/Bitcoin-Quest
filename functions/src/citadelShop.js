@@ -584,11 +584,17 @@ function createCitadelShopService(deps) {
             if (s[0].exists) return replayOf(s[0].data(), uid, 'build', subtype);
             if (!s[1].exists) return fail('no_profile');
             if (rewardBlocked(s[1].data() || {}, s[3].exists ? (s[3].data() || {}) : {})) return fail('banned');
-            const pg = accessGate(access, s[2].exists ? s[2].data() : null, s[1].data() || {}, flags, nowMs, false, context);
+            const st = stateFrom(s[1].data() || {});
+            // Phil, Dec 23, 2026, 8:07 PM ET: a player whose Premium ended can still
+            // build Premium parts they already bought. The Premium gate is skipped
+            // only for a bought stage this player already owns (stage <= owned,
+            // read inside this transaction). Unowned stages, and lesson parts of
+            // Premium buildings (never bought), still need Premium.
+            const ownedBought = !lessonId && stage <= st.ownedStages[partId];
+            const pg = ownedBought ? null : accessGate(access, s[2].exists ? s[2].data() : null, s[1].data() || {}, flags, nowMs, false, context);
             if (pg) return fail(pg);
             if (tooYoung(createdMs, nowMs)) return fail('account_age');
             if (!emailOk(verified)) return fail('email_unverified');
-            const st = stateFrom(s[1].data() || {});
             if (lessonId) {
                 if (!st.lessonParts[lessonId]) return fail('not_owned');
                 if (st.lessonBuilt[lessonId]) return fail('already_built');
