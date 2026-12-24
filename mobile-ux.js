@@ -1471,7 +1471,7 @@ function appendExploreTools(menu) {
     row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
         if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
     }));
-    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard/Badges', EXPLORE_TOOL_ICONS.lb, function() {
         if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
     }));
     wrap.appendChild(kicker);
