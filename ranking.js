@@ -555,7 +555,20 @@ var APP_CHECK_CALLABLES = {
     totpRevokeDevice: 1,
     totpSignOutOtherDevices: 1,
     totpStepUp: 1,
-    triviaXpStatus: 1
+    triviaXpStatus: 1,
+    // Premium perks: private PvP rooms + Epoch Passes.
+    pvpRoomCreate: 1,
+    pvpRoomJoin: 1,
+    pvpRoomLeave: 1,
+    pvpRoomClose: 1,
+    pvpRoomKick: 1,
+    pvpRoomReady: 1,
+    pvpRoomSendMessage: 1,
+    pvpRoomReport: 1,
+    getEpochPass: 1,
+    claimEpochPassReward: 1,
+    pvpRoomListBans: 1,
+    pvpRoomUnban: 1
 };
 
 // MFA_SESSION_REFRESH_START
@@ -5835,6 +5848,70 @@ async function createUser(username, email, enteredGiveaway, giveawayLnAddress, c
     } catch(e) {}
 }
 
+// True when a Premium monthly freeze may save this missed day, so the
+// streak-broken toast waits. The server decides; its reply says if one was used.
+function _premiumFreezeMaySave(oldStreak) {
+    try {
+        var u = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        if (!u || !(oldStreak > 1)) return false;
+        var now = Date.now();
+        var twoAgo = new Date(now - (5 + 48) * 3600000).toISOString().slice(0, 10);
+        if (String(u.lastVisit || '') !== twoAgo) return false;
+        var flair = (typeof window._premiumFlairFromProfile === 'function') ? window._premiumFlairFromProfile(u, { isAdminClaim: window._isAdminClaim === true, now: now }) : null;
+        // Paid Premium only: the server-written flair (or the admin claim) marks
+        // eligibility. users.premium.active is also true in a free trial or
+        // referral week, which get no Premium freezes.
+        if (!flair && window._isAdminClaim !== true) return false;
+        var rec = u.premiumStreakFreezes || {};
+        var mk = _premiumEtMonthKey();
+        if (rec.month && mk && rec.month === mk && (Math.floor(Number(rec.used)) || 0) >= 2) return false;
+        return true;
+    } catch (e) { return false; }
+}
+
+function _premiumEtMonthKey() {
+    try {
+        var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).formatToParts(new Date());
+        var y = '', m = '';
+        parts.forEach(function(p) { if (p.type === 'year') y = p.value; if (p.type === 'month') m = p.value; });
+        return y + '-' + m;
+    } catch (e) { return ''; }
+}
+
+// Premium monthly streak freezes, shown on the streak stats card for Premium
+// players and admins. Read-only view of server-written fields; the count is
+// recomputed for the current ET month so a new month shows the refill.
+function _premiumFreezeStatHtml(streak) {
+    try {
+        var u = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        if (!u) return '';
+        var now = Date.now();
+        var flair = (typeof window._premiumFlairFromProfile === 'function') ? window._premiumFlairFromProfile(u, { isAdminClaim: window._isAdminClaim === true, now: now }) : null;
+        // Paid Premium only: the server-written flair (or the admin claim) marks
+        // eligibility. users.premium.active is also true in a free trial or
+        // referral week, which get no Premium freezes.
+        if (!flair && window._isAdminClaim !== true) return '';
+        var perMonth = 2; // mirrors PREMIUM_STREAK_FREEZES_PER_MONTH (functions/src/premiumStreakFlair.js)
+        var monthKey = '';
+        try {
+            var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit' }).formatToParts(new Date(now));
+            var y = '', m = '';
+            parts.forEach(function(p) { if (p.type === 'year') y = p.value; if (p.type === 'month') m = p.value; });
+            monthKey = y + '-' + m;
+        } catch (e) {}
+        var rec = u.premiumStreakFreezes || {};
+        var left;
+        if (rec._left != null && (!rec.month || !monthKey || rec.month === monthKey) && (!rec._leftMonth || rec._leftMonth === monthKey)) left = Math.max(0, Math.min(perMonth, Number(rec._left) || 0));
+        else if (rec.month && monthKey && rec.month === monthKey) left = Math.max(0, perMonth - (Math.floor(Number(rec.used)) || 0));
+        else left = perMonth;
+        var today = new Date(now - 5 * 3600000).toISOString().slice(0, 10);
+        var usedToday = rec.lastUsedDay === today;
+        try { if (!usedToday && sessionStorage.getItem('btc_premium_freeze_used') === today) usedToday = true; } catch (e) {}
+        var txt = '🧊 Premium streak freezes: ' + left + ' of ' + perMonth + ' left this month' + (usedToday ? ' · <strong>Freeze used</strong>' : '');
+        return '<div id="premiumFreezeStat" style="padding:6px 0 10px;color:var(--text-muted);font-size:0.8rem;">' + txt + '</div>';
+    } catch (e) { return ''; }
+}
+
 async function awardVisitPoints() {
     if (!currentUser || optimisticProfilePending()) return;
     // Snapshot the previous visit before recordDailyVisit overwrites it,
@@ -5879,7 +5956,7 @@ async function awardVisitPoints() {
                 showToast('🧊 STREAK FROZEN! A freeze ticket was used to save your ' + newStreak + '-day streak! (' + (currentUser.streakFreezes || 0) + ' freezes remaining)');
             }, 3000);
             // Streak freeze is now deducted server-side in recordDailyVisit Cloud Function
-        } else if (oldStreak > 1) {
+        } else if (oldStreak > 1 && !_premiumFreezeMaySave(oldStreak)) {
             // No freeze available - streak is broken
             setTimeout(function() {
                 showToast('💔 Your ' + oldStreak + '-day streak was broken! Earn 🧊 Freeze Tickets from the Daily Spin to protect your streak next time.');
@@ -5906,6 +5983,15 @@ async function awardVisitPoints() {
                 if (visitResult.data.usedFreeze) {
                     currentUser.streakFreezes = Math.max(0, (currentUser.streakFreezes || 0) - 1);
                     setTimeout(function() { showToast('🧊 STREAK FROZEN! A freeze was used to save your ' + newStreak + '-day streak!'); }, 3000);
+                }
+                // Premium monthly streak freeze (server-decided in recordDailyVisit).
+                if (visitResult.data.usedPremiumFreeze) {
+                    var _pfLeft = Math.max(0, Number(visitResult.data.premiumFreezesLeft) || 0);
+                    currentUser.premiumStreakFreezes = Object.assign({}, currentUser.premiumStreakFreezes || {}, { lastUsedDay: today, _left: _pfLeft, _leftMonth: _premiumEtMonthKey() });
+                    try { sessionStorage.setItem('btc_premium_freeze_used', today); } catch (e) {}
+                    setTimeout(function() { showToast('🧊 Freeze used! Your Premium streak freeze saved your ' + newStreak + '-day streak. ' + _pfLeft + ' Premium freeze' + (_pfLeft === 1 ? '' : 's') + ' left this month.'); }, 3000);
+                } else if (visitResult.data.premiumFreezesLeft != null && currentUser.premiumStreakFreezes && currentUser.premiumStreakFreezes._left != null) {
+                    currentUser.premiumStreakFreezes._left = Math.max(0, Number(visitResult.data.premiumFreezesLeft) || 0);
                 }
                 // Fire raid damage for Streak-Sage boss when streak hits a 7-day multiple
                 if (newStreak > 0 && newStreak % 7 === 0 && typeof window._raidContribute === 'function') {
@@ -7111,6 +7197,7 @@ function _lbKickRestPaint() {
                     else parent.appendChild(holder.firstChild);
                 }
             }
+            if (html && typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(list); } catch (e) {} }
             if (job.i >= job.restRows.length) {
                 if (anchor && anchor.parentNode) anchor.parentNode.removeChild(anchor);
                 _lbRestQueue.shift();
@@ -8200,7 +8287,7 @@ function _lbXpRowHtml(d, period, index) {
     return '<div' + hidden + ' onclick="showUserProfile(\'' + safeId + '\')" style="cursor:pointer;" title="View profile">' +
         '<span class="lb-rank">' + medal + '</span>' +
         '<span class="lb-badge">' + _lbBadgeEmoji(lv.emoji) + '</span>' +
-        '<span class="lb-name" ' + (_lbNameStyle ? 'style="' + _lbNameStyle + '"' : '') + '>' + peerTag + escapeHtml(_lbName) + (d._you ? ' (you)' : '') + statusDot + certIcons + '</span>' +
+        '<span class="lb-name" ' + (_lbNameStyle ? 'style="' + _lbNameStyle + '"' : '') + '>' + peerTag + escapeHtml(_lbName) + (d._you ? ' (you)' : '') + (typeof window._premiumFlairSlotHtml === 'function' ? window._premiumFlairSlotHtml(safeId) : '') + statusDot + certIcons + '</span>' +
         '<span class="lb-score">' + score + '</span>' +
         '<span data-lb-tip="1" onclick="event.stopPropagation();if(window._tipFromEl)_tipFromEl(this)" data-tip-action="' + _lbTipData + '" style="cursor:pointer;font-size:0.75rem;color:#eab308;margin-left:6px;flex-shrink:0;" title="Tip ' + escapeHtml(_lbName) + '">⚡</span>' +
         '</div>';
@@ -8274,6 +8361,7 @@ async function toggleLeaderboard() {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>' + _lbBadgeShellHtml();
         if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
     } else {
         lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>' + _lbBadgeShellHtml();
     }
@@ -8391,6 +8479,7 @@ async function toggleLeaderboard() {
         lb.innerHTML = html;
         if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
 
         // Secondary boards, badges, rank replay and share prewarm are below the
         // first paint of the XP list. Run them on idle so open stays responsive.
@@ -8420,6 +8509,7 @@ async function toggleLeaderboard() {
                 list.innerHTML = _lbXpRowsHtml(_lbUsersFromSnap(next, _lbPaintPeriod), _lbPaintPeriod);
                 if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(list);
                 _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
             }).catch(function () {});
         }
     } catch(e) {
@@ -8739,7 +8829,7 @@ function _renderPredictorBoard() {
             return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '" onclick="showUserProfile(\'' + uid + '\')" style="cursor:pointer;" title="View profile">' +
                 '<span class="lb-rank">' + medal + '</span>' +
                 _predAvatarHtml(entry) +
-                '<span class="lb-name">' + peerTag + '<span' + predNameAttrs + '>' + name + '</span></span>' +
+                '<span class="lb-name">' + peerTag + '<span' + predNameAttrs + '>' + name + '</span>' + (typeof window._premiumFlairSlotHtml === 'function' ? window._premiumFlairSlotHtml(uid) : '') + '</span>' +
                 '<span class="lb-score pred-score">' + pctN + '%<span class="pred-score-frac">' + correctN + '/' + totalN + '</span></span>' +
             '</div>';
         };
@@ -8750,6 +8840,7 @@ function _renderPredictorBoard() {
     html += '</div><p id="predLbProgress" style="margin:8px 0 0;font-size:0.75rem;line-height:1.4;color:var(--text-muted);"></p>';
     root.innerHTML = html;
     _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
     if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(root);
     if (typeof _lbRankReplay === 'function') _lbRankReplay('predict');
     _predLbBindInfo();
@@ -8840,7 +8931,7 @@ function _renderStreakBoard() {
             return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' data-streak-name="' + _streakAttr(shown) + '" style="cursor:' + (blank ? 'default' : 'pointer') + ';" title="' + (blank ? '' : 'View profile') + '">' +
                 '<span class="lb-rank">' + medal + '</span>' +
                 (typeof _predAvatarHtml === 'function' ? _predAvatarHtml(entry) : '') +
-                '<span class="lb-name">' + name + '</span>' +
+                '<span class="lb-name">' + name + (typeof window._premiumFlairKindHtml === 'function' ? window._premiumFlairKindHtml(entry.pf) : '') + '</span>' +
                 '<span class="lb-score">🔥 ' + (Number(entry.streak) || 0) + '</span>' +
             '</div>';
         };
@@ -8851,6 +8942,7 @@ function _renderStreakBoard() {
     html += '</div>';
     root.innerHTML = html;
     _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
     if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(root);
     if (typeof _lbRankReplay === 'function') _lbRankReplay('streak');
     if (typeof _lbSharePrewarm === 'function') _lbSharePrewarm();
@@ -8962,7 +9054,7 @@ function _renderQuestBoard() {
             return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' data-quest-name="' + _streakAttr(shown) + '" style="cursor:' + (blank ? 'default' : 'pointer') + ';" title="' + (blank ? '' : 'View profile') + '">' +
                 '<span class="lb-rank">' + medal + '</span>' +
                 (typeof _predAvatarHtml === 'function' ? _predAvatarHtml(entry) : '') +
-                '<span class="lb-name">' + name + '</span>' +
+                '<span class="lb-name">' + name + (typeof window._premiumFlairKindHtml === 'function' ? window._premiumFlairKindHtml(entry.pf) : '') + '</span>' +
                 '<span class="lb-score" title="Pass rate">' + passes + ' · ' + pct + '%</span>' +
             '</div>';
         };
@@ -8973,6 +9065,7 @@ function _renderQuestBoard() {
     html += '</div>';
     root.innerHTML = html;
     _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
     if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(root);
     if (typeof _lbRankReplay === 'function') _lbRankReplay('quest');
     if (typeof _lbSharePrewarm === 'function') _lbSharePrewarm();
@@ -9129,7 +9222,7 @@ function _renderPvpSnapshot(container, doc) {
         return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '" onclick="showUserProfile(\'' + safeId + '\')" style="cursor:pointer;" title="View profile">' +
             '<span class="lb-rank">' + medal + '</span>' +
             '<span class="lb-badge" style="display:inline-block;width:22px;text-align:center;flex-shrink:0;">' + pvpIcon + '</span>' +
-            '<span class="lb-name">' + peerTag + name + '</span>' +
+            '<span class="lb-name">' + peerTag + name + (typeof window._premiumFlairSlotHtml === 'function' ? window._premiumFlairSlotHtml(safeId) : '') + '</span>' +
             '<span class="lb-score">' + record + '</span>' +
             '<span data-lb-tip="1" onclick="event.stopPropagation();if(window._tipFromEl)_tipFromEl(this)" data-tip-action="' + _pvpTipData + '" style="cursor:pointer;font-size:0.75rem;color:#eab308;margin-left:6px;flex-shrink:0;" title="Tip ' + name + '">⚡</span>' +
             '</div>';
@@ -9142,12 +9235,13 @@ function _renderPvpSnapshot(container, doc) {
         pvpHtml += '<div class="lb-row lb-me" style="cursor:default;">' +
             '<span class="lb-rank">50+</span>' +
             '<span class="lb-badge" style="display:inline-block;width:22px;text-align:center;flex-shrink:0;">⚔️</span>' +
-            '<span class="lb-name">' + escapeHtml(currentUser.username || 'Anon') + ' (you)</span>' +
+            '<span class="lb-name">' + escapeHtml(currentUser.username || 'Anon') + ' (you)' + (typeof window._premiumFlairSlotHtml === 'function' ? window._premiumFlairSlotHtml((myUid || currentUser.uid || '')) : '') + '</span>' +
             '<span class="lb-score">' + mine + '</span>' +
             '</div>';
     }
     container.innerHTML = pvpHtml || '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px 0;">No PVP battles yet!</div>';
     _lbKickRestPaint();
+        if (typeof window._idBadgeFill === 'function') { try { window._idBadgeFill(document.getElementById('leaderboard')); } catch (e) {} }
     if (typeof _lbSharePrewarm === 'function') _lbSharePrewarm();
 }
 
@@ -11385,6 +11479,7 @@ function accountDeleteRowHtml(user) {
         if (bestStreak < streak) bestStreak = streak; // safety
         html += statRow('Current Streak', streak + (bestStreak > 0 ? ' (' + bestStreak + ')' : '') + ' days', '🔥');
         html += statRow('🧊 Streak Freezes', freezeCount + ' available', '🧊');
+        html += _premiumFreezeStatHtml(streak);
         // Buy Streak Freezes section
         var _tcktCount = currentUser ? (currentUser.orangeTickets || 0) : 0;
         html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px;">';
