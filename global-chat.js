@@ -386,6 +386,13 @@ var GC_ACTIONS = {
     },
     dm: function(el, id) {
         var name = Object.prototype.hasOwnProperty.call(_gcDmNames, id) ? _gcDmNames[id] : 'User';
+        // #17b: a conversation picked in the chat panel's DMs tab opens over the
+        // panel, so the panel (and the list's scroll position) is still there
+        // when the DM's back arrow returns to it.
+        if (window._chatOverlayOpen) {
+            if (typeof openDM === 'function') openDM(id, name);
+            return;
+        }
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
         setTimeout(function() { if (typeof openDM === 'function') openDM(id, name); }, 300);
     }
@@ -2599,6 +2606,20 @@ function renderOverlayChat() {
     _gcSubscribeTyping();
     if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
+
+// #17b: used by the DM back arrow. Shows the DMs tab inside the open chat panel.
+// If the DMs list is already showing, it is left as it is, so its scroll position stays.
+window._bqBackToPanelDMs = function() {
+    if (!_overlayOpen) return false;
+    var body = document.getElementById('overlayDMsBody');
+    var startMount = document.getElementById('dmStartMount');
+    var showingStart = !!(body && startMount && body.contains(startMount));
+    if (_overlayTab !== 'dms' || !body || showingStart) {
+        if (typeof window._switchOverlayTab !== 'function') return false;
+        window._switchOverlayTab('dms');
+    }
+    return true;
+};
 
 window._switchOverlayTab = function(tab) {
     _overlayTab = tab;

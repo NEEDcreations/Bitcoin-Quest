@@ -2290,6 +2290,9 @@ window._showInboxList = function() {
 
 window.backToDMList = function() {
     if (typeof closeDM === 'function') closeDM();
+    // #17b: if the chat panel is still open under this DM, go back to its DMs tab
+    // instead of the full chat page. With the panel closed, keep showInbox().
+    if (window._chatOverlayOpen && typeof window._bqBackToPanelDMs === 'function' && window._bqBackToPanelDMs()) return;
     if (typeof showInbox === 'function') showInbox();
 };
 
