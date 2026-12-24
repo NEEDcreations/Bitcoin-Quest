@@ -123,7 +123,14 @@ const tctvWatchHeartbeat = functionsV1.runWith({
         });
         if (ch22Hit) {
             const entSnap = await tx.get(db.collection('premium_entitlements').doc(uid));
+            let ch22Access;
+            try {
+                ch22Access = ch22Gate.ch22AccessFromSnap(await tx.get(db.collection('premium_config').doc(ch22Gate.CH22_ACCESS_DOC)));
+            } catch (eAcc) {
+                ch22Access = ch22Gate.ch22AccessFromReadError();
+            }
             ch22 = ch22Gate.ch22CreditCheck({
+                access: ch22Access,
                 station: ch22Gate.CH22_STATION,
                 videoId: videoId,
                 entitlement: entSnap.exists ? (entSnap.data() || {}) : null,
@@ -320,7 +327,24 @@ const tctvWatchHeartbeat = functionsV1.runWith({
     return watchResult;
 });
 
+// Channel 22 access switch, read on the server. Clients cannot read
+// premium_config, so the channel asks here. Only 'open' or 'premium' is
+// returned; an unreadable or unknown setting is reported as 'premium'.
+// Guests may ask: the answer is not personal.
+const tctvCh22Access = functionsV1.runWith({
+    enforceAppCheck: true,
+}).https.onCall(async () => {
+    let access;
+    try {
+        access = ch22Gate.ch22AccessFromSnap(await db.collection('premium_config').doc(ch22Gate.CH22_ACCESS_DOC).get());
+    } catch (e) {
+        access = ch22Gate.ch22AccessFromReadError();
+    }
+    return { access: ch22Gate.ch22PublicAccess(access) };
+});
+
 module.exports = {
     tctvWatchHeartbeat: tctvWatchHeartbeat,
+    tctvCh22Access: tctvCh22Access,
     tierCrossed: tierCrossed,
 };

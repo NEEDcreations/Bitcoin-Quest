@@ -13,6 +13,13 @@
     var POLL_MS = 1000;
     var pollTimer = null;
     var lastUnlocked = null;
+    // Channel 22 access switch, read from the server (tctvCh22Access). Only the
+    // server answer counts: 'open' or 'premium'. Until it answers, or if it
+    // fails, the channel behaves as premium, so YouTube items are never shown
+    // behind the Premium check. Nothing the client stores can set it.
+    var ch22Access = null;
+    var accessFetching = false;
+    function accessOpen() { return ch22Access === 'open'; }
     var installed = false;
     var sessionQueue = [];
     var sessionLastId = '';
@@ -86,6 +93,7 @@
         if (!isVisible()) return false;
         var user = userDoc();
         if (isRestrictedAccount(user)) return false;
+        if (accessOpen()) return true; // open to everyone (Phil, Dec 23, 10:03 PM ET); Kids and seats stay out
         if (isAdminClaim()) return true;
         try {
             if (typeof isPremium === 'function' && isPremium()) return true;
@@ -236,8 +244,15 @@
     }
 
     // Kept as the public catalog-to-station mapper used by tests and fillCatalog.
+    // Premium-only (or unknown) state: only hosted (Stream) items are listed or played.
+    function allowedInState(v) {
+        if (!v) return false;
+        if (accessOpen()) return true;
+        return v.source === 'stream';
+    }
+
     function originalsAsVideos() {
-        return playableVideos();
+        return playableVideos().filter(allowedInState);
     }
 
     function fillCatalog() {
@@ -245,7 +260,11 @@
         var station = root.tctvGetStation(STATION_ID);
         if (!station) return null;
         station.videos = originalsAsVideos();
-        station.premium = true;
+        station.premium = !accessOpen();
+        // Open state: the guide must not call the channel Premium only.
+        if (station.desc === 'Bitcoin Quest Originals. Premium only.' || station.desc === 'Bitcoin Quest Originals.') {
+            station.desc = accessOpen() ? 'Bitcoin Quest Originals.' : 'Bitcoin Quest Originals. Premium only.';
+        }
         if (!station.name) station.name = STATION_NAME;
         return station;
     }
@@ -507,6 +526,7 @@
 
     function mountVideo(video) {
         if (!video) return;
+        if (!allowedInState(video)) return;
         captionsOn = null;
         if (video.source === 'youtube') mountYoutube(video);
         else mountOriginal(video);
@@ -560,7 +580,7 @@
         }
         lastUnlocked = true;
         hideLock();
-        var videos = (station && station.videos && station.videos.length) ? station.videos : originalsAsVideos();
+        var videos = (station && station.videos && station.videos.length) ? station.videos.filter(allowedInState) : originalsAsVideos();
         if (!videos.length) {
             stopPlayback();
             showEmpty();
@@ -571,6 +591,35 @@
         playNext();
     }
 
+    function refreshAccess() {
+        if (accessFetching) return;
+        var fns = null;
+        try {
+            if (typeof root.firebase !== 'undefined' && root.firebase && typeof root.firebase.functions === 'function') fns = root.firebase.functions();
+        } catch (e) { fns = null; }
+        if (!fns || typeof fns.httpsCallable !== 'function') return;
+        accessFetching = true;
+        var done = function (next) {
+            accessFetching = false;
+            next = next === 'open' ? 'open' : 'premium';
+            if (next === ch22Access) return;
+            ch22Access = next;
+            sessionQueue = [];
+            try { fillCatalog(); } catch (e1) {}
+            try { applyVisibility(); } catch (e2) {}
+            lastUnlocked = null;
+            if (currentStationId() === STATION_ID) {
+                stopPlayback();
+                try { onTune(null, null, false); } catch (e3) {}
+            }
+            try { markGuideLocks(); } catch (e4) {}
+        };
+        try {
+            fns.httpsCallable('tctvCh22Access')({}).then(function (res) {
+                done(res && res.data && res.data.access);
+            }, function () { done('premium'); });
+        } catch (e5) { done('premium'); }
+    }
     function syncEntitlement() {
         if (currentStationId() !== STATION_ID) {
             hideLock();
@@ -594,7 +643,7 @@
 
     function startPoll() {
         if (pollTimer) return;
-        pollTimer = setInterval(function () { syncEntitlement(); try { applyVisibility(); } catch (e) {} }, POLL_MS);
+        pollTimer = setInterval(function () { refreshAccess(); syncEntitlement(); try { applyVisibility(); } catch (e) {} }, POLL_MS);
     }
 
     function markGuideLocks() {
@@ -603,8 +652,12 @@
         if (!rootEl) return;
         var nodes = rootEl.querySelectorAll('div[onclick*="bq-originals"]');
         for (var i = 0; i < nodes.length; i++) {
-            if (nodes[i].querySelector('.tctv-ch22-lock-badge')) continue;
-            if (isUnlocked()) continue;
+            var oldBadge = nodes[i].querySelector('.tctv-ch22-lock-badge');
+            if (isUnlocked()) {
+                if (oldBadge && oldBadge.parentNode) oldBadge.parentNode.removeChild(oldBadge);
+                continue;
+            }
+            if (oldBadge) continue;
             var badge = document.createElement('span');
             badge.className = 'tctv-ch22-lock-badge';
             badge.textContent = 'Premium';
@@ -701,6 +754,7 @@
 
     function install() {
         root._tctvOnBqOriginalsTune = onTune;
+        refreshAccess();
         root.tctvCh22Unlocked = isUnlocked;
         root.tctvCh22Locked = onLockedChannel;
         root.tctvCh22Visible = isVisible;
@@ -741,6 +795,7 @@
         isAdminClaim: isAdminClaim,
         onLockedChannel: onLockedChannel,
         originalsAsVideos: originalsAsVideos,
+        refreshAccess: refreshAccess,
         playableVideos: playableVideos,
         fillCatalog: fillCatalog,
         nextShuffled: nextShuffled,

@@ -118,6 +118,25 @@ function ch22CreditCheck(input) {
             reason: 'ch22-not-launched',
         };
     }
+    const access = i.access === 'open' ? 'open' : 'premium'; // missing => premium (fail closed)
+    if (access === 'open') {
+        const restrictedOpen = isRestrictedAccount(i.user);
+        // Open state: watching needs no Premium. Watch credit stays as today:
+        // only Premium (incl. trial and referral week) or admin, and only for
+        // hosted Originals. YouTube items never earn credit.
+        const paidOpen = premium.isPremiumActive(i.entitlement || null, i.nowMs) === true;
+        const creditOk = !restrictedOpen && (paidOpen || isAdminClaim(i.auth));
+        const hostedOk = originals.isOriginal(i.videoId);
+        return {
+            onCh22: true,
+            allowed: creditOk && hostedOk,
+            premiumOk: creditOk,
+            originalOk: hostedOk,
+            restricted: restrictedOpen,
+            access: 'open',
+            reason: restrictedOpen ? 'ch22-restricted-account' : (!creditOk ? 'ch22-premium-required' : (hostedOk ? '' : 'ch22-not-original')),
+        };
+    }
     const restricted = isRestrictedAccount(i.user);
     const paid = premium.isPremiumActive(i.entitlement || null, i.nowMs) === true;
     const premiumOk = !restricted && (paid || isAdminClaim(i.auth));
@@ -136,6 +155,38 @@ function ch22CreditCheck(input) {
     };
 }
 
+// Channel 22 access switch (Phil, Dec 23, 2026, 10:03 PM ET). Server-owned:
+// premium_config/tctv_ch22 { access: 'open' | 'premium' }, which clients cannot
+// read or write (firestore.rules). Default (no doc) is open.
+//   open:    anyone who can use Timechain TV can watch, YouTube items included,
+//            no Premium check. YouTube items earn no watch credit.
+//   premium: today's Premium (incl. trial and referral week) or admin check;
+//            only hosted (Stream) Originals are listed or played.
+// Kid and seat rules apply in both states. A doc that cannot be read, or holds
+// an unknown value, is treated as premium, so YouTube items are never shown
+// behind a Premium check by accident.
+const CH22_ACCESS_DOC = 'tctv_ch22';
+
+function ch22AccessFromSnap(snap) {
+    if (!snap || !snap.exists) return 'open';
+    const d = snap.data() || {};
+    if (d.access === 'open' || d.access === 'premium') return d.access;
+    return 'unreadable';
+}
+
+function ch22AccessFromReadError() {
+    return 'unreadable';
+}
+
+// What the client may be told: open, or premium (unreadable is reported as premium).
+function ch22PublicAccess(access) {
+    return access === 'open' ? 'open' : 'premium';
+}
+
+function isYoutubeCh22Id(videoId) {
+    return typeof videoId === 'string' && CH22_STANDIN_YT_IDS.indexOf(videoId) !== -1;
+}
+
 module.exports = {
     CH22_STATION,
     CH22_LAUNCH_MS,
@@ -147,4 +198,9 @@ module.exports = {
     isAdminClaim,
     isRestrictedAccount,
     ch22CreditCheck,
+    CH22_ACCESS_DOC,
+    ch22AccessFromSnap,
+    ch22AccessFromReadError,
+    ch22PublicAccess,
+    isYoutubeCh22Id,
 };

@@ -4175,6 +4175,10 @@ function _ensureQuestScreen() {
             '#questHubOverlay>[data-mini-share]{position:absolute!important;top:8px!important;right:12px!important;z-index:2;min-width:44px;min-height:44px;flex:none;}' +
             '#questHubHeader{padding:16px 12px 0!important;}' +
             '#questHubBody{padding:0 0 16px!important;}' +
+            /* The floating-buttons hide control sat over the Citadel window on phones. */
+            'body:has(#questHubOverlay) #fabMinimizeBtn,body:has(#questHubOverlay) #fabExpandBtn{visibility:hidden!important;pointer-events:none!important;}' +
+            /* Phone: Nacho's minimize control and the onboarding Quest pill sat over the Citadel shop. */
+            'body:has(#questHubOverlay .bq-cshop) #nachoHideBtn,body:has(#questHubOverlay .bq-cshop) #nachoQuestPill{visibility:hidden!important;pointer-events:none!important;}' +
             '#questHubBody .flex-card{padding-left:0;padding-right:0;}' +
             '#questHubBody .flex-card>:not(.cf-wrap){padding-left:12px;padding-right:12px;box-sizing:border-box;}' +
             '#questHubBody .cf-wrap{width:100%;max-width:none;margin:0 auto;}' +
@@ -5073,7 +5077,15 @@ function _renderNookHistory() {
 }
 
 // ── CITADEL TAB ──
-function _renderCitadelTab(body) {
+// Citadel parts shop (citadel-shop.js). Hidden until Jan 3, 2027 12:00 AM ET:
+// before then the tab is exactly the live Citadel Spark view and the shop file
+// is not requested. The device clock only decides whether to ask; the server's
+// open flag (getCitadelShopStatus, server clock) decides whether the shop shows,
+// so a wrong device clock cannot reveal it early. Staging can open early with
+// the server flag; a device cannot.
+var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2897';
+function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
         try { if (window.CitadelSpark.renderTab(body)) return; } catch (e) { console.warn('[CitadelSpark]', e); }
@@ -5083,10 +5095,80 @@ function _renderCitadelTab(body) {
         '<div style="font-size:3rem;margin-bottom:16px;">🏰</div>' +
         '<div style="display:inline-block;background:linear-gradient(135deg,#f59e0b22,#d9770622);border:1px solid #f59e0b55;border-radius:16px;padding:24px 28px;max-width:360px;">' +
         '<div style="font-size:0.7rem;font-weight:900;letter-spacing:2px;color:#f59e0b;text-transform:uppercase;margin-bottom:10px;">Coming Soon</div>' +
-        '<div style="font-size:1.15rem;font-weight:800;color:var(--heading);line-height:1.4;margin-bottom:12px;">USE XP TO CONSTRUCT YOUR OWN CITADEL!</div>' +
-        '<div style="font-size:0.85rem;color:var(--text-muted);line-height:1.5;">Spend your hard-earned XP to build, upgrade, and defend your own Bitcoin citadel. Stack XP now — construction begins soon.</div>' +
+        '<div style="font-size:1.15rem;font-weight:800;color:var(--heading);line-height:1.4;margin-bottom:12px;">COLLECT CITADEL PARTS WITH ORANGETIX!</div>' +
+        '<div style="font-size:0.85rem;color:var(--text-muted);line-height:1.5;">Anyone can collect the basic Citadel parts with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.</div>' +
         '</div>' +
         '</div>';
+}
+function _renderCitadelTab(body) {
+    var host = String((window.location && window.location.hostname) || '');
+    var stagingHost = /(^|\.)bq-staging\.pages\.dev$/.test(host) || host === 'bitcoin-quest-staging.web.app' || host === 'bitcoin-quest-staging.firebaseapp.com' || host === 'localhost';
+    var mayAsk = Date.now() >= CITADEL_SHOP_OPENS_AT_MS || stagingHost;
+    if (!mayAsk) { _citadelSparkView(body); return; }
+    // Everyone, signed out included, asks the server. getCitadelShopStatus
+    // answers signed-out visitors with only the open state. The shop shows only
+    // when the server says open; otherwise the Citadel Spark view stays.
+    var showFailed = function () {
+        if (body.isConnected === false || window._questHubTab !== 'citadel') return;
+        body.innerHTML = '';
+        var box = document.createElement('div');
+        box.setAttribute('data-cs-load-failed', '1');
+        box.style.cssText = 'text-align:center;padding:32px 16px;';
+        var msg = document.createElement('div');
+        msg.style.cssText = 'font-size:0.95rem;font-weight:700;color:var(--heading);margin-bottom:14px;';
+        msg.textContent = 'The Citadel shop could not load.';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cs-btn';
+        btn.setAttribute('data-cs-load-retry', '1');
+        btn.textContent = 'Try again';
+        btn.style.cssText = 'padding:10px 22px;border-radius:12px;border:0;font-weight:800;background:#f59e0b;color:#111;cursor:pointer;';
+        btn.addEventListener('click', function () {
+            btn.disabled = true;
+            btn.textContent = 'Loading…';
+            if (window.CitadelShop && window.CitadelShop.resetProbe) window.CitadelShop.resetProbe();
+            _renderCitadelTab(body);
+        });
+        box.appendChild(msg);
+        box.appendChild(btn);
+        body.appendChild(box);
+    };
+    var show = function () {
+        var st = window.CitadelShop && window.CitadelShop.status;
+        if (body.isConnected === false || window._questHubTab !== 'citadel') return;
+        if (st && st.failed === true) { showFailed(); return; }
+        // Held after Jan 3 until launchOpen (Phil, Dec 23, 2026): the shop shows
+        // its "Opening soon" state instead of the Citadel Spark view.
+        if (st && (st.open === true || st.held === true) && typeof window.CitadelShop.render === 'function') {
+            window.CitadelShop.render(body, { keepContent: true });
+        }
+    };
+    _citadelSparkView(body);
+    if (window.CitadelShop) {
+        // A failed earlier answer is asked again on the next open.
+        if (window.CitadelShop.resetProbe) window.CitadelShop.resetProbe();
+        if (window.CitadelShop.status) { show(); return; }
+        window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
+        return;
+    }
+    // A failed script tag never loads again, so take it off the page. The next
+    // Try again (or tab open) then adds a fresh one.
+    var dropScript = function () {
+        if (s && s.parentNode) s.parentNode.removeChild(s);
+        showFailed();
+    };
+    var s = document.querySelector('script[src="' + CITADEL_SHOP_SRC + '"]');
+    if (!s) {
+        s = document.createElement('script');
+        s.src = CITADEL_SHOP_SRC;
+        s.async = true;
+        document.body.appendChild(s);
+    }
+    s.addEventListener('load', function () {
+        if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
+        else dropScript();
+    });
+    s.addEventListener('error', dropScript);
 }
 
 // ── CHARITY TAB ──

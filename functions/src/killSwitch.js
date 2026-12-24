@@ -125,6 +125,14 @@ const GATED = Object.freeze({
         'chooseFaction',
         'managePeer',
         'decryptCipher',
+        // Citadel shop: debit OrangeTix or grant parts. getCitadelShopStatus is
+        // read-only and stays up. Each also self-checks isOffline (fail closed).
+        'buyCitadelStage',
+        'buildCitadelPart',
+        'claimLessonParts',
+        // Citadel lesson check: grants a lesson part on a pass.
+        'issueLessonQuiz',
+        'submitLessonQuiz',
         'submitSurvey',
         // Epoch Passes: grants Embers and cosmetics (never sats or XP).
         'claimEpochPassReward',

@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261224_v2888" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261224_v2897" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -3103,12 +3103,11 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261224_v2888" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/tctv-ch22-locked.js?v=20261223_v2886" defer></script>
-    <script src="/bundle.min.js?v=20261224_v2888" defer fetchpriority="high"></script>
+    <script src="/ranking.js?v=20261224_v2897" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/bundle.min.js?v=20261224_v2897" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261224_v2888" defer></script>
+    <script src="/features.registry.js?v=20261224_v2897" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
@@ -3136,7 +3135,7 @@
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261026_v2377" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261224_v2888" defer></script>
+    <script src="/desktop-rails.js?v=20261224_v2897" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3150,17 +3149,17 @@
             'satoshi-favor.js?v=20261128_v2744'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261224_v2888',
+            'quests.js?v=20261224_v2897',
             'hot-topics.js?v=20261128_v2744',
-            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261224_v2888',
-            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2888',
+            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261224_v2897',
+            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2897',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
-            'notifications.js?v=20261220_v2882','gifting.js?v=20261224_v2888','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261220_v2882','gifting.js?v=20261224_v2897','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
             'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261210_v2860',
-            'timechain-tv.js?v=20261224_v2888',
+            'timechain-tv.js?v=20261224_v2897',
             'learning-quests.js?v=20261026_v2377',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
@@ -3448,8 +3447,8 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261220_v2882'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261220_v2882'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2897', 'global-chat.js?v=20261220_v2882'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2897', 'global-chat.js?v=20261220_v2882'],
             'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261220_v2882'],
             'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261220_v2882'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
@@ -3459,11 +3458,11 @@
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
             'learning-quests': ['learning-quests.js?v=20261026_v2377'],
-            'quests':        ['quests.js?v=20261224_v2888'],
-            'questhub':      ['quests.js?v=20261224_v2888'],
-            'app':           ['quests.js?v=20261224_v2888'],
-            'timechain-tv':  ['timechain-tv.js?v=20261224_v2888'],
-            'tv':            ['timechain-tv.js?v=20261224_v2888'],
+            'quests':        ['quests.js?v=20261224_v2897'],
+            'questhub':      ['quests.js?v=20261224_v2897'],
+            'app':           ['quests.js?v=20261224_v2897'],
+            'timechain-tv':  ['timechain-tv.js?v=20261224_v2897'],
+            'tv':            ['timechain-tv.js?v=20261224_v2897'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
         };
         var scripts = _hashScripts[hash];

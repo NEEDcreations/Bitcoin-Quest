@@ -101,7 +101,14 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
         let ch22Allowed = true;
         if (ch22Hit) {
             const entSnap = await tx.get(db.collection('premium_entitlements').doc(uid));
+            let ch22Access;
+            try {
+                ch22Access = ch22Gate.ch22AccessFromSnap(await tx.get(db.collection('premium_config').doc(ch22Gate.CH22_ACCESS_DOC)));
+            } catch (eAcc) {
+                ch22Access = ch22Gate.ch22AccessFromReadError();
+            }
             ch22Allowed = ch22Gate.ch22CreditCheck({
+                access: ch22Access,
                 station: ch22Gate.CH22_STATION,
                 videoId: videoId,
                 entitlement: entSnap.exists ? (entSnap.data() || {}) : null,

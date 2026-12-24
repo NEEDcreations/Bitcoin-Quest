@@ -267,6 +267,8 @@ service cloud.firestore {
         'rankTag',
         // Faction race end prizes (server-only; onFactionTotalsWritten awards)
         'factionRaceBadges', 'factionChampionUntil', 'factionChampionFlair',
+        // Citadel shop state { stages, lessonParts, lessonBuilt }. citadelShop callables only.
+        'citadel',
         // Age confirmation. confirmAge18 / confirmAgeUnder18 callables only.
         'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
         'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
@@ -3447,6 +3449,23 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /kill_switch_rate/{docId} {
+      allow read, write: if false;
+    }
+    // Citadel shop (functions/src/citadelShop.js). Admin SDK only. The client
+    // gets everything it shows from getCitadelShopStatus and users/{uid}.citadel,
+    // so there are no client reads here.
+    match /citadel_weekly/{docId} {
+      allow read, write: if false;
+    }
+    match /citadel_purchases/{docId} {
+      allow read, write: if false;
+    }
+    // Citadel lesson check (functions/src/citadelLessonQuiz.js). Issued sets hold
+    // the answer key until used, so clients never read or write either one.
+    match /citadel_quiz_sets/{docId} {
+      allow read, write: if false;
+    }
+    match /citadel_quiz_state/{docId} {
       allow read, write: if false;
     }
 
