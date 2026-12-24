@@ -539,6 +539,7 @@ var APP_CHECK_CALLABLES = {
     recordKnownPhoneFactor: 1,
     recordNachoAnalytics: 1,
     reportTopicComment: 1,
+    requestBuddyMatch: 1,
     resetLightningAddressOnce: 1,
     setPrivacyShareOptOut: 1,
     sparkCitizenTeaser: 1,
