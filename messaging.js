@@ -706,6 +706,133 @@ function profileJoinLabel(sources, nowMs) {
 }
 // PROFILE_JOIN_END
 
+// PROFILE_PIC_VIEWER_START (#19): tap the profile picture to see it full size.
+// The viewer is a role=dialog layer, so the shared sheet stack (popup-stack.js)
+// lets Escape and the phone Back button close only the viewer.
+function _bqProfilePicUrlOk(url) {
+    if (typeof sanitizeUrl !== 'function') return '';
+    return sanitizeUrl(url) || '';
+}
+
+function _bqCloseProfilePicViewer(viewer) {
+    if (!viewer || !viewer.parentNode) return;
+    var sheet = window.btcSheet;
+    if (viewer._bqSheetManaged && sheet && typeof sheet.closeTop === 'function' && typeof sheet.top === 'function' && sheet.top() === viewer) {
+        sheet.closeTop(); // also drops the history entry added for Back
+        return;
+    }
+    viewer.remove();
+    if (viewer._bqTrigger && viewer._bqTrigger.focus && document.contains(viewer._bqTrigger)) {
+        try { viewer._bqTrigger.focus(); } catch (e) {}
+    }
+}
+
+function _bqOpenProfilePicViewer(trigger) {
+    var src = _bqProfilePicUrlOk(trigger.getAttribute('src') || '');
+    if (!src || trigger.style.display === 'none' || (trigger.complete && !trigger.naturalWidth)) return;
+    var old = document.getElementById('profilePicViewer');
+    if (old) old.remove();
+
+    var viewer = document.createElement('div');
+    viewer.id = 'profilePicViewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
+    viewer.setAttribute('aria-label', 'Full profile picture');
+    viewer.setAttribute('tabindex', '-1');
+    // Above the profile (400000, or 530000 when lifted over panels/peers), the forum (2100000-2100005),
+    // Settings (2100008), mobile sheets (2100030), peer dialogs (540000) and rank toasts (620000).
+    viewer.style.cssText = 'position:fixed;inset:0;z-index:2200100;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;cursor:zoom-out;';
+    viewer._bqTrigger = trigger;
+
+    var img = document.createElement('img');
+    img.alt = (trigger.getAttribute('alt') || 'Profile picture');
+    img.style.cssText = 'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:12px;display:block;cursor:default;';
+    img.onerror = function() { _bqCloseProfilePicViewer(viewer); };
+    img.src = src; // DOM property; src already passed sanitizeUrl
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close full profile picture');
+    closeBtn.textContent = '\u2715';
+    closeBtn.style.cssText = 'position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--border,#333);background:var(--bg-side,#1a1a2e);color:var(--text,#e5e5e5);font-size:1.2rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;';
+
+    viewer.appendChild(img);
+    viewer.appendChild(closeBtn);
+    viewer.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (e.target === viewer || e.target === closeBtn || closeBtn.contains(e.target)) _bqCloseProfilePicViewer(viewer);
+    });
+    document.body.appendChild(viewer);
+
+    var sheet = window.btcSheet;
+    if (sheet && typeof sheet.setCloser === 'function') {
+        viewer._bqSheetManaged = true;
+        sheet.setCloser(viewer, function() {
+            viewer.remove();
+            var t = viewer._bqTrigger;
+            // popup-stack restores its own remembered focus after this; run after it.
+            setTimeout(function() { if (t && t.focus && document.contains(t)) { try { t.focus(); } catch (e) {} } }, 0);
+        });
+        if (typeof sheet.sync === 'function') { try { sheet.sync(); } catch (e) {} }
+    } else {
+        viewer._bqEscFallback = function(e) {
+            if (e.key !== 'Escape' && e.key !== 'Esc') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            _bqCloseProfilePicViewer(viewer);
+        };
+        document.addEventListener('keydown', viewer._bqEscFallback, true);
+        var obs = new MutationObserver(function() {
+            if (!document.contains(viewer)) {
+                document.removeEventListener('keydown', viewer._bqEscFallback, true);
+                obs.disconnect();
+            }
+        });
+        obs.observe(document.body, { childList: true });
+        try { closeBtn.focus(); } catch (e) {}
+    }
+}
+
+function _bqBindProfilePicExpand(modal) {
+    if (!modal) return;
+    var img = modal.querySelector('img.bq-profile-pic');
+    if (!img || img._bqPicBound) return;
+    img._bqPicBound = true;
+    function enable() {
+        if (img.style.display === 'none' || (img.complete && !img.naturalWidth)) return;
+        if (!_bqProfilePicUrlOk(img.getAttribute('src') || '')) return;
+        img.setAttribute('role', 'button');
+        img.setAttribute('tabindex', '0');
+        img.setAttribute('aria-label', 'View full profile picture');
+        img.style.cursor = 'zoom-in';
+    }
+    function disable() {
+        img.removeAttribute('role');
+        img.removeAttribute('tabindex');
+        img.removeAttribute('aria-label');
+        img.style.cursor = '';
+    }
+    img.addEventListener('load', enable);
+    img.addEventListener('error', disable);
+    img.addEventListener('click', function(e) {
+        if (!img.hasAttribute('role')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        _bqOpenProfilePicViewer(img);
+    });
+    img.addEventListener('keydown', function(e) {
+        if (!img.hasAttribute('role')) return;
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            e.stopPropagation();
+            _bqOpenProfilePicViewer(img);
+        }
+    });
+    if (img.complete) { if (img.naturalWidth) enable(); else disable(); }
+}
+// PROFILE_PIC_VIEWER_END
+
 window.showUserProfile = function(uid) {
     if (!uid || !db) return;
 
@@ -891,7 +1018,7 @@ window.showUserProfile = function(uid) {
         var _isOwnProfile = auth && auth.currentUser && auth.currentUser.uid === uid;
         var avatarHtml = _safePickUrl
             ? '<div style="position:relative;display:inline-block;margin-bottom:8px;">' +
-                '<img src="' + escapeHtml(_safePickUrl) + '" ' +
+                '<img class="bq-profile-pic" alt="' + escapeHtml((uName || 'Bitcoiner') + ' profile picture') + '" src="' + escapeHtml(_safePickUrl) + '" ' +
                 'style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--accent);' + (_hasProfileFrame ? 'box-shadow:0 0 0 3px #f7931a,0 0 16px rgba(247,147,26,0.4);' : '') + 'display:block;" ' +
                 'onerror="this.style.display=\'none\'">' +
                 '</div>'
@@ -1010,6 +1137,7 @@ window.showUserProfile = function(uid) {
         var div = document.createElement('div');
         div.innerHTML = html;
         document.body.appendChild(div.firstChild);
+        _bqBindProfilePicExpand(document.getElementById('userProfileModal'));
         window.bqLoadPresence(uid, function(seen) {
             var s = getOnlineStatus(seen);
             var dot = document.getElementById('profilePresenceDot');
