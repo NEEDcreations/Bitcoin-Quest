@@ -29,6 +29,7 @@ const functionsV1 = require('firebase-functions/v1');
 const admin = require('./firebaseAdmin.js');
 const crypto = require('crypto');
 const seedGuard = require('./seedGuard');
+const killSwitch = require('./killSwitch');
 const { adminToken, adminTokenSecret, tgBotToken, tgBotTokenSecret } = require('./sensitiveSecrets');
 const { runtimeSa } = require('./runtimeServiceAccounts');
 
@@ -45,6 +46,20 @@ const MAX_BATCH_DOCS = 30;
 const ALLOWED_UPDATES = ['message', 'edited_message', 'channel_post', 'message_reaction', 'message_reaction_count'];
 const CONFIG_CACHE_TTL_MS = 60 * 1000;
 const DOC_IMAGE_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+// When a client-made doc already sits at the deterministic id, the bridged
+// copy goes to the same id plus this suffix.
+const ALT_DOC_SUFFIX = '_m';
+// Rate caps (fixed windows, counted in Firestore so they hold across instances).
+const RATE_COLLECTION = 'telegram_mirror_rate';
+const RATE_WINDOW_MS = 10 * 60 * 1000;
+const RATE_SENDER_MAX = 20;      // per other sender, per 10 minutes
+const RATE_PHIL_MAX = 120;       // Phil, per 10 minutes
+const RATE_GLOBAL_MAX = 300;     // everyone together, per 10 minutes
+// Retry budget for transient failures: after this many failed tries or this
+// long since the first failure, answer 200 so later updates are not held up.
+const RETRY_COLLECTION = 'telegram_mirror_retries';
+const MAX_RETRY_ATTEMPTS = 10;
+const MAX_RETRY_AGE_MS = 2 * 60 * 60 * 1000;
 
 let _configCache = { at: 0, value: null };
 
@@ -242,19 +257,25 @@ function extractMediaSpec(msg) {
     }
     if (msg.sticker && msg.sticker.file_id) {
         if (msg.sticker.is_animated || msg.sticker.is_video) return { stickerText: '(sticker: ' + (msg.sticker.emoji || '🎭') + ')' };
+        if (Number(msg.sticker.file_size || 0) > MAX_IMAGE_BYTES) return { permanent: 'sticker_too_big' };
         return { fileId: msg.sticker.file_id, kind: 'image', fallbackExt: 'webp', fallbackMime: 'image/webp', stickerEmoji: msg.sticker.emoji || '' };
     }
     return null;
 }
 
-function mimeFor(ext, fallback, kind) {
-    const e = String(ext || '').toLowerCase();
-    if (kind === 'gif') return e === 'gif' ? 'image/gif' : 'video/mp4';
-    if (e === 'png') return 'image/png';
-    if (e === 'webp') return 'image/webp';
-    if (e === 'gif') return 'image/gif';
-    if (e === 'jpg' || e === 'jpeg') return 'image/jpeg';
-    return fallback || 'image/jpeg';
+/**
+ * Stored type comes only from the file's first bytes. Only JPEG, PNG, GIF and
+ * WebP are stored; anything else (HTML, SVG, MP4/WEBM animations, TGS) is null.
+ */
+function detectImageType(buf) {
+    if (!buf || buf.length < 6) return null;
+    if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+    if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47
+        && buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a) return { ext: 'png', mime: 'image/png' };
+    const head6 = buf.slice(0, 6).toString('latin1');
+    if (head6 === 'GIF87a' || head6 === 'GIF89a') return { ext: 'gif', mime: 'image/gif' };
+    if (buf.length >= 12 && buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+    return null;
 }
 
 function httpRetryable(status) {
@@ -262,15 +283,78 @@ function httpRetryable(status) {
     return s === 0 || s === 408 || s === 429 || s >= 500;
 }
 
+function headerValue(res, name) {
+    const h = res && res.headers;
+    if (!h) return null;
+    if (typeof h.get === 'function') return h.get(name);
+    return h[name] != null ? h[name] : null;
+}
+
+async function cancelBody(res) {
+    try {
+        const b = res && res.body;
+        if (b && typeof b.cancel === 'function') await b.cancel();
+        else if (b && typeof b.destroy === 'function') b.destroy();
+    } catch (e) { /* best effort */ }
+}
+
+/**
+ * Read a download without holding more than maxBytes + one chunk in memory.
+ * Returns { buf } or { tooBig: true }. Throws on stream errors.
+ */
+async function readBodyLimited(res, maxBytes) {
+    const declared = Number(headerValue(res, 'content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        await cancelBody(res);
+        return { tooBig: true };
+    }
+    const body = res && res.body;
+    const chunks = [];
+    let total = 0;
+    if (body && typeof body.getReader === 'function') {
+        const reader = body.getReader();
+        while (true) {
+            const step = await reader.read();
+            if (step.done) break;
+            const chunk = Buffer.from(step.value);
+            total += chunk.length;
+            if (total > maxBytes) {
+                try { await reader.cancel(); } catch (e) { /* best effort */ }
+                return { tooBig: true };
+            }
+            chunks.push(chunk);
+        }
+        return { buf: Buffer.concat(chunks, total) };
+    }
+    if (body && typeof body[Symbol.asyncIterator] === 'function') {
+        for await (const part of body) {
+            const chunk = Buffer.from(part);
+            total += chunk.length;
+            if (total > maxBytes) {
+                if (typeof body.destroy === 'function') body.destroy();
+                return { tooBig: true };
+            }
+            chunks.push(chunk);
+        }
+        return { buf: Buffer.concat(chunks, total) };
+    }
+    // No stream available: fall back to buffering, still capped afterwards.
+    const arr = await res.arrayBuffer();
+    const buf = Buffer.from(arr || new ArrayBuffer(0));
+    if (buf.length > maxBytes) return { tooBig: true };
+    return { buf };
+}
+
 /**
  * Download from Telegram and store in Firebase Storage. Returns
- * { url } or { permanent: reason }. Throws TransientError on retryable failures.
+ * { url, detectedKind } or { permanent: reason }. Throws TransientError on retryable failures.
  */
 async function uploadTelegramMedia(spec, chatId, messageId, deps) {
     const token = botToken((deps && deps.env) || process.env);
     if (!token) throw new TransientError('bot_token_missing');
     const fetchImpl = getFetch(deps);
     let filePath;
+    let declaredSize = 0;
     try {
         const metaRes = await fetchImpl('https://api.telegram.org/bot' + token + '/getFile', {
             method: 'POST',
@@ -285,11 +369,13 @@ async function uploadTelegramMedia(spec, chatId, messageId, deps) {
             return { permanent: 'getfile_rejected' };
         }
         filePath = meta.result && meta.result.file_path;
+        declaredSize = Number(meta.result && meta.result.file_size) || 0;
     } catch (e) {
         if (e instanceof TransientError) throw e;
         throw new TransientError('getfile_network');
     }
     if (!filePath || typeof filePath !== 'string' || filePath.includes('..')) return { permanent: 'bad_file_path' };
+    if (declaredSize > MAX_IMAGE_BYTES) return { permanent: 'file_too_big' };
 
     let buf;
     try {
@@ -299,18 +385,20 @@ async function uploadTelegramMedia(spec, chatId, messageId, deps) {
             if (httpRetryable(status)) throw new TransientError('download_retryable');
             return { permanent: 'download_rejected' };
         }
-        const arr = await fileRes.arrayBuffer();
-        buf = Buffer.from(arr || new ArrayBuffer(0));
+        const read = await readBodyLimited(fileRes, MAX_IMAGE_BYTES);
+        if (read.tooBig) return { permanent: 'file_too_big' };
+        buf = read.buf;
     } catch (e) {
         if (e instanceof TransientError) throw e;
         throw new TransientError('download_network');
     }
-    if (buf.length === 0) return { permanent: 'empty_file' };
+    if (!buf || buf.length === 0) return { permanent: 'empty_file' };
     if (buf.length > MAX_IMAGE_BYTES) return { permanent: 'file_too_big' };
 
-    const rawExt = String(filePath).split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const ext = (rawExt && rawExt.length <= 5) ? rawExt : spec.fallbackExt;
-    const contentType = mimeFor(ext, spec.fallbackMime, spec.kind);
+    const detected = detectImageType(buf);
+    if (!detected) return { permanent: 'file_type_not_allowed' };
+    const ext = detected.ext;
+    const contentType = detected.mime;
     const cleanChat = String(chatId || '').replace(/[^A-Za-z0-9_-]/g, '');
     const cleanMsg = String(messageId || '').replace(/[^0-9]/g, '');
     const objectPath = 'chat-images/tg/' + cleanChat + '_' + cleanMsg + '.' + ext;
@@ -323,7 +411,10 @@ async function uploadTelegramMedia(spec, chatId, messageId, deps) {
             metadata: { metadata: { firebaseStorageDownloadTokens: downloadToken } },
         });
         const bucketName = bucket.name || DEFAULT_STORAGE_BUCKET;
-        return { url: 'https://firebasestorage.googleapis.com/v0/b/' + bucketName + '/o/' + encodeURIComponent(objectPath) + '?alt=media&token=' + downloadToken };
+        return {
+            url: 'https://firebasestorage.googleapis.com/v0/b/' + bucketName + '/o/' + encodeURIComponent(objectPath) + '?alt=media&token=' + downloadToken,
+            detectedKind: ext === 'gif' ? 'gif' : 'image',
+        };
     } catch (e) {
         throw new TransientError('storage_write_failed');
     }
@@ -357,17 +448,71 @@ function logSkip(reason) { console.log('[TG_WEBHOOK] skipped: ' + reason); }
 
 async function createOnce(db, docRef, docData) {
     let created = false;
+    let existing = null;
     try {
         await db.runTransaction(async (tx) => {
+            created = false;
+            existing = null;
             const snap = await tx.get(docRef);
-            if (snap && snap.exists) return;
+            if (snap && snap.exists) { existing = snap.data() || {}; return; }
             tx.set(docRef, docData);
             created = true;
         });
     } catch (e) {
         throw new TransientError('chat_write_failed');
     }
-    return created;
+    return { created, existing };
+}
+
+/**
+ * Where a bridged copy goes. The deterministic id tg_<chat>_<msg> is used when
+ * it is free or already holds the Telegram copy. If a doc made by someone
+ * else (not source 'telegram') sits there, the copy goes to the alternate id
+ * tg_<chat>_<msg>_m, and that is logged. Returns { ref, id, duplicate } or
+ * { occupied: true } when both ids are taken by non-Telegram docs.
+ */
+async function pickBridgedSlot(db, docId) {
+    const col = db.collection(CHAT_COLLECTION);
+    const ref = col.doc(docId);
+    const snap = await readDoc(ref);
+    if (!snap || !snap.exists) return { ref, id: docId, duplicate: false };
+    if ((snap.data() || {}).source === 'telegram') return { ref, id: docId, duplicate: true };
+    console.warn('[TG_WEBHOOK] bridged id already used by a non-Telegram doc, using the alternate id');
+    const altId = docId + ALT_DOC_SUFFIX;
+    const altRef = col.doc(altId);
+    const altSnap = await readDoc(altRef);
+    if (!altSnap || !altSnap.exists) return { ref: altRef, id: altId, duplicate: false };
+    if ((altSnap.data() || {}).source === 'telegram') return { ref: altRef, id: altId, duplicate: true };
+    console.warn('[TG_WEBHOOK] alternate bridged id also used by a non-Telegram doc, skipped');
+    return { occupied: true };
+}
+
+/** Create the bridged copy, handling a doc that appears at the id meanwhile. */
+async function writeBridged(db, slot, docId, docData) {
+    const first = await createOnce(db, slot.ref, docData);
+    if (first.created) return { created: true };
+    if (first.existing && first.existing.source === 'telegram') return { duplicate: true };
+    if (slot.id !== docId) {
+        console.warn('[TG_WEBHOOK] alternate bridged id also used by a non-Telegram doc, skipped');
+        return { occupied: true };
+    }
+    console.warn('[TG_WEBHOOK] bridged id already used by a non-Telegram doc, using the alternate id');
+    const altRef = db.collection(CHAT_COLLECTION).doc(docId + ALT_DOC_SUFFIX);
+    const second = await createOnce(db, altRef, docData);
+    if (second.created) return { created: true };
+    if (second.existing && second.existing.source === 'telegram') return { duplicate: true };
+    console.warn('[TG_WEBHOOK] alternate bridged id also used by a non-Telegram doc, skipped');
+    return { occupied: true };
+}
+
+/** The Telegram copy for an edit: deterministic id, else the alternate id. */
+async function findBridgedDocForEdit(db, docId) {
+    for (const id of [docId, docId + ALT_DOC_SUFFIX]) {
+        const ref = db.collection(CHAT_COLLECTION).doc(id);
+        const snap = await readDoc(ref);
+        if (snap && snap.exists && (snap.data() || {}).source === 'telegram') return { ref, data: snap.data() || {} };
+    }
+    return null;
 }
 
 async function readDoc(ref) {
@@ -391,7 +536,7 @@ async function resolveContent(msg, chatId, deps) {
         if (spec.permanent) res = { permanent: spec.permanent };
         else res = await uploadTelegramMedia(spec, chatId, msg.message_id, deps);
         if (res.url) {
-            if (spec.kind === 'gif') gifUrl = res.url; else imageUrl = res.url;
+            if (spec.kind === 'gif' || res.detectedKind === 'gif') gifUrl = res.url; else imageUrl = res.url;
             if (!text && spec.stickerEmoji) text = spec.stickerEmoji;
         } else {
             console.warn('[TG_WEBHOOK] media dropped: ' + res.permanent);
@@ -434,9 +579,9 @@ async function handleIncomingMessage(msg, deps) {
     const docId = deterministicDocId(msg.chat.id, msg.message_id);
     if (!docId) { logSkip('bad_doc_id'); return { skipped: 'bad_doc_id' }; }
     const db = getDb(deps);
-    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
-    const existing = await readDoc(docRef);
-    if (existing && existing.exists) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    const slot = await pickBridgedSlot(db, docId);
+    if (slot.duplicate) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    if (slot.occupied) { logSkip('id_occupied'); return { skipped: 'id_occupied' }; }
 
     const content = await resolveContent(msg, msg.chat.id, deps);
     if (!content.text && !content.imageUrl && !content.gifUrl) { logSkip('empty_or_media_unavailable'); return { skipped: 'empty_or_media_unavailable' }; }
@@ -462,8 +607,8 @@ async function handleIncomingMessage(msg, deps) {
         docData.replyToName = replyInfo.replyToName;
         docData.replyToText = replyInfo.replyToText;
     }
-    const created = await createOnce(db, docRef, docData);
-    if (!created) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    const w = await writeBridged(db, slot, docId, docData);
+    if (!w.created) { const why = w.occupied ? 'id_occupied' : 'duplicate'; logSkip(why); return { skipped: why }; }
     console.log('[TG_WEBHOOK] bridged inbound message, image:', !!content.imageUrl, 'gif:', !!content.gifUrl, 'phil:', !!sender.phil);
     return { created: true };
 }
@@ -480,9 +625,9 @@ async function handleBroadcastPost(post, deps) {
     const docId = deterministicDocId(post.chat.id, post.message_id);
     if (!docId) { logSkip('bad_doc_id'); return { skipped: 'bad_doc_id' }; }
     const db = getDb(deps);
-    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
-    const existing = await readDoc(docRef);
-    if (existing && existing.exists) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    const slot = await pickBridgedSlot(db, docId);
+    if (slot.duplicate) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    if (slot.occupied) { logSkip('id_occupied'); return { skipped: 'id_occupied' }; }
     const content = await resolveContent(post, post.chat.id, deps);
     const text = content.text || (content.imageUrl || content.gifUrl ? '📢 [Image]' : '');
     if (!text) { logSkip('empty_channel_post'); return { skipped: 'empty_channel_post' }; }
@@ -499,8 +644,8 @@ async function handleBroadcastPost(post, deps) {
     };
     if (content.imageUrl) docData.imageUrl = content.imageUrl;
     if (content.gifUrl) docData.gifUrl = content.gifUrl;
-    const created = await createOnce(db, docRef, docData);
-    if (!created) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    const w = await writeBridged(db, slot, docId, docData);
+    if (!w.created) { const why = w.occupied ? 'id_occupied' : 'duplicate'; logSkip(why); return { skipped: why }; }
     console.log('[TG_WEBHOOK] bridged broadcast post, image:', !!content.imageUrl);
     return { created: true };
 }
@@ -519,15 +664,13 @@ async function handleEditedMessage(msg, deps) {
     if (isEchoText(rawText)) { logSkip('echo_prefix_edit'); return { skipped: 'echo_prefix_edit' }; }
     const docId = deterministicDocId(msg.chat.id, msg.message_id);
     const db = getDb(deps);
-    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
-    const snap = await readDoc(docRef);
-    if (!snap || !snap.exists) { logSkip('edit_not_bridged'); return { skipped: 'edit_not_bridged' }; }
-    const data = snap.data() || {};
-    if (data.source !== 'telegram') { logSkip('edit_not_bridged'); return { skipped: 'edit_not_bridged' }; }
+    const found = await findBridgedDocForEdit(db, docId);
+    if (!found) { logSkip('edit_not_bridged'); return { skipped: 'edit_not_bridged' }; }
+    const data = found.data;
     if (!rawText && !(data.imageUrl || data.gifUrl)) { logSkip('edit_empty'); return { skipped: 'edit_empty' }; }
     const FieldValue = getFieldValue(deps);
     try {
-        await docRef.update({
+        await found.ref.update({
             text: rawText.slice(0, MAX_TEXT_LEN),
             editCount: FieldValue && typeof FieldValue.increment === 'function' ? FieldValue.increment(1) : ((data.editCount || 0) + 1),
         });
@@ -540,17 +683,22 @@ async function handleEditedMessage(msg, deps) {
 
 /**
  * Find the Global Chat docs a Telegram message maps to:
- *  - Telegram-origin: deterministic doc id (group or broadcast channel).
- *  - Global-origin: docs whose telegramMsgId == id (string), same chat when
- *    telegramChatId is stored. Batched sends store no telegramMsgId, so a
- *    reaction on a batched Telegram message finds nothing.
+ *  - Telegram-origin: deterministic doc id (group or broadcast channel), or
+ *    its alternate id, and ONLY if that doc has source 'telegram'. A doc at
+ *    that id made by someone else is ignored.
+ *  - Global-origin: app messages properly mapped by the outbound mirror,
+ *    i.e. telegramMsgId == id (string), same chat when telegramChatId is
+ *    stored. Batched sends store no telegramMsgId, so a reaction on a
+ *    batched Telegram message finds nothing.
  */
 async function findMappedChatDocs(db, chatId, messageId) {
     const direct = deterministicDocId(chatId, messageId);
     if (direct) {
-        const ref = db.collection(CHAT_COLLECTION).doc(direct);
-        const snap = await readDoc(ref);
-        if (snap && snap.exists) return [ref];
+        for (const id of [direct, direct + ALT_DOC_SUFFIX]) {
+            const ref = db.collection(CHAT_COLLECTION).doc(id);
+            const snap = await readDoc(ref);
+            if (snap && snap.exists && (snap.data() || {}).source === 'telegram') return [ref];
+        }
     }
     let q;
     try {
@@ -582,6 +730,16 @@ async function findMappedChatDocs(db, chatId, messageId) {
         }
     }
     return refs.slice(0, 1);
+}
+
+/** Mapping re-checked at write time: Telegram copy, or app message with this telegramMsgId. */
+function stillMapped(ref, data, chatId, messageId) {
+    const direct = deterministicDocId(chatId, messageId);
+    if (direct && (ref.id === direct || ref.id === direct + ALT_DOC_SUFFIX)) return data.source === 'telegram';
+    if (data.source === 'telegram') return data.tgMsgId != null && String(data.tgMsgId) === String(messageId);
+    if (data.telegramMsgId == null || String(data.telegramMsgId) !== String(messageId)) return false;
+    if (data.telegramChatId && String(data.telegramChatId) !== String(chatId)) return false;
+    return true;
 }
 
 function applyReactionChange(reactions, oldList, newList, uid) {
@@ -630,6 +788,7 @@ async function handleMessageReaction(ru, deps) {
             snaps.forEach((snap, i) => {
                 if (!snap || !snap.exists) return;
                 const data = snap.data() || {};
+                if (!stillMapped(refs[i], data, ru.chat.id, ru.message_id)) return;
                 tx.update(refs[i], { reactions: applyReactionChange(data.reactions || {}, ru.old_reaction, ru.new_reaction, uid) });
             });
         });
@@ -638,6 +797,155 @@ async function handleMessageReaction(ru, deps) {
     }
     console.log('[TG_WEBHOOK] applied Phil reaction to docs:', refs.length);
     return { updated: refs.length };
+}
+
+function nowMs(deps) { return (deps && typeof deps.now === 'number') ? deps.now : Date.now(); }
+
+/** Kill switch: fail closed (killSwitch.isOffline returns true if it can't read). */
+async function bridgeOffline(deps) {
+    if (deps && typeof deps.isOffline === 'function') return !!(await deps.isOffline());
+    try {
+        return await killSwitch.isOffline(getDb(deps), () => nowMs(deps));
+    } catch (e) {
+        return true;
+    }
+}
+
+function updateSender(update) {
+    const m = (update && (update.message || update.edited_message || update.channel_post || update.edited_channel_post)) || null;
+    if (m) {
+        if (m.sender_chat && m.sender_chat.id != null && (!m.from || String(m.from.id) === GROUP_ANONYMOUS_BOT_ID)) return { key: 'c' + String(m.sender_chat.id), user: null };
+        if (m.from && m.from.id != null) return { key: String(m.from.id), user: m.from };
+        if (m.chat && m.chat.id != null) return { key: 'c' + String(m.chat.id), user: null };
+    }
+    const ru = update && update.message_reaction;
+    if (ru) {
+        if (ru.user && ru.user.id != null) return { key: String(ru.user.id), user: ru.user };
+        if (ru.actor_chat && ru.actor_chat.id != null) return { key: 'c' + String(ru.actor_chat.id), user: null };
+    }
+    return { key: 'unknown', user: null };
+}
+
+/**
+ * Count this update against the per-sender and overall caps in one
+ * transaction. A redelivery of the same update_id is not counted twice.
+ * Returns { allowed, reason }.
+ */
+async function checkRateCaps(update, deps) {
+    const db = getDb(deps);
+    const now = nowMs(deps);
+    const win = Math.floor(now / RATE_WINDOW_MS);
+    const sender = updateSender(update);
+    let cfg = null;
+    try { cfg = await loadBridgeConfig(deps); } catch (e) { cfg = null; }
+    const phil = !!(cfg && sender.user && isPhilUser(sender.user, cfg));
+    const senderMax = phil ? RATE_PHIL_MAX : RATE_SENDER_MAX;
+    const safeKey = String(sender.key).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
+    const gRef = db.collection(RATE_COLLECTION).doc('all_' + win);
+    const sRef = db.collection(RATE_COLLECTION).doc('s_' + safeKey + '_' + win);
+    const upd = update && update.update_id != null ? String(update.update_id) : '';
+    let allowed = true;
+    let reason = '';
+    try {
+        await db.runTransaction(async (tx) => {
+            allowed = true; reason = '';
+            const gSnap = await tx.get(gRef);
+            const sSnap = await tx.get(sRef);
+            const g = gSnap && gSnap.exists ? (gSnap.data() || {}) : {};
+            const sd = sSnap && sSnap.exists ? (sSnap.data() || {}) : {};
+            const seen = Array.isArray(sd.seen) ? sd.seen : [];
+            if (upd && seen.includes(upd)) return;
+            const gCount = Number(g.count) || 0;
+            const sCount = Number(sd.count) || 0;
+            if (sCount >= senderMax) { allowed = false; reason = phil ? 'rate_phil' : 'rate_sender'; return; }
+            if (gCount >= RATE_GLOBAL_MAX) { allowed = false; reason = 'rate_overall'; return; }
+            const nextSeen = upd ? seen.concat([upd]).slice(-Math.max(senderMax, 1)) : seen;
+            tx.set(gRef, { count: gCount + 1, window: win, updatedAtMs: now });
+            tx.set(sRef, { count: sCount + 1, window: win, updatedAtMs: now, seen: nextSeen });
+        });
+    } catch (e) {
+        throw new TransientError('rate_write_failed');
+    }
+    return { allowed, reason };
+}
+
+function retryDocId(updateId) {
+    const s = String(updateId == null ? '' : updateId).replace(/[^0-9]/g, '').slice(0, 32);
+    return s || '';
+}
+
+/**
+ * Record a failed try for this update. Returns true when the retry budget is
+ * used up (tries or age), so the caller answers 200 and the update is dropped.
+ */
+async function recordFailureAndShouldDrop(update, deps) {
+    const id = retryDocId(update && update.update_id);
+    if (!id) return false;
+    const db = getDb(deps);
+    const now = nowMs(deps);
+    const ref = db.collection(RETRY_COLLECTION).doc(id);
+    let drop = false;
+    let attempts = 0;
+    try {
+        await db.runTransaction(async (tx) => {
+            drop = false;
+            const snap = await tx.get(ref);
+            const prev = snap && snap.exists ? (snap.data() || {}) : {};
+            const firstAtMs = typeof prev.firstAtMs === 'number' ? prev.firstAtMs : now;
+            attempts = (Number(prev.attempts) || 0) + 1;
+            drop = attempts >= MAX_RETRY_ATTEMPTS || (now - firstAtMs) >= MAX_RETRY_AGE_MS;
+            tx.set(ref, { firstAtMs, attempts, updatedAtMs: now });
+        });
+    } catch (e) {
+        return false;
+    }
+    if (drop) console.error('[TG_WEBHOOK] dropped update after repeated failures, tries: ' + attempts);
+    return drop;
+}
+
+async function clearRetryRecord(update, deps) {
+    const id = retryDocId(update && update.update_id);
+    if (!id) return;
+    try {
+        const ref = getDb(deps).collection(RETRY_COLLECTION).doc(id);
+        const snap = await ref.get();
+        if (snap && snap.exists && typeof ref.delete === 'function') await ref.delete();
+    } catch (e) { /* best effort */ }
+}
+
+/**
+ * Decide the HTTP answer for one webhook request. Secret first; then the kill
+ * switch and the rate caps, both answered 200 so Telegram does not retry.
+ */
+async function handleWebhookRequest(req, deps) {
+    if (!req || req.method !== 'POST') return { status: 405, body: 'Method not allowed' };
+    if (!verifyWebhookSecret(req, deps && deps.env)) {
+        console.warn('[TG_WEBHOOK] Rejected: missing or invalid X-Telegram-Bot-Api-Secret-Token');
+        return { status: 200, body: 'OK' };
+    }
+    const update = req.body;
+    if (await bridgeOffline(deps)) {
+        logSkip('kill_switch_on');
+        return { status: 200, body: 'OK' };
+    }
+    try {
+        if (update && typeof update === 'object') {
+            const caps = await checkRateCaps(update, deps);
+            if (!caps.allowed) {
+                logSkip(caps.reason);
+                return { status: 200, body: 'OK' };
+            }
+        }
+        await processUpdate(update, deps);
+        return { status: 200, body: 'OK' };
+    } catch (err) {
+        const reason = err && err.transient ? err.reason : 'unexpected_error';
+        if (await recordFailureAndShouldDrop(update, deps)) {
+            return { status: 200, body: 'OK' };
+        }
+        console.error('[TG_WEBHOOK] transient failure, asking Telegram to retry: ' + reason);
+        return { status: 500, body: 'Retry' };
+    }
 }
 
 async function processUpdate(update, deps) {
@@ -655,24 +963,10 @@ exports.handleTelegramReaction = functionsV1.runWith({
     secrets: ['TG_WEBHOOK_SECRET', tgBotTokenSecret],
     serviceAccount: runtimeSa('handleTelegramWebhook'),
 }).https.onRequest(async (req, res) => {
-    if (req.method !== 'POST') {
-        res.status(405).send('Method not allowed');
-        return;
-    }
-    if (!verifyWebhookSecret(req)) {
-        console.warn('[TG_WEBHOOK] Rejected: missing or invalid X-Telegram-Bot-Api-Secret-Token');
-        res.status(200).send('OK');
-        return;
-    }
-    try {
-        await processUpdate(req.body);
-        res.status(200).send('OK');
-    } catch (err) {
-        // Transient: answer 500 so Telegram redelivers. Writes are idempotent.
-        const reason = err && err.transient ? err.reason : 'unexpected_error';
-        console.error('[TG_WEBHOOK] transient failure, asking Telegram to retry: ' + reason);
-        res.status(500).send('Retry');
-    }
+    // Transient failures answer 500 so Telegram redelivers (writes are
+    // idempotent), until the retry budget is used up; then 200.
+    const out = await handleWebhookRequest(req);
+    res.status(out.status).send(out.body);
 });
 
 /**
@@ -740,5 +1034,16 @@ exports._internal = {
     handleMessageReaction,
     findMappedChatDocs,
     processUpdate,
+    detectImageType,
+    readBodyLimited,
+    pickBridgedSlot,
+    stillMapped,
+    bridgeOffline,
+    updateSender,
+    checkRateCaps,
+    recordFailureAndShouldDrop,
+    handleWebhookRequest,
+    RATE_SENDER_MAX, RATE_PHIL_MAX, RATE_GLOBAL_MAX, RATE_WINDOW_MS,
+    MAX_RETRY_ATTEMPTS, MAX_RETRY_AGE_MS,
     resetConfigCache: () => { _configCache = { at: 0, value: null }; },
 };

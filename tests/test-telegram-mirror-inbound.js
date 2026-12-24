@@ -71,6 +71,19 @@ function createFakeBucket(fail) {
     return { name: 'bitcoin-education-archive.firebasestorage.app', _saved: saved,
         file: (objectPath) => ({ async save(buf, o) { if (fail) throw new Error('storage down'); saved.push({ objectPath, bytes: buf.length, contentType: o.contentType }); } }) };
 }
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(20, 7)]);
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(20, 7)]);
+const GIF = Buffer.concat([Buffer.from('GIF89a', 'latin1'), Buffer.alloc(20, 7)]);
+const WEBP = Buffer.concat([Buffer.from('RIFF', 'latin1'), Buffer.alloc(4, 0), Buffer.from('WEBPVP8 ', 'latin1'), Buffer.alloc(12, 7)]);
+const MP4 = Buffer.concat([Buffer.alloc(4, 0), Buffer.from('ftypisom', 'latin1'), Buffer.alloc(20, 7)]);
+const HTML = Buffer.from('<html><script>alert(1)</script></html>', 'latin1');
+function sampleBytes(p) {
+    if (/\.png$/.test(p)) return PNG;
+    if (/\.webp$/.test(p)) return WEBP;
+    if (/\.gif$/.test(p)) return GIF;
+    if (/\.mp4$/.test(p)) return MP4;
+    return JPEG;
+}
 // files: file_id -> { path, status } ; status forces getFile HTTP status
 function createFakeFetch(files, opt) {
     const o = opt || {};
@@ -87,8 +100,17 @@ function createFakeFetch(files, opt) {
         if (url.includes('/file/bot')) {
             if (o.downloadStatus) return { ok: false, status: o.downloadStatus };
             if (o.downloadThrows) throw new Error('network');
-            const bytes = new Uint8Array(o.downloadBytes || 6).fill(1);
-            return { ok: true, status: 200, arrayBuffer: async () => bytes.buffer };
+        const path = decodeURIComponent(url.split('/file/bot')[1].split('/').slice(1).join('/'));
+        const bytes = o.downloadContent ? Buffer.from(o.downloadContent) : sampleBytes(path);
+        const res = { ok: true, status: 200, headers: { 'content-length': String(bytes.length) }, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) };
+        if (!o.noStream) {
+            res.body = { cancelled: false, async cancel() { this.cancelled = true; }, getReader() {
+                let j = 0; const self = this;
+                return { async read() { if (self.cancelled || j >= bytes.length) return { done: true }; const c = bytes.subarray(j, j + 65536); j += c.length; return { done: false, value: new Uint8Array(c) }; }, async cancel() { self.cancelled = true; } };
+            } };
+        }
+        fn.lastDownload = res;
+        return res;
         }
         return { ok: false, status: 404, json: async () => ({ ok: false }) };
     };
@@ -213,7 +235,9 @@ test('animations and stickers (Worker parity)', async () => {
     await I.processUpdate(msg(20015, from(OTHER), { animation: { file_id: 'a1' }, caption: 'gif' }), d);
     await I.processUpdate(msg(20016, from(OTHER), { sticker: { file_id: 's1', emoji: '😀' } }), d);
     await I.processUpdate(msg(20017, from(OTHER), { sticker: { file_id: 's2', is_animated: true, emoji: '🎉' } }), d);
-    const a = db._store.get(gdoc(CHAT, 20015)); assert.ok(a.gifUrl); assert.strictEqual(a.text, 'gif');
+    // Animations are MP4: not stored under the detected-type rule; the caption stays.
+    const a = db._store.get(gdoc(CHAT, 20015)); assert.ok(!a.gifUrl && !a.imageUrl); assert.strictEqual(a.text, 'gif');
+    assert.ok(d.bucket._saved.every((x) => /\.(jpg|png|gif|webp)$/.test(x.objectPath)));
     assert.ok(db._store.get(gdoc(CHAT, 20016)).imageUrl);
     assert.strictEqual(db._store.get(gdoc(CHAT, 20017)).text, '(sticker: 🎉)');
 });
@@ -403,12 +427,13 @@ test('HTTP handler source: transient -> 500, wrong secret -> 200 with no work, n
     const src = fs.readFileSync(path.join(fnRoot, 'src', 'handleTelegramReaction.js'), 'utf8');
     const start = src.indexOf('exports.handleTelegramReaction');
     const h = src.slice(start, src.indexOf('exports.setTelegramWebhook'));
-    const catchBlock = h.slice(h.indexOf('} catch (err) {'));
-    assert.ok(catchBlock.includes('res.status(500)'), 'catch must answer 500');
-    assert.ok(!catchBlock.includes('res.status(200)'), 'catch must not answer 200');
-    const secretBlock = h.slice(h.indexOf('if (!verifyWebhookSecret(req))'), h.indexOf('try {'));
-    assert.ok(secretBlock.includes('res.status(200)'), 'wrong secret stays 200');
-    assert.ok(h.includes('res.status(405)'));
+    const src2 = src.slice(src.indexOf('async function handleWebhookRequest'), src.indexOf('async function processUpdate(update, deps)'));
+    const catchBlock = src2.slice(src2.indexOf('} catch (err) {'));
+    assert.ok(catchBlock.includes('status: 500'), 'catch must answer 500 while retries remain');
+    assert.ok(h.includes('handleWebhookRequest(req)'), 'handler delegates to handleWebhookRequest');
+    const secretBlock = src2.slice(src2.indexOf('if (!verifyWebhookSecret(req, deps && deps.env))'), src2.indexOf('const update = req.body;'));
+    assert.ok(secretBlock.includes('status: 200'), 'wrong secret stays 200');
+    assert.ok(src2.includes('status: 405'), 'non-POST stays 405');
 });
 
 test('allowed_updates lists message, edited_message, channel_post, message_reaction, message_reaction_count', () => {

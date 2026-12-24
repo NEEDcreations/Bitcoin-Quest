@@ -2209,6 +2209,10 @@ service cloud.firestore {
     }
 
     match /global_chat/{msgId} {
+      // Ids starting with tg_ belong to the Telegram bridge (server writes only).
+      function tgReservedId() {
+        return msgId.matches('^tg_.*');
+      }
       // Flair on a message must be the flair the server equipped on the sender's
       // profile, or the plain Nook flame for a chat_flair owner.
       function chatFlairOk(u) {
@@ -2222,7 +2226,7 @@ service cloud.firestore {
               || (d.hasChatFlair == true && ('chatFlairEmoji' in d || nook)));
       }
       allow read: if true;
-      allow create: if clientWritesOk() && ((
+      allow create: if clientWritesOk() && !tgReservedId() && ((
                     // Authenticated non-anonymous user messages only
                     request.auth != null
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
