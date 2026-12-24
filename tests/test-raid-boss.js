@@ -1570,6 +1570,30 @@ async function main() {
         assert.ok(questsSrc.indexOf("orderBy('monthKey', 'desc').limit(12)") !== -1);
     });
 
+    await test('server-scored raid damage adds to All Time once per credited hit', async function () {
+        const db = memoryDb();
+        const admin = adminFor();
+        await engine.runScheduledSpawn(db, admin, new Date('2026-11-01T18:00:00.000Z'));
+        await db.collection('users').doc('ada').set({ username: 'ada', raidDamageAllTime: 10 });
+        await db.collection('users').doc('bad').set({ username: 'bad', ban_reason: 'banned' });
+        const now = new Date('2026-11-15T18:00:00.000Z');
+        const opts = { grantTickets: null, badges: false, now: now, metric: 'chatMessages', amount: 1 };
+        const scale = (await db.collection('raid_bosses').doc('2026-11').get()).data().damageScale;
+        const hit = await engine.creditTrusted(db, admin, Object.assign({}, opts, { uid: 'ada', dedupeKey: 'alltime-1', text: '12345678' }));
+        assert.strictEqual(hit.status, 'ok');
+        let user = (await db.collection('users').doc('ada').get()).data();
+        assert.strictEqual(user.raidDamageAllTime, Math.round((10 + scale) * 1000) / 1000);
+        const dup = await engine.creditTrusted(db, admin, Object.assign({}, opts, { uid: 'ada', dedupeKey: 'alltime-1', text: '12345678' }));
+        assert.strictEqual(dup.status, 'dup');
+        const banned = await engine.creditTrusted(db, admin, Object.assign({}, opts, { uid: 'bad', dedupeKey: 'alltime-ban', text: '12345678' }));
+        assert.strictEqual(banned.status, 'banned');
+        user = (await db.collection('users').doc('ada').get()).data();
+        assert.strictEqual(user.raidDamageAllTime, Math.round((10 + scale) * 1000) / 1000);
+        assert.strictEqual((await db.collection('users').doc('bad').get()).data().raidDamageAllTime, undefined);
+        const part = (await db.collection('raid_bosses').doc('2026-11').collection('participants').doc('ada').get()).data();
+        assert.strictEqual(part.contributed, Math.round(scale * 1000) / 1000);
+    });
+
     if (failed) {
         console.error(failed + ' failed, ' + passed + ' passed');
         process.exit(1);
