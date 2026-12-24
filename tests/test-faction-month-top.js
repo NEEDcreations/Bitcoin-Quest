@@ -167,9 +167,13 @@ async function quiet(fn) {
     finally { Object.assign(console, saved); }
 }
 
+// Wall-clock stamps differ between two runs; compare everything else.
 function dump(store) {
+    const copy = JSON.parse(JSON.stringify(store, function (k, v) {
+        return (k === 'awardedAt' || k === 'completedAt' || k === 'createdAt') ? 0 : v;
+    }));
     const out = {};
-    Object.keys(store).sort().forEach(function (k) { out[k] = store[k]; });
+    Object.keys(copy).sort().forEach(function (k) { out[k] = copy[k]; });
     return JSON.stringify(out);
 }
 
