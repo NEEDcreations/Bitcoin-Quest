@@ -18,6 +18,7 @@ const { rewardBlocked } = require('./src/cipherClaim');
 const claimReqs = require('./src/claimReqs');
 const originals = require('./src/tctvOriginals');
 const youtubeAllow = require('./src/tctvYoutubeAllowlist');
+const ch22Gate = require('./src/tctvCh22Gate');
 const { nyDateKey } = require('./src/offsetDay');
 const killSwitch = require('./src/killSwitch');
 
@@ -59,6 +60,7 @@ const tctvWatchHeartbeat = functionsV1.runWith({
     const originalOk = originals.isOriginal(videoId);
     // Catalog YouTube ids still count. An 11-character id that is not in the
     // catalog is refused. Originals stay eligible even when this list is empty.
+    // (Live allowlist from gh-pages replaces #507's log-only catalog check.)
     const creditOk = originalOk || youtubeAllow.isAllowed(videoId);
     const visible = body.visible === true;
     const muted = body.muted === true;
@@ -110,6 +112,27 @@ const tctvWatchHeartbeat = functionsV1.runWith({
         const lastCredit = watch.creditMillis(stored.lastCreditAt);
         const stationOk = tctvPresence.isTctvStation(presence && presence.station);
         const freshOk = tctvPresence.isFreshPresence(presence, nowMs);
+        // Channel 22 (BQ Originals) is Premium only. Entitlement comes from the
+        // server-only premium_entitlements doc, never from the client. The read
+        // happens only while presence is on bq-originals.
+        let ch22 = { onCh22: false, allowed: true, reason: '' };
+        const ch22Hit = ch22Gate.ch22Indicated({
+            presenceStation: presence && presence.station,
+            requestStation: typeof body.station === 'string' ? body.station : '',
+            videoId: videoId,
+        });
+        if (ch22Hit) {
+            const entSnap = await tx.get(db.collection('premium_entitlements').doc(uid));
+            ch22 = ch22Gate.ch22CreditCheck({
+                station: ch22Gate.CH22_STATION,
+                videoId: videoId,
+                entitlement: entSnap.exists ? (entSnap.data() || {}) : null,
+                user: user,
+                auth: context.auth,
+                nowMs: nowMs,
+            });
+        }
+        const ch22Ok = ch22.allowed === true;
         const decision = watch.applyWatchHeartbeat({
             uid: uid,
             day: stored.day,
@@ -118,10 +141,10 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             awardedDay: stored.awardedDay,
             toastSeen: stored.toastSeen === true,
             banned: banned,
-            presenceFresh: freshOk && stationOk,
+            presenceFresh: freshOk && stationOk && ch22Ok,
             taskEnabled: taskOn,
             originalOk: originalOk,
-            creditOk: creditOk,
+            creditOk: creditOk && ch22Ok,
             visible: visible,
             muted: muted,
             paused: paused,
@@ -135,10 +158,10 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             lifeDaySeconds: stored.lifeDaySeconds,
             lifeLastMs: watch.creditMillis(stored.lifeLastMs),
             banned: banned,
-            presenceFresh: freshOk && stationOk,
+            presenceFresh: freshOk && stationOk && ch22Ok,
             taskEnabled: taskOn,
             originalOk: originalOk,
-            creditOk: creditOk,
+            creditOk: creditOk && ch22Ok,
             visible: visible,
             muted: muted,
             paused: paused,
