@@ -1474,7 +1474,7 @@ window.showPartnershipLevelUpPopup = function(notifData) {
         });
 
         // No auto-dismiss: the popup stays until the player closes it
-        // (Let's go!, tapping outside, or Escape).
+        // (Let's go!, tapping outside, or Escape). A leftover Escape listener finds no popup and does nothing.
         function closePartnershipPopup() {
             var m = document.getElementById('partnershipLevelUpModal');
             if (m) m.remove();
@@ -1484,9 +1484,6 @@ window.showPartnershipLevelUpPopup = function(notifData) {
             if (e.key === 'Escape') closePartnershipPopup();
         }
         document.addEventListener('keydown', onPartnershipEsc);
-        overlay.querySelectorAll('button').forEach(function(b) {
-            if (/Let/.test(b.textContent)) b.addEventListener('click', function() { document.removeEventListener('keydown', onPartnershipEsc); });
-        });
     });
 };
 
