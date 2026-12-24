@@ -18,10 +18,13 @@ let pass = 0, fail = 0;
 async function t(name, fn) { try { await fn(); pass++; console.log('ok', name); } catch (e) { fail++; console.log('FAIL', name, '-', e && e.message); } }
 const ctx = (uid, extra) => ({ auth: { uid, token: Object.assign({ firebase: { sign_in_provider: 'password' } }, extra || {}) } });
 let FAKE = null;
+let DEPTH = 0;
 async function call(fn, data, c) {
   // Fake clock only while the handler runs: gRPC deadlines use Date.now.
+  // Depth count: two calls at the same moment must both keep the fake clock.
   if (FAKE != null) { const off = FAKE - RealNow(); Date.now = () => RealNow() + off; }
-  try { return await callInner(fn, data, c); } finally { Date.now = RealNow; }
+  DEPTH++;
+  try { return await callInner(fn, data, c); } finally { DEPTH--; if (DEPTH === 0) Date.now = RealNow; }
 }
 async function callInner(fn, data, c) { try { return { ok: true, data: await fn.run(data, c) }; } catch (e) { return { ok: false, code: e.code, message: e.message, details: e.details }; } }
 async function setUser(uid, data) { await db.collection('users').doc(uid).set(Object.assign({ displayName: uid, orangeTickets: 1000 }, data)); }
