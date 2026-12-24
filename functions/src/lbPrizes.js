@@ -537,6 +537,100 @@ async function writeXpHistory(db, admin, periodKey, result) {
     });
 }
 
+// Each faction's top players of the closed month, saved just before the
+// monthly reset sets monthlyXP to 0. Server only. One doc per closed month.
+const FACTION_MONTH_TOP = 'faction_month_top';
+const FACTIONS = ['cyber_hornets', 'honey_badgers'];
+const FACTION_TOP = 10;
+const FACTION_PAGE = 200;
+const FACTION_MAX_PAGES = 100;
+
+// Never throws: a failed save is logged and the payout and reset carry on.
+async function saveFactionMonthTop(db, admin, periodKey) {
+    const tag = '[MONTHLY RESET] faction month top ' + periodKey;
+    try {
+        const ref = db.collection(FACTION_MONTH_TOP).doc(periodKey);
+        if ((await ref.get()).exists) {
+            console.log(tag + ': already saved, kept.');
+            return 'kept';
+        }
+        const lists = { cyber_hornets: [], honey_badgers: [] };
+        const full = function () {
+            return FACTIONS.every(function (f) { return lists[f].length >= FACTION_TOP; });
+        };
+        let last = null;
+        let pages = 0;
+        let done = false;
+        while (!done && !full()) {
+            if (++pages > FACTION_MAX_PAGES) throw new Error('stopped after ' + FACTION_MAX_PAGES + ' pages');
+            let query = db.collection('users').orderBy('monthlyXP', 'desc').limit(FACTION_PAGE);
+            if (last) query = query.startAfter(last);
+            const snap = await query.get();
+            if (snap.empty) break;
+            last = snap.docs[snap.docs.length - 1];
+            const docs = [];
+            snap.forEach(function (doc) {
+                const xp = Number((doc.data() || {}).monthlyXP) || 0;
+                if (xp <= 0) { done = true; return; }
+                const faction = (doc.data() || {}).faction;
+                if (FACTIONS.indexOf(faction) !== -1) docs.push(doc);
+            });
+            const pubs = indexSnaps(await readAll(db, docs.map(function (doc) {
+                return db.collection('public_profiles').doc(doc.id);
+            })));
+            const ledgers = indexSnaps(await readAll(db, docs.map(function (doc) {
+                return db.collection('faucet_ledger').doc(doc.id);
+            })));
+            const locks = indexSnaps(await readAll(db, docs.map(function (doc) {
+                return db.collection('account_locks').doc(doc.id);
+            })));
+            docs.forEach(function (doc) {
+                const user = doc.data() || {};
+                const pub = pubs[doc.id] || {};
+                const list = lists[user.faction];
+                if (list.length >= FACTION_TOP) return;
+                const banned = rewardBlocked(user, ledgers[doc.id] || {});
+                const locked = (locks[doc.id] || {}).locked === true;
+                list.push({
+                    uid: doc.id,
+                    name: publicName(user.username || pub.username),
+                    monthlyXP: Number(user.monthlyXP) || 0,
+                    faction: user.faction,
+                    qualifies: !banned && !locked,
+                    banned: banned,
+                    locked: locked,
+                    ghostMode: user.ghostMode === true || pub.ghostMode === true
+                });
+            });
+            if (snap.size < FACTION_PAGE) break;
+        }
+        const counts = FACTIONS.map(function (f) { return f + ' ' + lists[f].length; }).join(', ');
+        if (!lists.cyber_hornets.length && !lists.honey_badgers.length) {
+            console.warn(tag + ': no faction players with monthly XP, nothing saved.');
+            return 'empty';
+        }
+        // Create only: a save that is already there is never replaced.
+        try {
+            await ref.create({
+                periodKey: periodKey,
+                factions: lists,
+                savedAt: admin.firestore.FieldValue.serverTimestamp()
+            });
+        } catch (err) {
+            if (err && (err.code === 6 || /already exists/i.test(String(err.message || '')))) {
+                console.log(tag + ': saved by another run, kept.');
+                return 'kept';
+            }
+            throw err;
+        }
+        console.log(tag + ': saved (' + counts + ').');
+        return 'saved';
+    } catch (err) {
+        console.error(tag + ': SAVE FAILED, payout and XP reset carry on. ' + (err && err.message ? err.message : err));
+        return 'failed';
+    }
+}
+
 async function settleXp(db, admin, opts) {
     const src = opts || {};
     const now = src.now || new Date();
@@ -560,6 +654,7 @@ async function settleXp(db, admin, opts) {
         legacyRefs: legacyRefs
     });
     if (result.action === 'pay') await writeXpHistory(db, admin, periodKey, result);
+    if (period === 'monthly') await saveFactionMonthTop(db, admin, periodKey);
     const reset = await zeroUserField(db, admin, field);
     return {
         periodKey: periodKey,
