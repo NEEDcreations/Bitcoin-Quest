@@ -180,6 +180,10 @@
             p.querySelector('.ch22-locked-x').addEventListener('click', function () { hidePanel(true); });
             p.querySelector('#ch22-locked-cta').addEventListener('click', function () {
                 hidePanel(false);
+                try {
+                    if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') doc.exitFullscreen().catch(function () {});
+                    else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') doc.webkitExitFullscreen();
+                } catch (e) {}
                 // Same place the Citadel banner on Home opens.
                 if (typeof root.openTodayQuest === 'function') { try { root.openTodayQuest('citadel'); } catch (e) {} }
             });

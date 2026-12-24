@@ -66,6 +66,13 @@ test('service worker cache bumped past live v2885', () => {
     assert.ok(v > 2885, 'sw version ' + v);
 });
 
+test('Citadel modal opens above Timechain TV header and keeps TCTV open on close', () => {
+    const q = read('quests.js');
+    assert.ok(/id = 'questHubOverlay'[\s\S]{0,600}z-index:300000/.test(q), 'questHubOverlay z-index must be above TCTV 200000');
+    assert.ok(q.includes('stayOnTctv'), '_closeQuestScreen must preserve TCTV when returning');
+    assert.ok(tv.includes('body.tctv-active #scrollToBottom'), 'scrollToBottom must be hidden during TCTV');
+});
+
 test('no functions, rules or database files involved', () => {
     assert.ok(!/bq-originals/.test(tv));
 });
@@ -124,7 +131,7 @@ async function browserTests() {
     const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
     const shots = process.env.CH22_SHOTS || '';
     try {
-        for (const vp of [{ width: 390, height: 844, tag: 'phone' }, { width: 1366, height: 900, tag: 'desktop' }]) {
+        for (const vp of [{ width: 390, height: 844, tag: 'phone' }, { width: 1024, height: 576, tag: 'short-desktop' }, { width: 1366, height: 900, tag: 'desktop' }]) {
             const { ctx, page, errors } = await openTV(browser, base, vp, '#timechain-tv', { last: 'news' });
             await atest(vp.tag + ': channel list shows locked channel 22 after 21', async () => {
                 const r = await page.evaluate(() => {
@@ -176,6 +183,36 @@ async function browserTests() {
                 assert.deepStrictEqual(calls, ['citadel']);
                 const banner = await page.evaluate(() => (document.getElementById('citadelTopBanner') || {}).outerHTML || '');
                 assert.ok(banner.includes("openTodayQuest('citadel')"), 'banner target differs');
+                const front = await page.evaluate(() => {
+                    const ov = document.getElementById('questHubOverlay');
+                    const modal = document.getElementById('questHubModal');
+                    if (!ov || !modal) return { ok: false, reason: 'no overlay' };
+                    const r = modal.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                    return { ok: !!(hit && ov.contains(hit)), z: Number(getComputedStyle(ov).zIndex) };
+                });
+                assert.ok(front.ok && front.z >= 300000, 'Citadel did not open in front of TCTV: ' + JSON.stringify(front));
+                await page.click('#questHubHeader button[aria-label="Close"]');
+                await page.waitForTimeout(300);
+                const back = await page.evaluate(() => ({
+                    ovGone: !document.getElementById('questHubOverlay'),
+                    video: !!document.getElementById('tctv-video-container'),
+                    hash: location.hash
+                }));
+                assert.ok(back.ovGone && back.video && back.hash === '#timechain-tv', 'closing Citadel did not return to TCTV: ' + JSON.stringify(back));
+            });
+            await atest(vp.tag + ': EPG guide fits viewport and scrolls channel 22 fully into view', async () => {
+                const g = await page.evaluate(() => {
+                    const epg = document.getElementById('tctv-epg-wrapper');
+                    const l = document.querySelector('[data-ch22-locked-list]');
+                    l.scrollIntoView({ block: 'center' });
+                    const er = epg.getBoundingClientRect();
+                    const lr = l.getBoundingClientRect();
+                    const hit = document.elementFromPoint(lr.left + lr.width / 2, lr.top + lr.height / 2);
+                    return { epgBottom: Math.round(er.bottom), vh: window.innerHeight, ch22Bottom: Math.round(lr.bottom), ch22Top: Math.round(lr.top), epgTop: Math.round(er.top), hitSelf: !!(hit && (hit === l || l.contains(hit))) };
+                });
+                assert.ok(g.epgBottom <= g.vh + 2, 'EPG extends past viewport: ' + JSON.stringify(g));
+                assert.ok(g.ch22Top >= g.epgTop - 1 && g.ch22Bottom <= g.vh + 1 && g.hitSelf, 'ch22 not visible/clickable: ' + JSON.stringify(g));
             });
             await atest(vp.tag + ': guide shows locked CH 22 row after CH 21; keyboard Enter opens panel', async () => {
                 await page.evaluate(() => window.tctvOpenGuide());
