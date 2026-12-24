@@ -1701,6 +1701,10 @@
         #citadelTopBanner .ctb-go { font-size:1.4rem; }
         #citadelTopBanner .ctb-perks { gap:5px 8px; }
         #citadelTopBanner .ctb-perks > span { font-size:.75rem; gap:5px; }
+    /* 320-wide phones: the longer title made the head as wide as "Citadel Spark", which pushed Coming soon + arrow onto their own row. Cap the head so the title wraps and Coming soon stays on the top row. */
+    @media (max-width:340px) {
+        #citadelTopBanner .ctb-head { max-width:calc(100% - 10.75rem); }
+    }
     }
     #raidBossHomeCard, #continueReading, #dailyChannel { display:none !important; }
     #fabMinimizeBtn, #mobileSearchBtn { display:none !important; }
