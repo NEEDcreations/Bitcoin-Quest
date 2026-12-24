@@ -96,7 +96,7 @@ async function browserTests() {
             });
             if (shots && !setting) { const b = await page.$('#citadelTopBanner'); await b.scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(shots, 'banner-coming-soon-phone.png') }); }
             // Channel 22
-            await page.evaluate(() => { location.hash = '#timechain-tv'; });
+            await page.goto(base + '/#timechain-tv', { waitUntil: 'domcontentloaded' });
             await page.waitForSelector('#tctv-video-container', { timeout: 30000 });
             await page.waitForTimeout(3500);
             await page.evaluate(() => window.tctvDirectChannel('22'));

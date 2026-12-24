@@ -28,7 +28,7 @@ const sw = read('sw.js');
 test('placeholder is named exactly [REDACTED] with the exact locked label', () => {
     assert.ok(lock.includes("var NAME = '[REDACTED]';"));
     assert.ok(lock.includes("var LABEL = 'Locked for Premium members';"));
-    assert.ok(lock.includes("var LAUNCH = 'Premium launches January 3, 2027';"));
+    assert.ok(lock.includes("? 'Premium launches January 3, 2027' : 'Premium is coming soon'"));
     assert.ok(lock.includes("var ARIA = 'Channel 22, redacted, locked for Premium members';"));
 });
 
