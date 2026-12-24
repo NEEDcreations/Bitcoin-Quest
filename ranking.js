@@ -9891,6 +9891,203 @@ document.addEventListener('click', function(e) {
     });
 });
 
+// ---- The Signal newsletter choice (Settings > Scholar > The Weekly Signal) ----
+// Subscribe used to call optInNewsletter(), which lived in features.js until the
+// newsletter popup was removed on Jun 28, 2026. The buttons kept a
+// typeof guard, so since then a tap saved nothing and showed nothing.
+// These buttons now save the player's own choice in newsletterOptIn, with the
+// time of the choice in newsletterOptInDate. Nothing is opted in by default,
+// and the app sends no email, so the wording promises no schedule or email.
+var _newsletterBusy = false;
+var _newsletterNote = null; // { uid, kind: 'ok'|'err'|'info', text } shown after the last tap
+
+function _nlAuthUser() {
+    try { return (typeof auth !== 'undefined' && auth && auth.currentUser) || null; } catch (e) { return null; }
+}
+
+// Kids / Classroom check, same flags as kids-account.js and ads.js.
+function newsletterMinorAccount(profile, au) {
+    var list = [profile, au];
+    var boolFlags = ['isMinor', 'under13', 'kids', 'isKids', 'kidsMode', 'classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat'];
+    var bands = ['under13', 'minor', 'child', 'kids', 'kid'];
+    var labels = ['kids', 'kid', 'child', 'family-child', 'minor', 'classroom', 'student', 'school', 'family', 'family-classroom'];
+    for (var i = 0; i < list.length; i++) {
+        var u = list[i];
+        if (!u) continue;
+        for (var b = 0; b < boolFlags.length; b++) if (u[boolFlags[b]] === true) return true;
+        var band = String(u.ageBand || u.age_band || '').toLowerCase();
+        if (band && bands.indexOf(band) !== -1) return true;
+        var label = String(u.accountType || u.planType || u.plan || u.role || u.mode || '').toLowerCase();
+        if (label && labels.indexOf(label) !== -1) return true;
+        var plan = u.premium && typeof u.premium === 'object' ? String(u.premium.plan || '').toLowerCase() : '';
+        if (u.premium && typeof u.premium === 'object' && u.premium.family === true) return true;
+        if (plan && (plan === 'family' || plan === 'classroom' || plan.indexOf('family') === 0 || plan.indexOf('classroom') === 0)) return true;
+    }
+    return false;
+}
+
+// 'guest' | 'minor' | 'noemail' | 'in' | 'out'
+function newsletterState() {
+    var au = _nlAuthUser();
+    var profile = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!au || au.isAnonymous) return 'guest';
+    if (newsletterMinorAccount(profile, null)) return 'minor';
+    var optedIn = !!(profile && profile.newsletterOptIn === true);
+    if (optedIn) return 'in';
+    if (!au.email) return 'noemail';
+    return 'out';
+}
+
+function _nlEsc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function newsletterBoxHtml(tab) {
+    var state = newsletterState();
+    var au = _nlAuthUser();
+    var big = tab === 'signal';
+    var btnBase = 'padding:' + (big ? '10px 20px' : '8px 18px') + ';border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;font-size:' + (big ? '0.9rem' : '0.8rem') + ';';
+    var primary = btnBase + 'background:var(--accent);color:#fff;border:none;';
+    var secondary = btnBase + 'background:var(--card-bg);color:var(--text);border:1px solid var(--border);';
+    var html = '<div id="newsletterBox" data-nl-state="' + state + '" style="padding:' + (big ? '20px' : '16px') + ';background:var(--accent-bg,rgba(247,147,26,0.05));border-radius:' + (big ? '16px' : '12px') + ';text-align:center;' + (big ? 'margin-top:16px;' : '') + 'border:1px dashed var(--accent);">';
+    if (big) html += '<div style="font-size:1.5rem;margin-bottom:8px;">📧</div>';
+    html += '<div style="color:var(--heading);font-weight:700;font-size:' + (big ? '0.9rem' : '0.85rem') + ';margin-bottom:6px;">' + (big ? '' : '📧 ') + 'Get The Signal via Email</div>';
+    var note = '';
+    if (_newsletterNote && au && _newsletterNote.uid === au.uid) {
+        var col = _newsletterNote.kind === 'err' ? '#ef4444' : (_newsletterNote.kind === 'ok' ? '#22c55e' : 'var(--text)');
+        note = '<div id="newsletterNote" role="status" style="margin-top:10px;font-size:0.8rem;line-height:1.4;color:' + col + ';">' + _nlEsc(_newsletterNote.text) + '</div>';
+    }
+    var body = '';
+    if (state === 'guest') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">Sign in with an account that has an email address to choose this.</p>' +
+            '<button type="button" onclick="showSettingsPage(\'account\')" style="' + secondary + '">Sign in</button>';
+    } else if (state === 'minor') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0;">Email signup is not available on Kids or Classroom accounts.</p>';
+    } else if (state === 'noemail') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">This account has no email address, so it can\'t be signed up for email.</p>' +
+            '<button type="button" onclick="showSettingsPage(\'account\')" style="' + secondary + '">Add an email in Account settings</button>';
+    } else if (state === 'in') {
+        body = '<div style="color:#22c55e;font-size:0.85rem;font-weight:700;margin-bottom:10px;">✅ You chose to get The Signal by email.</div>' +
+            '<button type="button" id="newsletterOffBtn" onclick="setNewsletterChoice(false, \'' + tab + '\')" style="' + secondary + '">Turn off</button>';
+    } else {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">Save that you want The Signal by email. You can turn it off here anytime.</p>' +
+            '<button type="button" id="newsletterOnBtn" onclick="setNewsletterChoice(true, \'' + tab + '\')" style="' + primary + '">' + (big ? 'Subscribe to The Signal' : 'Subscribe') + '</button>';
+    }
+    html += body + note;
+    html += '<div style="margin-top:10px;font-size:0.75rem;"><a href="https://substack.com/@603btc" target="_blank" rel="noopener" style="color:var(--accent);">Read The Signal on Substack</a></div>';
+    html += '</div>';
+    return html;
+}
+
+function _nlRerender(tab) {
+    try {
+        if (typeof settingsTab !== 'undefined' && (settingsTab === 'scholar' || settingsTab === 'signal')) {
+            var panel = document.getElementById('signalPanel');
+            var wasOpen = panel ? panel.style.display !== 'none' : false;
+            showSettingsPage(settingsTab);
+            if (settingsTab === 'scholar' && wasOpen) {
+                var p2 = document.getElementById('signalPanel');
+                if (p2) p2.style.display = 'block';
+            }
+        }
+    } catch (e) {}
+}
+
+async function setNewsletterChoice(want, tab) {
+    want = want === true;
+    if (_newsletterBusy) return;
+    var au = _nlAuthUser();
+    var state = newsletterState();
+    if (!au || state === 'guest') {
+        _newsletterNote = au ? { uid: au.uid, kind: 'info', text: 'Sign in with an account that has an email address to choose this.' } : null;
+        _nlRerender(tab);
+        return;
+    }
+    if (state === 'minor') {
+        _newsletterNote = { uid: au.uid, kind: 'info', text: 'Email signup is not available on Kids or Classroom accounts.' };
+        _nlRerender(tab);
+        return;
+    }
+    if (want && !au.email) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'This account has no email address. Add one in Settings, on the Account tab.' };
+        _nlRerender(tab);
+        return;
+    }
+    var profile = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!profile || profile.uid !== au.uid) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'Your account is still loading. Try again in a moment.' };
+        _nlRerender(tab);
+        return;
+    }
+    // Offline, Firestore would hold the write and send it later without telling
+    // the player. Say so now and write nothing.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'You seem to be offline, so your choice was not saved. Reconnect and try again.' };
+        _nlRerender(tab);
+        return;
+    }
+    _newsletterBusy = true;
+    var btns = document.querySelectorAll('#newsletterOnBtn, #newsletterOffBtn');
+    for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; btns[i].style.opacity = '0.6'; }
+    var timedOut = false;
+    try {
+        var ref = db.collection('users').doc(au.uid);
+        var patch = { newsletterOptIn: want, newsletterOptInDate: firebase.firestore.FieldValue.serverTimestamp() };
+        var writeDone = (async function() {
+            try {
+                await ref.update(patch);
+            } catch (e) {
+                if (e && (e.code === 'not-found' || /No document to update/i.test(String(e.message || '')))) {
+                    await ref.set(patch, { merge: true });
+                } else {
+                    throw e;
+                }
+            }
+        })();
+        // Slow connection: stop waiting after 12 s. If the write lands later,
+        // the saved state is shown then.
+        var timer = null;
+        var timeout = new Promise(function(resolve) { timer = setTimeout(function() { resolve('timeout'); }, 12000); });
+        var outcome = await Promise.race([writeDone.then(function() { return 'ok'; }), timeout]);
+        clearTimeout(timer);
+        if (outcome === 'timeout') {
+            timedOut = true;
+            _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not confirm your choice was saved. Check your connection. If it saves late, this box will update.' };
+            writeDone.then(function() {
+                if (currentUser && currentUser.uid === au.uid) {
+                    currentUser.newsletterOptIn = want;
+                    currentUser.newsletterOptInDate = new Date();
+                }
+                _newsletterNote = { uid: au.uid, kind: 'ok', text: want ? 'Saved. You chose to get The Signal by email.' : 'Saved. You turned off The Signal by email.' };
+                _newsletterBusy = false;
+                _nlRerender(tab);
+            }, function(e) {
+                console.log('Newsletter choice save failed:', e && (e.code || e.message));
+                _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not save your choice. Nothing was changed. Check your connection and try again.' };
+                _newsletterBusy = false;
+                _nlRerender(tab);
+            });
+            _nlRerender(tab);
+            return;
+        }
+        // Saved. Only now change what the player sees.
+        if (currentUser && currentUser.uid === au.uid) {
+            currentUser.newsletterOptIn = want;
+            currentUser.newsletterOptInDate = new Date();
+        }
+        _newsletterNote = { uid: au.uid, kind: 'ok', text: want ? 'Saved. You chose to get The Signal by email.' : 'Saved. You turned off The Signal by email.' };
+    } catch (e) {
+        console.log('Newsletter choice save failed:', e && (e.code || e.message));
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not save your choice. Nothing was changed. Check your connection and try again.' };
+    } finally {
+        if (!timedOut) _newsletterBusy = false;
+    }
+    _nlRerender(tab);
+}
+window.setNewsletterChoice = setNewsletterChoice;
+window.newsletterBoxHtml = newsletterBoxHtml;
+window.newsletterState = newsletterState;
+
 function showSettingsPage(tab) {
     try {
     if (window._btcTotpHold) return;
@@ -10441,15 +10638,7 @@ function accountDeleteRowHtml(user) {
                 '<button onclick="hideUsernamePrompt();go(\'' + n.channel + '\')" style="padding:6px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">📖 Read →</button></div>';
         });
 
-        // Subscribe
-        var isOptedIn = (currentUser && currentUser.newsletterOptIn);
-        if (!isOptedIn) {
-            html += '<div style="padding:16px;background:var(--accent-bg);border-radius:12px;text-align:center;border:1px dashed var(--accent);">' +
-                '<div style="color:var(--heading);font-weight:700;font-size:0.85rem;margin-bottom:8px;">📧 Get The Signal via Email</div>' +
-                '<button onclick="if(typeof optInNewsletter===\'function\')optInNewsletter();showSettingsPage(\'scholar\')" style="padding:8px 18px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.8rem;">Subscribe</button></div>';
-        } else {
-            html += '<div style="text-align:center;padding:12px;color:#22c55e;font-size:0.8rem;">✅ Subscribed to The Signal!</div>';
-        }
+        html += newsletterBoxHtml('scholar');
         html += '</div>'; // close signalPanel
 
     } else if (settingsTab === 'signal') {
@@ -10546,17 +10735,7 @@ function accountDeleteRowHtml(user) {
             });
         }, 100);
 
-        var isOptedIn = (currentUser && currentUser.newsletterOptIn);
-        if (!isOptedIn) {
-            html += '<div style="padding:20px;background:var(--accent-bg,rgba(247,147,26,0.05));border-radius:16px;text-align:center;margin-top:16px;border:1px dashed var(--accent);">' +
-                '<div style="font-size:1.5rem;margin-bottom:8px;">📧</div>' +
-                '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;margin-bottom:4px;">Get The Signal via Email</div>' +
-                '<p style="color:var(--text-muted);font-size:0.8rem;margin-bottom:12px;">Weekly curated Bitcoin insights. No spam, pure signal.</p>' +
-                '<button onclick="if(typeof optInNewsletter===\'function\')optInNewsletter();showSettingsPage(\'signal\')" style="padding:10px 20px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;">Subscribe to The Signal</button>' +
-                '</div>';
-        } else {
-            html += '<div style="text-align:center;padding:16px;color:#22c55e;font-size:0.85rem;">✅ You\'re subscribed to The Signal!</div>';
-        }
+        html += newsletterBoxHtml('signal');
 
     } else if (settingsTab === 'tickets') {
         // Orange Tickets & Referral Program
