@@ -1772,7 +1772,11 @@ function createPremiumHandlers(deps) {
     function orderFreezeApplies(o, ent) {
         const reason = orderFreezeReason(o);
         if (!reason) return null;
-        const stamp = Math.max(o.refundKind === 'full' ? (Number(o.refundedAtMs) || 0) : 0, Number(o.disputedAtMs) || 0);
+        // T-2: a full-refund record with no usable refundedAtMs has an unknown
+        // time, so no restore can be shown to be later than it: freeze.
+        const refundAt = Number(o.refundedAtMs);
+        if (o.refundKind === 'full' && !(refundAt > 0)) return reason;
+        const stamp = Math.max(o.refundKind === 'full' ? refundAt : 0, Number(o.disputedAtMs) || 0);
         if (ent && Number(ent.restoredAtMs) > 0 && Number(ent.restoredAtMs) >= stamp) return null;
         return reason;
     }
@@ -1990,11 +1994,20 @@ function createPremiumHandlers(deps) {
                 // invoice grants (or renews) means the grant is frozen, the same
                 // as completion. Checked inside this transaction on the order read.
                 const invFreeze = orderFreezeApplies(o, r.ent);
+                let invFreezeNote = false;
                 if (invFreeze) {
                     const wasFrozen = r.ent.frozen === true;
                     r.freezeReason = invFreeze;
-                    if (!wasFrozen) noteOrderFreeze(tx, r, invFreeze, o, orderId, event, o.providerSessionId || null);
+                    // T-1: only decide here. The $0 trial branch below reads the
+                    // trial markers in applyTrialGate, and Firestore refuses a
+                    // read after a write, so the note is written after the gate.
+                    invFreezeNote = !wasFrozen;
                 }
+                const writeInvFreezeNote = function () {
+                    if (!invFreezeNote) return;
+                    invFreezeNote = false;
+                    noteOrderFreeze(tx, r, invFreeze, o, orderId, event, o.providerSessionId || null);
+                };
                 const invoicePatch = { invoicesPaid: (Number(o.invoicesPaid) || 0) + 1, firstInvoiceId: o.firstInvoiceId || obj.id || null, trialInvoicePeriodEnd: periodEnd };
                 if (customerId && !o.stripeCustomerId) invoicePatch.stripeCustomerId = customerId;
                 // $0 trial opening invoice: must pass the shared trial gate.
@@ -2014,6 +2027,7 @@ function createPremiumHandlers(deps) {
                         trialReuseReviewId = gate.trialReuseReviewId;
                         return 'review';
                     }
+                    writeInvFreezeNote();
                     if (o.status === 'paid') {
                         r.ent.stripeSubscriptionId = subId;
                         if (customerId) r.ent.stripeCustomerId = customerId;
@@ -2030,6 +2044,7 @@ function createPremiumHandlers(deps) {
                         invoicePatch: invoicePatch,
                     }, periodEnd);
                 }
+                writeInvFreezeNote();
                 if (o.status !== 'paid') markRenewingOnGrant(r, subId, false);
                 r.ent.stripeSubscriptionId = subId;
                 if (customerId) r.ent.stripeCustomerId = customerId;
@@ -2204,7 +2219,23 @@ function createPremiumHandlers(deps) {
             // No-refund policy: any refund is one Phil made by hand. A partial
             // refund (goodwill credit) leaves Premium running and only writes
             // a review row; a full refund or a dispute freezes perks.
-            const freeze = t === 'charge.dispute.created' || isFullRefund;
+            let freeze = t === 'charge.dispute.created' || isFullRefund;
+            // T-3: a repeat delivery of a dispute already recorded on the order
+            // (same Stripe dispute id, new event id) must not freeze again an
+            // account an admin restored after that dispute.
+            let disputeRepeat = false;
+            if (t === 'charge.dispute.created' && firstOrderId) {
+                const od = await ref(COL.orders, firstOrderId).get();
+                const o = od.exists ? (od.data() || {}) : null;
+                if (o) {
+                    const disputeId = typeof obj.id === 'string' && /^[A-Za-z0-9_]{3,200}$/.test(obj.id) ? obj.id : null;
+                    const seenIds = Array.isArray(o.disputeIds) ? o.disputeIds : [];
+                    const seen = disputeId ? seenIds.indexOf(disputeId) !== -1 : false;
+                    const legacyRepeat = !seenIds.length && !!o.disputedAtMs && Number(obj.created) > 0 && Number(obj.created) * 1000 <= Number(o.disputedAtMs);
+                    disputeRepeat = seen || legacyRepeat;
+                }
+            }
+            if (disputeRepeat) freeze = false;
             const outcome = await once(key, firstOrderId, async function (tx, r) {
                 const snaps = [];
                 for (const er of entRefs) snaps.push(await tx.get(er));
@@ -2251,7 +2282,22 @@ function createPremiumHandlers(deps) {
                 if (r.order && t === 'charge.refunded') {
                     Object.assign(orderPatch, isFullRefund ? { refundedAtMs: r.nowMs, refundKind: 'full', refundedCents: Number(obj.amount_refunded) || null } : { partialRefundAtMs: r.nowMs, refundKind: r.order.refundKind === 'full' ? 'full' : 'partial', refundedCents: Number(obj.amount_refunded) || null });
                 }
-                if (r.order && t === 'charge.dispute.created' && !r.order.disputedAtMs) orderPatch.disputedAtMs = r.nowMs;
+                // T-3: every genuinely new dispute moves disputedAtMs forward, so a
+                // restore made before it no longer excuses it. Keyed on the Stripe
+                // dispute id: a repeat delivery of an older dispute (new event id)
+                // does not move the stamp and cannot refreeze a restored account.
+                if (r.order && t === 'charge.dispute.created') {
+                    const disputeId = typeof obj.id === 'string' && /^[A-Za-z0-9_]{3,200}$/.test(obj.id) ? obj.id : null;
+                    const seenIds = Array.isArray(r.order.disputeIds) ? r.order.disputeIds : [];
+                    const seen = disputeId ? seenIds.indexOf(disputeId) !== -1 : false;
+                    // Orders stamped before disputeIds existed: the same dispute is a
+                    // repeat only if it was created (Stripe clock) before the stamp.
+                    const legacyRepeat = !seenIds.length && !!r.order.disputedAtMs && Number(obj.created) > 0 && Number(obj.created) * 1000 <= Number(r.order.disputedAtMs);
+                    if (!seen && !legacyRepeat) {
+                        orderPatch.disputedAtMs = r.nowMs;
+                        if (disputeId) orderPatch.disputeIds = seenIds.concat([disputeId]).slice(-20);
+                    }
+                }
                 if (r.orderRef && Object.keys(orderPatch).length) tx.update(r.orderRef, orderPatch);
                 if (isFullRefund) {
                     walletSnaps.forEach(function (ws, i) {

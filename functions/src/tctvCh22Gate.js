@@ -12,7 +12,8 @@
 //      earns credit on this channel.
 // Kid accounts and kid/classroom student seats get no access. The paying
 // adult (plan owner) on a Family or Classroom plan gets access like any
-// paid Premium member (Phil, Dec 17, 2026).
+// Premium member. Channel 22 Premium includes trial and referral-week
+// Premium (Phil, Dec 23, 2026, 8:14 PM ET); this is isPremiumActive, not paid-only.
 // The client lock is never trusted: videoId and station come from the caller,
 // but entitlement is read on the server.
 
