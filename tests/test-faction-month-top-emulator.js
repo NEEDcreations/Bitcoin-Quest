@@ -15,7 +15,7 @@ if (/:(8085)$/.test(host)) {
 
 const assert = require('assert');
 const path = require('path');
-const admin = require(path.join(__dirname, '..', 'functions', 'node_modules', 'firebase-admin'));
+const admin = require(path.join(__dirname, '..', 'functions', 'src', 'firebaseAdmin.js'));
 const lb = require(path.join(__dirname, '..', 'functions', 'src', 'lbPrizes.js'));
 
 admin.initializeApp({ projectId: projectId });
