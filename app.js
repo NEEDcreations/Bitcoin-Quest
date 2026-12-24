@@ -5341,9 +5341,22 @@ window.nachoQuizAnswer = function(btn, correct) {
             if (typeof updateSidebarTiers === 'function') updateSidebarTiers();
         }
 
-        // Increment global channel visit counter
+        // Increment global channel visit counter.
+        // Community stats (#6): a player's first-ever open of a channel is already
+        // counted by the server trigger onUserChannelVisit, so the browser adds +1
+        // only for repeat opens. "First" is decided here, before onChannelOpen()
+        // adds this channel to the player's list. If we cannot tell (profile not
+        // loaded yet), skip the +1: a missed count is fine, a double count is not.
         try {
-            if (typeof db !== 'undefined' && typeof firebase !== 'undefined') {
+            var _csUser = (typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser : null;
+            var _csProfile = (typeof currentUser !== 'undefined' && currentUser && !currentUser._isLocal) ? currentUser : null;
+            var _csRepeat = false;
+            if (_csUser && _csProfile && (!_csProfile.uid || _csProfile.uid === _csUser.uid)) {
+                var _csSeen = [];
+                if (Array.isArray(_csProfile.visitedChannelsList)) _csSeen = _csSeen.concat(_csProfile.visitedChannelsList);
+                _csRepeat = _csSeen.indexOf(id) !== -1;
+            }
+            if (_csRepeat && typeof db !== 'undefined' && typeof firebase !== 'undefined') {
                 db.collection('stats').doc('global').set({
                     channelVisits: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(function() {});

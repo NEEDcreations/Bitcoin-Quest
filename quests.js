@@ -2040,10 +2040,8 @@ async function submitQuest() {
             await db.collection('users').doc(auth.currentUser.uid).update({
                 completedQuests: firebase.firestore.FieldValue.arrayUnion(currentQuest.id)
             });
-            // Increment global quest completion counter
-            db.collection('stats').doc('global').set({
-                questsCompleted: firebase.firestore.FieldValue.increment(1)
-            }, { merge: true }).catch(function() {});
+            // Community stats (#6): the server trigger onUserQuestCompleted counts each
+            // completion, so the browser no longer adds its own +1 to questsCompleted.
         }
     } catch(e) { console.error('Quest completion sync failed:', e); }
 
