@@ -763,12 +763,16 @@
         }
 
         cleanupPVP();
+        var _roomBack = pvpState.roomId;
+        pvpState.roomId = null;
         pvpState.active = false;
         pvpState.inLobby = false;
         pvpState.inMatch = false;
 
         var overlay = document.getElementById('pvpOverlay');
         if (overlay) overlay.remove();
+        // Back to the private room screen after a room battle.
+        if (_roomBack && typeof window.bqPvpRoomsReturn === 'function') window.bqPvpRoomsReturn(_roomBack);
 
         if (window.location.hash === '#pvp') {
             history.pushState({ home: true }, '', window.location.pathname);
@@ -801,7 +805,7 @@
         // Remove lobby entry
         var db = getDb();
         if (db && pvpState.lobbyDocId) {
-            db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+            removeMyLobbyEntry(db, pvpState.lobbyDocId);
             pvpState.lobbyDocId = null;
         }
 
@@ -973,9 +977,11 @@
                         '<div class="pvp-pulse" style="width:64px;height:64px;border-radius:50%;background:rgba(247,147,26,0.15);border:3px solid var(--accent);margin:0 auto 12px;display:flex;align-items:center;justify-content:center;animation:pvpPulse 2s ease-in-out infinite;">' +
                             '<span style="font-size:1.6rem;">🔍</span>' +
                         '</div>' +
-                        '<div style="color:var(--text);font-weight:700;font-size:0.95rem;">Searching for opponent...</div>' +
-                        '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">First come, first served matchmaking</div>' +
+                        '<div style="color:var(--text);font-weight:700;font-size:0.95rem;">' + (pvpState.roomId ? 'Waiting for a player in your private room...' : 'Searching for opponent...') + '</div>' +
+                        '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">' + (pvpState.roomId ? 'Only players in this room can match with you' : 'First come, first served matchmaking') + '</div>' +
                     '</div>' +
+                    // Private rooms (Premium to open, free to join with a code)
+                    (pvpState.roomId ? '' : '<button type="button" onclick="if(window.bqOpenPvpRooms)bqOpenPvpRooms()" aria-label="Private rooms" style="width:100%;min-height:44px;margin-bottom:16px;padding:10px;background:var(--card-bg,#1a1a2e);border:1px solid var(--accent);border-radius:12px;color:var(--accent);font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">🔒 Private rooms: open one (Premium) or join with a code</button>') +
                     // Share link to challenge a friend
                     '<div style="background:linear-gradient(135deg,rgba(247,147,26,0.08),rgba(247,147,26,0.02));border:2px dashed rgba(247,147,26,0.4);border-radius:16px;padding:16px;margin-bottom:16px;text-align:center;">' +
                         '<div style="font-size:1.3rem;margin-bottom:6px;">🔗⚔️</div>' +
@@ -1040,13 +1046,33 @@
         return (Date.now() - data.lastSeen) < LOBBY_STALE_MS;
     }
 
+    // Private rooms (Premium perk): the waiting list is the room's own lobby,
+    // written by the server (pvpRoomReady). The public lobby is untouched.
+    function lobbyCol(db) {
+        if (pvpState.roomId) return db.collection('pvp_private_rooms').doc(pvpState.roomId).collection('lobby');
+        return db.collection('pvp_lobby');
+    }
+    function removeMyLobbyEntry(db, docId) {
+        if (!docId) return;
+        if (pvpState.roomId) {
+            callPvp('pvpRoomReady', { roomId: pvpState.roomId, ready: false }).catch(function(){});
+            return;
+        }
+        db.collection('pvp_lobby').doc(docId).delete().catch(function(){});
+    }
+    window.pvpEnterRoomBattle = function(roomId) {
+        if (typeof roomId !== 'string' || !/^[A-Za-z0-9]{10,40}$/.test(roomId)) return;
+        pvpState.roomId = roomId;
+        window.enterPVPMode();
+    };
+
     function joinLobby() {
         var db = getDb();
         var uid = getMyUid();
         if (!db || !uid) return;
 
         // Step 1: Try to find and match with an existing waiting player
-        db.collection('pvp_lobby')
+        lobbyCol(db)
             .where('status', '==', 'waiting')
             .limit(10)
             .get()
@@ -1107,7 +1133,10 @@
 
         // set() on an existing doc is an update, and rules only allow lastSeen
         // on update. Delete our own row first, then create a fresh waiting entry.
-        db.collection('pvp_lobby').doc(uid).delete().catch(function(){}).then(function() {
+        // In a private room the server writes the entry (pvpRoomReady).
+        var _enter = pvpState.roomId ? callPvp('pvpRoomReady', {
+            roomId: pvpState.roomId, ready: true, name: lobbyDisplayName(), profilePic: getMyProfilePic()
+        }) : db.collection('pvp_lobby').doc(uid).delete().catch(function(){}).then(function() {
             return db.collection('pvp_lobby').doc(uid).set({
                 uid: uid,
                 name: lobbyDisplayName(),
@@ -1116,7 +1145,8 @@
                 createdAt: firebase.firestore.FieldValue.serverTimestamp(),
                 lastSeen: Date.now()
             });
-        }).then(function() {
+        });
+        _enter.then(function() {
             pvpState.lobbyDocId = uid;
             listenForMatch(uid);
             if (pvpState._lobbyHeartbeat) clearInterval(pvpState._lobbyHeartbeat);
@@ -1126,12 +1156,12 @@
                     pvpState._lobbyHeartbeat = null;
                     return;
                 }
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).update({
+                lobbyCol(db).doc(pvpState.lobbyDocId).update({
                     lastSeen: Date.now()
                 }).catch(function(){});
             }, 5000);
             startMatchmakingPoll(uid, uid);
-            startPracticePromptTimer();
+            if (!pvpState.roomId) startPracticePromptTimer();
         }).catch(function(err) {
             console.error('PVP lobby join error:', err);
             if (typeof showToast === 'function') showToast('⚠️ Failed to join PVP lobby');
@@ -1150,7 +1180,7 @@
             var db = getDb();
             if (!db) return;
 
-            db.collection('pvp_lobby')
+            lobbyCol(db)
                 .where('status', '==', 'waiting')
                 .limit(10)
                 .get()
@@ -1184,7 +1214,7 @@
 
         if (pvpState.lobbyUnsub) pvpState.lobbyUnsub();
 
-        pvpState.lobbyUnsub = db.collection('pvp_lobby').doc(lobbyDocId)
+        pvpState.lobbyUnsub = lobbyCol(db).doc(lobbyDocId)
             .onSnapshot(function(doc) {
                 if (!doc.exists) return;
                 var data = doc.data();
@@ -1199,7 +1229,7 @@
                     pvpState.inMatch = true;
 
                     if (pvpState.lobbyUnsub) { pvpState.lobbyUnsub(); pvpState.lobbyUnsub = null; }
-                    db.collection('pvp_lobby').doc(lobbyDocId).delete().catch(function(){});
+                    removeMyLobbyEntry(db, lobbyDocId);
                     pvpState.lobbyDocId = null;
 
                     listenToMatch(data.matchId);
@@ -1224,15 +1254,17 @@
         pvpState._creatingMatch = true;
 
         // The server picks questions and keeps the answer key.
-        callPvp('pvpCreateMatch', {
+        var payload = {
             lobbyDocId: waitingDocId,
             player2: { name: lobbyDisplayName(), profilePic: getMyProfilePic() }
-        }).then(function(res) {
+        };
+        if (pvpState.roomId) payload.roomId = pvpState.roomId;
+        callPvp('pvpCreateMatch', payload).then(function(res) {
             pvpState._creatingMatch = false;
             var matchId = res && res.data && res.data.matchId;
             if (!matchId) throw new Error('NO_MATCH');
             if (pvpState.lobbyDocId) {
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+                removeMyLobbyEntry(db, pvpState.lobbyDocId);
                 pvpState.lobbyDocId = null;
             }
             pvpState.matchId = matchId;
@@ -1940,7 +1972,7 @@
         // Cleanup lobby doc
         var db = getDb();
         if (db && pvpState.lobbyDocId) {
-            db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+            removeMyLobbyEntry(db, pvpState.lobbyDocId);
             pvpState.lobbyDocId = null;
         }
     }
@@ -2050,7 +2082,7 @@
             var db = getDb();
             if (db) {
                 // Use non-async delete — best effort on tab close
-                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+                removeMyLobbyEntry(db, pvpState.lobbyDocId);
             }
         }
     });

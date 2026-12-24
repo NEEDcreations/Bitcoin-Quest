@@ -64,6 +64,7 @@ const SCAN_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    pvp_room: ['text'],
 });
 // The cross-message window reads the sender's own words only (a reply quote is
 // someone else's text and is checked on its own by scanFields).
@@ -78,6 +79,7 @@ const WINDOW_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    pvp_room: ['text'],
 });
 // One split window per sender across these channels: a phrase started in
 // global chat and finished in a GGs post is one run.
@@ -95,6 +97,7 @@ const SURFACE_LABEL = Object.freeze({
     notification: 'a notification',
     bio: 'a profile bio',
     artist_bio: 'an artist bio',
+    pvp_room: 'a private PvP room',
 });
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
@@ -520,6 +523,7 @@ function makeSeedGuardServer(deps) {
     const DELETE_POST = Object.freeze({
         global_chat: true, announcements: true, dm: true, forum_post: true, forum_reply: true,
         marketplace: true, marketplace_message: true, notification: true,
+        pvp_room: true,
     });
 
     function isMissingDoc(e) {

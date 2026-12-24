@@ -210,6 +210,7 @@ const { assertPublicHost } = require('./src/publicHost');
 const { resolveLnurlInvoice, normalizeLnAddress, RESOLVE_ERROR } = require('./src/lnurlResolve');
 const pvpFlow = require('./src/pvpFlow');
 const pvpPairLock = require('./src/pvpPairLock');
+const pvpPrivateRooms = require('./src/pvpPrivateRooms');
 const guestPolicy = require('./src/guestPolicy');
 const badgeRules = require('./src/badgeRules');
 const { grantFamily, familyFor } = require('./src/grantBadge');
@@ -5160,7 +5161,14 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
     // Use a transaction to atomically claim the lobby doc and create the match.
     // This prevents the race condition where both players try to create a match
     // against each other simultaneously.
-    const lobbyRef = db.collection('pvp_lobby').doc(lobbyDocId);
+    // Private rooms (Premium perk): the waiting entry is in the room's own
+    // lobby, written by pvpRoomReady. Both players must still be members of
+    // the open room (checked again inside the transaction).
+    const roomCtx = pvpPrivateRooms.roomLobbyFor(db, data);
+    if (roomCtx && roomCtx.invalid) {
+        throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid room');
+    }
+    const lobbyRef = roomCtx ? roomCtx.lobbyCol.doc(lobbyDocId) : db.collection('pvp_lobby').doc(lobbyDocId);
     const lobbyPreview = await lobbyRef.get();
     if (!lobbyPreview.exists) {
         throw new functionsV1.https.HttpsError('not-found', 'Lobby entry not found');
@@ -5228,6 +5236,13 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         // while their match is still running, so the lobby status alone is not
         // enough. Refuse (never open a second match) while the pair's latest
         // match is still live.
+        if (roomCtx) {
+            const roomSnap = await tx.get(roomCtx.roomRef);
+            const roomCheck = pvpPrivateRooms.checkRoomMatch(roomSnap.exists ? roomSnap.data() : null, p1Uid, callerUid, createNow);
+            if (!roomCheck.ok) {
+                throw new functionsV1.https.HttpsError('failed-precondition', roomCheck.why === 'closed' ? 'This room is closed.' : 'Both players must be in the room.');
+            }
+        }
         const pairLock = await pvpPairLock.readPairLock(tx, db, p1Uid, callerUid, createNow);
         if (pairLock.liveMatchId) {
             throw new functionsV1.https.HttpsError('already-exists', 'Already in a match with this player');
@@ -5257,7 +5272,7 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         opponentName = p1Name;
 
         // Create the match document
-        tx.set(matchRef, {
+        const matchDoc = {
             player1: {
                 uid: p1Uid,
                 name: p1Name,
@@ -5280,17 +5295,20 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
             questionWinner: null,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             questionStartedAt: null
-        });
-
-        // Store answer keys in server-only collection
-        tx.set(db.collection('pvp_answer_keys').doc(matchRef.id), {
+        };
+        const keyDoc = {
             keys: answerKeys,
             playerUids: { player1: p1Uid, player2: callerUid },
             player1Name: p1Name,
             player2Name: p2Name,
             guestStamp: guestStamp,
             createdAt: admin.firestore.FieldValue.serverTimestamp()
-        });
+        };
+        if (roomCtx) { matchDoc.privateRoomId = roomCtx.roomId; keyDoc.privateRoomId = roomCtx.roomId; }
+        tx.set(matchRef, matchDoc);
+
+        // Store answer keys in server-only collection
+        tx.set(db.collection('pvp_answer_keys').doc(matchRef.id), keyDoc);
 
         pvpPairLock.writePairLock(tx, pairLock.ref, matchRef.id, createNow);
 
@@ -10699,6 +10717,58 @@ exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
         return secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), action);
     },
 });
+// ================================================================
+// PREMIUM PERKS: private PvP rooms + Epoch Passes - Seasonal Rewards.
+// Creating a room needs Premium (or the admin claim), checked on the
+// server; joining is free with the code. Room chat passes the seed phrase
+// guard and the strict chat filter. Reports go to the reports collection
+// with the room's last messages. See src/pvpPrivateRooms.js and
+// src/epochPass.js (tiers and rewards: src/epochPassConfig.js). These
+// callables check account_locks themselves.
+// ================================================================
+const pvpRoomFns = pvpPrivateRooms.makePvpRoomHandlers({
+    db: db,
+    admin: admin,
+    HttpsError: functionsV1.https.HttpsError,
+    isLocked: accountLock.isLocked,
+    moderateText: require('./src/moderateText').moderateText,
+    scanSeed: function (text) { return accountLock.scanFields({ text: text }, ['text']).hits.length > 0; },
+    seedGuardServer: seedGuardServer,
+    isStaging: (process.env.GCLOUD_PROJECT || '') === require('./src/premium').STAGING_PROJECT,
+});
+exports.pvpRoomCreate = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomCreate);
+exports.pvpRoomJoin = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomJoin);
+exports.pvpRoomLeave = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomLeave);
+exports.pvpRoomClose = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomClose);
+exports.pvpRoomKick = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomKick);
+exports.pvpRoomListBans = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomListBans);
+exports.pvpRoomUnban = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomUnban);
+exports.pvpRoomReady = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReady);
+exports.pvpRoomSendMessage = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomSendMessage);
+exports.pvpRoomReport = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReport);
+// Room messages are written only by pvpRoomSendMessage, which already
+// refuses a phrase. This trigger is the same guard global chat uses, and it
+// also catches a phrase split across several messages.
+exports.onPvpRoomMessageSeedGuard = onDocumentCreated({ document: 'pvp_private_rooms/{roomId}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'pvp_room', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.roomId, event.params.mid],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'private PvP room'));
+const epochPassFns = require('./src/epochPass').makeEpochPassHandlers({
+    db: db,
+    admin: admin,
+    HttpsError: functionsV1.https.HttpsError,
+    isLocked: accountLock.isLocked,
+    isStaging: (process.env.GCLOUD_PROJECT || '') === require('./src/premium').STAGING_PROJECT,
+});
+exports.getEpochPass = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.getEpochPass);
+exports.claimEpochPassReward = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.claimEpochPassReward);
 accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
     getDb: function () { return db; },
     HttpsError: functionsV1.https.HttpsError,

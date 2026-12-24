@@ -555,7 +555,20 @@ var APP_CHECK_CALLABLES = {
     totpRevokeDevice: 1,
     totpSignOutOtherDevices: 1,
     totpStepUp: 1,
-    triviaXpStatus: 1
+    triviaXpStatus: 1,
+    // Premium perks: private PvP rooms + Epoch Passes.
+    pvpRoomCreate: 1,
+    pvpRoomJoin: 1,
+    pvpRoomLeave: 1,
+    pvpRoomClose: 1,
+    pvpRoomKick: 1,
+    pvpRoomReady: 1,
+    pvpRoomSendMessage: 1,
+    pvpRoomReport: 1,
+    getEpochPass: 1,
+    claimEpochPassReward: 1,
+    pvpRoomListBans: 1,
+    pvpRoomUnban: 1
 };
 
 // MFA_SESSION_REFRESH_START
