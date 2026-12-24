@@ -1340,7 +1340,6 @@ function createPremiumHandlers(deps) {
             tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial,
                 // Display only (utils.js lifetime cap). The server decides from the entitlement doc.
                 cardPaidProven: paidPremiumLifetime.cardPaidProven(r.ent), updatedAtMs: r.nowMs } }, { merge: true });
-            tx.set(ref('users', r.uid), { premium: { active: s.active, plan: s.plan, founders: s.founders, expiresAtMs: s.expiresAtMs, startsAtMs: s.startsAtMs, perksStartAtMs: Number(r.ent.deferredPerksStartAtMs) || null, inTrial: s.inTrial, updatedAtMs: r.nowMs } }, { merge: true });
             // Public Premium / Founders' flair (premiumPerks). Written with the
             // mirror so it appears on purchase and clears when Premium ends
             // (expiry sweep, revoke, refund freeze). Admins without Premium get
