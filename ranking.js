@@ -12440,61 +12440,57 @@ window.removeProfilePic = function() {
     }).catch(function() {});
 };
 
-async function saveProfile() {
-    var status = document.getElementById('profileStatus');
+// PROFILE_SAVE_SHARED_START (#13)
+// One save path for the profile fields. Settings' Save Profile and the
+// "Edit profile" form on your own profile (messaging.js) both call this.
+// fields: { bio, country, links: { website, twitter, nostr, instagram, tiktok,
+// github, contactEmail } (only keys present are written), cleared: [keys whose
+// row was removed], lightning: typed value or undefined }.
+// Resolves { ok:true, updateData, freshLn } or { ok:false, reason, message }.
+// Always writes to the signed-in user's own id.
+async function bqSaveProfileFields(fields) {
+    fields = fields || {};
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
-        if (typeof showSignInPrompt === 'function') showSignInPrompt();
-        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
-        return;
+        return { ok: false, reason: 'signin' };
     }
-
     var uid = auth.currentUser.uid;
-    var bio = document.getElementById('profileBio') ? document.getElementById('profileBio').value.trim() : '';
-
-    var countryEl = document.getElementById('countryInput');
-    var country = countryEl ? countryEl.value.trim().substring(0, 60) : '';
+    var bio = typeof fields.bio === 'string' ? fields.bio.trim() : '';
+    var country = typeof fields.country === 'string' ? fields.country.trim().substring(0, 60) : '';
     // Validate country against the known list - reject freeform text
     if (country && window._countryList && window._countryList.indexOf(country) === -1) {
-        if (typeof showToast === 'function') showToast('\u26a0\ufe0f Please select a valid country from the dropdown list.');
-        countryEl.focus();
-        return;
+        return { ok: false, reason: 'country', message: '\u26a0\ufe0f Please select a valid country from the dropdown list.' };
     }
     var updateData = { bio: bio, country: country };
     var _lnProfileError = '';
     var _profileFreshLn = '';
-
-    // Social links mapping
     var links = ['website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail', 'lightning'];
-    // URL scheme validation - block javascript:, data:, vbscript: etc.
     var _safeUrl = function(url) {
         if (!url) return '';
         url = url.trim();
         if (/^(javascript|data|vbscript|blob):/i.test(url)) return '';
         return url;
     };
+    var inLinks = fields.links || {};
+    var cleared = fields.cleared || [];
     links.forEach(function(k) {
-        var el = document.getElementById('profile_' + k);
         if (k === 'lightning') {
+            if (typeof fields.lightning === 'undefined') return;
             var lockedRaw = currentUser ? String(currentUser.lightning || currentUser.lightningAddress || '') : '';
             if (lockedRaw) {
-                if (el) {
-                    var typedLn = normalizeClientLn(el.value);
-                    if (typedLn && typedLn !== normalizeClientLn(lockedRaw)) _lnProfileError = LN_ADDRESS_LOCKED_NOTICE;
-                }
+                var typedLn = normalizeClientLn(fields.lightning);
+                if (typedLn && typedLn !== normalizeClientLn(lockedRaw)) _lnProfileError = LN_ADDRESS_LOCKED_NOTICE;
                 return;
             }
-            if (el) {
-                var freshLn = normalizeClientLn(el.value);
-                if (freshLn && !clientLnValid(freshLn)) {
-                    _lnProfileError = 'Enter a valid Lightning Address (e.g. you@walletofsatoshi.com)';
-                    return;
-                }
-                if (freshLn) _profileFreshLn = freshLn;
+            var freshLn = normalizeClientLn(fields.lightning);
+            if (freshLn && !clientLnValid(freshLn)) {
+                _lnProfileError = 'Enter a valid Lightning Address (e.g. you@walletofsatoshi.com)';
+                return;
             }
+            if (freshLn) _profileFreshLn = freshLn;
             return;
         }
-        if (el) {
-            var val = el.value.trim();
+        if (Object.prototype.hasOwnProperty.call(inLinks, k)) {
+            var val = String(inLinks[k] == null ? '' : inLinks[k]).trim();
             if (k === 'contactEmail') {
                 val = val.replace(/[\\'"<>]/g, '');
             } else if (k === 'nostr') {
@@ -12504,63 +12500,92 @@ async function saveProfile() {
                 if (k === 'website') val = _normalizeUrl(val) === '#' ? '' : _normalizeUrl(val);
             }
             updateData[k] = val;
-        }
-        else if (currentUser && typeof currentUser[k] !== 'undefined') {
-            // If the element doesn't exist but the user had it, we check if it was removed
-            // Actually, addProfileLink adds the element. If it's gone from DOM, they likely clicked Remove.
-            // But we only want to null it if it was explicitly removed.
-            // pf-link-row has data-key.
-            var row = document.querySelector('.pf-link-row[data-key="' + k + '"]');
-            if (!row) updateData[k] = '';
+        } else if (cleared.indexOf(k) !== -1) {
+            updateData[k] = '';
         }
     });
-
-    if (_lnProfileError) {
-        if (status) status.textContent = _lnProfileError;
-        if (typeof showToast === 'function') showToast(_lnProfileError);
-        return;
-    }
-
+    if (_lnProfileError) return { ok: false, reason: 'lightning', message: _lnProfileError };
     if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([bio])) {
-        if (status) status.textContent = '';
+        return { ok: false, reason: 'seed' };
+    }
+    try {
+        await db.collection('users').doc(uid).update(updateData);
+    } catch (e) {
+        return { ok: false, reason: 'write', error: e };
+    }
+    // One-time +100 XP reward + Global Citizen badge for adding country for the first time
+    var _prevCountry = currentUser ? (currentUser.country || '') : '';
+    if (country && !_prevCountry) {
+        if (typeof awardPoints === 'function') {
+            awardPoints(100, 'badge_earned', null, null, null, 'country_set');
+        }
+        if (typeof checkBadges === 'function') {
+            setTimeout(function() { checkBadges(); }, 500);
+        }
+    }
+    if (currentUser) Object.assign(currentUser, updateData);
+    return { ok: true, updateData: updateData, freshLn: _profileFreshLn };
+}
+window.bqSaveProfileFields = bqSaveProfileFields;
+
+// Reads the Settings form exactly as before, then saves through bqSaveProfileFields.
+async function saveProfile() {
+    var status = document.getElementById('profileStatus');
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
         return;
     }
-
-    try {
-        if (status) status.innerHTML = '<span style="color:var(--accent);">Saving...</span>';
-        await db.collection('users').doc(uid).update(updateData);
-
-        // One-time +100 XP reward + Global Citizen badge for adding country for the first time
-        var _prevCountry = currentUser ? (currentUser.country || '') : '';
-        if (country && !_prevCountry) {
-            if (typeof awardPoints === 'function') {
-                awardPoints(100, 'badge_earned', null, null, null, 'country_set');
-            }
-            // Trigger badge check so Global Citizen badge is awarded immediately
-            if (typeof checkBadges === 'function') {
-                setTimeout(function() { checkBadges(); }, 500);
-            }
+    var fields = { bio: '', country: '', links: {}, cleared: [] };
+    fields.bio = document.getElementById('profileBio') ? document.getElementById('profileBio').value : '';
+    var countryEl = document.getElementById('countryInput');
+    fields.country = countryEl ? countryEl.value : '';
+    ['website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail', 'lightning'].forEach(function(k) {
+        var el = document.getElementById('profile_' + k);
+        if (k === 'lightning') {
+            if (el) fields.lightning = el.value;
+            return;
         }
-
-        // Update local currentUser object
-        Object.assign(currentUser, updateData);
-
+        if (el) {
+            fields.links[k] = el.value;
+        } else if (currentUser && typeof currentUser[k] !== 'undefined') {
+            var row = document.querySelector('.pf-link-row[data-key="' + k + '"]');
+            if (!row) fields.cleared.push(k);
+        }
+    });
+    var _prevStatusHtml = status ? status.innerHTML : '';
+    if (status) status.innerHTML = '<span style="color:var(--accent);">Saving...</span>';
+    var res = await bqSaveProfileFields(fields);
+    // Validation stopped before the write: put the status line back as it was.
+    if (!res.ok && res.reason !== 'write' && res.reason !== 'lightning' && res.reason !== 'seed' && status) status.innerHTML = _prevStatusHtml;
+    if (res.ok) {
         if (status) status.innerHTML = '<span style="color:#22c55e;">✅ Saved</span>';
-        // Settings stays open, so this toast shows over it right away.
         if (typeof showToast === 'function') showToast('✅ Saved');
-        if (_profileFreshLn) openWithdrawalAddress({ mode: 'reset', address: _profileFreshLn, start: 'confirm' });
-
-        // Small delay then close or refresh settings view
+        if (res.freshLn) openWithdrawalAddress({ mode: 'reset', address: res.freshLn, start: 'confirm' });
         setTimeout(function() {
             if (status) status.innerHTML = '';
             showSettingsPage('account');
         }, 1500);
-    } catch(e) {
-        console.error('Error saving profile:', e);
+        return;
+    }
+    if (res.reason === 'signin') {
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
+    } else if (res.reason === 'country') {
+        if (typeof showToast === 'function') showToast(res.message);
+        if (countryEl) countryEl.focus();
+    } else if (res.reason === 'lightning') {
+        if (status) status.textContent = res.message;
+        if (typeof showToast === 'function') showToast(res.message);
+    } else if (res.reason === 'seed') {
+        if (status) status.textContent = '';
+    } else {
+        console.error('Error saving profile:', res.error);
         if (status) status.innerHTML = '<span style="color:#ef4444;">❌ Error saving</span>';
         if (typeof showToast === 'function') showToast('❌ Error saving profile');
     }
 }
+// PROFILE_SAVE_SHARED_END
 
 // Clear all user-specific localStorage to prevent cross-account leakage
 // ---- Artist Profile Modal ----

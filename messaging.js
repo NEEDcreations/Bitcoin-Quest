@@ -974,6 +974,15 @@ window.showUserProfile = function(uid) {
             return;
         }
         var u = doc.data();
+        // #13: public_profiles can lag a moment behind a save from this device, so
+        // your own profile shows the values you just saved (kept in currentUser).
+        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && String(auth.currentUser.uid) === String(uid) &&
+            typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) {
+            u = Object.assign({}, u);
+            ['bio', 'country', 'website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail'].forEach(function(k) {
+                if (typeof currentUser[k] === 'string') u[k] = currentUser[k];
+            });
+        }
         var uName = typeof u.username === 'string' ? u.username : '';
 
         // — Profile explorer badge tracking —
@@ -1092,22 +1101,24 @@ window.showUserProfile = function(uid) {
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
                      u.faction === 'honey_badgers' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(168,85,247,0.12);border:1px solid rgba(168,85,247,0.3);border-radius:20px;color:#a855f7;font-weight:700;">🦡 Honey Badgers</span>' :
                      '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:var(--text-faint);">👤 Unaffiliated</span>') +
-                    '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
+                    '<span id="profileCountryChip" style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
                         (u.country ? '🌍 ' + escapeHtml(u.country) : '🌍 Not specified') +
                     '</span>' +
                 '</div>' +
             '</div>' +
             // Bio
-            (u.bio ? '<div style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
+            '<div id="profileBioBox"' + (u.bio ? '' : ' hidden') + ' style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
                 '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">About</div>' +
-                '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio) + '</div>' +
-            '</div>' : '') +
+                '<div id="profileBioText" style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio || '') + '</div>' +
+            '</div>' +
             // Social links
-            ((u.twitter || u.nostr || u.website) ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            '<div id="profileSocialLinks" style="display:' + ((u.twitter || u.nostr || u.website) ? 'flex' : 'none') + ';flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            ((u.twitter || u.nostr || u.website) ? '' +
                 (u.twitter ? '<a href="https://x.com/' + escapeHtml(u.twitter.replace('@','')) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">𝕏 ' + escapeHtml(u.twitter) + '</a>' : '') +
                 (u.nostr ? '<span style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:#8b5cf6;font-size:0.72rem;">🟣 Nostr</span>' : '') +
                 (u.website && !/^(javascript|data|vbscript|blob):/i.test(u.website.trim()) ? '<a href="' + escapeHtml(_normalizeUrl(u.website)) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">🌐 Website</a>' : '') +
-            '</div>' : '') +
+            '' : '') +
+            '</div>' +
             // Stats grid
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;">' +
                 profileStat('🏅', badgeCount, 'Badges') +
@@ -1175,6 +1186,7 @@ window.showUserProfile = function(uid) {
         if (modal) modal.remove();
         var div = document.createElement('div');
         div.innerHTML = html;
+        try { _bqSetupOwnProfileEdit(uid, u, div.firstChild); } catch (eEdit) {} // #13: Edit profile button on your own profile
         document.body.appendChild(div.firstChild);
         _bqBindProfilePicExpand(document.getElementById('userProfileModal'));
         window.bqLoadPresence(uid, function(seen) {
@@ -2395,6 +2407,265 @@ window.initMessaging = function() {
     restoreBlockedList();
     // DM badge comes from the notifications listener. No second poll.
 };
+
+// OWN_PROFILE_EDIT_START (#13): edit your own profile from the profile window.
+// Saving goes through window.bqSaveProfileFields (ranking.js), the same path
+// Settings' Save Profile uses.
+var _BQ_EDIT_LINKS = [
+    { k: 'website', l: 'Website', p: 'https://yoursite.com', m: 100, t: 'url' },
+    { k: 'twitter', l: 'Twitter/X', p: '@yourusername', m: 30 },
+    { k: 'nostr', l: 'Nostr', p: 'npub... or NIP-05', m: 80 },
+    { k: 'instagram', l: 'Instagram', p: '@yourusername', m: 30 },
+    { k: 'tiktok', l: 'TikTok', p: '@yourusername', m: 30 },
+    { k: 'github', l: 'GitHub', p: 'yourusername', m: 40 },
+    { k: 'contactEmail', l: 'Email (public)', p: 'you@example.com', m: 80, t: 'email' }
+];
+
+function _bqCanEditOwnProfile(uid) {
+    return !!(uid && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous &&
+        String(auth.currentUser.uid) === String(uid) && typeof window.bqSaveProfileFields === 'function');
+}
+
+function _bqEl(tag, css, text) {
+    var el = document.createElement(tag);
+    if (css) el.style.cssText = css;
+    if (text != null) el.textContent = text;
+    return el;
+}
+
+// Updates the visible bio, country and social chips in the open profile in place.
+// Nothing else in the window is touched or re-rendered.
+function _bqRefreshOwnProfileView(modal, vals) {
+    if (!modal) return;
+    var chip = modal.querySelector('#profileCountryChip');
+    if (chip) {
+        chip.textContent = vals.country ? '\uD83C\uDF0D ' + vals.country : '\uD83C\uDF0D Not specified';
+        chip.style.color = vals.country ? 'var(--text-muted)' : 'var(--text-faint)';
+    }
+    var bioBox = modal.querySelector('#profileBioBox');
+    var bioText = modal.querySelector('#profileBioText');
+    if (bioBox && bioText) {
+        bioText.textContent = vals.bio || '';
+        if (vals.bio) bioBox.removeAttribute('hidden'); else bioBox.setAttribute('hidden', '');
+    }
+    var social = modal.querySelector('#profileSocialLinks');
+    if (social) {
+        social.style.display = (vals.twitter || vals.nostr || vals.website) ? 'flex' : 'none';
+        while (social.firstChild) social.removeChild(social.firstChild);
+        var chipCss = 'padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;';
+        if (vals.twitter) {
+            var tw = _bqEl('a', chipCss, '\uD835\uDD4F ' + vals.twitter);
+            tw.href = 'https://x.com/' + String(vals.twitter).replace('@', '');
+            tw.target = '_blank'; tw.rel = 'noopener';
+            social.appendChild(tw);
+        }
+        if (vals.nostr) social.appendChild(_bqEl('span', chipCss + 'color:#8b5cf6;', '\uD83D\uDFE3 Nostr'));
+        if (vals.website && !/^(javascript|data|vbscript|blob):/i.test(String(vals.website).trim())) {
+            var ws = _bqEl('a', chipCss, '\uD83C\uDF10 Website');
+            ws.href = _normalizeUrl(vals.website);
+            ws.target = '_blank'; ws.rel = 'noopener';
+            social.appendChild(ws);
+        }
+    }
+    var nudge = modal.querySelector('#profileCountryNudge');
+    if (nudge && vals.country) nudge.style.display = 'none';
+}
+
+function _bqSetupOwnProfileEdit(uid, u, modal) {
+    if (!modal || modal.id !== 'userProfileModal') modal = document.getElementById('userProfileModal');
+    if (!u) u = {};
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var nudge = null;
+    var kids = modal.querySelectorAll('[onclick]');
+    for (var i = 0; i < kids.length; i++) {
+        if (/showSettings/.test(kids[i].getAttribute('onclick') || '') && /Add your country/.test(kids[i].textContent || '')) { nudge = kids[i]; break; }
+    }
+    if (nudge) nudge.id = 'profileCountryNudge';
+    var card = modal.firstElementChild;
+    if (!card || modal.querySelector('#profileEditBtn')) return;
+    var btn = _bqEl('button', 'display:block;margin:10px auto 0;min-height:44px;padding:8px 18px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;', '\u270F\uFE0F Edit profile');
+    btn.type = 'button';
+    btn.id = 'profileEditBtn';
+    btn._bqProfile = u || {};
+    btn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        _bqOpenOwnProfileEditor(uid, btn);
+    });
+    // Under the header block (avatar, name, faction and country).
+    var header = card.children.length > 1 ? card.children[1] : null;
+    if (header && header.nextSibling) card.insertBefore(btn, header.nextSibling);
+    else card.appendChild(btn);
+}
+
+function _bqOpenOwnProfileEditor(uid, btn) {
+    var modal = document.getElementById('userProfileModal');
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var old = modal.querySelector('#profileEditForm');
+    if (old) return;
+    // Prefill from the profile as shown (own profile already prefers currentUser).
+    var cu = Object.assign({}, btn._bqProfile || {}, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {});
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        cu.lightning = currentUser.lightning || cu.lightning;
+        cu.lightningAddress = currentUser.lightningAddress || cu.lightningAddress;
+    }
+    var inputCss = 'width:100%;min-height:44px;padding:10px;background:var(--input-bg,var(--card-bg));border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;';
+    var labelCss = 'display:block;color:var(--text-muted);font-size:0.8rem;margin:0 0 4px;';
+
+    var form = _bqEl('div', 'text-align:left;margin:0 0 16px;padding:14px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;box-sizing:border-box;max-width:100%;');
+    form.id = 'profileEditForm';
+    form.setAttribute('role', 'group');
+    form.setAttribute('aria-label', 'Edit profile');
+
+    function field(labelText, input) {
+        var wrap = _bqEl('div', 'margin-bottom:12px;');
+        var lab = _bqEl('label', labelCss, labelText);
+        var id = 'bqOwnEdit_' + input.name;
+        input.id = id;
+        lab.htmlFor = id;
+        wrap.appendChild(lab);
+        wrap.appendChild(input);
+        form.appendChild(wrap);
+        return input;
+    }
+
+    var bio = document.createElement('textarea');
+    bio.name = 'bio'; bio.rows = 3; bio.maxLength = 160;
+    bio.placeholder = 'Tell the community about yourself...';
+    bio.style.cssText = inputCss + 'resize:vertical;';
+    bio.value = typeof cu.bio === 'string' ? cu.bio : '';
+    field('Bio', bio);
+
+    var country = document.createElement('select');
+    country.name = 'country';
+    country.style.cssText = inputCss;
+    var none = document.createElement('option');
+    none.value = ''; none.textContent = 'Not specified';
+    country.appendChild(none);
+    var list = Array.isArray(window._countryList) ? window._countryList : [];
+    var cur = typeof cu.country === 'string' ? cu.country : '';
+    if (cur && list.indexOf(cur) === -1) list = list.concat([cur]);
+    list.forEach(function(c) {
+        var o = document.createElement('option');
+        o.value = c; o.textContent = c;
+        country.appendChild(o);
+    });
+    country.value = cur;
+    field('Country', country);
+
+    var inputs = {};
+    _BQ_EDIT_LINKS.forEach(function(d) {
+        var inp = document.createElement('input');
+        inp.type = d.t || 'text';
+        inp.name = d.k;
+        inp.maxLength = d.m;
+        inp.placeholder = d.p;
+        inp.style.cssText = inputCss;
+        inp.value = typeof cu[d.k] === 'string' ? cu[d.k] : '';
+        inputs[d.k] = field(d.l, inp);
+    });
+
+    var lockedLn = String(cu.lightning || cu.lightningAddress || '');
+    var ln = null;
+    if (!lockedLn) {
+        ln = document.createElement('input');
+        ln.type = 'text'; ln.name = 'lightning'; ln.maxLength = 80;
+        ln.placeholder = 'you@walletofsatoshi.com';
+        ln.style.cssText = inputCss;
+        ln.value = '';
+        field('Lightning Address', ln);
+        form.appendChild(_bqEl('p', 'margin:-6px 0 12px;font-size:0.75rem;color:var(--text-muted);line-height:1.45;', 'You can only add one Lightning Address, and it can\'t be changed later. You\'ll confirm it on the next screen.'));
+    }
+
+    var status = _bqEl('div', 'margin:0 0 8px;font-size:0.8rem;color:#ef4444;');
+    status.id = 'profileEditStatus';
+    status.setAttribute('role', 'status');
+    form.appendChild(status);
+
+    var row = _bqEl('div', 'display:flex;gap:8px;');
+    var save = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:#F7931A;color:#1A1208;border:none;border-radius:8px;font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;', 'Save');
+    save.type = 'button'; save.id = 'profileEditSave';
+    var cancel = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.9rem;cursor:pointer;font-family:inherit;', 'Cancel');
+    cancel.type = 'button'; cancel.id = 'profileEditCancel';
+    row.appendChild(save); row.appendChild(cancel);
+    form.appendChild(row);
+
+    var hidden = [];
+    function closeEditor() {
+        if (form._bqClosed) return;
+        form._bqClosed = true;
+        if (form.parentNode) form.parentNode.removeChild(form);
+        hidden.forEach(function(h) { h.el.style.display = h.display; });
+        btn.style.display = '';
+        try { btn.focus(); } catch (e) {}
+    }
+    form._bqCloseEditor = closeEditor;
+
+    // Hide the read-only bio and social chips while editing; everything else stays.
+    ['#profileBioBox', '#profileSocialLinks'].forEach(function(sel) {
+        var el = modal.querySelector(sel);
+        if (el) { hidden.push({ el: el, display: el.style.display }); el.style.display = 'none'; }
+    });
+    btn.style.display = 'none';
+    btn.parentNode.insertBefore(form, btn.nextSibling);
+
+    cancel.addEventListener('click', function(e) { e.stopPropagation(); closeEditor(); });
+
+    var saving = false;
+    save.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        if (saving) return;
+        if (!_bqCanEditOwnProfile(uid)) { status.textContent = 'Sign in to edit your profile.'; return; }
+        saving = true;
+        save.disabled = true;
+        cancel.disabled = true;
+        save.textContent = 'Saving...';
+        status.textContent = '';
+        var fields = { bio: bio.value, country: country.value, links: {} };
+        _BQ_EDIT_LINKS.forEach(function(d) { fields.links[d.k] = inputs[d.k].value; });
+        if (ln) fields.lightning = ln.value;
+        var res;
+        try { res = await window.bqSaveProfileFields(fields); }
+        catch (err) { res = { ok: false, reason: 'write', error: err }; }
+        if (!document.contains(form)) return;
+        if (res && res.ok) {
+            var shown = Object.assign({}, res.updateData);
+            _bqRefreshOwnProfileView(modal, shown);
+            if (typeof showToast === 'function') showToast('\u2705 Saved');
+            saving = false;
+            closeEditor();
+            if (res.freshLn && typeof window.openWithdrawalAddress === 'function') {
+                window.openWithdrawalAddress({ mode: 'reset', address: res.freshLn, start: 'confirm' });
+            }
+            return;
+        }
+        // Keep what they typed and show the error.
+        saving = false;
+        save.disabled = false;
+        cancel.disabled = false;
+        save.textContent = 'Save';
+        if (res && res.reason === 'seed') status.textContent = '';
+        else if (res && res.message) status.textContent = res.message;
+        else if (res && res.reason === 'signin') status.textContent = 'Sign in to edit your profile.';
+        else status.textContent = '\u274C Error saving profile';
+        if (res && res.reason === 'country') { try { country.focus(); } catch (e2) {} }
+    });
+
+    // Escape closes only the editor (capture phase, before other Escape handlers).
+    var onKey = function(ev) {
+        if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+        if (!document.contains(form)) { document.removeEventListener('keydown', onKey, true); return; }
+        if (saving) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+        closeEditor();
+    };
+    document.addEventListener('keydown', onKey, true);
+    try { bio.focus(); } catch (e3) {}
+}
+
+// OWN_PROFILE_EDIT_END
+
 
 // Auto-init when auth is ready
 if (typeof auth !== 'undefined' && auth && auth.currentUser) {
