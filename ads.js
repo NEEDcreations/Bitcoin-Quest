@@ -1642,7 +1642,7 @@
         hookFn(window, 'renderTimechainTV', function () { hideAllSlots(); });
         hookFn(window, 'renderMarketplace', function () { sync({ surface: 'marketplace' }); });
         // Phase 2 overlays and tabs.
-        ['toggleLeaderboard', 'minimizeLeaderboard', 'showUserProfile', 'openTopicsBrowser',
+        ['toggleLeaderboard', 'minimizeLeaderboard', 'showUserProfile', 'openTopicsBrowser', 'renderMobileLearnMenu', 'renderTopicsBrowser',
          'closeTopicsBrowser', 'toggleMobileLearnMenu', 'closeMobileSheets', 'showQuestHub',
          '_renderQuestHubTab', '_closeQuestScreen', 'openNookInventory', 'goHome'].forEach(function (name) {
             hookFn(window, name, function () { setTimeout(function () { sync(); }, 60); });
@@ -1655,7 +1655,17 @@
                 var lastP2 = '';
                 var mo2 = new MutationObserver(function () {
                     var now = '';
-                    try { now = P2.phase2Surface() + '|' + (document.getElementById('msgs') ? document.getElementById('msgs').children.length : 0) + '|' + questHubTabSafe(); } catch (e) {}
+                    try {
+                        var p2now = P2.phase2Surface();
+                        var slotMissing = '';
+                        if (p2now) {
+                            var hs = P2.phase2Host(p2now);
+                            var sl = document.getElementById(PHASE2_SLOT_ID);
+                            // Menus re-render and drop the slot; put it back.
+                            slotMissing = (!hs || !hs.el || !sl || sl.parentNode !== hs.el || hs.el.lastElementChild !== sl) ? '|missing' : '';
+                        }
+                        now = p2now + slotMissing + '|' + (document.getElementById('msgs') ? document.getElementById('msgs').children.length : 0) + '|' + questHubTabSafe();
+                    } catch (e) {}
                     if (now !== lastP2) { lastP2 = now; setTimeout(function () { sync(); }, 80); }
                 });
                 mo2.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] });
