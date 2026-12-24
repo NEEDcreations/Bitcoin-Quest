@@ -311,6 +311,9 @@
         } catch (e2) {}
         root._tctvYtPlayer = null;
         try {
+            if (typeof root._tctvDropYtPlayer === 'function') root._tctvDropYtPlayer();
+        } catch (e6) {}
+        try {
             if (typeof root._tctvClearOriginalsPlayer === 'function') root._tctvClearOriginalsPlayer();
         } catch (e3) {}
         root._tctvCurrentVideoId = '';
@@ -520,6 +523,7 @@
         if (ev.event === 'ended' || ev.state === 'ended' || ev.type === 'ended') return true;
         var info = ev.info;
         if (ev.event === 'onStateChange' && (info === 0 || (info && info.playerState === 0))) return true;
+        if (ev.event === 'infoDelivery' && info && info.playerState === 0) return true;
         if (typeof ev.playerState === 'number' && ev.playerState === 0) return true;
         return false;
     }
@@ -618,7 +622,12 @@
                     id = fallbackStationId();
                     args[0] = id;
                 }
-                root._currentStation = id;
+                    // Leaving channel 22: stop its video and remove its frame before the
+                // original switchStation builds the next station's player.
+                if (id !== STATION_ID && currentStationId() === STATION_ID) {
+                    try { stopPlayback(); } catch (eL) {}
+                }
+            root._currentStation = id;
                 var result = origSwitch.apply(this, args);
                 if (id === STATION_ID) {
                     // Playback is handled by _tctvOnBqOriginalsTune from timechain-tv.js.
