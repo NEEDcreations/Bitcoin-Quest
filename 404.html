@@ -1651,6 +1651,7 @@
     @keyframes ctbGlow { 0%,100% { box-shadow:0 0 0 2px rgba(168,85,247,.85),0 0 14px 3px rgba(59,130,246,.45); } 50% { box-shadow:0 0 0 2px rgba(59,130,246,.9),0 0 24px 6px rgba(168,85,247,.65); } }
     @media (prefers-reduced-motion:reduce) { #citadelTopBanner.citadel-top-banner { animation:none; } }
     #citadelTopBanner .ctb-icon { font-size:2.6rem; line-height:1; flex-shrink:0; filter:drop-shadow(0 0 10px rgba(168,85,247,.7)); }
+    #citadelTopBanner .ctb-head { display:contents; }
     #citadelTopBanner .ctb-copy { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; }
     #citadelTopBanner .ctb-title { font-size:1.7rem; font-weight:900; letter-spacing:.02em; line-height:1.1; color:#fff; }
     #citadelTopBanner .ctb-sub { font-size:.82rem; font-weight:700; color:#d8b4fe; line-height:1.3; }
@@ -1667,6 +1668,37 @@
     #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; background:transparent; border-style:dashed; border-color:rgba(253,230,138,.7); font-weight:900; letter-spacing:.04em; }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks { gap:4px 5px; margin-top:6px; } #citadelTopBanner .ctb-perks > span { font-size:.7rem; padding:3px 8px; } }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks > span { white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; } }
+    /* Phone layout (Dec 23): top row = castle, Citadel + launch date, Coming soon + arrow; the Premium features sit below across the full banner width in a two-column list, so they no longer stack in a narrow middle column. Desktop (641px and up) is unchanged. */
+    @media (max-width:640px) {
+        #citadelTopBanner.citadel-top-banner { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; row-gap:0; padding:12px 14px; }
+        #citadelTopBanner .ctb-head { flex:1 1 8.5rem; }
+        #citadelTopBanner .ctb-status { margin-left:auto; }
+        #citadelTopBanner .ctb-copy { display:contents; }
+        #citadelTopBanner .ctb-head { display:flex; flex-direction:column; gap:2px; min-width:0; }
+        #citadelTopBanner .ctb-icon { font-size:2.2rem; margin-right:2px; }
+        #citadelTopBanner .ctb-title { font-size:1.45rem; }
+        #citadelTopBanner .ctb-sub { font-size:.76rem; white-space:normal; }
+        #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; }
+        #citadelTopBanner .ctb-go { font-size:1.6rem; }
+        #citadelTopBanner .ctb-perks { order:10; flex:1 0 100%; box-sizing:border-box; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 12px; margin:9px 0 0; padding:9px 0 0; border-top:1px solid rgba(216,180,254,.32); }
+        #citadelTopBanner .ctb-perks > span { display:flex; align-items:flex-start; gap:6px; min-width:0; max-width:100%; box-sizing:border-box; background:none; border:0; border-radius:0; padding:0; font-size:.78rem; font-weight:700; line-height:1.3; color:#f5f3ff; text-align:left; white-space:normal; overflow-wrap:normal; word-break:normal; hyphens:manual; }
+        #citadelTopBanner .ctb-perks > span::before { content:"\2713" / ""; flex:0 0 auto; color:#c4b5fd; font-weight:900; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-lead { grid-column:1 / -1; justify-self:start; color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-radius:8px; padding:3px 9px; font-weight:900; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-lead::before { content:none; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-ch22::before { content:none; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; font-weight:900; letter-spacing:.04em; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-more::before { content:"+" / ""; color:#fde68a; }
+    }
+    @media (max-width:360px) {
+        #citadelTopBanner.citadel-top-banner { column-gap:8px; padding:10px 12px; margin-bottom:8px; }
+        #citadelTopBanner .ctb-icon { font-size:1.9rem; }
+        #citadelTopBanner .ctb-title { font-size:1.3rem; }
+        #citadelTopBanner .ctb-sub { font-size:.7rem; }
+        #citadelTopBanner .ctb-status { font-size:.62rem; padding:4px 7px; letter-spacing:.08em; }
+        #citadelTopBanner .ctb-go { font-size:1.4rem; }
+        #citadelTopBanner .ctb-perks { gap:5px 8px; }
+        #citadelTopBanner .ctb-perks > span { font-size:.75rem; gap:5px; }
+    }
     #raidBossHomeCard, #continueReading, #dailyChannel { display:none !important; }
     #fabMinimizeBtn, #mobileSearchBtn { display:none !important; }
     /* Collapsed by default. !important beats inline display:flex from leaderboard close. */
@@ -2167,14 +2199,15 @@
             </aside>
             <div class="home-inner">
                 <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
-                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, and more. Opens the Citadel">
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, channel 22, redacted, locked for Premium members, and more. Opens the Citadel">
                     <span class="ctb-icon" aria-hidden="true">🏰</span>
-                    <span class="ctb-copy"><span class="ctb-title">Citadel</span><span class="ctb-sub">Launches January 3, 2027</span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
+                    <span class="ctb-copy"><span class="ctb-head"><span class="ctb-title">Citadel</span><span class="ctb-sub">Launches January 3, 2027</span></span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
                         <span role="listitem" class="ctb-perk-lead">No maximum on sats claims</span>
                         <span role="listitem">No ads anywhere</span>
                         <span role="listitem">Monthly streak freezes</span>
                         <span role="listitem">Private PvP rooms</span>
-                        <span role="listitem">Premium flair/badges/cosmetics</span>
+                        <span role="listitem">Premium flair/<wbr>badges/<wbr>cosmetics</span>
+                        <span role="listitem" class="ctb-perk-ch22"><span aria-hidden="true">🔒</span> Channel 22: [REDACTED]</span>
                         <span role="listitem" class="ctb-perk-more">AND MORE!</span>
                     </span></span>
                     <span class="ctb-status">Coming soon</span>
