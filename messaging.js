@@ -2599,6 +2599,7 @@ function _bqOpenOwnProfileEditor(uid, btn) {
         try { btn.focus(); } catch (e) {}
     }
     form._bqCloseEditor = closeEditor;
+    form._bqSaving = function() { return saving; };
 
     // Hide the read-only bio and social chips while editing; everything else stays.
     ['#profileBioBox', '#profileSocialLinks'].forEach(function(sel) {
@@ -2665,6 +2666,39 @@ function _bqOpenOwnProfileEditor(uid, btn) {
 }
 
 // OWN_PROFILE_EDIT_END
+// Fit with #17: a profile opened from chat. #17's Escape handler (document
+// capture, bound when chat first opens) runs before the editor's own Escape
+// handler and would close the whole profile. Window capture runs first, so
+// Escape cancels only the edit. While a save is running the edit stays open.
+(function() {
+    if (window._bqProfileEditChatFitBound) return;
+    window._bqProfileEditChatFitBound = true;
+    function editForm() { return document.getElementById('profileEditForm'); }
+    function savingNow(form) { return typeof form._bqSaving === 'function' && form._bqSaving(); }
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        var form = editForm();
+        if (!form) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        if (savingNow(form)) return;
+        if (typeof form._bqCloseEditor === 'function') form._bqCloseEditor();
+    }, true);
+    // Phone Back with the edit form open while chat is closed: the form has no history entry of its
+    // own, so Back removes the entry under it (#17 would then close the profile).
+    // Put that entry back and keep the form and the typed text. Use Cancel or
+    // Escape to leave the edit.
+    window.addEventListener('popstate', function(e) {
+        var form = editForm();
+        if (!form) return;
+        if (window._chatOverlayOpen) return; // #17's Back handler does this while chat is open
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        try {
+            var st = window._chatOverlayOpen ? { modal: 'chat' } : (history.state || null);
+            history.pushState(st, '', window.location.pathname + window.location.hash);
+        } catch (err) {}
+    }, true);
+})();
 
 
 // Auto-init when auth is ready
