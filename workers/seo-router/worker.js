@@ -185,6 +185,7 @@ function buildCSP(nonce, opts) {
             " https://translate-pa.googleapis.com" + // Language switch: supported-languages list
             " https://www.google.com" +          // reCAPTCHA v3 (App Check token generation)
             " https://www.youtube.com" +
+            " https://embed.cloudflarestream.com" +  // TCTV ch22 BQ Originals Stream player SDK (Phil OK, Dec 17)
             " https://pagead2.googlesyndication.com" +  // AdSense (RLDA-40)
             " https://www.googletagservices.com" +
             " https://adservice.google.com" +
@@ -239,6 +240,9 @@ function buildCSP(nonce, opts) {
         "frame-src 'self'" +
             " https://www.youtube.com" +
             " https://www.youtube-nocookie.com" +
+            " https://iframe.videodelivery.net" +    // TCTV ch22 Stream iframe (Phil OK, Dec 17)
+            " https://embed.cloudflarestream.com" +
+            " https://*.cloudflarestream.com" +
             " https://challenges.cloudflare.com" +   // Turnstile
             " https://ck121212195.github.io" +       // SAT-ARCADE game
             " https://bitcoin-education-archive.firebaseapp.com" + // Firebase Auth iframe
