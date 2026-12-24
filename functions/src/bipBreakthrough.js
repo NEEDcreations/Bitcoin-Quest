@@ -152,7 +152,52 @@ function weekKeyAt(ms) {
     return questBoard.weekKey(Number.isFinite(Number(ms)) ? Number(ms) : Date.now());
 }
 
+// Weekly pick. Weeks before ORDER_START_WEEK keep the BIP they already had
+// (the old hash of the week key), so a late ship never changes a week that
+// players have started. From ORDER_START_WEEK on, every BIP is featured once
+// per cycle in CYCLE_ORDER, then the cycle starts over. The first
+// SHOWN_BEFORE_START entries were already featured in the weeks from
+// CYCLE_ANCHOR_WEEK (2026-11-09 to 2026-12-21), so the new order picks up at
+// the next one. resets.html mirrors this; tests/test-resets-page.js checks it.
+// If this ships after ORDER_START_WEEK has begun, move ORDER_START_WEEK to the
+// next Monday here and in resets.html first.
+const LAUNCH_WEEK = '2026-11-02';
+const CYCLE_ANCHOR_WEEK = '2026-11-09';
+const ORDER_START_WEEK = '2026-12-28';
+const SHOWN_BEFORE_START = 7;
+const CYCLE_ORDER = Object.freeze([
+    'bip_360', 'bip_119', 'bip_347', 'bip_118', 'bip_324', 'bip_85', 'bip_86',
+    'bip_352', 'bip_348', 'bip_349', 'bip_443', 'bip_353',
+]);
+
+function weeksBetween(fromKey, toKey) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(toKey)) return null;
+    const days = nyDaysBetween(fromKey, toKey);
+    return days === null ? null : Math.floor(days / 7);
+}
+
+/** { cycle, position (1-based), length }, or null for a week outside the cycles. */
+function cycleInfo(weekKey) {
+    const key = String(weekKey || '');
+    const n = CYCLE_ORDER.length;
+    const sinceStart = weeksBetween(ORDER_START_WEEK, key);
+    if (sinceStart === null) return null;
+    let at = SHOWN_BEFORE_START + sinceStart;
+    if (sinceStart < 0) {
+        at = weeksBetween(CYCLE_ANCHOR_WEEK, key);
+        if (at < 0 || at >= SHOWN_BEFORE_START) return null;
+    }
+    return { cycle: Math.floor(at / n) + 1, position: (at % n) + 1, length: n };
+}
+
 function bipForWeek(weekKey) {
+    const since = weeksBetween(ORDER_START_WEEK, String(weekKey || ''));
+    if (since === null || since < 0) return hashBipForWeek(weekKey);
+    return bipById(CYCLE_ORDER[(SHOWN_BEFORE_START + since) % CYCLE_ORDER.length]);
+}
+
+// The pick used before ORDER_START_WEEK. Kept so past weeks never change.
+function hashBipForWeek(weekKey) {
     const list = BIP_CATALOG;
     if (!list.length) return null;
     const key = String(weekKey || '');
@@ -286,6 +331,13 @@ module.exports = {
     previousNyDateKey: previousNyDateKey,
     weekKeyAt: weekKeyAt,
     bipForWeek: bipForWeek,
+    hashBipForWeek: hashBipForWeek,
+    cycleInfo: cycleInfo,
+    LAUNCH_WEEK: LAUNCH_WEEK,
+    CYCLE_ANCHOR_WEEK: CYCLE_ANCHOR_WEEK,
+    ORDER_START_WEEK: ORDER_START_WEEK,
+    SHOWN_BEFORE_START: SHOWN_BEFORE_START,
+    CYCLE_ORDER: CYCLE_ORDER,
     planStreak: planStreak,
     claimFields: claimFields,
     publicProgress: publicProgress,
