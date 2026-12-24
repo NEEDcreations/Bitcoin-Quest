@@ -193,7 +193,7 @@ window.initNotifications = function() {
                     if (pt === 'keys_received' || pt === 'peer_request' || pt === 'peer_accepted' || pt === 'peer_level_up' || pt === 'gift_received') window.notePushMoment('gift');
                 }
             });
-            if (partnerBacklog.length) window.showPartnershipBacklog(partnerBacklog);
+            if (partnerBacklog.length) window._partnerShowBacklog(partnerBacklog);
             window._pushSnapReady = true;
         }, function(err) { console.warn('[notif] Listener error:', err); });
 
@@ -1372,7 +1372,7 @@ function _partnerCreatedMs(nd) {
 }
 // Unread level-ups replayed at startup: older ones are marked read (and saved
 // as seen) without a popup, so only the newest can show, and only once.
-window.showPartnershipBacklog = function(list) {
+window._partnerShowBacklog = function(list) {
     if (!list || !list.length) return;
     var sorted = list.slice().sort(function(a, b) { return _partnerCreatedMs(b) - _partnerCreatedMs(a); });
     for (var i = 1; i < sorted.length; i++) {
