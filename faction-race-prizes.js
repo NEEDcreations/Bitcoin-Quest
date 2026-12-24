@@ -130,7 +130,7 @@
             '<div style="font-weight:900;color:#eab308">🏆 Faction race payouts · ' + esc(d.raceId) + '</div>' +
             '<div style="font-size:.72rem;color:var(--text-muted)">' + (d.dryRun ? 'Preview only: the race is still open. Assumes ' + esc(w[1]) + ' win.' : 'Winner: ' + w[0] + ' ' + esc(w[1]) + ' · status: ' + esc(d.payoutStatus)) + '</div>';
         var split = d.splitPreview || {};
-        h += '<div style="font-size:.72rem;margin-top:6px">Paid in two parts: part 1 is claimable in ' + esc(monthName(split.firstMonth) || 'the month of approval') + ', part 2 from the 1st of ' + esc(monthName(split.secondMonth) || 'the next month') + ' (Eastern time). An odd sat goes to part 1.</div>';
+        h += '<div style="font-size:.72rem;margin-top:6px">Paid in two parts: part 1 is claimable in ' + esc(monthName(split.firstMonth) || 'the month of approval') + ', part 2 from the 1st of ' + esc(monthName(split.secondMonth) || 'the next month') + ' (Eastern time). An odd sat goes to part 1. Shares under 200 sats are paid in one part.</div>';
         h += potTable('Winners', d.winners, statusById, d.raceId, 'winners', split);
         h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers', split);
         if (!d.dryRun) {

@@ -1707,6 +1707,8 @@ function winForUser(id, data) {
         out.factionShareSats = Number(data.shareSats) || 0;
         out.factionFirstMonth = String(data.installmentMonth || '');
         out.factionSecondMonth = String(data.secondMonth || '');
+        // Share under 200 sats: paid whole in one part, no part 2.
+        if (data.singlePayment === true) out.factionSinglePayment = true;
         if (Number(data.installment) === 2) {
             const from = Number(data.claimableFromMs);
             out.factionClaimableFromMs = Number.isFinite(from) && from > 0 ? from : null;
