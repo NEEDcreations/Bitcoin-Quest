@@ -78,6 +78,7 @@ const TCTV_STATIONS = [
     'saylor',
     'future-predictions',
     'tutorials',
+    'bq-originals',
 ];
 
 function isTctvStation(station) {
