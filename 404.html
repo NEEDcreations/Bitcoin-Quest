@@ -1768,27 +1768,9 @@
         html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #lbFloatBtn {
             display: none !important;
         }
-        /* Nacho's fixed spot (left: 330px) is the left column once the rails are on.
-           Keep him at the bottom and end the left column above him. Phones are unchanged. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-container,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-toggle {
-            bottom: 12px !important;
-        }
-        /* The speech bubble sits beside the deer and used to cover the left column.
-           Park it at the bottom of the center column instead. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble {
-            position: fixed !important;
-            left: calc(100vw - var(--bq-rail-pad, 8px) - var(--bq-rail-w, 200px) - var(--bq-rail-gap, 8px) - 650px + 12px) !important;
-            right: auto !important;
-            bottom: 16px !important;
-            margin: 0 !important;
-            max-width: min(280px, 36vw);
-            max-height: min(240px, 36vh);
-        }
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::before,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::after {
-            display: none !important;
-        }
+        /* Nacho is not pinned here: players can drag him anywhere, and his bubble follows him
+           (nacho.js). "Keep Nacho at the bottom" in Settings docks him. The left column still
+           ends above his default spot. */
     }
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
