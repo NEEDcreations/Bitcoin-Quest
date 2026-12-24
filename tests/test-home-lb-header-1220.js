@@ -16,7 +16,7 @@ function test(name, fn) {
     catch (e) { console.log('❌ ' + name + ': ' + (e && e.stack ? e.stack : e)); failed++; }
 }
 const rails = read('desktop-rails.js');
-const HEAD = '<h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3>';
+const HEAD = '<h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/Badges <small>XP, all time</small></h3>';
 
 test('index.html, 404.html and desktop-rails.js mark the LEADERBOARD header as a button', () => {
     for (const f of ['index.html', '404.html', 'desktop-rails.js']) {
