@@ -182,6 +182,16 @@ async function main() {
         await assertFails(getDoc(doc(alice, 'rate_limits/guild_chat_alice')));
     });
 
+    await check('invite sender records are server only', async function () {
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            await setDoc(doc(ctx.firestore(), 'guild_invite_senders/g1__bob'), { invitedByUid: 'alice', guildId: 'g1' });
+        });
+        for (const who of [alice, bob, eve, carol, adminDb]) {
+            await assertFails(getDoc(doc(who, 'guild_invite_senders/g1__bob')));
+            await assertFails(setDoc(doc(who, 'guild_invite_senders/g1__bob'), { invitedByUid: 'bob' }));
+        }
+    });
+
     // No client writes anywhere
     const card = { faction: 'cyber_hornets', status: 'active', name: 'Mine', symbol: 'x', description: '', memberCount: 1, officerCount: 0, leaderName: 'Bob' };
     await check('clients cannot create, edit or delete guild cards (admins included)', async function () {

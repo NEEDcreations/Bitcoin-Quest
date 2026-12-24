@@ -26,7 +26,14 @@
 //   guild_members/{uid}           the player's one seat: guildId, faction, role.
 //                                 Doc id = uid, so two joins race on one doc.
 //   guild_names/{faction}__{key}  name reservation per faction (folded name)
-//   guild_invites/{gid}__{uid}    pending invite (invitee and guild staff read)
+//   guild_invites/{gid}__{uid}    pending invite (invitee and guild staff read):
+//                                 guildId, guildName, guildSymbol, faction,
+//                                 inviteeUid, inviteeName, invitedByName,
+//                                 createdAt, createdAtMs
+//   guild_invite_senders/{gid}__{uid}  who sent that invite: invitedByUid,
+//                                 guildId. Server only. Kept apart from the
+//                                 invite because the invitee reads the invite
+//                                 and cannot see the sender's uid elsewhere.
 //   guild_requests/{gid}__{uid}   pending join request (requester and staff read)
 //   rate_limits/guild_{b}_{uid}   per-player rate windows (expireAt for cleanup)
 
@@ -205,6 +212,11 @@ function createGuildHandlers(deps) {
     const guilds = function () { return db.collection('guilds'); };
     const seats = function () { return db.collection('guild_members'); };
     const invites = function () { return db.collection('guild_invites'); };
+    const inviteSenders = function () { return db.collection('guild_invite_senders'); };
+    function deleteInvite(t, ref) {
+        t.delete(ref);
+        t.delete(inviteSenders().doc(ref.id));
+    }
     const requests = function () { return db.collection('guild_requests'); };
     const names = function () { return db.collection('guild_names'); };
 
@@ -305,7 +317,7 @@ function createGuildHandlers(deps) {
         const faction = g.data.faction;
         t.set(seats().doc(uid), { guildId: g.ref.id, faction: faction, role: role, joinedAt: now, officerSince: null, updatedAt: stamp() });
         t.set(g.ref.collection('members').doc(uid), { uid: uid, name: name, role: role, joinedAt: now, officerSince: null });
-        (pending.invites || []).forEach(function (ref) { t.delete(ref); });
+        (pending.invites || []).forEach(function (ref) { deleteInvite(t, ref); });
         (pending.requests || []).forEach(function (ref) { t.delete(ref); });
     }
 
@@ -324,7 +336,7 @@ function createGuildHandlers(deps) {
             if (seat && seat.guildId === g.ref.id) t.delete(seats().doc(m.uid));
             t.delete(g.ref.collection('members').doc(m.uid));
         });
-        guildInvites.forEach(function (ref) { t.delete(ref); });
+        guildInvites.forEach(function (ref) { deleteInvite(t, ref); });
         guildRequests.forEach(function (ref) { t.delete(ref); });
         if (g.data.nameKey) t.delete(names().doc(g.data.faction + '__' + g.data.nameKey));
         t.update(g.ref, { status: 'closed', memberCount: 0, officerCount: 0, closedAt: now, updatedAt: stamp() });
@@ -398,7 +410,7 @@ function createGuildHandlers(deps) {
             if (staleSeat) exit = await exitSeat(t, uid, seat, nowMs());
             // Writes start here.
             if (exit) { exit.write(); result = { plan: exit.plan, guildId: exit.guildId || seat.guildId }; }
-            pending.invites.forEach(function (ref) { t.delete(ref); });
+            pending.invites.forEach(function (ref) { deleteInvite(t, ref); });
             pending.requests.forEach(function (ref) { t.delete(ref); });
         });
         return result;
@@ -511,6 +523,7 @@ function createGuildHandlers(deps) {
                 inviteeUid: target, inviteeName: safeUsername(tuser), invitedByName: safeUsername(c.user),
                 createdAt: stamp(), createdAtMs: now,
             });
+            t.set(inviteSenders().doc(invRef.id), { invitedByUid: uid, guildId: gid });
         });
         return { ok: true };
     }
@@ -526,7 +539,7 @@ function createGuildHandlers(deps) {
             const ref = invites().doc(inviteId(gid, target));
             const snap = await t.get(ref);
             if (!snap || !snap.exists) throw fail('not-found', 'Invite not found.');
-            t.delete(ref);
+            deleteInvite(t, ref);
         });
         return { ok: true };
     }
@@ -539,7 +552,7 @@ function createGuildHandlers(deps) {
             const invRef = invites().doc(inviteId(gid, uid));
             const inv = snapData(await t.get(invRef));
             if (!inv || inv.inviteeUid !== uid) throw fail('not-found', 'Invite not found.');
-            if (!accept) { t.delete(invRef); return; }
+            if (!accept) { deleteInvite(t, invRef); return; }
             const faction = assertCallerOk(c);
             const g = await readGuild(t, gid);
             const pending = await readPendingFor(t, uid);
@@ -840,20 +853,40 @@ function createGuildHandlers(deps) {
             for (let j = 0; j < mine.length; j++) { await batcher.remove(mine[j].ref); out.messages++; }
         }
 
-        // 3. Invites to them, requests by them, and their name on invites
-        //    they sent (invites store the sender's name, not the sender uid).
+        // 3. Invites to them, invites they sent (by the sender uid kept in
+        //    guild_invite_senders), and requests by them.
+        const gone = new Set();
         const invTo = await allDocs(invites().where('inviteeUid', '==', uid));
-        for (let i = 0; i < invTo.length; i++) { await batcher.remove(invTo[i].ref); out.invites++; }
-        const reqBy = await allDocs(requests().where('uid', '==', uid));
-        for (let i = 0; i < reqBy.length; i++) { await batcher.remove(reqBy[i].ref); out.requests++; }
+        for (let i = 0; i < invTo.length; i++) {
+            await batcher.remove(invTo[i].ref);
+            await batcher.remove(inviteSenders().doc(invTo[i].id));
+            gone.add(invTo[i].id);
+            out.invites++;
+        }
+        const sent = await allDocs(inviteSenders().where('invitedByUid', '==', uid));
+        for (let i = 0; i < sent.length; i++) {
+            await batcher.remove(sent[i].ref);
+            if (gone.has(sent[i].id)) continue;
+            await batcher.remove(invites().doc(sent[i].id));
+            out.invites++;
+        }
+        // Fallback for invites saved before the sender uid was recorded: the
+        // sender's name becomes "[deleted]". Invites that have a sender record
+        // are matched by uid only, so a player who now has the old name keeps
+        // the invites they sent.
         if (myName) {
-            const invBy = await allDocs(invites().where('invitedByName', '==', myName));
-            for (let i = 0; i < invBy.length; i++) {
-                const d = invBy[i].data() || {};
-                if (d.inviteeUid === uid) continue;
-                await batcher.update(invBy[i].ref, { invitedByName: label });
+            const byName = await allDocs(invites().where('invitedByName', '==', myName));
+            for (let i = 0; i < byName.length; i++) {
+                const d = byName[i].data() || {};
+                if (d.inviteeUid === uid || gone.has(byName[i].id)) continue;
+                const rec = snapData(await inviteSenders().doc(byName[i].id).get());
+                if (rec && rec.invitedByUid) continue;
+                if (d.invitedByName === label) continue;
+                await batcher.update(byName[i].ref, { invitedByName: label });
             }
         }
+        const reqBy = await allDocs(requests().where('uid', '==', uid));
+        for (let i = 0; i < reqBy.length; i++) { await batcher.remove(reqBy[i].ref); out.requests++; }
 
         // 4. Leftover seat or roster rows, and leaderName on the guild card.
         await batcher.remove(seats().doc(uid));

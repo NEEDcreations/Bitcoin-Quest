@@ -278,17 +278,141 @@ function users() {
         assert.strictEqual(keys(w, 'guild_invites/').length, 0);
     });
 
-    await test('inviter deleted: invites they sent stay, their sender name becomes [deleted]', async function () {
+    await test('inviter deleted: invites they sent are removed, sender records too', async function () {
         const w = world(users());
         const gid = await makeGuild(w, 'L', 'Hive Mind');
         await addMember(w, gid, 'L', 'A');
         await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
         await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        assert.strictEqual(w.store['guild_invite_senders/' + gid + '__D'].invitedByUid, 'A');
+        assert.ok(!('invitedByUid' in w.store['guild_invites/' + gid + '__D']), 'sender uid on the invite doc');
         await w.purge('A');
-        const inv = keys(w, 'guild_invites/');
-        assert.strictEqual(inv.length, 1, 'invite removed');
-        assert.strictEqual(w.store[inv[0]].invitedByName, '[deleted]');
-        assert.strictEqual(w.store[inv[0]].inviteeName, 'Dname');
+        assert.strictEqual(keys(w, 'guild_invites/').length, 0, 'sent invite remains');
+        assert.strictEqual(keys(w, 'guild_invite_senders/').length, 0, 'sender record remains');
+    });
+
+    await test('inviter renamed after sending: sent invite still removed', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        w.store['users/A'].username = 'Anew';
+        w.store['users/A'].username_lower = 'anew';
+        await w.purge('A');
+        assert.strictEqual(keys(w, 'guild_invites/').length, 0, 'sent invite remains after rename');
+        assert.strictEqual(keys(w, 'guild_invite_senders/').length, 0);
+    });
+
+    await test('another player who now has the sender old name keeps their sent invites', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await addMember(w, gid, 'L', 'B');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'B' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        // A renames away, then B takes A's old name and invites C.
+        w.store['users/A'].username = 'Anew';
+        w.store['users/A'].username_lower = 'anew';
+        w.store['users/B'].username = 'Aname';
+        w.store['users/B'].username_lower = 'aname';
+        await w.call('B', { action: 'invite', guildId: gid, username: 'Cname' });
+        assert.strictEqual(w.store['guild_invites/' + gid + '__C'].invitedByName, 'Aname');
+        const cBefore = JSON.stringify(w.store['guild_invites/' + gid + '__C']);
+        await w.purge('A');
+        assert.ok(!w.store['guild_invites/' + gid + '__D'], 'A sent invite remains');
+        assert.strictEqual(JSON.stringify(w.store['guild_invites/' + gid + '__C']), cBefore, 'B invite changed');
+        assert.strictEqual(w.store['guild_invite_senders/' + gid + '__C'].invitedByUid, 'B');
+    });
+
+    await test('invites from others in the same guild stay when the sender is deleted', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Cname' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Bname' });
+        await w.purge('A');
+        assert.ok(!w.store['guild_invites/' + gid + '__D'] && !w.store['guild_invites/' + gid + '__B'], 'A sent invites remain');
+        assert.ok(w.store['guild_invites/' + gid + '__C'], 'L invite removed');
+        assert.deepStrictEqual(keys(w, 'guild_invite_senders/'), ['guild_invite_senders/' + gid + '__C']);
+    });
+
+    await test('sender deleted twice: second run changes nothing', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Cname' });
+        await w.purge('A');
+        const snap = JSON.stringify(w.store);
+        await w.purge('A');
+        assert.strictEqual(JSON.stringify(w.store), snap, 'second run changed data');
+        assert.ok(w.store['guild_invites/' + gid + '__C']);
+    });
+
+    await test('sender records are cleared when invites end another way', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Dname' });
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Cname' });
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Bname' });
+        await w.call('L', { action: 'cancelInvite', guildId: gid, uid: 'D' });
+        await w.call('C', { action: 'respondInvite', guildId: gid, accept: false });
+        await w.call('B', { action: 'respondInvite', guildId: gid, accept: true });
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Aname' });
+        assert.deepStrictEqual(keys(w, 'guild_invite_senders/'), ['guild_invite_senders/' + gid + '__A']);
+        await w.purge('A');
+        assert.strictEqual(keys(w, 'guild_invites/').length, 0, 'invite to deleted invitee remains');
+        assert.strictEqual(keys(w, 'guild_invite_senders/').length, 0, 'sender record of invite to deleted invitee remains');
+    });
+
+    await test('sender uid comes from the login, a uid in the request is ignored', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname', invitedByUid: 'B', uid: 'B', senderUid: 'B' });
+        assert.strictEqual(w.store['guild_invite_senders/' + gid + '__D'].invitedByUid, 'A');
+        await w.purge('B');
+        assert.ok(w.store['guild_invites/' + gid + '__D'], 'invite removed by a uid that did not send it');
+        await w.purge('A');
+        assert.ok(!w.store['guild_invites/' + gid + '__D'], 'invite sent by A remains');
+    });
+
+    await test('fallback: invite with no sender record gets invitedByName [deleted]', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'A');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'A' });
+        await w.call('A', { action: 'invite', guildId: gid, username: 'Dname' });
+        delete w.store['guild_invite_senders/' + gid + '__D'];
+        await w.purge('A');
+        assert.ok(w.store['guild_invites/' + gid + '__D'], 'legacy invite removed');
+        assert.strictEqual(w.store['guild_invites/' + gid + '__D'].invitedByName, '[deleted]');
+        assert.strictEqual(w.store['guild_invites/' + gid + '__D'].inviteeName, 'Dname');
+        const snap = JSON.stringify(w.store);
+        await w.purge('A');
+        assert.strictEqual(JSON.stringify(w.store), snap, 'second run changed data');
+    });
+
+    await test('fallback does not touch an invite that has another sender uid, even with the old name', async function () {
+        const w = world(users());
+        const gid = await makeGuild(w, 'L', 'Hive Mind');
+        await addMember(w, gid, 'L', 'B');
+        await w.call('L', { action: 'promote', guildId: gid, uid: 'B' });
+        await w.call('B', { action: 'invite', guildId: gid, username: 'Cname' });
+        // B's invite carries the name Aname, but its sender record says B.
+        w.store['guild_invites/' + gid + '__C'].invitedByName = 'Aname';
+        await w.call('L', { action: 'invite', guildId: gid, username: 'Dname' });
+        delete w.store['guild_invite_senders/' + gid + '__D'];
+        w.store['guild_invites/' + gid + '__D'].invitedByName = 'Aname';
+        await w.purge('A');
+        assert.strictEqual(w.store['guild_invites/' + gid + '__C'].invitedByName, 'Aname', 'invite with a sender uid relabelled by name');
+        assert.strictEqual(w.store['guild_invites/' + gid + '__D'].invitedByName, '[deleted]', 'legacy invite not relabelled');
     });
 
     await test('leader deleted with Officers: earliest Officer becomes Leader, guild stays open', async function () {
