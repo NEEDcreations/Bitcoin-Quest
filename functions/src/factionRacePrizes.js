@@ -86,6 +86,17 @@ function raceIdOf(totals) {
     return /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : 'race1';
 }
 
+// The race a contributor row belongs to. Rows written before race ids were
+// stamped (all of race1) have no raceId and count as race1.
+function rowRaceId(row) {
+    const id = row && row.raceId;
+    return (typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id)) ? id : 'race1';
+}
+
+function rowInRace(row, raceId) {
+    return rowRaceId(row) === String(raceId || 'race1');
+}
+
 // Winner = the faction at or past the target. If both crossed in one write,
 // the higher total wins; an exact tie goes to neither (wait for next point).
 function decideWinner(totals) {
@@ -333,7 +344,7 @@ function installmentId(baseId, part) {
 
 module.exports = {
     FACTIONS, DEFAULTS, FLAIR_DAYS, FLAIR_MS, IDENTITY, FINISHER_BADGE, RACE_TARGET, MAX_POT,
-    isFaction, other, readConfig, raceIdOf, decideWinner, truncateUid, publicName,
+    isFaction, other, readConfig, raceIdOf, rowRaceId, rowInRace, decideWinner, truncateUid, publicName,
     tallyContributions, exclusionReason, splitPot, buildPot, buildBreakdown, announcementText, grantPatch, winId,
     SMALL_SHARE_WHOLE_UNDER, SCHEDULED_STATUS, INSTALLMENTS, splitInstallments, etMonthKey, nextMonthKey, etMonthStartMs, installmentPlan, monthLabel, firstDayLabel, installmentId,
 };
