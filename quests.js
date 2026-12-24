@@ -2515,7 +2515,7 @@ function _renderFavorTab(body) {
         '<details id="sfRaceRules" style="margin-top:10px;font-size:0.72rem;color:var(--text-muted);line-height:1.5;">' +
             '<summary style="cursor:pointer;font-weight:700;color:var(--text);">How the race stays fair</summary>' +
             '<div style="margin-top:6px;">🏁 First faction to 10,000 race points wins.</div>' +
-            '<div>🔥 <b>Underdog boost:</b> while a faction trails by 1,000 or more, its new points count 1.2×. It switches off once the race is close.</div>' +
+            '<div id="sfUnderdogRule">🔥 <b>Underdog boost:</b> while a faction trails by 1,000 or more, its new points count 1.2×. It switches off once the race is close.</div>' +
             '<div>🆕 <b>Underdog join bonus:</b> new players who join the smaller faction earn +25% faction points for their first 7 days.</div>' +
             '<div>🔒 Faction choice is permanent, and all scoring happens on our servers.</div>' +
         '</details>' +
@@ -2798,7 +2798,35 @@ function _startFactionScoreboardListener() {
             var key = f === 'cyber_hornets' ? 'Hornets' : 'Badgers';
             var mine = Number(data[f]) || 0, theirs = Number(data[f === 'cyber_hornets' ? 'honey_badgers' : 'cyber_hornets']) || 0;
             var boostEl = document.getElementById('sfBoost' + key);
-            if (boostEl) boostEl.style.display = (theirs - mine >= 1000) ? 'block' : 'none';
+            if (boostEl) {
+                // Keep in sync with functions/src/factionBalance.js. A missing raceId means race1.
+                // race1: live rule, flat 1.2x while trailing by 1,000 or more.
+                // race2 and later (Phil, Dec 23, 2026, 7:13 PM ET): 1 + gap / 1000 while
+                // trailing, capped at MAX_TOTAL_MULT (3). The join bonus is personal; the
+                // total including it is also capped at 3x on the server.
+                var MAX_TOTAL_MULT = 3;
+                var legacyRace = String(data.raceId || 'race1') === 'race1';
+                var gap = theirs - mine;
+                var label = '1.2';
+                var showBoost = legacyRace ? gap >= 1000 : gap > 0;
+                if (!legacyRace && showBoost) {
+                    var m = Math.min(MAX_TOTAL_MULT, 1 + gap / 1000);
+                    var shown = Math.round(m * 100) / 100;
+                    // A gap under 5 points rounds to 1.00: no boost worth showing.
+                    if (shown <= 1) showBoost = false;
+                    label = shown % 1 === 0 ? String(shown.toFixed(0)) : String(shown);
+                }
+                if (showBoost) {
+                    boostEl.textContent = '🔥 Underdog boost ' + label + '×';
+                    boostEl.style.display = 'block';
+                } else {
+                    boostEl.style.display = 'none';
+                }
+                var ruleEl = document.getElementById('sfUnderdogRule');
+                if (ruleEl) ruleEl.innerHTML = legacyRace
+                    ? '🔥 <b>Underdog boost:</b> while a faction trails by 1,000 or more, its new points count 1.2×. It switches off once the race is close.'
+                    : '🔥 <b>Underdog boost:</b> while a faction trails, its new points count more (1 + the gap / 1,000, up to ' + MAX_TOTAL_MULT + '× in total, including the join bonus). It eases off as the gap closes and is about 1× when the race is close.';
+            }
         });
         if (elU) elU.textContent = unaffiliated.toLocaleString() + ' pts unclaimed';
         var elExplain = document.getElementById('sfUnclaimedExplain');
