@@ -87,6 +87,28 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
         const user = uSnap.data() || {};
         if (logic.isAgentOrBlocked(user)) return { ok: false, reason: 'ineligible' };
         const prev = wSnap.exists ? (wSnap.data() || {}) : {};
+        // Channel 22 (BQ Originals) drip time needs the same access as the watch
+        // heartbeat: paid Premium (or admin), not a kid or ineligible seat, and
+        // only after the Jan 3 launch. The entitlement is read in this same
+        // transaction, before any write; a read error fails the transaction.
+        const prPeek = prSnap.exists ? (prSnap.data() || {}) : null;
+        const ch22Hit = ch22Gate.ch22Indicated({
+            presenceStation: prPeek && prPeek.station,
+            requestStation: typeof body.station === 'string' ? body.station : '',
+            videoId: videoId,
+        });
+        let ch22Allowed = true;
+        if (ch22Hit) {
+            const entSnap = await tx.get(db.collection('premium_entitlements').doc(uid));
+            ch22Allowed = ch22Gate.ch22CreditCheck({
+                station: ch22Gate.CH22_STATION,
+                videoId: videoId,
+                entitlement: entSnap.exists ? (entSnap.data() || {}) : null,
+                user: user,
+                auth: context.auth,
+                nowMs: nowMs,
+            }).allowed === true;
+        }
         const pres = prSnap.exists ? prSnap.data() : null;
         const dev = dSnap.exists ? (dSnap.data() || {}) : {};
         const plan = logic.planCheckin(prev, {
@@ -94,11 +116,7 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
             // Channel 22 is hidden until Jan 3, 2027 on live; before then a
             // non-admin presence on bq-originals earns no drip time.
             presenceFresh: !!pres && tctvPresence.isFreshPresence(pres, nowMs) && tctvPresence.isTctvStation(pres.station)
-                && !(ch22Gate.ch22Indicated({
-                    presenceStation: pres.station,
-                    requestStation: typeof body.station === 'string' ? body.station : '',
-                    videoId: videoId,
-                }) && !ch22Gate.isAdminClaim(context.auth) && !ch22Gate.ch22LaunchOpen(nowMs)),
+                && ch22Allowed,
             deviceOwner: dev.uid || '', deviceLastMs: dev.lastMs || 0,
             newToken: crypto.randomBytes(12).toString('hex'),
         });

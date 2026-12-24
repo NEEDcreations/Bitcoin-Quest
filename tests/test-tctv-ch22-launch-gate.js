@@ -202,7 +202,9 @@ test('server: from Jan 3 the launch check no longer refuses ch22', function () {
 test('server: drip check-in does not count a non-admin ch22 presence before launch', function () {
     const drip = read('functions/tctv-drip.js');
     assert.ok(drip.includes("ch22Gate.ch22Indicated({"));
-    assert.ok(drip.includes("!ch22Gate.isAdminClaim(context.auth) && !ch22Gate.ch22LaunchOpen(nowMs)"));
+    // Dec 23: the drip check-in runs the full ch22 gate (launch, Premium, Kids, seats).
+    assert.ok(drip.includes("ch22Gate.ch22CreditCheck({"));
+    assert.ok(drip.includes("&& ch22Allowed,"));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
