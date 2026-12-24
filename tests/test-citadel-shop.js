@@ -252,13 +252,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2894 and quests.js loads citadel-shop.js at v2894', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2894'"));
+test('SW is v2895 and quests.js loads citadel-shop.js at v2895', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2895'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2894';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2895';"));
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').includes('ranking.js?v=20261223_v2887'));
-    assert.ok(read('index.html').includes('quests.js?v=20261223_v2894'));
+    assert.ok(read('index.html').includes('quests.js?v=20261223_v2895'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 
@@ -484,6 +484,35 @@ test('Citadel tab shows Try again when the status call failed, never the closed 
     assert.ok(fn.includes("'Try again'") || fn.includes("textContent = 'Try again'"));
     assert.ok(fn.includes('data-cs-load-retry'));
     assert.ok(fn.includes('resetProbe'));
+});
+
+test('phone padding: shop rows and cards keep the 12px side padding of the Citadel window', () => {
+    assert.ok(src.includes('@media (max-width:430px){.bq-cshop{padding-left:12px !important;padding-right:12px !important;box-sizing:border-box;}}'));
+    assert.ok(read('quests.js').includes("'#questHubHeader{padding:16px 12px 0!important;}'"), 'window header uses 12px');
+});
+
+test('building off: cards count collected parts and the everyone line says collect', () => {
+    const u = { orangeTickets: 500, created: OLD, citadel: { ownedStages: { walls: 2 }, stages: { walls: 2 } } };
+    const off = html(u, null, { buildOpen: false });
+    assert.ok(off.includes('2 of 4 collected'), 'building off counts collected');
+    assert.ok(!off.includes('2 of 4 built'), 'no built count while building is off');
+    assert.ok(off.includes('Any player can collect these'));
+    assert.ok(!off.includes('Any player can buy and build these'));
+    const on = html(u, null, { buildOpen: true });
+    assert.ok(on.includes('Any player can buy and build these'));
+    assert.ok(!on.includes('2 of 4 collected'));
+});
+
+test('floating-buttons hide control does not cover the Citadel window on phones', () => {
+    const q = read('quests.js');
+    assert.ok(q.includes('body:has(#questHubOverlay) #fabMinimizeBtn'));
+});
+
+test('Draft prices label only before launch: gone once the shop is open', () => {
+    const open = html(free, null, { open: true });
+    assert.ok(!open.includes('Draft prices'), 'no draft label when open');
+    const held = html(free, null, { open: false, held: true });
+    assert.ok(held.includes('Draft prices'), 'held state keeps the draft label');
 });
 
 (async () => {

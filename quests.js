@@ -4085,6 +4085,8 @@ function _ensureQuestScreen() {
             '#questHubOverlay>[data-mini-share]{position:absolute!important;top:8px!important;right:12px!important;z-index:2;min-width:44px;min-height:44px;flex:none;}' +
             '#questHubHeader{padding:16px 12px 0!important;}' +
             '#questHubBody{padding:0 0 16px!important;}' +
+            /* The floating-buttons hide control sat over the Citadel window on phones. */
+            'body:has(#questHubOverlay) #fabMinimizeBtn,body:has(#questHubOverlay) #fabExpandBtn{visibility:hidden!important;pointer-events:none!important;}' +
             '#questHubBody .flex-card{padding-left:0;padding-right:0;}' +
             '#questHubBody .flex-card>:not(.cf-wrap){padding-left:12px;padding-right:12px;box-sizing:border-box;}' +
             '#questHubBody .cf-wrap{width:100%;max-width:none;margin:0 auto;}' +
@@ -4990,7 +4992,7 @@ function _renderNookHistory() {
 // so a wrong device clock cannot reveal it early. Staging can open early with
 // the server flag; a device cannot.
 var CITADEL_SHOP_OPENS_AT_MS = Date.UTC(2027, 0, 3, 5, 0, 0);
-var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2894';
+var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2895';
 function _citadelSparkView(body) {
     // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
     if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {

@@ -198,7 +198,7 @@
             // Bought parts can be built even after Premium ends (Phil, Dec 23, 2026).
             var buildAction = toBuild <= 0 ? 'none' : (canBuild ? 'build' : 'soon');
             return { id: p.id, name: p.name, icon: p.icon, price: p.price, stages: p.stages, have: have, done: done, action: action, reason: reason,
-                access: acc, allowed: allowed, built: b, toBuild: toBuild, buildStage: b + 1, buildAction: buildAction };
+                access: acc, allowed: allowed, built: b, toBuild: toBuild, buildStage: b + 1, buildAction: buildAction, buildOpen: canBuild };
         });
         var lessons = LESSON_PARTS.map(function (lp) {
             var has = lessonOwned[lp.id] === true;
@@ -310,7 +310,8 @@
     function partCard(p) {
         var sub = p.done ? (p.price * p.stages) + ' OrangeTix total \u00b7 all collected'
             : p.price + ' OrangeTix \u00b7 part ' + (p.have + 1) + ' of ' + p.stages + ' \u00b7 ' + (p.price * p.stages) + ' total';
-        if (p.have > 0) sub += ' \u00b7 ' + p.built + ' of ' + p.stages + ' built';
+        // While building is closed, cards count collected parts, like the progress label.
+        if (p.have > 0) sub += p.buildOpen === false ? ' \u00b7 ' + p.have + ' of ' + p.stages + ' collected' : ' \u00b7 ' + p.built + ' of ' + p.stages + ' built';
         var btn;
         if (p.action === 'locked') {
             btn = '<button class="cs-btn cs-locked" type="button" disabled aria-disabled="true">' + icon('lock', 18) + ' Premium only</button>';
@@ -395,9 +396,10 @@
             '<p class="cs-note" data-cs-art-note="1">Part pictures are subject to change.</p></section>';
         var everyone = v.parts.filter(function (p) { return p.access === 'everyone'; });
         var premOnly = v.parts.filter(function (p) { return p.access !== 'everyone'; });
-        h += '<div class="cs-head"><h2>Parts shop</h2><span class="cs-hint">Draft prices \u00b7 OrangeTix</span></div>';
+        // Draft label only before launch: once the shop is open (launchOpen true) it goes away.
+        h += '<div class="cs-head"><h2>Parts shop</h2>' + (v.open ? '' : '<span class="cs-hint" data-cs-draft="1">Draft prices \u00b7 OrangeTix</span>') + '</div>';
         if (everyone.length) {
-            h += '<div class="cs-head cs-subhead"><h3>For everyone</h3><span class="cs-hint">Any player can buy and build these</span></div>' +
+            h += '<div class="cs-head cs-subhead"><h3>For everyone</h3><span class="cs-hint">' + (v.buildOpen ? 'Any player can buy and build these' : 'Any player can collect these') + '</span></div>' +
                 '<div class="cs-grid" data-cs-group="everyone">' + everyone.map(partCard).join('') + '</div>';
         }
         if (premOnly.length) {
@@ -431,6 +433,7 @@
     }
 
     var STYLE = [
+        '@media (max-width:430px){.bq-cshop{padding-left:12px !important;padding-right:12px !important;box-sizing:border-box;}}',
         '.bq-cshop{--cs-surface:var(--bg-side,#0f172a);--cs-bg:var(--bg,#020617);--cs-dim:#94a3b8;--cs-accent:#F7931A;--cs-accent-fg:#1A1208;--cs-glow:rgba(247,147,26,0.30);--cs-ok:#22c55e;text-align:left;padding:4px 0 16px;max-width:100%;overflow-x:hidden;box-sizing:border-box;}',
         '[data-theme="light"] .bq-cshop{--cs-surface:#ffffff;--cs-bg:#f8fafc;--cs-dim:#475569;--cs-glow:rgba(194,65,12,0.18);--cs-ok:#15803d;}',
         '.bq-cshop .cs-icon{display:inline-block;flex-shrink:0;vertical-align:middle;}',
