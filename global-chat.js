@@ -2227,6 +2227,7 @@ function bindChatChildKeys() {
         // The full profile picture viewer (#19) sits on top of the profile and
         // has its own Back entry; let the sheet stack close only the viewer.
         if (document.getElementById('profilePicViewer')) return;
+        if (window._bqViewerSelfPop) { window._bqViewerSelfPop = false; return; }
         var top = chatChildTop();
         if (!top) return;
         if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
