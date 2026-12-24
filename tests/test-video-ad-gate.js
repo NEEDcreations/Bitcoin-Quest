@@ -75,7 +75,7 @@ function load(opts) {
         console, Date, Math, JSON, Promise, Number, String, Boolean, Array, Object, setTimeout, clearTimeout, setInterval, clearInterval,
         module: { exports: {} }, exports: {},
         localStorage: memStore(), sessionStorage: memStore(),
-        location: { hostname: opts.host || 'bitcoineducation.quest', search: opts.search || '', hash: '' },
+        location: { hostname: opts.host || 'bitcoineducation.quest', pathname: opts.pathname || '/', search: opts.search || '', hash: opts.hash || '', href: 'http://localhost/' },
         firebase: { auth: () => ({ currentUser: { uid: 'u1' } }) },
         favorState: { currentCycleId: opts.cycle || 'cycle-A', favorActive: true },
         getDailyKey: () => opts.day || '2026-12-23',
@@ -103,19 +103,36 @@ function load(opts) {
             readCountry: () => (opts.country === null ? { known: false, value: null } : { known: true, value: opts.country || 'US' })
         };
     }
-    const calls = { minerDoHash: 0, floatHash: 0, spin: 0, tctv: 0, chat: [], overlay: 0 };
+    const calls = { minerDoHash: 0, floatHash: 0, spin: 0, tctv: 0, chat: [], overlay: 0, go: [] };
+    const pops = [];
+    sandbox.addEventListener = function (t, fn) { if (t === 'popstate') pops.push(fn); };
+    sandbox.removeEventListener = function (t, fn) { const i = pops.indexOf(fn); if (i !== -1) pops.splice(i, 1); };
+    sandbox.history = {
+        pushed: 0, backs: 0,
+        pushState() { this.pushed++; },
+        back() { this.backs++; }
+    };
+    sandbox._pops = pops;
     if (opts.dom !== false) {
         sandbox.minerDoHash = function () { calls.minerDoHash++; return 'hashed'; };
         sandbox._sfFloatHash = function () { calls.floatHash++; };
         sandbox.showSpinWheel = function () { calls.spin++; };
         sandbox.renderTimechainTV = function () { calls.tctv++; };
+        sandbox.currentPage = 'home';
+        // Like app.js go(): marks the page, then renders TCTV (which creates the player).
+        sandbox.go = function (id) {
+            calls.go.push(id);
+            if (id === 'timechain-tv' || id === 'tv') { sandbox.currentPage = 'timechain-tv'; sandbox.renderTimechainTV(); }
+            else sandbox.currentPage = id;
+        };
+        sandbox.switchStation = function () { calls.station = (calls.station || 0) + 1; };
         sandbox.renderChatHub = function (tab) { calls.chat.push(tab || 'global'); };
         sandbox.toggleChatOverlay = function () { calls.overlay++; sandbox._chatOverlayOpen = !sandbox._chatOverlayOpen; };
         sandbox._tctvCurrentSource = opts.tctvSource || 'youtube';
     }
     if (opts.preConfig) sandbox.BQ_VIDEO_AD_GATE_CONFIG = opts.preConfig;
     vm.runInNewContext(fs.readFileSync(path.join(root, 'video-ad-gate.js'), 'utf8'), sandbox, { filename: 'video-ad-gate.js' });
-    return { sb: sandbox, gate: sandbox.module.exports, calls, doc: sandbox.document };
+    return { sb: sandbox, gate: sandbox.module.exports, calls, doc: sandbox.document, pops };
 }
 
 const ALL_ON = { masterEnabled: true, provider: 'test', spots: { sfHash: { enabled: true }, dailySpin: { enabled: true }, tctv: { enabled: true }, chat: { enabled: true } } };
@@ -158,7 +175,7 @@ test('starting repeat rules: hashing per Favor window, spin per day, TCTV and ch
     assert.strictEqual(c.spots.dailySpin.repeat, 'day');
     assert.strictEqual(c.spots.tctv.repeat, 'session');
     assert.strictEqual(c.spots.chat.repeat, 'session');
-    assert.strictEqual(c.spots.tctv.allowOnYoutube, false);
+    assert.strictEqual(c.spots.tctv.independent, true);
 });
 
 test('switches off: no feature function is wrapped (no behavior change)', () => {
@@ -289,24 +306,223 @@ test('eligibility: US adult is allowed', () => {
     assert.strictEqual(gate.decide(input).show, true);
 });
 
-// ---------- TCTV / YouTube ----------
-test('TCTV: YouTube source never gated (YouTube policy III.F.3)', () => {
+// ---------- TCTV: between-screens ad before TCTV opens ----------
+const TCTV_ONLY = { provider: 'test', spots: { tctv: { enabled: true } } };
+async function tctvEnv(behavior, opts) {
+    const o = Object.assign({ host: 'staging.example', preConfig: TCTV_ONLY }, opts || {});
+    const env = load(o);
+    env.gate.registerProvider('fake', fakeProvider(behavior));
+    env.gate.configure({ provider: 'fake' });
+    return env;
+}
+
+test('TCTV: off by default, with its own switch', () => {
+    const { gate, sb } = load();
+    assert.strictEqual(gate.getConfig().spots.tctv.enabled, false);
+    assert.ok(!sb.go._bqVagWrapped);
+});
+
+test('TCTV: its switch works without the master switch', () => {
+    const { gate } = load({ ads: false });
+    const input = baseInput('tctv');
+    input.config = cfgAllOn(gate);
+    input.config.masterEnabled = false;
+    assert.strictEqual(gate.decide(input).show, true);
+});
+
+test('TCTV: master on does not turn TCTV on by itself', () => {
+    const { gate } = load({ ads: false });
+    const input = baseInput('tctv');
+    input.config = cfgAllOn(gate);
+    input.config.spots.tctv.enabled = false;
+    assert.strictEqual(gate.decide(input).reason, 'spot-off');
+});
+
+test('TCTV: turning TCTV on does not turn Favor, spin or chat on', () => {
+    const { sb } = load({ preConfig: TCTV_ONLY });
+    assert.ok(sb.go._bqVagWrapped);
+    // Other hooks may be wrapped, but with their spots off they change nothing.
+    assert.strictEqual(sb.bqVideoAdGate.getConfig().spots.sfHash.enabled, false);
+    sb.minerDoHash(1); sb.showSpinWheel(); sb.renderChatHub('global');
+});
+test('TCTV on only: Favor, spin and chat calls go straight through', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.minerDoHash(1); env.sb.showSpinWheel(); env.sb.renderChatHub('global');
+    await tick(20);
+    assert.strictEqual(env.calls.minerDoHash, 1);
+    assert.strictEqual(env.calls.spin, 1);
+    assert.deepStrictEqual(env.calls.chat, ['global']);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: YouTube channels are no longer excluded (between-screens ad, judgment call)', () => {
     const { gate } = load({ ads: false });
     const input = baseInput('tctv', { tctvSource: 'youtube' });
     input.config = cfgAllOn(gate);
-    assert.strictEqual(gate.decide(input).reason, 'tctv-youtube');
-});
-test('TCTV: unknown source treated as YouTube, not gated', () => {
-    const { gate } = load({ ads: false });
-    const input = baseInput('tctv', { tctvSource: '' });
-    input.config = cfgAllOn(gate);
-    assert.strictEqual(gate.decide(input).show, false);
-});
-test('TCTV: self-hosted Stream source can be gated when switched on', () => {
-    const { gate } = load({ ads: false });
-    const input = baseInput('tctv', { tctvSource: 'stream' });
-    input.config = cfgAllOn(gate);
     assert.strictEqual(gate.decide(input).show, true);
+});
+
+test('TCTV: direct link to TCTV, a channel or a video skips the ad', () => {
+    const { gate } = load({ ads: false });
+    const input = baseInput('tctv', { directLink: true });
+    input.config = cfgAllOn(gate);
+    assert.strictEqual(gate.decide(input).reason, 'tctv-direct-link');
+});
+
+[['hash #timechain-tv', { hash: '#timechain-tv' }], ['hash #tv', { hash: '#tv' }], ['path /timechain-tv', { pathname: '/timechain-tv' }],
+ ['share link ?ch=', { search: '?ref=abc&src=tctv-news&ch=news' }], ['share link src=tctv', { search: '?src=tctv' }]].forEach(([name, loc]) => {
+    test('TCTV: opened from a direct link (' + name + ') shows no ad', async () => {
+        const env = await tctvEnv('hold', loc);
+        env.sb.go('timechain-tv');
+        await tick(20);
+        assert.strictEqual(env.calls.tctv, 1);
+        assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+    });
+});
+
+test('TCTV: shows before go() runs, so the TCTV screen and player are not created yet', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    assert.ok(env.doc.getElementById('bqVideoAdGate'), 'ad shown');
+    assert.strictEqual(env.calls.tctv, 0, 'renderTimechainTV not called yet');
+    assert.deepStrictEqual(env.calls.go, []);
+    env.doc.getElementById('bqVagLeave').click();
+    await tick(20);
+});
+
+test('TCTV: visible Skip works right away and opens TCTV', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    const skip = env.doc.getElementById('bqVagLeave');
+    assert.strictEqual(skip.textContent, 'Skip ad');
+    skip.click();
+    await tick(20);
+    assert.strictEqual(env.calls.tctv, 1);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: Escape moves on and opens TCTV', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    env.doc.key('Escape');
+    await tick(20);
+    assert.strictEqual(env.calls.tctv, 1);
+});
+
+test('TCTV: phone Back moves on and opens TCTV', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    assert.strictEqual(env.sb.history.pushed, 1, 'history entry for Back');
+    env.pops.slice().forEach((fn) => fn({}));
+    await tick(20);
+    assert.strictEqual(env.calls.tctv, 1);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: opens by itself when the ad ends', async () => {
+    const env = await tctvEnv('complete');
+    env.sb.go('timechain-tv');
+    await tick(40);
+    assert.strictEqual(env.calls.tctv, 1);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: opens by itself when the ad fails', async () => {
+    const env = await tctvEnv('reject');
+    env.sb.go('timechain-tv');
+    await tick(30);
+    assert.strictEqual(env.calls.tctv, 1);
+});
+
+test('TCTV: opens by itself when no ad loads within a few seconds', async () => {
+    const env = await tctvEnv('never', { preConfig: Object.assign({}, TCTV_ONLY, { loadTimeoutMs: 30 }) });
+    env.sb.go('timechain-tv');
+    await tick(10);
+    assert.strictEqual(env.calls.tctv, 0);
+    await tick(60);
+    assert.strictEqual(env.calls.tctv, 1);
+});
+
+test('TCTV: once per session', async () => {
+    const env = await tctvEnv('complete');
+    env.sb.go('timechain-tv');
+    await tick(40);
+    env.sb.go('home');
+    env.sb.go('timechain-tv');
+    await tick(30);
+    assert.strictEqual(env.calls.tctv, 2);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: skipped ad also counts for once per session', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    env.doc.getElementById('bqVagLeave').click();
+    await tick(20);
+    env.sb.go('home');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    assert.strictEqual(env.calls.tctv, 2);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: no ad when already on TCTV (re-render)', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.currentPage = 'timechain-tv';
+    env.sb.go('timechain-tv');
+    await tick(20);
+    assert.strictEqual(env.calls.tctv, 1);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: no ad when changing channels or between videos', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.currentPage = 'timechain-tv';
+    env.sb.switchStation('news');
+    env.sb.renderTimechainTV();
+    await tick(20);
+    assert.ok(!env.sb.renderTimechainTV._bqVagWrapped);
+    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+});
+
+test('TCTV: going to other screens is never delayed', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('forum');
+    assert.deepStrictEqual(env.calls.go, ['forum']);
+});
+
+test('TCTV: no reward and no text saying the ad unlocks TCTV or a video', async () => {
+    const env = await tctvEnv('hold');
+    env.sb.go('timechain-tv');
+    await tick(20);
+    const ov = env.doc.getElementById('bqVideoAdGate');
+    const texts = [];
+    (function walk(n) { if (n.textContent && !n.children.length) texts.push(n.textContent); n.children.forEach(walk); })(ov);
+    const all = texts.join(' | ');
+    assert.ok(!/unlock|reward|watch this ad to|to continue|earn/i.test(all), all);
+    assert.ok(/Skip ad/.test(all));
+    env.doc.getElementById('bqVagLeave').click();
+    await tick(20);
+});
+
+[['Premium', { user: { uid: 'u1', over18: true, premium: { active: true } } }],
+ ['Kids', { user: { uid: 'u1', over18: true, kids: true } }],
+ ['Classroom', { user: { uid: 'u1', over18: true, classroom: true } }],
+ ['under-18', { user: { uid: 'u1', ageUnder18: true } }],
+ ['not confirmed 18+', { user: { uid: 'u1' } }],
+ ['EU', { country: 'DE' }]].forEach(([name, o]) => {
+    test('TCTV: ' + name + ' sees no ad', async () => {
+        const env = await tctvEnv('hold', o);
+        env.sb.go('timechain-tv');
+        await tick(20);
+        assert.strictEqual(env.calls.tctv, 1);
+        assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
+    });
 });
 
 // ---------- repeat rules ----------
@@ -485,13 +701,6 @@ test('hooks: closing the chat overlay is never gated', async () => {
     env.sb.toggleChatOverlay();
     await tick(10);
     assert.strictEqual(env.calls.overlay, 1);
-});
-test('hooks: TCTV on a YouTube source opens with no ad', async () => {
-    const env = await runWith('complete', { tctvSource: 'youtube' });
-    env.sb.renderTimechainTV();
-    await tick(30);
-    assert.strictEqual(env.calls.tctv, 1);
-    assert.strictEqual(env.doc.getElementById('bqVideoAdGate'), null);
 });
 test('hooks: ad failure still runs the feature', async () => {
     const env = await runWith('reject');

@@ -40,13 +40,26 @@
  * "watched" when it plays to the end. Leaving early does not count, and
  * the gate shows again on the next try.
  *
- * Timechain TV: YouTube's API Services Developer Policies (III.F.3,
- * "Playback Integrity", last updated 2026-11-06) say an API Client "must
- * not otherwise gate access to a video by requiring a user to take an
- * action other than clicking the play button". So the tctv spot never
- * runs when Timechain TV would play a YouTube video
- * (spots.tctv.allowOnYoutube stays false). On gh-pages every Timechain TV
- * channel is a YouTube embed, so the tctv spot stays off in practice.
+ * Timechain TV (Phil, Dec 23, 2026, after 9:44 PM ET): an ad before TCTV
+ * opens, as its own step before the TCTV screen, not before a video. It
+ * is a normal between-screens ad:
+ *   - shown when someone goes from another screen to TCTV, once per
+ *     session, by wrapping window.go before it runs, so the TCTV screen
+ *     and any YouTube player are not created while it shows;
+ *   - never required: a visible Skip works right away, Escape and phone
+ *     Back move on, and TCTV opens by itself when the ad ends, fails or
+ *     does not load in a few seconds;
+ *   - no reward, no text saying it unlocks anything;
+ *   - never on channel changes or between videos;
+ *   - direct links to TCTV, a channel or a video skip it;
+ *   - its own switch (spots.tctv.enabled), off by default. It does not
+ *     need the master switch, and turning the master switch off does not
+ *     turn it off; set spots.tctv.enabled false to turn it off.
+ * YouTube policy: III.F.3 item 2 says an API Client must not gate access
+ * to a video by requiring an action other than pressing play. III.G
+ * permitted action 3 allows ad-enabled API Clients that follow the other
+ * terms. A skippable ad before the TCTV screen is a judgment call; what
+ * is at risk is Timechain TV's YouTube access. See RESEARCH.md.
  *
  * The gate runs only in the browser. Anyone can bypass it (devtools, a
  * modified script, calling the wrapped function's saved original). It is
@@ -65,7 +78,7 @@
         spots: {
             sfHash:    { enabled: false, repeat: 'favor-window', label: 'starting hashing in Satoshi\'s Favor' },
             dailySpin: { enabled: false, repeat: 'day',          label: 'your daily spin' },
-            tctv:      { enabled: false, repeat: 'session',      label: 'Timechain TV', allowOnYoutube: false },
+            tctv:      { enabled: false, repeat: 'session',      label: 'Timechain TV', independent: true },
             chat:      { enabled: false, repeat: 'session',      label: 'Global chat' }
         }
     };
@@ -109,7 +122,6 @@
                 if ('enabled' in s) cur.enabled = s.enabled === true;
                 if (typeof s.repeat === 'string' && /^(favor-window|day|session|always)$/.test(s.repeat)) cur.repeat = s.repeat;
                 if (typeof s.label === 'string') cur.label = s.label;
-                if ('allowOnYoutube' in s) cur.allowOnYoutube = s.allowOnYoutube === true;
                 base.spots[id] = cur;
             });
         }
@@ -264,11 +276,13 @@
         var spotId = String(input.spot || '');
         var spot = cfg.spots && cfg.spots[spotId];
         var no = function (reason) { return { show: false, reason: reason }; };
-        if (!isTrue(cfg.masterEnabled)) return no('master-off');
+        // TCTV has its own switch and does not depend on the master switch.
+        if (!isTrue(cfg.masterEnabled) && !(spot && spot.independent === true)) return no('master-off');
         if (!spot) return no('unknown-spot');
         if (!isTrue(spot.enabled)) return no('spot-off');
         if (!cfg.provider || cfg.provider === 'none') return no('no-provider');
-        if (spotId === 'tctv' && !isTrue(spot.allowOnYoutube) && input.tctvSource !== 'stream') return no('tctv-youtube');
+        if (spotId === 'tctv' && input.directLink === true) return no('tctv-direct-link');
+        if (spotId === 'tctv' && input.alreadyOnTctv === true) return no('tctv-already-open');
         if (input.userUnknown === true) return no('unknown-user');
         var user = input.user;
         var a = ads();
@@ -318,7 +332,8 @@
             country: country.value,
             holdout: holdoutFor(a, user, admin),
             privacyOptOut: optOut,
-            tctvSource: ctx && ctx.tctvSource != null ? ctx.tctvSource : tctvSource(),
+            directLink: !!(ctx && ctx.directLink),
+            alreadyOnTctv: !!(ctx && ctx.alreadyOnTctv),
             alreadyWatched: alreadyWatched(spotId, ctx)
         };
     }
@@ -416,14 +431,17 @@
         var title = d.createElement('h2');
         title.id = 'bqVagTitle';
         title.style.cssText = 'font-size:1rem;margin:0 0 8px;';
-        title.textContent = 'Watch this ad to continue to ' + (spot.label || 'this feature');
+        // TCTV: a plain between-screens ad. No "watch to continue" wording.
+        title.textContent = spotId === 'tctv' ? 'Timechain TV opens after this ad' : 'Watch this ad to continue to ' + (spot.label || 'this feature');
         var stage = d.createElement('div');
         stage.id = 'bqVagStage';
         stage.style.cssText = 'position:relative;width:100%;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:16/9;';
         var note = d.createElement('p');
         note.id = 'bqVagNote';
         note.style.cssText = 'font-size:0.78rem;color:#9ca3af;margin:8px 0;line-height:1.4;';
-        note.textContent = 'The ad plays muted. You can turn sound on. If the ad does not load, you continue automatically.';
+        note.textContent = spotId === 'tctv'
+            ? 'The ad plays muted. You can turn sound on or skip it.'
+            : 'The ad plays muted. You can turn sound on. If the ad does not load, you continue automatically.';
         var actions = d.createElement('div');
         actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;';
         function btn(id, text) {
@@ -436,7 +454,13 @@
         }
         var sound = btn('bqVagSound', 'Sound off');
         sound.setAttribute('aria-pressed', 'false');
-        var leave = btn('bqVagLeave', spotId === 'chat' ? 'Not now (DMs stay open)' : 'Not now');
+        var leave = btn('bqVagLeave', spotId === 'tctv' ? 'Skip ad' : (spotId === 'chat' ? 'Not now (DMs stay open)' : 'Not now'));
+        if (spotId === 'tctv') {
+            leave.setAttribute('aria-label', 'Skip ad and open Timechain TV');
+            leave.style.background = '#f7931a';
+            leave.style.color = '#111';
+            leave.style.fontWeight = '800';
+        }
         if (spotId === 'chat') {
             var dm = btn('bqVagDms', 'Open DMs');
             actions.appendChild(dm);
@@ -476,10 +500,26 @@
             var capTimer = null;
             var prevFocus = null;
             var ready = false;
+            var betweenScreens = spotId === 'tctv';
+            var pushedHistory = false;
+
+            function onPop(ev) {
+                // Phone Back (or browser Back) while the TCTV ad shows: move on.
+                if (!betweenScreens) return;
+                // Keep the app's own Back handling from also navigating away.
+                try { if (ev && ev.stopImmediatePropagation) ev.stopImmediatePropagation(); } catch (e) {}
+                finish({ watched: false, outcome: 'skip', fromBack: true });
+            }
 
             function finish(result) {
                 if (settled) return;
                 settled = true;
+                if (betweenScreens) {
+                    try { root.removeEventListener('popstate', onPop, true); } catch (e) {}
+                    if (pushedHistory && !result.fromBack) {
+                        try { root.history.back(); } catch (e) {}
+                    }
+                }
                 clearTimeout(loadTimer);
                 clearTimeout(capTimer);
                 try { if (video) { video.pause(); video.removeAttribute('src'); } } catch (e) {}
@@ -491,7 +531,7 @@
             }
             function onKey(ev) {
                 if (!wrap) return;
-                if (ev.key === 'Escape') { ev.preventDefault(); finish({ watched: false, outcome: 'left' }); return; }
+                if (ev.key === 'Escape') { ev.preventDefault(); finish({ watched: false, outcome: betweenScreens ? 'skip' : 'left' }); return; }
                 trapFocus(wrap, ev);
             }
 
@@ -518,7 +558,15 @@
                 var sound = wrap.querySelector('#bqVagSound');
                 var leave = wrap.querySelector('#bqVagLeave');
                 var dm = wrap.querySelector('#bqVagDms');
-                leave.addEventListener('click', function () { finish({ watched: false, outcome: 'left' }); });
+                leave.addEventListener('click', function () { finish({ watched: false, outcome: betweenScreens ? 'skip' : 'left' }); });
+                if (betweenScreens) {
+                    // Give phone Back something to pop without leaving the page.
+                    try {
+                        root.history.pushState({ bqVagTctvAd: 1 }, '', root.location.href);
+                        pushedHistory = true;
+                        root.addEventListener('popstate', onPop, true);
+                    } catch (e) { pushedHistory = false; }
+                }
                 if (dm) dm.addEventListener('click', function () { finish({ watched: false, outcome: 'dms' }); });
 
                 function markReady() {
@@ -611,8 +659,8 @@
                 config = effectiveConfig();
                 var cfgNow = config;
                 config = saved;
-                if (!isTrue(cfgNow.masterEnabled)) { out(true, false, 'master-off'); return; }
                 var spot = cfgNow.spots[spotId];
+                if (!isTrue(cfgNow.masterEnabled) && !(spot && spot.independent === true)) { out(true, false, 'master-off'); return; }
                 if (!spot || !isTrue(spot.enabled)) { out(true, false, spot ? 'spot-off' : 'unknown-spot'); return; }
                 if (active) { out(true, false, 'busy'); return; }
                 if (typeof doc() === 'undefined') { out(true, false, 'no-document'); return; }
@@ -629,6 +677,12 @@
                         config = savedCfg;
                         if (!provider) { out(true, false, 'no-provider'); return; }
                         present(spotId, provider, ctx).then(function (r) {
+                            if (spotId === 'tctv') {
+                                // Never required: every outcome opens TCTV. Shown once per session.
+                                markWatched(spotId, ctx);
+                                out(true, true, r.watched ? 'watched' : (r.outcome === 'skip' ? 'skipped' : 'fail-open:' + r.outcome));
+                                return;
+                            }
                             if (r.watched) {
                                 markWatched(spotId, ctx);
                                 out(true, true, 'watched');
@@ -679,8 +733,35 @@
 
     function anyOn() {
         var c = effectiveConfig();
-        if (!isTrue(c.masterEnabled)) return false;
-        return Object.keys(c.spots).some(function (id) { return isTrue(c.spots[id].enabled); });
+        return Object.keys(c.spots).some(function (id) {
+            var sp = c.spots[id];
+            if (!isTrue(sp.enabled)) return false;
+            return isTrue(c.masterEnabled) || sp.independent === true;
+        });
+    }
+
+    // Direct link to TCTV, a channel or a video: /timechain-tv, /tv,
+    // #timechain-tv, #tv, or share links with ch= or src=tctv...
+    var directTctv = false;
+    function detectDirectTctv() {
+        try {
+            var path = String(root.location.pathname || '').replace(/\/+$/, '');
+            var hash = String(root.location.hash || '').replace(/^#/, '').split('/')[0].split('?')[0];
+            var search = String(root.location.search || '');
+            if (path === '/timechain-tv' || path === '/tv' || /\/tv\.html$/.test(path)) return true;
+            if (hash === 'timechain-tv' || hash === 'tv') return true;
+            if (/[?&](ch|v|video)=/.test(search) || /[?&]src=tctv/.test(search)) return true;
+        } catch (e) {}
+        return false;
+    }
+    function onTctvNow() {
+        try {
+            if (root._tctvActive === true) return true;
+            if (root.currentPage === 'timechain-tv' || root.currentPage === 'tv') return true;
+            var d = doc();
+            if (d && d.body && d.body.classList && d.body.classList.contains('tctv-active')) return true;
+        } catch (e) {}
+        return false;
     }
 
     var chatDmsIntent = false;
@@ -711,7 +792,16 @@
             } catch (e) {}
             return { spot: 'dailySpin' };
         });
-        wrapFn('renderTimechainTV', function () { return { spot: 'tctv' }; });
+        // TCTV: wrap go(), so the step runs before go hides the current
+        // screen, loads TCTV scripts or creates the TCTV screen or player.
+        // switchStation and video changes never call go, so no ad there.
+        wrapFn('go', function (args) {
+            var id = args && args.length ? args[0] : '';
+            if (id !== 'timechain-tv' && id !== 'tv') return { skip: true };
+            if (directTctv) { directTctv = false; return { skip: true }; }
+            if (onTctvNow()) return { skip: true };
+            return { spot: 'tctv', ctx: { directLink: false, alreadyOnTctv: false } };
+        });
         wrapFn('renderChatHub', function (args) {
             var tab = args && args.length ? args[0] : 'global';
             if (tab === 'dms' || chatDmsIntent) return { skip: true };
@@ -737,6 +827,7 @@
         try {
             if (root.BQ_VIDEO_AD_GATE_CONFIG) mergeConfig(config, root.BQ_VIDEO_AD_GATE_CONFIG);
             watchDmsLinks();
+            directTctv = detectDirectTctv();
             installHooks();
             if (!anyOn()) return;
             // Lazy-loaded features define their functions later.
