@@ -1151,6 +1151,7 @@ window.showUserProfile = function(uid) {
             }
             if (label) label.textContent = s.label;
         });
+        if (canMessage && !_isPeer) window._syncPeerSent(uid);
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -1202,6 +1203,38 @@ window._tipFromProfile = function() {
     }
 };
 
+// Which peer requests we sent and are still waiting on, so the profile button
+// does not go back to "Add Peer" on reopen. Keyed by signed-in user.
+window._peerSentTo = window._peerSentTo || {};
+
+window._paintPeerSent = function(btnEl, sent) {
+    if (!btnEl) return;
+    btnEl.disabled = !!sent;
+    btnEl.textContent = sent ? '🧡 Sent!' : '🧡 Add Peer';
+    btnEl.style.background = sent ? 'rgba(249,115,22,0.2)' : 'rgba(249,115,22,0.12)';
+    btnEl.style.cursor = sent ? 'default' : 'pointer';
+};
+
+window._syncPeerSent = function(targetUid) {
+    var btnEl = document.getElementById('peerActionBtn_' + targetUid);
+    if (!btnEl || !auth || !auth.currentUser) return Promise.resolve();
+    if (window._myPeers && window._myPeers.has(targetUid)) return Promise.resolve();
+    var me = auth.currentUser.uid;
+    var key = me + '_' + targetUid;
+    if (window._peerSentTo[key]) window._paintPeerSent(btnEl, true);
+    return db.collection('peer_requests')
+        .where('from', '==', me).where('to', '==', targetUid).limit(1).get().then(function(snap) {
+            // Ignore the answer if the account changed or a tap is in progress.
+            if (!auth.currentUser || auth.currentUser.uid !== me) return;
+            if (btnEl.getAttribute('data-peer-busy') === '1') return;
+            if (snap.empty && snap.metadata && snap.metadata.fromCache) return;
+            var pending = !snap.empty && snap.docs[0].data().status === 'pending';
+            if (pending) window._peerSentTo[key] = true;
+            else delete window._peerSentTo[key];
+            window._paintPeerSent(btnEl, pending);
+        }).catch(function() { /* keep the button as it is */ });
+};
+
 window._sendPeerRequest = async function(btnEl, targetUid) {
     if (!btnEl || btnEl.disabled || btnEl.getAttribute('data-peer-busy') === '1') return;
     var prev = {
@@ -1220,7 +1253,9 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
     var fn = null;
     try {
         fn = firebase.functions().httpsCallable('managePeer');
+        var sentKey = auth.currentUser.uid + '_' + targetUid;
         await fn({ action: 'send', targetUid: targetUid });
+        if (window._peerSentTo) window._peerSentTo[sentKey] = true;
     } catch(e) {
         var code = (e && e.code) ? String(e.code) : '';
         var msg = (e && e.message) ? String(e.message) : 'Error';
