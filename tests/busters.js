@@ -1183,7 +1183,7 @@ test('As Featured On is a 2x2 grid with The Crucible after Bitcoin Today', () =>
     assert.ok(fs.existsSync(path.join(root, 'crucible-logo.jpg')));
     assert.ok(fs.existsSync(path.join(root, 'pleb-underground-logo.webp')));
     const topics = read('hot-topics.js');
-    assert.ok(topics.includes('More high-signal news: Citadel Wire by Odell'));
+    assert.ok(topics.includes('Citadel Wire: More high-signal News'));
     assert.ok(!topics.includes('Citadel Wire: More high-signal News'));
 });
 
