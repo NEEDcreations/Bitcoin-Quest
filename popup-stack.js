@@ -257,6 +257,9 @@
             root._btcPopupIgnorePop--;
             return;
         }
+        // Real Back that gifting.js already handled by closing its top layer.
+        // gifting.js sets this marker and clears it right after this event.
+        if (root._btcGiftingBackClosedUntil && Date.now() <= root._btcGiftingBackClosedUntil) return;
         var document = doc();
         if (giftingChildOpen(document)) return;
         if (pushed > 0) pushed--;

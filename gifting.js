@@ -626,6 +626,14 @@ function _bindGiftingPop() {
         }
         var top = _giftingChildren.length ? _giftingChildren[_giftingChildren.length - 1] : null;
         if (!top) return;
+        // Real Back with a gifting layer open: only that layer closes. Tell
+        // app.js, in case it runs after this listener and the layer is gone.
+        if (top.inventory ? !!document.getElementById('questHubOverlay') : !!top.pushed) {
+            try {
+                window._btcGiftingBackClosedUntil = Date.now() + GIFTING_SELF_POP_MS;
+                setTimeout(function() { window._btcGiftingBackClosedUntil = 0; }, 0);
+            } catch (eBack) { /* no window */ }
+        }
         if (top.inventory) {
             setTimeout(function() {
                 if (!document.getElementById('questHubOverlay')) _finishGiftingChild(top);
@@ -688,6 +696,25 @@ function _mountGiftingChild(overlay, returnFocus) {
     }, 30);
 }
 
+// Tell app.js and popup-stack.js that the next popstate comes from gifting
+// closing its own layer with history.back(), not from the player pressing Back.
+// Each listener has its own marker, and a marker nobody consumed expires, so it
+// can never swallow a later real Back press.
+var GIFTING_SELF_POP_MS = 1500;
+function _markGiftingSelfPop() {
+    var until = Date.now() + GIFTING_SELF_POP_MS;
+    try {
+        window._btcPopupIgnorePop = (window._btcPopupIgnorePop || 0) + 1;
+    } catch (e1) { /* no window */ }
+    try {
+        window._btcAppIgnoreGiftingPopUntil = until;
+    } catch (e2) { /* no window */ }
+}
+function _unmarkGiftingSelfPop() {
+    try { window._btcPopupIgnorePop = Math.max(0, (window._btcPopupIgnorePop || 0) - 1); } catch (e1) { /* no window */ }
+    try { window._btcAppIgnoreGiftingPopUntil = 0; } catch (e2) { /* no window */ }
+}
+
 function _dismissGiftingChild(overlayOrId, reason) {
     var id = typeof overlayOrId === 'string' ? overlayOrId : (overlayOrId && overlayOrId.id);
     if (!id) return;
@@ -707,10 +734,10 @@ function _dismissGiftingChild(overlayOrId, reason) {
         // popup-stack.js also hears this popstate. It would close whatever
         // sheet is under this layer (the Inventory sheet lost its panel and
         // left its full-screen backdrop, which froze the app until refresh).
-        try { window._btcPopupIgnorePop = (window._btcPopupIgnorePop || 0) + 1; } catch (ePop) { /* no window */ }
+        _markGiftingSelfPop();
         try { history.back(); wentBack = true; } catch (err) {
             _giftingIgnorePop--;
-            try { window._btcPopupIgnorePop = Math.max(0, (window._btcPopupIgnorePop || 0) - 1); } catch (ePop2) { /* no window */ }
+            _unmarkGiftingSelfPop();
         }
     }
     _finishGiftingChild(entry);
@@ -766,7 +793,8 @@ function _closeInventoryOverGift() {
     var hash = (window.location && window.location.hash) || '';
     if (hash === '#questhub' && typeof history !== 'undefined' && history && typeof history.back === 'function') {
         _giftingIgnorePop++;
-        try { history.back(); } catch (err) { _giftingIgnorePop--; }
+        _markGiftingSelfPop();
+        try { history.back(); } catch (err) { _giftingIgnorePop--; _unmarkGiftingSelfPop(); }
     }
     _restoreGiftingFocus(entry);
 }
