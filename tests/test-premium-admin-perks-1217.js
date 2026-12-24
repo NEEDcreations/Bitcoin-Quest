@@ -374,7 +374,15 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     const paidMod = require('../functions/src/paidPremiumLifetime');
     const tNow = Date.UTC(2027, 0, 10);
     const adultU = { over18: true };
-    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, adultU, tNow), true);
+    // #322 0aded97c6: a card subscription counts as paid only with proof of a
+    // paid card invoice (firstPaidInvoiceAtMs). Older code ignores the field.
+    assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, firstPaidInvoiceAtMs: tNow - 86400000 }, adultU, tNow), true);
+    if (typeof paidMod.cardPaidProven === 'function') {
+        // Opposite check, only where #322's paid-invoice rule is present (the combined stack).
+        assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000 }, adultU, tNow), false, 'card subscription without a paid invoice is not paid');
+    } else {
+        console.log('      skipped: card subscription without a paid invoice is not paid (#322 paid-invoice rule not on this branch)');
+    }
     assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, trialUntilMs: tNow + 1000 }, adultU, tNow), false, 'running trial is not paid');
     assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, inTrial: true }, adultU, tNow), false, 'inTrial flag is not paid');
     assert.strictEqual(paidMod.isPaidPremium({ subscriptionUntilMs: tNow + 86400000, referralWeek: true }, adultU, tNow), false, 'referral week is not paid');
