@@ -2618,7 +2618,17 @@ function _refreshKeyCheckSession() {
         return !current || m.cipherId !== current.cipherId;
     });
     var head = current ? [current] : [];
-    _keyCheckSession.items = head.concat(rest);
+    // Keep the ciphers already opened before this one, so index still points
+    // at the current cipher. Dropping them made index land on the last item
+    // after the second cipher, and the Next key button disappeared.
+    var before = _keyCheckSession.items.slice(0, _keyCheckSession.index);
+    rest = rest.filter(function(m) {
+        for (var i = 0; i < before.length; i++) {
+            if (before[i] && m && before[i].cipherId === m.cipherId) return false;
+        }
+        return true;
+    });
+    _keyCheckSession.items = before.concat(head, rest);
     return _keyCheckSession;
 }
 
