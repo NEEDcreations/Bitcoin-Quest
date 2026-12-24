@@ -3046,6 +3046,205 @@ test('Bitcoin switch: lightningEnabled (default false) turns bitcoin off alone; 
     }
 });
 
+// ---------- Red Team #322 N-4 (Dec 23): full refund or dispute, then invoice.paid,
+// then checkout completion. invoice.paid must freeze, and completion's
+// already_paid branch must freeze an entitlement an older build left unfrozen.
+async function n4Order(kind, plan) {
+    const fi = {}, fs = {}, fss = {}; const charges = {}; const ip = {};
+    const a = setup({ invoices: fi, subs: fs, subSessions: fss, charges: charges, invoicePayments: ip });
+    const r = await subOrder(a, plan || 'yearly');
+    const oid = r.out.orderId;
+    const f = subFixtures(oid, { invoiceMeta: true });
+    Object.assign(fi, f.invoices); Object.assign(fs, f.subs); Object.assign(fss, f.subSessions);
+    const unit = r.order.expectedTotalCents;
+    if (kind === 'dispute') {
+        charges.ch_dsub000001 = { id: 'ch_dsub000001', metadata: {}, payment_intent: 'pi_dsub000001' };
+        ip.pi_dsub000001 = 'in_sub000001';
+        a.n4disp = { id: 'evt_n4d_' + crypto.randomBytes(3).toString('hex'), type: 'charge.dispute.created', livemode: false, data: { object: { id: 'dp_sub', amount: unit, charge: 'ch_dsub000001' } } };
+        assert.strictEqual((await stripePost(a, a.n4disp)).code, 200);
+        assert.ok(a.db.store.get('premium_orders/' + oid).disputedAtMs > 0, 'dispute stamped the order');
+    } else if (kind === 'refund' || kind === 'partial') {
+        a.n4ref = { id: 'evt_n4r_' + crypto.randomBytes(3).toString('hex'), type: 'charge.refunded', livemode: false, data: { object: { id: 'ch_sub', refunded: kind === 'refund', amount_refunded: kind === 'refund' ? unit : 500, invoice: 'in_sub000001', payment_intent: 'pi_sub0000001', metadata: {} } } };
+        assert.strictEqual((await stripePost(a, a.n4ref)).code, 200);
+        assert.strictEqual(a.db.store.get('premium_orders/' + oid).refundKind, kind === 'refund' ? 'full' : 'partial');
+    }
+    a.n4 = { oid: oid, unit: unit };
+    return a;
+}
+function n4Inv(a, extra) { return invoicePaid(a.n4.oid, a.n4.unit, Object.assign({ billing_reason: 'subscription_create' }, extra || {})); }
+function n4Done(a) { return completed(a.n4.oid, 'cs_test_1', { amount_total: a.n4.unit }); }
+function n4Ent(a) { return a.db.store.get('premium_entitlements/old'); }
+function n4AssertFrozen(a, reason, label) {
+    const e = n4Ent(a);
+    assert.strictEqual(e.frozen, true, label + ': frozen');
+    assert.strictEqual(e.frozenReason, reason, label + ': frozen reason');
+    assert.strictEqual(premium.isPremiumActive(e, a.clock.now), false, label + ': Premium not active');
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, a.clock.now), false, label + ': no-cap perk off');
+    assert.strictEqual(a.db.store.get('users/old').premium.active, false, label + ': mirror inactive');
+}
+function n4AssertActivePaid(a, label) {
+    const e = n4Ent(a);
+    assert.ok(e.frozen !== true, label + ': not frozen');
+    assert.strictEqual(premium.isPremiumActive(e, a.clock.now), true, label + ': Premium active');
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, a.clock.now), true, label + ': no-cap perk on');
+}
+
+[['refund', 'charge.refunded'], ['dispute', 'charge.dispute.created']].forEach(function (k) {
+    const kind = k[0], reason = k[1];
+    test('N-4: ' + kind + ' first, then invoice.paid, then completion: Premium and the no-cap perk stay frozen', async function () {
+        const a = await n4Order(kind);
+        assert.strictEqual((await stripePost(a, n4Inv(a))).body.outcome, 'granted');
+        n4AssertFrozen(a, reason, 'after invoice.paid');
+        assert.ok(rows(a, 'premium_review').some(function (r) { return r.reason === 'stripe_completed_after_' + reason.replace(/\./g, '_') && r.orderId === a.n4.oid; }), 'review row');
+        assert.strictEqual((await stripePost(a, n4Done(a))).body.outcome, 'already_paid');
+        n4AssertFrozen(a, reason, 'after completion');
+    });
+    test('N-4: ' + kind + ' first, then invoice.paid, then completion, each event delivered twice', async function () {
+        const a = await n4Order(kind);
+        const ev = kind === 'refund' ? a.n4ref : a.n4disp;
+        await stripePost(a, ev);
+        const inv = n4Inv(a);
+        assert.strictEqual((await stripePost(a, inv)).body.outcome, 'granted');
+        assert.strictEqual((await stripePost(a, inv)).body.outcome, 'duplicate');
+        n4AssertFrozen(a, reason, 'after invoice.paid twice');
+        const done = n4Done(a);
+        await stripePost(a, done);
+        assert.strictEqual((await stripePost(a, done)).body.outcome, 'duplicate');
+        n4AssertFrozen(a, reason, 'after completion twice');
+    });
+    test('N-4: ' + kind + ', invoice.paid on an older build left it unfrozen: completion (already_paid) freezes it', async function () {
+        const a = await n4Order(kind);
+        await stripePost(a, n4Inv(a));
+        // Simulate the entitlement an older build wrote: paid, proof set, not frozen.
+        const e = Object.assign({}, n4Ent(a));
+        delete e.frozen; delete e.frozenAtMs; delete e.frozenReason;
+        a.db.store.set('premium_entitlements/old', e);
+        n4AssertActivePaid(a, 'older build state');
+        assert.strictEqual((await stripePost(a, n4Done(a))).body.outcome, 'already_paid_frozen');
+        n4AssertFrozen(a, reason, 'after completion');
+    });
+    test('N-4: ' + kind + ' first, completion first, then invoice.paid: stays frozen (renewal too)', async function () {
+        const a = await n4Order(kind);
+        await stripePost(a, n4Done(a));
+        n4AssertFrozen(a, reason, 'after completion');
+        await stripePost(a, n4Inv(a));
+        n4AssertFrozen(a, reason, 'after invoice.paid');
+        await stripePost(a, invoicePaid(a.n4.oid, a.n4.unit));
+        n4AssertFrozen(a, reason, 'after renewal');
+    });
+    test('N-4: ' + kind + ' first, invoice.paid grants frozen, admin restore, later renewal stays restored', async function () {
+        const a = await n4Order(kind);
+        await stripePost(a, n4Inv(a));
+        await stripePost(a, n4Done(a));
+        n4AssertFrozen(a, reason, 'before restore');
+        a.clock.now += 60000;
+        await a.h.adminRevokePremium({ action: 'restore', uid: 'old', reason: 'reviewed' }, ctx('adminx', { admin: true }));
+        assert.ok(n4Ent(a).frozen !== true, 'restored');
+        a.clock.now += 60000;
+        await stripePost(a, invoicePaid(a.n4.oid, a.n4.unit));
+        assert.ok(n4Ent(a).frozen !== true, 'renewal after restore does not freeze again');
+        assert.strictEqual((await stripePost(a, n4Done(a))).code, 200);
+        assert.ok(n4Ent(a).frozen !== true, 'late completion after restore does not freeze again');
+    });
+});
+
+test('N-4: a partial refund first, then invoice.paid, then completion: Premium and the perk stay on', async function () {
+    const a = await n4Order('partial');
+    await stripePost(a, a.n4ref);
+    await stripePost(a, n4Inv(a));
+    await stripePost(a, n4Inv(a));
+    n4AssertActivePaid(a, 'after invoice.paid twice');
+    await stripePost(a, n4Done(a));
+    await stripePost(a, n4Done(a));
+    n4AssertActivePaid(a, 'after completion twice');
+    await stripePost(a, invoicePaid(a.n4.oid, a.n4.unit));
+    n4AssertActivePaid(a, 'after renewal');
+});
+
+test('N-4: a partial refund first, completion first, then invoice.paid: Premium and the perk stay on', async function () {
+    const a = await n4Order('partial');
+    await stripePost(a, n4Done(a));
+    await stripePost(a, n4Inv(a));
+    n4AssertActivePaid(a, 'partial, completion then invoice');
+});
+
+[['invoice first', true], ['completion first', false]].forEach(function (o) {
+    test('N-4: a normal purchase, ' + o[0] + ', grants once and turns the perk on once', async function () {
+        const a = await n4Order('none');
+        const first = o[1] ? n4Inv(a) : n4Done(a);
+        const second = o[1] ? n4Done(a) : n4Inv(a);
+        assert.strictEqual((await stripePost(a, first)).body.outcome, 'granted');
+        const out2 = (await stripePost(a, second)).body.outcome;
+        assert.ok(out2 === 'granted' || out2 === 'already_paid', 'second event outcome ' + out2);
+        n4AssertActivePaid(a, 'normal ' + o[0]);
+        const paidAt = a.db.store.get('premium_orders/' + a.n4.oid).paidAtMs;
+        const until = n4Ent(a).subscriptionUntilMs;
+        assert.strictEqual((await stripePost(a, first)).body.outcome, 'duplicate');
+        assert.strictEqual((await stripePost(a, second)).body.outcome, 'duplicate');
+        assert.strictEqual(a.db.store.get('premium_orders/' + a.n4.oid).paidAtMs, paidAt, 'paid once');
+        assert.strictEqual(n4Ent(a).subscriptionUntilMs, until, 'time not extended by repeats');
+        assert.strictEqual(rows(a, 'premium_review').filter(function (r) { return /^stripe_completed_after_/.test(r.reason); }).length, 0, 'no freeze review rows');
+    });
+});
+
+test('N-4: email-held purchase, full refund first, invoice.paid, completion, then claim by email: claimed account stays frozen', async function () {
+    const fi = {}, fs = {}, fss = {};
+    const b = setup({ invoices: fi, subs: fs, subSessions: fss });
+    const pr = await publicPost(b, { plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'ok-token' });
+    assert.strictEqual(pr.code, 200);
+    const order = Array.from(b.db.store.entries()).find(function (e) { return e[0].indexOf('premium_orders/') === 0; });
+    const oid = order[0].split('/')[1];
+    const f = subFixtures(oid, { invoiceMeta: true, sessionId: order[1].providerSessionId });
+    Object.assign(fi, f.invoices); Object.assign(fs, f.subs); Object.assign(fss, f.subSessions);
+    await stripePost(b, { id: 'evt_n4re', type: 'charge.refunded', livemode: false, data: { object: { id: 'ch_sub', refunded: true, amount_refunded: order[1].expectedTotalCents, invoice: 'in_sub000001', metadata: {} } } });
+    assert.strictEqual(b.db.store.get('premium_orders/' + oid).refundKind, 'full');
+    await stripePost(b, invoicePaid(oid, order[1].expectedTotalCents, { billing_reason: 'subscription_create' }));
+    await stripePost(b, completed(oid, order[1].providerSessionId, { amount_total: order[1].expectedTotalCents }));
+    const ek = premium.emailKey('buyer@example.com', FAKE_ENV.PREMIUM_HASH_KEY);
+    const held = b.db.store.get('premium_email_entitlements/' + ek);
+    assert.ok(held, 'held doc exists');
+    assert.strictEqual(held.frozen, true, 'held purchase frozen');
+    const c = await b.h.claimPremiumByEmail({}, ctx('buyer', { email: 'buyer@example.com' }));
+    assert.strictEqual(c.claimed, true);
+    const claimed = b.db.store.get('premium_entitlements/buyer');
+    assert.strictEqual(claimed.frozen, true, 'claim keeps frozen');
+    assert.strictEqual(premium.isPremiumActive(claimed, b.clock.now), false);
+    assert.strictEqual(paidLifetime.isPaidPremium(claimed, ADULT_RT1223, b.clock.now), false);
+});
+
+test('N-4: trial order, full refund first, then the $0 trial invoice, then completion: frozen', async function () {
+    const fi = {}, fs = {}, fss = {};
+    const a = setup({ config: { trialsEnabled: true, trialDays: 7 }, invoices: fi, subs: fs, subSessions: fss });
+    const out = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('new'));
+    const f = subFixtures(out.orderId, { invoiceMeta: true });
+    Object.assign(fi, f.invoices); Object.assign(fs, f.subs); Object.assign(fss, f.subSessions);
+    await stripePost(a, { id: 'evt_n4rt', type: 'charge.refunded', livemode: false, data: { object: { id: 'ch_sub', refunded: true, amount_refunded: 500, invoice: 'in_sub000001', metadata: {} } } });
+    assert.strictEqual(a.db.store.get('premium_orders/' + out.orderId).refundKind, 'full');
+    const r0 = (await stripePost(a, invoicePaid(out.orderId, 0, { billing_reason: 'subscription_create' }))).body.outcome;
+    await stripePost(a, completed(out.orderId, 'cs_test_1', { amount_total: 0, payment_status: 'no_payment_required' }));
+    const e = a.db.store.get('premium_entitlements/new');
+    assert.ok(e, 'trial invoice outcome ' + r0);
+    assert.strictEqual(e.frozen, true, 'trial grant frozen after full refund (invoice outcome ' + r0 + ')');
+    assert.strictEqual(premium.isPremiumActive(e, a.clock.now), false);
+});
+
+test('Prepaid exemption: expired prepaid time plus unpaid card grace is not paid Premium', function () {
+    const now = T0;
+    // Card subscription time (unpaid grace after a trial, no paid invoice proof) with prepaid time that already ended.
+    const e = { subscriptionUntilMs: now + 2 * 86400000, prepaidUntilMs: now - 86400000 };
+    assert.strictEqual(premium.isPremiumActive(e, now), true, 'Premium access itself continues');
+    assert.strictEqual(paidLifetime.cardPaidProven(e), false, 'expired prepaid time is not proof');
+    assert.strictEqual(paidLifetime.isPaidPremium(e, ADULT_RT1223, now), false, 'expired prepaid + unpaid card grace: not paid');
+    // Prepaid time that ended before the card time but is still in the future does not cover the card time either.
+    const e2 = { subscriptionUntilMs: now + 10 * 86400000, prepaidUntilMs: now + 86400000 };
+    assert.strictEqual(paidLifetime.isPaidPremium(e2, ADULT_RT1223, now), false, 'shorter prepaid time does not cover card time');
+    // Prepaid time covering the card time still counts.
+    const e3 = { subscriptionUntilMs: now + 2 * 86400000, prepaidUntilMs: now + 3 * 86400000 };
+    assert.strictEqual(paidLifetime.isPaidPremium(e3, ADULT_RT1223, now), true, 'prepaid covering card time is paid');
+    // Prepaid only, expired: not active, not paid.
+    assert.strictEqual(paidLifetime.isPaidPremium({ prepaidUntilMs: now - 1 }, ADULT_RT1223, now), false);
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }

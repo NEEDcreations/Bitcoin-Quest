@@ -1742,6 +1742,37 @@ function createPremiumHandlers(deps) {
         }
     }
 
+    // Red Team #322 N-4: a full refund or dispute that reached the order before
+    // any grant stamps the order (refundKind 'full' / disputedAtMs). Every path
+    // that grants or re-activates from that order checks the stamps with this
+    // one test: checkout completion (first grant), completion's already_paid
+    // branch, and invoice.paid (first grant, $0 trial invoice and renewals).
+    // A partial refund (refundKind 'partial') never freezes.
+    // An admin restore after the refund or dispute is respected: if the
+    // entitlement was restored at or after the stamp, it is not frozen again.
+    function orderFreezeReason(o) {
+        if (!o) return null;
+        return o.refundKind === 'full' ? 'charge.refunded' : (o.disputedAtMs ? 'charge.dispute.created' : null);
+    }
+    function orderFreezeApplies(o, ent) {
+        const reason = orderFreezeReason(o);
+        if (!reason) return null;
+        const stamp = Math.max(o.refundKind === 'full' ? (Number(o.refundedAtMs) || 0) : 0, Number(o.disputedAtMs) || 0);
+        if (ent && Number(ent.restoredAtMs) > 0 && Number(ent.restoredAtMs) >= stamp) return null;
+        return reason;
+    }
+    // Review row + admin alert, same as completion's own pre-freeze.
+    function noteOrderFreeze(tx, r, reason, o, orderId, event, sessionId) {
+        review(tx, 'stripe_completed_after_' + reason.replace(/\./g, '_'), { eventId: event.id, orderId: orderId, uid: o.uid || null, sessionId: sessionId || null, frozen: 1, via: event.type }, r.nowMs);
+        tx.set(ref('admin_notifications', newId()), {
+            type: 'premium_review',
+            text: 'Premium checkout completed after a ' + (reason === 'charge.refunded' ? 'full refund' : 'dispute') + ': perks frozen until review (order ' + orderId + ').',
+            uid: o.uid ? String(o.uid).slice(0, 4) + '\u2026' : null,
+            read: false,
+            createdAt: new Date(r.nowMs),
+        });
+    }
+
     // ---- Stripe webhook
     async function handleStripeEvent(event) {
         if (!event || typeof event.id !== 'string' || typeof event.type !== 'string') return { status: 400, outcome: 'bad_event' };
@@ -1804,11 +1835,21 @@ function createPremiumHandlers(deps) {
                     if (fpHash && !o.cardFpHash) patch.cardFpHash = fpHash;
                     if (customerId && !o.stripeCustomerId) patch.stripeCustomerId = customerId;
                     if (Object.keys(patch).length) tx.update(r.orderRef, patch);
+                    // N-4: invoice.paid may have marked the order paid before this
+                    // completion. If the order was fully refunded or disputed and
+                    // the entitlement is not frozen, freeze it now.
+                    const lateFreeze = r.ent.frozen === true ? null : orderFreezeApplies(o, r.ent);
+                    if (lateFreeze && r.entRef) {
+                        r.freezeReason = lateFreeze;
+                        writeEntitlement(tx, r);
+                        noteOrderFreeze(tx, r, lateFreeze, o, orderId, event, obj.id);
+                        return 'already_paid_frozen';
+                    }
                     return 'already_paid';
                 }
                 // Refunded in full or disputed before this completion landed:
                 // grant frozen, retire a Founders' seat, and open a review row.
-                const preFreeze = o.refundKind === 'full' ? 'charge.refunded' : (o.disputedAtMs ? 'charge.dispute.created' : null);
+                const preFreeze = orderFreezeApplies(o, r.ent);
                 if (preFreeze) {
                     r.freezeReason = preFreeze;
                     r.retireSeat = !!o.lifetime && o.seatRetired !== true;
@@ -1930,6 +1971,15 @@ function createPremiumHandlers(deps) {
                     return 'review';
                 }
                 const customerId = typeof obj.customer === 'string' ? obj.customer : (o.stripeCustomerId || null);
+                // N-4: a full refund or dispute stamped on the order before this
+                // invoice grants (or renews) means the grant is frozen, the same
+                // as completion. Checked inside this transaction on the order read.
+                const invFreeze = orderFreezeApplies(o, r.ent);
+                if (invFreeze) {
+                    const wasFrozen = r.ent.frozen === true;
+                    r.freezeReason = invFreeze;
+                    if (!wasFrozen) noteOrderFreeze(tx, r, invFreeze, o, orderId, event, o.providerSessionId || null);
+                }
                 const invoicePatch = { invoicesPaid: (Number(o.invoicesPaid) || 0) + 1, firstInvoiceId: o.firstInvoiceId || obj.id || null, trialInvoicePeriodEnd: periodEnd };
                 if (customerId && !o.stripeCustomerId) invoicePatch.stripeCustomerId = customerId;
                 // $0 trial opening invoice: must pass the shared trial gate.
