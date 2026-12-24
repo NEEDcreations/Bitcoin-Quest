@@ -1,249 +1,718 @@
 /**
- * handleTelegramReaction - Cloud Function for Telegram reaction webhook
- * Bridges Telegram message reactions to Global Chat
+ * handleTelegramWebhook - inbound Telegram -> Global Chat bridge, plus
+ * Phil's Telegram emoji reactions -> Global Chat reactions.
+ *
+ * Telegram delivers a bot's updates to ONE webhook URL. The live webhook for
+ * @GlobalChat_603BTC_bot points at the Cloudflare Worker chat-bridge, so this
+ * function receives nothing today. This handler takes over the Worker's
+ * inbound job (group messages and the broadcast channel) and adds reactions.
+ *
+ * Invariants:
+ * - X-Telegram-Bot-Api-Secret-Token is checked first; wrong/missing -> 200, no work.
+ * - Recovery-phrase check (seedGuard) runs on every inbound text path (text,
+ *   caption, reply quote, forwarded sender name, edits, channel posts,
+ *   sticker/animation captions) before any media download or write, fail closed.
+ * - Phil's posts get Phil's app uid only when his Telegram id is allow-listed in
+ *   config/telegram_mirror. Other members keep the Worker's tg_<id> identity.
+ *   Anonymous admins keep the Worker's identity (tg_<GroupAnonymousBot id>) and
+ *   never get Phil's uid. Only Phil's own (non-anonymous) reactions are counted.
+ * - Telegram-origin docs never carry telegramMsgId / telegramChatId, because
+ *   retractMirroredChat deletes the Telegram message of any doc that has
+ *   telegramMsgId once the doc is deleted or hidden. They carry tgMsgId only.
+ * - Transient failures (Firestore, config read, Telegram 429/5xx, network,
+ *   Storage) answer 500 so Telegram retries. Writes are idempotent.
+ * - Logs carry skip/result reasons only: no ids, names, message text or tokens.
+ *   Telegram file URLs contain the bot token and are never stored or logged.
  */
 
-const functions = require('firebase-functions');
 const functionsV1 = require('firebase-functions/v1');
 const admin = require('./firebaseAdmin.js');
 const crypto = require('crypto');
+const seedGuard = require('./seedGuard');
 const { adminToken, adminTokenSecret, tgBotToken, tgBotTokenSecret } = require('./sensitiveSecrets');
 const { runtimeSa } = require('./runtimeServiceAccounts');
 
-const db = admin.firestore();
 const CHAT_COLLECTION = 'global_chat';
+const CONFIG_DOC_PATH = 'config/telegram_mirror';
+const DEFAULT_CHAT_ID = '-1003827558565';
+const BROADCAST_CHANNEL_ID = '-1003745860336';
+const GROUP_ANONYMOUS_BOT_ID = '1087968824';
+const DEFAULT_STORAGE_BUCKET = 'bitcoin-education-archive.firebasestorage.app';
+const MAX_TEXT_LEN = 2000;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+// chatTelegramMirror.js MAX_BATCH_ITEMS: most docs one Telegram message can carry.
+const MAX_BATCH_DOCS = 30;
+const ALLOWED_UPDATES = ['message', 'edited_message', 'channel_post', 'message_reaction', 'message_reaction_count'];
+const CONFIG_CACHE_TTL_MS = 60 * 1000;
+const DOC_IMAGE_MIMES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 
-// Read at call time. Bound secrets are process.env only on functions that list them.
-function webhookSecret() {
-    return process.env.TG_WEBHOOK_SECRET || '';
+let _configCache = { at: 0, value: null };
+
+class TransientError extends Error {
+    constructor(reason) {
+        super(reason);
+        this.transient = true;
+        this.reason = reason;
+    }
 }
 
-/**
- * [VULN-6 FIX] Verify the X-Telegram-Bot-Api-Secret-Token header.
- *
- * Telegram sends the raw secret_token value in this header — it is NOT
- * an HMAC signature. The old verifyTelegramSignature helper was incorrectly
- * doing an HMAC comparison and also short-circuited when secret was falsy
- * (pass-through when unconfigured). Both problems are fixed here:
- *   - Use timing-safe comparison of the raw header value vs the stored secret
- *   - Return false (not true) when the secret is not configured — force-fail
- *     open rather than fail-open
- */
-function verifyWebhookSecret(req) {
-    const expected = webhookSecret();
-    if (!expected) {
-        // Secret not configured — reject all requests rather than silently accept
-        console.error('[TG_WEBHOOK] TG_WEBHOOK_SECRET not set — rejecting all incoming requests');
-        return false;
-    }
-    const header = req.headers['x-telegram-bot-api-secret-token'] || '';
-    if (!header) return false;
+function getDb(deps) { return (deps && deps.db) || admin.firestore(); }
+function getStorageBucket(deps) {
+    if (deps && deps.bucket) return deps.bucket;
+    return admin.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET || DEFAULT_STORAGE_BUCKET);
+}
+function getFetch(deps) {
+    if (deps && deps.fetch) return deps.fetch;
+    if (typeof fetch === 'function') return fetch;
+    return require('node-fetch');
+}
+function getFieldValue(deps) { return (deps && deps.FieldValue) || admin.firestore.FieldValue; }
+function getTimestamp(deps) { return (deps && deps.Timestamp) || admin.firestore.Timestamp; }
+function webhookSecret(env) { return ((env || process.env).TG_WEBHOOK_SECRET || ''); }
+function botToken(env) {
+    if (env && Object.prototype.hasOwnProperty.call(env, 'TG_BOT_TOKEN')) return env.TG_BOT_TOKEN || '';
+    return tgBotToken();
+}
+
+function safeTimingEqual(a, b) {
     try {
-        // timingSafeEqual requires equal-length buffers
-        const a = Buffer.from(header);
-        const b = Buffer.from(expected);
-        if (a.length !== b.length) return false;
-        return crypto.timingSafeEqual(a, b);
+        const ba = Buffer.from(String(a));
+        const bb = Buffer.from(String(b));
+        if (ba.length !== bb.length) return false;
+        return crypto.timingSafeEqual(ba, bb);
     } catch (e) {
         return false;
     }
 }
 
+function verifyWebhookSecret(req, env) {
+    const expected = webhookSecret(env);
+    if (!expected) {
+        console.error('[TG_WEBHOOK] TG_WEBHOOK_SECRET not set, rejecting all incoming requests');
+        return false;
+    }
+    const header = (req.headers && req.headers['x-telegram-bot-api-secret-token']) || '';
+    if (!header) return false;
+    return safeTimingEqual(header, expected);
+}
+
+function parseAllowedIds(raw) {
+    const out = new Set();
+    const list = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/);
+    for (const item of list) {
+        const s = String(item == null ? '' : item).trim();
+        if (/^\d+$/.test(s)) out.add(s);
+    }
+    return out;
+}
+
 /**
- * Main webhook handler (HTTP)
+ * Config from config/telegram_mirror (60 s cache). A missing doc means "no
+ * Phil mapping" (other members still bridge under tg_<id>). A FAILED read
+ * throws TransientError and is never cached, so it can't look like a skip.
  */
-// TG_WEBHOOK_SECRET is the existing Cloud Secret. This handler does not read the bot token.
-exports.handleTelegramReaction = functionsV1.runWith({ secrets: ['TG_WEBHOOK_SECRET'], serviceAccount: runtimeSa('handleTelegramWebhook') }).https.onRequest(async (req, res) => {
-    // Only accept POST
+async function loadBridgeConfig(deps) {
+    const env = (deps && deps.env) || process.env;
+    const now = (deps && typeof deps.now === 'number') ? deps.now : Date.now();
+    const useCache = !(deps && deps.skipConfigCache);
+    if (useCache && _configCache.value && (now - _configCache.at) < CONFIG_CACHE_TTL_MS) return _configCache.value;
+
+    let docData = {};
+    try {
+        const snap = await getDb(deps).doc(CONFIG_DOC_PATH).get();
+        if (snap && snap.exists) docData = snap.data() || {};
+    } catch (e) {
+        throw new TransientError('config_read_failed');
+    }
+    const cfg = {
+        chatId: String(env.TG_CHAT_ID || docData.chatId || '').trim() || DEFAULT_CHAT_ID,
+        philTelegramIds: parseAllowedIds(docData.philTelegramIds || docData.allowedUserIds || docData.philTelegramId),
+        philAppUid: String(docData.philAppUid || '').trim(),
+        philDisplayName: String(docData.philDisplayName || '').trim(),
+    };
+    if (useCache) _configCache = { at: now, value: cfg };
+    return cfg;
+}
+
+function isPhilUser(user, cfg) {
+    if (!user || user.is_bot === true || !cfg) return false;
+    if (!cfg.philAppUid || !cfg.philTelegramIds || cfg.philTelegramIds.size === 0) return false;
+    const id = user.id != null ? String(user.id) : '';
+    return /^\d+$/.test(id) && cfg.philTelegramIds.has(id);
+}
+
+function isAnonymousAdminPost(msg) {
+    if (!msg || !msg.sender_chat) return false;
+    const from = msg.from || {};
+    return String(from.id) === GROUP_ANONYMOUS_BOT_ID || from.username === 'GroupAnonymousBot'
+        || String(msg.sender_chat.id) === String(msg.chat && msg.chat.id);
+}
+
+/**
+ * Who a group message is shown as. Returns null to skip.
+ */
+function resolveSender(msg, cfg, env) {
+    const tok = botToken(env);
+    const botId = tok && tok.includes(':') ? tok.split(':')[0] : '';
+    const from = msg.from || null;
+    if (from && botId && String(from.id) === botId) return null;
+    if (isAnonymousAdminPost(msg)) {
+        // Same identity the Worker used: never Phil's app uid.
+        return { uid: 'tg_' + (from && from.id != null ? String(from.id) : 'anon'), name: 'Telegram', userTag: from && from.username ? '@' + from.username : '', phil: false };
+    }
+    if (!from || from.id == null || from.is_bot === true) return null;
+    if (isPhilUser(from, cfg)) {
+        return { uid: cfg.philAppUid, name: cfg.philDisplayName || displayName(from), userTag: from.username ? '@' + from.username : '', phil: true };
+    }
+    return { uid: 'tg_' + String(from.id), name: displayName(from), userTag: from.username ? '@' + from.username : '', phil: false };
+}
+
+function displayName(from) {
+    let n = (from && from.first_name) || 'User';
+    if (from && from.last_name) n += ' ' + from.last_name;
+    return String(n).slice(0, 80);
+}
+
+function containsSeedPhrase(fields) {
+    try {
+        if (!seedGuard || typeof seedGuard.hasSeedPhrase !== 'function') return true;
+        const parts = [];
+        for (const f of (fields || [])) {
+            const s = String(f == null ? '' : f).trim();
+            if (!s) continue;
+            if (seedGuard.hasSeedPhrase(s)) return true;
+            parts.push(s);
+        }
+        if (parts.length > 1 && seedGuard.hasSeedPhrase(parts.join(' '))) return true;
+        return false;
+    } catch (e) {
+        return true;
+    }
+}
+
+function deterministicDocId(chatId, messageId) {
+    const cleanChat = String(chatId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    const cleanMsg = String(messageId || '').replace(/[^0-9]/g, '');
+    if (!cleanChat || !cleanMsg) return '';
+    return 'tg_' + cleanChat + '_' + cleanMsg;
+}
+
+// Outbound copies look like "[Global] Name: text" (chatTelegramMirror.js) or
+// "[GGs] Name: text". Older bridge copies started with "[🌐".
+function isEchoText(text) {
+    const t = String(text || '').trim();
+    if (!t) return false;
+    return /^\[(?:🌐|Global\]|GGs\])/.test(t);
+}
+
+function isValidEmoji(emoji) {
+    if (typeof emoji !== 'string' || !emoji || emoji.length > 10) return false;
+    return !/[<>"'\\&;(){}]/.test(emoji);
+}
+
+function reactionToEmoji(reaction) {
+    if (!reaction) return null;
+    if (reaction.emoji) return isValidEmoji(reaction.emoji) ? reaction.emoji : null;
+    if (reaction.custom_emoji_id) return '🎨';
+    if (reaction.type === 'paid') return '⭐';
+    return null;
+}
+
+/**
+ * Media the Worker handled: photo, image document, animation (GIF/MP4), sticker.
+ * Returns { fileId, kind: 'image'|'gif', ... } or { skip } for unsupported docs.
+ */
+function extractMediaSpec(msg) {
+    if (Array.isArray(msg.photo) && msg.photo.length > 0) {
+        const photo = msg.photo[msg.photo.length - 1];
+        if (photo && photo.file_id) {
+            if (Number(photo.file_size || 0) > MAX_IMAGE_BYTES) return { permanent: 'photo_too_big' };
+            return { fileId: photo.file_id, kind: 'image', fallbackExt: 'jpg', fallbackMime: 'image/jpeg' };
+        }
+    }
+    if (msg.document && msg.document.file_id) {
+        const mime = String(msg.document.mime_type || '').toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(DOC_IMAGE_MIMES, mime)) return { permanent: 'document_type_not_supported' };
+        if (Number(msg.document.file_size || 0) > MAX_IMAGE_BYTES) return { permanent: 'document_too_big' };
+        return { fileId: msg.document.file_id, kind: 'image', fallbackExt: DOC_IMAGE_MIMES[mime], fallbackMime: mime };
+    }
+    if (msg.animation && msg.animation.file_id) {
+        if (Number(msg.animation.file_size || 0) > MAX_IMAGE_BYTES) return { permanent: 'animation_too_big' };
+        return { fileId: msg.animation.file_id, kind: 'gif', fallbackExt: 'mp4', fallbackMime: 'video/mp4' };
+    }
+    if (msg.sticker && msg.sticker.file_id) {
+        if (msg.sticker.is_animated || msg.sticker.is_video) return { stickerText: '(sticker: ' + (msg.sticker.emoji || '🎭') + ')' };
+        return { fileId: msg.sticker.file_id, kind: 'image', fallbackExt: 'webp', fallbackMime: 'image/webp', stickerEmoji: msg.sticker.emoji || '' };
+    }
+    return null;
+}
+
+function mimeFor(ext, fallback, kind) {
+    const e = String(ext || '').toLowerCase();
+    if (kind === 'gif') return e === 'gif' ? 'image/gif' : 'video/mp4';
+    if (e === 'png') return 'image/png';
+    if (e === 'webp') return 'image/webp';
+    if (e === 'gif') return 'image/gif';
+    if (e === 'jpg' || e === 'jpeg') return 'image/jpeg';
+    return fallback || 'image/jpeg';
+}
+
+function httpRetryable(status) {
+    const s = Number(status) || 0;
+    return s === 0 || s === 408 || s === 429 || s >= 500;
+}
+
+/**
+ * Download from Telegram and store in Firebase Storage. Returns
+ * { url } or { permanent: reason }. Throws TransientError on retryable failures.
+ */
+async function uploadTelegramMedia(spec, chatId, messageId, deps) {
+    const token = botToken((deps && deps.env) || process.env);
+    if (!token) throw new TransientError('bot_token_missing');
+    const fetchImpl = getFetch(deps);
+    let filePath;
+    try {
+        const metaRes = await fetchImpl('https://api.telegram.org/bot' + token + '/getFile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ file_id: spec.fileId }),
+        });
+        const meta = metaRes ? await metaRes.json().catch(() => null) : null;
+        if (!metaRes || !metaRes.ok || !meta || !meta.ok) {
+            const status = metaRes ? metaRes.status : 0;
+            if (httpRetryable(status)) throw new TransientError('getfile_retryable');
+            // Telegram answers 400 "file is too big" for files over 20 MB.
+            return { permanent: 'getfile_rejected' };
+        }
+        filePath = meta.result && meta.result.file_path;
+    } catch (e) {
+        if (e instanceof TransientError) throw e;
+        throw new TransientError('getfile_network');
+    }
+    if (!filePath || typeof filePath !== 'string' || filePath.includes('..')) return { permanent: 'bad_file_path' };
+
+    let buf;
+    try {
+        const fileRes = await fetchImpl('https://api.telegram.org/file/bot' + token + '/' + filePath);
+        if (!fileRes || !fileRes.ok) {
+            const status = fileRes ? fileRes.status : 0;
+            if (httpRetryable(status)) throw new TransientError('download_retryable');
+            return { permanent: 'download_rejected' };
+        }
+        const arr = await fileRes.arrayBuffer();
+        buf = Buffer.from(arr || new ArrayBuffer(0));
+    } catch (e) {
+        if (e instanceof TransientError) throw e;
+        throw new TransientError('download_network');
+    }
+    if (buf.length === 0) return { permanent: 'empty_file' };
+    if (buf.length > MAX_IMAGE_BYTES) return { permanent: 'file_too_big' };
+
+    const rawExt = String(filePath).split('.').pop().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ext = (rawExt && rawExt.length <= 5) ? rawExt : spec.fallbackExt;
+    const contentType = mimeFor(ext, spec.fallbackMime, spec.kind);
+    const cleanChat = String(chatId || '').replace(/[^A-Za-z0-9_-]/g, '');
+    const cleanMsg = String(messageId || '').replace(/[^0-9]/g, '');
+    const objectPath = 'chat-images/tg/' + cleanChat + '_' + cleanMsg + '.' + ext;
+    const downloadToken = crypto.randomUUID();
+    try {
+        const bucket = getStorageBucket(deps);
+        await bucket.file(objectPath).save(buf, {
+            resumable: false,
+            contentType: contentType,
+            metadata: { metadata: { firebaseStorageDownloadTokens: downloadToken } },
+        });
+        const bucketName = bucket.name || DEFAULT_STORAGE_BUCKET;
+        return { url: 'https://firebasestorage.googleapis.com/v0/b/' + bucketName + '/o/' + encodeURIComponent(objectPath) + '?alt=media&token=' + downloadToken };
+    } catch (e) {
+        throw new TransientError('storage_write_failed');
+    }
+}
+
+// Reply quotes: strip the outbound prefix so the quote shows the real author.
+function extractReplyInfo(msg) {
+    const r = msg && msg.reply_to_message;
+    if (!r) return null;
+    let replyName = (r.from && (r.from.first_name || r.from.username)) || 'User';
+    let replyText = String(r.text || r.caption || '').trim();
+    const m = replyText.match(/^\[(?:Global|GGs)\]\s+([^\n:]{1,80}):\s*([\s\S]*)$/)
+        || replyText.match(/^\[🌐\s+([^\]\n]+)\]\s*\n?([\s\S]*)$/);
+    if (m) {
+        replyName = m[1].trim();
+        let body = m[2].trim();
+        const ctx = body.match(/^↩️\s+[^\n]+\n\n([\s\S]*)$/);
+        if (ctx) body = ctx[1].trim();
+        replyText = body;
+    }
+    return { replyToName: String(replyName).slice(0, 60), replyToText: String(replyText).slice(0, 100) };
+}
+
+function forwardSenderName(msg) {
+    const fo = msg && msg.forward_origin;
+    return (fo && (fo.sender_user_name || (fo.sender_user && (fo.sender_user.first_name || fo.sender_user.username)) || (fo.chat && fo.chat.title) || (fo.sender_chat && fo.sender_chat.title)))
+        || (msg && msg.forward_sender_name) || '';
+}
+
+function logSkip(reason) { console.log('[TG_WEBHOOK] skipped: ' + reason); }
+
+async function createOnce(db, docRef, docData) {
+    let created = false;
+    try {
+        await db.runTransaction(async (tx) => {
+            const snap = await tx.get(docRef);
+            if (snap && snap.exists) return;
+            tx.set(docRef, docData);
+            created = true;
+        });
+    } catch (e) {
+        throw new TransientError('chat_write_failed');
+    }
+    return created;
+}
+
+async function readDoc(ref) {
+    try { return await ref.get(); } catch (e) { throw new TransientError('chat_read_failed'); }
+}
+
+/**
+ * Build media + text for a message. Returns { text, imageUrl, gifUrl, drop } .
+ */
+async function resolveContent(msg, chatId, deps) {
+    let text = String(msg.text || msg.caption || '').trim();
+    const spec = extractMediaSpec(msg);
+    let imageUrl = null;
+    let gifUrl = null;
+    if (spec && spec.stickerText) {
+        if (!text) text = spec.stickerText;
+        return { text, imageUrl, gifUrl };
+    }
+    if (spec) {
+        let res;
+        if (spec.permanent) res = { permanent: spec.permanent };
+        else res = await uploadTelegramMedia(spec, chatId, msg.message_id, deps);
+        if (res.url) {
+            if (spec.kind === 'gif') gifUrl = res.url; else imageUrl = res.url;
+            if (!text && spec.stickerEmoji) text = spec.stickerEmoji;
+        } else {
+            console.warn('[TG_WEBHOOK] media dropped: ' + res.permanent);
+        }
+    }
+    return { text, imageUrl, gifUrl };
+}
+
+async function handleIncomingMessage(msg, deps) {
+    if (!msg || !msg.chat || msg.message_id == null) { logSkip('malformed'); return { skipped: 'malformed' }; }
+    if (msg.new_chat_members || msg.left_chat_member || msg.new_chat_participant || msg.left_chat_participant
+        || msg.group_chat_created || msg.migrate_to_chat_id || msg.pinned_message) {
+        logSkip('service'); return { skipped: 'service' };
+    }
+    if (msg.is_automatic_forward) { logSkip('auto_forward'); return { skipped: 'auto_forward' }; }
+    if (msg.forward_origin && msg.forward_origin.type === 'channel') { logSkip('channel_forward'); return { skipped: 'channel_forward' }; }
+    if (msg.sender_chat && String(msg.sender_chat.id) === BROADCAST_CHANNEL_ID) { logSkip('broadcast_copy'); return { skipped: 'broadcast_copy' }; }
+
+    const cfg = await loadBridgeConfig(deps);
+    if (String(msg.chat.id) !== String(cfg.chatId)) { logSkip('wrong_chat'); return { skipped: 'wrong_chat' }; }
+
+    const sender = resolveSender(msg, cfg, (deps && deps.env) || process.env);
+    if (!sender) { logSkip('sender_skipped'); return { skipped: 'sender_skipped' }; }
+
+    const rawText = String(msg.text || msg.caption || '').trim();
+    if (isEchoText(rawText)) { logSkip('echo_prefix'); return { skipped: 'echo_prefix' }; }
+    if (rawText && /^\/[a-zA-Z]/.test(rawText)) { logSkip('bot_command'); return { skipped: 'bot_command' }; }
+
+    const replyInfo = extractReplyInfo(msg);
+    if (containsSeedPhrase([
+        sender.name,
+        rawText,
+        replyInfo ? replyInfo.replyToName : '',
+        replyInfo ? replyInfo.replyToText : '',
+        forwardSenderName(msg),
+    ])) {
+        logSkip('seed_guard'); return { skipped: 'seed_guard' };
+    }
+
+    const docId = deterministicDocId(msg.chat.id, msg.message_id);
+    if (!docId) { logSkip('bad_doc_id'); return { skipped: 'bad_doc_id' }; }
+    const db = getDb(deps);
+    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
+    const existing = await readDoc(docRef);
+    if (existing && existing.exists) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+
+    const content = await resolveContent(msg, msg.chat.id, deps);
+    if (!content.text && !content.imageUrl && !content.gifUrl) { logSkip('empty_or_media_unavailable'); return { skipped: 'empty_or_media_unavailable' }; }
+
+    const Timestamp = getTimestamp(deps);
+    const tsDate = typeof msg.date === 'number' && msg.date > 0 ? new Date(msg.date * 1000) : new Date();
+    // Same shape the Worker wrote, plus nothing that lets retractMirroredChat
+    // delete the original Telegram post.
+    const docData = {
+        text: content.text.slice(0, MAX_TEXT_LEN),
+        name: sender.name,
+        userTag: sender.userTag || '',
+        uid: sender.uid,
+        ts: Timestamp && typeof Timestamp.fromDate === 'function' ? Timestamp.fromDate(tsDate) : tsDate,
+        source: 'telegram',
+        tgMsgId: Number(msg.message_id),
+        isNachoAuto: false,
+    };
+    if (content.imageUrl) docData.imageUrl = content.imageUrl;
+    if (content.gifUrl) docData.gifUrl = content.gifUrl;
+    if (msg.media_group_id) docData.tgMediaGroupId = String(msg.media_group_id).slice(0, 64);
+    if (replyInfo) {
+        docData.replyToName = replyInfo.replyToName;
+        docData.replyToText = replyInfo.replyToText;
+    }
+    const created = await createOnce(db, docRef, docData);
+    if (!created) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    console.log('[TG_WEBHOOK] bridged inbound message, image:', !!content.imageUrl, 'gif:', !!content.gifUrl, 'phil:', !!sender.phil);
+    return { created: true };
+}
+
+/**
+ * Broadcast channel -> Global Chat (one way), same as the Worker's handleBroadcastPost.
+ */
+async function handleBroadcastPost(post, deps) {
+    if (!post || !post.chat || post.message_id == null) { logSkip('malformed_channel_post'); return { skipped: 'malformed_channel_post' }; }
+    if (String(post.chat.id) !== BROADCAST_CHANNEL_ID) { logSkip('other_channel'); return { skipped: 'other_channel' }; }
+    const rawText = String(post.text || post.caption || '').trim();
+    const name = '📢 603BTC Updates';
+    if (containsSeedPhrase([name, rawText, forwardSenderName(post)])) { logSkip('seed_guard_channel'); return { skipped: 'seed_guard_channel' }; }
+    const docId = deterministicDocId(post.chat.id, post.message_id);
+    if (!docId) { logSkip('bad_doc_id'); return { skipped: 'bad_doc_id' }; }
+    const db = getDb(deps);
+    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
+    const existing = await readDoc(docRef);
+    if (existing && existing.exists) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    const content = await resolveContent(post, post.chat.id, deps);
+    const text = content.text || (content.imageUrl || content.gifUrl ? '📢 [Image]' : '');
+    if (!text) { logSkip('empty_channel_post'); return { skipped: 'empty_channel_post' }; }
+    const Timestamp = getTimestamp(deps);
+    const tsDate = typeof post.date === 'number' && post.date > 0 ? new Date(post.date * 1000) : new Date();
+    const docData = {
+        text: text.slice(0, MAX_TEXT_LEN),
+        name: name,
+        uid: 'tg_broadcast',
+        ts: Timestamp && typeof Timestamp.fromDate === 'function' ? Timestamp.fromDate(tsDate) : tsDate,
+        source: 'telegram',
+        tgMsgId: Number(post.message_id),
+        isNachoAuto: false,
+    };
+    if (content.imageUrl) docData.imageUrl = content.imageUrl;
+    if (content.gifUrl) docData.gifUrl = content.gifUrl;
+    const created = await createOnce(db, docRef, docData);
+    if (!created) { logSkip('duplicate'); return { skipped: 'duplicate' }; }
+    console.log('[TG_WEBHOOK] bridged broadcast post, image:', !!content.imageUrl);
+    return { created: true };
+}
+
+/**
+ * Edited Telegram message/caption: update the bridged copy if it exists.
+ * Seed check on the new text and caption, fail closed (leave the old text).
+ */
+async function handleEditedMessage(msg, deps) {
+    if (!msg || !msg.chat || msg.message_id == null) return { skipped: 'malformed' };
+    const isBroadcast = String(msg.chat.id) === BROADCAST_CHANNEL_ID;
+    const cfg = await loadBridgeConfig(deps);
+    if (!isBroadcast && String(msg.chat.id) !== String(cfg.chatId)) { logSkip('wrong_chat_edit'); return { skipped: 'wrong_chat_edit' }; }
+    const rawText = String(msg.text || msg.caption || '').trim();
+    if (containsSeedPhrase([rawText])) { logSkip('seed_guard_edit'); return { skipped: 'seed_guard_edit' }; }
+    if (isEchoText(rawText)) { logSkip('echo_prefix_edit'); return { skipped: 'echo_prefix_edit' }; }
+    const docId = deterministicDocId(msg.chat.id, msg.message_id);
+    const db = getDb(deps);
+    const docRef = db.collection(CHAT_COLLECTION).doc(docId);
+    const snap = await readDoc(docRef);
+    if (!snap || !snap.exists) { logSkip('edit_not_bridged'); return { skipped: 'edit_not_bridged' }; }
+    const data = snap.data() || {};
+    if (data.source !== 'telegram') { logSkip('edit_not_bridged'); return { skipped: 'edit_not_bridged' }; }
+    if (!rawText && !(data.imageUrl || data.gifUrl)) { logSkip('edit_empty'); return { skipped: 'edit_empty' }; }
+    const FieldValue = getFieldValue(deps);
+    try {
+        await docRef.update({
+            text: rawText.slice(0, MAX_TEXT_LEN),
+            editCount: FieldValue && typeof FieldValue.increment === 'function' ? FieldValue.increment(1) : ((data.editCount || 0) + 1),
+        });
+    } catch (e) {
+        throw new TransientError('edit_write_failed');
+    }
+    console.log('[TG_WEBHOOK] applied Telegram edit');
+    return { updated: true };
+}
+
+/**
+ * Find the Global Chat docs a Telegram message maps to:
+ *  - Telegram-origin: deterministic doc id (group or broadcast channel).
+ *  - Global-origin: docs whose telegramMsgId == id (string), same chat when
+ *    telegramChatId is stored. Batched sends store no telegramMsgId, so a
+ *    reaction on a batched Telegram message finds nothing.
+ */
+async function findMappedChatDocs(db, chatId, messageId) {
+    const direct = deterministicDocId(chatId, messageId);
+    if (direct) {
+        const ref = db.collection(CHAT_COLLECTION).doc(direct);
+        const snap = await readDoc(ref);
+        if (snap && snap.exists) return [ref];
+    }
+    let q;
+    try {
+        q = await db.collection(CHAT_COLLECTION).where('telegramMsgId', '==', String(messageId)).limit(MAX_BATCH_DOCS + 1).get();
+    } catch (e) {
+        throw new TransientError('mapping_read_failed');
+    }
+    const refs = [];
+    for (const d of (q && q.docs) || []) {
+        const data = d.data() || {};
+        if (data.source === 'telegram') continue;
+        if (data.telegramChatId && String(data.telegramChatId) !== String(chatId)) continue;
+        refs.push(d.ref);
+    }
+    if (refs.length) return refs.slice(0, MAX_BATCH_DOCS);
+
+    // Older Telegram-origin docs written by the Worker carry tgMsgId (number).
+    const numId = Number(messageId);
+    if (Number.isFinite(numId)) {
+        let legacy;
+        try {
+            legacy = await db.collection(CHAT_COLLECTION).where('tgMsgId', '==', numId).limit(5).get();
+        } catch (e) {
+            throw new TransientError('mapping_read_failed');
+        }
+        for (const d of (legacy && legacy.docs) || []) {
+            const data = d.data() || {};
+            if (data.source === 'telegram') refs.push(d.ref);
+        }
+    }
+    return refs.slice(0, 1);
+}
+
+function applyReactionChange(reactions, oldList, newList, uid) {
+    const out = {};
+    for (const k of Object.keys(reactions || {})) out[k] = Array.isArray(reactions[k]) ? reactions[k].slice() : [];
+    for (const r of (Array.isArray(oldList) ? oldList : [])) {
+        const emoji = reactionToEmoji(r);
+        if (emoji && out[emoji]) {
+            out[emoji] = out[emoji].filter((u) => u !== uid);
+            if (out[emoji].length === 0) delete out[emoji];
+        }
+    }
+    for (const r of (Array.isArray(newList) ? newList : [])) {
+        const emoji = reactionToEmoji(r);
+        if (!emoji) continue;
+        if (!out[emoji]) out[emoji] = [];
+        if (!out[emoji].includes(uid)) out[emoji].push(uid);
+    }
+    return out;
+}
+
+async function handleMessageReaction(ru, deps) {
+    if (!ru || !ru.chat || ru.message_id == null) return { skipped: 'malformed' };
+    const cfg = await loadBridgeConfig(deps);
+    const inGroup = String(ru.chat.id) === String(cfg.chatId);
+    const inBroadcast = String(ru.chat.id) === BROADCAST_CHANNEL_ID;
+    if (!inGroup && !inBroadcast) { logSkip('wrong_chat_reaction'); return { skipped: 'wrong_chat_reaction' }; }
+    // Only Phil, posting as himself. Anonymous admins (actor_chat) and other users never count.
+    if (!isPhilUser(ru.user, cfg)) { logSkip('reaction_sender_not_phil'); return { skipped: 'reaction_sender_not_phil' }; }
+
+    const db = getDb(deps);
+    let refs = await findMappedChatDocs(db, ru.chat.id, ru.message_id);
+    if (!refs.length) {
+        // The reaction can arrive before the outbound mirror stamps telegramMsgId.
+        const wait = (deps && typeof deps.raceRetryMs === 'number') ? deps.raceRetryMs : 1500;
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+        refs = await findMappedChatDocs(db, ru.chat.id, ru.message_id);
+    }
+    if (!refs.length) { logSkip('reaction_no_mapping'); return { skipped: 'reaction_no_mapping' }; }
+
+    const uid = cfg.philAppUid;
+    try {
+        await db.runTransaction(async (tx) => {
+            const snaps = [];
+            for (const ref of refs) snaps.push(await tx.get(ref));
+            snaps.forEach((snap, i) => {
+                if (!snap || !snap.exists) return;
+                const data = snap.data() || {};
+                tx.update(refs[i], { reactions: applyReactionChange(data.reactions || {}, ru.old_reaction, ru.new_reaction, uid) });
+            });
+        });
+    } catch (e) {
+        throw new TransientError('reaction_write_failed');
+    }
+    console.log('[TG_WEBHOOK] applied Phil reaction to docs:', refs.length);
+    return { updated: refs.length };
+}
+
+async function processUpdate(update, deps) {
+    if (!update || typeof update !== 'object') return { skipped: 'empty_update' };
+    if (update.message) return handleIncomingMessage(update.message, deps);
+    if (update.channel_post) return handleBroadcastPost(update.channel_post, deps);
+    if (update.edited_message) return handleEditedMessage(update.edited_message, deps);
+    if (update.edited_channel_post) return handleEditedMessage(update.edited_channel_post, deps);
+    if (update.message_reaction) return handleMessageReaction(update.message_reaction, deps);
+    if (update.message_reaction_count) { logSkip('anonymous_reaction_count'); return { skipped: 'anonymous_reaction_count' }; }
+    return { skipped: 'unsupported_update' };
+}
+
+exports.handleTelegramReaction = functionsV1.runWith({
+    secrets: ['TG_WEBHOOK_SECRET', tgBotTokenSecret],
+    serviceAccount: runtimeSa('handleTelegramWebhook'),
+}).https.onRequest(async (req, res) => {
     if (req.method !== 'POST') {
         res.status(405).send('Method not allowed');
         return;
     }
-
-    // [VULN-6 FIX] Verify Telegram secret token before processing anything
     if (!verifyWebhookSecret(req)) {
         console.warn('[TG_WEBHOOK] Rejected: missing or invalid X-Telegram-Bot-Api-Secret-Token');
-        // Return 200 to prevent Telegram from retrying (legit Telegram will always
-        // include the token; a 200 for invalid requests avoids leaking info about
-        // whether the endpoint exists).
         res.status(200).send('OK');
         return;
     }
-
     try {
-        const update = req.body;
-
-        // Handle message_reaction updates
-        if (update.message_reaction) {
-            await handleMessageReaction(update.message_reaction);
-        }
-
-        // Handle message_reaction_count updates (anonymous counts)
-        if (update.message_reaction_count) {
-            await handleReactionCount(update.message_reaction_count);
-        }
-
+        await processUpdate(req.body);
         res.status(200).send('OK');
     } catch (err) {
-        console.error('[TG_WEBHOOK] Error:', err);
-        res.status(200).send('OK');
+        // Transient: answer 500 so Telegram redelivers. Writes are idempotent.
+        const reason = err && err.transient ? err.reason : 'unexpected_error';
+        console.error('[TG_WEBHOOK] transient failure, asking Telegram to retry: ' + reason);
+        res.status(500).send('Retry');
     }
 });
 
 /**
- * Handle message_reaction update from Telegram
- */
-async function handleMessageReaction(reactionUpdate) {
-    const { message_id, user, actor_chat, old_reaction, new_reaction } = reactionUpdate;
-
-    const msgsQuery = await db.collection(CHAT_COLLECTION)
-        .where('telegramMsgId', '==', message_id.toString())
-        .limit(1)
-        .get();
-
-    if (msgsQuery.empty) {
-        console.log('[TG_WEBHOOK] No matching Global Chat message for telegramMsgId:', message_id);
-        return;
-    }
-
-    const msgDoc = msgsQuery.docs[0];
-    const msgData = msgDoc.data();
-    const reactions = msgData.reactions || {};
-
-    // Build a unique ID for this Telegram user
-    const tgUserId = user ? `tg:${user.id}` : (actor_chat ? `tg_chat:${actor_chat.id}` : 'tg:unknown');
-
-    // Process removed reactions (old_reaction)
-    if (old_reaction && Array.isArray(old_reaction)) {
-        for (const react of old_reaction) {
-            const emoji = reactionToEmoji(react);
-            if (emoji && reactions[emoji]) {
-                reactions[emoji] = reactions[emoji].filter(uid => uid !== tgUserId);
-                if (reactions[emoji].length === 0) delete reactions[emoji];
-            }
-        }
-    }
-
-    // Process added reactions (new_reaction)
-    if (new_reaction && Array.isArray(new_reaction)) {
-        for (const react of new_reaction) {
-            const emoji = reactionToEmoji(react);
-            if (emoji) {
-                if (!reactions[emoji]) reactions[emoji] = [];
-                if (!reactions[emoji].includes(tgUserId)) reactions[emoji].push(tgUserId);
-            }
-        }
-    }
-
-    await msgDoc.ref.update({ reactions });
-    console.log('[TG_WEBHOOK] Updated reactions for message:', msgDoc.id, 'reactions:', Object.keys(reactions));
-}
-
-/**
- * Handle message_reaction_count (anonymous reactions, just counts)
- */
-async function handleReactionCount(countUpdate) {
-    const { message_id, reactions: tgReactions } = countUpdate;
-
-    const msgsQuery = await db.collection(CHAT_COLLECTION)
-        .where('telegramMsgId', '==', message_id.toString())
-        .limit(1)
-        .get();
-
-    if (msgsQuery.empty) return;
-
-    const msgDoc = msgsQuery.docs[0];
-    const msgData = msgDoc.data();
-    const currentReactions = msgData.reactions || {};
-
-    for (const react of (tgReactions || [])) {
-        const emoji = reactionToEmoji(react.type);
-        if (emoji && react.total_count > 0) {
-            const countUsers = currentReactions[emoji] || [];
-            const anonCount = react.total_count;
-            const hasAnon = countUsers.some(u => u.startsWith('tg:anon:'));
-            if (hasAnon) {
-                const realUsers = countUsers.filter(u => !u.startsWith('tg:'));
-                for (let i = 0; i < anonCount; i++) realUsers.push(`tg:anon:${i}`);
-                currentReactions[emoji] = realUsers;
-            }
-        }
-    }
-
-    await msgDoc.ref.update({ reactions: currentReactions });
-}
-
-/**
- * Convert Telegram reaction type to emoji string
- */
-function reactionToEmoji(reaction) {
-    if (!reaction) return null;
-    if (reaction.emoji) return reaction.emoji;
-    if (reaction.custom_emoji_id) return '🎨';
-    if (reaction.type === 'paid') return '⭐';
-    return '👍';
-}
-
-/**
- * setTelegramWebhook - HTTP endpoint to (re-)register the webhook with Telegram.
- *
- * [VULN-6 FIX] Now:
- *   1. Requires x-admin-token header (same pattern as other admin CFs).
- *      A ?token= query parameter is rejected with 400 and never checked.
- *   2. Passes secret_token in the setWebhook call so Telegram signs all
- *      future updates with X-Telegram-Bot-Api-Secret-Token
+ * setTelegramWebhook - re-points the bot webhook. Running it as written moves
+ * the webhook OFF the chat-bridge Worker and onto this function.
+ * Admin token in x-admin-token only. Sends secret_token.
  */
 exports.setTelegramWebhook = functionsV1.runWith({
     secrets: ['TG_WEBHOOK_SECRET', tgBotTokenSecret, adminTokenSecret],
     serviceAccount: runtimeSa('setTelegramWebhook'),
 }).https.onRequest(async (req, res) => {
-    // [VULN-6 FIX] Require admin token to prevent anyone from re-pointing the webhook.
-    // Header only. A ?token= query string lands in request logs, browser
-    // history and proxies, so it is refused outright and never compared.
     if (req.query && Object.prototype.hasOwnProperty.call(req.query, 'token')) {
         res.status(400).json({ error: 'Send the admin token in the x-admin-token header, not the URL' });
         return;
     }
     const provided = req.headers['x-admin-token'] || '';
     const expectedAdmin = adminToken();
-    // [SECURITY FIX] Timing-safe comparison — prevents timing oracle on admin token
-    const _tse = (a, b) => { const ea = Buffer.from(String(a)); const eb = Buffer.from(String(b)); if (ea.length !== eb.length) return false; return require('crypto').timingSafeEqual(ea, eb); };
-    if (!expectedAdmin || !_tse(provided, expectedAdmin)) {
+    if (!expectedAdmin || !safeTimingEqual(provided, expectedAdmin)) {
         res.status(403).json({ error: 'Forbidden' });
         return;
     }
-
-    const botToken = tgBotToken();
-    if (!botToken) {
+    const token = tgBotToken();
+    if (!token) {
         res.status(500).send('TG_BOT_TOKEN not configured');
         return;
     }
     const hookSecret = webhookSecret();
     if (!hookSecret) {
-        res.status(500).send('TG_WEBHOOK_SECRET not configured — run: firebase functions:secrets:set TG_WEBHOOK_SECRET');
+        res.status(500).send('TG_WEBHOOK_SECRET not configured');
         return;
     }
-
     const projectId = process.env.GCLOUD_PROJECT || 'bitcoin-education-archive';
-    const region = 'us-central1';
-    const functionUrl = `https://${region}-${projectId}.cloudfunctions.net/handleTelegramWebhook`;
-
+    const functionUrl = 'https://us-central1-' + projectId + '.cloudfunctions.net/handleTelegramWebhook';
     try {
-        const fetch = require('node-fetch');
-
-        // [VULN-6 FIX] Include secret_token so Telegram signs every update
-        const tgRes = await fetch('https://api.telegram.org/bot' + botToken + '/setWebhook', {
+        const tgRes = await getFetch()('https://api.telegram.org/bot' + token + '/setWebhook', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                url: functionUrl,
-                allowed_updates: ['message_reaction', 'message_reaction_count'],
-                secret_token: hookSecret
-            })
+            body: JSON.stringify({ url: functionUrl, allowed_updates: ALLOWED_UPDATES, secret_token: hookSecret }),
         });
-
         const result = await tgRes.json();
-        // Omit token from log
         console.log('[setTelegramWebhook] Result:', result.ok, result.description);
         res.json({ success: result.ok, result, webhookUrl: functionUrl });
     } catch (err) {
@@ -251,3 +720,25 @@ exports.setTelegramWebhook = functionsV1.runWith({
         res.status(500).json({ error: 'Webhook registration failed' });
     }
 });
+
+exports._internal = {
+    ALLOWED_UPDATES,
+    TransientError,
+    verifyWebhookSecret,
+    loadBridgeConfig,
+    isPhilUser,
+    resolveSender,
+    containsSeedPhrase,
+    deterministicDocId,
+    isEchoText,
+    reactionToEmoji,
+    extractMediaSpec,
+    extractReplyInfo,
+    handleIncomingMessage,
+    handleBroadcastPost,
+    handleEditedMessage,
+    handleMessageReaction,
+    findMappedChatDocs,
+    processUpdate,
+    resetConfigCache: () => { _configCache = { at: 0, value: null }; },
+};

@@ -5757,6 +5757,7 @@ exports.onChatMessageCreated = onDocumentCreated({
         // Skip bot/nacho/system messages so the counter reflects real users
         if (data.uid === 'nacho-bot' || data.uid === 'system') return null;
         if (data.isNachoAuto === true) return null;
+        if (data.source === 'telegram') return null;
         if (data.uid && String(data.text || '').trim()) {
             await grantServerTickets(data.uid, 'daily_chat_ticket');
         }

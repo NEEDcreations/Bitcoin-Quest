@@ -65,7 +65,7 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     deleteAccount: { id: 'fn-delete-account', extra: ['auth', 'storage'] },
     flushTelegramMirror: { id: 'fn-flush-telegram-mirror', extra: [] },
     getFaucetStats: { id: 'fn-get-faucet-stats', extra: [] },
-    handleTelegramWebhook: { id: 'fn-handle-telegram-webhook', extra: [] },
+    handleTelegramWebhook: { id: 'fn-handle-telegram-webhook', extra: ['storage'] },
     investigateUsers: { id: 'fn-investigate-users', extra: ['auth'] },
     onAnnouncementsTelegram: { id: 'fn-on-announcements-telegram', extra: [] },
     onAnnouncementsTelegramDeleted: { id: 'fn-on-ann-tg-deleted', extra: [] },
