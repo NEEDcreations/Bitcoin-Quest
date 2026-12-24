@@ -2112,7 +2112,7 @@ test('Portal config script: promotion codes and plan switching off; test keys on
     assert.strictEqual(pricing.normalizeConfig({ stripePortalConfigId: 'bad id' }).stripePortalConfigId, null);
     assert.strictEqual(pricing.normalizeConfig({ stripePortalConfigId: 'bpc_1AbCdEf' }).stripePortalConfigId, 'bpc_1AbCdEf');
 });
-test('No BTCPay on staging: secrets unbound and webhook not exported there; live binds them', async function () {
+test('No BTCPay on staging or live (card-only launch): secrets unbound and webhook not exported; PREMIUM_BTCPAY=on binds them', async function () {
     const fv1 = require(require.resolve('firebase-functions/v1', { paths: [path.join(__dirname, '..', 'functions')] }));
     const names = function (fn) { return ((fn.__endpoint && fn.__endpoint.secretEnvironmentVariables) || []).map(function (x) { return x.key; }).sort(); };
     const prev = process.env.PREMIUM_BTCPAY;
@@ -2132,18 +2132,25 @@ test('No BTCPay on staging: secrets unbound and webhook not exported there; live
         delete process.env.FIREBASE_CONFIG;
         process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
         const on = premium.bindPremium(fv1, { db: {}, admin: {} });
-        assert.ok(names(on.createPremiumCheckout).indexOf('BTCPAY_API_KEY') !== -1);
+        assert.strictEqual(names(on.createPremiumCheckout).indexOf('BTCPAY_API_KEY'), -1, 'live card-only launch binds no BTCPay secret');
+        assert.strictEqual(on.premiumBtcpayWebhook, undefined);
+        delete process.env.GCLOUD_PROJECT;
+        process.env.PREMIUM_BTCPAY = 'on';
+        const onForced = premium.bindPremium(fv1, { db: {}, admin: {} });
+        assert.ok(names(onForced.createPremiumCheckout).indexOf('BTCPAY_API_KEY') !== -1);
+        assert.ok(onForced.premiumBtcpayWebhook);
+        delete process.env.PREMIUM_BTCPAY;
         delete process.env.GCLOUD_PROJECT;
         process.env.PREMIUM_BTCPAY = 'off';
         const off = premium.bindPremium(fv1, { db: {}, admin: {} });
         assert.deepStrictEqual(names(off.createPremiumCheckout), ['PREMIUM_HASH_KEY', 'STRIPE_SECRET_KEY']);
         assert.strictEqual(names(off.premiumPublicCheckout).indexOf('BTCPAY_URL'), -1);
         assert.strictEqual(off.premiumBtcpayWebhook, undefined);
-        assert.ok(on.premiumBtcpayWebhook);
-        assert.ok(names(on.premiumBtcpayWebhook).indexOf('BTCPAY_API_KEY') !== -1);
+        assert.ok(names(onForced.premiumBtcpayWebhook).indexOf('BTCPAY_API_KEY') !== -1);
         assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: 'bitcoin-quest-staging' }), true);
         assert.strictEqual(premium.btcpayOff({ FIREBASE_CONFIG: JSON.stringify({ projectId: 'bitcoin-quest-staging' }) }), true);
-        assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: 'bitcoin-education-archive' }), false);
+        assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: 'bitcoin-education-archive' }), true);
+        assert.strictEqual(premium.btcpayOff({ FIREBASE_CONFIG: JSON.stringify({ projectId: 'bitcoin-education-archive' }) }), true);
         assert.strictEqual(premium.btcpayOff({}), false);
         delete process.env.PREMIUM_BTCPAY;
         process.env.GCLOUD_PROJECT = 'bitcoin-quest-staging';
@@ -3453,6 +3460,36 @@ test('T-3: dispute before the grant, completion first: stays frozen', async func
     const e = n4Ent(a);
     assert.strictEqual(e.frozen, true, 'frozen');
     assert.strictEqual(premium.isPremiumActive(e, a.clock.now), false);
+});
+
+test('Card-only launch: on the live project bitcoin stays closed even if settings open it', async function () {
+    const prevP = process.env.GCLOUD_PROJECT;
+    const prevB = process.env.PREMIUM_BTCPAY;
+    try {
+        delete process.env.PREMIUM_BTCPAY;
+        process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
+        const a = setup({ config: { lightningEnabled: true, btcpayHost: 'btcpay.example.test' } });
+        for (const plan of ['yearly', 'founders']) {
+            await rejects(a.h.createPremiumCheckout({ plan: plan, rail: 'lightning' }, ctx('old')), 'lightning_closed');
+        }
+        const pub = await publicPost(a, { plan: 'yearly', rail: 'lightning', email: 'buyer@example.com', turnstileToken: 'ok-token' });
+        assert.notStrictEqual(pub.code, 200, 'public bitcoin order refused');
+        assert.strictEqual(Object.keys(a.btcInvoices).length, 0, 'no BTCPay invoice created');
+        const st = await a.h.getPremiumStatus({}, ctx('old'));
+        assert.strictEqual(st.lightningOpen, false);
+        assert.strictEqual(st.btcpayHost, null);
+        assert.ok(st.offers.length > 0 && st.offers.every(function (o) { return o.rail === 'card'; }), 'card offers only');
+        const card = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('new'));
+        assert.ok(card.url && card.url.indexOf('https://checkout.stripe.test/') === 0, 'card checkout still opens');
+        // Later: PREMIUM_BTCPAY=on (with the BTCPay secrets bound) opens bitcoin again.
+        process.env.PREMIUM_BTCPAY = 'on';
+        const b = setup({ config: { lightningEnabled: true, btcpayHost: 'btcpay.example.test' } });
+        const st2 = await b.h.getPremiumStatus({}, ctx('old'));
+        assert.strictEqual(st2.lightningOpen, true);
+    } finally {
+        if (prevP === undefined) delete process.env.GCLOUD_PROJECT; else process.env.GCLOUD_PROJECT = prevP;
+        if (prevB === undefined) delete process.env.PREMIUM_BTCPAY; else process.env.PREMIUM_BTCPAY = prevB;
+    }
 });
 
 (async function () {
