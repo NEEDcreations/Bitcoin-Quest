@@ -2238,6 +2238,22 @@ function _copy(parent, title, explain) {
     return mid;
 }
 
+// The sender's name on a key from a peer opens their profile. Keys with no
+// saved sender id keep the plain text title.
+function _tagKeySender(copy, stack) {
+    var title = copy && copy.children ? copy.children[0] : null;
+    var senderUid = stack && stack.items[0] ? stack.items[0].sentBy : '';
+    if (!title || !senderUid || !stack.sender) return;
+    if (typeof window.appendUsernameTag !== 'function' || typeof window.usernameTagUidOk !== 'function' || !window.usernameTagUidOk(senderUid)) return;
+    _installPeopleStacking();
+    title.textContent = String(stack.label || '?') + _times(stack.items.length) + ' from ';
+    var tag = window.appendUsernameTag(title, stack.sender, senderUid, { style: 'color:inherit;' });
+    if (tag) {
+        tag.className = 'notranslate';
+        tag.setAttribute('translate', 'no');
+    }
+}
+
 window.renderKeysAndCiphersPanel = async function(container) {
     var el = typeof container === 'string' ? document.getElementById(container) : container;
     if (!el) return;
@@ -2510,11 +2526,12 @@ function _paintKeysAndCiphers(el, data, satsOff, peerCount) {
         card.appendChild(lab);
         var phrase = _stackPhrase(stack.label, stack.items.length, stack.sender || 'a peer');
         var hasCipher = (cipherGroups[stack.label] || []).length > 0;
-        _copy(card,
+        var copy = _copy(card,
             phrase,
             hasCipher
                 ? 'You have the ' + stack.label + ' key! Open the ' + stack.label + ' cipher above.'
                 : 'Hold this until you get a ' + stack.label + ' cipher from a gift.');
+        _tagKeySender(copy, stack);
         if (!satsOff && hasCipher) {
             var open = _btn('Open ' + stack.label, 'linear-gradient(135deg,#34d399,#10b981)');
             open.className = 'cipher-open-btn';
@@ -2999,6 +3016,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     if (!ids.length) { _toast('Pick a key first'); return; }
     var uid = _getUid();
     var peers = [];
+    var peerData = null;
     var matchWait = Promise.race([
         _loadPeerMatches(false),
         new Promise(function(r) { setTimeout(function() { r(null); }, 2500); }),
@@ -3006,6 +3024,7 @@ window.showPeerPickerForKeys = async function(keyIds) {
     try {
         var doc = await db.collection('users').doc(uid).get();
         var list = (doc.exists && doc.data().peers) || [];
+        peerData = (doc.exists && doc.data().peerData) || null;
         var profiles = await Promise.all(list.slice(0, 40).map(function(p) {
             return db.collection('public_profiles').doc(p).get().then(function(s) {
                 return { uid: p, name: s.exists ? (s.data().username || s.data().displayName || 'Bitcoiner') : 'Bitcoiner' };
@@ -3056,6 +3075,14 @@ window.showPeerPickerForKeys = async function(keyIds) {
         function paintPeer() {
             _emptyEl(b);
             b.appendChild(_peerNameEl(p.name, 'span'));
+            var bond = typeof window.peerPartnershipText === 'function' ? window.peerPartnershipText(p.uid, peerData) : '';
+            if (bond) {
+                var bondEl = document.createElement('span');
+                bondEl.className = 'kc-peer-bond';
+                bondEl.style.cssText = 'display:block;font-size:0.72rem;font-weight:600;color:#cbd5e1;margin-top:2px;';
+                bondEl.textContent = bond;
+                b.appendChild(bondEl);
+            }
             if (p.needs && p.needs.length) {
                 var tag = document.createElement('span');
                 tag.className = 'kc-match kc-peer-needs';

@@ -10435,14 +10435,9 @@ function accountDeleteRowHtml(user) {
         html += '<style>#signalLiveNews::-webkit-scrollbar{display:none;}</style>';
 
         // Featured deep dives
-        var signalPosts = [
-            { date: 'Feb 26, 2026', title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But energy IS the point.', channel: 'pow-vs-pos' },
-            { date: 'Feb 19, 2026', title: 'The Great Definancialization', snippet: 'Why we don\'t need thousands of stocks if we have one form of hard money.', channel: 'problems-of-money' },
-            { date: 'Feb 12, 2026', title: 'The 21 Million Cap is Inviolate', snippet: 'Even if every miner wanted to change the supply, they couldn\'t.', channel: 'scarce' }
-        ];
+        var signalPosts = window.btcDeepDives(3);
         signalPosts.forEach(function(n) {
             html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:10px;text-align:left;">' +
-                '<div style="font-size:0.65rem;color:var(--accent);font-weight:800;margin-bottom:4px;">' + n.date.toUpperCase() + '</div>' +
                 '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;margin-bottom:4px;">' + n.title + '</div>' +
                 '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.4;margin-bottom:8px;">' + n.snippet + '</div>' +
                 '<button onclick="hideUsernamePrompt();go(\'' + n.channel + '\')" style="padding:6px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">📖 Read →</button></div>';
@@ -10474,13 +10469,7 @@ function accountDeleteRowHtml(user) {
             '<button onclick="localStorage.setItem(\'btc_ticker_enabled\',localStorage.getItem(\'btc_ticker_enabled\')===\'true\'?\'false\':\'true\');showSettingsPage(\'signal\');" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (_sigTickerOn ? '#22c55e' : 'var(--bg-side)') + ';color:' + (_sigTickerOn ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (_sigTickerOn ? 'ON' : 'OFF') + '</button></div>';
 
         // Curated editorial + live news from ticker
-        var signalPosts = [
-            { date: 'Feb 26, 2026', title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But Gigi explains why energy IS the point - PoW converts real-world resources into unforgeable security.', channel: 'pow-vs-pos' },
-            { date: 'Feb 19, 2026', title: 'The Great Definancialization', snippet: 'Parker Lewis breaks down why we don\'t need thousands of stocks, bonds, and derivatives if we have one form of hard money that can\'t be debased.', channel: 'problems-of-money' },
-            { date: 'Feb 12, 2026', title: 'The 21 Million Cap is Inviolate', snippet: 'Why even if every miner in the world wanted to change the supply, they couldn\'t. The users run the rules.', channel: 'scarce' },
-            { date: 'Feb 5, 2026', title: 'Not Your Keys, Not Your Coins', snippet: 'After another exchange collapse, the importance of self-custody has never been clearer. Here\'s how to take control.', channel: 'self-custody' },
-            { date: 'Jan 29, 2026', title: 'The Halving: Scarcity You Can Verify', snippet: 'Every 210,000 blocks, the supply issuance gets cut in half. No vote. No committee. Just code.', channel: 'difficulty-adjustment' }
-        ];
+        var signalPosts = window.btcDeepDives(5);
 
         // Live Signal headlines from ticker (newsletter-data.json)
         html += '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:700;">📡 Live Signals</div>';
@@ -10495,7 +10484,6 @@ function accountDeleteRowHtml(user) {
 
         signalPosts.forEach(function(n) {
             html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:12px;text-align:left;">' +
-                '<div style="font-size:0.7rem;color:var(--accent);font-weight:800;margin-bottom:4px;">' + n.date.toUpperCase() + '</div>' +
                 '<div style="color:var(--heading);font-weight:700;font-size:1rem;margin-bottom:6px;">' + n.title + '</div>' +
                 '<div style="color:var(--text-muted);font-size:0.85rem;line-height:1.5;margin-bottom:10px;">' + n.snippet + '</div>' +
                 '<button onclick="hideUsernamePrompt();go(\'' + n.channel + '\')" style="padding:8px 16px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">📖 Read in Archive →</button>' +
@@ -11969,7 +11957,7 @@ function accountDeleteRowHtml(user) {
                         var _reqName = String(d.fromUsername || 'Bitcoiner');
                         _reqName = (typeof escapeHtml === 'function') ? escapeHtml(_reqName) : _reqName.replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
                         reqHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">' +
-                            '<span style="font-size:0.85rem;">🧡 ' + _reqName + '</span>' +
+                            '<button type="button" data-peer-action="profile" data-peer-uid="' + _reqFrom + '" title="View profile" style="min-width:0;padding:4px 0;background:none;border:none;color:var(--text);font-size:0.85rem;text-align:left;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;overflow-wrap:anywhere;cursor:pointer;font-family:inherit;">🧡 ' + _reqName + '</button>' +
                             '<div style="display:flex;gap:6px;">' +
                             '<button type="button" data-peer-action="accept-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
                             '<button type="button" data-peer-action="decline-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
@@ -12049,6 +12037,8 @@ function accountDeleteRowHtml(user) {
                         if (pLastStr) summaryParts.push(pLastStr);
                         summaryParts.push(pLvl.emoji + ' ' + pLvl.name);
                         if (pStreak > 0) summaryParts.push('🔥 ' + pStreak + 'd');
+                        var _bond = typeof window.peerPartnershipText === 'function' ? window.peerPartnershipText(puid, userData.peerData) : '';
+                        if (_bond) summaryParts.push('🤝 ' + _bond);
                         var summaryText = summaryParts.join(' · ');
                         var _sendLabel = _keysSentToday ? '🔑 Sent today' : '🔑 Send keys';
                         var _sendStyle = _keysSentToday
@@ -12733,6 +12723,22 @@ function _pasteFieldFallback(field) {
     try { document.execCommand('paste'); } catch(e) {}
     if (typeof showToast === 'function') showToast('📋 Field ready - tap and hold, then tap Paste', 5000);
 }
+
+// Featured Deep Dives in The Weekly Signal. These articles are not dated news,
+// so they show no date. The list moves on by one every Monday (UTC).
+window.btcDeepDives = function(count, now) {
+    var pool = [
+        { title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But Gigi explains why energy IS the point - PoW converts real-world resources into unforgeable security.', channel: 'pow-vs-pos' },
+        { title: 'The Great Definancialization', snippet: 'Parker Lewis breaks down why we don\'t need thousands of stocks, bonds, and derivatives if we have one form of hard money that can\'t be debased.', channel: 'problems-of-money' },
+        { title: 'The 21 Million Cap is Inviolate', snippet: 'Why even if every miner in the world wanted to change the supply, they couldn\'t. The users run the rules.', channel: 'scarce' },
+        { title: 'Not Your Keys, Not Your Coins', snippet: 'Bitcoin left on an exchange is only a promise. Here\'s how to take control.', channel: 'self-custody' },
+        { title: 'The Halving: Scarcity You Can Verify', snippet: 'Every 210,000 blocks, the supply issuance gets cut in half. No vote. No committee. Just code.', channel: 'difficulty-adjustment' }
+    ];
+    // Day 4 after the Unix epoch was a Monday.
+    var week = Math.floor((Math.floor((now == null ? Date.now() : now) / 86400000) - 4) / 7);
+    var start = ((week % pool.length) + pool.length) % pool.length;
+    return pool.slice(start).concat(pool.slice(0, start)).slice(0, count);
+};
 
 // Load Signal live news content
 window.loadSignalContent = function() {

@@ -86,20 +86,63 @@
 <div class="hero">
   <div class="hero-icon">🦌⚡</div>
   <h1>Patch Notes</h1>
-  <p class="hero-version" id="pnAppVersion" data-sw-cache="v2883">App version <span id="pnAppVersionNum">v2883</span></p>
+  <p class="hero-version" id="pnAppVersion" data-sw-cache="v2888">App version <span id="pnAppVersionNum">v2888</span></p>
   <p class="sub">What changed, one week at a time</p>
 </div>
 
 <div class="container">
   <p class="intro">Newest week first. Each week is named for its biggest change. Open one for the highlights.</p>
 
-  <details class="patch" id="week-2026-12-20" open style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
+  <details class="patch" id="week-2026-12-24" open style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
     <summary class="patch-header" style="background:linear-gradient(135deg,rgba(247,147,26,0.08),transparent);">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Holiday Cards and Profile Upgrades</h2>
+        <div class="patch-date">December 23–24, 2026</div>
+      </div>
+      <div class="patch-badge">Latest</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Holiday week cards on Home: a small card on your first visit from December 24 to 26 and December 28 to 31 says, &quot;Busy week? One short lesson keeps you moving. Your progress is saved.&quot; On January 1, a card says, &quot;New year, first quest. Pick up where you left off.&quot; Each card shows once, and Not now closes it.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Citadel Spark has a new banner, and Timechain TV's guide now shows a locked Channel 22 called [REDACTED].</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Raid damage from activities like trivia, quests, chat, referrals and Timechain TV now also counts toward your all-time raid total.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">On desktop, the bottom of the right-hand side column is no longer cut off while the price ticker is showing.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Profiles get more useful: tap a profile picture to see it full size, edit your own profile right from your profile, and see a Badge progress section with Nearly Completed, showing how much more you need for the next tier of each badge.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Three lessons are corrected: the self-custody lesson now warns about the Coldcard seed flaw, and the nodes and scarcity lessons are updated.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV adds new videos, including kids and family videos, and skips videos that no longer play. The Orange Pill channel's Coldcard guides are removed.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Keys and ciphers: sending a key, or opening a cipher from Inventory, no longer leaves the app stuck until you refresh. When you have several ciphers to open, the Next button stays after the second one.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Chat stays open when you close a profile, Rules or a DM you opened from it, including after viewing a profile picture. The back arrow in a DM takes you back to the DMs tab.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho can go anywhere on your screen again. If you like him along the bottom, turn on Keep Nacho at the bottom in Settings, and his question box stays visible there.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The partnership level-up pop-up shows once for each new level, instead of every time the app opens, and stays until you close it.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The community stats on Home are no longer counted twice.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Smaller fixes: the Home leaderboard card now reads Leaderboard/Badges, the Bitcoin Beats artist window keeps the App Profile inside its card, the badge and chat flair pickers open above Settings, and a peer request you sent stays marked Sent.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark with basic parts open to everyone, Bitcoin Quest Premium and Guilds in Factions. Also on the way: a Satoshi's Favor list of who hashed in the last window.</div></div>
+    </div>
+  </details>
+
+  <!-- Coming soon sits under the Latest entry. Fill #pnUpcomingList with a JSON
+       array of strings (or { "text": "..." } objects) to publish items. Leave
+       the array empty to keep this section hidden. When adding a new Latest
+       week, keep this block directly under that entry, or the page script will
+       move it there. Set data-version="vNNNN" on a details.patch when that
+       week's service worker pin is recorded; omit it when the pin is unknown. -->
+  <script type="application/json" id="pnUpcomingList">["Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.", "Citadel Spark arrives January 3, 2027. Anyone can start collecting the basic Citadel parts that day, and Premium unlocks the bigger ones. Building opens later.", "Bitcoin Quest Premium opens January 3, 2027, with Premium checkout, Premium perks, Epoch Passes (cosmetics and Embers) and a public Roadmap.", "Guilds come to Factions on January 3, 2027: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.", "Satoshi's Favor adds a list of who hashed in the last window.", "A Genesis Day whitepaper theme for January 3, if it passes its final preview.", "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.", "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."]</script>
+  <section class="patch coming-soon" id="comingSoonPatch" hidden>
+    <div class="patch-header">
+      <div>
+        <h2 class="coming-soon-title">Coming soon</h2>
+      </div>
+      <div class="patch-badge coming">Coming soon</div>
+    </div>
+    <div class="patch-body" id="comingSoonBody"></div>
+  </section>
+
+  <details class="patch" id="week-2026-12-20">
+    <summary class="patch-header">
       <div style="flex:1;">
         <h2 class="patch-title" style="font-size:1.35rem;">Pepe Stack and UTXO Hero</h2>
         <div class="patch-date">December 20, 2026</div>
       </div>
-      <div class="patch-badge">Latest</div>
+      <div class="patch-badge prev">Previous</div>
     </summary>
     <div class="patch-body">
       <div class="item"><span class="tag feat">NEW</span><div class="item-text">Two new top XP ranks sit above Satoshi: Pepe Stack at 2,100,000 XP, and UTXO Hero at 21,000,000 XP as the new highest rank.</div></div>
@@ -134,23 +177,6 @@
       <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark, Premium checkout and perks, Guilds in Factions, and a Genesis Day theme if it passes its final preview.</div></div>
     </div>
   </details>
-
-  <!-- Coming soon sits under the Latest entry. Fill #pnUpcomingList with a JSON
-       array of strings (or { "text": "..." } objects) to publish items. Leave
-       the array empty to keep this section hidden. When adding a new Latest
-       week, keep this block directly under that entry, or the page script will
-       move it there. Set data-version="vNNNN" on a details.patch when that
-       week's service worker pin is recorded; omit it when the pin is unknown. -->
-  <script type="application/json" id="pnUpcomingList">["Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.", "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.", "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.", "Guilds come to Factions: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.", "A Genesis Day whitepaper theme for January 3, if it passes its final preview.", "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.", "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."]</script>
-  <section class="patch coming-soon" id="comingSoonPatch" hidden>
-    <div class="patch-header">
-      <div>
-        <h2 class="coming-soon-title">Coming soon</h2>
-      </div>
-      <div class="patch-badge coming">Coming soon</div>
-    </div>
-    <div class="patch-body" id="comingSoonBody"></div>
-  </section>
 
   <details class="patch" id="week-2026-12-17">
     <summary class="patch-header">

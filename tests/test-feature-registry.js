@@ -589,6 +589,17 @@ test('every surface declares modes', function () {
     assert.ok(liteTitles.indexOf('Set Up Your Wallet') !== -1);
 });
 
+test('ELI5 alone opens the help card, ELI5 plus a topic does not', function () {
+    ['eli5', 'ELI5', 'what is eli5', 'what is ELI5 mode', 'can you explain like I\'m 5', 'explain like im 5', 'turn on eli5'].forEach(function (q) {
+        const hit = reg.resolveNachoFeature(q);
+        assert.ok(hit && hit.featureId === 'eli5', q + ' got ' + (hit && hit.featureId));
+    });
+    ['ELI5 Bitcoin', 'eli5 mining', 'eli5 wallets', 'explain like I\'m 5 how mining works', 'ELI5 what is a UTXO', 'explain like im 5 bitcoin'].forEach(function (q) {
+        const hit = reg.resolveNachoFeature(q);
+        assert.ok(!hit || hit.featureId !== 'eli5', q + ' opened the help card');
+    });
+});
+
 test('changed files parse', function () {
     ['features.registry.js', 'quests.js', 'nacho-qa.js', 'app.js', 'global-chat.js', 'sw.js', 'workers/nacho-search/worker.js'].forEach(function (file) {
         execFileSync(process.execPath, ['--check', path.join(root, file)], { stdio: 'pipe' });

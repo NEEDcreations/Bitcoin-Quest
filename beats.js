@@ -4948,6 +4948,51 @@ function _v4vRow(name, sats, status, detail) {
     };
 })();
 
+// Credit line for Internet Archive tracks: artist, license, and source.
+// Creative Commons licenses ask for this wherever the track is shown.
+window._beatsArchiveCredit = function(track) {
+    if (!track || track.source !== 'archive.org') return null;
+    var lic = String(track.archiveLicense || '').match(/^https?:\/\/(?:www\.)?creativecommons\.org\/licenses\/([a-z-]+)\/(\d\.\d)\/(?:([a-z]{2})\/)?$/i);
+    var src = String(track.sourceUrl || '').match(/^https?:\/\/(?:www\.)?archive\.org\/details\/[A-Za-z0-9._-]+$/i);
+    return {
+        artist: String(track.artist || track.authorName || 'Unknown'),
+        license: lic ? 'CC ' + lic[1].toUpperCase() + ' ' + lic[2] + (lic[3] ? ' ' + lic[3].toUpperCase() : '') : '',
+        licenseUrl: lic ? lic[0].replace(/^http:/i, 'https:') : '',
+        sourceUrl: src ? src[0].replace(/^http:/i, 'https:') : ''
+    };
+};
+(function() {
+    var _orig = window.beatsShowTrackDetail;
+    window.beatsShowTrackDetail = function(idx) {
+        _orig(idx);
+        var credit = window._beatsArchiveCredit(window._beatsQueue && window._beatsQueue[idx]);
+        var overlay = document.getElementById('beatsDetailOverlay');
+        var inner = credit && overlay ? overlay.querySelector('[style*="background:var(--bg-side"]') : null;
+        if (!inner) return;
+        function link(text, url) {
+            if (!url) return document.createTextNode(text);
+            var a = document.createElement('a');
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.style.color = 'var(--accent)';
+            a.textContent = text;
+            return a;
+        }
+        var line = document.createElement('div');
+        line.id = 'beatsArchiveCredit';
+        line.style.cssText = 'text-align:center;color:var(--text-muted);font-size:0.72rem;line-height:1.5;margin-top:12px;overflow-wrap:anywhere;';
+        var who = (typeof beatsCensor === 'function') ? beatsCensor(credit.artist) : credit.artist;
+        line.appendChild(document.createTextNode('Music by ' + who + ' \u00B7 '));
+        if (credit.license) {
+            line.appendChild(link(credit.license, credit.licenseUrl));
+            line.appendChild(document.createTextNode(' \u00B7 '));
+        }
+        line.appendChild(link('Internet Archive', credit.sourceUrl));
+        inner.appendChild(line);
+    };
+})();
+
 // Add ⚡ V4V badge to track list cards
 (function() {
     var _origRender = window._beatsRenderTrackCard;

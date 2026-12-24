@@ -2614,8 +2614,7 @@ window._presentBubbleQuiz = function(q) {
         '<div style="color:var(--text);font-size:0.8rem;margin-bottom:8px;">' + q.question + '</div>';
     var opts = q.options || [];
     for (var qi = 0; qi < opts.length; qi++) {
-        var isRight = qi === q.answer;
-        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this,' + isRight + ')" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
+        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this)" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
     }
     quizHtml += '<button type="button" onclick="event.stopPropagation();if(window.btcDismissBubbleQuiz)window.btcDismissBubbleQuiz(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 10px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
     window._btcBubbleQuiz = q;
@@ -2636,8 +2635,16 @@ window._presentBubbleQuiz = function(q) {
     return false;
 };
 
-window.nachoBubbleQuizAnswer = function(btn, correct) {
-    if (correct && window._btcBubbleQuiz) window._btcBubbleQuizAwarded = String(window._btcBubbleQuiz.question || '');
+// The right answer stays in memory, never in the buttons. The server still grades the XP claim.
+window.nachoBubbleQuizAnswer = function(btn) {
+    var quiz = window._btcBubbleQuiz;
+    if (!quiz) return;
+    var choiceOf = function(b) {
+        try { return decodeURIComponent(b.getAttribute('data-a') || ''); } catch (e) { return ''; }
+    };
+    var rightAnswer = String((quiz.options || [])[quiz.answer] || '');
+    var correct = !!rightAnswer && choiceOf(btn) === rightAnswer;
+    if (correct) window._btcBubbleQuizAwarded = String(quiz.question || '');
     // Track for daily challenge
     try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_quiz_done_' + _t, 'true'); } catch(e) {}
 
@@ -2658,16 +2665,10 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         // Show result text
         var result = document.createElement('div');
         result.style.cssText = 'margin-top:6px;font-size:0.8rem;font-weight:700;color:#22c55e;';
-        result.textContent = '✅ Correct! +5 pts';
+        result.textContent = '✅ Correct!';
         container.appendChild(result);
         // awardPoints() fires its own toast on CF success — don't double-toast here.
-        var _quizQ = '';
-        var _quizA = '';
-        try {
-            _quizQ = decodeURIComponent(btn.getAttribute('data-q') || '');
-            _quizA = decodeURIComponent(btn.getAttribute('data-a') || '');
-        } catch (e) {}
-        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _quizQ, quizChoice: _quizA || btn.textContent });
+        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: String(quiz.question || ''), quizChoice: rightAnswer });
         if (typeof haptic === 'function') haptic('success');
     } else {
         btn.style.background = '#ef4444';
@@ -2676,7 +2677,7 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         btn.style.opacity = '1';
         // Highlight the correct answer
         buttons.forEach(function(b) {
-            if (b !== btn && b.getAttribute('onclick') && b.getAttribute('onclick').indexOf('true') !== -1) {
+            if (b !== btn && rightAnswer && choiceOf(b) === rightAnswer) {
                 b.style.background = '#22c55e';
                 b.style.color = '#fff';
                 b.style.borderColor = '#22c55e';
@@ -3120,7 +3121,7 @@ if (document.readyState === 'loading') {
         try { return localStorage.getItem(KEEP_BOTTOM_KEY) === 'true'; } catch (e) { return false; }
     }
     // The desktop chat panel (bottom right, up to 400px wide) while it is open.
-    function openChatPanelBox() {
+    function _nachoChatPanelBox() {
         if (window.innerWidth <= 900 || !document.body || !document.body.classList.contains('chat-panel-open')) return null;
         var p = document.getElementById('chatOverlay');
         if (!p) return null;
@@ -3154,7 +3155,7 @@ if (document.readyState === 'loading') {
         };
         box = avoidMobileOverlaps(box.left, box.top, w, h);
         if (docked) box.top = maxT;
-        var chat = openChatPanelBox();
+        var chat = _nachoChatPanelBox();
         if (chat && box.left + w > chat.left - 8 && box.left < chat.right + 8 &&
             box.top + h > chat.top - 8 && box.top < chat.bottom + 8) {
             var clearLeft = chat.left - 8 - w;

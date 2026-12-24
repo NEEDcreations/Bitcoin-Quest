@@ -157,82 +157,46 @@ window.handleMarketplacePopState = function(state, hash) {
 
 // ---- Render Marketplace ----
 var _marketRulesChecked = false;
-var _marketIframesPreloaded = false;
 
-// Preload embed iframes hidden so they're ready when the tab is clicked
-function _preloadMarketIframes() {
-    if (_marketIframesPreloaded) return;
-    _marketIframesPreloaded = true;
+// Outside shops, each in its own frame. A shop's frame is created the first
+// time its tab opens, then kept so going back to it is instant. Creating all
+// seven up front made every marketplace visit load seven other websites.
+var MARKET_SHOP_FRAMES = {
+    plebshopIframeWrap: { id: 'plebshopIframe', name: 'Pleb Shop', src: 'https://603btc.com/pleb-shop', allow: 'payment; fullscreen' },
+    gmIframeWrap: { id: 'gmIframe', name: 'Galaxy Mind', src: 'https://embed-proxy.needcreations.workers.dev/', allow: 'fullscreen' },
+    nrIframeWrap: { id: 'nrIframe', name: 'Noderunners', src: 'https://noderunners-proxy.needcreations.workers.dev/en/webshop', allow: 'fullscreen' },
+    conduitIframeWrap: { id: 'conduitIframe', name: 'Conduit Market', src: 'https://shop.conduit.market/products', allow: 'fullscreen' },
+    plebeianIframeWrap: { id: 'plebeianIframe', name: 'Plebeian Market', src: 'https://plebeian.market/', allow: 'fullscreen' },
+    scarcecityIframeWrap: { id: 'scarcecityIframe', name: 'Scarce City', src: 'https://scarce.city/', allow: 'fullscreen' },
+    proofofinkIframeWrap: { id: 'proofofinkIframe', name: 'Proof of Ink', src: 'https://proofofink.com/', allow: 'fullscreen' }
+};
 
-    // Galaxy Mind iframe (hidden, preloading in background)
-    if (!document.getElementById('gmIframeWrap')) {
-        var gmWrap = document.createElement('div');
-        gmWrap.id = 'gmIframeWrap';
-        gmWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        gmWrap.innerHTML = '<iframe id="gmIframe" src="https://embed-proxy.needcreations.workers.dev/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(gmWrap);
+function _ensureMarketIframe(wrapId) {
+    var existing = document.getElementById(wrapId);
+    if (existing) return existing;
+    var shop = MARKET_SHOP_FRAMES[wrapId];
+    if (!shop) return null;
+    var wrap = document.createElement('div');
+    wrap.id = wrapId;
+    wrap.innerHTML = '<div class="mkt-frame-loading" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:0.9rem;">Loading ' + shop.name + '...</div>' +
+        '<iframe id="' + shop.id + '" title="' + shop.name + '" src="' + shop.src + '" style="position:relative;width:100%;height:100%;border:none;" allow="' + shop.allow + '" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+    var frame = wrap.querySelector('iframe');
+    if (frame) {
+        frame.addEventListener('load', function() {
+            var note = wrap.querySelector('.mkt-frame-loading');
+            if (note) note.remove();
+        });
     }
-
-    // Node Runners iframe (hidden, preloading in background)
-    if (!document.getElementById('nrIframeWrap')) {
-        var nrWrap = document.createElement('div');
-        nrWrap.id = 'nrIframeWrap';
-        nrWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        nrWrap.innerHTML = '<iframe id="nrIframe" src="https://noderunners-proxy.needcreations.workers.dev/en/webshop" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(nrWrap);
-    }
-
-    // Pleb Shop iframe (hidden, preloading in background)
-    if (!document.getElementById('plebshopIframeWrap')) {
-        var psWrap = document.createElement('div');
-        psWrap.id = 'plebshopIframeWrap';
-        psWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        psWrap.innerHTML = '<iframe id="plebshopIframe" src="https://603btc.com/pleb-shop" style="width:100%;height:100%;border:none;" allow="payment; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(psWrap);
-    }
-
-    // Conduit Market iframe (hidden, preloading in background)
-    if (!document.getElementById('conduitIframeWrap')) {
-        var conduitWrap = document.createElement('div');
-        conduitWrap.id = 'conduitIframeWrap';
-        conduitWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        conduitWrap.innerHTML = '<iframe id="conduitIframe" src="https://shop.conduit.market/products" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(conduitWrap);
-    }
-
-    // Plebeian Market iframe
-    if (!document.getElementById('plebeianIframeWrap')) {
-        var plWrap = document.createElement('div');
-        plWrap.id = 'plebeianIframeWrap';
-        plWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        plWrap.innerHTML = '<iframe id="plebeianIframe" src="https://plebeian.market/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(plWrap);
-    }
-
-    // Scarce City iframe
-    if (!document.getElementById('scarcecityIframeWrap')) {
-        var scWrap = document.createElement('div');
-        scWrap.id = 'scarcecityIframeWrap';
-        scWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        scWrap.innerHTML = '<iframe id="scarcecityIframe" src="https://scarce.city/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(scWrap);
-    }
-
-    // Proof of Ink iframe
-    if (!document.getElementById('proofofinkIframeWrap')) {
-        var poiWrap = document.createElement('div');
-        poiWrap.id = 'proofofinkIframeWrap';
-        poiWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        poiWrap.innerHTML = '<iframe id="proofofinkIframe" src="https://proofofink.com/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(poiWrap);
-    }
+    document.body.appendChild(wrap);
+    return wrap;
 }
 
-// Show a preloaded iframe by positioning it over a placeholder element
+// Show a shop's iframe by positioning it over a placeholder element
 function _showPreloadedIframe(wrapId, placeholderId) {
-    var wrap = document.getElementById(wrapId);
     var ph = document.getElementById(placeholderId);
-    if (!wrap || !ph) return;
+    if (!ph) return;
+    var wrap = _ensureMarketIframe(wrapId);
+    if (!wrap) return;
     var rect = ph.getBoundingClientRect();
     wrap.style.cssText = 'position:fixed;left:' + rect.left + 'px;top:' + rect.top + 'px;width:' + rect.width + 'px;height:' + rect.height + 'px;z-index:100;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--card-bg);pointer-events:auto;';
     // Re-position on scroll/resize
@@ -282,9 +246,6 @@ window.renderMarketplace = function(options) {
         _marketRulesChecked = true;
         checkMarketRules();
     }
-
-    // Start preloading iframes in background on first marketplace visit
-    _preloadMarketIframes();
 
     // Remember / restore the browse view (section, category, sort, search) so
     // refreshes (back button, post/edit/delete, save) don't reset the user's filters.
