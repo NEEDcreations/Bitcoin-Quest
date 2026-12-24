@@ -22,7 +22,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 
 const fs = require('fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc, deleteField } = require('firebase/firestore');
+const { doc, setDoc, updateDoc, deleteField, serverTimestamp } = require('firebase/firestore');
 
 const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
 const listed = rules.match(/function profileClientFields\(\) \{\s*return \[([\s\S]*?)\];/);
@@ -39,6 +39,7 @@ const emu = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const parts = emu.split(':');
 
 function valueFor(field) {
+    if (field === 'newsletterOptInDate') return serverTimestamp();
     if (field === 'country') return 'Japan';
     if (field === 'displayBadge' || field === 'equippedBadge') return 'first_channel';
     if (field === 'inviteCard') return 'open';

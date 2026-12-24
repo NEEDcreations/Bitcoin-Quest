@@ -327,7 +327,14 @@ service cloud.firestore {
                     // from Auth metadata.creationTime. When the client sends created, it
                     // must be the server clock. Signup, provider, Lightning, and Nostr
                     // profile creates send serverTimestamp() when they are the first write.
-                    && (!('created' in request.resource.data) || request.resource.data.created == request.time);
+                    && (!('created' in request.resource.data) || request.resource.data.created == request.time)
+                    // Newsletter choice, same checks as on update.
+                    && (!('newsletterOptIn' in request.resource.data)
+                        || (request.resource.data.newsletterOptIn is bool
+                            && request.auth.token.firebase.sign_in_provider != 'anonymous'))
+                    && (!('newsletterOptInDate' in request.resource.data)
+                        || (request.resource.data.newsletterOptInDate == request.time
+                            && request.auth.token.firebase.sign_in_provider != 'anonymous'));
 
       // A denied field used to keep evaluating the lock helpers (&& does not
       // stop a long rule), which passes 1000 expressions. The ternary evaluates
@@ -557,7 +564,17 @@ service cloud.firestore {
           && (!changed.hasAny(['shareCardsShown']) || shareCardsShownOk())
           && (!changed.hasAny(['notificationPrefs']) || notificationPrefsOk())
           && (!changed.hasAny(['notifPrompt']) || notifPromptOk())
-          && (!changed.hasAny(['resetReminders']) || resetRemindersOk());
+          && (!changed.hasAny(['resetReminders']) || resetRemindersOk())
+          // Newsletter choice (Settings Subscribe / Turn off). Owner only, and the
+          // owner must not be a guest. The choice is a bool; its time is the server clock.
+          && (!changed.hasAny(['newsletterOptIn', 'newsletterOptInDate'])
+            || request.auth.token.firebase.sign_in_provider != 'anonymous')
+          && (!changed.hasAny(['newsletterOptIn'])
+            || !('newsletterOptIn' in request.resource.data)
+            || request.resource.data.newsletterOptIn is bool)
+          && (!changed.hasAny(['newsletterOptInDate'])
+            || !('newsletterOptInDate' in request.resource.data)
+            || request.resource.data.newsletterOptInDate == request.time);
       }
       // Delete disabled: a client deleting then re-creating their doc would bypass all
       // field restrictions (the create allowlist only enforces zero-values but a second
