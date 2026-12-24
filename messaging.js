@@ -718,6 +718,10 @@ function _bqCloseProfilePicViewer(viewer) {
     if (!viewer || !viewer.parentNode) return;
     var sheet = window.btcSheet;
     if (viewer._bqSheetManaged && sheet && typeof sheet.closeTop === 'function' && typeof sheet.top === 'function' && sheet.top() === viewer) {
+        // Chat's #17 Back handler must not take this self-made pop for a Back
+        // press and close the profile underneath (the viewer is already gone
+        // by the time the popstate arrives).
+        if (viewer._bqChatUnder) window._bqViewerSelfPop = true;
         sheet.closeTop(); // also drops the history entry added for Back
         return;
     }
@@ -743,6 +747,7 @@ function _bqOpenProfilePicViewer(trigger) {
     // Settings (2100008), mobile sheets (2100030), peer dialogs (540000) and rank toasts (620000).
     viewer.style.cssText = 'position:fixed;inset:0;z-index:2200100;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;cursor:zoom-out;';
     viewer._bqTrigger = trigger;
+    try { viewer._bqChatUnder = !!window._chatOverlayOpen; } catch (eChat) { viewer._bqChatUnder = false; }
 
     var img = document.createElement('img');
     img.alt = (trigger.getAttribute('alt') || 'Profile picture');
