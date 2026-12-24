@@ -35,8 +35,8 @@
     var NOTE_ID = 'bqLapsedWinback';
 
     var TITLE = 'Welcome back';
-    var BODY_BEFORE = 'Your XP, badges and progress are saved. Citadel Spark opens January 3. Premium members will collect Citadel parts with OrangeTix earned through real play. Building opens later.';
-    var BODY_AFTER = 'Your XP, badges and progress are saved. Citadel Spark is open. Premium members collect Citadel parts with OrangeTix earned through real play. Building opens later.';
+    var BODY_BEFORE = 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
+    var BODY_AFTER = 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
 
     var KIDS_AGE_BANDS = ['under13', 'minor', 'child', 'kids', 'kid'];
     var KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor'];
@@ -415,7 +415,7 @@
             see.type = 'button';
             see.className = 'lw-secondary';
             see.id = NOTE_ID + 'Citadel';
-            see.textContent = 'See Citadel Spark';
+            see.textContent = 'Start collecting Citadel parts';
             see.onclick = function () {
                 logTap('citadel');
                 closeNote();
@@ -429,7 +429,7 @@
             prem.type = 'button';
             prem.className = 'lw-secondary';
             prem.id = NOTE_ID + 'Premium';
-            prem.textContent = 'Get Premium to collect Citadel parts';
+            prem.textContent = 'See Premium';
             prem.onclick = function () {
                 logTap('premium');
                 closeNote();

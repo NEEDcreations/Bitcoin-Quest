@@ -140,8 +140,8 @@ test('after Jan 3, launch not live: one showing not used up, later shown once la
 });
 test('copy matches the spec', () => {
     assert.strictEqual(w.TITLE, 'Welcome back');
-    assert.strictEqual(w.BODY_BEFORE, 'Your XP, badges and progress are saved. Citadel Spark opens January 3. Premium members will collect Citadel parts with OrangeTix earned through real play. Building opens later.');
-    assert.strictEqual(w.BODY_AFTER, 'Your XP, badges and progress are saved. Citadel Spark is open. Premium members collect Citadel parts with OrangeTix earned through real play. Building opens later.');
+    assert.strictEqual(w.BODY_BEFORE, 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
+    assert.strictEqual(w.BODY_AFTER, 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
 });
 
 test('once only: seen on this device', () => {
