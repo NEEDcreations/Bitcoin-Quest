@@ -90,7 +90,8 @@
                 'Win: <strong>50 XP</strong>, and 1 orange ticket the first win that day',
                 'Draw: <strong>5 XP</strong>',
                 'Loss after you scored: <strong>25 XP</strong>. A loss with no score pays nothing',
-                'Win badges pay <strong>10, 50, 150, or 500 XP</strong>'
+                'Win badges pay <strong>10, 50, 150, or 500 XP</strong>',
+                'Open a Proof of Play game: <strong>5 XP</strong>, once per game per day, up to <strong>25 XP</strong> a day. XP only, no OrangeTix'
             ]
         },
         {

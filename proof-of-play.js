@@ -268,10 +268,12 @@ function _popBuildArcadeCard(game) {
     btn.className = 'pop-game-play-btn';
     btn.textContent = 'Opens outside BQ';
     if (url) {
-        card.addEventListener('click', function() { _popOpenOutside(url); });
+        var xpId = game.slug ? 'tca-' + game.slug : '';
+        card.addEventListener('click', function() { _popOpenOutside(url); _popAwardGameOpen(xpId); });
         btn.addEventListener('click', function(e) {
             e.stopPropagation();
             _popOpenOutside(url);
+            _popAwardGameOpen(xpId);
         });
     } else {
         btn.disabled = true;
@@ -291,6 +293,65 @@ window._popDestroyAllEmbeds = _popDestroyAllEmbeds;
 window._popBuildArcadeCard = _popBuildArcadeCard;
 window._popOpenOutside = _popOpenOutside;
 window._popExternalAnchor = _popExternalAnchor;
+
+// ---- Game-open XP (server decides; see functions/src/gameOpenXp.js) ----
+// Fire-and-forget. Opening a game never waits on this call and never fails
+// because of it. The server pays 5 XP once per game per Eastern-time day,
+// at most 25 base XP a day. The small XP message shows only when the server
+// says XP was really given.
+var _popXpAsked = {};
+
+function _popSignedInForXp() {
+    try {
+        if (typeof firebase === 'undefined' || !firebase.functions || !firebase.auth) return false;
+        var u = firebase.auth().currentUser;
+        return !!(u && !u.isAnonymous);
+    } catch (e) {
+        return false;
+    }
+}
+
+function _popEtDayKey() {
+    try {
+        return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    } catch (e) {
+        return String(new Date().toISOString()).slice(0, 10);
+    }
+}
+
+function _popShowGameXp(xp, doubled) {
+    try {
+        if (typeof window.showToast === 'function') {
+            window.showToast('\uD83C\uDFAE Game opened! +' + xp + ' XP' + (doubled ? ' (Double XP)' : ''));
+        }
+    } catch (e) {}
+}
+
+function _popAwardGameOpen(gameId) {
+    try {
+        if (typeof gameId !== 'string' || !gameId) return;
+        if (!_popSignedInForXp()) return;
+        var key = _popEtDayKey() + '|' + gameId;
+        if (_popXpAsked[key]) return;
+        _popXpAsked[key] = true;
+        var p;
+        try {
+            p = firebase.functions().httpsCallable('awardGameOpenXp')({ gameId: gameId });
+        } catch (e) {
+            return;
+        }
+        Promise.resolve(p).then(function(res) {
+            var d = (res && res.data) || {};
+            var xp = parseInt(d.awarded, 10) || 0;
+            if (d.ok === true && d.code === 'awarded' && xp > 0) _popShowGameXp(xp, d.doubled === true);
+        }, function() {
+            // Let a later open retry after a network or server error.
+            delete _popXpAsked[key];
+        });
+    } catch (e) {}
+}
+
+window._popAwardGameOpen = _popAwardGameOpen;
 
 // ---- Game catalogue ----
 var POP_GAMES = [
@@ -716,6 +777,7 @@ function _renderSatArcadeTab(wrap) {
     var fullTab = _popExternalAnchor(POP_SAT_ARCADE_URL, '⧉ Full Tab');
     fullTab.style.cssText = 'flex-shrink:0;padding:5px 10px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.35);border-radius:7px;color:#f7931a;font-size:0.7rem;font-weight:700;text-decoration:none;';
     banner.appendChild(bannerLeft);
+    fullTab.addEventListener('click', function() { _popAwardGameOpen('sat-arcade'); });
     banner.appendChild(fullTab);
 
     var playPanel = document.createElement('div');
@@ -745,6 +807,7 @@ function _renderSatArcadeTab(wrap) {
         playPanel.remove();
         wrap.appendChild(iframe);
         _popStartEmbed(iframe);
+        _popAwardGameOpen('sat-arcade');
     });
 }
 
@@ -801,7 +864,7 @@ function _renderRyRacerTab(wrap) {
     raceBtn.type = 'button';
     raceBtn.style.cssText = 'width:100%;padding:16px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:14px;color:#fff;font-size:1.05rem;font-weight:900;cursor:pointer;font-family:inherit;letter-spacing:0.05em;touch-action:manipulation;box-shadow:0 4px 20px rgba(247,147,26,0.4);';
     raceBtn.textContent = '🏎️ RACE NOW — 1 FREE RUN';
-    raceBtn.addEventListener('click', function() { _popOpenOutside('https://ryracer.com'); });
+    raceBtn.addEventListener('click', function() { _popOpenOutside('https://ryracer.com'); _popAwardGameOpen('ryracer'); });
     var raceNote = document.createElement('div');
     raceNote.style.cssText = 'text-align:center;margin-top:8px;font-size:0.68rem;color:rgba(255,255,255,0.35);';
     raceNote.textContent = '1 free race included · weekly challenges and friend races';
@@ -852,6 +915,7 @@ function _renderRyRacerTab(wrap) {
     var openLink = _popExternalAnchor('https://ryracer.com', 'Open ↗');
     openLink.style.cssText = 'flex-shrink:0;padding:7px 12px;background:rgba(247,147,26,0.15);border:1px solid rgba(247,147,26,0.4);border-radius:8px;color:#f7931a;font-size:0.72rem;font-weight:700;text-decoration:none;';
     note.appendChild(noteText);
+    openLink.addEventListener('click', function() { _popAwardGameOpen('ryracer'); });
     note.appendChild(openLink);
     root.appendChild(note);
 
@@ -927,6 +991,7 @@ function _renderGalaxyMindTab(wrap) {
             card.setAttribute('href', href);
             card.setAttribute('target', '_blank');
             card.setAttribute('rel', 'noopener noreferrer');
+            card.addEventListener('click', function() { _popAwardGameOpen('gm-' + g.slug); });
         }
         card.style.cssText = (isWide ? 'grid-column:1/-1;' : '') + 'display:block;background:rgba(255,255,255,0.04);border:1px solid rgba(247,147,26,0.25);border-radius:12px;overflow:hidden;text-decoration:none;transition:border-color 0.2s;';
         var imgWrap = document.createElement('div');
