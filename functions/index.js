@@ -7497,7 +7497,7 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // Scheduled job: auto-reset expired Satoshi's Favor every minute (even with 0 users online).
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
-exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', memory: '512MiB' }, async (event) => {
     try {
         await require('./src/scalingCounters').foldFavorCounters(db, admin);
     } catch (e) {
