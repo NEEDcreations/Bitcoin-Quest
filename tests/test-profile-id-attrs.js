@@ -75,10 +75,10 @@ function decode(v) {
 
 const CASES = [
     // file, first line, last line, helper, vars builder, expected data attr, handler names
-    ['quests.js', 7042, 7042, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 7108, 7108, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 3498, 3498, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
-    ['quests.js', 5104, 5104, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
+    ['quests.js', 7127, 7127, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 7193, 7193, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 3581, 3581, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
+    ['quests.js', 5189, 5189, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
     ['messaging.js', 886, 886, '_msgAttr', (id) => ({ _peerBtnId: 'peerActionBtn_' + id }), null],
     ['messaging.js', 887, 887, '_msgAttr', (id) => ({ uid: id, _peerBtnId: 'peerActionBtn_' + id }), 'data-bq-u1'],
     ['messaging.js', 993, 993, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
@@ -104,7 +104,7 @@ for (const [file, from, to, helper, mk, dataAttr] of CASES) {
             const vars = mk(id);
             vars.__helper = helper;
             let html = render(file, from, to, vars);
-            if (from === 3498 && file === 'quests.js') html = '<span ' + html + '></span>';
+            if (from === 3581 && file === 'quests.js') html = '<span ' + html + '></span>';
             const tags = parseTags(html);
             assert.ok(tags.length >= 1, 'no tag parsed: ' + html);
             for (const t of tags) {
