@@ -288,50 +288,35 @@ window.submitBuddyRequest = async function() {
     var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
 
     try {
-        // Remove any existing pool entry (simple get-all then filter client-side)
-        var allPool = await _db.collection(COLLECTION).limit(50).get();
-        allPool.forEach(function(doc) {
-            if (doc.data().uid === uid) doc.ref.delete();
+        if (!firebase.functions) {
+            throw new Error('functions unavailable');
+        }
+        var requestBuddyMatch = firebase.functions().httpsCallable('requestBuddyMatch');
+        var matchResult = await requestBuddyMatch({
+            level: level,
+            goal: goal,
+            intro: intro,
+            tz: tz
         });
-
-        // Try to find a complementary match (learner↔teacher only)
-        var match = null;
-        var complementaryGoal = goal === 'learn' ? 'teach' : 'learn';
-        var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-        var now = Date.now();
-
-        var candidates = [];
-        allPool.forEach(function(doc) {
-            var d = doc.data();
-            if (d.uid === uid) return;
-            // Skip stale entries older than 7 days
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (now - joinedMs > SEVEN_DAYS) return;
-            }
-            if (d.goal === complementaryGoal) candidates.push({ id: doc.id, data: d });
-        });
-        if (candidates.length > 0) match = candidates[0];
+        var payload = matchResult && matchResult.data ? matchResult.data : {};
+        var match = payload.status === 'matched' && payload.buddy ? { data: payload.buddy } : null;
+        if (match && payload.me) {
+            username = payload.me.username || username;
+            level = payload.me.level || level;
+            goal = payload.me.goal || goal;
+            intro = payload.me.intro || intro;
+        }
 
         if (match) {
-            // Match found! Remove both from pool and create match record
-            await _db.collection(COLLECTION).doc(match.id).delete();
-
-            // 🔒 SECURITY (L-NEW-10): Use deterministic ID for match document
-            var convoId = _getBuddyConvoId(uid, match.data.uid);
-            await _db.collection(MATCH_COLLECTION).doc(convoId).set({
-                user1: { uid: uid, username: username, level: level, goal: goal, intro: intro },
-                user2: { uid: match.data.uid, username: match.data.username, level: match.data.level, goal: match.data.goal, intro: match.data.intro || '' },
-                matchedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                tz1: tz,
-                tz2: match.data.tz || 'Unknown'
-            });
-
             // Open DM with the matched user
             document.getElementById('buddyFinderOverlay').remove();
 
             if (typeof showToast === 'function') showToast('🤝 Bitcoin Buddy found! Opening conversation...');
-            if (typeof awardPoints === 'function') awardPoints(20, '🤝 Bitcoin Buddy match!');
+            if (payload.created && typeof awardPoints === 'function') awardPoints(20, '🤝 Bitcoin Buddy match!');
+            if (!payload.created) {
+                if (typeof openDM === 'function') openDM(match.data.uid, match.data.username);
+                return;
+            }
 
             // Build Nacho's welcome message for the DM
             var learnerName = goal === 'learn' ? username : match.data.username;
@@ -371,18 +356,7 @@ window.submitBuddyRequest = async function() {
                 }, 500);
             }, 300);
 
-        } else {
-            // No match available — add to pool
-            await _db.collection(COLLECTION).doc(uid).set({
-                uid: uid,
-                username: username,
-                level: level,
-                goal: goal,
-                intro: intro,
-                tz: tz,
-                joinedAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-
+        } else if (payload.status === 'waiting') {
             // Show confirmation in the overlay itself
             var overlay = document.getElementById('buddyFinderOverlay');
             if (overlay) {
@@ -405,6 +379,8 @@ window.submitBuddyRequest = async function() {
                         '</div>';
                 }
             }
+        } else {
+            throw new Error('buddy match unavailable');
         }
     } catch(e) {
         console.error('[BUDDY]', e);

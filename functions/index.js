@@ -10161,6 +10161,16 @@ exports.sparkCitizenTeaser = sparkCitizenTeaser;
 const { exploreTopicTimer } = require('./explore-topic-callable');
 exports.exploreTopicTimer = exploreTopicTimer;
 
+// Find a Bitcoin Buddy. Matching runs in one transaction.
+const buddyMatch = require('./src/buddyMatch');
+const requestBuddyMatchHandler = buddyMatch.createHandler({
+    admin: admin,
+    db: db,
+    HttpsError: functionsV1.https.HttpsError,
+    isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
+});
+exports.requestBuddyMatch = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(requestBuddyMatchHandler);
+
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
 exports.ackBadgeBackfillToast = ackBadgeBackfillToast;
