@@ -253,7 +253,7 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
     assert.ok(hook);
     assert.deepStrictEqual(JSON.parse(hook[1]), [
         "Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.",
-        "Citadel Spark arrives January 3, 2027. Premium members can start collecting Citadel parts that day. Building opens later.",
+        "Citadel Spark arrives January 3, 2027. Anyone can start collecting the basic Citadel parts, the Walls and Node Tower, that day, and Premium unlocks the bigger ones. Building opens later.",
         "Premium checkout, Premium perks and Epoch Passes (cosmetics and Embers) arrive January 3, 2027, along with a public Roadmap and a Premium-only BQ Originals channel on Timechain TV.",
         "Guilds come to Factions: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
         "A Genesis Day whitepaper theme for January 3, if it passes its final preview.",

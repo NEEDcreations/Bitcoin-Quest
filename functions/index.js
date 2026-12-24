@@ -7486,6 +7486,19 @@ exports.adminSetFavorClaims = favorBlockClaimFns.adminSetFavorClaims;
 exports.adminFreezeFavorEpoch = favorBlockClaimFns.adminFreezeFavorEpoch;
 exports.adminResolveFavorReview = favorBlockClaimFns.adminResolveFavorReview;
 
+// Citadel shop (client citadel-shop.js). NEVER DEPLOYED to live (staging only):
+// deploy by name only after review, Red Team and Security sign-off (debits OrangeTix).
+const citadelShopFns = require('./src/citadelShopFns').factory(functionsV1, { db: db, admin: admin });
+exports.getCitadelShopStatus = citadelShopFns.getCitadelShopStatus;
+exports.buyCitadelStage = citadelShopFns.buyCitadelStage;
+exports.buildCitadelPart = citadelShopFns.buildCitadelPart;
+exports.claimLessonParts = citadelShopFns.claimLessonParts;
+// Citadel lesson check (functions/src/citadelLessonQuiz.js). NEVER DEPLOYED.
+// Needs functions/private-bank/citadel-lesson-quiz.json copied in at deploy.
+const citadelLessonQuizFns = require('./src/citadelLessonQuizFns').factory(functionsV1, { db: db, shopService: citadelShopFns.service });
+exports.issueLessonQuiz = citadelLessonQuizFns.issueLessonQuiz;
+exports.submitLessonQuiz = citadelLessonQuizFns.submitLessonQuiz;
+
 // Payout reconciliation (live since #365 shipped Nov 18, 2026): ledger match, stuck-paying
 // flags, optional wallet listing behind config/payoutReconcile.listWallet.
 // Binds no wallet secret.
