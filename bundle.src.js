@@ -3721,7 +3721,7 @@ function showBadgeToast(badge) {
         }
         try {
             if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
-                var _actx = new (window.AudioContext || window.webkitAudioContext)();
+                var _actx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!_actx) throw 0; if (_actx.state !== 'running' && typeof _actx.resume === 'function') { var _rp = _actx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var _vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
                 [[1046.50, 0], [1568.00, 0]].forEach(function(pair) {
                     var o = _actx.createOscillator(), g = _actx.createGain();
@@ -3863,7 +3863,7 @@ function playBadgeSound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const audioCtx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!audioCtx) return; if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') { var _rp = audioCtx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
         notes.forEach((freq, i) => {
@@ -9985,7 +9985,7 @@ window.nachoFly = function() {
     function playZap(pitch) {
         if (typeof canPlaySound === 'function' && !canPlaySound()) return;
         try {
-            var ctx = new (window.AudioContext || window.webkitAudioContext)();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
             osc.connect(gain);
@@ -10034,7 +10034,7 @@ window.nachoFly = function() {
         // Landing sound — satisfying thud
         if (soundOn && (typeof canPlaySound !== 'function' || canPlaySound())) {
             try {
-                var ctx = new (window.AudioContext || window.webkitAudioContext)();
+                var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var osc = ctx.createOscillator();
                 var gain = ctx.createGain();
                 osc.connect(gain); gain.connect(ctx.destination);
@@ -11540,7 +11540,7 @@ window.nachoPlaySound = function(type) {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (!nachoSoundEnabled) return;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);
@@ -29003,19 +29003,82 @@ window.nachoQuizAnswer = function(btn) {
         if (!document.hidden) updateSidebarTiers();
     }, 10000);
 
-    // Audio system
+    // Audio system — single shared AudioContext, gesture unlock, and safe volume recovery
     window.audioEnabled = localStorage.getItem('btc_audio') !== 'false';
-    window.audioVolume = parseFloat(localStorage.getItem('btc_volume') || '0.5');
+    var _rawAudioVol = parseFloat(localStorage.getItem('btc_volume'));
+    window.audioVolume = (isFinite(_rawAudioVol) && _rawAudioVol >= 0 && _rawAudioVol <= 1) ? _rawAudioVol : 0.5;
+    window._lastNonZeroAudioVolume = window.audioVolume > 0 ? window.audioVolume : 0.5;
 
     window.canPlaySound = function() {
-        return window.audioEnabled && window.audioVolume > 0 && document.visibilityState === 'visible';
+        return !!(window.audioEnabled && typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0 && document.visibilityState === 'visible');
     };
+
+    window.getSharedAudioContext = function() {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        var ctx = window._sharedAudioCtx || window._spinSoundCtx || null;
+        if (!ctx || ctx.state === 'closed') {
+            try { ctx = new AC(); } catch (e) { return null; }
+        }
+        window._sharedAudioCtx = ctx;
+        if (!window._spinSoundCtx || window._spinSoundCtx.state === 'closed') window._spinSoundCtx = ctx;
+        if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+            try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+        }
+        return ctx;
+    };
+
+    window.withSharedAudioContext = function(fn, maxWaitMs) {
+        if (typeof fn !== 'function') return;
+        var ctx = window.getSharedAudioContext();
+        if (!ctx) return;
+        var startedAt = Date.now();
+        function run() {
+            if (!ctx || ctx.state === 'closed') return;
+            if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+            try { fn(ctx); } catch (e) {}
+        }
+        if (ctx.state === 'running') {
+            run();
+            return;
+        }
+        if (typeof ctx.resume === 'function') {
+            try {
+                var p = ctx.resume();
+                if (ctx.state === 'running') { run(); return; }
+                if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+            } catch (e) {}
+        }
+        run();
+    };
+
+    // Global first-gesture & wake-up unlocker so AudioContext is running before SFX fire
+    (function _bindAudioUnlock() {
+        var _silentUnlocked = false;
+        function onGesture() {
+            if (!window.canPlaySound()) return;
+            var ctx = window.getSharedAudioContext();
+            if (!ctx) return;
+            if (!_silentUnlocked) {
+                _silentUnlocked = true;
+                try {
+                    var buf = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+                    var src = ctx.createBufferSource();
+                    src.buffer = buf;
+                    src.connect(ctx.destination);
+                    src.start(0);
+                } catch (e) {}
+            }
+        }
+        ['pointerdown', 'touchend', 'keydown', 'click'].forEach(function(ev) {
+            document.addEventListener(ev, onGesture, { capture: true, passive: true });
+        });
+    })();
 
     // Option A — Coin pickup: two quick ascending dings (used for Lightning tip sent/received)
     window.playCoinSound = function() {
         if (!window.canPlaySound()) return;
-        try {
-            var _ac = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(_ac) {
             var _v = window.audioVolume;
             [[1046.50, 0], [1318.51, 0.09]].forEach(function(pair) {
                 var o = _ac.createOscillator(), g = _ac.createGain();
@@ -29026,15 +29089,14 @@ window.nachoQuizAnswer = function(btn) {
                 o.start(_ac.currentTime + pair[1]);
                 o.stop(_ac.currentTime + pair[1] + 0.18);
             });
-        } catch(e) {}
+        }, 500);
     };
 
     function getVolume() { return window.audioEnabled ? window.audioVolume : 0; }
 
     function playChannelSound() {
         if (!window.canPlaySound()) return;
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(ctx) {
             const vol = window.audioVolume;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -29056,16 +29118,26 @@ window.nachoQuizAnswer = function(btn) {
             gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
             osc2.start(ctx.currentTime + 0.05);
             osc2.stop(ctx.currentTime + 0.25);
-        } catch(e) {}
+        }, 400);
     }
+    window.playChannelSound = playChannelSound;
     function toggleAudio() {
         window.audioEnabled = !window.audioEnabled;
+        if (window.audioEnabled && !(typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0)) {
+            window.audioVolume = (typeof window._lastNonZeroAudioVolume === 'number' && isFinite(window._lastNonZeroAudioVolume) && window._lastNonZeroAudioVolume > 0)
+                ? window._lastNonZeroAudioVolume : 0.5;
+            localStorage.setItem('btc_volume', window.audioVolume.toString());
+        }
         localStorage.setItem('btc_audio', window.audioEnabled.toString());
+        if (window.audioEnabled && typeof window.getSharedAudioContext === 'function') window.getSharedAudioContext();
         updateAudioUI();
         if (typeof showToast === 'function') showToast(window.audioEnabled ? '🔊 Sound on' : '🔇 Sound off');
     }
     function setVolume(val) {
-        window.audioVolume = parseFloat(val);
+        var parsed = parseFloat(val);
+        if (!isFinite(parsed)) return;
+        window.audioVolume = Math.max(0, Math.min(1, parsed));
+        if (window.audioVolume > 0) window._lastNonZeroAudioVolume = window.audioVolume;
         localStorage.setItem('btc_volume', window.audioVolume.toString());
         if (window.audioVolume <= 0) {
             window.audioEnabled = false;
@@ -31175,11 +31247,28 @@ window.unlockSpinAudio = function() {
     } catch (e) {}
     return ctx;
 };
+window._spinWithAudio = function(fn, maxWaitMs) {
+    var ctx = window._spinAudioContext();
+    if (!ctx) return;
+    var startedAt = Date.now();
+    function run() {
+        if (!ctx || ctx.state === 'closed') return;
+        if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+        try { fn(ctx); } catch (e) {}
+    }
+    if (ctx.state === 'running') { run(); return; }
+    if (typeof ctx.resume === 'function') {
+        try {
+            var p = ctx.resume();
+            if (ctx.state === 'running') { run(); return; }
+            if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+        } catch (e) {}
+    }
+    run();
+};
 window.playSpinTick = function() {
     if (!window._spinSoundAllowed()) return;
-    try {
-        var ctx = window._spinAudioContext();
-        if (!ctx) return;
+    window._spinWithAudio(function(ctx) {
         var t = ctx.currentTime;
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
@@ -31191,7 +31280,7 @@ window.playSpinTick = function() {
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
         osc.start(t);
         osc.stop(t + 0.08);
-    } catch(e) {}
+    }, 250);
 };
 
 // =============================================
@@ -31306,9 +31395,7 @@ window._updateSEO = function(id, title, desc) {
 
 window.playSpinWin = function() {
     if (!window._spinSoundAllowed()) return;
-    try {
-        var ctx = window._spinAudioContext();
-        if (!ctx) return;
+    var play = function(ctx) {
         var t0 = ctx.currentTime;
         var level = window._spinSoundGain(0.1);
         [523, 659, 784, 1047].forEach(function(freq, i) {
@@ -31324,7 +31411,14 @@ window.playSpinWin = function() {
             osc.start(at);
             osc.stop(t0 + 0.15 * (i + 1) + 0.3);
         });
-    } catch(e) {}
+    };
+    if (typeof window._spinWithAudio === 'function') window._spinWithAudio(play, 1000);
+    else {
+        try {
+            var ctx = window._spinAudioContext();
+            if (ctx) play(ctx);
+        } catch(e) {}
+    }
 };
 
 // ================================================================
