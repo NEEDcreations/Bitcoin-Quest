@@ -1191,6 +1191,15 @@ exports.onArticleReplyCount = onDocumentCreated({
     return null;
 });
 
+exports.onArticleReplyCountDeleted = onDocumentDeleted({
+    document: 'article_replies/{replyId}',
+    maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
+}, async (event) => {
+    try { await replyCounts.onArticleReplyDeleted(db, event.data && event.data.data(), event.id); }
+    catch (e) { console.warn('[onArticleReplyCountDeleted]', e && e.message); }
+    return null;
+});
+
 exports.onBeatsUploadBadgeCount = onDocumentCreated({
     document: 'beats_tracks/{trackId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
