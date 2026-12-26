@@ -4583,7 +4583,7 @@ function _renderNookShop() {
 
     addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
     addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
-    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 cooldown-free hashes (tap Hash in Satoshi\'s Favor with no rate limit). Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
     addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
     addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
     addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
@@ -4814,7 +4814,7 @@ function _renderNookInventoryContent(el) {
     // Hash Boosters
     html += invRow('⚡', 'Hash Boosters', hashBoosters,
         '<button onclick="_nookActivateHashBooster(this)" style="margin-top:4px;padding:5px 12px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:8px;color:#fff;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Activate</button>',
-        'Tap Activate during an open SF window. Grants 100 hashes with NO cooldown — hammer away! Normal rate limit resumes after.');
+        'Tap Activate during an open SF window to load 100 cooldown-free hashes — tap Hash with no rate limit until they\'re used.');
 
     // Hint Tokens
     html += invRow('🧠', 'Hint Tokens', hintTokens,
@@ -4921,7 +4921,8 @@ window._nookActivateHashBooster = function(btnEl) {
                 currentUser.hashBoosters = d.hashBoosters;
                 currentUser.hashBoosterHashes = d.hashBoosterHashes;
             }
-            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! 100 instant hashes ready — no cooldown until they\'re gone!');
+            if (typeof window._sfUpdateBoosterUI === 'function') window._sfUpdateBoosterUI();
+            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! ' + (d.hashBoosterHashes || 100) + ' cooldown-free hashes ready — tap Hash in Satoshi\'s Favor with no rate limit!');
             _renderNookSubTabs();
         }
     }).catch(function(err) {

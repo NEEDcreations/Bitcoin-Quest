@@ -3479,7 +3479,7 @@ function _inventoryItemSpecs(user, holdings) {
     var dxMin = dxActive ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
     var specs = [
         { key: 'freeze', icon: '🧊', name: 'Streak Freezes', qty: u.streakFreezes || 0, note: 'Auto-applied when you miss a day — nothing to do.' },
-        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Grants 100 hashes with no cooldown.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
+        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Loads 100 cooldown-free hashes to tap with no rate limit.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
         { key: 'hint', icon: '🧠', name: 'Hint Tokens', qty: u.hintTokens || 0, note: 'Used automatically from the quiz screen.' },
         { key: 'dxp', icon: '🎯', name: 'Double XP', qty: Math.max(u.doubleXPCharges || 0, dxActive ? 1 : 0), note: dxActive ? ('Double XP is active (' + dxMin + ' min left).') : '2× XP for 1 hour.', activate: dxActive ? null : { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateDoubleXP', btn); } } },
         { key: 'spin', icon: '🎰', name: 'Bonus Spins', qty: u.bonusSpins || 0, note: 'Spin the wheel without using your daily spin.', activate: { label: 'Use', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } } },
