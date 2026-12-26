@@ -745,15 +745,39 @@
     }
 
     // ─── Feature 6: Hash booster UI ───
+    function _getBoosterHashes() {
+        if (typeof currentUser === 'undefined' || !currentUser) return 0;
+        var n = Number(currentUser.hashBoosterHashes);
+        return (n > 0 && isFinite(n)) ? Math.floor(n) : 0;
+    }
+
     function _buildBoosterBannerHTML() {
-        if (!sfUiAllows('favorBanner')) return '';
-        var u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {};
-        var boosterHashes = u.hashBoosterHashes || 0;
-        if (boosterHashes <= 0) return '';
-        return '<div id="sfBoosterBanner" style="padding:8px 12px;background:rgba(247,147,26,0.1);border:1px solid rgba(247,147,26,0.4);border-radius:10px;margin-bottom:10px;text-align:center;font-size:0.8rem;font-weight:700;color:#f7931a;">' +
-            '⚡ Booster active: +' + boosterHashes + ' bonus hashes available' +
+        var boosterHashes = _getBoosterHashes();
+        var hidden = boosterHashes <= 0 ? 'display:none;' : '';
+        return '<div id="sfBoosterBanner" style="' + hidden + 'padding:8px 12px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.45);border-radius:10px;margin-bottom:10px;text-align:center;font-size:0.8rem;font-weight:700;color:#f7931a;">' +
+            '⚡ Hash Booster active: ' + boosterHashes + ' cooldown-free hash' + (boosterHashes === 1 ? '' : 'es') + ' left' +
             '</div>';
     }
+
+    function _updateBoosterBannerUI() {
+        var boosterHashes = _getBoosterHashes();
+        var banner = document.getElementById('sfBoosterBanner');
+        if (banner) {
+            if (boosterHashes > 0) {
+                banner.style.display = '';
+                banner.textContent = '⚡ Hash Booster active: ' + boosterHashes + ' cooldown-free hash' + (boosterHashes === 1 ? '' : 'es') + ' left';
+            } else {
+                banner.style.display = 'none';
+            }
+        }
+        if (document.getElementById('hashCooldown') || document.getElementById('hashCooldown2')) {
+            updateCooldownDisplay();
+        }
+        if (document.getElementById('sfFloatBtn')) {
+            _sfFloatTickCooldown();
+        }
+    }
+    window._sfUpdateBoosterUI = _updateBoosterBannerUI;
 
     function showMinerModal() {
         var u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {};
@@ -1114,7 +1138,8 @@
         allTs = allTs.filter(function(t) { return now60 - t < HASH_WINDOW_MS; });
         if (rig === 2) hashTimestamps2 = allTs; else hashTimestamps = allTs;
 
-        if (boosterHashes <= 0) {
+        var liveBooster = _getBoosterHashes();
+        if (liveBooster <= 0 && boosterHashes <= 0) {
             if (allTs.length >= effectiveRate) {
                 var oldest = allTs[0];
                 var waitMs = HASH_WINDOW_MS - (now60 - oldest);
@@ -1135,6 +1160,11 @@
             const { value, isWinner, hashId } = result.data;
 
             if (rig === 2) hashTimestamps2.push(Date.now()); else hashTimestamps.push(Date.now());
+
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
+            }
 
             sfState.myHashCount++;
 
@@ -1279,8 +1309,9 @@
             if (rig === 2) hashTimestamps2.push(Date.now()); else hashTimestamps.push(Date.now());
 
             // If booster was active, decrement client-side counter so UI stays in sync
-            if (typeof currentUser !== 'undefined' && currentUser && (currentUser.hashBoosterHashes || 0) > 0) {
-                currentUser.hashBoosterHashes = Math.max(0, (currentUser.hashBoosterHashes || 0) - 1);
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
             }
 
             // Rig 2 charge is now consumed server-side in hashForFavor CF.
@@ -1363,36 +1394,47 @@
 
         const update = () => {
             const now2 = Date.now();
-            // Read fresh each tick — heat bonus may have changed
+            // Read fresh each tick — heat bonus or booster count may have changed
             var effectiveRate = _sfEffectiveRate();
+            var boosterLeft = _getBoosterHashes();
 
             // Rig 1
             if (el) {
-                const recent = hashTimestamps.filter(t => now2 - t < HASH_WINDOW_MS);
-                const remaining = effectiveRate - recent.length;
-                if (remaining > 0) {
-                    el.textContent = remaining + '/' + effectiveRate + ' left';
-                    el.style.color = remaining <= 2 ? 'var(--accent)' : '#22c55e';
+                if (boosterLeft > 0) {
+                    el.textContent = '⚡ ' + boosterLeft + ' booster';
+                    el.style.color = '#f7931a';
                 } else {
-                    const oldest = recent[0];
-                    const waitSec = Math.ceil((HASH_WINDOW_MS - (now2 - oldest)) / 1000);
-                    el.textContent = waitSec + 's';
-                    el.style.color = '#ef4444';
+                    const recent = hashTimestamps.filter(t => now2 - t < HASH_WINDOW_MS);
+                    const remaining = effectiveRate - recent.length;
+                    if (remaining > 0) {
+                        el.textContent = remaining + '/' + effectiveRate + ' left';
+                        el.style.color = remaining <= 2 ? 'var(--accent)' : '#22c55e';
+                    } else {
+                        const oldest = recent[0];
+                        const waitSec = Math.ceil((HASH_WINDOW_MS - (now2 - oldest)) / 1000);
+                        el.textContent = waitSec + 's';
+                        el.style.color = '#ef4444';
+                    }
                 }
             }
 
             // Rig 2
             if (el2) {
-                const recent2 = hashTimestamps2.filter(t => now2 - t < HASH_WINDOW_MS);
-                const remaining2 = effectiveRate - recent2.length;
-                if (remaining2 > 0) {
-                    el2.textContent = remaining2 + '/' + effectiveRate + ' left';
-                    el2.style.color = remaining2 <= 2 ? '#8b5cf6' : '#22c55e';
+                if (boosterLeft > 0) {
+                    el2.textContent = '⚡ ' + boosterLeft + ' booster';
+                    el2.style.color = '#f7931a';
                 } else {
-                    const oldest2 = recent2[0];
-                    const waitSec2 = Math.ceil((HASH_WINDOW_MS - (now2 - oldest2)) / 1000);
-                    el2.textContent = waitSec2 + 's';
-                    el2.style.color = '#ef4444';
+                    const recent2 = hashTimestamps2.filter(t => now2 - t < HASH_WINDOW_MS);
+                    const remaining2 = effectiveRate - recent2.length;
+                    if (remaining2 > 0) {
+                        el2.textContent = remaining2 + '/' + effectiveRate + ' left';
+                        el2.style.color = remaining2 <= 2 ? '#8b5cf6' : '#22c55e';
+                    } else {
+                        const oldest2 = recent2[0];
+                        const waitSec2 = Math.ceil((HASH_WINDOW_MS - (now2 - oldest2)) / 1000);
+                        el2.textContent = waitSec2 + 's';
+                        el2.style.color = '#ef4444';
+                    }
                 }
             }
         };
@@ -1775,6 +1817,15 @@
         var isEW = !!window._sfEasyWindowActive;
 
         // Calculate time until next hash is available
+        var boosterLeft = _getBoosterHashes();
+        if (boosterLeft > 0) {
+            label.textContent = isEW ? 'SUPERCHARGED' : ('⚡ ' + boosterLeft);
+            label.style.color = isEW ? '#facc15' : '#f7931a';
+            btn.style.opacity = '1';
+            btn.style.transform = 'scale(1)';
+            return;
+        }
+
         var effectiveRate = _sfEffectiveRate();
         var now = Date.now();
         var recent = hashTimestamps.filter(function(t) { return now - t < HASH_WINDOW_MS; });
@@ -1796,7 +1847,9 @@
         }
     }
 
+    var _sfFloatHashing = false;
     window._sfFloatHash = async function() {
+        if (_sfFloatHashing) return;
         var btn = document.getElementById('sfFloatBtn');
         var label = document.getElementById('sfFloatLabel');
         if (_satsDisabledNow()) { showToast('Sats are disabled on this account.'); return; }
@@ -1814,6 +1867,8 @@
 
         // ── Supercharged Window path: 1 tap = 10 hashes ──
         if (window._sfEasyWindowActive) {
+            _sfFloatHashing = true;
+            try {
             if (btn) { btn.textContent = '⚡'; btn.style.transform = 'scale(0.88)'; btn.style.opacity = '0.7'; }
             if (label) label.textContent = '...';
 
@@ -1871,6 +1926,9 @@
                 // Reset label to cooldown state after 2s
                 setTimeout(function() { _sfFloatTickCooldown(); }, 2000);
             }
+            } finally {
+                _sfFloatHashing = false;
+            }
             return;
         }
 
@@ -1887,6 +1945,7 @@
         }
 
         // Animate button
+        _sfFloatHashing = true;
         if (btn) { btn.textContent = '💫'; btn.style.transform = 'scale(0.88)'; btn.style.opacity = '0.7'; }
         if (label) label.textContent = '...';
 
@@ -1901,8 +1960,9 @@
             hashTimestamps.push(Date.now());
 
             // Decrement booster if active
-            if (typeof currentUser !== 'undefined' && currentUser && (currentUser.hashBoosterHashes || 0) > 0) {
-                currentUser.hashBoosterHashes = Math.max(0, currentUser.hashBoosterHashes - 1);
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
             }
 
             if (btn) { btn.textContent = isWinner ? '🏆' : '⛏️'; btn.style.transform = 'scale(1)'; btn.style.opacity = '1'; }
@@ -1932,6 +1992,8 @@
                 if (typeof showToast === 'function') showToast('Hash failed — try again');
             }
             console.error('[SF FLOAT] Hash error:', msg);
+        } finally {
+            _sfFloatHashing = false;
         }
     };
 
