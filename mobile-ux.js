@@ -41,9 +41,10 @@ function initBottomNav() {
         'body.chat-panel-open #bnavChat{color:var(--accent);}' +
         'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
         'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '@media(max-width:360px){.explore-tools-row,#appsMenu .explore-tools-row{grid-template-columns:repeat(2,minmax(0,1fr))!important;}}' +
         '#exploreTools{margin:0 0 14px;}' +
         '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
-        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}' +
         '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
         '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;max-width:100%;}' +
         '.explore-tool svg{display:block;}' +
@@ -911,7 +912,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
-        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(4,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -1435,6 +1436,7 @@ window.toggleMobileLearnMenu = function() {
 var EXPLORE_TOOL_ICONS = {
     ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
     metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    badges: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5 7 21l5-2.5 5 2.5-1.5-7.5"/></svg>',
     lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
 };
 
@@ -1471,8 +1473,13 @@ function appendExploreTools(menu) {
     row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
         if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
     }));
-    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard/Badges', EXPLORE_TOOL_ICONS.lb, function() {
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
         if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    // Dec 26, 2026 (Phil): badges moved out of the Leaderboard; own Badges & Progress button.
+    row.appendChild(exploreToolButton('exploreToolBadges', 'Badges', EXPLORE_TOOL_ICONS.badges, function() {
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
+        else if (typeof showToast === 'function') showToast('Badges loading...');
     }));
     wrap.appendChild(kicker);
     wrap.appendChild(row);

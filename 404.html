@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261224_v2888" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261226_v2890" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -2188,10 +2188,11 @@
                     <button type="button" class="bq-rail-row bq-rail-open" data-rail="chat"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>
             </aside>
             <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, tools and Bitcoin">
-                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/<wbr>Badges <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
+                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
                 <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
                     <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
                     <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
+                    <button type="button" class="bq-rail-row" id="bqRailBadges" data-rail="badges"><span aria-hidden="true">🏅</span><span class="bq-rr-full">Badges &amp; Progress</span><span class="bq-rr-short">Badges</span></button>
                 </section>
                 <section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>
                 <div id="bqRailAd" aria-label="Advertisement"></div>
@@ -3103,12 +3104,12 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261224_v2888" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/ranking.js?v=20261226_v2890" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/tctv-ch22-locked.js?v=20261224_v2889" defer></script>
-    <script src="/bundle.min.js?v=20261224_v2888" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20261226_v2890" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261224_v2888" defer></script>
+    <script src="/features.registry.js?v=20261226_v2890" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
@@ -3127,11 +3128,11 @@
     
     <script src="/miniapp-share.js?v=20261128_v2744" defer></script>
     <script src="/pvp-lobby-alert.js?v=20261118_v2605" defer></script>
-    <script src="/patches.js?v=20261209_v2804" defer></script>
+    <script src="/patches.js?v=20261226_v2890" defer></script>
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
-    <script src="/learning-quests.js?v=20261026_v2377" defer></script>
+    <script src="/learning-quests.js?v=20261226_v2890" defer></script>
     <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261224_v2888" defer></script>
+    <script src="/desktop-rails.js?v=20261226_v2890" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3141,22 +3142,22 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261224_v2889',
-            'satoshi-favor.js?v=20261128_v2744'
+            'global-chat.js?v=20261226_v2890',
+            'satoshi-favor.js?v=20261226_v2890'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261224_v2889',
+            'quests.js?v=20261226_v2890',
             'hot-topics.js?v=20261128_v2744',
-            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261224_v2888',
+            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261226_v2890','nacho-qa.js?v=20261226_v2890',
             'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2888',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
-            'notifications.js?v=20261220_v2882','gifting.js?v=20261224_v2888','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261226_v2890','gifting.js?v=20261226_v2890','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
             'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261210_v2860',
             'timechain-tv.js?v=20261224_v2889',
-            'learning-quests.js?v=20261026_v2377',
+            'learning-quests.js?v=20261226_v2890',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
         function _injectScript(src) {
@@ -3443,20 +3444,20 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261224_v2889'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261224_v2889'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261224_v2889'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261224_v2889'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261226_v2890'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261226_v2890'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261226_v2890'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261226_v2890'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261219_v2871'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
             'proof-of-play': ['pvp.js?v=20261118_v2605', 'proof-of-play.js?v=20261119_v2682'],
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
-            'learning-quests': ['learning-quests.js?v=20261026_v2377'],
-            'quests':        ['quests.js?v=20261224_v2889'],
-            'questhub':      ['quests.js?v=20261224_v2889'],
-            'app':           ['quests.js?v=20261224_v2889'],
+            'learning-quests': ['learning-quests.js?v=20261226_v2890'],
+            'quests':        ['quests.js?v=20261226_v2890'],
+            'questhub':      ['quests.js?v=20261226_v2890'],
+            'app':           ['quests.js?v=20261226_v2890'],
             'timechain-tv':  ['timechain-tv.js?v=20261224_v2889'],
             'tv':            ['timechain-tv.js?v=20261224_v2889'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']

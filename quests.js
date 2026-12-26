@@ -7380,7 +7380,7 @@ var RAID_GUIDANCE = {
     'tctvWatchDays':      { action: 'Finish the daily Timechain TV watch.', nav: 'tctv', unitLabel: 'Timechain TV watch day (1/day)', unitAmt: 1 },
     'referralsPaid':      { action: 'Invite a friend who earns 2,140 points outside the Scholar exam. Self-invites do not count.', nav: 'home', unitLabel: 'qualified referral', unitAmt: 1 },
     'articlesPublished':  { action: 'Publish a substantial, original article. The server counts it after 24 hours if it is still up. Posts and articles share a cap of 2 a day.', nav: 'forum', unitLabel: 'article published (max 2/day)', unitAmt: 1 },
-    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in the Leaderboard 🏆', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
+    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in Badges & Progress 🏅', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
     'streakUsers':        { action: 'Hit a 7-day daily visit streak to deal damage!',         nav: 'home',            unitLabel: '7-day streak milestone',     unitAmt: 1   },
     'uniqueTopicsVisited':{ action: "Visit learning topics you haven't read yet (up to 3/day count)!", nav: 'home',  unitLabel: 'new topic visited (max 3/day)', unitAmt: 1 },
     'tipsSent':           { action: 'Send Lightning tips to deal damage!',                    nav: 'home',            unitLabel: 'Lightning tip sent',         unitAmt: 1   },
@@ -7450,37 +7450,10 @@ window._contributeRaidNav = function() {
     if (overlay) overlay.remove();
 
     if (guidance.nav === 'badges') {
-        // Open leaderboard and scroll to badges section
-        if (typeof toggleLeaderboard === 'function') {
-            var lb = document.getElementById('leaderboard');
-            // If leaderboard is already open, close it first so toggleLeaderboard reopens fresh
-            if (lb && lb.classList.contains('open')) {
-                lb.classList.remove('open');
-                var _fab = document.getElementById('lbFloatBtn');
-                if (_fab) _fab.style.display = 'flex';
-            }
-            toggleLeaderboard();
-            // Scroll to badges section after leaderboard loads
-            setTimeout(function() {
-                var lb2 = document.getElementById('leaderboard');
-                if (!lb2) return;
-                // Find the "Your Badges" heading
-                var headings = lb2.querySelectorAll('h4');
-                for (var i = 0; i < headings.length; i++) {
-                    if (headings[i].textContent.indexOf('Badge') !== -1) {
-                        headings[i].scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        // Flash highlight
-                        var parent = headings[i].parentElement;
-                        if (parent) {
-                            parent.style.transition = 'box-shadow 0.3s';
-                            parent.style.boxShadow = '0 0 20px rgba(247,147,26,0.5)';
-                            setTimeout(function() { parent.style.boxShadow = ''; }, 2000);
-                        }
-                        break;
-                    }
-                }
-            }, 800);
-        }
+        // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+        var overlayB = document.getElementById('questHubOverlay');
+        if (overlayB) overlayB.remove();
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
     } else if (guidance.nav === 'chat') {
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
     } else if (guidance.nav === 'tctv') {
