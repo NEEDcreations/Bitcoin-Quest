@@ -6,7 +6,7 @@
 (function () {
     'use strict';
 
-    var QUESTS_SRC = '/quests.js?v=20261226_v2890';
+    var QUESTS_SRC = '/quests.js?v=20261226_v2891';
 
     function isAdmin() { return window._isAdminClaim === true; }
 

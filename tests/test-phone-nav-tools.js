@@ -102,12 +102,12 @@ test('chat availability ignores a stylesheet hide and still sees experience mode
     assert.ok(chat.includes('Sign in to chat'));
 });
 
-test('index.html and 404.html stay identical and the cache is v2890', function () {
+test('index.html and 404.html stay identical and the cache is v2891', function () {
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2890'"));
-    assert.ok(html.includes('bundle.min.js?v=20261226_v2890'));
-    assert.ok(html.includes('global-chat.js?v=20261226_v2890'));
-    assert.ok(html.includes('gifting.js?v=20261226_v2890'));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2891'"));
+    assert.ok(html.includes('bundle.min.js?v=20261226_v2891'));
+    assert.ok(html.includes('global-chat.js?v=20261226_v2891'));
+    assert.ok(html.includes('gifting.js?v=20261226_v2891'));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
