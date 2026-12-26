@@ -298,10 +298,14 @@ test('with no service worker yet, a fresh cache waits, then refetches once the v
 
 test('parsed titles are capped at 80 characters and a bad fetch leaves the cache up', async function () {
     const long = 'A'.repeat(100);
+    // Sample date is today, so the parsed release stays inside the 5-day banner window.
+    const today = new Date();
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    const todayLabel = months[today.getMonth()] + ' ' + today.getDate() + ', ' + today.getFullYear();
     const ctx = boot({
         sw: 'v2690',
         domParser: true,
-        html: notes('week-2026-11-20', long, 'November 20, 2026'),
+        html: notes('week-today', long, todayLabel),
         store: {}
     });
     assert.strictEqual(ctx.fetchCalls(), 1);
@@ -310,7 +314,7 @@ test('parsed titles are capped at 80 characters and a bad fetch leaves the cache
     const saved = JSON.parse(ctx.store.bq_pn_latest);
     assert.strictEqual(saved.title.length, 80);
     assert.strictEqual(saved.sw, 'v2690');
-    assert.strictEqual(saved.released, new Date(2026, 10, 20).getTime());
+    assert.strictEqual(saved.released, new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime());
 
     const failedFetch = boot({
         sw: 'v2690',
