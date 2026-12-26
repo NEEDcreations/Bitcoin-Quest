@@ -35,13 +35,59 @@ async function buildPlan(db) {
     return plan;
 }
 
+// Every project id the SDK or environment could point this process at.
+// firebase-admin resolves the project from the app options, then the
+// service-account credential's project_id, then GOOGLE_CLOUD_PROJECT, then
+// GCLOUD_PROJECT; FIREBASE_CONFIG and the credentials file can also name it.
+// Collect all of them so no single env var can hide the live project
+// (Red Team race2 review B4).
+function candidateProjectIds(admin, env) {
+    env = env || process.env;
+    const ids = [];
+    const add = function (v) { if (typeof v === 'string' && v.trim()) ids.push(v.trim()); };
+    try {
+        const app = admin.app();
+        const opts = (app && app.options) || {};
+        add(opts.projectId);
+        if (opts.credential) add(opts.credential.projectId);
+    } catch (e) { /* no app */ }
+    add(env.GOOGLE_CLOUD_PROJECT);
+    add(env.GCLOUD_PROJECT);
+    add(env.GCP_PROJECT);
+    const readJson = function (text) { try { return JSON.parse(text); } catch (e) { return null; } };
+    if (env.FIREBASE_CONFIG) {
+        const cfg = readJson(env.FIREBASE_CONFIG) || (function () {
+            try { return readJson(require('fs').readFileSync(env.FIREBASE_CONFIG, 'utf8')); } catch (e) { return null; }
+        })();
+        if (cfg) add(cfg.projectId);
+    }
+    if (env.GOOGLE_APPLICATION_CREDENTIALS) {
+        try {
+            const sa = readJson(require('fs').readFileSync(env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
+            if (sa) add(sa.project_id);
+        } catch (e) { /* unreadable: treated as unknown below */ }
+    }
+    return ids;
+}
+
+// --apply is allowed only when at least one project id is known and none of
+// the known ids is the live project.
+function applyRefusal(admin, env) {
+    const ids = candidateProjectIds(admin, env);
+    if (!ids.length) return 'Refusing --apply: the target project is unknown.';
+    if (ids.indexOf(LIVE_PROJECT) !== -1) return 'Refusing --apply on the live project.';
+    return '';
+}
+
 async function main() {
     const admin = require('firebase-admin');
     if (!admin.apps.length) admin.initializeApp();
-    const projectId = process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || '';
-    if (process.argv.includes('--apply') && (projectId === LIVE_PROJECT || !projectId)) {
-        console.error('Refusing --apply on the live project.');
-        process.exit(1);
+    if (process.argv.includes('--apply')) {
+        const refusal = applyRefusal(admin, process.env);
+        if (refusal) {
+            console.error(refusal);
+            process.exit(1);
+        }
     }
     const db = admin.firestore();
     const plan = await buildPlan(db);
@@ -55,4 +101,4 @@ async function main() {
 
 if (require.main === module) main().catch(function (e) { console.error(e && e.message); process.exit(1); });
 
-module.exports = { buildPlan, LIVE_PROJECT };
+module.exports = { buildPlan, LIVE_PROJECT, candidateProjectIds, applyRefusal };

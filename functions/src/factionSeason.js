@@ -185,12 +185,17 @@ function createSeasonHandlers(deps) {
             };
 
             let moved = 0;
+            // Between races the current race is finished: its untagged points
+            // belong to that finished race and must not be moved or stamped
+            // (Red Team race2 review B3). Points earned between races are not
+            // moved either; they never count for the next race.
+            const movePoints = !season.betweenRaces && season.seasonId === currentRaceId;
             if (firstChoice) {
                 // Same as chooseFaction for a player who never picked: move this
                 // season's untagged points and grant the join bonus once.
                 const untagged = [];
                 let sum = 0;
-                if (!(syncSnap && syncSnap.exists)) {
+                if (movePoints && !(syncSnap && syncSnap.exists)) {
                     contribSnap.forEach(function (doc) {
                         const row = doc.data() || {};
                         if (row.uid && row.uid !== uid) return;
@@ -219,6 +224,9 @@ function createSeasonHandlers(deps) {
                 nextMembers[fromField] = Math.max(0, nextMembers[fromField] - 1);
                 nextMembers[balance.memberField(faction)] += 1;
                 userWrite.factionJoinedAt = admin.firestore.Timestamp.fromMillis(nowMs);
+                // N1: a switch drops any open join bonus from the old faction,
+                // so it cannot be carried to the new faction.
+                userWrite.factionBonusUntil = admin.firestore.FieldValue.delete();
             }
             t.set(userRef, userWrite, { merge: true });
             if (firstChoice || check.switched) t.set(membersRef, nextMembers, { merge: true });

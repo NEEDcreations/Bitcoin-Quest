@@ -114,7 +114,7 @@ function memDb(initial) {
                     writes.push({ op: 'create', path: ref.path, data: data });
                 },
             };
-            await fn(t);
+            const txResult = await fn(t);
             let conflict = false;
             await lock(async function () {
                 reads.forEach(function (docPath) {
@@ -129,14 +129,17 @@ function memDb(initial) {
                     }
                 });
                 writes.forEach(function (w) {
-                    if (w.op === 'update') store[w.path] = Object.assign({}, store[w.path], w.data);
-                    else if (w.op === 'create' || !w.merge) store[w.path] = Object.assign({}, w.data);
-                    else store[w.path] = Object.assign({}, store[w.path] || {}, w.data);
+                    let next;
+                    if (w.op === 'update') next = Object.assign({}, store[w.path], w.data);
+                    else if (w.op === 'create' || !w.merge) next = Object.assign({}, w.data);
+                    else next = Object.assign({}, store[w.path] || {}, w.data);
+                    Object.keys(next).forEach(function (k) { if (next[k] && next[k].__delete) delete next[k]; });
+                    store[w.path] = next;
                     versions[w.path] = (versions[w.path] || 0) + 1;
                 });
             });
             if (conflict) continue;
-            return;
+            return txResult;
         }
         const err = new Error('transaction aborted');
         err.code = 'aborted';
@@ -148,7 +151,7 @@ function memDb(initial) {
     };
 }
 
-const admin = { firestore: { FieldValue: { serverTimestamp: function () { return { ts: 1 }; } }, Timestamp: { fromMillis: function (ms) { return { ms: ms }; } } } };
+const admin = { firestore: { FieldValue: { serverTimestamp: function () { return { ts: 1 }; }, delete: function () { return { __delete: true }; } }, Timestamp: { fromMillis: function (ms) { return { ms: ms }; } } } };
 function signedIn(uid, provider) { return { auth: { uid: uid, token: { firebase: { sign_in_provider: provider || 'google.com' } } } }; }
 
 // Live race1 state read on Dec 26, 2026 (read-only).
@@ -412,6 +415,218 @@ test('rules: season declaration audit is server only; factionSeason not client-w
     assert.ok(/match \/faction_season_declarations\/\{docId\} \{\s*allow read, write: if false;/.test(r));
     const client = r.slice(r.indexOf('function profileClientFields'), r.indexOf('function profileClientFields') + 6000);
     assert.ok(!client.includes("'factionSeason'"));
+});
+
+
+// ── Red Team race2 review fixes (B1-B4, N1) ──
+const CF = require('../functions/src/chooseFaction');
+function chooseApi(mem) { return CF.createChooseFactionHandlers({ db: mem.db, admin: admin, nowMs: () => 1798300000000 }).chooseFaction; }
+
+// Approval harness: adds non-transaction reads, getAll and update to memDb.
+function approvalDb(initial) {
+    const mem = memDb(initial);
+    const store = mem.store;
+    const snapOf = (p) => ({ exists: store[p] !== undefined, id: p.split('/').pop(), ref: { path: p }, data: () => store[p] ? JSON.parse(JSON.stringify(store[p])) : undefined });
+    function docRef(p) {
+        return {
+            path: p, id: p.split('/').pop(),
+            collection: (n) => coll(p + '/' + n),
+            get: async () => snapOf(p),
+            update: async (d) => { if (store[p] === undefined) throw new Error('NOT_FOUND ' + p); store[p] = Object.assign({}, store[p], d); },
+            set: async (d, o) => { store[p] = (o && o.merge) ? Object.assign({}, store[p] || {}, d) : Object.assign({}, d); },
+        };
+    }
+    function coll(c) {
+        return {
+            doc: (id) => docRef(c + '/' + id),
+            where: (field, op, value) => ({
+                _query: true, collPath: c, field, op, value,
+                get: async () => {
+                    const docs = Object.keys(store).filter((k) => k.indexOf(c + '/') === 0 && k.slice(c.length + 1).indexOf('/') === -1 && store[k] && store[k][field] === value)
+                        .map((k) => ({ id: k.split('/').pop(), ref: docRef(k), data: () => Object.assign({}, store[k]) }));
+                    return { docs, size: docs.length, empty: !docs.length, forEach: (fn) => docs.forEach(fn) };
+                },
+            }),
+        };
+    }
+    const db = {
+        collection: coll,
+        runTransaction: (fn) => mem.db.runTransaction(async (t) => {
+            const origGet = t.get;
+            return fn(t);
+        }),
+        getAll: async (...refs) => refs.map((r) => snapOf(r.path)),
+    };
+    return { store, db };
+}
+const authAdmin = Object.assign({}, admin, { auth: function () { return { getUsers: async function (ids) {
+    return { users: ids.map(function (x) { return { uid: x.uid, email: x.uid + '@example.com', emailVerified: String(x.uid).indexOf('unverified') !== 0, metadata: { creationTime: new Date(Date.UTC(2025, 0, 1)).toUTCString() } }; }) };
+} }; } });
+function approveFn(h) {
+    const v1 = { https: { onCall: (fn) => fn, HttpsError: class extends Error { constructor(code, msg) { super(msg); this.code = code; } } } };
+    return jobs.factory({ functionsV1: v1, admin: authAdmin, db: h.db, onDocumentWritten: () => () => {} }).adminApproveFactionPayout;
+}
+const ADMIN_CTX = { auth: { uid: 'admin1', token: { admin: true } } };
+function raceStore(raceId, extra) {
+    const s = {};
+    s['faction_race_results/' + raceId] = { raceId, breakdownDone: true, winner: 'cyber_hornets', loser: 'honey_badgers', payoutStatus: 'awaiting_admin_approval', config: {} };
+    s['faction_race_results/' + raceId + '/breakdown/winners'] = { recipients: [{ uid: 'racer_w', username: 'w', sats: 5000, contribution: 50 }, { uid: 'switch_w', username: 's', sats: 4000, contribution: 40 }] };
+    s['faction_race_results/' + raceId + '/breakdown/losers'] = { recipients: [{ uid: 'racer_l', username: 'l', sats: 200, contribution: 20 }] };
+    ['racer_w', 'switch_w'].forEach((u) => { s['users/' + u] = { faction: 'cyber_hornets' }; });
+    s['users/racer_l'] = { faction: 'honey_badgers' };
+    return Object.assign(s, extra || {});
+}
+function statusOf(res, uidPart) { const x = res.results.find((r) => r.id.indexOf(uidPart) !== -1); return x ? (x.status + (x.error ? ':' + x.error : '')) : 'missing'; }
+
+test('B1: Race 2 approval pays Race 2 frozen recipients who have no Race 1 contributor rows', async () => {
+    const h = approvalDb(raceStore('race2', {
+        // Only Race 1 rows exist for these players, stamped with the other faction.
+        'satoshiFavor/current/contributors/racer_w_r1': { uid: 'racer_w', faction: 'honey_badgers', factionPoints: 9 },
+        'satoshiFavor/current/contributors/racer_w_r2': { uid: 'racer_w', faction: 'cyber_hornets', factionPoints: 50, raceId: 'race2' },
+    }));
+    const res = await approveFn(h)({ raceId: 'race2', confirm: 'APPROVE race2' }, ADMIN_CTX);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+    assert.strictEqual(h.store['cipher_wins/' + P.winId('race2', 'winners', 'switch_w')].status, 'claimable');
+    assert.strictEqual(h.store['cipher_wins/' + P.winId('race2', 'losers', 'racer_l')].status, 'claimable');
+});
+test('B2: a Race 1 recipient who switched factions for Race 2 still gets the Race 1 prize', async () => {
+    const h = approvalDb(raceStore('race1', {
+        'satoshiFavor/current/contributors/switch_w': { uid: 'switch_w', faction: 'cyber_hornets', factionPoints: 40 },
+        'users/switch_w': { faction: 'honey_badgers', factionSeason: { raceId: 'race2', faction: 'honey_badgers', from: 'cyber_hornets' } },
+    }));
+    const res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.strictEqual(statusOf(res, 'switch_w'), 'claimable', JSON.stringify(res.results));
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+});
+test('B2: a Race 1 recipient whose contributor rows are gone is still paid from the frozen breakdown', async () => {
+    const h = approvalDb(raceStore('race1'));
+    const res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.strictEqual(res.failed, 0, JSON.stringify(res.results));
+});
+test('B2: abuse checks still block frozen recipients (banned, sats disabled, ledger banned, locked, deleted, under 18, unverified, multi-account)', async () => {
+    const cases = {
+        banned: { banned: true },
+        satsDisabled: { satsDisabled: true },
+        under18: { ageUnder18: true },
+        multi: { multiAccount: true },
+    };
+    for (const k of Object.keys(cases)) {
+        const h = approvalDb(raceStore('race1', { 'users/switch_w': Object.assign({ faction: 'honey_badgers' }, cases[k]) }));
+        const res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+        assert.ok(statusOf(res, 'switch_w').startsWith('blocked'), k + ' ' + JSON.stringify(res.results));
+        assert.strictEqual(h.store['cipher_wins/' + P.winId('race1', 'winners', 'switch_w')], undefined, k);
+    }
+    let h = approvalDb(raceStore('race1', { 'account_locks/switch_w': { locked: true } }));
+    let res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.strictEqual(statusOf(res, 'switch_w'), 'blocked:account locked (seed guard)');
+    h = approvalDb(raceStore('race1', { 'faucet_ledger/switch_w': { banned: true } }));
+    res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.ok(statusOf(res, 'switch_w').startsWith('blocked'), JSON.stringify(res.results));
+    h = approvalDb(raceStore('race1'));
+    delete h.store['users/switch_w'];
+    res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.strictEqual(statusOf(res, 'switch_w'), 'blocked:account deleted');
+    h = approvalDb(raceStore('race1', { 'users/unverified_w': { faction: 'cyber_hornets' } }));
+    h.store['faction_race_results/race1/breakdown/winners'].recipients.push({ uid: 'unverified_w', username: 'u', sats: 100, contribution: 5 });
+    res = await approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, ADMIN_CTX);
+    assert.strictEqual(statusOf(res, 'unverified_w'), 'blocked:no verified email');
+    // Approval stays admin-only and confirm-gated.
+    h = approvalDb(raceStore('race1'));
+    await rejects(approveFn(h)({ raceId: 'race1', confirm: 'APPROVE race1' }, signedIn('p1')), 'permission-denied');
+    await rejects(approveFn(h)({ raceId: 'race1', confirm: 'yes' }, ADMIN_CTX), 'invalid-argument');
+});
+
+test('B3: declareSeasonFaction first choice between races moves and stamps no Race 1 points', async () => {
+    const mem = memDb(baseStore({
+        'users/nb1': {},
+        'satoshiFavor/current/contributors/nb1_a': { uid: 'nb1', pointsAdded: 4 },
+    }));
+    const out = await declApi(mem)({ faction: 'cyber_hornets', seasonId: 'race2' }, signedIn('nb1'));
+    assert.strictEqual(out.moved, 0);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb1_a'].faction, undefined);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].cyber_hornets, 10004.75);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].unaffiliated, 2572);
+    assert.strictEqual(mem.store['users/nb1'].faction, 'cyber_hornets');
+    assert.strictEqual(mem.store['satoshiFavor/factionMembers'].members_cyber_hornets, 105);
+});
+test('B3: declareSeasonFaction first choice between races also detected from the head start alone', async () => {
+    const st = baseStore({ 'users/nb2': {}, 'satoshiFavor/current/contributors/nb2_a': { uid: 'nb2', pointsAdded: 4 } });
+    delete st['faction_race_results/race1'];
+    const mem = memDb(st);
+    const out = await declApi(mem)({ faction: 'honey_badgers' }, signedIn('nb2'));
+    assert.strictEqual(out.moved, 0);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb2_a'].faction, undefined);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].honey_badgers, 6718.2);
+});
+test('B3: chooseFaction between races sets the faction but moves and stamps no Race 1 points', async () => {
+    const mem = memDb(baseStore({
+        'users/nb3': {},
+        'satoshiFavor/current/contributors/nb3_a': { uid: 'nb3', pointsAdded: 4 },
+    }));
+    const out = await chooseApi(mem)({ faction: 'cyber_hornets' }, signedIn('nb3'));
+    assert.strictEqual(out.moved, 0);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb3_a'].faction, undefined);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].cyber_hornets, 10004.75);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].unaffiliated, 2572);
+    assert.strictEqual(mem.store['users/nb3'].faction, 'cyber_hornets');
+    assert.strictEqual(mem.store['satoshiFavor/factionMembers'].members_cyber_hornets, 105);
+});
+test('B3: chooseFaction during a running race still moves this race\'s untagged points', async () => {
+    const mem = memDb(baseStore({
+        'satoshiFavor/factionTotals': { raceId: 'race2', raceTarget: 10000, cyber_hornets: 10, honey_badgers: 5, unaffiliated: 20, headStart: LIVE_TOTALS.headStart },
+        'users/nb4': {},
+        'satoshiFavor/current/contributors/nb4_old': { uid: 'nb4', pointsAdded: 4 },
+        'satoshiFavor/current/contributors/nb4_new': { uid: 'nb4', pointsAdded: 3, raceId: 'race2' },
+    }));
+    const out = await chooseApi(mem)({ faction: 'cyber_hornets' }, signedIn('nb4'));
+    assert.strictEqual(out.moved, 3);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb4_old'].faction, undefined);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb4_new'].faction, 'cyber_hornets');
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].cyber_hornets, 13);
+});
+test('B3: chooseFaction between race2 and race3 moves no race2 points', async () => {
+    const mem = memDb(baseStore({
+        'satoshiFavor/factionTotals': { raceId: 'race2', raceTarget: 10000, cyber_hornets: 10000, honey_badgers: 5, unaffiliated: 20 },
+        'faction_race_results/race2': { raceId: 'race2', winner: 'cyber_hornets' },
+        'users/nb5': {},
+        'satoshiFavor/current/contributors/nb5_a': { uid: 'nb5', pointsAdded: 4, raceId: 'race2' },
+    }));
+    const out = await chooseApi(mem)({ faction: 'honey_badgers' }, signedIn('nb5'));
+    assert.strictEqual(out.moved, 0);
+    assert.strictEqual(mem.store['satoshiFavor/current/contributors/nb5_a'].faction, undefined);
+    assert.strictEqual(mem.store['satoshiFavor/factionTotals'].honey_badgers, 5);
+});
+
+test('B4: start script refuses --apply when any resolved project id is live, or none is known', () => {
+    const script = require('../functions/scripts/start_next_faction_race.js');
+    const fakeAdmin = (options) => ({ app: () => ({ options }) });
+    const os = require('os');
+    const liveCred = path.join(os.tmpdir(), 'race2-b4-live-cred.json');
+    fs.writeFileSync(liveCred, JSON.stringify({ type: 'service_account', project_id: 'bitcoin-education-archive' }));
+    try {
+        // The bypass Red Team found: live credentials, GCLOUD_PROJECT set to something else.
+        assert.ok(script.applyRefusal(fakeAdmin({ credential: { projectId: 'bitcoin-education-archive' } }), { GCLOUD_PROJECT: 'staging-x' }));
+        assert.ok(script.applyRefusal(fakeAdmin({}), { GOOGLE_APPLICATION_CREDENTIALS: liveCred, GCLOUD_PROJECT: 'staging-x' }));
+        assert.ok(script.applyRefusal(fakeAdmin({}), { GOOGLE_CLOUD_PROJECT: 'bitcoin-education-archive', GCLOUD_PROJECT: 'staging-x' }));
+        assert.ok(script.applyRefusal(fakeAdmin({}), { FIREBASE_CONFIG: JSON.stringify({ projectId: 'bitcoin-education-archive' }), GCLOUD_PROJECT: 'staging-x' }));
+        assert.ok(script.applyRefusal(fakeAdmin({ projectId: 'bitcoin-education-archive' }), {}));
+        assert.ok(script.applyRefusal(fakeAdmin({}), { GCP_PROJECT: 'bitcoin-education-archive' }));
+        assert.ok(script.applyRefusal(fakeAdmin({}), {}), 'unknown project refused');
+        assert.strictEqual(script.applyRefusal(fakeAdmin({ projectId: 'bq-staging-test' }), {}), '');
+        assert.strictEqual(script.applyRefusal(fakeAdmin({ credential: { projectId: 'bq-staging-test' } }), { GCLOUD_PROJECT: 'bq-staging-test' }), '');
+    } finally { fs.unlinkSync(liveCred); }
+    const src = fs.readFileSync(path.join(root, 'functions/scripts/start_next_faction_race.js'), 'utf8');
+    assert.ok(src.indexOf('applyRefusal(admin, process.env)') > 0);
+});
+
+test('N1: switching factions clears an open join bonus; staying keeps it', async () => {
+    const mem = memDb(baseStore({ 'users/sw1': { faction: 'honey_badgers', factionBonusUntil: { ms: 1798600000000 } } }));
+    await declApi(mem)({ faction: 'cyber_hornets', seasonId: 'race2' }, signedIn('sw1'));
+    assert.strictEqual(mem.store['users/sw1'].faction, 'cyber_hornets');
+    assert.strictEqual(mem.store['users/sw1'].factionBonusUntil, undefined);
+    const mem2 = memDb(baseStore({ 'users/sw2': { faction: 'honey_badgers', factionBonusUntil: { ms: 1798600000000 } } }));
+    await declApi(mem2)({ faction: 'honey_badgers', seasonId: 'race2' }, signedIn('sw2'));
+    assert.deepStrictEqual(mem2.store['users/sw2'].factionBonusUntil, { ms: 1798600000000 });
 });
 
 Promise.all(pending).then(() => {

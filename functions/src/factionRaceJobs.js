@@ -77,6 +77,41 @@ async function loadContributors(db, admin, faction, nowMs, raceId) {
     });
 }
 
+// Approval re-check for FROZEN recipients (Red Team #555 F1, race2 B1/B2).
+// Shares are frozen at race end in the stored breakdown. Load the user, lock,
+// ledger and auth data by the frozen uids and run every abuse check; only the
+// membership checks are skipped (factionMismatch is never set here).
+async function loadFrozenRecipients(db, admin, uids, nowMs) {
+    const out = {};
+    if (!uids.length) return out;
+    const users = await getAllInChunks(db, uids.map(function (u) { return db.collection('users').doc(u); }));
+    const locks = await getAllInChunks(db, uids.map(function (u) { return db.collection('account_locks').doc(u); }));
+    const ledgers = await getAllInChunks(db, uids.map(function (u) { return db.collection('faucet_ledger').doc(u); }));
+    const auth = {};
+    for (let i = 0; i < uids.length; i += 100) {
+        const res = await admin.auth().getUsers(uids.slice(i, i + 100).map(function (uid) { return { uid: uid }; }));
+        res.users.forEach(function (r) {
+            const created = new Date(r.metadata.creationTime).getTime();
+            auth[r.uid] = { created: created, emailVerified: !!(r.email && r.emailVerified) };
+        });
+    }
+    uids.forEach(function (uid, i) {
+        const a = auth[uid];
+        const ok = !!(a && Number.isFinite(a.created));
+        out[uid] = {
+            uid: uid,
+            user: users[i].exists ? (users[i].data() || {}) : null,
+            factionMismatch: false,
+            seedLocked: !!(locks[i] && locks[i].exists && (locks[i].data() || {}).locked === true),
+            ledger: ledgers[i].exists ? (ledgers[i].data() || {}) : {},
+            authKnown: ok,
+            ageDays: ok ? Math.floor((nowMs - a.created) / 86400000) : 0,
+            emailVerified: ok && a.emailVerified,
+        };
+    });
+    return out;
+}
+
 async function computeBreakdown(db, admin, raceId, winner, nowMs) {
     const cfg = await readConfig(db);
     const [w, l] = await Promise.all([
@@ -238,13 +273,21 @@ function factory(deps) {
         for (const side of ['winners', 'losers']) {
             const bd = (await resRef.collection('breakdown').doc(side).get()).data() || {};
             const list = bd.recipients || [];
-            const fresh = await loadContributors(db, admin, side === 'winners' ? r.winner : r.loser, now);
-            const byUid = {};
-            fresh.forEach(function (c) { byUid[c.uid] = c; });
+            // Frozen recipients (Red Team race2 review B1/B2): the stored
+            // breakdown decided who earned this race's prize. Load each frozen
+            // uid directly, so a Race 2 approval never looks at Race 1 rows,
+            // and a recipient who switched factions for a later season (or
+            // whose contributor rows changed) is still paid. Every abuse check
+            // in exclusionReason still runs; only the two membership checks are
+            // skipped (factionMismatch is never set, and a missing contributor
+            // row is not "no longer a contributor").
+            const frozenUids = [];
+            list.forEach(function (rec) { if (rec && typeof rec.uid === 'string' && rec.uid && frozenUids.indexOf(rec.uid) === -1) frozenUids.push(rec.uid); });
+            const byUid = await loadFrozenRecipients(db, admin, frozenUids, now);
             for (const rec of list) {
                 const id = P.winId(raceId, side, rec.uid);
-                const c = byUid[rec.uid];
-                const reason = c ? P.exclusionReason(Object.assign({}, c, { contribution: rec.contribution }), cfg, now) : 'no longer a contributor';
+                const c = byUid[rec.uid] || { uid: rec.uid, user: null };
+                const reason = P.exclusionReason(Object.assign({}, c, { contribution: rec.contribution }), cfg, now);
                 // F7: never create a faction share above the monthly budget,
                 // even if the stored breakdown predates the cap.
                 const stored = Math.max(0, Math.floor(Number(rec.sats) || 0));
@@ -330,4 +373,4 @@ function factory(deps) {
     return { onFactionTotalsWritten, adminFactionRaceBreakdown, adminApproveFactionPayout };
 }
 
-module.exports = { factory, decideRace, finishRace, computeBreakdown, loadContributors, onTotals, RESULTS, PUBLIC_DOC, CONFIG_DOC };
+module.exports = { factory, decideRace, finishRace, computeBreakdown, loadContributors, loadFrozenRecipients, onTotals, RESULTS, PUBLIC_DOC, CONFIG_DOC };

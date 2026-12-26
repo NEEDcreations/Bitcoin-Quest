@@ -96,6 +96,8 @@ function createChooseFactionHandlers(deps) {
             const totalsSnap = await t.get(totalsRef);
             const membersSnap = await t.get(membersRef);
             const contribSnap = await t.get(contributorsQuery);
+            const totalsForSeason = totalsSnap && totalsSnap.exists ? (totalsSnap.data() || {}) : {};
+            const resSnap = await t.get(db.collection('faction_race_results').doc(require('./factionRacePrizes').raceIdOf(totalsForSeason)));
 
             if (!userSnap.exists) {
                 throw new HttpsError('not-found', 'Account not found.');
@@ -113,10 +115,15 @@ function createChooseFactionHandlers(deps) {
             let sum = 0;
             const untagged = [];
             const currentRaceId = require('./factionRacePrizes').raceIdOf(totalsSnap && totalsSnap.exists ? totalsSnap.data() : {});
+            // Between races the current race is finished: do not move or stamp
+            // its untagged points (Red Team race2 review B3). The faction and
+            // member count are still set.
+            const season = require('./factionSeason').seasonFor(totalsForSeason, !!(resSnap && resSnap.exists));
+            const movePoints = !season.betweenRaces && season.seasonId === currentRaceId;
             const each = contribSnap && typeof contribSnap.forEach === 'function'
                 ? contribSnap.forEach.bind(contribSnap)
                 : function (fn) { (contribSnap && contribSnap.docs ? contribSnap.docs : []).forEach(fn); };
-            each(function (doc) {
+            if (movePoints) each(function (doc) {
                 const row = doc.data() || {};
                 if (row.uid && row.uid !== uid) return;
                 if (row.faction) return;
@@ -153,11 +160,13 @@ function createChooseFactionHandlers(deps) {
             nextMembers[mField] = counts[mField] + 1;
 
             t.set(userRef, userWrite, { merge: true });
-            t.set(totalsRef, {
-                unaffiliated: pool - moved,
-                [faction]: prev + moved,
-                lastUpdated: stamp(),
-            }, { merge: true });
+            if (movePoints) {
+                t.set(totalsRef, {
+                    unaffiliated: pool - moved,
+                    [faction]: prev + moved,
+                    lastUpdated: stamp(),
+                }, { merge: true });
+            }
             t.set(membersRef, nextMembers, { merge: true });
             outcome.underdogJoin = underdogJoin;
             untagged.forEach(function (ref) {
