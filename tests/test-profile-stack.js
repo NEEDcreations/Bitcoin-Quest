@@ -79,6 +79,7 @@ test('peer count uses a loaded list and panels drop a raised z-index on close', 
             setInterval: function() { return 0; },
             clearInterval: function() {},
             setTimeout: function() { return 0; },
+            clearTimeout: function() {},
             auth: { currentUser: { uid: 'me', isAnonymous: false } },
             currentUser: setup.currentUser,
             db: {

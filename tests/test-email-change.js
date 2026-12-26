@@ -23,6 +23,9 @@ function createDb(initial) {
     Object.keys(initial || {}).forEach(function (key) {
         docs.set(key, Object.assign({}, initial[key]));
     });
+    // Since 868fe6fc2 email sync reads the admin-only held list and fails
+    // closed when it is missing. Seed an empty list like production.
+    if (!docs.has('config/ageGateHeld')) docs.set('config/ageGateHeld', { uids: [], groups: {} });
     function ref(docPath) {
         return {
             path: docPath,

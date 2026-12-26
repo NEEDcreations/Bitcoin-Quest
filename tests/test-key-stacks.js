@@ -66,6 +66,7 @@ async function render(holdings, hooks) {
                 if (k === 'id') node.id = String(v);
             },
             getAttribute: function(k) { return node.attributes[k]; },
+            removeAttribute: function(k) { delete node.attributes[k]; },
             addEventListener: function() {},
             focus: function() {},
         };
@@ -307,6 +308,47 @@ test('opening one cipher spends one key and the grouped count drops', async func
     assert.ok(next.includes('7F ×2 from KRSc21'), next);
     assert.ok(!next.includes('7F ×3 from KRSc21'), next);
     assert.ok(next.includes('7F ×2'), next);
+});
+
+test('own-key stack shows Open when a matching cipher exists', async function() {
+    const view = await render({
+        own: [item('o1', 'F6'), item('o2', 'F6')],
+        peer: [],
+        ciphers: [item('c1', 'F6')],
+    });
+    let opener = null;
+    walk(view.host, function(n) {
+        if (n.className !== 'cipher-open-btn' || n.textContent !== 'Open F6') return;
+        const card = n.parentNode && n.parentNode.parentNode;
+        if (card && texts(card).indexOf('🔑 F6') !== -1) opener = n;
+    });
+    assert.ok(opener, texts(view.host));
+    opener.onclick();
+    assert.strictEqual(view.calls.open.length, 1);
+    assert.strictEqual(view.calls.open[0].cipherId, 'c1');
+    assert.strictEqual(view.calls.open[0].label, 'F6');
+});
+
+test('sats-disabled account has no Open on an own-key stack', async function() {
+    const view = await render({
+        own: [item('o1', 'F6')],
+        peer: [],
+        ciphers: [item('c1', 'F6')],
+    }, {
+        beforeRender: function(sandbox) {
+            sandbox.currentUser.satsDisabled = true;
+            sandbox._satsDisabled = true;
+        }
+    });
+    let opens = 0;
+    walk(view.host, function(n) {
+        if (n.className === 'cipher-open-btn') opens++;
+    });
+    assert.strictEqual(opens, 0, texts(view.host));
+    assert.ok(texts(view.host).includes('Sats are disabled on this account.'), texts(view.host));
+    let sends = 0;
+    walk(view.host, function(n) { if (n.className === 'key-send-btn') sends++; });
+    assert.strictEqual(sends, 1);
 });
 
 Promise.all(queue).then(function() {
