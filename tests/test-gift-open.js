@@ -507,6 +507,12 @@ async function main() {
         var btn = buttonIn(rowOf(env.document, 'a'));
         assert.ok(btn.style.cssText.indexOf('min-height:44px') !== -1);
         assert.ok(src.indexOf('var GIFT_OPEN_ANIM_MS = 450;') !== -1);
+        assert.ok(css.indexOf('giftBoxShake 0.4s') !== -1);
+        assert.ok(css.indexOf('giftLidPop 0.28s ease-out 0.1s') !== -1);
+        assert.ok(css.indexOf('giftPrizePop 0.25s ease-out 0.16s') !== -1);
+        assert.ok(src.indexOf('opts.deferModal') !== -1);
+        assert.ok(src.indexOf("sub.textContent = 'Open a gift to see what is inside.") !== -1);
+        assert.ok(src.indexOf('pointer-events:none') !== -1);
         assert.strictEqual(/if\s*\(\s*_openAllBusy\s*\|\|\s*Object\.keys\(\s*_giftsOpening\s*\)\.length\s*\)\s*return/.test(src), false);
         var openFn = src.slice(src.indexOf('async function _runGiftOpen'), src.indexOf('window.showPostSpinGiftModal = function'));
         assert.ok(openFn.indexOf('_markGiftRow(giftId, rw, false)') !== -1);
@@ -514,6 +520,89 @@ async function main() {
         assert.strictEqual(openFn.indexOf('await _refreshHoldingsViews'), -1);
         assert.ok(openFn.indexOf('_refreshHoldingsInBackground()') !== -1);
         assert.ok(src.indexOf('label.textContent = failed') !== -1);
+    });
+
+    function giftDb(rows, log) {
+        var q = {
+            where: function() { return q; },
+            limit: function() { return q; },
+            get: function(opts) {
+                if (log) log.push(opts || null);
+                return Promise.resolve({
+                    empty: !rows.length,
+                    docs: rows.map(function(r) {
+                        return { id: r.id, data: function() { return { ownerId: 'opener', status: r.status || 'unopened', rewardType: 'tickets' }; } };
+                    })
+                });
+            }
+        };
+        return { collection: function() { return q; } };
+    }
+
+    failed += await test('a gift notification opens the unopened gifts popup on a second device, tapped gift first', async function() {
+        var env = boot();
+        var log = [];
+        env.sandbox._pendingGiftsChecked = true; // this session already ran its pending check
+        env.sandbox.db = giftDb([{ id: 'g1' }, { id: 'g2', status: 'inventory' }, { id: 'g3' }], log);
+        assert.strictEqual(typeof env.sandbox.openGiftModal, 'function', 'openGiftModal is defined for notifications.js');
+        var ok = await env.sandbox.openGiftModal('g3');
+        assert.strictEqual(ok, true);
+        assert.ok(env.document.getElementById('postSpinGiftOverlay'), 'popup open');
+        assert.deepStrictEqual(env.sandbox._postSpinGifts.map(function(g) { return g.id; }), ['g3', 'g1', 'g2']);
+        assert.ok(rowOf(env.document, 'g2'), 'legacy inventory status still listed');
+        assert.strictEqual(log[0] && log[0].source, 'server', 'server-first read, not a stale cache');
+        assert.deepStrictEqual(env.calls, [], 'opening the list does not open or grant anything');
+    });
+
+    failed += await test('an explicit open works even after the pending popup was closed this session', async function() {
+        var env = boot();
+        env.sandbox._pendingGiftsChecked = true;
+        env.sandbox._suppressPendingGifts = true;
+        env.sandbox.db = giftDb([{ id: 'g1' }]);
+        var ok = await env.sandbox.openUnopenedGifts();
+        assert.strictEqual(ok, true);
+        assert.ok(env.document.getElementById('postSpinGiftOverlay'));
+        env.sandbox.openSingleGift('g1');
+        assert.deepStrictEqual(env.calls, ['g1'], 'gift opens through the existing openGift callable');
+        assert.strictEqual(env.pending.g1.name, 'openGift');
+        env.pending.g1.reject(new Error('stop'));
+        await flush();
+    });
+
+    failed += await test('no unopened gifts shows a toast and no popup', async function() {
+        var env = boot();
+        env.sandbox._pendingGiftsChecked = true;
+        env.sandbox.db = giftDb([]);
+        var ok = await env.sandbox.openUnopenedGifts();
+        assert.strictEqual(ok, false);
+        assert.strictEqual(env.document.getElementById('postSpinGiftOverlay'), null);
+        assert.ok(env.toasts.some(function(t) { return t.indexOf('No unopened gifts') !== -1; }), env.toasts.join('|'));
+    });
+
+    failed += await test('coming back to the app re-runs the pending check, unless the player closed the popup; throttled', async function() {
+        var env = boot();
+        var checks = 0;
+        var badge = 0;
+        env.sandbox._pendingGiftsChecked = true;
+        env.sandbox.db = giftDb([]);
+        env.sandbox.checkPendingGifts = function() { checks++; };
+        env.sandbox.refreshGiftBadges = function() { badge++; };
+        var t = 1765000000000;
+        assert.strictEqual(env.sandbox._recheckPendingGifts(t), true);
+        assert.strictEqual(env.sandbox._pendingGiftsChecked, false, 'session flag reset before the check');
+        assert.strictEqual(checks, 1);
+        assert.strictEqual(env.sandbox._recheckPendingGifts(t + 1000), false, 'throttled');
+        env.sandbox._suppressPendingGifts = true;
+        assert.strictEqual(env.sandbox._recheckPendingGifts(t + 10 * 60 * 1000), false, 'closed popup is not re-shown');
+        assert.strictEqual(checks, 1);
+        assert.strictEqual(badge, 2, 'inventory badge still refreshes');
+        assert.ok((env.document._listeners.visibilitychange || []).length >= 1, 'listens for the app returning');
+    });
+
+    failed += await test('notifications.js routes the Open gift button to openGiftModal', async function() {
+        var notif = fs.readFileSync(path.join(root, 'notifications.js'), 'utf8');
+        assert.ok(notif.indexOf('window.openGiftModal(giftId)') !== -1);
+        assert.ok(src.indexOf('window.openGiftModal = function(giftId)') !== -1);
     });
 
     if (failed) process.exit(1);
