@@ -81,7 +81,9 @@ function _playTypingSound() {
     if (now - _typingSoundLastPlayed < 3000) return; // cooldown
     _typingSoundLastPlayed = now;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)())));
+        if (!ctx) return;
+        if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         // Two short sine bursts — mimics the subtle iOS keyboard typing tick
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
@@ -95,7 +97,6 @@ function _playTypingSound() {
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
         osc.start(ctx.currentTime);
         osc.stop(ctx.currentTime + 0.07);
-        osc.onended = function() { ctx.close(); };
     } catch(e) { /* Web Audio not available */ }
 }
 
@@ -942,7 +943,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261224_v2889';
+        s.src = 'quests.js?v=20261226_v2890';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;
