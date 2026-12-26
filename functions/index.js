@@ -217,6 +217,8 @@ const chessFlex = require('./src/chessFlex');
 const VALID_CHANNEL_IDS = new Set(["0_mining__hashing","100_sats","1_first_principles","2__solved_technical_problems","analogies","apps-tools","art-inspiration","articles-threads","austrian_school_of_economics","bip119","bitcoin_exam","bitcoin_vs_real_estate","bitvm","block_time-block-size","blockchain-timechain","books","burn_bitcoin","byzantine_generals__problem","charts","chaumian-mints","chaumian_e-cash_and_blind_signatures","coin_mixing_coinjoin_coin_control_utxo","consensus","core-source-code","cryptography","ctv-covenants","curriculum","cyles","decentralized","derivation_path","developers","difficulty-adjustment","discrete_log_contracts__dlcs","dollar-bitcoin_milkshake_theory","dominant","dust","elevator_pitches","energy","environment___energy","evidence-against-alts","extension-blocks","faith___religion","faq-glossary","fedi-ark","fedimints","feedback_loops","free_and_open_source_software__foss","fun-facts","game_theory","games","geopolitics___macroeconomics","giga-chad","governance","graphics","ham_radio","hardware","health","history","human_rights__social_justice_and_freedo","improved_incentive_structure","informational-sites","international","investment-strategy","jobs-earn","laws_of_thermodynamics","layer-2-lightning","layer-3-sidechains","lightning_node","lindy_effect","market_cap","math","mathematics","maximalism","memes-funny","mev","mining","misconceptions-fud","money","movies-tv","music","network_effects","news-adoption","nodes","nostr","one-stop-shop","op-codes","open_source","oracle","orange-pilling","ordinals","ordinals__nfts_on_bitcoin__and_block_spa","organic","peace_and_anti-war","peaceful","philosophy","podcasts","poems-stories","politics","pow-vs-pos","predictions","privacy-nonkyc","problems-of-money","programmable","projects-diy","public_key_vs_private_key","rbf","referral-links","regulation","research-theses","risks__threats__attack_vectors__weaknes","rollups","satoshi-nakamoto","sats__or__bits","scalability","scarce","secure","self-custody","sidechains","simplified_payment_verification__spv","smart-contracts","social-media","soft_vs_hard_forks","softwar","stablecoins","stratum_v2","submarine_swap","supranational","swag-merch","swaps","ta_tips","tail_emission","taproot","taro","the_future","time","time_preference","toxicity","transaction_fees","unpopular_opinions","use-cases","utxos","vbyte","videos","web5","whitepaper"]);
 
 // ===== SATS FAUCET CONFIG =====
+const paidPremiumLifetime = require('./src/paidPremiumLifetime');
+
 const FAUCET = {
     POINTS_PER_SAT: 10,
     MIN_WITHDRAWAL_SATS: 100,
@@ -1189,6 +1191,15 @@ exports.onArticleReplyCount = onDocumentCreated({
     return null;
 });
 
+exports.onArticleReplyCountDeleted = onDocumentDeleted({
+    document: 'article_replies/{replyId}',
+    maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
+}, async (event) => {
+    try { await replyCounts.onArticleReplyDeleted(db, event.data && event.data.data(), event.id); }
+    catch (e) { console.warn('[onArticleReplyCountDeleted]', e && e.message); }
+    return null;
+});
+
 exports.onBeatsUploadBadgeCount = onDocumentCreated({
     document: 'beats_tracks/{trackId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
@@ -2073,8 +2084,11 @@ exports.claimSats = functionsV1.runWith({
                 Math.max(userSatsWithdrawn, ledgerSatsWithdrawn),
                 tombSummary
             );
-            if (satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
-                const remaining = FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn;
+            // Paid Premium has no lifetime cap (Option A). Free, trial,
+            // referral-week and minor/Classroom accounts keep 15,000.
+            const unlimitedLifetime = await paidPremiumLifetime.unlimitedLifetimeInTx(t, db, uid, user, Date.now());
+            if (!unlimitedLifetime && satsWithdrawn + amount > FAUCET.MAX_LIFETIME_PER_USER_SATS) {
+                const remaining = Math.max(0, FAUCET.MAX_LIFETIME_PER_USER_SATS - satsWithdrawn);
                 deny('Lifetime cap reached. You can withdraw ' + remaining + ' more sats.');
             }
 
@@ -4537,6 +4551,24 @@ exports.refreshQuestLeaderboard = onSchedule({
     }
 });
 
+// All-time TCTV Minutes Viewed board. One public doc
+// stats/tctv_minutes_leaderboard (top 50), rebuilt hourly.
+exports.refreshTctvMinutesLeaderboard = onSchedule({
+    schedule: 'every 60 minutes',
+    timeZone: 'UTC',
+    timeoutSeconds: 120
+}, async () => {
+    try {
+        const doc = await require('./src/tctvMinutesLeaderboard').refresh(db, Date.now());
+        console.log('[tctv minutes board]', JSON.stringify({
+            rows: doc && doc.rows ? doc.rows.length : 0,
+            totalUsers: doc ? doc.totalUsers : 0
+        }));
+    } catch (e) {
+        console.error('[tctv minutes board] refresh failed:', e && e.message);
+    }
+});
+
 // Leaderboard snapshots. One stats doc per board, top 50, public read.
 // Each run rebuilds a board only when stats/lb_dirty is newer than the
 // snapshot. XP week/month every 10 minutes. XP all-time, PvP, and raid
@@ -6939,15 +6971,20 @@ exports.tctvAggregatePresence = onSchedule({
             let newestMs = null;
             if (tuneDocs.length) {
                 const viewRef = db.collection('tctv_stats').doc('views');
+                const channelViewsRef = db.collection('tctv_stats').doc('channel_views');
                 const expiresAt = admin.firestore.Timestamp.fromMillis(now + tctvPresence.VIEW_TTL_MS);
                 viewsAdded = await db.runTransaction(async (tx) => {
                     const viewsSnap = await tx.get(viewRef);
                     const freshRefs = [];
+                    const freshTunes = [];
+                    // All reads before any write: the per-channel totals doc.
+                    const channelSnap = await tx.get(channelViewsRef);
                     for (let i = 0; i < tuneDocs.length; i++) {
                         const fresh = await tx.get(tuneDocs[i].ref);
                         const data = fresh.exists ? (fresh.data() || {}) : null;
                         if (!tctvPresence.validViewDoc(data, tuneDocs[i].id, now)) continue;
                         freshRefs.push(tuneDocs[i].ref);
+                        freshTunes.push({ station: data.station, ts: tctvPresence.timestampMillis(data.ts) });
                     }
                     const storedCount = viewsSnap.exists && viewsSnap.data() ? viewsSnap.data().count : null;
                     const next = tctvPresence.addedViews(viewsSnap.exists ? storedCount : null, freshRefs.length);
@@ -6966,6 +7003,30 @@ exports.tctvAggregatePresence = onSchedule({
                         count: next,
                         ts: admin.firestore.FieldValue.serverTimestamp(),
                     });
+                    // Per-channel views: same newly counted docs, same transaction,
+                    // so a retry or an already-counted doc never adds twice.
+                    const channelData = channelSnap.exists ? (channelSnap.data() || {}) : null;
+                    const cutoff = tctvPresence.channelViewCutoffMs(channelData);
+                    const adds = tctvPresence.channelViewAdds(freshTunes, cutoff);
+                    const addTotal = Object.keys(adds).reduce((sum, id) => sum + adds[id], 0);
+                    if (addTotal > 0) {
+                        if (channelSnap.exists) {
+                            const patch = {
+                                total: admin.firestore.FieldValue.increment(addTotal),
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            };
+                            Object.keys(adds).forEach(id => {
+                                patch['counts.' + id] = admin.firestore.FieldValue.increment(adds[id]);
+                            });
+                            tx.update(channelViewsRef, patch);
+                        } else {
+                            tx.set(channelViewsRef, {
+                                counts: adds,
+                                total: addTotal,
+                                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                            });
+                        }
+                    }
                     return freshRefs.length;
                 });
                 newestMs = tctvPresence.timestampMillis(tuneDocs[tuneDocs.length - 1].data() && tuneDocs[tuneDocs.length - 1].data().ts);
@@ -7445,7 +7506,7 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // Scheduled job: auto-reset expired Satoshi's Favor every minute (even with 0 users online).
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
-exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', memory: '512MiB' }, async (event) => {
     try {
         await require('./src/scalingCounters').foldFavorCounters(db, admin);
     } catch (e) {
@@ -7458,6 +7519,14 @@ exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'U
         }
     } catch (e) {
         console.warn('[SF-CRON] reset failed:', e.message);
+    }
+    // Last SF Window hashers list (recording only; runs after the reset and
+    // never changes it). Adds hashers[] to satoshiFavor/lastWindow.
+    try {
+        const hw = await require('./src/sfLastWindowHashers').recordLastWindowHashers(db, Date.now());
+        if (hw && hw.wrote) console.log('[SF-CRON] lastWindow hashers recorded:', hw.hasherCount);
+    } catch (e) {
+        console.warn('[SF-CRON] lastWindow hashers failed:', e && e.message);
     }
     try {
         await announceFavorEnding(db, admin, Date.now());
@@ -7992,7 +8061,7 @@ exports.resetWeeklyXP = onSchedule({ schedule: '0 5 * * 1', timeZone: 'UTC', tim
     return null;
 });
 
-exports.resetMonthlyXP = onSchedule({ schedule: '0 0 1 * *', timeZone: 'UTC', timeoutSeconds: 540 }, async () => {
+exports.resetMonthlyXP = onSchedule({ schedule: '0 0 1 * *', timeZone: 'UTC', timeoutSeconds: 540, memory: '512MiB' }, async () => {
     const now = new Date();
     const prevMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     const tickets = prevMonth < REWARDS_START_DATE ? 0 : 100;

@@ -165,6 +165,27 @@ if (typeof window !== 'undefined') {
 }
 /* USERNAME_TAGS_END */
 
+// ---- Partnership level with one peer ----
+// Display only. The server (functions/src/peerLevel.js) keeps the count and
+// level on the signed-in player's own user doc. Names match that file.
+/* PEER_PARTNERSHIP_START */
+var PEER_PARTNERSHIP_NAMES = ['', 'Unconfirmed', 'Opening Channel', 'Routing Nodes', 'Adjusted Fees', 'Balanced Liquidity', 'Wumbo Channel'];
+
+function peerPartnershipText(peerUid, peerData) {
+    var map = peerData;
+    if (!map && typeof currentUser !== 'undefined' && currentUser) map = currentUser.peerData;
+    if (!map || typeof map !== 'object' || typeof peerUid !== 'string' || !Object.prototype.hasOwnProperty.call(map, peerUid)) return '';
+    var row = map[peerUid] || {};
+    var level = Math.floor(Number(row.level));
+    var count = Math.floor(Number(row.giftsExchanged));
+    if (!(level >= 1) || !(count >= 1)) return '';
+    level = Math.min(level, PEER_PARTNERSHIP_NAMES.length - 1);
+    return PEER_PARTNERSHIP_NAMES[level] + ' \u00b7 ' + count.toLocaleString() + (count === 1 ? ' exchange' : ' exchanges');
+}
+
+if (typeof window !== 'undefined') window.peerPartnershipText = peerPartnershipText;
+/* PEER_PARTNERSHIP_END */
+
 // ---- Safe URL ----
 // One shared URL check. Returns the trimmed URL when it is http(s) with a
 // host, a same-site path, or a base64 raster data image, and '' otherwise.
@@ -245,8 +266,44 @@ function isPremium() {
 var SAT_LIFETIME_CAP = 15000;
 window.SAT_LIFETIME_CAP = SAT_LIFETIME_CAP;
 
-/** Lifetime sat cap. The server faucet is a flat 15,000 for every account. */
+// Paid Premium: no lifetime sats cap (Option A). Display only; the server
+// faucet decides from premium_entitlements. The users/{uid}.premium mirror
+// (written by Premium checkout) carries active + inTrial. Trial, referral-week,
+// Kids/Classroom/minor and expired mirrors keep the 15,000 cap (fail closed).
+var PAID_PREMIUM_CLASSROOM_FLAGS = ['classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat'];
+var PAID_PREMIUM_CLASSROOM_LABELS = ['classroom', 'student', 'school', 'family-classroom', 'family-child'];
+var PAID_PREMIUM_KIDS_BANDS = ['under13', 'minor', 'child', 'kids', 'kid'];
+var PAID_PREMIUM_KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor'];
+function isPaidPremiumUnlimitedSats(user, nowMs) {
+    var u = user || ((typeof currentUser !== 'undefined' && currentUser) ? currentUser : null);
+    if (!u || typeof u !== 'object') return false;
+    var p = u.premium;
+    if (!p || typeof p !== 'object' || p.active !== true) return false;
+    var now = Number(nowMs) || Date.now();
+    if (p.inTrial === true) return false;
+    if (p.trialUntilMs && Number(p.trialUntilMs) > now) return false;
+    if (p.referralWeek === true) return false;
+    if (p.referralWeekUntilMs && Number(p.referralWeekUntilMs) > now) return false;
+    if (p.founders !== true && p.expiresAtMs != null && !(Number(p.expiresAtMs) > now)) return false;
+    if (p.startsAtMs && Number(p.startsAtMs) > now) return false;
+    if (p.family === true) return false;
+    var plan = String(p.plan || p.planId || p.planType || '').toLowerCase();
+    if (plan.indexOf('trial') !== -1 || plan.indexOf('referral') !== -1 || plan.indexOf('classroom') !== -1 || plan.indexOf('family') === 0) return false;
+    if (u.isMinor === true || u.under13 === true || u.kids === true || u.isKids === true || u.kidsMode === true || u.ageUnder18 === true) return false;
+    var band = String(u.ageBand || u.age_band || '').toLowerCase();
+    if (PAID_PREMIUM_KIDS_BANDS.indexOf(band) !== -1) return false;
+    var label = String(u.accountType || u.planType || u.plan || u.role || u.mode || '').toLowerCase();
+    if (PAID_PREMIUM_KIDS_LABELS.indexOf(label) !== -1 || PAID_PREMIUM_CLASSROOM_LABELS.indexOf(label) !== -1) return false;
+    for (var i = 0; i < PAID_PREMIUM_CLASSROOM_FLAGS.length; i++) {
+        if (u[PAID_PREMIUM_CLASSROOM_FLAGS[i]] === true) return false;
+    }
+    return true;
+}
+window.isPaidPremiumUnlimitedSats = isPaidPremiumUnlimitedSats;
+
+/** Lifetime sat cap. 15,000 for every account except paid Premium (no cap). */
 function getSatCap() {
+    if (isPaidPremiumUnlimitedSats()) return Infinity;
     return SAT_LIFETIME_CAP;
 }
 window.getSatCap = getSatCap;
@@ -378,7 +435,9 @@ function censorText(text) {
 // mirror (Admin SDK only). Never trust displayBadge, equippedBadge, artistProfile,
 // activeTitle, or client-set message fields. hasCoreContributor on a global_chat
 // message is an allowed fallback because create rules re-check coreContributorUntil.
-var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;';
+// text-shadow:none: chat name spans add a faction outline via text-shadow, which inherits into
+// the chips and smears the dark rank labels. Chips never draw their own shadow.
+var ID_BADGE_CHIP_BASE = 'display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;vertical-align:middle;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;';
 var ID_BADGE_ROLE_MAP = {
     admin: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },
     administrator: { id: 'admin', label: 'ADMIN', title: 'Admin', style: 'background:rgba(239,68,68,0.18);border:1px solid rgba(239,68,68,0.4);color:#f87171;' },

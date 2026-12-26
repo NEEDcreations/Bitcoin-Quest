@@ -120,10 +120,16 @@
                 'position:sticky;top:16px;align-self:flex-start;height:calc(100vh - 32px);height:calc(100dvh - 32px);' +
                 'max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-x:hidden;overflow-y:auto;text-align:left;' +
                 'scrollbar-width:thin;font-size:.9rem;color:var(--text)}' +
+            // Ticker on: rails start 48px down, so leave 64px (48 top + 16 bottom).
+            'body.ticker-visible #home.bq-rails-on .bq-rail{height:calc(100vh - 64px);height:calc(100dvh - 64px);' +
+                'max-height:calc(100vh - 64px);max-height:calc(100dvh - 64px)}' +
             '.bq-rail-card{background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:14px;min-width:0}' +
             '.bq-rail-fill{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}' +
             '.bq-rail-card h3{margin:0 0 10px;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted);font-weight:800;display:flex;justify-content:space-between;align-items:center;gap:8px}' +
             '.bq-rail-card h3 small{font-size:.65rem;font-weight:700;letter-spacing:0;text-transform:none;color:var(--text-faint)}' +
+            '.bq-rail-card h3.bq-rail-lb-head{cursor:pointer;border-radius:6px;flex-wrap:wrap;row-gap:2px}transition:color .15s ease}' +
+            '.bq-rail-card h3.bq-rail-lb-head:hover,.bq-rail-card h3.bq-rail-lb-head:focus-visible{color:var(--accent,#f7931a)}' +
+            '.bq-rail-card h3.bq-rail-lb-head:focus-visible{outline:2px solid var(--accent,#f7931a);outline-offset:2px}' +
             '.bq-rail button.bq-rail-row{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;padding:9px 10px;border-radius:9px;cursor:pointer;color:var(--text);font-size:.92rem;font-weight:600;min-width:0;overflow:hidden}' +
             '.bq-rail button.bq-rail-row:hover,.bq-rail button.bq-rail-row:focus-visible{background:var(--accent-bg,rgba(247,147,26,.1))}' +
             '.bq-rail button.bq-rail-row:focus-visible{outline:2px solid var(--accent)}' +
@@ -199,6 +205,8 @@
             adHost = $('bqRailAd');
             left.addEventListener('click', onClick);
             right.addEventListener('click', onClick);
+            left.addEventListener('keydown', onLbHeadKey);
+            right.addEventListener('keydown', onLbHeadKey);
             placeLogo();
             built = true;
             return;
@@ -220,10 +228,11 @@
         right.className = 'bq-rail';
         right.setAttribute('aria-label', 'Leaderboard, tools and Bitcoin');
         right.innerHTML =
-            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3>Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
+            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>' +
                 '<button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>' +
                 '<button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>' +
+                '<button type="button" class="bq-rail-row" id="bqRailBadges" data-rail="badges"><span aria-hidden="true">🏅</span><span class="bq-rr-full">Badges &amp; Progress</span><span class="bq-rr-short">Badges</span></button>' +
             '</section>' +
             '<section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
                 '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
@@ -231,7 +240,7 @@
         adHost = right.querySelector('#bqRailAd');
         home.insertBefore(left, inner);
         home.insertBefore(right, inner.nextSibling);
-        [left, right].forEach(function (r) { r.addEventListener('click', onClick); });
+        [left, right].forEach(function (r) { r.addEventListener('click', onClick); r.addEventListener('keydown', onLbHeadKey); });
         placeLogo();
         built = true;
     }
@@ -293,7 +302,29 @@
     }
 
     // ---- actions: reuse the app's own handlers ----
+    // LEADERBOARD header on the Home right rail opens the full Leaderboard UI
+    // (all leaderboards). Same path as the Home level/XP chip in auth-display.js:
+    // open the existing #leaderboard panel via toggleLeaderboard, never close it.
+    function openFullLeaderboard() {
+        try {
+            var panel = document.getElementById('leaderboard');
+            var showing = panel && panel.classList.contains('open') && !panel.classList.contains('minimized');
+            if (showing) return;
+            if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+            else if (typeof window.showLeaderboardAuto === 'function') window.showLeaderboardAuto();
+        } catch (err) {}
+    }
+    function onLbHeadKey(e) {
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        var lbHead = e.target && e.target.closest && e.target.closest('#bqRailTopCard h3.bq-rail-lb-head');
+        if (!lbHead) return;
+        e.preventDefault();
+        openFullLeaderboard();
+    }
+
     function onClick(e) {
+        var lbHead = e.target.closest && e.target.closest('#bqRailTopCard h3.bq-rail-lb-head');
+        if (lbHead) { openFullLeaderboard(); return; }
         var t = e.target.closest && e.target.closest('[data-rail],[data-rail-tile],[data-rail-uid]');
         if (!t) return;
         var k = t.getAttribute('data-rail');
@@ -313,6 +344,10 @@
                 else if (typeof window.showToast === 'function') window.showToast('AI Tools loading...');
             } else if (k === 'metrics') {
                 if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+            } else if (k === 'badges') {
+                // Dec 26, 2026: Home Badges button opens the player's own Badges & Progress.
+                if (typeof window.openMyBadges === 'function') window.openMyBadges();
+                else if (typeof window.showToast === 'function') window.showToast('Badges loading...');
             }
             else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
             else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));
