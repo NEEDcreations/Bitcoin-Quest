@@ -8284,7 +8284,7 @@ async function toggleLeaderboard() {
     // Leaderboard open sound - dramatic reveal
     if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
         try {
-            if (!window._sharedAudioCtx) window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); var ctx = window._sharedAudioCtx; if (ctx.state === "suspended") ctx.resume();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== "running" && typeof ctx.resume === "function") { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
             // Rising whoosh + chime
             const now = ctx.currentTime;
@@ -15834,7 +15834,7 @@ function showLevelUpCelebration(lv) {
     // Play triumphant sound
     if (typeof canPlaySound === 'function' && !canPlaySound()) {} else if (typeof audioEnabled !== 'undefined' && !audioEnabled) {} else {
         try {
-            if (!window._sharedAudioCtx) window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); var ctx = window._sharedAudioCtx; if (ctx.state === "suspended") ctx.resume();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== "running" && typeof ctx.resume === "function") { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
             // Triumphant fanfare: C5, E5, G5, C6, E6, G6
             const notes = [523.25, 659.25, 783.99, 1046.50, 1318.5, 1568.0];
