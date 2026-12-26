@@ -114,3 +114,202 @@
         el.innerHTML = h;
     };
 })();
+
+// ── Seasons: race label, Honey Badgers 1.1x head start, season declaration,
+// and previous races history. Display only; the server decides everything.
+(function () {
+    'use strict';
+    var NAMES = { cyber_hornets: ['🐝', 'Cyber Hornets', '#f7931a'], honey_badgers: ['🦡', 'Honey Badgers', '#a855f7'] };
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function fmt(n) { var x = Number(n) || 0; return (Math.round(x * 100) / 100).toLocaleString('en-US'); }
+    function isFaction(f) { return f === 'cyber_hornets' || f === 'honey_badgers'; }
+    function raceIdOf(t) { var id = String((t && t.raceId) || 'race1'); return /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : 'race1'; }
+    function raceNum(id) { var m = /^race(\d{1,6})$/.exec(String(id || '')); return m ? Number(m[1]) : 0; }
+    function nextRaceId(id) { var n = raceNum(id); return n ? 'race' + (n + 1) : 'race2'; }
+    function targetOf(t) { var n = Math.floor(Number(t && t.raceTarget)); return n >= 100 && n <= 1000000 ? n : 10000; }
+
+    // Same rule as functions/src/factionBalance.js headStartRemaining.
+    function headStartRemaining(t, faction) {
+        t = t || {};
+        var hs = t.headStart;
+        if (!hs || hs.faction !== faction || !isFaction(faction)) return 0;
+        if (String(hs.afterRaceId || '') === raceIdOf(t)) return 0;
+        var cap = Math.min(Number(hs.points) || 1000, 1000);
+        var used = Number(t['headStartUsed_' + raceIdOf(t).replace(/[^A-Za-z0-9_-]/g, '_')]) || 0;
+        return Math.max(0, cap - used);
+    }
+
+    function seasonFor(t, pub) {
+        var cur = raceIdOf(t);
+        var hs = t && t.headStart;
+        var decided = !!(pub && pub.raceId === cur && isFaction(pub.winner)) || !!(hs && isFaction(hs.faction) && String(hs.afterRaceId || '') === cur);
+        return { seasonId: decided ? nextRaceId(cur) : cur, currentRaceId: cur, betweenRaces: decided };
+    }
+
+    // History rows: stored history plus the latest finished race from the
+    // public banner doc (race1 ended before the history doc existed).
+    function historyRows(hist, pub) {
+        var rows = [], seen = {};
+        ((hist && hist.races) || []).forEach(function (r) {
+            if (r && r.raceId && isFaction(r.winner) && !seen[r.raceId]) { seen[r.raceId] = true; rows.push(r); }
+        });
+        if (pub && pub.raceId && isFaction(pub.winner) && !seen[pub.raceId]) {
+            rows.push({ raceId: pub.raceId, winner: pub.winner, loser: pub.loser, finalTotals: pub.finalTotals || {}, decidedAtMs: pub.decidedAtMs, target: 10000 });
+        }
+        rows.sort(function (a, b) { return raceNum(b.raceId) - raceNum(a.raceId); });
+        return rows;
+    }
+
+    function historyHtml(rows) {
+        var h = '<div style="border-top:1px solid var(--border);padding-top:10px;">' +
+            '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1.2px;font-weight:800;margin-bottom:6px;">📜 Previous faction races</div>';
+        if (!rows.length) return h + '<div style="font-size:0.74rem;color:var(--text-muted);">No finished races yet.</div></div>';
+        rows.forEach(function (r) {
+            var w = NAMES[r.winner] || ['', r.winner, ''];
+            var ft = r.finalTotals || {};
+            var when = Number(r.decidedAtMs) > 0 ? new Date(Number(r.decidedAtMs)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }) : '';
+            var n = raceNum(r.raceId);
+            h += '<div class="sfHistRow" data-race="' + esc(r.raceId) + '" style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,0.03);margin-bottom:4px;font-size:0.76rem;">' +
+                '<span style="font-weight:800;color:var(--text);">' + (n ? 'Race ' + n : esc(r.raceId)) + (when ? ' · ' + esc(when) : '') + '</span>' +
+                '<span style="color:var(--text);">🏆 ' + w[0] + ' <b style="color:' + w[2] + ';">' + esc(w[1]) + '</b> won · 🐝 ' + fmt(ft.cyber_hornets) + ' – 🦡 ' + fmt(ft.honey_badgers) + '</span>' +
+                '</div>';
+        });
+        return h + '</div>';
+    }
+
+    function declareHtml(season, me, signedIn) {
+        var n = raceNum(season.seasonId);
+        var title = '<div style="font-size:0.78rem;font-weight:800;color:var(--heading);margin-bottom:6px;">⚔️ Declare your faction for ' + (n ? 'Race ' + n : esc(season.seasonId)) + '</div>';
+        var box = '<div style="padding:10px 12px;background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:10px;text-align:center;">';
+        if (!signedIn) return box + title + '<div style="font-size:0.74rem;color:var(--text-muted);">Sign in to declare your faction for this season.</div></div>';
+        var decl = me && me.factionSeason;
+        if (decl && String(decl.raceId || '') === season.seasonId && isFaction(decl.faction)) {
+            var d = NAMES[decl.faction];
+            return box + title + '<div id="sfSeasonDeclared" style="font-size:0.78rem;font-weight:700;color:' + d[2] + ';">✅ Declared: ' + d[0] + ' ' + d[1] + '</div>' +
+                '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:3px;">Locked for this season. You can declare again next season.</div></div>';
+        }
+        var mine = me && isFaction(me.faction) ? me.faction : '';
+        var h = box + title + '<div style="font-size:0.7rem;color:var(--text-muted);margin-bottom:8px;">' +
+            (mine ? 'Stay with your faction or switch. You can declare once per season.' : 'Pick a faction for this season. You can declare once per season.') + '</div>' +
+            '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">';
+        ['cyber_hornets', 'honey_badgers'].forEach(function (f) {
+            var x = NAMES[f];
+            var label = mine === f ? 'Stay: ' + x[1] : (mine ? 'Switch to ' + x[1] : x[1]);
+            h += '<button type="button" class="sfSeasonBtn" data-faction="' + f + '" style="flex:1;min-width:140px;padding:10px 12px;border-radius:10px;border:2px solid ' + x[2] + ';background:transparent;color:' + x[2] + ';font-weight:800;font-size:0.8rem;cursor:pointer;font-family:inherit;">' + x[0] + ' ' + esc(label) + '</button>';
+        });
+        return h + '</div><div id="sfSeasonMsg" style="font-size:0.7rem;margin-top:6px;color:var(--text-muted);"></div></div>';
+    }
+
+    var state = { totals: null, pub: null, hist: null, me: null, busy: false };
+
+    function paintBoosts() {
+        var t = state.totals || {};
+        ['cyber_hornets', 'honey_badgers'].forEach(function (f) {
+            var card = document.getElementById(f === 'cyber_hornets' ? 'sfScoreHornets' : 'sfScoreBadgers');
+            card = card && card.parentElement;
+            if (!card) return;
+            var id = 'sfHeadStart' + (f === 'cyber_hornets' ? 'Hornets' : 'Badgers');
+            var el = document.getElementById(id);
+            var left = headStartRemaining(t, f);
+            if (left > 0) {
+                if (!el) { el = document.createElement('div'); el.id = id; el.style.cssText = 'font-size:0.62rem;font-weight:800;color:#eab308;margin-top:4px;'; card.appendChild(el); }
+                el.textContent = '⚡ Head start 1.1× · ' + fmt(left) + ' of first 1,000 pts left';
+                el.style.display = 'block';
+            } else if (el) { el.style.display = 'none'; }
+        });
+        var board = document.getElementById('factionScoreboard');
+        if (board) {
+            var lab = document.getElementById('sfRaceLabel');
+            if (!lab) {
+                lab = document.createElement('div');
+                lab.id = 'sfRaceLabel';
+                lab.style.cssText = 'font-size:0.72rem;color:var(--accent);font-weight:700;margin-bottom:2px;';
+                var anchor = board.children[1];
+                board.insertBefore(lab, anchor || null);
+            }
+            var s = seasonFor(t, state.pub);
+            var n = raceNum(s.currentRaceId);
+            lab.textContent = (n ? 'Race ' + n + ' · ' : '') + 'Race to ' + targetOf(t).toLocaleString('en-US') + ' points' +
+                (s.betweenRaces ? ' · finished, Race ' + raceNum(s.seasonId) + ' starts soon' : '');
+            if (anchorLabelHide(board)) { /* old static label hidden below */ }
+        }
+    }
+    function anchorLabelHide(board) {
+        var kids = board.children;
+        for (var i = 0; i < kids.length; i++) {
+            if (kids[i].id !== 'sfRaceLabel' && /^Race to 10,000 points$/.test((kids[i].textContent || '').trim())) kids[i].style.display = 'none';
+        }
+        return true;
+    }
+
+    function signedIn() {
+        try { return !!(firebase.auth().currentUser && !firebase.auth().currentUser.isAnonymous); } catch (e) { return false; }
+    }
+
+    function paintDeclare() {
+        var el = document.getElementById('sfSeasonDeclare');
+        if (!el || !state.totals) return;
+        var season = seasonFor(state.totals, state.pub);
+        var html = declareHtml(season, state.me, signedIn());
+        if (el.getAttribute('data-html') === html) return;
+        el.setAttribute('data-html', html);
+        el.innerHTML = html;
+        var btns = el.querySelectorAll('.sfSeasonBtn');
+        for (var i = 0; i < btns.length; i++) btns[i].onclick = function () { declare(this.getAttribute('data-faction'), season.seasonId); };
+    }
+
+    function declare(faction, seasonId) {
+        if (state.busy || !isFaction(faction)) return;
+        var name = NAMES[faction][1];
+        if (typeof confirm === 'function' && !confirm('Declare ' + name + ' for this season? You can only declare once per season.')) return;
+        state.busy = true;
+        var msg = document.getElementById('sfSeasonMsg');
+        if (msg) msg.textContent = 'Saving…';
+        firebase.functions().httpsCallable('declareSeasonFaction')({ faction: faction, seasonId: seasonId }).then(function () {
+            state.busy = false;
+            if (state.me) { state.me.faction = faction; state.me.factionSeason = { raceId: seasonId, faction: faction }; }
+            if (typeof currentUser !== 'undefined' && currentUser) currentUser.faction = faction;
+            paintDeclare();
+        }).catch(function (e) {
+            state.busy = false;
+            var m = document.getElementById('sfSeasonMsg');
+            if (m) m.textContent = (e && e.message) || 'Could not save your declaration.';
+        });
+    }
+
+    function paintHistory() {
+        var el = document.getElementById('sfRaceHistory');
+        if (!el) return;
+        var html = historyHtml(historyRows(state.hist, state.pub));
+        if (el.getAttribute('data-html') !== html) { el.setAttribute('data-html', html); el.innerHTML = html; }
+    }
+
+    function paintAll() { paintBoosts(); paintDeclare(); paintHistory(); }
+
+    function loadMe() {
+        if (!signedIn()) { state.me = null; paintDeclare(); return; }
+        var uid = firebase.auth().currentUser.uid;
+        firebase.firestore().collection('users').doc(uid).onSnapshot(function (s) {
+            state.me = s.exists ? (s.data() || {}) : {};
+            paintDeclare();
+        }, function () {});
+    }
+
+    function listen() {
+        if (typeof firebase === 'undefined' || !firebase.firestore) return setTimeout(listen, 1500);
+        var fs = firebase.firestore();
+        fs.collection('satoshiFavor').doc('factionTotals').onSnapshot(function (s) { state.totals = s.exists ? s.data() : {}; paintAll(); }, function () {});
+        fs.collection('faction_race_public').doc('current').onSnapshot(function (s) { state.pub = s.exists ? s.data() : null; paintAll(); }, function () {});
+        fs.collection('faction_race_public').doc('history').onSnapshot(function (s) { state.hist = s.exists ? s.data() : null; paintHistory(); }, function () {});
+        if (firebase.auth) firebase.auth().onAuthStateChanged(function () { loadMe(); });
+        // The Favor tab rebuilds its HTML; repaint into the new containers.
+        setInterval(function () {
+            var h = document.getElementById('sfRaceHistory');
+            if (h && !h.getAttribute('data-html')) paintAll();
+            else if (document.getElementById('factionScoreboard') && !document.getElementById('sfRaceLabel')) paintAll();
+        }, 1500);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', listen); else listen();
+
+    window._sfSeason = { headStartRemaining: headStartRemaining, seasonFor: seasonFor, historyRows: historyRows, historyHtml: historyHtml, declareHtml: declareHtml, raceIdOf: raceIdOf, targetOf: targetOf };
+})();

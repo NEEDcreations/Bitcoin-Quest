@@ -112,6 +112,7 @@ function createChooseFactionHandlers(deps) {
 
             let sum = 0;
             const untagged = [];
+            const currentRaceId = require('./factionRacePrizes').raceIdOf(totalsSnap && totalsSnap.exists ? totalsSnap.data() : {});
             const each = contribSnap && typeof contribSnap.forEach === 'function'
                 ? contribSnap.forEach.bind(contribSnap)
                 : function (fn) { (contribSnap && contribSnap.docs ? contribSnap.docs : []).forEach(fn); };
@@ -119,6 +120,8 @@ function createChooseFactionHandlers(deps) {
                 const row = doc.data() || {};
                 if (row.uid && row.uid !== uid) return;
                 if (row.faction) return;
+                // Only unaffiliated points earned in the current race move (no raceId = race1).
+                if (!require('./factionRacePrizes').rowInRace(row, currentRaceId)) return;
                 sum += docPoints(row);
                 untagged.push(doc.ref);
             });

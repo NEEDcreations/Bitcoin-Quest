@@ -2549,9 +2549,11 @@ function _renderFavorTab(body) {
                 '<button type="button" id="sfNoFactionChooseBtn" onclick="window._openFactionPicker()">Choose a faction</button>' +
             '</div>' +
         '</div>' +
+        '<div id="sfSeasonDeclare" style="margin-top:10px;"></div>' +
         '<div id="sfAdminBackfill" style="display:none;margin-top:8px;text-align:center;">' +
             '<button onclick="window._runFactionBackfill()" style="padding:5px 12px;background:rgba(247,147,26,0.1);border:1px solid rgba(247,147,26,0.4);border-radius:7px;color:var(--accent);font-size:0.7rem;font-weight:700;cursor:pointer;font-family:inherit;">⚡ Backfill historical data (admin)</button>' +
         '</div>' +
+        '<div id="sfRaceHistory" style="margin-top:12px;"></div>' +
     '</div>';
     // -- end faction scoreboard --
 

@@ -10108,6 +10108,9 @@ const { bindChooseFaction } = require('./src/chooseFaction');
 const factionFns = bindChooseFaction(functionsV1, { admin: admin, db: db });
 exports.chooseFaction = factionFns.chooseFaction;
 exports.syncUserFactionPoints = factionFns.syncUserFactionPoints;
+// Season faction declaration (one per player per season). Server validates.
+const factionSeasonFns = require('./src/factionSeason').bindFactionSeason(functionsV1, { admin: admin, db: db });
+exports.declareSeasonFaction = factionSeasonFns.declareSeasonFaction;
 
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
