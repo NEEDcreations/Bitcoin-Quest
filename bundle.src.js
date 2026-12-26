@@ -17401,10 +17401,14 @@ window.showUserProfile = function(uid) {
 // ---- Profile "Badge progress" section (batch 1223, fix #2) ----
 // Read-only. Uses the tier data badges.js already loaded and the profile doc
 // showUserProfile already fetched; makes no database reads of its own.
-window._renderProfileBadgeProgress = function(uid, u) {
-    var box = document.getElementById('profileBadgeProgress');
+window._renderProfileBadgeProgress = function(uid, u, target) {
+    var box = (target && target.nodeType === 1) ? target : document.getElementById('profileBadgeProgress');
     if (!box) return;
     try {
+        // Dec 26, 2026 (Phil): badge progress is private. Another player's profile never shows it;
+        // it lives in the player's own Settings > Stats (Badges & Progress) and their own profile.
+        var _ownNow = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        if (!_ownNow && !(box.id === 'myBadgesProgress' && !(typeof auth !== 'undefined' && auth && auth.currentUser))) { box.innerHTML = ''; return; }
         box.innerHTML = '';
         var fams = window.BADGE_TIER_FAMILIES;
         var names = window.BADGE_TIER_NAMES;
@@ -17430,7 +17434,9 @@ window._renderProfileBadgeProgress = function(uid, u) {
         var isHiddenId = function(id) { return !!(catalog[id] && catalog[id].hidden); };
         var addIds = function(set, arr) { if (Array.isArray(arr)) arr.forEach(function(id) { if (typeof id === 'string') set.add(id); }); };
 
-        var isOwn = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        var isOwn = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid)) ||
+            // Guest Badges & Progress window (no signed-in user): still the visitor's own local progress.
+            !!(box.id === 'myBadgesProgress' && !(typeof auth !== 'undefined' && auth && auth.currentUser));
         var cu = (typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) ? currentUser : null;
         var earned = new Set();
         var user;
@@ -17520,25 +17526,25 @@ window._renderProfileBadgeProgress = function(uid, u) {
         var SHOW = 5;
 
         var html = '<style>' +
-            '#profileBadgeProgress .pbp{margin:0 0 16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:left;}' +
-            '#profileBadgeProgress .pbp-title{font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}' +
-            '#profileBadgeProgress .pbp-sub{font-size:0.75rem;font-weight:800;color:var(--heading);margin:6px 0;}' +
-            '#profileBadgeProgress .pbp-row{padding:8px 0;border-top:1px solid var(--border);}' +
-            '#profileBadgeProgress .pbp-head{display:flex;align-items:center;gap:6px;min-width:0;}' +
-            '#profileBadgeProgress .pbp-emoji{flex:0 0 auto;font-size:1rem;}' +
-            '#profileBadgeProgress .pbp-name{flex:1 1 auto;min-width:0;font-size:0.8rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
-            '#profileBadgeProgress .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
-            '#profileBadgeProgress .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
-            '#profileBadgeProgress .pbp-t.is-on{border-width:2px;}' +
-            '#profileBadgeProgress .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
-            '#profileBadgeProgress .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
-            '#profileBadgeProgress .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
-            '#profileBadgeProgress .pbp-st strong{color:var(--text);}' +
-            '#profileBadgeProgress .pbp-none{font-size:0.75rem;color:var(--text-muted);margin:2px 0 4px;}' +
-            '#profileBadgeProgress .pbp-more[hidden]{display:none;}' +
-            '#profileBadgeProgress .pbp-btn{display:block;width:100%;min-height:44px;margin-top:6px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;}' +
+            '.pbp-host.pbp{margin:0 0 16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:left;}' +
+            '.pbp-host .pbp-title{font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}' +
+            '.pbp-host .pbp-sub{font-size:0.75rem;font-weight:800;color:var(--heading);margin:6px 0;}' +
+            '.pbp-host .pbp-row{padding:8px 0;border-top:1px solid var(--border);}' +
+            '.pbp-host .pbp-head{display:flex;align-items:center;gap:6px;min-width:0;}' +
+            '.pbp-host .pbp-emoji{flex:0 0 auto;font-size:1rem;}' +
+            '.pbp-host .pbp-name{flex:1 1 auto;min-width:0;font-size:0.8rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+            '.pbp-host .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
+            '.pbp-host .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
+            '.pbp-host .pbp-t.is-on{border-width:2px;}' +
+            '.pbp-host .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
+            '.pbp-host .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
+            '.pbp-host .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
+            '.pbp-host .pbp-st strong{color:var(--text);}' +
+            '.pbp-host .pbp-none{font-size:0.75rem;color:var(--text-muted);margin:2px 0 4px;}' +
+            '.pbp-host .pbp-more[hidden]{display:none;}' +
+            '.pbp-host .pbp-btn{display:block;width:100%;min-height:44px;margin-top:6px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;}' +
             '</style>' +
-            '<div class="pbp" role="region" aria-label="Badge progress">' +
+            '<div class="pbp pbp-host" role="region" aria-label="Badge progress">' +
             '<div class="pbp-title">Badge progress</div>' +
             '<div class="pbp-sub">🔥 Nearly Completed</div>';
         if (nearly.length) {
@@ -17549,18 +17555,18 @@ window._renderProfileBadgeProgress = function(uid, u) {
         html += '<div class="pbp-sub">All badges</div>';
         list.forEach(function(r, i) {
             var row = '<div class="pbp-row">' + head(r) + (r.highest < 5 ? bar(r) : '') + '<div class="pbp-st">' + statusLine(r) + '</div></div>';
-            if (i === SHOW && list.length > SHOW) html += '<div class="pbp-more" id="profileBadgeProgressMore" hidden>';
+            if (i === SHOW && list.length > SHOW) html += '<div class="pbp-more" data-pbp-more="1" hidden>';
             html += row;
         });
         if (list.length > SHOW) {
-            html += '</div><button type="button" class="pbp-btn" id="profileBadgeProgressToggle" aria-expanded="false" aria-controls="profileBadgeProgressMore">Show all badges (' + list.length + ')</button>';
+            html += '</div><button type="button" class="pbp-btn" data-pbp-toggle="1" aria-expanded="false">Show all badges (' + list.length + ')</button>';
         }
         html += '</div>';
         box.innerHTML = html;
-        var btn = document.getElementById('profileBadgeProgressToggle');
+        var btn = box.querySelector('[data-pbp-toggle]');
         if (btn) btn.addEventListener('click', function(ev) {
             ev.stopPropagation();
-            var more = document.getElementById('profileBadgeProgressMore');
+            var more = box.querySelector('[data-pbp-more]');
             if (!more) return;
             var open = more.hidden;
             more.hidden = !open;
@@ -20404,9 +20410,10 @@ function initBottomNav() {
         'body.chat-panel-open #bnavChat{color:var(--accent);}' +
         'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
         'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '@media(max-width:360px){.explore-tools-row,#appsMenu .explore-tools-row{grid-template-columns:repeat(2,minmax(0,1fr))!important;}}' +
         '#exploreTools{margin:0 0 14px;}' +
         '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
-        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}' +
         '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
         '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;max-width:100%;}' +
         '.explore-tool svg{display:block;}' +
@@ -21274,7 +21281,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
-        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(4,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -21798,6 +21805,7 @@ window.toggleMobileLearnMenu = function() {
 var EXPLORE_TOOL_ICONS = {
     ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
     metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    badges: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5 7 21l5-2.5 5 2.5-1.5-7.5"/></svg>',
     lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
 };
 
@@ -21834,8 +21842,13 @@ function appendExploreTools(menu) {
     row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
         if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
     }));
-    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard/Badges', EXPLORE_TOOL_ICONS.lb, function() {
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
         if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    // Dec 26, 2026 (Phil): badges moved out of the Leaderboard; own Badges & Progress button.
+    row.appendChild(exploreToolButton('exploreToolBadges', 'Badges', EXPLORE_TOOL_ICONS.badges, function() {
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
+        else if (typeof showToast === 'function') showToast('Badges loading...');
     }));
     wrap.appendChild(kicker);
     wrap.appendChild(row);

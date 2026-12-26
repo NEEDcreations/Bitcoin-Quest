@@ -55,7 +55,9 @@ test('Explore Apps sheet opens with a TOOLS row that calls the old floating butt
     assert.ok(block.includes("kicker.textContent = 'TOOLS'"));
     assert.ok(block.includes("'exploreToolAi', 'AI Tools'"));
     assert.ok(block.includes("'exploreToolMetrics', 'Metrics'"));
-    assert.ok(block.includes("'exploreToolLb', 'Leaderboard/Badges'"));
+    assert.ok(block.includes("'exploreToolLb', 'Leaderboard'"));
+    assert.ok(block.includes("'exploreToolBadges', 'Badges'"));
+    assert.ok(block.includes('window.openMyBadges'));
     assert.ok(block.includes('window.toggleAITools'));
     assert.ok(block.includes('window.toggleDashboard'));
     assert.ok(block.includes('window.toggleLeaderboard'));
@@ -63,7 +65,7 @@ test('Explore Apps sheet opens with a TOOLS row that calls the old floating butt
     assert.ok(ux.includes("appsKicker.textContent = 'APPS'"));
     assert.ok(ux.includes('body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}'));
     assert.ok(ux.includes('body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi'));
-    assert.ok(ux.includes('.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))'));
+    assert.ok(ux.includes('.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))'));
     const desk = ux.indexOf('window.renderDesktopAppsMenu');
     const deskEnd = ux.indexOf('window.renderDesktopHomeMenus', desk);
     assert.ok(ux.slice(desk, deskEnd).indexOf('appendExploreTools') === -1);

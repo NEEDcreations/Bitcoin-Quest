@@ -8222,20 +8222,8 @@ function _lbXpRowsHtml(allUsers, period) {
     return html;
 }
 
-function _lbBadgeShellHtml() {
-    // Public catalog / skeleton must paint even when auth or the snapshot is
-    // still waiting. Ranks fill in later when getBadgeHTML has earned data.
-    var inner = '';
-    if (typeof getBadgeHTML === 'function') {
-        try { inner = getBadgeHTML() || ''; } catch (e) { inner = ''; }
-    }
-    if (!inner) {
-        var sk = '';
-        for (var i = 0; i < 12; i++) sk += '<div class="badge-skel" style="height:72px;border-radius:10px;background:var(--border,#333);opacity:0.35;"></div>';
-        inner = '<div class="badges-grid" style="min-height:120px;display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;">' + sk + '</div>';
-    }
-    return '<div class="lb-levels" id="lbBadgesSlot"><h4>Your Badges</h4>' + inner + '</div>';
-}
+// Dec 26, 2026 (Phil): the badge catalog, collections and community badge distribution
+// moved out of the Leaderboard into the player's own Badges & Progress (Settings > Stats).
 
 async function toggleLeaderboard() {
     const lb = document.getElementById('leaderboard');
@@ -8272,11 +8260,11 @@ async function toggleLeaderboard() {
     var _lbEarlyPeriod = window._lbPeriod || 'alltime';
     var _lbEarlyDoc = _lbSnapRead(_lbBoardSpec(_lbEarlyPeriod).docId);
     if (_lbEarlyDoc) {
-        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>' + _lbBadgeShellHtml();
+        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>';
         if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
     } else {
-        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>' + _lbBadgeShellHtml();
+        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>';
     }
     lb.classList.add('open');
     if (fab) fab.style.display = 'none';
@@ -8323,7 +8311,7 @@ async function toggleLeaderboard() {
                 var _lbWaitList = document.getElementById('lbXpList');
                 var _lbWaitMsg = '<div style="padding:20px;text-align:center;color:#f97316;">Sign-in is still finishing. <button type="button" onclick="toggleLeaderboard()" style="margin-left:8px;padding:6px 12px;background:var(--accent,#f7931a);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;">Try again</button></div>';
                 if (_lbWaitList) _lbWaitList.innerHTML = _lbWaitMsg;
-                else if (!document.getElementById('lbBadgesSlot')) lb.innerHTML = _lbWaitMsg + _lbBadgeShellHtml();
+                else lb.innerHTML = _lbWaitMsg;
                 return;
             }
         }
@@ -8357,8 +8345,6 @@ async function toggleLeaderboard() {
         html += '</div>';
 
         // Badges section
-        html += _lbBadgeShellHtml();
-
         // Daily Streaks — directly above the Quest list. One cached stats doc.
         html += '<div id="streakBoard" class="streak-board"><div class="streak-lb-loading">Loading Daily Streaks...</div></div>';
 
@@ -8396,10 +8382,6 @@ async function toggleLeaderboard() {
         // Secondary boards, badges, rank replay and share prewarm are below the
         // first paint of the XP list. Run them on idle so open stays responsive.
         var _lbAfterPaint = function () {
-            var badgeSlot = document.getElementById('lbBadgesSlot');
-            if (badgeSlot && typeof getBadgeHTML === 'function' && badgeSlot.childNodes.length <= 1) {
-                badgeSlot.innerHTML = '<h4>Your Badges</h4>' + getBadgeHTML();
-            }
             _loadStreakLeaderboard();
             _loadQuestLeaderboard();
             _loadTctvMinutesLeaderboard();
@@ -11686,6 +11668,15 @@ function accountDeleteRowHtml(user) {
 
         html += '</div>';
 
+        // Badges & Progress (Dec 26, 2026, Phil): the player's own badge progress, the badge
+        // catalog and its dropdowns, Badge Collections and Community Badge Distribution.
+        // Moved here from the Leaderboard. Private: only the signed-in player sees this tab.
+        html += '<div id="myBadgesSection" class="my-badges-section" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;text-align:left;">' +
+            '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;">🏅 Badges &amp; Progress</div>' +
+            '<div id="myBadgesProgress"></div>' +
+            '<div id="myBadgesCatalog"><h4 style="margin:0 0 8px;">Your Badges</h4></div>' +
+            '</div>';
+
         // Cosmetics panel in Settings Data tab
         var _settCosmetics = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.ownedCosmetics || []) : [];
         if (_settCosmetics.length > 0) {
@@ -11866,6 +11857,7 @@ function accountDeleteRowHtml(user) {
     html += '<span class="skip" onclick="hideUsernamePrompt()" style="color:var(--text-faint);font-size:0.85rem;margin-top:12px;cursor:pointer;display:block;text-align:center;">Close</span>';
     box.innerHTML = html;
     if (settingsTab === 'data' && typeof window._badgePctFill === 'function') window._badgePctFill(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
+    if (settingsTab === 'data' && typeof window._fillMyBadgesSection === 'function') window._fillMyBadgesSection();
     if (settingsTab === 'sats' && typeof window.syncEarnXpDisclosures === 'function') window.syncEarnXpDisclosures();
     if (settingsTab === 'prefs') {
         var modePicker = document.getElementById('experienceModePicker');
@@ -16296,3 +16288,107 @@ window._badgePctFill = function(user, earned) {
     }).catch(function() {});
 };
 // ---- end Badge community percentile rank ----
+
+// ---- Badges & Progress (Dec 26, 2026, Phil) ----
+// Own badge progress + badge catalog/dropdowns + Badge Collections + Community Badge
+// Distribution, shown in Settings > Stats (data tab) and in a Badges & Progress window
+// opened from the Home "Badges" button. Other players' profiles never show progress.
+window._fillMyBadgesSection = function() {
+    var cat = document.getElementById('myBadgesCatalog');
+    if (cat) {
+        var inner = '';
+        if (typeof getBadgeHTML === 'function') {
+            try { inner = getBadgeHTML() || ''; } catch (e) { inner = ''; }
+        }
+        cat.innerHTML = '<h4 style="margin:0 0 8px;">Your Badges</h4>' + (inner || '<div style="color:var(--text-muted);font-size:0.82rem;padding:8px 0;">Badges are still loading. Try again in a moment.</div>');
+    }
+    var prog = document.getElementById('myBadgesProgress');
+    if (prog) {
+        var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+        if (typeof window._renderProfileBadgeProgress === 'function') {
+            try { window._renderProfileBadgeProgress(uid, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null, prog); } catch (e2) { prog.innerHTML = ''; }
+        } else {
+            prog.innerHTML = '';
+        }
+    }
+};
+
+window._myBadgesCanUseSettings = function() {
+    try {
+        if (window._btcTotpHold) return false;
+        var u = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+        if (u && !u.isAnonymous) return true;
+        if (typeof currentUser !== 'undefined' && currentUser && currentUser.username) return true;
+    } catch (e) {}
+    return false;
+};
+
+window._scrollToMyBadges = function(tries) {
+    tries = tries || 0;
+    var sec = document.getElementById('myBadgesSection');
+    if (sec && sec.offsetParent !== null) {
+        // Instant scroll: smooth scrolling inside the Settings modal did not move in testing.
+        try { sec.scrollIntoView({ block: 'start' }); } catch (e) { sec.scrollIntoView(); }
+        sec.style.transition = 'box-shadow 0.3s';
+        sec.style.boxShadow = '0 0 0 2px rgba(247,147,26,0.6)';
+        setTimeout(function() { sec.style.boxShadow = ''; }, 2000);
+        return;
+    }
+    if (tries < 20) setTimeout(function() { window._scrollToMyBadges(tries + 1); }, 150);
+};
+
+// Guest window: same content, for visitors who have no Settings stats tab yet.
+window._openMyBadgesGuestPanel = function() {
+    var old = document.getElementById('myBadgesPanel');
+    if (old) old.remove();
+    var wrap = document.createElement('div');
+    wrap.id = 'myBadgesPanel';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', 'Badges & Progress');
+    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:2100010;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;box-sizing:border-box;';
+    wrap.addEventListener('click', function(ev) { if (ev.target === wrap) window.closeMyBadges(); });
+    var card = document.createElement('div');
+    card.style.cssText = 'background:var(--bg-side,#1a1a2e);border:1px solid var(--border);border-radius:16px;padding:16px;max-width:520px;width:100%;box-sizing:border-box;margin:auto 0;position:relative;';
+    card.innerHTML = '<button type="button" id="myBadgesPanelClose" aria-label="Close Badges & Progress" style="position:sticky;top:0;float:right;background:var(--bg-side,#1a1a2e);border:1px solid var(--border);color:var(--text-muted);width:36px;height:36px;border-radius:10px;font-size:1.1rem;cursor:pointer;">✕</button>' +
+        '<h3 style="margin:4px 0 12px;color:var(--heading);font-size:1.05rem;">🏅 Badges &amp; Progress</h3>' +
+        '<div id="myBadgesSection" class="my-badges-section" style="text-align:left;">' +
+        '<div id="myBadgesProgress"></div>' +
+        '<div id="myBadgesCatalog"><h4 style="margin:0 0 8px;">Your Badges</h4></div>' +
+        '</div>' +
+        '<div style="margin-top:12px;padding:10px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.78rem;line-height:1.45;">Sign in to save your badges and see them in Settings &gt; Stats.</div>';
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    var closeBtn = card.querySelector('#myBadgesPanelClose');
+    if (closeBtn) closeBtn.addEventListener('click', function() { window.closeMyBadges(); });
+    window._fillMyBadgesSection();
+};
+
+window.closeMyBadges = function() {
+    var p = document.getElementById('myBadgesPanel');
+    if (p) p.remove();
+};
+
+// Home "Badges" button and badge links land here.
+window.openMyBadges = function() {
+    try {
+        var lb = document.getElementById('leaderboard');
+        if (lb && lb.classList.contains('open')) {
+            lb.classList.remove('open');
+            lb.classList.remove('minimized');
+            var fab = document.getElementById('lbFloatBtn');
+            if (fab) fab.style.display = 'flex';
+        }
+    } catch (e) {}
+    if (window._myBadgesCanUseSettings() && typeof showSettingsPage === 'function') {
+        window.closeMyBadges();
+        try {
+            var modal = document.getElementById('usernameModal');
+            if (modal) modal.classList.add('open');
+        } catch (e2) {}
+        showSettingsPage('data');
+        window._scrollToMyBadges(0);
+        return;
+    }
+    window._openMyBadgesGuestPanel();
+};
