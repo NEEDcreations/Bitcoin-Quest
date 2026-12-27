@@ -105,12 +105,43 @@
         h += potTable('Winners', d.winners, statusById, d.raceId, 'winners');
         h += potTable('Losers top 10', d.losers, statusById, d.raceId, 'losers');
         if (!d.dryRun) {
-            // Approve & pay is hidden: adminApproveFactionPayout is not exported
-            // until it requires a single-use admin step-up (Red Team #325, #486).
-            h += '<div id="frpApprovePending" style="margin-top:10px;font-size:.72rem;font-weight:700;color:#eab308">Payout approval pending security step-up.</div>' +
+            var anyFail = Object.keys(statusById).some(function (k) { return !statusById[k].ok; });
+            // Approve & pay asks for a fresh authenticator code every time
+            // (single-use admin step-up, Red Team #325, #486).
+            h += '<button id="frpApprove" type="button" style="margin-top:10px;padding:10px 16px;border-radius:10px;border:none;background:#eab308;color:#1a1300;font-weight:900;cursor:pointer">' +
+                (d.payoutStatus === 'awaiting_admin_approval' ? '✅ Approve &amp; pay' : (anyFail ? '🔁 Retry failed' : '✔ Approved')) + '</button>' +
+                '<div id="frpApproveStatus" style="font-size:.7rem;color:var(--text-muted);margin-top:4px;min-height:14px"></div>' +
                 '<div style="font-size:.66rem;color:var(--text-muted);margin-top:4px">Each player then claims their sats to their own Lightning Address. Every sats safety check runs again at claim time.</div>';
         }
         h += '</div>';
         el.innerHTML = h;
+        var btn = document.getElementById('frpApprove');
+        if (btn) btn.onclick = function () {
+            var status = document.getElementById('frpApproveStatus');
+            function say(t) { if (status) status.textContent = t; }
+            if (!confirm('Approve the pot of sats for ' + d.raceId + '?')) return;
+            if (typeof window._showFreshStepUp !== 'function') { say('Two-factor is not ready. Refresh and try again.'); return; }
+            btn.disabled = true; btn.textContent = 'Checking your sign-in…';
+            // Never reuses a proof: each tap asks for a new fresh code.
+            Promise.resolve(window._showFreshStepUp('adminApproveFactionPayout')).then(function (proof) {
+                if (!proof) {
+                    btn.disabled = false;
+                    btn.textContent = '✅ Approve & pay';
+                    say('Enter a fresh authenticator code to continue.');
+                    return null;
+                }
+                btn.textContent = 'Approving…';
+                return call('adminApproveFactionPayout', { raceId: d.raceId, confirm: 'APPROVE ' + d.raceId, freshProofId: proof }).then(function (res) {
+                    res = (res && res.data) || {};
+                    var msg = res.failed ? res.failed + ' failed. Tap Retry.' : 'Approved. Players can claim now.';
+                    if (typeof showToast === 'function') showToast(msg);
+                    return window.renderFactionPrizeAdmin(el);
+                });
+            }).catch(function (e) {
+                btn.disabled = false;
+                btn.textContent = '✅ Approve & pay';
+                say((e && e.message) ? e.message : 'Approve failed.');
+            });
+        };
     };
 })();

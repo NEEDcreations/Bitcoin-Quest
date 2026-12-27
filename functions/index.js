@@ -10310,9 +10310,11 @@ exports.tctvDripTick = tctvDrip.tctvDripTick;
 const factionRace = require('./src/factionRaceJobs').factory({ functionsV1, admin, db, onDocumentWritten });
 exports.onFactionTotalsWritten = factionRace.onFactionTotalsWritten;
 exports.adminFactionRaceBreakdown = factionRace.adminFactionRaceBreakdown;
-// adminApproveFactionPayout (and the old Favor approve step) are NOT
-// exported, so a deploy can never ship them (Red Team #311). The handler
-// code stays in factionRaceJobs.js for reference; it is never deployed.
+// Admin payout approval. Requires the admin claim and a single-use fresh
+// admin 2FA step-up on every call (Red Team #325, #486). Still listed in
+// NEVER_DEPLOY in scripts/runtime-sa-plan.js: do not deploy without Phil's OK
+// and Security Team sign-off (payout change). Kill-switch gated below.
+exports.adminApproveFactionPayout = factionRace.adminApproveFactionPayout;
 
 // Sitewide daily caps (unlocks + faucet). Admin-only settings; logged like
 // the kill switch. Not gated: admins can still change the numbers offline.

@@ -225,19 +225,21 @@ test('enforceAppCheck is set on adminMarkCipherWinPaid, and the client waits for
     assert.ok(!/\badminApproveFactionPayout: 1,/.test(list), 'unexported function is not listed');
 });
 
-test('adminApproveFactionPayout stays UNEXPORTED, guards intact, no App Check runWith (Red Team #486 F1/F2)', function () {
+test('adminApproveFactionPayout is exported behind the single-use admin step-up, still NEVER_DEPLOY, no App Check runWith', function () {
     const idx = read('functions/index.js');
-    assert.ok(!/exports\.adminApproveFactionPayout\b/.test(idx));
-    assert.ok(/const NEVER_EXPORTED = Object\.freeze\(\['adminApproveFactionPayout'\]\);/.test(read('functions/src/killSwitch.js')));
+    assert.ok(/exports\.adminApproveFactionPayout = factionRace\.adminApproveFactionPayout;/.test(idx));
+    const never = read('functions/src/killSwitch.js').match(/const NEVER_EXPORTED = Object\.freeze\(\[[^\]]*\]\);/);
+    assert.ok(never && !/adminApproveFactionPayout/.test(never[0]));
     assert.ok(/const NEVER_DEPLOY = \[\'adminApproveFactionPayout'\];/.test(read('functions/scripts/runtime-sa-plan.js')));
     const j = read('functions/src/factionRaceJobs.js');
     assert.ok(/const adminApproveFactionPayout = functionsV1\.https\.onCall\(/.test(j));
 });
 
-test('admin Approve & pay button is hidden, with the pending security step-up note', function () {
+test('admin Approve & pay button is back and asks for a fresh authenticator code', function () {
     const c = read('faction-race-prizes.js');
-    assert.ok(!/id="frpApprove"/.test(c));
-    assert.ok(/Payout approval pending security step-up\./.test(c));
+    assert.ok(/id="frpApprove"/.test(c));
+    assert.ok(!/Payout approval pending security step-up\./.test(c));
+    assert.ok(/window\._showFreshStepUp\('adminApproveFactionPayout'\)/.test(c));
 });
 
 test('F5: malformed or future sharedBudgetMonth is counted and stamped with the current month', async function () {
@@ -264,7 +266,9 @@ const realAdmin = {
     },
 };
 function factionFn() {
-    return factionJobs.factory({ functionsV1: v1, admin: realAdmin, db: { collection: function () { return fake.db.collection.apply(fake.db, arguments); }, runTransaction: function () { return fake.db.runTransaction.apply(fake.db, arguments); }, getAll: function () { return fake.db.getAll.apply(fake.db, arguments); } }, onDocumentWritten: function () { return function () {}; } }).adminApproveFactionPayout;
+    // Payout-logic tests stub the fresh admin step-up; the real step-up is
+    // covered in tests/test-faction-payout-stepup.js.
+    return factionJobs.factory({ stepUp: async function () {}, functionsV1: v1, admin: realAdmin, db: { collection: function () { return fake.db.collection.apply(fake.db, arguments); }, runTransaction: function () { return fake.db.runTransaction.apply(fake.db, arguments); }, getAll: function () { return fake.db.getAll.apply(fake.db, arguments); } }, onDocumentWritten: function () { return function () {}; } }).adminApproveFactionPayout;
 }
 const RACE = 'race1';
 function raceSeed() {
@@ -324,11 +328,14 @@ test('faction approve: idempotent, a second approve creates no duplicate rows an
     assert.strictEqual(fake.db.store['cipher_wins/frace_race1_winners_winuser1'].status, 'paid');
 });
 
-test('R1: the client no longer calls adminApproveFactionPayout, and the pending note stays', function () {
-    const c = read('faction-race-prizes.js');
-    assert.ok(!/adminApproveFactionPayout/.test(c.replace(/\/\/[^\n]*/g, '')), 'no client call');
-    assert.ok(!/frpApprove'\)/.test(c) && !/id="frpApprove"/.test(c), 'no approve button or handler');
-    assert.ok(/Payout approval pending security step-up\./.test(c));
+test('R1 updated: the client calls adminApproveFactionPayout only with a fresh-code proof', function () {
+    const c = read('faction-race-prizes.js').replace(/\/\/[^\n]*/g, '');
+    const calls = c.match(/call\('adminApproveFactionPayout'[^;]*/g) || [];
+    assert.strictEqual(calls.length, 1, 'one client call');
+    assert.ok(/freshProofId: proof/.test(calls[0]), 'call carries freshProofId');
+    const at = c.indexOf("call('adminApproveFactionPayout'");
+    assert.ok(c.lastIndexOf("_showFreshStepUp('adminApproveFactionPayout')", at) !== -1, 'prompt comes before the call');
+    assert.ok(/if \(!proof\) \{/.test(c), 'cancel sends nothing');
 });
 
 test('claimCipherWin reserves faction rows against the monthly cap (source check)', function () {

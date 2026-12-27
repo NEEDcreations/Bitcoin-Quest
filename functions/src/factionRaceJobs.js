@@ -203,14 +203,24 @@ function factory(deps) {
         return Object.assign({ dryRun: true, note: 'Race not decided. Preview assumes the current leader wins.' }, bd);
     });
 
-    // Admin: one tap. Creates claimable cipher_wins rows (create-only ids) after
+    // Admin: one tap plus a fresh authenticator code. Creates claimable cipher_wins rows (create-only ids) after
     // re-checking each recipient. Retry = call again; existing rows are skipped.
+    // Fresh admin 2FA on every call (single-use): a freshProofId from
+    // totpStepUp is consumed once for this action, or a fresh 6-digit code is
+    // accepted once (lastAcceptedStep replay guard). Sessions and trusted
+    // devices are not enough. Tests may inject deps.stepUp.
+    const stepUp = deps.stepUp || (async function (data, context) {
+        const sf = require('./secondFactor');
+        return sf.requireAdminStepUp(sf.stamp(data, context), 'adminApproveFactionPayout');
+    });
     const adminApproveFactionPayout = functionsV1.https.onCall(async function (data, context) {
         requireAdmin(functionsV1, context);
         const raceId = String((data && data.raceId) || '');
         if (!/^[A-Za-z0-9_-]{1,40}$/.test(raceId) || !data || data.confirm !== 'APPROVE ' + raceId) {
             throw httpsError(functionsV1, 'invalid-argument', 'Confirmation text does not match.');
         }
+        // Checked after the cheap input check so a typo does not burn the proof.
+        await stepUp(data, context);
         const resRef = db.collection(RESULTS).doc(raceId);
         const res = await resRef.get();
         if (!res.exists || !res.data().breakdownDone) throw httpsError(functionsV1, 'failed-precondition', 'Race has no stored breakdown yet.');
