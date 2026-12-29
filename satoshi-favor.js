@@ -456,7 +456,7 @@
         }
 
         banner.innerHTML = buildBannerHTML('home');
-        if (favorState && favorState.favorActive) startCountdown('homeCountdown');
+        if (isFavorEffectivelyActive()) startCountdown('homeCountdown');
     }
 
     function renderChatBanner() {
@@ -468,7 +468,7 @@
         }
         try {
             existing.innerHTML = buildBannerHTML('chat');
-            if (favorState.favorActive) startCountdown('chatCountdown');
+            if (isFavorEffectivelyActive()) startCountdown('chatCountdown');
         } catch(e) {
             console.error('[FAVOR] Chat banner render error:', e);
         }
