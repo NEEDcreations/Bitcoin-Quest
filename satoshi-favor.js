@@ -552,13 +552,27 @@
     }
     window._sfClampTip = clampSfTip;
 
+    // Every SF countdown on the page shares one interval: the today-card hub
+    // bar (#todayFavorCountdown), the fallback home banner (#homeCountdown) and
+    // the chat header banner (#chatCountdown). Opening chat re-renders the chat
+    // banner, which used to rebind the interval to #chatCountdown alone, so the
+    // hub bar froze. Once the chat overlay exists, updateAllUIs also ends on
+    // the chat banner, so the hub bar stayed frozen after chat closed too.
+    var COUNTDOWN_IDS = ['todayFavorCountdown', 'homeCountdown', 'chatCountdown'];
+
     function startCountdown(elementId) {
         if (countdownInterval) clearInterval(countdownInterval);
 
         const tick = () => {
-            const el = document.getElementById(elementId);
-            if (!el || !favorState || !favorState.favorActive) {
+            const ids = COUNTDOWN_IDS.indexOf(elementId) === -1 && elementId ? COUNTDOWN_IDS.concat([elementId]) : COUNTDOWN_IDS;
+            const els = [];
+            for (let i = 0; i < ids.length; i++) {
+                const found = document.getElementById(ids[i]);
+                if (found) els.push(found);
+            }
+            if (!els.length || !favorState || !favorState.favorActive) {
                 clearInterval(countdownInterval);
+                countdownInterval = null;
                 return;
             }
             var endBase = 0;
@@ -581,7 +595,10 @@
             const hrs = Math.floor(remaining / 3600000);
             const mins = Math.floor((remaining % 3600000) / 60000);
             const secs = Math.floor((remaining % 60000) / 1000);
-            el.textContent = `${hrs}:${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+            const text = `${hrs}:${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+            for (let j = 0; j < els.length; j++) {
+                if (els[j].textContent !== text) els[j].textContent = text;
+            }
         };
         tick();
         countdownInterval = setInterval(tick, 1000);
