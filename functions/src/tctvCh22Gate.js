@@ -155,20 +155,20 @@ function ch22CreditCheck(input) {
     };
 }
 
-// Channel 22 access switch (Phil, Dec 23, 2026, 10:03 PM ET). Server-owned:
+// Channel 22 access switch. Server-owned:
 // premium_config/tctv_ch22 { access: 'open' | 'premium' }, which clients cannot
-// read or write (firestore.rules). Default (no doc) is open.
-//   open:    anyone who can use Timechain TV can watch, YouTube items included,
-//            no Premium check. YouTube items earn no watch credit.
+// read or write (firestore.rules). Default (no doc) fails closed to 'premium'
+// (Phil's rule: Channel 22 is never free).
+//   open:    explicit doc { access: 'open' } allows viewing without Premium;
+//            YouTube items earn no watch credit.
 //   premium: today's Premium (incl. trial and referral week) or admin check;
-//            only hosted (Stream) Originals are listed or played.
-// Kid and seat rules apply in both states. A doc that cannot be read, or holds
-// an unknown value, is treated as premium, so YouTube items are never shown
-// behind a Premium check by accident.
+//            only hosted Originals are listed or played.
+// Kid and seat rules apply in both states. A missing doc, a doc that cannot be
+// read, or an unknown value is treated as premium.
 const CH22_ACCESS_DOC = 'tctv_ch22';
 
 function ch22AccessFromSnap(snap) {
-    if (!snap || !snap.exists) return 'open';
+    if (!snap || !snap.exists) return 'premium';
     const d = snap.data() || {};
     if (d.access === 'open' || d.access === 'premium') return d.access;
     return 'unreadable';
