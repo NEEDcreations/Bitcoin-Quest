@@ -1076,11 +1076,25 @@ async function creditTrusted(db, admin, opts) {
             lastUpdate: stamp,
         }, { merge: true });
         tx.update(bossDoc.ref, { current: admin.firestore.FieldValue.increment(dmg) });
+        // All Time raid damage. contributeRaid adds its scaled damage to
+        // users.raidDamageAllTime; server-scored hits (Chat-Charger,
+        // Cipher-Cracker, Poll-Patroller from Oct 29, and every later
+        // scheduled boss) did not, so the All Time board fell behind.
+        // Same transaction as the event doc, so a dedupe hit never adds twice.
+        if (dmg > 0) {
+            tx.set(userRef, { raidDamageAllTime: admin.firestore.FieldValue.increment(dmg) }, { merge: true });
+        }
         return { status: 'ok', damage: dmg };
     });
     if (!outcome || outcome.status !== 'ok') return outcome || { status: 'skip' };
     try { await maybeGrantTickets(uid, outcome.damage, o.grantTickets); }
     catch (e) { console.warn('[RAID] tickets', e && e.message); }
+    if (outcome.damage > 0 && o.badges !== false) {
+        try {
+            const { grantFamily, familyFor } = require('./grantBadge');
+            await grantFamily(db, admin, uid, familyFor('raidDamageAllTime'));
+        } catch (e) { console.warn('[RAID] damage badges', e && e.message); }
+    }
     let defeat = { defeated: false };
     try { defeat = await maybeDefeat(db, admin, bossDoc.ref, bossDoc.id, o); }
     catch (e) { console.warn('[RAID] defeat', e && e.message); }

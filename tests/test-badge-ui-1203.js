@@ -59,22 +59,21 @@ test('Silver label text is darkened on light cards to at least 4.5:1, medal colo
     assert.ok(!badges.includes("{ name: 'Silver', color: '#4b5563'"));
 });
 
-test('the badge catalog paints before the auth wait, and a failed wait does not wipe it', function () {
+test('the badge catalog moved out of the Leaderboard into Badges & Progress (Dec 26, 2026)', function () {
+    // Was: 'the badge catalog paints before the auth wait'. Phil moved badges out of the Leaderboard.
     const fnStart = ranking.indexOf('async function toggleLeaderboard()');
     const auth = ranking.indexOf('await _lbAuthReady(15000)', fnStart);
-    const firstShell = ranking.indexOf('_lbBadgeShellHtml()', fnStart);
-    assert.ok(fnStart > 0 && auth > 0 && firstShell > 0);
-    assert.ok(firstShell < auth, 'catalog / skeleton is in the first paint, before _lbAuthReady');
-    assert.ok(ranking.includes('function _lbBadgeShellHtml()'));
-    assert.ok(ranking.includes('id="lbBadgesSlot"'));
-    assert.ok(ranking.includes('class="badges-grid"'));
+    assert.ok(fnStart > 0 && auth > 0);
+    assert.ok(!ranking.includes('lbBadgesSlot'), 'Leaderboard no longer has the badge slot');
+    assert.ok(!ranking.includes('_lbBadgeShellHtml'), 'Leaderboard no longer paints the badge shell');
+    assert.ok(ranking.includes('id="myBadgesSection"'), 'Settings stats has Badges & Progress');
+    assert.ok(ranking.includes('window._fillMyBadgesSection = function()'));
     const fail = ranking.indexOf('Sign-in is still finishing', fnStart);
     assert.ok(fail > auth);
     const failBlock = ranking.slice(auth, auth + 1800);
     assert.ok(failBlock.includes('_lbWaitList.innerHTML') || failBlock.includes("getElementById('lbXpList')"));
     assert.ok(!failBlock.includes("lb.innerHTML = '<div style=\"padding:20px;text-align:center;color:#f97316;\">Sign-in is still finishing"));
 });
-
 test('HOME brand and bottom-nav labels are 12px, theme and Topics are 44px targets', function () {
     assert.ok(index.includes('.mobile-bar .mobile-brand-home { font-size:12px;'));
     assert.ok(!/\.mobile-brand-home \{ font-size:0\.55rem;/.test(index));

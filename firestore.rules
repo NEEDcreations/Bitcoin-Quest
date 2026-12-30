@@ -327,7 +327,15 @@ service cloud.firestore {
                     // from Auth metadata.creationTime. When the client sends created, it
                     // must be the server clock. Signup, provider, Lightning, and Nostr
                     // profile creates send serverTimestamp() when they are the first write.
-                    && (!('created' in request.resource.data) || request.resource.data.created == request.time);
+                    && (!('created' in request.resource.data) || request.resource.data.created == request.time)
+                    // Newsletter choice, same checks as on update.
+                    && (request.resource.data.keys().hasAny(['newsletterOptIn', 'newsletterOptInDate'])
+                        ? (request.auth.token.firebase.sign_in_provider != 'anonymous'
+                            && (!('newsletterOptIn' in request.resource.data)
+                                || request.resource.data.newsletterOptIn is bool)
+                            && (!('newsletterOptInDate' in request.resource.data)
+                                || request.resource.data.newsletterOptInDate == request.time))
+                        : true);
 
       // A denied field used to keep evaluating the lock helpers (&& does not
       // stop a long rule), which passes 1000 expressions. The ternary evaluates
@@ -557,7 +565,20 @@ service cloud.firestore {
           && (!changed.hasAny(['shareCardsShown']) || shareCardsShownOk())
           && (!changed.hasAny(['notificationPrefs']) || notificationPrefsOk())
           && (!changed.hasAny(['notifPrompt']) || notifPromptOk())
-          && (!changed.hasAny(['resetReminders']) || resetRemindersOk());
+          && (!changed.hasAny(['resetReminders']) || resetRemindersOk())
+          // Newsletter choice (Settings Subscribe / Turn off). Owner only, and the
+          // owner must not be a guest. The choice is a bool; its time is the server clock.
+          // Only evaluated when the write touches a newsletter field (ternary), so other
+          // profile saves do not spend the 1000-expression budget on these checks.
+          && (changed.hasAny(['newsletterOptIn', 'newsletterOptInDate'])
+            ? (request.auth.token.firebase.sign_in_provider != 'anonymous'
+              && (!changed.hasAny(['newsletterOptIn'])
+                || !('newsletterOptIn' in request.resource.data)
+                || request.resource.data.newsletterOptIn is bool)
+              && (!changed.hasAny(['newsletterOptInDate'])
+                || !('newsletterOptInDate' in request.resource.data)
+                || request.resource.data.newsletterOptInDate == request.time))
+            : true);
       }
       // Delete disabled: a client deleting then re-creating their doc would bypass all
       // field restrictions (the create allowlist only enforces zero-values but a second
@@ -693,6 +714,8 @@ service cloud.firestore {
       // stats/quest_leaderboard_alltime, stats/quest_leaderboard_week, and
       // stats/quest_leaderboard_month are written by refreshQuestLeaderboard.
       // No write rule matches those ids. Clients only read them.
+      // stats/tctv_minutes_leaderboard is written only by
+      // refreshTctvMinutesLeaderboard (Admin SDK). No write rule matches it.
       // Read for these ids stays open: they do not match lb_*.
       // stats/lb_xp_alltime, stats/lb_xp_week, stats/lb_xp_month, stats/lb_pvp,
       // stats/lb_favor_hashers, stats/lb_raid_alltime, and stats/lb_dirty are
@@ -2264,6 +2287,8 @@ service cloud.firestore {
                     // Reply fields: length-cap so they can't carry large payloads
                     && (!('replyToName' in request.resource.data) || (request.resource.data.replyToName is string && request.resource.data.replyToName.size() <= 60))
                     && (!('replyToText' in request.resource.data) || (request.resource.data.replyToText is string && request.resource.data.replyToText.size() <= 300))
+                    // Caption: length cap so it can't carry large payloads
+                    && (!('caption' in request.resource.data) || (request.resource.data.caption is string && request.resource.data.caption.size() <= 2000))
                     && (!('replyTo' in request.resource.data) || (
                         request.resource.data.replyTo is string
                         && request.resource.data.replyTo.size() >= 8
@@ -3343,6 +3368,21 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /kill_switch_rate/{docId} {
+      allow read, write: if false;
+    }
+
+    // Evolved companion app (Phil approved Dec 2, 5:22 PM ET). Owner read; all client writes denied.
+    match /evolved_players/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+
+    // Evolved hardening v4 (Phil approved Dec 3, 10:33 AM ET). Admin SDK only; all client access denied.
+    match /evolved_rate/{uid} {
+      allow read, write: if false;
+    }
+
+    match /evolved_config/{docId} {
       allow read, write: if false;
     }
 

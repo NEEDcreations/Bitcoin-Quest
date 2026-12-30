@@ -136,5 +136,34 @@ test('N28: the message box and the send function stay within 1000 characters', (
     assert.ok(rulesBlock.includes('request.resource.data.message.size() <= 1000'));
 });
 
+test('only the shop tab that is open gets a frame', () => {
+    const start = market.indexOf('var MARKET_SHOP_FRAMES');
+    const src = market.slice(start, market.indexOf('// Hide a preloaded iframe'));
+    assert.ok(start !== -1);
+    assert.strictEqual(market.includes('_preloadMarketIframes'), false);
+    const els = { ph: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 300, height: 400 }) } };
+    const added = [];
+    const sandbox = {
+        window: { addEventListener() {} },
+        document: {
+            getElementById: (id) => els[id] || null,
+            createElement: () => ({ style: {}, innerHTML: '', querySelector: () => null }),
+            body: { appendChild(el) { els[el.id] = el; added.push(el); } }
+        }
+    };
+    require('vm').runInNewContext(src + '\nthis.show = _showPreloadedIframe; this.shops = MARKET_SHOP_FRAMES;', sandbox);
+    assert.strictEqual(added.length, 0);
+    sandbox.show('scarcecityIframeWrap', 'missing');
+    assert.strictEqual(added.length, 0);
+    sandbox.show('scarcecityIframeWrap', 'ph');
+    sandbox.show('scarcecityIframeWrap', 'ph');
+    assert.strictEqual(added.length, 1);
+    assert.ok(added[0].innerHTML.includes('title="Scarce City"'));
+    assert.ok(added[0].innerHTML.includes('src="https://scarce.city/"'));
+    assert.ok(added[0].innerHTML.includes('sandbox="allow-scripts allow-same-origin allow-forms allow-popups"'));
+    const used = (market.match(/_showPreloadedIframe\('(\w+)'/g) || []).map((m) => m.split("'")[1]);
+    assert.deepStrictEqual(used.sort(), Object.keys(sandbox.shops).sort());
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed > 0 ? 1 : 0);

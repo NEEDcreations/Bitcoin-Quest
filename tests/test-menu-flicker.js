@@ -62,11 +62,15 @@ function boot() {
         lbFloatBtn: el('lbFloatBtn', { display: 'none', visibility: 'visible' })
     };
     const body = { classList: classList() };
-    const win = {};
+    // Phone width, so the wide-column rails check (railsCoverFabs) stays off and
+    // the toggle follows the chat button as these tests expect.
+    const win = { innerWidth: 390, addEventListener: function () {} };
     const ctx = {
         window: win,
         document: {
             body: body,
+            // railsCoverFabs reads the <html> classes.
+            documentElement: { classList: classList() },
             getElementById: function (id) { return els[id] || null; },
             addEventListener: function () {}
         },
@@ -107,9 +111,11 @@ test('the menu can open while chat is under a visibility hold', function () {
     assert.ok(t.body.contains('fab-tools-open'));
 });
 
-test('a real chat hide (display:none) still removes the toggle', function () {
+test('a real chat hide (data-em-hidden) still removes the toggle', function () {
     const t = boot();
-    t.els.chatOverlayBtn.computed = { display: 'none', visibility: 'visible' };
+    // Since the phone-nav change, chatHidden() no longer reads computed display;
+    // a real hide is data-em-hidden or an important inline display:none.
+    t.els.chatOverlayBtn.attrs['data-em-hidden'] = 'lite';
     t.win.syncFabToolsToggle();
     assert.ok(t.body.contains('chat-fab-hidden'));
     assert.ok(t.body.contains('fab-tools-unavailable'));
