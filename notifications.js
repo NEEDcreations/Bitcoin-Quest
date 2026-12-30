@@ -1172,6 +1172,21 @@ function _markAllPointsRead() {
     _updatePointsBadge();
 }
 
+// Today's counted XP, from the copy of the server counter the home XP bar saves
+// (today-card.js, btc_daily_xp_v1). Null when it isn't this player's or isn't today's.
+function _todayCapXp() {
+    try {
+        var user = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+        if (!user || user.isAnonymous || !user.uid) return null;
+        var rec = JSON.parse(localStorage.getItem('btc_daily_xp_v1') || 'null');
+        var day = typeof window.getDailyKey === 'function' ? window.getDailyKey() : new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+        if (!rec || rec.uid !== user.uid || rec.day !== day) return null;
+        var n = Number(rec.dailyXp);
+        if (!isFinite(n) || n < 0) return null;
+        return Math.min(1000, Math.round(n));
+    } catch (e) { return null; }
+}
+
 // Render the points log tab
 function _renderPointsTab() {
     var body = document.getElementById('notifPanelBody');
@@ -1186,12 +1201,10 @@ function _renderPointsTab() {
     _markAllPointsRead();
     // Render most recent first
     var html = '';
-    // Today total
-    var today = new Date().toDateString();
-    var todayTotal = 0;
-    log.forEach(function(e) { if (new Date(e.ts).toDateString() === today) todayTotal += e.pts; });
-    if (todayTotal > 0) {
-        html += '<div style="padding:10px 16px;background:rgba(247,147,26,0.06);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;"><span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">Today\'s earnings</span><span style="font-size:0.85rem;font-weight:800;color:var(--accent);">+' + todayTotal + ' XP</span></div>';
+    // Same number as the home XP bar. The lines below are this device's history, not the total.
+    var capXp = _todayCapXp();
+    if (capXp !== null) {
+        html += '<div id="todayCapXpRow" style="padding:10px 16px;background:rgba(247,147,26,0.06);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;"><span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">XP toward today\'s cap</span><span style="font-size:0.85rem;font-weight:800;color:var(--accent);">' + capXp.toLocaleString() + '/1000</span></div>';
     }
     for (var i = log.length - 1; i >= 0; i--) {
         var e = log[i];
