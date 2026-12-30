@@ -92,6 +92,7 @@ const TESTS = [
     { name: 'OnClick Function Existence', file: 'test-onclick-functions.js' },
     { name: 'Gift open popup', file: 'test-gift-open.js' },
     { name: 'Gift drop hint', file: 'test-gift-drop-hint.js' },
+    { name: 'Gift notice state', file: 'test-gift-notice-state.js' },
     { name: 'Daily spin timing', file: 'test-spin-timing.js' },
     { name: 'Key check speed and next key', file: 'test-key-check.js' },
     { name: 'Gift modal stacking', file: 'test-modal-stack.js' },

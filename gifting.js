@@ -951,6 +951,7 @@ window.openUnopenedGifts = async function(opts) {
     var list;
     try {
         list = await _loadOpenableGifts();
+        _rememberOpenableGifts(list);
     } catch (e) {
         _toast('Could not load your gifts. Try again.');
         return false;
@@ -1835,6 +1836,12 @@ async function _loadHoldings() {
 
 // Openable gifts: the same query refreshGiftBadges already used.
 // unopened is the live status; inventory and sent are legacy rows that can still be opened.
+// The time lets a gift notice tell "all opened" from "not checked since it arrived".
+function _rememberOpenableGifts(gifts) {
+    window._inventoryGiftCache = gifts;
+    window._inventoryGiftCacheAt = Date.now();
+}
+
 async function _loadOpenableGifts() {
     if (!_isSignedIn() || typeof db === 'undefined') return [];
     var snap = await _qget(db.collection('gifts').where('ownerId', '==', _getUid()).where('status', 'in', ['unopened', 'inventory', 'sent']).limit(40), true);
@@ -1906,7 +1913,7 @@ window.refreshGiftBadges = async function() {
         _forceServerHoldings = true;
         var holdings = await _loadHoldings();
         var gifts = await _loadOpenableGifts();
-        window._inventoryGiftCache = gifts;
+        _rememberOpenableGifts(gifts);
         if (el) {
             var parts = [];
             if (gifts.length > 0) parts.push('🎁 ' + gifts.length);
@@ -3404,7 +3411,7 @@ function _loadInventoryView() {
         return _readSatsDisabled().then(function(satsOff) {
             var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {};
             var gifts = loaded[1] || [];
-            window._inventoryGiftCache = gifts;
+            _rememberOpenableGifts(gifts);
             var matches = _remainingMatches();
             window.paintInventoryBadge({
                 matches: matches.length,

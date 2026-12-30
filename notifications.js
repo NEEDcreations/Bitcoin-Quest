@@ -346,11 +346,31 @@ function notifListedInMode(n) {
     return notifType === 'reward' || notifType === 'reply' || notifType === 'sats' || notifType.indexOf('reply') !== -1;
 }
 
+// The server's gift notice names its first gift as the target.
+function notifGiftId(n) {
+    if (!n || n.type !== 'gift_received') return '';
+    if (notifSafeId(n.giftId, 64)) return n.giftId;
+    return (n.targetType === 'gift' && notifSafeId(n.targetId, 64)) ? n.targetId : '';
+}
+
+// True only when the gift list was read after this notice arrived and nothing is left to
+// open. Not checked yet, or gifts left, keeps the button.
+function notifGiftsAllOpened(n) {
+    if (typeof window === 'undefined') return false;
+    var left = window._inventoryGiftCache;
+    var at = Number(window._inventoryGiftCacheAt) || 0;
+    if (!at || !Array.isArray(left) || left.length) return false;
+    var made = (n.createdAt && n.createdAt.toDate) ? n.createdAt.toDate().getTime() : 0;
+    return made > 0 && at > made;
+}
+
+var NOTIF_GIFT_OPENED_HTML = '<div class="notif-status" style="margin-top:6px;font-size:0.72rem;font-weight:800;color:var(--text-muted);">Opened</div>';
+
 function notifCardHtml(docId, n, variant) {
     n = n || {};
     var safeDoc = notifSafeId(docId, 128) ? docId : '';
     var target = notifSafeTarget(n.targetType, n.targetId);
-    var giftId = (n.type === 'gift_received' && notifSafeId(n.giftId, 64)) ? n.giftId : '';
+    var giftId = notifGiftId(n);
     var fromUid = (n.type === 'peer_request' && notifSafeId(n.fromUid, 64)) ? n.fromUid : '';
     var isUnread = !n.read;
     var sheet = variant === 'sheet';
@@ -372,7 +392,9 @@ function notifCardHtml(docId, n, variant) {
     if (!completed && n.type === 'keys_received') {
         extra = '<div style="margin-top:6px;"><button type="button" class="notif-keys-btn" style="width:100%;padding:7px 8px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:6px;color:#fff;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">🔑 See keys</button></div>';
     }
-    if (!completed && giftId && safeDoc) {
+    if (!completed && giftId && notifGiftsAllOpened(n)) {
+        extra = NOTIF_GIFT_OPENED_HTML;
+    } else if (!completed && giftId && safeDoc) {
         extra = '<div style="margin-top:6px;">' +
             '<button type="button" class="notif-open-gift" data-gift-id="' + notifEscape(giftId) + '" data-notif-id="' + notifEscape(safeDoc) + '" style="width:100%;padding:7px 8px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:6px;color:#fff;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">🎁 Open Gift</button>' +
             '</div>';
@@ -479,7 +501,11 @@ function bindNotifCards(root, closeAfter) {
             var id = btn.getAttribute('data-notif-id') || '';
             if (!notifSafeId(giftId, 64) || !notifSafeId(id, 128)) return;
             if (typeof window.openGiftModal === 'function') {
-                window.openGiftModal(giftId);
+                Promise.resolve(window.openGiftModal(giftId)).then(function(opened) {
+                    // Nothing was left to open, so the notice stops offering it.
+                    if (opened !== false || !Array.isArray(window._inventoryGiftCache) || window._inventoryGiftCache.length) return;
+                    if (btn.parentNode) btn.parentNode.outerHTML = NOTIF_GIFT_OPENED_HTML;
+                }).catch(function() {});
                 try { db.collection('notifications').doc(id).update({ read: true }); } catch (err) {}
             } else if (typeof showToast === 'function') showToast('Loading gifts...');
         });
