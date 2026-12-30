@@ -3590,3 +3590,5 @@ test('Subscription event ordering: old active event after cancel is ignored, new
         catch (e) { failed++; console.log('❌ ' + t.name + ': ' + (e && e.stack || e)); }
     }
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed ? 1 : 0);
+})();
