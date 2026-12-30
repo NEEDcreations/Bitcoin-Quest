@@ -305,10 +305,9 @@ function gateExport(fn, opts) {
     return wrapped;
 }
 
-// Gated names that are deliberately NOT exported from index.js. Empty now:
-// adminApproveFactionPayout is exported behind a single-use admin step-up and
-// stays in NEVER_DEPLOY (scripts/runtime-sa-plan.js) until Phil's OK.
-const NEVER_EXPORTED = Object.freeze([]);
+// Gated names that are deliberately NOT exported from index.js so a deploy can
+// never ship them (Red Team #311). Still gated if ever exported again.
+const NEVER_EXPORTED = Object.freeze(['adminApproveFactionPayout']);
 
 function gateExports(target, names, opts) {
     names.forEach(function (n) {

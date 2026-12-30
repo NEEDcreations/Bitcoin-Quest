@@ -10117,6 +10117,9 @@ const { bindChooseFaction } = require('./src/chooseFaction');
 const factionFns = bindChooseFaction(functionsV1, { admin: admin, db: db });
 exports.chooseFaction = factionFns.chooseFaction;
 exports.syncUserFactionPoints = factionFns.syncUserFactionPoints;
+// Season faction declaration (one per player per season). Server validates.
+const factionSeasonFns = require('./src/factionSeason').bindFactionSeason(functionsV1, { admin: admin, db: db });
+exports.declareSeasonFaction = factionSeasonFns.declareSeasonFaction;
 
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
@@ -10310,11 +10313,10 @@ exports.tctvDripTick = tctvDrip.tctvDripTick;
 const factionRace = require('./src/factionRaceJobs').factory({ functionsV1, admin, db, onDocumentWritten });
 exports.onFactionTotalsWritten = factionRace.onFactionTotalsWritten;
 exports.adminFactionRaceBreakdown = factionRace.adminFactionRaceBreakdown;
-// Admin payout approval. Requires the admin claim and a single-use fresh
-// admin 2FA step-up on every call (Red Team #325, #486). Still listed in
-// NEVER_DEPLOY in scripts/runtime-sa-plan.js: do not deploy without Phil's OK
-// and Security Team sign-off (payout change). Kill-switch gated below.
-exports.adminApproveFactionPayout = factionRace.adminApproveFactionPayout;
+// adminApproveFactionPayout (and the old Favor approve step) are NOT exported,
+// so a deploy can never ship them. The faction handler requires a single-use
+// fresh admin 2FA step-up. Keep it unexported until Phil's OK and Security Team
+// sign-off (payout change).
 
 // Sitewide daily caps (unlocks + faucet). Admin-only settings; logged like
 // the kill switch. Not gated: admins can still change the numbers offline.

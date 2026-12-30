@@ -347,6 +347,8 @@ function stageBadgeFavor(t, db, adminSdk, ctx) {
         faction: faction,
         pointsAdded: pointsToAdd,
         factionPoints: race.points,
+        // Which race these points belong to. Missing on older rows = race1.
+        raceId: require('./factionRacePrizes').raceIdOf(totals),
     };
     if (skipPool) contributorDoc.backfill = true;
     t.set(src.contributorRef, contributorDoc);

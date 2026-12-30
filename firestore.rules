@@ -437,6 +437,8 @@ service cloud.firestore {
                         'faction', 'factionSynced', 'pointsSynced',
                         // Faction join time and underdog join bonus window. chooseFaction only.
                         'factionJoinedAt', 'factionBonusUntil',
+                        // Season faction declaration. declareSeasonFaction only.
+                        'factionSeason',
                         // Peer network (CF-only via managePeer)
                         'peers', 'peerCount',
                         // Peer partnership levels (CF-only via updatePeerLevelAfterGift)
@@ -3050,6 +3052,11 @@ service cloud.firestore {
       }
     }
     // Public banner doc (winner + final totals, no uids). Read-only for clients.
+    // Season declarations audit (uid, season, faction). Admin SDK only.
+    match /faction_season_declarations/{docId} {
+      allow read, write: if false;
+    }
+
     match /faction_race_public/{docId} {
       allow read: if true;
       allow write: if false;

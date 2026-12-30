@@ -155,9 +155,10 @@ async function issueProof(action, code) {
 }
 
 // ---- server ----
-test('wiring: exported, in FRESH_ACTIONS, calls requireAdminStepUp with its own action, still NEVER_DEPLOY', function () {
+test('wiring: unexported until approval, in FRESH_ACTIONS, calls requireAdminStepUp with its own action, still NEVER_DEPLOY', function () {
     const idx = read('functions/index.js');
-    assert.ok(/exports\.adminApproveFactionPayout = factionRace\.adminApproveFactionPayout;/.test(idx));
+    assert.ok(!/exports\.adminApproveFactionPayout\b/.test(idx));
+    assert.ok(/const NEVER_EXPORTED = Object\.freeze\(\['adminApproveFactionPayout'\]\);/.test(read('functions/src/killSwitch.js')));
     const sf = read('functions/src/secondFactor.js');
     const fresh = sf.slice(sf.indexOf('const FRESH_ACTIONS'), sf.indexOf('const RECOVERY_COUNT'));
     assert.ok(/adminApproveFactionPayout: true,/.test(fresh));
@@ -207,7 +208,14 @@ test('valid fresh code approves once; the same code replayed is refused', async 
     const fn = approveFn();
     const res = await fn.run(Object.assign({ code: '123456' }, APPROVE), adminCtx());
     assert.strictEqual(res.failed, 0, JSON.stringify(res));
-    assert.strictEqual(winRows().length, 2);
+    // Each recipient receives two installments on the combined Race 2 code.
+    assert.strictEqual(winRows().length, 4);
+    ['winuser1', 'loseuser1'].forEach(function (uid) {
+        const rows = winRows().filter(function (k) { return k.indexOf(uid) !== -1; });
+        assert.strictEqual(rows.length, 2);
+        const total = rows.reduce(function (sum, k) { return sum + fake.db.store[k].amount; }, 0);
+        assert.strictEqual(total, uid === 'winuser1' ? 5000 : 210);
+    });
     const e = await rejects(fn.run(Object.assign({ code: '123456' }, APPROVE), adminCtx()));
     assert.ok(e && /already used/.test(e.message), e && e.message);
 });
@@ -219,7 +227,14 @@ test('fresh proof from totpStepUp approves once; reusing the proof is refused (s
     const fn = approveFn();
     const res = await fn.run(Object.assign({ freshProofId: proof }, APPROVE), adminCtx());
     assert.strictEqual(res.failed, 0, JSON.stringify(res));
-    assert.strictEqual(winRows().length, 2);
+    // Each recipient receives two installments on the combined Race 2 code.
+    assert.strictEqual(winRows().length, 4);
+    ['winuser1', 'loseuser1'].forEach(function (uid) {
+        const rows = winRows().filter(function (k) { return k.indexOf(uid) !== -1; });
+        assert.strictEqual(rows.length, 2);
+        const total = rows.reduce(function (sum, k) { return sum + fake.db.store[k].amount; }, 0);
+        assert.strictEqual(total, uid === 'winuser1' ? 5000 : 210);
+    });
     assert.strictEqual(fake.db.store['totp_fresh_proofs/' + ADMIN_UID + '_adminApproveFactionPayout'].consumed, true);
     const e = await rejects(fn.run(Object.assign({ freshProofId: proof }, APPROVE), adminCtx()));
     assert.strictEqual(e && e.code, 'failed-precondition');
@@ -356,6 +371,21 @@ test('client: if the fresh-code prompt is unavailable, nothing is sent', async f
     h.els.btn.onclick();
     await tick();
     assert.strictEqual(h.calls.filter(function (c) { return c.name === 'adminApproveFactionPayout'; }).length, 0);
+});
+
+test('step-up approval pays frozen recipients after a faction change or removed contributor rows', async function () {
+    setup();
+    fake.db.store['users/winuser1'].faction = 'honey_badgers';
+    fake.db.store['satoshiFavor/current/contributors/winuser1'].faction = 'honey_badgers';
+    delete fake.db.store['satoshiFavor/current/contributors/loseuser1'];
+    const fn = approveFn();
+    const missing = await rejects(fn.run(APPROVE, adminCtx()));
+    assert.ok(missing, 'no proof, no approval');
+    assert.strictEqual(winRows().length, 0);
+    const proof = await issueProof('adminApproveFactionPayout');
+    const res = await fn.run(Object.assign({ freshProofId: proof }, APPROVE), adminCtx());
+    assert.strictEqual(res.failed, 0, JSON.stringify(res));
+    assert.strictEqual(winRows().length, 4);
 });
 
 (async function () {

@@ -1394,18 +1394,45 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         const userDoc = await t.get(userRef);
         const ledgerDoc = await t.get(ledgerRef);
         const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
+        // Red Team #555 F5: faction rows re-run the approval abuse checks at claim
+        // time (seed-guard lock). Read before any write.
+        const lockDoc = await t.get(db.collection('account_locks').doc(uid));
         if (!winDoc.exists) throw httpsError('not-found', 'Win not found');
         const win = winDoc.data();
         if (win.uid !== uid) throw httpsError('permission-denied', 'Not your prize');
         if (win.status === 'paid') throw httpsError('already-exists', 'Already paid');
         if (win.status === 'paying') throw httpsError('failed-precondition', 'A payment is already in progress. Wait a minute and try again.');
         if (win.status === 'unknown') throw httpsError('failed-precondition', 'This payment needs Phil to confirm it before it can be claimed again.');
+        const factionRow = win.source === 'faction_race';
+        const factionPart2 = factionRow && Number(win.installment) === 2;
+        // Faction race part 2 of 2 (Phil, Dec 23): not claimable before 00:00 ET
+        // on the 1st of the month after approval. A missing or bad date fails closed.
+        if (factionPart2) {
+            const from = Number(win.claimableFromMs);
+            if (!Number.isFinite(from) || from <= 0 || Date.now() < from) {
+                const P = require('./factionRacePrizes');
+                throw httpsError('failed-precondition', Number.isFinite(from) && from > 0
+                    ? 'Part 2 of your faction race prize can be claimed from ' + P.firstDayLabel(/^\d{4}-\d{2}$/.test(String(win.secondMonth || '')) ? win.secondMonth : P.nextMonthKey(P.etMonthKey(from - 1))) + ' (Eastern time).'
+                    : 'This prize is waiting for Phil to pay it.');
+            }
+            // Red Team #555 F6: the budget month was read before the transaction.
+            // If midnight ET on the 1st passed in between, budgetPre is still the
+            // old month and part 2 would be charged to it. Refuse and retry.
+            // YYYY-MM keys compare correctly across the December -> January rollover.
+            const secondMonth = factionSecondMonthOf(win);
+            if (!secondMonth || String(budgetPre.monthKey || '') < secondMonth) {
+                throw httpsError('failed-precondition', 'Please try again in a moment.');
+            }
+        }
+        // Part 2 is created as 'scheduled' (Red Team #555 F2). From its date on it
+        // is claimable like any approved part; before its date the check above refused.
+        const scheduledPart2 = factionPart2 && win.status === 'scheduled';
         if (win.status === monthlyBudget.FACTION_HOLD_STATUS) {
             if (!monthlyBudget.factionHoldIsReady(win, budgetPre.monthKey)) {
                 budgetState.factionHeld = true;
                 return;
             }
-        } else if (win.status !== 'claimable') {
+        } else if (win.status !== 'claimable' && !scheduledPart2) {
             throw httpsError('failed-precondition', 'This prize is waiting for Phil to pay it.');
         }
         // Faction race pot of sats: any whole amount, but only after an admin approved it server-side.
@@ -1416,6 +1443,10 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         }
         isFactionPrize = factionPrize;
         const userRow = userDoc.exists ? (userDoc.data() || {}) : {};
+        if (factionPrize) {
+            const blocked = factionClaimBlockReason(userRow, lockDoc.exists ? (lockDoc.data() || {}) : null);
+            if (blocked) throw httpsError('failed-precondition', blocked);
+        }
         // Sats need a confirmed 18+ answer. Refused before the win flips to 'paying'.
         const age18 = age18Sats.assess(userRow);
         if (!age18.ok) throw age18Sats.errorFor(functionsV1.https.HttpsError, age18);
@@ -1626,8 +1657,42 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
     return { success: false, error: holdMessage };
 });
 
+// The ET month part 2 belongs to: the stored secondMonth, else derived from
+// claimableFromMs. '' when neither is usable (caller fails closed).
+function factionSecondMonthOf(win) {
+    const P = require('./factionRacePrizes');
+    const m = String((win && win.secondMonth) || '');
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) return m;
+    const from = Number(win && win.claimableFromMs);
+    if (Number.isFinite(from) && from > 0) return P.etMonthKey(from);
+    return '';
+}
+
+// Part 2 before 00:00 ET on its 1st (or with no usable date) must not be paid,
+// claimed or marked paid. Rows from before the split have no installment.
+function factionPart2NotOpen(win, nowMs) {
+    if (!win || win.source !== 'faction_race' || Number(win.installment) !== 2) return false;
+    const from = Number(win.claimableFromMs);
+    return !Number.isFinite(from) || from <= 0 || nowMs < from;
+}
+
+// Approval abuse checks (factionRacePrizes.exclusionReason) re-run at claim
+// time for faction rows only (Red Team #555 F5). Banned / sats disabled, sats
+// hold, 18+ and email checks already run for every cipher win below. The two
+// membership checks (faction changed, contributor rows gone) are not re-run:
+// shares are frozen at race end. Ordinary cipher wins are not affected.
+function factionClaimBlockReason(userRow, lockRow) {
+    const u = userRow || {};
+    if (lockRow && lockRow.locked === true) return 'Sats withdrawals are paused on this account. Try again later.';
+    if (u.ageUnder18 === true) return 'This prize is not available on this account.';
+    if (require('../kids-account').isKidsAccount(u)) return 'This prize is not available on this account.';
+    if (u.ageConfirmBlocked === true) return 'This prize is not available on this account.';
+    if (u.multiAccount === true) return 'This prize is on hold while this account is reviewed.';
+    return '';
+}
+
 function winForUser(id, data) {
-    return {
+    const out = {
         id: id,
         amount: data.amount || 0,
         status: data.status || 'pending',
@@ -1635,11 +1700,28 @@ function winForUser(id, data) {
         keySentByName: data.keySentByName || '',
         createdAt: data.createdAt && data.createdAt.toMillis ? data.createdAt.toMillis() : null,
     };
+    // Faction race two-month split: tell the player which part and when part 2 opens.
+    if (data.source === 'faction_race' && data.installments === 2) {
+        out.factionInstallment = Number(data.installment) || 1;
+        out.factionInstallments = 2;
+        out.factionShareSats = Number(data.shareSats) || 0;
+        out.factionFirstMonth = String(data.installmentMonth || '');
+        out.factionSecondMonth = String(data.secondMonth || '');
+        // Share under 200 sats: paid whole in one part, no part 2.
+        if (data.singlePayment === true) out.factionSinglePayment = true;
+        if (Number(data.installment) === 2) {
+            const from = Number(data.claimableFromMs);
+            out.factionClaimableFromMs = Number.isFinite(from) && from > 0 ? from : null;
+            out.factionLocked = !(out.factionClaimableFromMs && Date.now() >= out.factionClaimableFromMs);
+        }
+    }
+    return out;
 }
 
 const listMyCipherWins = functionsV1.https.onCall(async (data, context) => {
     const uid = requireUser(context);
-    const snap = await db.collection('cipher_wins').where('uid', '==', uid).orderBy('createdAt', 'desc').limit(30).get();
+    // Part 2 rows are created in the same approval as part 1, so allow for them.
+    const snap = await db.collection('cipher_wins').where('uid', '==', uid).orderBy('createdAt', 'desc').limit(60).get();
     return { wins: snap.docs.map(function(d) { return winForUser(d.id, d.data()); }) };
 });
 
@@ -1660,9 +1742,61 @@ async function readAllDocs(refs) {
     return snaps;
 }
 
+// Page cursor for adminListCipherWins: the last row's createdAt at full
+// precision (seconds and nanoseconds) plus its document id, so rows that share
+// one createdAt (one approval writes up to 400) are never skipped.
+function adminWinsCursorOf(doc) {
+    const c = doc && doc.data().createdAt;
+    if (!c) return null;
+    let seconds;
+    let nanoseconds;
+    if (typeof c.seconds === 'number' && typeof c.nanoseconds === 'number') {
+        seconds = c.seconds;
+        nanoseconds = c.nanoseconds;
+    } else if (typeof c.toMillis === 'function') {
+        const ms = c.toMillis();
+        seconds = Math.floor(ms / 1000);
+        nanoseconds = (ms - seconds * 1000) * 1000000;
+    } else {
+        return null;
+    }
+    return { seconds: seconds, nanoseconds: nanoseconds, id: doc.id };
+}
+
+function readAdminWinsCursor(raw) {
+    if (raw === undefined || raw === null) return null;
+    const bad = function() { return httpsError('invalid-argument', 'Invalid page cursor'); };
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw bad();
+    const seconds = raw.seconds;
+    const nanoseconds = raw.nanoseconds;
+    const id = raw.id;
+    if (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < -62135596800 || seconds > 253402300799) throw bad();
+    if (typeof nanoseconds !== 'number' || !Number.isInteger(nanoseconds) || nanoseconds < 0 || nanoseconds > 999999999) throw bad();
+    // Firestore document ids: 1 to 1500 bytes, no "/", not "." or "..", not __.*__.
+    if (typeof id !== 'string' || !id || Buffer.byteLength(id, 'utf8') > 1500 || id.indexOf('/') !== -1 ||
+        id === '.' || id === '..' || /^__.*__$/.test(id)) throw bad();
+    return { seconds: seconds, nanoseconds: nanoseconds, id: id };
+}
+
 const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
     requireAdmin(context);
-    const snap = await db.collection('cipher_wins').orderBy('createdAt', 'desc').limit(100).get();
+    // Faction race players now have two rows each (Red Team #555 F7). Default
+    // stays the newest 100 for existing callers; they can ask for up to 500 and
+    // page older rows with nextCursor ({ seconds, nanoseconds, id }).
+    // Ordered by createdAt desc, then document id desc (the same order Firestore
+    // uses for createdAt desc alone). QA #555: paging by createdAt only skipped
+    // the rest of a group of rows with the same createdAt.
+    const reqLimit = Math.floor(Number(data && data.limit));
+    const listLimit = reqLimit >= 1 ? Math.min(reqLimit, 500) : 100;
+    if (data && data.startAfterMs !== undefined && data.startAfterMs !== null) {
+        throw httpsError('invalid-argument', 'startAfterMs is no longer supported; use cursor');
+    }
+    const cursor = readAdminWinsCursor(data && data.cursor);
+    let q = db.collection('cipher_wins').orderBy('createdAt', 'desc').orderBy(admin.firestore.FieldPath.documentId(), 'desc');
+    if (cursor) q = q.startAfter(new admin.firestore.Timestamp(cursor.seconds, cursor.nanoseconds), cursor.id);
+    const snap = await q.limit(listLimit).get();
+    const lastDoc = snap.docs.length ? snap.docs[snap.docs.length - 1] : null;
+    const nextCursor = snap.docs.length === listLimit ? adminWinsCursorOf(lastDoc) : null;
     const wins = snap.docs.map(function(d) {
         const w = d.data();
         return {
@@ -1683,6 +1817,11 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
             paymentHash: w.paymentHash || '',
             createdAt: w.createdAt && w.createdAt.toMillis ? w.createdAt.toMillis() : null,
             paidAt: w.paidAt && w.paidAt.toMillis ? w.paidAt.toMillis() : null,
+            // Faction part 2: the admin list shows the date and hides Mark paid until then.
+            source: w.source || '',
+            installment: w.source === 'faction_race' ? (Number(w.installment) || 1) : null,
+            claimableFromMs: w.source === 'faction_race' && Number(w.installment) === 2 && Number(w.claimableFromMs) > 0 ? Number(w.claimableFromMs) : null,
+            part2NotOpen: factionPart2NotOpen(w, Date.now()),
         };
     });
 
@@ -1706,7 +1845,7 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
         w.claimBlockReason = flags.claimBlockReason;
         w.flagForAdmin = flags.flagForAdmin;
     });
-    return { wins: wins };
+    return { wins: wins, nextCursor: nextCursor };
 });
 
 // App Check is required, same as adminResolveCipherSatsClaim and claimCipherWin.
@@ -1745,9 +1884,24 @@ const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).ht
             t.update(winRef, { announced: true });
             return;
         }
-        const markable = win.status === 'pending' || win.status === 'claimable' || win.status === 'paying' || win.status === 'unknown' || win.status === monthlyBudget.FACTION_HOLD_STATUS;
+        // Faction part 2 is 'scheduled' until claimed; admin can mark it paid
+        // only from its date (Red Team #555 F2, F3).
+        const scheduledPart2 = win.source === 'faction_race' && Number(win.installment) === 2 && win.status === 'scheduled';
+        const markable = win.status === 'pending' || win.status === 'claimable' || win.status === 'paying' || win.status === 'unknown' || win.status === monthlyBudget.FACTION_HOLD_STATUS || scheduledPart2;
         if (!markable) {
             throw httpsError('failed-precondition', 'This win cannot be marked paid');
+        }
+        // Red Team #555 F3: part 2 cannot be marked paid before 00:00 ET on the
+        // 1st of its month, whatever its status (claimable rows from before this fix too).
+        if (factionPart2NotOpen(win, Date.now())) {
+            throw httpsError('failed-precondition', 'Part 2 of this faction race prize cannot be marked paid before its date.');
+        }
+        // Same midnight race as claimCipherWin (Red Team #555 F6).
+        if (win.source === 'faction_race' && Number(win.installment) === 2) {
+            const secondMonth = factionSecondMonthOf(win);
+            if (!secondMonth || String(budgetPre.monthKey || '') < secondMonth) {
+                throw httpsError('failed-precondition', 'Please try again in a moment.');
+            }
         }
         shouldAnnounce = true;
         newlyPaid = true;
