@@ -432,7 +432,8 @@ function scrubReportContext(report, uid, names) {
     names.forEach(function (n) {
         if (typeof n !== 'string') return;
         const v = n.trim();
-        if (!v || v === DELETED_LABEL || v === 'Player') return;
+        // Very short names are common words or letters; only the uid is scrubbed for them.
+        if (Array.from(v).length < 3 || v === DELETED_LABEL || v === 'Player') return;
         cleanNames.add(v);
         cleanNames.add(v.slice(0, 40));
     });

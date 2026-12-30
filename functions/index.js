@@ -10750,3 +10750,15 @@ exports.onReportAlert = onDocumentCreated({
 }, function (event) {
     return reportAlerts.onReportCreated(event);
 });
+
+// Send a finished hour's held report digest even if no later report arrives.
+exports.flushReportDigest = onSchedule({
+    schedule: '0 * * * *', timeZone: 'UTC', secrets: [reportMailUser, reportMailPass], maxInstances: 1, retryCount: 0,
+}, async function () {
+    try {
+        return await reportAlerts.flushDigest();
+    } catch (e) {
+        console.error('[reportAlerts] scheduled digest failed');
+        return { sent: false, reason: 'flush_failed' };
+    }
+});

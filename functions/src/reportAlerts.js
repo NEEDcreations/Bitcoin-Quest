@@ -212,7 +212,32 @@ function createReportAlerts(deps) {
         return { sent: false, reason: 'send_failed' };
     }
 
-    return { onReportCreated: onReportCreated };
+    // Hourly fallback when no later report arrives to send a finished hour's
+    // digest. Claims the same digestSent marker as onReportCreated.
+    async function flushDigest() {
+        const globalRef = db.collection(STATE).doc(GLOBAL_DOC);
+        let job = null;
+        await db.runTransaction(async function (t) {
+            job = null;
+            const g = dataOf(await t.get(globalRef));
+            if (!g) return;
+            const hour = hourOf(nowMs());
+            if (typeof g.digestHour === 'number' && g.digestHour < hour && typeof g.digestCount === 'number' && g.digestCount > 0 && g.digestSent !== true) {
+                job = { n: g.digestCount, hour: g.digestHour };
+                t.set(globalRef, Object.assign({}, g, { digestSent: true }));
+            }
+        });
+        if (!job) return { sent: false, reason: 'none' };
+        try {
+            await sendMail(buildDigestEmail(job.n, job.hour));
+            return { sent: true };
+        } catch (e) {
+            console.error('[reportAlerts] alert mail failed');
+            return { sent: false, reason: 'send_failed' };
+        }
+    }
+
+    return { onReportCreated: onReportCreated, flushDigest: flushDigest };
 }
 
 module.exports = {
