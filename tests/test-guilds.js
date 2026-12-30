@@ -497,12 +497,13 @@ async function main() {
         await rejects(w.call('h1', { action: 'request', guildId: gid }), 'not-found');
         await makeGuild(w, 'h1', 'Hive Mind');
     });
-    await test('close: Leader-only explicit close; edit is Leader-only and validated', async function () {
+    await test('close: Leader-only explicit close; Leader or Officer edit, validated', async function () {
         const w = world(hornets(3));
         const gid = await makeGuild(w, 'h0');
         await addMember(w, gid, 'h0', 'h1');
         await w.call('h0', { action: 'promote', guildId: gid, uid: 'h1' });
-        await rejects(w.call('h1', { action: 'edit', guildId: gid, description: 'x' }), 'permission-denied');
+        await w.call('h1', { action: 'edit', guildId: gid, description: 'Officer words' });
+        assert.strictEqual(w.guild(gid).description, 'Officer words');
         await rejects(w.call('h0', { action: 'edit', guildId: gid, symbol: 'X' }), 'invalid-argument');
         await w.call('h0', { action: 'edit', guildId: gid, symbol: guildsLib.SYMBOLS[5], description: 'New words' });
         assert.strictEqual(w.guild(gid).symbol, guildsLib.SYMBOLS[5]);

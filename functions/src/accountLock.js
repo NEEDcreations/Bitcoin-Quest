@@ -546,12 +546,22 @@ function makeSeedGuardServer(deps) {
     // Faction chat: the admin copy (no text) and the delete go in one batch.
     // Returns true when it handled the path.
     async function seedCopyBeforeHide(path) {
+        if (/^guilds\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) {
+            const gl = require('./guilds');
+            if (typeof gl.recordSeedHidden === 'function') await gl.recordSeedHidden(db, path, now());
+            return;
+        }
         if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
         const fc = require('./factionChats');
         if (typeof fc.recordSeedHidden === 'function') await fc.recordSeedHidden(db, path, now());
     }
 
     async function seedCopyInstead(path) {
+        if (/^guilds\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) {
+            const gl = require('./guilds');
+            if (typeof gl.recordSeedRemoval !== 'function') return false;
+            return gl.recordSeedRemoval(db, path, now());
+        }
         if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return false;
         const fc = require('./factionChats');
         if (typeof fc.recordSeedRemoval !== 'function') return false;
@@ -561,6 +571,18 @@ function makeSeedGuardServer(deps) {
     // Adds the no-text admin copy of a faction chat message to the batch that
     // deletes it, so the copy and the delete commit together.
     async function addSeedCopy(batch, path, fallback) {
+        if (/^guilds\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) {
+            const gl = require('./guilds');
+            if (typeof gl.buildSeedCopy !== 'function') return;
+            let gm = fallback || {};
+            try {
+                const gs = await db.doc(path).get();
+                if (gs && gs.exists) gm = gs.data() || {};
+            } catch (e) { /* use the event data */ }
+            const gc = gl.buildSeedCopy(path, gm, now());
+            if (gc) batch.set(db.collection(gl.GUILD_DELETED_COPIES).doc(gc.id), gc.doc);
+            return;
+        }
         if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
         const fc = require('./factionChats');
         if (typeof fc.buildSeedCopy !== 'function') return;

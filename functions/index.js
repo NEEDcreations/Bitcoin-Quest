@@ -10727,3 +10727,26 @@ killSwitch.gateExports(exports, killSwitch.gatedNames(), {
         });
     },
 });
+
+// One alert email to the support inbox for every new player report in the
+// shared reports collection (profiles, faction and guild chat messages,
+// guild name/symbol/description, private PvP rooms). SMTP auth comes from
+// Secret Manager (REPORT_MAIL_USER, REPORT_MAIL_PASS).
+const reportMailUser = defineSecret('REPORT_MAIL_USER');
+const reportMailPass = defineSecret('REPORT_MAIL_PASS');
+const reportAlerts = require('./src/reportAlerts').createReportAlerts({
+    db: db,
+    sendMail: async function (msg) {
+        const user = String(reportMailUser.value() || '').trim();
+        const pass = reportMailPass.value();
+        if (!/^[^\s<>"]+@[^\s<>"]+$/.test(user) || !pass) throw new Error('report mail is not configured');
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: user, pass: pass } });
+        await transporter.sendMail({ from: '"Bitcoin Quest" <' + user + '>', to: msg.to, subject: msg.subject, text: msg.text, html: msg.html });
+    },
+});
+exports.onReportAlert = onDocumentCreated({
+    document: 'reports/{reportId}', secrets: [reportMailUser, reportMailPass], maxInstances: 10, retry: true,
+}, function (event) {
+    return reportAlerts.onReportCreated(event);
+});

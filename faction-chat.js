@@ -442,6 +442,14 @@
                     call('delete', why ? { faction: st.faction, msgId: m._id, reason: why } : { faction: st.faction, msgId: m._id });
                 }));
             }
+            if (m.uid !== myUid) {
+                bar.appendChild(smallBtn('\u{1F6A9}', 'Report', function () {
+                    var why = typeof window.prompt === 'function' ? window.prompt('Report this message to the moderators? Reason: spam, scam, harassment, inappropriate, impersonation, cheating or other', 'other') : 'other';
+                    if (why === null) return;
+                    why = String(why || 'other').trim().toLowerCase();
+                    call('report', { faction: st.faction, msgId: m._id, reason: why }).then(function (o) { if (o) toast('\u{1F6A9} Report submitted. Thank you.'); });
+                }));
+            }
             var l = lead();
             if (isAdmin() && m.uid !== (l && l.leaderUid) && m.role !== 'admin' && UID_RE.test(String(m.uid || ''))) {
                 bar.appendChild(smallBtn('\u{1F451}', 'Make Leader this month', function () {
