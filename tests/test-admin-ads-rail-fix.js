@@ -177,14 +177,14 @@ async function adminChecks(browser, base) {
         return { claim: window._isAdminClaim === true, pending: (window.__claimResolvers || []).length, show: d.show, reason: d.reason, bucket: d.bucket,
             filled: !!(slot && !slot.hidden && slot.querySelector('iframe')) };
     });
-    await test('holdout-bucket 18+ admin: while the admin claim is pending, ads decide show:false reason holdout', () => {
+    await test('holdout-bucket 18+ admin: with the holdout over, ads show even while the admin claim is pending', () => {
         console.log('   before claim:', JSON.stringify(before));
         assert.strictEqual(before.claim, false);
         assert.ok(before.pending >= 1, 'claim request pending');
         assert.ok(before.bucket < 20, 'uid is in the holdout bucket');
-        assert.strictEqual(before.show, false);
-        assert.strictEqual(before.reason, 'holdout');
-        assert.strictEqual(before.filled, false);
+        assert.strictEqual(before.show, true);
+        assert.strictEqual(before.reason, null);
+        assert.strictEqual(before.filled, true);
     });
     await p.evaluate(() => window.__releaseClaim(true));
     await p.waitForTimeout(1500);
