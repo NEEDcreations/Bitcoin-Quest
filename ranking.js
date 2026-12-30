@@ -560,6 +560,7 @@ var APP_CHECK_CALLABLES = {
     syncEmailChange: 1,
     syncUserFactionPoints: 1,
     tctvCh22Access: 1,
+    getCh22MediaUrl: 1,
     tctvDripCheckin: 1,
     tctvWatchHeartbeat: 1,
     toggleGgReaction: 1,

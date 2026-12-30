@@ -1,0 +1,14 @@
+name = "ch22-media"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+account_id = "bc12a6ce8540408b7552f1d658c45bf7"
+workers_dev = false
+
+# Bind the private bucket. The Worker is the only reader once the public
+# custom domain is removed (see ROLLOUT.md). Do not deploy before review.
+[[r2_buckets]]
+binding = "BQ_MEDIA"
+bucket_name = "bq-media"
+
+# Secret (set at ship time, same value as Firebase secret CH22_MEDIA_HMAC_SECRET):
+#   wrangler secret put CH22_MEDIA_HMAC_SECRET --name ch22-media

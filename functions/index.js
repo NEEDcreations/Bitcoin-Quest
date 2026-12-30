@@ -10337,6 +10337,8 @@ exports.confirmAccountLink = emailChangeFns.confirmAccountLink;
 const { tctvWatchHeartbeat, tctvCh22Access } = require('./tctv-watch-callable');
 exports.tctvWatchHeartbeat = tctvWatchHeartbeat;
 exports.tctvCh22Access = tctvCh22Access;
+const { getCh22MediaUrl } = require('./tctv-ch22-media-callable');
+exports.getCh22MediaUrl = getCh22MediaUrl;
 
 // Spark Citizen teaser credit (1 completion per offset day, server clock).
 const { sparkCitizenTeaser } = require('./spark-citizen-callable');

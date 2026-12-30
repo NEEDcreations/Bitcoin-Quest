@@ -197,13 +197,16 @@
         return asVideoFromCatalog({
             id: v.id, title: v.title,
             durationSeconds: v.durationSeconds != null ? v.durationSeconds : v.duration,
-            mediaUrl: v.mediaUrl, captionsVtt: v.captionsVtt
+            hosted: v.hosted === true || isMediaUrl(v.mediaUrl, '.mp4'),
+            captionsLang: v.captionsLang || (v.captionsVtt ? 'en' : '')
         });
     }
 
     function asVideoFromCatalog(entry) {
         var cat = catalogApi();
-        var hosted = !entry.rightsPending && !!entry.id && isMediaUrl(entry.mediaUrl, '.mp4');
+        // Hosted Originals are marked hosted: true. No media URL lives in client
+        // code; signed URLs come from getCh22MediaUrl at play time.
+        var hosted = !entry.rightsPending && !!entry.id && (entry.hosted === true || isMediaUrl(entry.mediaUrl, '.mp4'));
         var source = 'r2';
         if (!hosted) source = '';
         else if (cat && !(cat.playbackSource(entry) === 'r2')) source = '';
@@ -217,9 +220,9 @@
             source: source,
             youtubeId: '',
             streamUid: '',
-            mediaUrl: hosted ? String(entry.mediaUrl) : '',
+            hosted: hosted,
+            captionsLang: entry.captionsLang ? String(entry.captionsLang) : (entry.captionsVtt ? 'en' : ''),
             captionsDefaultOff: !!entry.captionsDefaultOff,
-            captionsVtt: entry.captionsVtt ? String(entry.captionsVtt) : '',
             aspect: entry.aspect ? String(entry.aspect) : '16:9',
             kind: entry.kind ? String(entry.kind) : 'full',
             parentId: entry.parentId ? String(entry.parentId) : ''
@@ -253,7 +256,7 @@
     // Kept as the public catalog-to-station mapper used by tests and fillCatalog.
     // Both access states list and play only hosted (R2) items.
     function allowedInState(v) {
-        return !!v && v.source === 'r2' && typeof v.id === 'string' && !!v.id && isMediaUrl(v.mediaUrl, '.mp4');
+        return !!v && v.source === 'r2' && typeof v.id === 'string' && !!v.id && v.hosted === true;
     }
 
     function originalsAsVideos() {
@@ -327,6 +330,8 @@
     }
 
     function stopPlayback() {
+        mountGen++;
+        clearRefreshTimer();
         if (activeMedia) {
             var oldMedia = activeMedia;
             activeMedia = null;
@@ -499,6 +504,142 @@
         ensureCaptionToggle(video);
     }
 
+    // Signed media links (Premium-gated). The server (getCh22MediaUrl) checks
+    // sign-in, Premium, Kids and seats, and returns links that expire after
+    // about 15 minutes. The player asks for fresh links shortly before they
+    // expire, and again if playback fails (for example a 403 on a later range
+    // request after seeking), then resumes at the same position.
+    var mountGen = 0;
+    var signedCache = {};
+    var refreshTimer = null;
+    var REFRESH_LEAD_MS = 60 * 1000;
+    var MAX_ERROR_REFRESHES = 3;
+
+    function isSignedMediaUrl(url, extension) {
+        var prefix = 'https://media.bitcoineducation.quest/o/';
+        if (typeof url !== 'string' || url.indexOf(prefix) !== 0) return false;
+        var m = /^([0-9a-f]{32})\.(mp4|vtt|srt)\?exp=([0-9]{9,11})&sig=([0-9a-f]{64})$/.exec(url.slice(prefix.length));
+        return !!m && ('.' + m[2]) === extension;
+    }
+
+    function signedFresh(entry) {
+        return !!entry && typeof entry.expiresAtMs === 'number' && entry.expiresAtMs - Date.now() > REFRESH_LEAD_MS;
+    }
+
+    function requestSignedUrls(videoId, force) {
+        var cached = signedCache[videoId];
+        if (!force && signedFresh(cached)) return Promise.resolve(cached);
+        var fns = null;
+        try {
+            if (typeof root.firebase !== 'undefined' && root.firebase && typeof root.firebase.functions === 'function') fns = root.firebase.functions();
+        } catch (e) { fns = null; }
+        if (!fns || typeof fns.httpsCallable !== 'function') return Promise.resolve(null);
+        var p;
+        try { p = fns.httpsCallable('getCh22MediaUrl')({ videoId: videoId }); } catch (e2) { return Promise.resolve(null); }
+        return Promise.resolve(p).then(function (res) {
+            var d = res && res.data;
+            if (!d || d.videoId !== videoId || !isSignedMediaUrl(d.mediaUrl, '.mp4')) return null;
+            var entry = {
+                mediaUrl: d.mediaUrl,
+                captionsVtt: isSignedMediaUrl(d.captionsVtt, '.vtt') ? d.captionsVtt : '',
+                expiresAtMs: typeof d.expiresAtMs === 'number' ? d.expiresAtMs : Date.now() + 15 * 60 * 1000
+            };
+            signedCache[videoId] = entry;
+            return entry;
+        }, function (err) {
+            delete signedCache[videoId];
+            return { error: err || true };
+        });
+    }
+
+    function clearRefreshTimer() {
+        if (refreshTimer) {
+            try { clearTimeout(refreshTimer); } catch (e) {}
+            refreshTimer = null;
+        }
+    }
+
+    function scheduleRefresh(video, media, signed) {
+        clearRefreshTimer();
+        var wait = Math.max(5000, signed.expiresAtMs - Date.now() - REFRESH_LEAD_MS);
+        refreshTimer = setTimeout(function () {
+            refreshTimer = null;
+            if (activeMedia !== media) return;
+            refreshSigned(video, media, false);
+        }, wait);
+    }
+
+    // Fetch fresh links and swap them in, keeping position, pause state and captions.
+    function refreshSigned(video, media, afterError) {
+        if (activeMedia !== media) return;
+        var gen = mountGen;
+        var at = 0;
+        var wasPaused = false;
+        try { at = media.currentTime || 0; wasPaused = !!media.paused; } catch (e) {}
+        requestSignedUrls(video.id, true).then(function (signed) {
+            if (gen !== mountGen || activeMedia !== media) return;
+            if (!signed || signed.error) {
+                if (signed && signed.error && signed.error.code === 'permission-denied') showLock();
+                return;
+            }
+            applySigned(video, media, signed, at, afterError ? false : wasPaused);
+        });
+    }
+
+    function applySigned(video, media, signed, at, keepPaused) {
+        var track = media._tctvCaption;
+        if (signed.captionsVtt) {
+            if (!track) {
+                track = document.createElement('track');
+                track.kind = 'captions';
+                track.srclang = 'en';
+                track.label = 'English';
+                media.appendChild(track);
+                media._tctvCaption = track;
+                var syncCaptions = function () {
+                    if (activeMedia === media && track.track) {
+                        track.track.mode = captionsEnabledFor(video) ? 'showing' : 'disabled';
+                    }
+                };
+                track.addEventListener('load', syncCaptions);
+                media.addEventListener('loadedmetadata', syncCaptions);
+                track.addEventListener('error', function () {
+                    if (activeMedia !== media) return;
+                    onMediaFailure(video, media);
+                });
+            }
+            if (track.src !== signed.captionsVtt) track.src = signed.captionsVtt;
+            track.default = captionsEnabledFor(video);
+        }
+        if (typeof at === 'number' && isFinite(at) && at > 0) {
+            var restore = function () {
+                media.removeEventListener('loadedmetadata', restore);
+                if (activeMedia !== media) return;
+                try { media.currentTime = at; } catch (e) {}
+                if (keepPaused) { try { media.pause(); } catch (e2) {} }
+            };
+            media.addEventListener('loadedmetadata', restore);
+        }
+        media.src = signed.mediaUrl;
+        if (typeof media.load === 'function' && at > 0) {
+            try { media.load(); } catch (e3) {}
+        }
+        if (!keepPaused) {
+            try {
+                var promise = media.play();
+                if (promise && typeof promise.catch === 'function') promise.catch(function () {});
+            } catch (e4) {}
+        }
+        scheduleRefresh(video, media, signed);
+    }
+
+    function onMediaFailure(video, media) {
+        if (activeMedia !== media) return;
+        media._tctvRefreshes = (media._tctvRefreshes || 0) + 1;
+        if (media._tctvRefreshes > MAX_ERROR_REFRESHES) return;
+        refreshSigned(video, media, true);
+    }
+
     function mountOriginal(video, offset) {
         if (!allowedInState(video)) return;
         hideLock();
@@ -506,6 +647,22 @@
         var wrap = videoWrap();
         if (!wrap || !video || !video.id) return;
         stopPlayback();
+        var gen = mountGen;
+        playingVideo = video;
+        requestSignedUrls(video.id, false).then(function (signed) {
+            if (gen !== mountGen) return;
+            if (currentStationId() !== STATION_ID || !isUnlocked()) return;
+            if (!signed || signed.error) {
+                playingVideo = null;
+                if (signed && signed.error && signed.error.code === 'permission-denied') showLock();
+                else showEmpty();
+                return;
+            }
+            startMedia(video, signed, offset);
+        });
+    }
+
+    function startMedia(video, signed, offset) {
         var media = document.createElement('video');
         media.controls = true;
         media.autoplay = true;
@@ -514,28 +671,6 @@
         media.crossOrigin = 'anonymous';
         media.referrerPolicy = 'strict-origin-when-cross-origin';
         media.style.cssText = 'width:100%;height:100%;object-fit:contain;background:#000;border:0;';
-        if (isMediaUrl(video.captionsVtt, '.vtt')) {
-            var track = document.createElement('track');
-            track.kind = 'captions';
-            track.srclang = 'en';
-            track.label = 'English';
-            track.src = video.captionsVtt;
-            track.default = captionsEnabledFor(video);
-            media.appendChild(track);
-            media._tctvCaption = track;
-            var syncCaptions = function () {
-                if (activeMedia === media && track.track) {
-                    track.track.mode = captionsEnabledFor(video) ? 'showing' : 'disabled';
-                }
-            };
-            track.addEventListener('load', syncCaptions);
-            media.addEventListener('loadedmetadata', syncCaptions);
-        }
-        if (typeof offset === 'number' && isFinite(offset) && offset > 0) {
-            media.addEventListener('loadedmetadata', function () {
-                if (activeMedia === media) media.currentTime = offset;
-            });
-        }
         media.addEventListener('ended', function () {
             if (activeMedia !== media) return;
             if (currentStationId() === STATION_ID && isUnlocked()) {
@@ -543,7 +678,12 @@
                 playNext();
             }
         });
-        media.src = video.mediaUrl;
+        media.addEventListener('playing', function () {
+            if (activeMedia === media) media._tctvRefreshes = 0;
+        });
+        media.addEventListener('error', function () {
+            onMediaFailure(video, media);
+        });
         attachFrame(video, media);
         activeMedia = media;
         playingVideo = video;
@@ -558,11 +698,7 @@
             root._tctvStreamMuted = !!media.muted;
             root._tctvStreamRate = media.playbackRate || 1;
         }
-        try {
-            var promise = media.play();
-            // If autoplay is blocked, native controls let the viewer start it.
-            if (promise && typeof promise.catch === 'function') promise.catch(function () {});
-        } catch (e) {}
+        applySigned(video, media, signed, offset, false);
     }
 
     function mountVideo(video) {
