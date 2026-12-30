@@ -1685,6 +1685,27 @@ if (typeof window !== 'undefined') {
 }
 /* USERNAME_TAGS_END */
 
+// ---- Partnership level with one peer ----
+// Display only. The server (functions/src/peerLevel.js) keeps the count and
+// level on the signed-in player's own user doc. Names match that file.
+/* PEER_PARTNERSHIP_START */
+var PEER_PARTNERSHIP_NAMES = ['', 'Unconfirmed', 'Opening Channel', 'Routing Nodes', 'Adjusted Fees', 'Balanced Liquidity', 'Wumbo Channel'];
+
+function peerPartnershipText(peerUid, peerData) {
+    var map = peerData;
+    if (!map && typeof currentUser !== 'undefined' && currentUser) map = currentUser.peerData;
+    if (!map || typeof map !== 'object' || typeof peerUid !== 'string' || !Object.prototype.hasOwnProperty.call(map, peerUid)) return '';
+    var row = map[peerUid] || {};
+    var level = Math.floor(Number(row.level));
+    var count = Math.floor(Number(row.giftsExchanged));
+    if (!(level >= 1) || !(count >= 1)) return '';
+    level = Math.min(level, PEER_PARTNERSHIP_NAMES.length - 1);
+    return PEER_PARTNERSHIP_NAMES[level] + ' \u00b7 ' + count.toLocaleString() + (count === 1 ? ' exchange' : ' exchanges');
+}
+
+if (typeof window !== 'undefined') window.peerPartnershipText = peerPartnershipText;
+/* PEER_PARTNERSHIP_END */
+
 // ---- Safe URL ----
 // One shared URL check. Returns the trimmed URL when it is http(s) with a
 // host, a same-site path, or a base64 raster data image, and '' otherwise.
@@ -3700,7 +3721,7 @@ function showBadgeToast(badge) {
         }
         try {
             if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
-                var _actx = new (window.AudioContext || window.webkitAudioContext)();
+                var _actx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!_actx) throw 0; if (_actx.state !== 'running' && typeof _actx.resume === 'function') { var _rp = _actx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var _vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
                 [[1046.50, 0], [1568.00, 0]].forEach(function(pair) {
                     var o = _actx.createOscillator(), g = _actx.createGain();
@@ -3842,7 +3863,7 @@ function playBadgeSound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const audioCtx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!audioCtx) return; if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') { var _rp = audioCtx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
         notes.forEach((freq, i) => {
@@ -4341,7 +4362,7 @@ function _renderBadgeSets(earnedBadges) {
         '@media (max-width:420px){.bc-card{padding:10px;}.bc-chip{width:46px;}.bc-title{font-size:0.8rem;}}' +
         '</style>';
     html += '<div class="bc-wrap">';
-    html += '<button class="bc-toggle" onclick="var p=document.getElementById(\'' + colId + '\');var open=p.style.display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'">';
+    html += '<button class="bc-toggle" onclick="var p=document.getElementById(\'' + colId + '\');var open=getComputedStyle(p).display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'">';
     html += '<div style="font-size:0.8rem;font-weight:900;color:var(--heading);letter-spacing:1px;text-transform:uppercase;">🏅 Badge Collections</div>';
     html += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;"><span style="font-size:0.68rem;color:var(--text-muted);">' + completed + '/' + cols.length + '</span><span class="bc-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
     html += '</button>';
@@ -8248,6 +8269,20 @@ function createNacho() {
             }
             #nacho-avatar .nacho-name { font-size: 0.65rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(220px, 74vw); white-space: normal; padding: 5px 8px; }
         }
+        /* Desktop: the bubble follows Nacho again, so keep it inside the screen when he is
+           near the top or bottom edge. --nacho-bubble-shift is set by _nachoPlaceBubble. */
+        @media (min-width: 901px) {
+            #nacho-bubble.show { transform: translateY(var(--nacho-bubble-shift, 0px)) scale(1); }
+        }
+        /* Phones: when the on-screen keyboard or browser bars shrink the visible area,
+           keep the bubble (and its question box) inside it. Set by _nachoPlaceBubble. */
+        @media (max-width: 900px) {
+            #nacho-bubble.nacho-vv-fit {
+                top: var(--nacho-vv-top, auto) !important;
+                bottom: auto !important;
+                max-height: var(--nacho-vv-max, none) !important;
+            }
+        }
 
         /* Bring-back toggle */
         #nacho-toggle {
@@ -9835,8 +9870,7 @@ window._presentBubbleQuiz = function(q) {
         '<div style="color:var(--text);font-size:0.8rem;margin-bottom:8px;">' + q.question + '</div>';
     var opts = q.options || [];
     for (var qi = 0; qi < opts.length; qi++) {
-        var isRight = qi === q.answer;
-        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this,' + isRight + ')" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
+        quizHtml += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[qi]) + '" onclick="event.stopPropagation();nachoBubbleQuizAnswer(this)" style="display:block;width:100%;padding:6px 10px;margin-bottom:3px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.75rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + opts[qi] + '</button>';
     }
     quizHtml += '<button type="button" onclick="event.stopPropagation();if(window.btcDismissBubbleQuiz)window.btcDismissBubbleQuiz(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 10px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
     window._btcBubbleQuiz = q;
@@ -9857,8 +9891,16 @@ window._presentBubbleQuiz = function(q) {
     return false;
 };
 
-window.nachoBubbleQuizAnswer = function(btn, correct) {
-    if (correct && window._btcBubbleQuiz) window._btcBubbleQuizAwarded = String(window._btcBubbleQuiz.question || '');
+// The right answer stays in memory, never in the buttons. The server still grades the XP claim.
+window.nachoBubbleQuizAnswer = function(btn) {
+    var quiz = window._btcBubbleQuiz;
+    if (!quiz) return;
+    var choiceOf = function(b) {
+        try { return decodeURIComponent(b.getAttribute('data-a') || ''); } catch (e) { return ''; }
+    };
+    var rightAnswer = String((quiz.options || [])[quiz.answer] || '');
+    var correct = !!rightAnswer && choiceOf(btn) === rightAnswer;
+    if (correct) window._btcBubbleQuizAwarded = String(quiz.question || '');
     // Track for daily challenge
     try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_quiz_done_' + _t, 'true'); } catch(e) {}
 
@@ -9879,16 +9921,10 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         // Show result text
         var result = document.createElement('div');
         result.style.cssText = 'margin-top:6px;font-size:0.8rem;font-weight:700;color:#22c55e;';
-        result.textContent = '✅ Correct! +5 pts';
+        result.textContent = '✅ Correct!';
         container.appendChild(result);
         // awardPoints() fires its own toast on CF success — don't double-toast here.
-        var _quizQ = '';
-        var _quizA = '';
-        try {
-            _quizQ = decodeURIComponent(btn.getAttribute('data-q') || '');
-            _quizA = decodeURIComponent(btn.getAttribute('data-a') || '');
-        } catch (e) {}
-        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _quizQ, quizChoice: _quizA || btn.textContent });
+        if (typeof awardPoints === 'function') awardPoints(5, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: String(quiz.question || ''), quizChoice: rightAnswer });
         if (typeof haptic === 'function') haptic('success');
     } else {
         btn.style.background = '#ef4444';
@@ -9897,7 +9933,7 @@ window.nachoBubbleQuizAnswer = function(btn, correct) {
         btn.style.opacity = '1';
         // Highlight the correct answer
         buttons.forEach(function(b) {
-            if (b !== btn && b.getAttribute('onclick') && b.getAttribute('onclick').indexOf('true') !== -1) {
+            if (b !== btn && rightAnswer && choiceOf(b) === rightAnswer) {
                 b.style.background = '#22c55e';
                 b.style.color = '#fff';
                 b.style.borderColor = '#22c55e';
@@ -9949,7 +9985,7 @@ window.nachoFly = function() {
     function playZap(pitch) {
         if (typeof canPlaySound === 'function' && !canPlaySound()) return;
         try {
-            var ctx = new (window.AudioContext || window.webkitAudioContext)();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
             osc.connect(gain);
@@ -9998,7 +10034,7 @@ window.nachoFly = function() {
         // Landing sound — satisfying thud
         if (soundOn && (typeof canPlaySound !== 'function' || canPlaySound())) {
             try {
-                var ctx = new (window.AudioContext || window.webkitAudioContext)();
+                var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var osc = ctx.createOscillator();
                 var gain = ctx.createGain();
                 osc.connect(gain); gain.connect(ctx.destination);
@@ -10334,20 +10370,54 @@ if (document.readyState === 'loading') {
         }
         return margin;
     }
-    function clampBox(left, top, width, height) {
+    // "Keep Nacho at the bottom" (Settings > Preferences > Advanced Prefs > Nacho).
+    // Off by default: he moves anywhere. On: he stays on the bottom line and only slides sideways.
+    var KEEP_BOTTOM_KEY = 'btc_nacho_keep_bottom';
+    function keepBottom() {
+        try { return localStorage.getItem(KEEP_BOTTOM_KEY) === 'true'; } catch (e) { return false; }
+    }
+    // The desktop chat panel (bottom right, up to 400px wide) while it is open.
+    function _nachoChatPanelBox() {
+        if (window.innerWidth <= 900 || !document.body || !document.body.classList.contains('chat-panel-open')) return null;
+        var p = document.getElementById('chatOverlay');
+        if (!p) return null;
+        var r = p.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8 || r.left >= window.innerWidth || r.right <= 0) return null;
+        if (r.top >= window.innerHeight || r.bottom <= 0) return null;
+        return r;
+    }
+    // His name tag ("Ask me anything...") hangs under his feet on desktop and opens the
+    // question box. Leave room for it so it is never cut off. It is hidden on phones.
+    function nameTagRoom() {
+        var a = getAvatar();
+        var tag = a && a.querySelector ? a.querySelector('.nacho-name') : null;
+        var h = tag ? (tag.offsetHeight || 0) : 0;
+        return h ? h + 6 : 0;
+    }
+    function clampBox(left, top, width, height, below) {
         var w = width || 52;
         var h = height || 52;
         var leftMin = sideMargin();
         var rightMin = rightClearance(top, h);
-        var floor = bottomClearance();
+        var floor = bottomClearance() + (below || 0);
         var maxL = Math.max(leftMin, window.innerWidth - w - rightMin);
         var maxT = Math.max(topInset(), window.innerHeight - h - floor);
         var minT = Math.min(topInset(), maxT);
+        var docked = keepBottom();
+        if (docked) top = maxT;
         var box = {
             left: clamp(left, leftMin, maxL),
             top: clamp(top, minT, maxT)
         };
-        return avoidMobileOverlaps(box.left, box.top, w, h);
+        box = avoidMobileOverlaps(box.left, box.top, w, h);
+        if (docked) box.top = maxT;
+        var chat = _nachoChatPanelBox();
+        if (chat && box.left + w > chat.left - 8 && box.left < chat.right + 8 &&
+            box.top + h > chat.top - 8 && box.top < chat.bottom + 8) {
+            var clearLeft = chat.left - 8 - w;
+            if (clearLeft >= leftMin) box.left = clearLeft;
+        }
+        return box;
     }
     function mascotUnion(left, top, w, h) {
         if (window.innerWidth > 900) {
@@ -10469,9 +10539,12 @@ if (document.readyState === 'loading') {
             bubble.style.width = '';
             bubble.style.removeProperty('right');
             bubble.style.removeProperty('max-height');
+            bubble.style.removeProperty('--nacho-bubble-shift');
             if (bubble.classList.contains('show')) keepBubbleOffInvitePill(bubble);
+            fitPhoneBubbleToVisibleArea(bubble);
             return;
         }
+        bubble.classList.remove('nacho-vv-fit');
         var rect = avatar.getBoundingClientRect();
         var vw = window.innerWidth || 360;
         var gap = 16;
@@ -10492,7 +10565,60 @@ if (document.readyState === 'loading') {
         } else {
             bubble.style.maxWidth = Math.max(140, Math.min(want, Math.max(room, 140))) + 'px';
         }
+        keepDesktopBubbleOnScreen(bubble);
+        // Near the right edge, slide the name tag left so all of it shows.
+        var tag = avatar.querySelector('.nacho-name');
+        if (tag) {
+            var over = rect.left + tag.offsetWidth - (vw - 8);
+            tag.style.left = over > 0 ? (-Math.ceil(over)) + 'px' : '';
+        }
     };
+
+    // Desktop: nudge the open bubble up or down so none of it, including the question box, is off screen.
+    function keepDesktopBubbleOnScreen(bubble) {
+        bubble.style.removeProperty('--nacho-bubble-shift');
+        var c = getContainer();
+        if (!c || !bubble.classList.contains('show')) return;
+        // Layout position, not getBoundingClientRect: the bubble animates its transform,
+        // so a rect read here would still include the last shift.
+        var h = bubble.offsetHeight;
+        if (h < 8) return;
+        var top = c.getBoundingClientRect().top + bubble.offsetTop;
+        var shift = 0;
+        if (top + h > window.innerHeight - 8) shift = (window.innerHeight - 8) - (top + h);
+        if (top + shift < 8) shift = 8 - top;
+        if (Math.abs(shift) >= 1) bubble.style.setProperty('--nacho-bubble-shift', Math.round(shift) + 'px');
+    }
+
+    // Phones: the bubble is anchored to the layout bottom. When the visible area shrinks
+    // (keyboard, browser bars) or moves, fit the bubble inside the visible area instead.
+    function fitPhoneBubbleToVisibleArea(bubble) {
+        var vv = window.visualViewport;
+        bubble.classList.remove('nacho-vv-fit');
+        bubble.style.removeProperty('--nacho-vv-top');
+        bubble.style.removeProperty('--nacho-vv-max');
+        if (!vv || !bubble.classList.contains('show')) return;
+        var hidden = window.innerHeight - (vv.height + vv.offsetTop);
+        if (hidden < 40 && vv.offsetTop < 1) return;
+        var r = bubble.getBoundingClientRect();
+        if (r.height < 8) return;
+        var visTop = vv.offsetTop;
+        var visBottom = vv.offsetTop + vv.height;
+        var navTop = window.innerHeight - bottomClearance();
+        var limit = Math.min(visBottom - 8, navTop - 8);
+        if (hidden < 40) limit = visBottom - 8;
+        var top = r.top;
+        var maxH = 0;
+        if (r.bottom > limit) top = limit - r.height;
+        if (top < visTop + 8) {
+            top = visTop + 8;
+            maxH = Math.max(80, Math.floor(limit - top));
+        }
+        if (Math.abs(top - r.top) < 1 && !maxH) return;
+        bubble.style.setProperty('--nacho-vv-top', Math.round(top) + 'px');
+        if (maxH) bubble.style.setProperty('--nacho-vv-max', maxH + 'px');
+        bubble.classList.add('nacho-vv-fit');
+    }
 
     // Measure layout boxes with the bobbing animation turned off, so a
     // transform is never written back as the saved position.
@@ -10535,7 +10661,8 @@ if (document.readyState === 'loading') {
         if (!off) return;
         var avatarLeft = legacyContainer ? (saved.left + off.x) : saved.left;
         var avatarTop = legacyContainer ? (top + off.y) : top;
-        var box = clampBox(avatarLeft, avatarTop, off.w, off.h);
+        var box = clampBox(avatarLeft, avatarTop, off.w, off.h, nameTagRoom());
+        var docked = keepBottom();
 
         function shiftTo(targetLeft, targetTop) {
             var m = measureAvatar();
@@ -10557,7 +10684,8 @@ if (document.readyState === 'loading') {
         }
         // A resize or rotation only clamps what is on screen. The saved spot
         // stays put so turning the phone back restores it.
-        if (legacyContainer || saved.v !== 2) writePos(POS_KEY, box.left, box.top);
+        // Bottom mode shows the docked spot but keeps the saved free spot for later.
+        if (!docked && (legacyContainer || saved.v !== 2)) writePos(POS_KEY, box.left, box.top);
     }
 
     function placePill(saved) {
@@ -10605,7 +10733,7 @@ if (document.readyState === 'loading') {
         var margin = sideMargin();
         var top = window.innerWidth <= 900 ? 76 : 96;
         var left = window.innerWidth - m.w - margin;
-        var box = clampBox(left, top, m.w, m.h);
+        var box = clampBox(left, top, m.w, m.h, nameTagRoom());
         applyPos(c, m.cr.left + (box.left - m.ar.left), m.cr.top + (box.top - m.ar.top));
         if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         m = measureAvatar();
@@ -10623,7 +10751,10 @@ if (document.readyState === 'loading') {
         else if (onTv()) placeTvDefault();
         else if (c) {
             clearFixed(c);
-            if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
+            // No saved spot yet: dock him from his default spot, with room for the name tag.
+            var def = keepBottom() ? measureAvatar() : null;
+            if (def) placeAvatar({ v: 2, left: def.ar.left, top: def.ar.top });
+            else if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         }
         var pill = readPos(PILL_KEY);
         if (pill) placePill(pill);
@@ -10745,7 +10876,7 @@ if (document.readyState === 'loading') {
         var off = dragSnap || { x: 0, y: 0, w: 80, h: 80 };
         var avatarLeft = originLeft + off.x + dx;
         var avatarTop = originTop + off.y + dy;
-        var box = clampBox(avatarLeft, avatarTop, off.w, off.h);
+        var box = clampBox(avatarLeft, avatarTop, off.w, off.h, nameTagRoom());
         applyPos(mover, box.left - off.x, box.top - off.y);
     }
 
@@ -10774,14 +10905,22 @@ if (document.readyState === 'loading') {
                 if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
                 var off = measureAvatar();
                 if (!off) return;
-                var box = clampBox(off.ar.left, off.ar.top, off.w, off.h);
+                var box = clampBox(off.ar.left, off.ar.top, off.w, off.h, nameTagRoom());
                 if (Math.abs(box.left - off.ar.left) > 1 || Math.abs(box.top - off.ar.top) > 1) {
                     applyPos(c, off.cr.left + (box.left - off.ar.left), off.cr.top + (box.top - off.ar.top));
                     if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
                     off = measureAvatar();
                     if (!off) return;
                 }
-                writePos(POS_KEY, off.ar.left, off.ar.top);
+                var keepTop = off.ar.top;
+                if (keepBottom()) {
+                    var prev = readPos(POS_KEY);
+                    if (prev) {
+                        if (typeof prev.top === 'number') keepTop = prev.top;
+                        else if (typeof prev.bottom === 'number') keepTop = window.innerHeight - prev.bottom - off.h;
+                    }
+                }
+                writePos(POS_KEY, off.ar.left, keepTop);
             }
         });
 
@@ -10803,6 +10942,62 @@ if (document.readyState === 'loading') {
         }
 
         window._nachoRestorePosition();
+
+        // Settings calls this after switching "Keep Nacho at the bottom".
+        window._nachoKeepBottomChanged = function() {
+            window._nachoRestorePosition();
+        };
+        window.toggleNachoKeepBottom = function() {
+            var on = !keepBottom();
+            try { localStorage.setItem(KEEP_BOTTOM_KEY, on ? 'true' : 'false'); } catch (e) {}
+            window._nachoRestorePosition();
+            if (typeof showSettingsPage === 'function') showSettingsPage('prefs');
+        };
+
+        if (window.MutationObserver && document.body && !window._nachoChatWatch) {
+            window._nachoChatWatch = true;
+            var chatWasOpen = document.body.classList.contains('chat-panel-open');
+            new MutationObserver(function() {
+                var open = document.body.classList.contains('chat-panel-open');
+                if (open === chatWasOpen || window._nachoDragging) return;
+                chatWasOpen = open;
+                window._nachoRestorePosition();
+            }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        }
+        // The question box (nacho-qa.js) opens the bubble without placing it. Place it
+        // whenever the bubble opens or its content changes, so it stays on screen.
+        var bubbleEl = document.getElementById('nacho-bubble');
+        if (window.MutationObserver && bubbleEl && !bubbleEl._nachoFitWatch) {
+            bubbleEl._nachoFitWatch = true;
+            var fitTimer = null;
+            var wasShown = bubbleEl.classList.contains('show');
+            new MutationObserver(function(records) {
+                var shown = bubbleEl.classList.contains('show');
+                var opened = shown && !wasShown;
+                wasShown = shown;
+                if (!shown) return;
+                // Ignore the class changes this placement makes itself (nacho-vv-fit).
+                var relevant = opened || records.some(function(m) { return m.type === 'childList'; });
+                if (!relevant) return;
+                clearTimeout(fitTimer);
+                fitTimer = setTimeout(function() {
+                    if (window._nachoPlaceBubble) window._nachoPlaceBubble();
+                }, opened ? 0 : 30);
+            }).observe(bubbleEl, { attributes: true, attributeFilter: ['class'], childList: true, subtree: true });
+        }
+
+        if (window.visualViewport && !window._nachoVvWatch) {
+            window._nachoVvWatch = true;
+            var vvTimer = null;
+            var onVv = function() {
+                clearTimeout(vvTimer);
+                vvTimer = setTimeout(function() {
+                    if (window._nachoPlaceBubble) window._nachoPlaceBubble();
+                }, 60);
+            };
+            window.visualViewport.addEventListener('resize', onVv);
+            window.visualViewport.addEventListener('scroll', onVv);
+        }
 
         if (window.MutationObserver && document.body && !window._nachoTvWatch) {
             window._nachoTvWatch = true;
@@ -11345,7 +11540,7 @@ window.nachoPlaySound = function(type) {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (!nachoSoundEnabled) return;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);
@@ -11753,6 +11948,7 @@ var FORUM_ACTIONS = {
     'article-pin': function(id, el) { forumCall('articleTogglePin', id, el.getAttribute('data-pin') === '1'); },
     'article-vote': function(id) { forumCall('articleVote', id); },
     'article-delete': function(id) { forumCall('articleDelete', id); },
+    'article-delete-reply': function(id, el, parent) { forumCall('articleDeleteReply', id, parent); },
     'article-submit-reply': function(id) { forumCall('articleSubmitReply', id); },
     'article-reply-to': function(id, el) { forumCall('articleReplyToComment', id, el.getAttribute('data-author') || 'Anon'); }
 };
@@ -13613,7 +13809,7 @@ async function articleLoadReplies(articleId) {
                 '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">' +
                     '<span style="font-size:0.8rem;' + (r.authorFaction ? window._factionNameStyle(r.authorFaction) : 'color:var(--text-muted)') + ';cursor:pointer;"' + forumProfileAttrs(r.authorId) + '>' + rlv.emoji + ' ' + fEsc(r.authorName || 'Anon') + '</span>' +
                     '<span style="font-size:0.7rem;color:var(--text-faint);">· ' + rDate + '</span>' +
-                    (canDel ? '<button data-forum-action="delete-reply" data-id="' + fEsc(r.id) + '" data-parent="' + fEsc(articleId) + '" style="margin-left:auto;background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;touch-action:manipulation;">🗑️</button>' : '') +
+                    (canDel ? '<button data-forum-action="article-delete-reply" data-id="' + fEsc(r.id) + '" data-parent="' + fEsc(articleId) + '" style="margin-left:auto;background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;touch-action:manipulation;">🗑️</button>' : '') +
                 '</div>' +
                 '<div style="font-size:0.9rem;color:var(--text);line-height:1.6;margin-bottom:6px;">' + bodyHtml + '</div>' +
                 (canReply ? '<button data-forum-action="article-reply-to" data-id="' + fEsc(r.id) + '" data-author="' + fEsc(r.authorName || 'Anon') + '" style="display:inline-flex;align-items:center;gap:4px;background:none;border:1px solid var(--border);border-radius:10px;padding:3px 10px;cursor:pointer;color:var(--text-faint);font-size:0.75rem;font-family:inherit;touch-action:manipulation;">↩ Reply</button>' : '') +
@@ -13636,6 +13832,21 @@ async function articleLoadReplies(articleId) {
         container.innerHTML = html;
     } catch(e) { container.innerHTML = '<div style="color:#ef4444;font-size:0.85rem;">Error loading comments</div>'; }
 }
+
+// Delete an article comment (author or admin). Article comments live in
+// article_replies, so forumDeleteReply never reached them.
+window.articleDeleteReply = async function(replyId, articleId) {
+    if (!auth || !auth.currentUser) return;
+    if (!confirm(isForumAdmin() ? 'Admin: Delete this comment?' : 'Delete your comment? This cannot be undone.')) return;
+    try {
+        await db.collection('article_replies').doc(replyId).delete();
+        // onArticleReplyCountDeleted adjusts replyCount. The client cannot.
+        if (typeof showToast === 'function') showToast('🗑️ Comment deleted');
+        articleLoadReplies(articleId);
+    } catch(e) {
+        if (typeof showToast === 'function') showToast('Error deleting comment');
+    }
+};
 
 window.articleSubmitReply = async function(articleId) {
     var input = document.getElementById('articleReplyInput');
@@ -14511,82 +14722,46 @@ window.handleMarketplacePopState = function(state, hash) {
 
 // ---- Render Marketplace ----
 var _marketRulesChecked = false;
-var _marketIframesPreloaded = false;
 
-// Preload embed iframes hidden so they're ready when the tab is clicked
-function _preloadMarketIframes() {
-    if (_marketIframesPreloaded) return;
-    _marketIframesPreloaded = true;
+// Outside shops, each in its own frame. A shop's frame is created the first
+// time its tab opens, then kept so going back to it is instant. Creating all
+// seven up front made every marketplace visit load seven other websites.
+var MARKET_SHOP_FRAMES = {
+    plebshopIframeWrap: { id: 'plebshopIframe', name: 'Pleb Shop', src: 'https://603btc.com/pleb-shop', allow: 'payment; fullscreen' },
+    gmIframeWrap: { id: 'gmIframe', name: 'Galaxy Mind', src: 'https://embed-proxy.needcreations.workers.dev/', allow: 'fullscreen' },
+    nrIframeWrap: { id: 'nrIframe', name: 'Noderunners', src: 'https://noderunners-proxy.needcreations.workers.dev/en/webshop', allow: 'fullscreen' },
+    conduitIframeWrap: { id: 'conduitIframe', name: 'Conduit Market', src: 'https://shop.conduit.market/products', allow: 'fullscreen' },
+    plebeianIframeWrap: { id: 'plebeianIframe', name: 'Plebeian Market', src: 'https://plebeian.market/', allow: 'fullscreen' },
+    scarcecityIframeWrap: { id: 'scarcecityIframe', name: 'Scarce City', src: 'https://scarce.city/', allow: 'fullscreen' },
+    proofofinkIframeWrap: { id: 'proofofinkIframe', name: 'Proof of Ink', src: 'https://proofofink.com/', allow: 'fullscreen' }
+};
 
-    // Galaxy Mind iframe (hidden, preloading in background)
-    if (!document.getElementById('gmIframeWrap')) {
-        var gmWrap = document.createElement('div');
-        gmWrap.id = 'gmIframeWrap';
-        gmWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        gmWrap.innerHTML = '<iframe id="gmIframe" src="https://embed-proxy.needcreations.workers.dev/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(gmWrap);
+function _ensureMarketIframe(wrapId) {
+    var existing = document.getElementById(wrapId);
+    if (existing) return existing;
+    var shop = MARKET_SHOP_FRAMES[wrapId];
+    if (!shop) return null;
+    var wrap = document.createElement('div');
+    wrap.id = wrapId;
+    wrap.innerHTML = '<div class="mkt-frame-loading" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:0.9rem;">Loading ' + shop.name + '...</div>' +
+        '<iframe id="' + shop.id + '" title="' + shop.name + '" src="' + shop.src + '" style="position:relative;width:100%;height:100%;border:none;" allow="' + shop.allow + '" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+    var frame = wrap.querySelector('iframe');
+    if (frame) {
+        frame.addEventListener('load', function() {
+            var note = wrap.querySelector('.mkt-frame-loading');
+            if (note) note.remove();
+        });
     }
-
-    // Node Runners iframe (hidden, preloading in background)
-    if (!document.getElementById('nrIframeWrap')) {
-        var nrWrap = document.createElement('div');
-        nrWrap.id = 'nrIframeWrap';
-        nrWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        nrWrap.innerHTML = '<iframe id="nrIframe" src="https://noderunners-proxy.needcreations.workers.dev/en/webshop" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(nrWrap);
-    }
-
-    // Pleb Shop iframe (hidden, preloading in background)
-    if (!document.getElementById('plebshopIframeWrap')) {
-        var psWrap = document.createElement('div');
-        psWrap.id = 'plebshopIframeWrap';
-        psWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        psWrap.innerHTML = '<iframe id="plebshopIframe" src="https://603btc.com/pleb-shop" style="width:100%;height:100%;border:none;" allow="payment; fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(psWrap);
-    }
-
-    // Conduit Market iframe (hidden, preloading in background)
-    if (!document.getElementById('conduitIframeWrap')) {
-        var conduitWrap = document.createElement('div');
-        conduitWrap.id = 'conduitIframeWrap';
-        conduitWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        conduitWrap.innerHTML = '<iframe id="conduitIframe" src="https://shop.conduit.market/products" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(conduitWrap);
-    }
-
-    // Plebeian Market iframe
-    if (!document.getElementById('plebeianIframeWrap')) {
-        var plWrap = document.createElement('div');
-        plWrap.id = 'plebeianIframeWrap';
-        plWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        plWrap.innerHTML = '<iframe id="plebeianIframe" src="https://plebeian.market/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(plWrap);
-    }
-
-    // Scarce City iframe
-    if (!document.getElementById('scarcecityIframeWrap')) {
-        var scWrap = document.createElement('div');
-        scWrap.id = 'scarcecityIframeWrap';
-        scWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        scWrap.innerHTML = '<iframe id="scarcecityIframe" src="https://scarce.city/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(scWrap);
-    }
-
-    // Proof of Ink iframe
-    if (!document.getElementById('proofofinkIframeWrap')) {
-        var poiWrap = document.createElement('div');
-        poiWrap.id = 'proofofinkIframeWrap';
-        poiWrap.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;pointer-events:none;';
-        poiWrap.innerHTML = '<iframe id="proofofinkIframe" src="https://proofofink.com/" style="width:100%;height:100%;border:none;" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
-        document.body.appendChild(poiWrap);
-    }
+    document.body.appendChild(wrap);
+    return wrap;
 }
 
-// Show a preloaded iframe by positioning it over a placeholder element
+// Show a shop's iframe by positioning it over a placeholder element
 function _showPreloadedIframe(wrapId, placeholderId) {
-    var wrap = document.getElementById(wrapId);
     var ph = document.getElementById(placeholderId);
-    if (!wrap || !ph) return;
+    if (!ph) return;
+    var wrap = _ensureMarketIframe(wrapId);
+    if (!wrap) return;
     var rect = ph.getBoundingClientRect();
     wrap.style.cssText = 'position:fixed;left:' + rect.left + 'px;top:' + rect.top + 'px;width:' + rect.width + 'px;height:' + rect.height + 'px;z-index:100;border-radius:12px;overflow:hidden;border:1px solid var(--border);background:var(--card-bg);pointer-events:auto;';
     // Re-position on scroll/resize
@@ -14636,9 +14811,6 @@ window.renderMarketplace = function(options) {
         _marketRulesChecked = true;
         checkMarketRules();
     }
-
-    // Start preloading iframes in background on first marketplace visit
-    _preloadMarketIframes();
 
     // Remember / restore the browse view (section, category, sort, search) so
     // refreshes (back button, post/edit/delete, save) don't reset the user's filters.
@@ -16005,6 +16177,14 @@ function getTimeAgo(date) {
 // This code is proprietary. See LICENSE file. Do not copy or redistribute.
 'use strict';
 
+// Attribute escape for ids placed in data-* attributes (handlers read
+// them back from this.dataset, never from inline JS strings).
+function _msgAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
+
 // =============================================
 // Bitcoin Education Archive - Messaging System
 // Online Presence + User Profiles + Direct Messages
@@ -16709,6 +16889,172 @@ function profileJoinLabel(sources, nowMs) {
 }
 // PROFILE_JOIN_END
 
+// PROFILE_PIC_VIEWER_START (#19): tap the profile picture to see it full size.
+// The viewer is a role=dialog layer, so the shared sheet stack (popup-stack.js)
+// lets Escape and the phone Back button close only the viewer.
+function _bqProfilePicUrlOk(url) {
+    if (typeof sanitizeUrl !== 'function') return '';
+    return sanitizeUrl(url) || '';
+}
+
+function _bqCloseProfilePicViewer(viewer) {
+    if (!viewer || !viewer.parentNode) return;
+    var sheet = window.btcSheet;
+    if (viewer._bqSheetManaged && sheet && typeof sheet.closeTop === 'function' && typeof sheet.top === 'function' && sheet.top() === viewer) {
+        // Chat's #17 Back handler must not take this self-made pop for a Back
+        // press and close the profile underneath (the viewer is already gone
+        // by the time the popstate arrives).
+        if (viewer._bqChatUnder) window._bqViewerSelfPop = true;
+        sheet.closeTop(); // also drops the history entry added for Back
+        return;
+    }
+    viewer.remove();
+    if (viewer._bqTrigger && viewer._bqTrigger.focus && document.contains(viewer._bqTrigger)) {
+        try { viewer._bqTrigger.focus(); } catch (e) {}
+    }
+}
+
+function _bqOpenProfilePicViewer(trigger) {
+    var src = _bqProfilePicUrlOk(trigger.getAttribute('src') || '');
+    if (!src || trigger.style.display === 'none' || (trigger.complete && !trigger.naturalWidth)) return;
+    var old = document.getElementById('profilePicViewer');
+    if (old) old.remove();
+
+    var viewer = document.createElement('div');
+    viewer.id = 'profilePicViewer';
+    viewer.setAttribute('role', 'dialog');
+    viewer.setAttribute('aria-modal', 'true');
+    viewer.setAttribute('aria-label', 'Full profile picture');
+    viewer.setAttribute('tabindex', '-1');
+    // Above the profile (400000, or 530000 when lifted over panels/peers), the forum (2100000-2100005),
+    // Settings (2100008), mobile sheets (2100030), peer dialogs (540000) and rank toasts (620000).
+    viewer.style.cssText = 'position:fixed;inset:0;z-index:2200100;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;cursor:zoom-out;';
+    viewer._bqTrigger = trigger;
+    try { viewer._bqChatUnder = !!window._chatOverlayOpen; } catch (eChat) { viewer._bqChatUnder = false; }
+
+    var img = document.createElement('img');
+    img.alt = (trigger.getAttribute('alt') || 'Profile picture');
+    img.style.cssText = 'max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;border-radius:12px;display:block;cursor:default;';
+    img.onerror = function() { _bqCloseProfilePicViewer(viewer); };
+    img.src = src; // DOM property; src already passed sanitizeUrl
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close full profile picture');
+    closeBtn.textContent = '\u2715';
+    closeBtn.style.cssText = 'position:absolute;top:max(12px,env(safe-area-inset-top,0px));right:12px;width:44px;height:44px;border-radius:50%;border:1px solid var(--border,#333);background:var(--bg-side,#1a1a2e);color:var(--text,#e5e5e5);font-size:1.2rem;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;';
+
+    viewer.appendChild(img);
+    viewer.appendChild(closeBtn);
+    viewer.addEventListener('click', function(e) {
+        e.stopPropagation();
+        if (e.target === viewer || e.target === closeBtn || closeBtn.contains(e.target)) _bqCloseProfilePicViewer(viewer);
+    });
+    document.body.appendChild(viewer);
+
+    var sheet = window.btcSheet;
+    if (sheet && typeof sheet.setCloser === 'function') {
+        viewer._bqSheetManaged = true;
+        sheet.setCloser(viewer, function() {
+            viewer.remove();
+            var t = viewer._bqTrigger;
+            // popup-stack restores its own remembered focus after this; run after it.
+            setTimeout(function() { if (t && t.focus && document.contains(t)) { try { t.focus(); } catch (e) {} } }, 0);
+        });
+        if (typeof sheet.sync === 'function') { try { sheet.sync(); } catch (e) {} }
+    } else {
+        viewer._bqEscFallback = function(e) {
+            if (e.key !== 'Escape' && e.key !== 'Esc') return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            _bqCloseProfilePicViewer(viewer);
+        };
+        document.addEventListener('keydown', viewer._bqEscFallback, true);
+        var obs = new MutationObserver(function() {
+            if (!document.contains(viewer)) {
+                document.removeEventListener('keydown', viewer._bqEscFallback, true);
+                obs.disconnect();
+            }
+        });
+        obs.observe(document.body, { childList: true });
+        try { closeBtn.focus(); } catch (e) {}
+    }
+}
+
+function _bqBindProfilePicExpand(modal) {
+    if (!modal) return;
+    var img = modal.querySelector('img.bq-profile-pic');
+    if (!img || img._bqPicBound) return;
+    img._bqPicBound = true;
+    function enable() {
+        if (img.style.display === 'none' || (img.complete && !img.naturalWidth)) return;
+        if (!_bqProfilePicUrlOk(img.getAttribute('src') || '')) return;
+        img.setAttribute('role', 'button');
+        img.setAttribute('tabindex', '0');
+        img.setAttribute('aria-label', 'View full profile picture');
+        img.style.cursor = 'zoom-in';
+    }
+    function disable() {
+        img.removeAttribute('role');
+        img.removeAttribute('tabindex');
+        img.removeAttribute('aria-label');
+        img.style.cursor = '';
+    }
+    img.addEventListener('load', enable);
+    img.addEventListener('error', disable);
+    img.addEventListener('click', function(e) {
+        if (!img.hasAttribute('role')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        _bqOpenProfilePicViewer(img);
+    });
+    img.addEventListener('keydown', function(e) {
+        if (!img.hasAttribute('role')) return;
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+            e.preventDefault();
+            e.stopPropagation();
+            _bqOpenProfilePicViewer(img);
+        }
+    });
+    if (img.complete) { if (img.naturalWidth) enable(); else disable(); }
+}
+// With a profile opened from chat (#17): closing the viewer must close only
+// the viewer. popup-stack.js closes it on Escape and Back, but #17's Escape
+// handler then closes the profile, and app.js minimizes chat on the popstate
+// that follows (a real Back, or the history.back() from X, the dark area or
+// Escape).
+(function() {
+    if (window._bqViewerChatFitBound || !window.addEventListener) return;
+    window._bqViewerChatFitBound = true;
+    // Escape: window capture runs before popup-stack.js and #17 (document
+    // capture). Close only the viewer through its own close.
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        if (!window._chatOverlayOpen) return;
+        var v = document.getElementById('profilePicViewer');
+        if (!v) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        _bqCloseProfilePicViewer(v);
+    }, true);
+    // popstate, window capture, first: remember that this pop belongs to the
+    // viewer. Nothing is stopped here, so popup-stack.js and #17 still run.
+    window.addEventListener('popstate', function() {
+        window._bqViewerPopKeepChat = !!(window._chatOverlayOpen &&
+            (document.getElementById('profilePicViewer') || window._bqViewerSelfPop));
+    }, true);
+    // popstate, bubble: runs after popup-stack.js (loaded before the bundle) and
+    // before app.js (later in the bundle). The viewer is already closed and
+    // popup-stack.js has updated its counters; stop app.js from minimizing chat.
+    window.addEventListener('popstate', function(e) {
+        if (!window._bqViewerPopKeepChat) return;
+        window._bqViewerPopKeepChat = false;
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    });
+})();
+// PROFILE_PIC_VIEWER_END
+
 window.showUserProfile = function(uid) {
     if (!uid || !db) return;
 
@@ -16811,6 +17157,15 @@ window.showUserProfile = function(uid) {
             return;
         }
         var u = doc.data();
+        // #13: public_profiles can lag a moment behind a save from this device, so
+        // your own profile shows the values you just saved (kept in currentUser).
+        if (auth && auth.currentUser && !auth.currentUser.isAnonymous && String(auth.currentUser.uid) === String(uid) &&
+            typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) {
+            u = Object.assign({}, u);
+            ['bio', 'country', 'website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail'].forEach(function(k) {
+                if (typeof currentUser[k] === 'string') u[k] = currentUser[k];
+            });
+        }
         var uName = typeof u.username === 'string' ? u.username : '';
 
         // — Profile explorer badge tracking —
@@ -16876,10 +17231,11 @@ window.showUserProfile = function(uid) {
         var canMessage = auth && auth.currentUser && !auth.currentUser.isAnonymous && auth.currentUser.uid !== uid;
         var dmEligibility = canMessage ? _canAccountDM(uid) : { ok: false };
         var _isPeer = window._myPeers && window._myPeers.has(uid);
+        var _profileBond = (_isPeer && typeof window.peerPartnershipText === 'function') ? window.peerPartnershipText(uid) : '';
         var _peerBtnId = 'peerActionBtn_' + uid;
         var _peerBtn = _isPeer
-            ? '<button id="' + _peerBtnId + '" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:default;font-family:inherit;opacity:0.8;">🧡 Peers</button>'
-            : '<button id="' + _peerBtnId + '" onclick="window._sendPeerRequest(this,\'' + uid + '\')" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;transition:opacity 0.2s;">🧡 Add Peer</button>';
+            ? '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" data-bq-name="' + _msgAttr(uName || 'peer') + '" onclick="window._openPeerKeysFromProfile(this.dataset.bqU1,this.dataset.bqName)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;">🧡 Peers/Keys</button>'
+            : '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" onclick="window._sendPeerRequest(this,this.dataset.bqU1)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;transition:opacity 0.2s;">🧡 Add Peer</button>';
 
         // Profile frame cosmetic — orange glow border if owned
         var _profileOwnedCosmetics = u.ownedCosmetics || [];
@@ -16894,7 +17250,7 @@ window.showUserProfile = function(uid) {
         var _isOwnProfile = auth && auth.currentUser && auth.currentUser.uid === uid;
         var avatarHtml = _safePickUrl
             ? '<div style="position:relative;display:inline-block;margin-bottom:8px;">' +
-                '<img src="' + escapeHtml(_safePickUrl) + '" ' +
+                '<img class="bq-profile-pic" alt="' + escapeHtml((uName || 'Bitcoiner') + ' profile picture') + '" src="' + escapeHtml(_safePickUrl) + '" ' +
                 'style="width:72px;height:72px;border-radius:50%;object-fit:cover;border:2px solid var(--accent);' + (_hasProfileFrame ? 'box-shadow:0 0 0 3px #f7931a,0 0 16px rgba(247,147,26,0.4);' : '') + 'display:block;" ' +
                 'onerror="this.style.display=\'none\'">' +
                 '</div>'
@@ -16923,28 +17279,31 @@ window.showUserProfile = function(uid) {
                 })() +
                 '<div style="color:var(--text-muted);font-size:0.85rem;margin-top:4px;">' + lvl.name + ' · ' + (u.points || 0).toLocaleString() + ' XP</div>' +
                 (u.peerCount ? '<div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px;">🧡 ' + u.peerCount + ' peers</div>' : '') +
+                (_profileBond ? '<div style="font-size:0.78rem;color:#f7931a;font-weight:700;margin-top:4px;">🤝 ' + escapeHtml(_profileBond) + '</div>' : '') +
                 '<div id="profilePresenceLabel" style="color:var(--text-faint);font-size:0.75rem;margin-top:2px;">' + status.label + '</div>' +
                 // Faction + Country row
                 '<div style="display:flex;align-items:center;justify-content:center;gap:10px;margin-top:8px;flex-wrap:wrap;">' +
                     (u.faction === 'cyber_hornets' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(234,179,8,0.12);border:1px solid rgba(234,179,8,0.3);border-radius:20px;color:#eab308;font-weight:700;">🐝 Cyber Hornets</span>' :
                      u.faction === 'honey_badgers' ? '<span style="font-size:0.75rem;padding:3px 10px;background:rgba(168,85,247,0.12);border:1px solid rgba(168,85,247,0.3);border-radius:20px;color:#a855f7;font-weight:700;">🦡 Honey Badgers</span>' :
                      '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:var(--text-faint);">👤 Unaffiliated</span>') +
-                    '<span style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
+                    '<span id="profileCountryChip" style="font-size:0.75rem;padding:3px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:20px;color:' + (u.country ? 'var(--text-muted)' : 'var(--text-faint)') + ';">' +
                         (u.country ? '🌍 ' + escapeHtml(u.country) : '🌍 Not specified') +
                     '</span>' +
                 '</div>' +
             '</div>' +
             // Bio
-            (u.bio ? '<div style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
+            '<div id="profileBioBox"' + (u.bio ? '' : ' hidden') + ' style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;text-align:left;">' +
                 '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">About</div>' +
-                '<div style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio) + '</div>' +
-            '</div>' : '') +
+                '<div id="profileBioText" style="color:var(--text);font-size:0.85rem;line-height:1.5;">' + escapeHtml(u.bio || '') + '</div>' +
+            '</div>' +
             // Social links
-            ((u.twitter || u.nostr || u.website) ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            '<div id="profileSocialLinks" style="display:' + ((u.twitter || u.nostr || u.website) ? 'flex' : 'none') + ';flex-wrap:wrap;gap:6px;margin-bottom:16px;justify-content:center;">' +
+            ((u.twitter || u.nostr || u.website) ? '' +
                 (u.twitter ? '<a href="https://x.com/' + escapeHtml(u.twitter.replace('@','')) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">𝕏 ' + escapeHtml(u.twitter) + '</a>' : '') +
                 (u.nostr ? '<span style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:#8b5cf6;font-size:0.72rem;">🟣 Nostr</span>' : '') +
                 (u.website && !/^(javascript|data|vbscript|blob):/i.test(u.website.trim()) ? '<a href="' + escapeHtml(_normalizeUrl(u.website)) + '" target="_blank" rel="noopener" style="padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;">🌐 Website</a>' : '') +
-            '</div>' : '') +
+            '' : '') +
+            '</div>' +
             // Stats grid
             '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:16px;">' +
                 profileStat('🏅', badgeCount, 'Badges') +
@@ -16969,6 +17328,7 @@ window.showUserProfile = function(uid) {
             '</div>' : '') +
             // Own prediction stats are filled from prediction_stats after render.
             '<div id="profilePredStats"></div>' +
+            '<div id="profileBadgeProgress"></div>' +
             // Lightning Address & Tip button — always show for other signed-in users
             ((!_isOwnProfile && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? (function() {
                 // Stash tip data on window to avoid inline-onclick escaping issues
@@ -16985,7 +17345,7 @@ window.showUserProfile = function(uid) {
             })() : '') +
             // Message button
             (canMessage && dmEligibility.ok ?
-                '<button onclick="document.getElementById(\'userProfileModal\').remove();openDM(\'' + uid + '\',\'' + escapeHtml(uName || 'Bitcoiner').replace(/[\\'"]/g, "") + '\')" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">💬 Message ' + escapeHtml(uName || 'Bitcoiner') + '</button>'
+                '<button data-bq-u1="' + _msgAttr(uid) + '" onclick="document.getElementById(\'userProfileModal\').remove();openDM(this.dataset.bqU1,\'' + escapeHtml(uName || 'Bitcoiner').replace(/[\\'"]/g, "") + '\')" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:0.95rem;font-weight:700;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:8px;">💬 Message ' + escapeHtml(uName || 'Bitcoiner') + '</button>'
                 : (canMessage && !dmEligibility.ok ?
                     '<div style="width:100%;padding:14px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;font-size:0.8rem;color:var(--text-muted);text-align:center;">' + escapeHtml(dmEligibility.reason) + '</div>'
                 : (!auth || !auth.currentUser || auth.currentUser.isAnonymous ?
@@ -16996,9 +17356,9 @@ window.showUserProfile = function(uid) {
                 '<div style="display:flex;gap:8px;margin-top:8px;">' +
                     _peerBtn +
                     (isUserBlocked(uid) ?
-                        '<button onclick="unblockUser(\'' + uid + '\',\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\');document.getElementById(\'userProfileModal\').remove()" style="flex:1;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.8rem;cursor:pointer;font-family:inherit;">✅ Unblock</button>'
-                        : '<button onclick="blockUser(\'' + uid + '\',\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\');document.getElementById(\'userProfileModal\').remove()" style="flex:1;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.8rem;cursor:pointer;font-family:inherit;">🚫 Block</button>') +
-                    '<button onclick="document.getElementById(\'userProfileModal\').remove();reportUser(\'' + uid + '\',\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\')" style="flex:1;padding:10px;background:none;border:1px solid #ef4444;border-radius:10px;color:#ef4444;font-size:0.8rem;cursor:pointer;font-family:inherit;">🚩 Report</button>' +
+                        '<button data-bq-u1="' + _msgAttr(uid) + '" onclick="unblockUser(this.dataset.bqU1,\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\');document.getElementById(\'userProfileModal\').remove()" style="flex:1;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.8rem;cursor:pointer;font-family:inherit;">✅ Unblock</button>'
+                        : '<button data-bq-u1="' + _msgAttr(uid) + '" onclick="blockUser(this.dataset.bqU1,\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\');document.getElementById(\'userProfileModal\').remove()" style="flex:1;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.8rem;cursor:pointer;font-family:inherit;">🚫 Block</button>') +
+                    '<button data-bq-u1="' + _msgAttr(uid) + '" onclick="document.getElementById(\'userProfileModal\').remove();reportUser(this.dataset.bqU1,\'' + escapeHtml(uName || '').replace(/[\\'"]/g, "") + '\')" style="flex:1;padding:10px;background:none;border:1px solid #ef4444;border-radius:10px;color:#ef4444;font-size:0.8rem;cursor:pointer;font-family:inherit;">🚩 Report</button>' +
                 '</div>' : '') +
             // Own-profile country nudge (only visible to yourself, only if country not set)
             (auth && auth.currentUser && auth.currentUser.uid === uid && !u.country ?
@@ -17012,7 +17372,9 @@ window.showUserProfile = function(uid) {
         if (modal) modal.remove();
         var div = document.createElement('div');
         div.innerHTML = html;
+        try { _bqSetupOwnProfileEdit(uid, u, div.firstChild); } catch (eEdit) {} // #13: Edit profile button on your own profile
         document.body.appendChild(div.firstChild);
+        _bqBindProfilePicExpand(document.getElementById('userProfileModal'));
         window.bqLoadPresence(uid, function(seen) {
             var s = getOnlineStatus(seen);
             var dot = document.getElementById('profilePresenceDot');
@@ -17026,6 +17388,7 @@ window.showUserProfile = function(uid) {
             }
             if (label) label.textContent = s.label;
         });
+        if (canMessage && !_isPeer) window._syncPeerSent(uid);
         if (auth && auth.currentUser && auth.currentUser.uid === uid && typeof window._loadMyPredictionStats === 'function') {
             window._loadMyPredictionStats(function(stats) {
                 var node = document.getElementById('profilePredStats');
@@ -17042,12 +17405,193 @@ window.showUserProfile = function(uid) {
                 '</div>';
             });
         }
+        try { if (typeof window._renderProfileBadgeProgress === 'function') window._renderProfileBadgeProgress(uid, u); } catch (e) {}
     }).catch(function(err) {
         console.error('Profile load error:', err);
         var modal = document.getElementById('userProfileModal');
         if (modal) modal.remove();
         if (typeof showToast === 'function') showToast('Could not load profile [' + uid + ']: ' + (err.message || 'permission error'));
     });
+};
+
+// ---- Profile "Badge progress" section (batch 1223, fix #2) ----
+// Read-only. Uses the tier data badges.js already loaded and the profile doc
+// showUserProfile already fetched; makes no database reads of its own.
+window._renderProfileBadgeProgress = function(uid, u, target) {
+    var box = (target && target.nodeType === 1) ? target : document.getElementById('profileBadgeProgress');
+    if (!box) return;
+    try {
+        // Dec 26, 2026 (Phil): badge progress is private. Another player's profile never shows it;
+        // it lives in the player's own Settings > Stats (Badges & Progress) and their own profile.
+        var _ownNow = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        if (!_ownNow && !(box.id === 'myBadgesProgress' && !(typeof auth !== 'undefined' && auth && auth.currentUser))) { box.innerHTML = ''; return; }
+        box.innerHTML = '';
+        var fams = window.BADGE_TIER_FAMILIES;
+        var names = window.BADGE_TIER_NAMES;
+        if (!fams || !names || names.length < 5 || typeof window._badgeTierHighest !== 'function') return;
+        var ids = Object.keys(fams).filter(function(id) {
+            var f = fams[id];
+            return f && Array.isArray(f.tiers) && f.tiers.length >= 5;
+        });
+        if (!ids.length) return;
+
+        var esc = function(s) {
+            return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+            });
+        };
+        var fmt = function(n) { n = Math.max(0, Math.floor(Number(n) || 0)); return n >= 1000 ? n.toLocaleString() : String(n); };
+        var unit = function(n, label) {
+            label = String(label || '');
+            if (Number(n) === 1) label = label.replace(/\bdays\b/g, 'day').replace(/\bminutes\b/g, 'minute').replace(/\bmins\b/g, 'min');
+            return label;
+        };
+        var catalog = window.BADGE_CATALOG || {};
+        var isHiddenId = function(id) { return !!(catalog[id] && catalog[id].hidden); };
+        var addIds = function(set, arr) { if (Array.isArray(arr)) arr.forEach(function(id) { if (typeof id === 'string') set.add(id); }); };
+
+        var isOwn = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid)) ||
+            // Guest Badges & Progress window (no signed-in user): still the visitor's own local progress.
+            !!(box.id === 'myBadgesProgress' && !(typeof auth !== 'undefined' && auth && auth.currentUser));
+        var cu = (typeof currentUser !== 'undefined' && currentUser && (!currentUser.uid || String(currentUser.uid) === String(uid))) ? currentUser : null;
+        var earned = new Set();
+        var user;
+        if (isOwn) {
+            // Own profile: the live earned set the badge screen uses, plus own lists.
+            try { var live = window.getEarnedBadges ? window.getEarnedBadges() : null; if (live && live.forEach) live.forEach(function(id) { earned.add(id); }); } catch (e1) {}
+            if (cu) { addIds(earned, cu.visibleBadges); addIds(earned, cu.badges); }
+            try { addIds(earned, JSON.parse(localStorage.getItem('btc_hidden_badges') || '[]')); } catch (e2) {}
+            user = cu || u || null;
+        } else {
+            // Someone else: only the public lists of the profile doc already loaded.
+            // Hidden-badge lists are left out so hidden badges are not revealed.
+            if (u) { addIds(earned, u.visibleBadges); addIds(earned, u.badges); }
+            user = u || null;
+        }
+
+        var rows = [];
+        ids.forEach(function(id) {
+            var f = fams[id];
+            var legacy = Object.keys(f.legacy || {});
+            if (!isOwn && legacy.length && legacy.every(isHiddenId)) return;
+            var set = earned;
+            if (!isOwn && legacy.some(isHiddenId)) {
+                set = new Set();
+                earned.forEach(function(b) { if (!isHiddenId(b)) set.add(b); });
+            }
+            // user is only this profile's data; _badgeTierHighest reads fam.field from it.
+            var hv = window._badgeTierHighest(id, set, user);
+            var highest = Math.max(0, Math.min(5, hv.highest || 0));
+            var have = (typeof hv.have === 'number' && isFinite(hv.have)) ? hv.have : null;
+            var next = highest < 5 ? f.tiers[highest] : null;
+            var need = next ? Number(next[0]) || 0 : 0;
+            var share = (have !== null && next && need > 0) ? Math.min(1, have / need) : null;
+            rows.push({ id: id, f: f, highest: highest, have: have, need: need, share: share });
+        });
+        if (!rows.length) return;
+
+        var tierName = function(n) { return (names[n - 1] && names[n - 1].name) || ('Tier ' + n); };
+        var unitOf = function(r) { return r.f.unitLabel || ''; };
+        var markers = function(r) {
+            var h = '<span class="pbp-tiers" role="img" aria-label="' + esc(r.highest ? ('Tier ' + r.highest + ' of 5, ' + tierName(r.highest)) : 'No tier yet, 0 of 5') + '">';
+            for (var k = 1; k <= 5; k++) {
+                var on = k <= r.highest;
+                var col = (names[k - 1] && names[k - 1].color) || 'var(--accent)';
+                h += '<span aria-hidden="true" class="pbp-t' + (on ? ' is-on' : '') + '"' + (on ? ' style="border-color:' + esc(col) + ';color:' + esc(col) + ';"' : '') + '>' + (on ? '✓' : k) + '</span>';
+            }
+            return h + '</span>';
+        };
+        var bar = function(r) {
+            if (r.share === null) return '';
+            var pct = Math.floor(r.share * 100);
+            return '<div class="pbp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + r.need + '" aria-valuenow="' + Math.min(r.have, r.need) + '" aria-label="' + esc(fmt(Math.min(r.have, r.need)) + ' of ' + fmt(r.need) + ' ' + unitOf(r)) + '"><span style="width:' + pct + '%"></span></div>';
+        };
+        var statusLine = function(r) {
+            var ul = unitOf(r);
+            if (r.highest >= 5) {
+                return r.have !== null ? ('💎 All 5 tiers · ' + esc(fmt(r.have) + ' ' + unit(r.have, ul)) + ' total') : '💎 All 5 tiers earned';
+            }
+            var nextName = tierName(r.highest + 1);
+            if (r.have === null) {
+                return r.highest ? (esc(tierName(r.highest)) + ' · ' + r.highest + ' of 5 tiers') : 'No tier yet';
+            }
+            var left = Math.max(0, r.need - r.have);
+            return esc(fmt(Math.min(r.have, r.need)) + ' / ' + fmt(r.need) + ' ' + unit(r.need, ul)) +
+                ' · <strong>' + esc(fmt(left) + ' more ' + unit(left, ul)) + '</strong> to ' + esc(nextName);
+        };
+        var head = function(r) {
+            return '<div class="pbp-head"><span class="pbp-emoji" aria-hidden="true">' + esc(r.f.emoji || '🏅') + '</span>' +
+                '<span class="pbp-name">' + esc(r.f.label || r.id) + '</span>' + markers(r) + '</div>';
+        };
+
+        // Nearly Completed: next tier at least half done, closest first, up to 3.
+        var NEARLY_MIN_SHARE = 0.5;
+        var nearly = rows.filter(function(r) { return r.share !== null && r.highest < 5 && r.share >= NEARLY_MIN_SHARE; })
+            .sort(function(a, b) { return (b.share - a.share) || ((a.need - a.have) - (b.need - b.have)); })
+            .slice(0, 3);
+
+        // List order: in progress (closest first), then maxed, then earned without a count, then not started.
+        var rank = function(r) { return r.share !== null ? (r.highest >= 5 ? 1 : 0) : (r.highest > 0 ? 2 : 3); };
+        var list = rows.slice().sort(function(a, b) {
+            var ra = rank(a), rb = rank(b);
+            if (ra !== rb) return ra - rb;
+            if (ra === 0 && b.share !== a.share) return b.share - a.share;
+            if (ra === 2 && b.highest !== a.highest) return b.highest - a.highest;
+            return String(a.f.label || a.id).localeCompare(String(b.f.label || b.id));
+        });
+        var SHOW = 5;
+
+        var html = '<style>' +
+            '.pbp-host.pbp{margin:0 0 16px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:left;}' +
+            '.pbp-host .pbp-title{font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;}' +
+            '.pbp-host .pbp-sub{font-size:0.75rem;font-weight:800;color:var(--heading);margin:6px 0;}' +
+            '.pbp-host .pbp-row{padding:8px 0;border-top:1px solid var(--border);}' +
+            '.pbp-host .pbp-head{display:flex;align-items:center;gap:6px;min-width:0;}' +
+            '.pbp-host .pbp-emoji{flex:0 0 auto;font-size:1rem;}' +
+            '.pbp-host .pbp-name{flex:1 1 auto;min-width:0;font-size:0.8rem;font-weight:700;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}' +
+            '.pbp-host .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
+            '.pbp-host .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
+            '.pbp-host .pbp-t.is-on{border-width:2px;}' +
+            '.pbp-host .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
+            '.pbp-host .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
+            '.pbp-host .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
+            '.pbp-host .pbp-st strong{color:var(--text);}' +
+            '.pbp-host .pbp-none{font-size:0.75rem;color:var(--text-muted);margin:2px 0 4px;}' +
+            '.pbp-host .pbp-more[hidden]{display:none;}' +
+            '.pbp-host .pbp-btn{display:block;width:100%;min-height:44px;margin-top:6px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;}' +
+            '</style>' +
+            '<div class="pbp pbp-host" role="region" aria-label="Badge progress">' +
+            '<div class="pbp-title">Badge progress</div>' +
+            '<div class="pbp-sub">🔥 Nearly Completed</div>';
+        if (nearly.length) {
+            nearly.forEach(function(r) { html += '<div class="pbp-row">' + head(r) + bar(r) + '<div class="pbp-st">' + statusLine(r) + '</div></div>'; });
+        } else {
+            html += '<div class="pbp-none">Nothing is close to its next tier yet.</div>';
+        }
+        html += '<div class="pbp-sub">All badges</div>';
+        list.forEach(function(r, i) {
+            var row = '<div class="pbp-row">' + head(r) + (r.highest < 5 ? bar(r) : '') + '<div class="pbp-st">' + statusLine(r) + '</div></div>';
+            if (i === SHOW && list.length > SHOW) html += '<div class="pbp-more" data-pbp-more="1" hidden>';
+            html += row;
+        });
+        if (list.length > SHOW) {
+            html += '</div><button type="button" class="pbp-btn" data-pbp-toggle="1" aria-expanded="false">Show all badges (' + list.length + ')</button>';
+        }
+        html += '</div>';
+        box.innerHTML = html;
+        var btn = box.querySelector('[data-pbp-toggle]');
+        if (btn) btn.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            var more = box.querySelector('[data-pbp-more]');
+            if (!more) return;
+            var open = more.hidden;
+            more.hidden = !open;
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            btn.textContent = open ? 'Show fewer badges' : ('Show all badges (' + list.length + ')');
+        });
+    } catch (err) {
+        try { box.innerHTML = ''; } catch (e3) {}
+    }
 };
 
 // Look up a user profile by username (for leaderboards that store username but not uid)
@@ -17077,6 +17621,38 @@ window._tipFromProfile = function() {
     }
 };
 
+// Which peer requests we sent and are still waiting on, so the profile button
+// does not go back to "Add Peer" on reopen. Keyed by signed-in user.
+window._peerSentTo = window._peerSentTo || {};
+
+window._paintPeerSent = function(btnEl, sent) {
+    if (!btnEl) return;
+    btnEl.disabled = !!sent;
+    btnEl.textContent = sent ? '🧡 Sent!' : '🧡 Add Peer';
+    btnEl.style.background = sent ? 'rgba(249,115,22,0.2)' : 'rgba(249,115,22,0.12)';
+    btnEl.style.cursor = sent ? 'default' : 'pointer';
+};
+
+window._syncPeerSent = function(targetUid) {
+    var btnEl = document.getElementById('peerActionBtn_' + targetUid);
+    if (!btnEl || !auth || !auth.currentUser) return Promise.resolve();
+    if (window._myPeers && window._myPeers.has(targetUid)) return Promise.resolve();
+    var me = auth.currentUser.uid;
+    var key = me + '_' + targetUid;
+    if (window._peerSentTo[key]) window._paintPeerSent(btnEl, true);
+    return db.collection('peer_requests')
+        .where('from', '==', me).where('to', '==', targetUid).limit(1).get().then(function(snap) {
+            // Ignore the answer if the account changed or a tap is in progress.
+            if (!auth.currentUser || auth.currentUser.uid !== me) return;
+            if (btnEl.getAttribute('data-peer-busy') === '1') return;
+            if (snap.empty && snap.metadata && snap.metadata.fromCache) return;
+            var pending = !snap.empty && snap.docs[0].data().status === 'pending';
+            if (pending) window._peerSentTo[key] = true;
+            else delete window._peerSentTo[key];
+            window._paintPeerSent(btnEl, pending);
+        }).catch(function() { /* keep the button as it is */ });
+};
+
 window._sendPeerRequest = async function(btnEl, targetUid) {
     if (!btnEl || btnEl.disabled || btnEl.getAttribute('data-peer-busy') === '1') return;
     var prev = {
@@ -17095,7 +17671,9 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
     var fn = null;
     try {
         fn = firebase.functions().httpsCallable('managePeer');
+        var sentKey = auth.currentUser.uid + '_' + targetUid;
         await fn({ action: 'send', targetUid: targetUid });
+        if (window._peerSentTo) window._peerSentTo[sentKey] = true;
     } catch(e) {
         var code = (e && e.code) ? String(e.code) : '';
         var msg = (e && e.message) ? String(e.message) : 'Error';
@@ -17105,7 +17683,7 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
                 await fn({ action: 'accept', targetUid: targetUid });
                 window._myPeers = window._myPeers || new Set();
                 if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
-                btnEl.textContent = '🧡 Peers';
+                window._paintPeerKeysBtn(btnEl, targetUid);
                 if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
                 if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
@@ -17121,6 +17699,48 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
         btnEl.style.background = prev.background || '';
         if (typeof showToast === 'function') showToast(msg);
     }
+};
+
+// Dec 29, 2026 (Phil): once you are peers, the profile Peers button reads
+// "Peers/Keys" and opens the existing send-keys sheet for that peer.
+window._paintPeerKeysBtn = function(btnEl, targetUid) {
+    if (!btnEl) return;
+    btnEl.textContent = '🧡 Peers/Keys';
+    btnEl.disabled = false;
+    btnEl.removeAttribute('data-peer-busy');
+    btnEl.style.cursor = 'pointer';
+    btnEl.style.opacity = '1';
+    btnEl.onclick = function() { window._openPeerKeysFromProfile(targetUid); };
+};
+
+window._openPeerKeysFromProfile = function(uid, name) {
+    if (!uid) return;
+    name = name || (window._peerNames && window._peerNames[uid]) || 'peer';
+    function lift() {
+        // Profiles opened from chat or the leaderboard sit at z-index 530000,
+        // above the default gifting layer, so keep the sheet on top.
+        var picker = document.getElementById('keyPickerOverlay');
+        var profile = document.getElementById('userProfileModal');
+        if (!picker || !profile) return !!picker;
+        var pz = parseInt(profile.style.zIndex, 10) || 400000;
+        var kz = parseInt(picker.style.zIndex, 10) || 0;
+        if (kz <= pz) picker.style.zIndex = String(pz + 2);
+        return true;
+    }
+    function go() {
+        if (typeof window.showKeyPickerForPeer !== 'function') return false;
+        Promise.resolve(window.showKeyPickerForPeer(uid, name)).then(lift, lift);
+        return true;
+    }
+    if (go()) return;
+    if (typeof showToast === 'function') showToast('Loading keys...');
+    var tries = 0;
+    var timer = setInterval(function() {
+        if (go() || ++tries >= 20) {
+            clearInterval(timer);
+            if (tries >= 20 && typeof window.showKeyPickerForPeer !== 'function' && typeof showToast === 'function') showToast('Could not load keys. Try again.');
+        }
+    }, 500);
 };
 
 function profileStat(emoji, value, label) {
@@ -18083,6 +18703,9 @@ window._showInboxList = function() {
 
 window.backToDMList = function() {
     if (typeof closeDM === 'function') closeDM();
+    // #17b: if the chat panel is still open under this DM, go back to its DMs tab
+    // instead of the full chat page. With the panel closed, keep showInbox().
+    if (window._chatOverlayOpen && typeof window._bqBackToPanelDMs === 'function' && window._bqBackToPanelDMs()) return;
     if (typeof showInbox === 'function') showInbox();
 };
 
@@ -18193,6 +18816,299 @@ window.initMessaging = function() {
     restoreBlockedList();
     // DM badge comes from the notifications listener. No second poll.
 };
+
+// OWN_PROFILE_EDIT_START (#13): edit your own profile from the profile window.
+// Saving goes through window.bqSaveProfileFields (ranking.js), the same path
+// Settings' Save Profile uses.
+var _BQ_EDIT_LINKS = [
+    { k: 'website', l: 'Website', p: 'https://yoursite.com', m: 100, t: 'url' },
+    { k: 'twitter', l: 'Twitter/X', p: '@yourusername', m: 30 },
+    { k: 'nostr', l: 'Nostr', p: 'npub... or NIP-05', m: 80 },
+    { k: 'instagram', l: 'Instagram', p: '@yourusername', m: 30 },
+    { k: 'tiktok', l: 'TikTok', p: '@yourusername', m: 30 },
+    { k: 'github', l: 'GitHub', p: 'yourusername', m: 40 },
+    { k: 'contactEmail', l: 'Email (public)', p: 'you@example.com', m: 80, t: 'email' }
+];
+
+function _bqCanEditOwnProfile(uid) {
+    return !!(uid && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous &&
+        String(auth.currentUser.uid) === String(uid) && typeof window.bqSaveProfileFields === 'function');
+}
+
+function _bqEl(tag, css, text) {
+    var el = document.createElement(tag);
+    if (css) el.style.cssText = css;
+    if (text != null) el.textContent = text;
+    return el;
+}
+
+// Updates the visible bio, country and social chips in the open profile in place.
+// Nothing else in the window is touched or re-rendered.
+function _bqRefreshOwnProfileView(modal, vals) {
+    if (!modal) return;
+    var chip = modal.querySelector('#profileCountryChip');
+    if (chip) {
+        chip.textContent = vals.country ? '\uD83C\uDF0D ' + vals.country : '\uD83C\uDF0D Not specified';
+        chip.style.color = vals.country ? 'var(--text-muted)' : 'var(--text-faint)';
+    }
+    var bioBox = modal.querySelector('#profileBioBox');
+    var bioText = modal.querySelector('#profileBioText');
+    if (bioBox && bioText) {
+        bioText.textContent = vals.bio || '';
+        if (vals.bio) bioBox.removeAttribute('hidden'); else bioBox.setAttribute('hidden', '');
+    }
+    var social = modal.querySelector('#profileSocialLinks');
+    if (social) {
+        social.style.display = (vals.twitter || vals.nostr || vals.website) ? 'flex' : 'none';
+        while (social.firstChild) social.removeChild(social.firstChild);
+        var chipCss = 'padding:4px 10px;background:var(--card-bg);border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.72rem;text-decoration:none;';
+        if (vals.twitter) {
+            var tw = _bqEl('a', chipCss, '\uD835\uDD4F ' + vals.twitter);
+            tw.href = 'https://x.com/' + String(vals.twitter).replace('@', '');
+            tw.target = '_blank'; tw.rel = 'noopener';
+            social.appendChild(tw);
+        }
+        if (vals.nostr) social.appendChild(_bqEl('span', chipCss + 'color:#8b5cf6;', '\uD83D\uDFE3 Nostr'));
+        if (vals.website && !/^(javascript|data|vbscript|blob):/i.test(String(vals.website).trim())) {
+            var ws = _bqEl('a', chipCss, '\uD83C\uDF10 Website');
+            ws.href = _normalizeUrl(vals.website);
+            ws.target = '_blank'; ws.rel = 'noopener';
+            social.appendChild(ws);
+        }
+    }
+    var nudge = modal.querySelector('#profileCountryNudge');
+    if (nudge && vals.country) nudge.style.display = 'none';
+}
+
+function _bqSetupOwnProfileEdit(uid, u, modal) {
+    if (!modal || modal.id !== 'userProfileModal') modal = document.getElementById('userProfileModal');
+    if (!u) u = {};
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var nudge = null;
+    var kids = modal.querySelectorAll('[onclick]');
+    for (var i = 0; i < kids.length; i++) {
+        if (/showSettings/.test(kids[i].getAttribute('onclick') || '') && /Add your country/.test(kids[i].textContent || '')) { nudge = kids[i]; break; }
+    }
+    if (nudge) nudge.id = 'profileCountryNudge';
+    var card = modal.firstElementChild;
+    if (!card || modal.querySelector('#profileEditBtn')) return;
+    var btn = _bqEl('button', 'display:block;margin:10px auto 0;min-height:44px;padding:8px 18px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;', '\u270F\uFE0F Edit profile');
+    btn.type = 'button';
+    btn.id = 'profileEditBtn';
+    btn._bqProfile = u || {};
+    btn.addEventListener('click', function(e) {
+        e.stopPropagation();
+        _bqOpenOwnProfileEditor(uid, btn);
+    });
+    // Under the header block (avatar, name, faction and country).
+    var header = card.children.length > 1 ? card.children[1] : null;
+    if (header && header.nextSibling) card.insertBefore(btn, header.nextSibling);
+    else card.appendChild(btn);
+}
+
+function _bqOpenOwnProfileEditor(uid, btn) {
+    var modal = document.getElementById('userProfileModal');
+    if (!modal || !_bqCanEditOwnProfile(uid)) return;
+    var old = modal.querySelector('#profileEditForm');
+    if (old) return;
+    // Prefill from the profile as shown (own profile already prefers currentUser).
+    var cu = Object.assign({}, btn._bqProfile || {}, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : {});
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        cu.lightning = currentUser.lightning || cu.lightning;
+        cu.lightningAddress = currentUser.lightningAddress || cu.lightningAddress;
+    }
+    var inputCss = 'width:100%;min-height:44px;padding:10px;background:var(--input-bg,var(--card-bg));border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;';
+    var labelCss = 'display:block;color:var(--text-muted);font-size:0.8rem;margin:0 0 4px;';
+
+    var form = _bqEl('div', 'text-align:left;margin:0 0 16px;padding:14px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;box-sizing:border-box;max-width:100%;');
+    form.id = 'profileEditForm';
+    form.setAttribute('role', 'group');
+    form.setAttribute('aria-label', 'Edit profile');
+
+    function field(labelText, input) {
+        var wrap = _bqEl('div', 'margin-bottom:12px;');
+        var lab = _bqEl('label', labelCss, labelText);
+        var id = 'bqOwnEdit_' + input.name;
+        input.id = id;
+        lab.htmlFor = id;
+        wrap.appendChild(lab);
+        wrap.appendChild(input);
+        form.appendChild(wrap);
+        return input;
+    }
+
+    var bio = document.createElement('textarea');
+    bio.name = 'bio'; bio.rows = 3; bio.maxLength = 160;
+    bio.placeholder = 'Tell the community about yourself...';
+    bio.style.cssText = inputCss + 'resize:vertical;';
+    bio.value = typeof cu.bio === 'string' ? cu.bio : '';
+    field('Bio', bio);
+
+    var country = document.createElement('select');
+    country.name = 'country';
+    country.style.cssText = inputCss;
+    var none = document.createElement('option');
+    none.value = ''; none.textContent = 'Not specified';
+    country.appendChild(none);
+    var list = Array.isArray(window._countryList) ? window._countryList : [];
+    var cur = typeof cu.country === 'string' ? cu.country : '';
+    if (cur && list.indexOf(cur) === -1) list = list.concat([cur]);
+    list.forEach(function(c) {
+        var o = document.createElement('option');
+        o.value = c; o.textContent = c;
+        country.appendChild(o);
+    });
+    country.value = cur;
+    field('Country', country);
+
+    var inputs = {};
+    _BQ_EDIT_LINKS.forEach(function(d) {
+        var inp = document.createElement('input');
+        inp.type = d.t || 'text';
+        inp.name = d.k;
+        inp.maxLength = d.m;
+        inp.placeholder = d.p;
+        inp.style.cssText = inputCss;
+        inp.value = typeof cu[d.k] === 'string' ? cu[d.k] : '';
+        inputs[d.k] = field(d.l, inp);
+    });
+
+    var lockedLn = String(cu.lightning || cu.lightningAddress || '');
+    var ln = null;
+    if (!lockedLn) {
+        ln = document.createElement('input');
+        ln.type = 'text'; ln.name = 'lightning'; ln.maxLength = 80;
+        ln.placeholder = 'you@walletofsatoshi.com';
+        ln.style.cssText = inputCss;
+        ln.value = '';
+        field('Lightning Address', ln);
+        form.appendChild(_bqEl('p', 'margin:-6px 0 12px;font-size:0.75rem;color:var(--text-muted);line-height:1.45;', 'You can only add one Lightning Address, and it can\'t be changed later. You\'ll confirm it on the next screen.'));
+    }
+
+    var status = _bqEl('div', 'margin:0 0 8px;font-size:0.8rem;color:#ef4444;');
+    status.id = 'profileEditStatus';
+    status.setAttribute('role', 'status');
+    form.appendChild(status);
+
+    var row = _bqEl('div', 'display:flex;gap:8px;');
+    var save = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:#F7931A;color:#1A1208;border:none;border-radius:8px;font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;', 'Save');
+    save.type = 'button'; save.id = 'profileEditSave';
+    var cancel = _bqEl('button', 'flex:1;min-height:44px;padding:10px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.9rem;cursor:pointer;font-family:inherit;', 'Cancel');
+    cancel.type = 'button'; cancel.id = 'profileEditCancel';
+    row.appendChild(save); row.appendChild(cancel);
+    form.appendChild(row);
+
+    var hidden = [];
+    function closeEditor() {
+        if (form._bqClosed) return;
+        form._bqClosed = true;
+        if (form.parentNode) form.parentNode.removeChild(form);
+        hidden.forEach(function(h) { h.el.style.display = h.display; });
+        btn.style.display = '';
+        try { btn.focus(); } catch (e) {}
+    }
+    form._bqCloseEditor = closeEditor;
+    form._bqSaving = function() { return saving; };
+
+    // Hide the read-only bio and social chips while editing; everything else stays.
+    ['#profileBioBox', '#profileSocialLinks'].forEach(function(sel) {
+        var el = modal.querySelector(sel);
+        if (el) { hidden.push({ el: el, display: el.style.display }); el.style.display = 'none'; }
+    });
+    btn.style.display = 'none';
+    btn.parentNode.insertBefore(form, btn.nextSibling);
+
+    cancel.addEventListener('click', function(e) { e.stopPropagation(); closeEditor(); });
+
+    var saving = false;
+    save.addEventListener('click', async function(e) {
+        e.stopPropagation();
+        if (saving) return;
+        if (!_bqCanEditOwnProfile(uid)) { status.textContent = 'Sign in to edit your profile.'; return; }
+        saving = true;
+        save.disabled = true;
+        cancel.disabled = true;
+        save.textContent = 'Saving...';
+        status.textContent = '';
+        var fields = { bio: bio.value, country: country.value, links: {} };
+        _BQ_EDIT_LINKS.forEach(function(d) { fields.links[d.k] = inputs[d.k].value; });
+        if (ln) fields.lightning = ln.value;
+        var res;
+        try { res = await window.bqSaveProfileFields(fields); }
+        catch (err) { res = { ok: false, reason: 'write', error: err }; }
+        if (!document.contains(form)) return;
+        if (res && res.ok) {
+            var shown = Object.assign({}, res.updateData);
+            _bqRefreshOwnProfileView(modal, shown);
+            if (typeof showToast === 'function') showToast('\u2705 Saved');
+            saving = false;
+            closeEditor();
+            if (res.freshLn && typeof window.openWithdrawalAddress === 'function') {
+                window.openWithdrawalAddress({ mode: 'reset', address: res.freshLn, start: 'confirm' });
+            }
+            return;
+        }
+        // Keep what they typed and show the error.
+        saving = false;
+        save.disabled = false;
+        cancel.disabled = false;
+        save.textContent = 'Save';
+        if (res && res.reason === 'seed') status.textContent = '';
+        else if (res && res.message) status.textContent = res.message;
+        else if (res && res.reason === 'signin') status.textContent = 'Sign in to edit your profile.';
+        else status.textContent = '\u274C Error saving profile';
+        if (res && res.reason === 'country') { try { country.focus(); } catch (e2) {} }
+    });
+
+    // Escape closes only the editor (capture phase, before other Escape handlers).
+    var onKey = function(ev) {
+        if (ev.key !== 'Escape' && ev.key !== 'Esc') return;
+        if (!document.contains(form)) { document.removeEventListener('keydown', onKey, true); return; }
+        if (saving) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+        closeEditor();
+    };
+    document.addEventListener('keydown', onKey, true);
+    try { bio.focus(); } catch (e3) {}
+}
+
+// OWN_PROFILE_EDIT_END
+// Fit with #17: a profile opened from chat. #17's Escape handler (document
+// capture, bound when chat first opens) runs before the editor's own Escape
+// handler and would close the whole profile. Window capture runs first, so
+// Escape cancels only the edit. While a save is running the edit stays open.
+(function() {
+    if (window._bqProfileEditChatFitBound) return;
+    window._bqProfileEditChatFitBound = true;
+    function editForm() { return document.getElementById('profileEditForm'); }
+    function savingNow(form) { return typeof form._bqSaving === 'function' && form._bqSaving(); }
+    window.addEventListener('keydown', function(e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        var form = editForm();
+        if (!form) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        if (savingNow(form)) return;
+        if (typeof form._bqCloseEditor === 'function') form._bqCloseEditor();
+    }, true);
+    // Phone Back with the edit form open while chat is closed: the form has no history entry of its
+    // own, so Back removes the entry under it (#17 would then close the profile).
+    // Put that entry back and keep the form and the typed text. Use Cancel or
+    // Escape to leave the edit.
+    window.addEventListener('popstate', function(e) {
+        var form = editForm();
+        if (!form) return;
+        if (window._chatOverlayOpen) return; // #17's Back handler does this while chat is open
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        try {
+            var st = window._chatOverlayOpen ? { modal: 'chat' } : (history.state || null);
+            history.pushState(st, '', window.location.pathname + window.location.hash);
+        } catch (err) {}
+    }, true);
+})();
+
 
 // Auto-init when auth is ready
 if (typeof auth !== 'undefined' && auth && auth.currentUser) {
@@ -18552,7 +19468,7 @@ window.showNachoStory = function(chapterOverride) {
     if (typeof awardPoints === 'function' && awardedChapters.indexOf(chIdx) === -1) {
         awardedChapters.push(chIdx);
         localStorage.setItem('btc_nacho_story_awarded', JSON.stringify(awardedChapters));
-        var _chPts = (chIdx === CHAPTERS.length - 1) ? 50 : 15; // Last chapter = 50pts, others = 15pts
+        var _chPts = 15; // The server pays 15 for every chapter, plus 100 once for finishing.
         var _chapterGrant = awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
         if (typeof showToast === 'function') showToast('📖 +' + _chPts + ' XP — Chapter ' + (chIdx + 1) + ' complete!');
 
@@ -18562,13 +19478,6 @@ window.showNachoStory = function(chapterOverride) {
                 var _finishStory = function() { awardPoints(100, '📖🎉 Completed Nacho\'s Story!'); };
                 if (_chapterGrant && _chapterGrant.then) _chapterGrant.then(_finishStory, _finishStory);
                 else _finishStory();
-                // Award 25 orange tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(25, '📖 Nacho\'s Story Complete!');
-                } else {
-                    var _tix = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_tix + 25).toString());
-                }
                 if (typeof launchConfetti === 'function') launchConfetti();
                 if (typeof playBadgeSound === 'function') playBadgeSound();
                 // Full-screen celebration overlay
@@ -18580,8 +19489,7 @@ window.showNachoStory = function(chapterOverride) {
                     '<div style="font-size:1.8rem;font-weight:900;color:#f7931a;margin-bottom:8px;text-shadow:0 0 30px rgba(247,147,26,0.5);">STORY COMPLETE!</div>' +
                     '<div style="font-size:1rem;color:#e2e8f0;margin-bottom:20px;line-height:1.6;">You\'ve followed Nacho\'s entire Bitcoin journey from the Genesis Block to his mission of education. You\'re officially a Story Master! 🏆</div>' +
                     '<div style="display:flex;justify-content:center;gap:20px;margin-bottom:24px;">' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS PTS</div></div>' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#f7931a;">+25</div><div style="font-size:0.7rem;color:#94a3b8;">🎫 TICKETS</div></div>' +
+                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS XP</div></div>' +
                     '</div>' +
                     '<button onclick="event.stopPropagation();this.closest(\'div[style*=fixed]\').remove()" style="padding:14px 40px;background:linear-gradient(135deg,#f7931a,#ea580c);color:#fff;border:none;border-radius:14px;font-size:1.1rem;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 8px 30px rgba(247,147,26,0.4);">Amazing! 🎉</button>' +
                     '</div>';
@@ -19500,8 +20408,8 @@ window.showCelebration = function(opts) {
     // Hook into Nacho quiz answers for small celebrations
     var _origNachoQuizAnswer = window.nachoQuizAnswer;
     if (_origNachoQuizAnswer) {
-        window.nachoQuizAnswer = function(btn, correct) {
-            _origNachoQuizAnswer.apply(this, arguments);
+        window.nachoQuizAnswer = function(btn) {
+            var correct = _origNachoQuizAnswer.apply(this, arguments);
             if (correct) {
                 if (typeof haptic === 'function') haptic('success');
             }
@@ -19511,8 +20419,8 @@ window.showCelebration = function(opts) {
     // Hook into conversation quiz answers
     var _origConvoQuizAnswer = window.convoQuizAnswer;
     if (_origConvoQuizAnswer) {
-        window.convoQuizAnswer = function(btn, correct) {
-            _origConvoQuizAnswer.apply(this, arguments);
+        window.convoQuizAnswer = function(btn) {
+            var correct = _origConvoQuizAnswer.apply(this, arguments);
             if (correct && typeof haptic === 'function') haptic('light');
         };
     }
@@ -19560,11 +20468,12 @@ function initBottomNav() {
         'body.chat-panel-open #bnavChat{color:var(--accent);}' +
         'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
         'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '@media(max-width:360px){.explore-tools-row,#appsMenu .explore-tools-row{grid-template-columns:repeat(2,minmax(0,1fr))!important;}}' +
         '#exploreTools{margin:0 0 14px;}' +
         '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
-        '.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}' +
         '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
-        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;max-width:100%;}' +
         '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
@@ -20430,7 +21339,7 @@ function ensureMobileSheetStyle() {
         '}' +
         '@media(max-width:360px){' +
         '#appsMenu > div{grid-template-columns:1fr!important;}' +
-        '#appsMenu .explore-tools-row{grid-template-columns:repeat(3,minmax(0,1fr))!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(4,minmax(0,1fr))!important;}' +
         '}';
     (document.head || document.documentElement).appendChild(style);
 }
@@ -20954,6 +21863,7 @@ window.toggleMobileLearnMenu = function() {
 var EXPLORE_TOOL_ICONS = {
     ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
     metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    badges: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5 7 21l5-2.5 5 2.5-1.5-7.5"/></svg>',
     lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
 };
 
@@ -20965,7 +21875,7 @@ function exploreToolButton(id, label, icon, open) {
     btn.setAttribute('aria-label', label);
     btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
     var name = btn.querySelector('.explore-tool-label');
-    if (name) name.textContent = label;
+    if (name) name.textContent = id === 'exploreToolLb' ? label.replace('/', '/\u200B') : label;
     btn.addEventListener('click', function(ev) {
         ev.preventDefault();
         ev.stopPropagation();
@@ -20992,6 +21902,11 @@ function appendExploreTools(menu) {
     }));
     row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
         if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    // Dec 26, 2026 (Phil): badges moved out of the Leaderboard; own Badges & Progress button.
+    row.appendChild(exploreToolButton('exploreToolBadges', 'Badges', EXPLORE_TOOL_ICONS.badges, function() {
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
+        else if (typeof showToast === 'function') showToast('Badges loading...');
     }));
     wrap.appendChild(kicker);
     wrap.appendChild(row);
@@ -23486,6 +24401,8 @@ document.addEventListener('btcProfileSaved', function() {
     var _topicsOpener = null;
     var _topicsScrollLock = null;
     var _topicsBrowserCache = null;
+    var _topicSearchPromise = null;
+    var TOPIC_SEARCH_VERSION = '20261026_v2406';
     var _topicsInerted = [];
     var _topicsPushed = false;
     var _topicsSwallowPop = false;
@@ -23653,15 +24570,166 @@ document.addEventListener('btcProfileSaved', function() {
         return node;
     }
 
-    function renderTopicsBrowser(filter) {
-        var body = document.getElementById('topicsBrowserBody');
-        var live = document.getElementById('topicsBrowserLive');
-        if (!body) return;
-        _topicsMuting = true;
-        var q = String(filter || '').trim().toLowerCase();
-        body.textContent = '';
-        if (!_topicsBrowserCache) _topicsBrowserCache = readSidebarTopicGroups();
-        var groups = _topicsBrowserCache;
+    function topicSearchReady() {
+        return !!(window.TopicSearch && window.TOPIC_SEARCH_INDEX);
+    }
+
+    // The keyword index stays off the first load. One fetch when Browse Topics opens.
+    function ensureTopicSearchAssets() {
+        if (topicSearchReady()) return Promise.resolve(true);
+        if (_topicSearchPromise) return _topicSearchPromise;
+        _topicSearchPromise = new Promise(function (resolve) {
+            var left = 2;
+            function finish() {
+                left--;
+                if (left > 0) return;
+                var ok = topicSearchReady();
+                if (!ok) _topicSearchPromise = null;
+                resolve(ok);
+                if (ok && topicsBrowserIsOpen()) {
+                    var search = document.getElementById('topicsBrowserSearch');
+                    renderTopicsBrowser(search ? search.value : '');
+                }
+            }
+            function load(file) {
+                var elId = 'topic-search-src-' + file;
+                var existing = document.getElementById(elId);
+                if (existing) { finish(); return; }
+                var s = document.createElement('script');
+                s.id = elId;
+                s.src = file + '?v=' + TOPIC_SEARCH_VERSION;
+                s.async = true;
+                s.onload = finish;
+                s.onerror = function () {
+                    if (s.parentNode) s.parentNode.removeChild(s);
+                    finish();
+                };
+                document.head.appendChild(s);
+            }
+            load('topic-search.js');
+            load('topic-search-index.js');
+        });
+        return _topicSearchPromise;
+    }
+
+    function flattenTopicGroups(groups) {
+        var out = [];
+        var seen = {};
+        var g, t;
+        for (g = 0; g < groups.length; g++) {
+            var topics = groups[g].topics || [];
+            for (t = 0; t < topics.length; t++) {
+                if (!topics[t] || seen[topics[t].id]) continue;
+                seen[topics[t].id] = 1;
+                out.push(topics[t]);
+            }
+        }
+        return out;
+    }
+
+    function topicFromExtra(id, index) {
+        var extra = index && index.extras && index.extras[id];
+        if (!extra) return null;
+        return {
+            id: id,
+            emoji: extra.emoji || '',
+            title: extra.title || id,
+            desc: extra.desc || '',
+            visited: false,
+            locked: false,
+            isNew: false
+        };
+    }
+
+    function appendTopicCard(grid, topic) {
+        var card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'topic-card';
+        if (topic.visited) card.classList.add('is-visited');
+        if (topic.locked) card.classList.add('is-locked');
+        if (topic.isNew) card.classList.add('is-new');
+        card.setAttribute('data-topic-id', topic.id);
+        var top = document.createElement('span');
+        top.className = 'topic-card-top';
+        if (topic.emoji) {
+            var emoji = document.createElement('span');
+            emoji.className = 'topic-card-emoji';
+            emoji.setAttribute('aria-hidden', 'true');
+            emoji.textContent = presentKeycap(topic.emoji);
+            top.appendChild(emoji);
+        }
+        top.appendChild(topicCardStatus(topic));
+        card.appendChild(top);
+        var title = document.createElement('span');
+        title.className = 'topic-card-title';
+        title.textContent = topic.title;
+        card.appendChild(title);
+        if (topic.desc) {
+            var desc = document.createElement('span');
+            desc.className = 'topic-card-desc';
+            desc.textContent = topic.desc;
+            card.appendChild(desc);
+        }
+        card.addEventListener('click', (function (id) {
+            return function () {
+                closeTopicsBrowser({ fromHistory: true });
+                if (typeof window.go === 'function') window.go(id);
+            };
+        })(topic.id));
+        grid.appendChild(card);
+    }
+
+    function askNachoAboutTopicSearch(query) {
+        var text = String(query || '').trim();
+        closeTopicsBrowser();
+        setTimeout(function () {
+            if (typeof window.bqAskNacho === 'function') {
+                window.bqAskNacho(text);
+                return;
+            }
+            if (typeof window.showNachoInput === 'function') window.showNachoInput();
+            setTimeout(function () {
+                var inp = document.getElementById('nachoInput');
+                if (!inp) return;
+                inp.value = text;
+                if (text && typeof window.nachoAnswer === 'function') window.nachoAnswer();
+            }, 80);
+        }, 40);
+    }
+
+    function renderTopicSearchEmpty(body, q, groups) {
+        var empty = document.createElement('p');
+        empty.className = 'topics-browser-empty';
+        empty.textContent = 'No topics match that search.';
+        body.appendChild(empty);
+        var label = document.createElement('p');
+        label.className = 'topics-browser-suggest';
+        label.textContent = 'A few places to start';
+        body.appendChild(label);
+        var flat = flattenTopicGroups(groups);
+        var byId = {};
+        var i;
+        for (i = 0; i < flat.length; i++) byId[flat[i].id] = flat[i];
+        var popular = (window.TOPIC_SEARCH_INDEX && window.TOPIC_SEARCH_INDEX.popular) || ['one-stop-shop', 'money', 'faq-glossary', 'self-custody', 'mining', 'layer-2-lightning', 'whitepaper'];
+        var grid = document.createElement('div');
+        grid.className = 'topics-browser-grid';
+        for (i = 0; i < popular.length; i++) {
+            if (byId[popular[i]]) appendTopicCard(grid, byId[popular[i]]);
+        }
+        body.appendChild(grid);
+        var ask = document.createElement('button');
+        ask.type = 'button';
+        ask.className = 'topics-browser-ask';
+        ask.textContent = 'Ask Nacho';
+        ask.addEventListener('click', function () { askNachoAboutTopicSearch(q); });
+        body.appendChild(ask);
+        var note = document.createElement('p');
+        note.className = 'topics-browser-ask-note';
+        note.textContent = q ? ('Ask Nacho about “' + q + '”.') : 'Ask Nacho a Bitcoin question.';
+        body.appendChild(note);
+    }
+
+    function renderTopicGroupCards(body, groups, q) {
         var shown = 0;
         var g;
         for (g = 0; g < groups.length; g++) {
@@ -23677,55 +24745,77 @@ document.addEventListener('btcProfileSaved', function() {
                 var topic = group.topics[t];
                 if (q && topic.find.indexOf(q) === -1) continue;
                 shown++;
-                var card = document.createElement('button');
-                card.type = 'button';
-                card.className = 'topic-card';
-                if (topic.visited) card.classList.add('is-visited');
-                if (topic.locked) card.classList.add('is-locked');
-                if (topic.isNew) card.classList.add('is-new');
-                card.setAttribute('data-topic-id', topic.id);
-                var top = document.createElement('span');
-                top.className = 'topic-card-top';
-                if (topic.emoji) {
-                    var emoji = document.createElement('span');
-                    emoji.className = 'topic-card-emoji';
-                    emoji.setAttribute('aria-hidden', 'true');
-                    emoji.textContent = presentKeycap(topic.emoji);
-                    top.appendChild(emoji);
-                }
-                top.appendChild(topicCardStatus(topic));
-                card.appendChild(top);
-                var title = document.createElement('span');
-                title.className = 'topic-card-title';
-                title.textContent = topic.title;
-                card.appendChild(title);
-                if (topic.desc) {
-                    var desc = document.createElement('span');
-                    desc.className = 'topic-card-desc';
-                    desc.textContent = topic.desc;
-                    card.appendChild(desc);
-                }
-                card.addEventListener('click', (function(id) {
-                    return function() {
-                        closeTopicsBrowser({ fromHistory: true });
-                        if (typeof window.go === 'function') window.go(id);
-                    };
-                })(topic.id));
-                grid.appendChild(card);
+                appendTopicCard(grid, topic);
             }
             if (!grid.childNodes.length) continue;
             section.appendChild(heading);
             section.appendChild(grid);
             body.appendChild(section);
         }
-        if (!shown) {
-            var empty = document.createElement('p');
-            empty.className = 'topics-browser-empty';
-            empty.textContent = 'No topics match that search.';
-            body.appendChild(empty);
+        return shown;
+    }
+
+    function renderTopicSearchResults(body, q, groups) {
+        var flat = flattenTopicGroups(groups);
+        var result = window.TopicSearch.search(q, flat, window.TOPIC_SEARCH_INDEX);
+        if (!result.matches.length) {
+            renderTopicSearchEmpty(body, q, groups);
+            return 0;
+        }
+        var byId = {};
+        var i;
+        for (i = 0; i < flat.length; i++) byId[flat[i].id] = flat[i];
+        var section = document.createElement('section');
+        section.className = 'topics-browser-section';
+        var heading = document.createElement('h3');
+        heading.textContent = 'Matches';
+        var grid = document.createElement('div');
+        grid.className = 'topics-browser-grid';
+        for (i = 0; i < result.matches.length; i++) {
+            var topic = byId[result.matches[i].id] || topicFromExtra(result.matches[i].id, window.TOPIC_SEARCH_INDEX);
+            if (!topic) continue;
+            appendTopicCard(grid, topic);
+        }
+        section.appendChild(heading);
+        section.appendChild(grid);
+        body.appendChild(section);
+        return grid.childNodes.length;
+    }
+
+    function renderTopicsBrowser(filter) {
+        var body = document.getElementById('topicsBrowserBody');
+        var live = document.getElementById('topicsBrowserLive');
+        if (!body) return;
+        _topicsMuting = true;
+        var q = String(filter || '').trim();
+        body.textContent = '';
+        if (!_topicsBrowserCache) _topicsBrowserCache = readSidebarTopicGroups();
+        var groups = _topicsBrowserCache;
+        var shown = 0;
+        var searching = false;
+        if (!q) {
+            shown = renderTopicGroupCards(body, groups, '');
+        } else if (topicSearchReady()) {
+            shown = renderTopicSearchResults(body, q, groups);
+        } else {
+            shown = renderTopicGroupCards(body, groups, q.toLowerCase());
+            if (!shown) {
+                searching = !!_topicSearchPromise;
+                if (searching) {
+                    var pending = document.createElement('p');
+                    pending.className = 'topics-browser-empty';
+                    pending.textContent = 'Searching topics…';
+                    body.appendChild(pending);
+                } else {
+                    renderTopicSearchEmpty(body, q, groups);
+                }
+            }
         }
         if (live) {
-            live.textContent = shown ? (shown + (shown === 1 ? ' topic' : ' topics')) : 'No topics match that search.';
+            if (shown) live.textContent = shown + (shown === 1 ? ' topic' : ' topics');
+            else if (searching) live.textContent = 'Searching topics…';
+            else if (q) live.textContent = 'No topics match that search.';
+            else live.textContent = '0 topics';
         }
         _topicsMuting = false;
     }
@@ -23835,8 +24925,8 @@ document.addEventListener('btcProfileSaved', function() {
         search.type = 'search';
         search.id = 'topicsBrowserSearch';
         search.className = 'topics-browser-search';
-        search.placeholder = 'Filter topics';
-        search.setAttribute('aria-label', 'Filter topics by title, description, or id');
+        search.placeholder = 'Search topics';
+        search.setAttribute('aria-label', 'Search topics by name, idea, or synonym');
         search.setAttribute('aria-controls', 'topicsBrowserBody');
         search.autocomplete = 'off';
         search.autocorrect = 'off';
@@ -23925,7 +25015,6 @@ document.addEventListener('btcProfileSaved', function() {
     }
 
     function openTopicsBrowser() {
-        if (isMobile()) return;
         var home = document.getElementById('home');
         _topicsHomeWasHidden = !!(home && home.classList.contains('hidden'));
         var dlg = ensureTopicsBrowser();
@@ -23935,6 +25024,7 @@ document.addEventListener('btcProfileSaved', function() {
         _topicsBrowserCache = null;
         var search = document.getElementById('topicsBrowserSearch');
         if (search) search.value = '';
+        ensureTopicSearchAssets();
         renderTopicsBrowser('');
         dlg.hidden = false;
         setTopicsBackgroundInert(true);
@@ -23971,16 +25061,15 @@ document.addEventListener('btcProfileSaved', function() {
         }
     }
 
-    window.addEventListener('resize', function() {
-        if (!isMobile()) return;
-        if (topicsBrowserIsOpen()) closeTopicsBrowser();
-    });
-
     window.addEventListener('hashchange', function() {
         if (topicsBrowserIsOpen()) closeTopicsBrowser({ fromHistory: true });
     });
 
     window.addEventListener('popstate', function(e) {
+        // A popstate from gifting closing its own layer is not the topics
+        // browser's Back. Let it through so gifting, popup-stack and app.js
+        // can clear their markers.
+        if (window._btcAppIgnoreGiftingPopUntil && Date.now() <= window._btcAppIgnoreGiftingPopUntil) return;
         if (!_topicsPushed && !_topicsSwallowPop) return;
         var open = topicsBrowserIsOpen();
         _topicsSwallowPop = false;
@@ -24676,6 +25765,14 @@ document.addEventListener('btcProfileSaved', function() {
         };
     })();
 
+    // True when a stored spin day is today's spin day. The server stamps
+    // lastSpinDate with the UTC date; this device stores the 5 AM UTC day key.
+    function _spinDayMatches(v) {
+        if (!v) return false;
+        v = String(v);
+        return v === new Date().toISOString().split('T')[0] || v === _spinDayKey();
+    }
+
     function _spinDayKey() {
         return (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]);
     }
@@ -24722,15 +25819,14 @@ document.addEventListener('btcProfileSaved', function() {
             var lastSpin = localStorage.getItem('btc_last_spin_date');
             var today = _spinDayKey(); // 5 AM UTC reset — matches getDailyKey
             var serverSpin = (typeof currentUser !== 'undefined' && currentUser && currentUser.lastSpinDate) ? String(currentUser.lastSpinDate) : '';
-            if (lastSpin === today || serverSpin === today) {
-                showToast('🎡 You already spun today! Come back tomorrow!');
-                if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                return;
-            }
+            // Still open the modal for an already-counted spin: it can show
+            // the saved reward instead of treating an interrupted animation as an error.
+            var alreadyCountedLocally = _spinDayMatches(lastSpin) || _spinDayMatches(serverSpin);
         }
         
         var existing = document.getElementById('spinModal');
         if (existing) existing.remove();
+        window._spinStreakFromResponse = false;
         
         var modal = document.createElement('div');
         modal.id = 'spinModal';
@@ -24758,6 +25854,7 @@ document.addEventListener('btcProfileSaved', function() {
                 '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.3rem;margin-bottom:4px;">Daily Spin</div>' +
                 '<p class="spin-gift-note" style="font-size:0.85rem;margin-bottom:8px;line-height:1.4;">Spin for Orange Tickets, XP, Nacho Closet items, and rare Freeze Tickets!</p>' +
                 '<p class="spin-gift-note" id="spinGiftCopy" style="font-size:0.82rem;font-weight:700;margin:0 0 16px;line-height:1.4;">After you spin, prizes arrive as GIFTS you can open.</p>' +
+                '<div id="spinStreakLine" hidden aria-live="polite" style="margin:-12px auto 16px;max-width:300px;padding:6px 10px;border-radius:999px;background:rgba(247,147,26,0.10);border:1px solid rgba(247,147,26,0.30);color:#fbbf24;font-size:0.8rem;font-weight:700;line-height:1.35;"></div>' +
                 '<div id="spinWheelContainer" style="position:relative;width:250px;height:250px;margin:0 auto 20px;">' +
                     '<canvas id="spinCanvas" width="250" height="250" style="border-radius:50%;box-shadow:0 4px 20px rgba(0,0,0,0.4);"></canvas>' +
                     '<div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:20px solid #ef4444;z-index:10;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3));"></div>' +
@@ -24771,6 +25868,74 @@ document.addEventListener('btcProfileSaved', function() {
         var closeBtn = document.getElementById('spinModalClose');
         if (closeBtn) closeBtn.onclick = function() { _closeSpinModal(); };
 
+
+        // Spin streak (BIP Breakthrough gate data). Hidden for guests or when unavailable.
+        function paintSpinStreakLine() {
+            var line = document.getElementById('spinStreakLine');
+            if (!line || !window.BipBreakthrough || typeof window.BipBreakthrough.paintSpinStreak !== 'function') return;
+            try { window.BipBreakthrough.paintSpinStreak(line, (typeof currentUser !== 'undefined') ? currentUser : null); } catch (e) {}
+        }
+        paintSpinStreakLine();
+        // The profile copy can still be loading when the wheel opens. Read the
+        // server copy once so the streak and an already-counted spin are right.
+        try {
+            if (!isBonusSpin && auth && auth.currentUser && typeof db !== 'undefined') {
+                db.collection('users').doc(auth.currentUser.uid).get().then(function(snap) {
+                    if (!snap || !snap.exists || !document.getElementById('spinModal')) return;
+                    var d = snap.data() || {};
+                    var line = document.getElementById('spinStreakLine');
+                    if (line && window.BipBreakthrough && typeof window.BipBreakthrough.paintSpinStreak === 'function' && !window._spinStreakFromResponse) {
+                        window.BipBreakthrough.paintSpinStreak(line, d);
+                    }
+                    var btn = document.getElementById('spinBtn');
+                    var idle = btn && !btn.disabled && btn.style.display !== 'none';
+                    if (idle && _spinDayMatches(d.lastSpinDate) && !document.querySelector('#spinResult [data-spin-counted]')) {
+                        showSpinAlreadyCounted();
+                    }
+                }).catch(function() {});
+            }
+        } catch (eSnap) {}
+
+        // Today's counted spin, read back from the server copy. No reward is
+        // granted or mirrored here; this only shows what already happened.
+        function showSpinAlreadyCounted() {
+            var btn = document.getElementById('spinBtn');
+            var out = document.getElementById('spinResult');
+            if (btn) btn.style.display = 'none';
+            var utcDay = new Date().toISOString().split('T')[0];
+            try { localStorage.setItem('btc_last_spin_date', _spinDayKey()); } catch (e) {}
+            if (typeof currentUser !== 'undefined' && currentUser) currentUser.lastSpinDate = utcDay;
+            if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
+            function render(detail) {
+                if (!out) return;
+                out.innerHTML = '<div data-spin-counted="1" style="animation:fadeSlideIn 0.4s ease-out;">' +
+                    '<div style="font-size:2.2rem;margin-bottom:6px;">\u2705</div>' +
+                    '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.05rem;margin-bottom:4px;">Your spin already counted today</div>' +
+                    '<div id="spinCountedDetail" style="color:var(--text-muted,#aaa);font-size:0.85rem;line-height:1.4;">' + (detail ? escapeHtml(detail) : 'Your reward is already in your account. Come back tomorrow for the next spin.') + '</div>' +
+                    '<button type="button" id="spinCountedClose" style="margin-top:12px;padding:10px 24px;background:var(--accent,#f7931a);border:none;border-radius:8px;color:#fff;font-weight:600;cursor:pointer;font-family:inherit;">Got it</button>' +
+                    '</div>';
+            }
+            render('');
+            var countedClose = document.getElementById('spinCountedClose');
+            if (countedClose) countedClose.onclick = function() { _closeSpinModal(); };
+            try {
+                var uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+                if (!uid || typeof db === 'undefined') return;
+                var nid = 'rn_' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) + '_spin_' + utcDay;
+                db.collection('notifications').doc(nid).get().then(function(snap) {
+                    if (!snap || !snap.exists) return;
+                    var d = snap.data() || {};
+                    var msg = String(d.message || '').replace(/\s+/g, ' ').trim();
+                    if (!msg) return;
+                    var el = document.getElementById('spinCountedDetail');
+                    if (el) el.textContent = 'Today\u2019s reward: ' + msg + '.';
+                }).catch(function() {});
+            } catch (e) {}
+        }
+        if (!isBonusSpin && (alreadyCountedLocally || (typeof currentUser !== 'undefined' && currentUser && _spinDayMatches(currentUser.lastSpinDate)))) {
+            showSpinAlreadyCounted();
+        }
+        
         // Draw the wheel
         var canvas = document.getElementById('spinCanvas');
         var ctx = canvas.getContext('2d');
@@ -24866,11 +26031,9 @@ document.addEventListener('btcProfileSaved', function() {
                 spinBtn.style.opacity = '';
                 spinBtn.textContent = 'SPIN! 🎰';
                 var msg = (err && err.message) ? err.message : '';
-                if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1) {
-                    localStorage.setItem('btc_last_spin_date', _spinDayKey());
-                    _closeSpinModal();
-                    if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                    if (typeof showToast === 'function') showToast('🎡 You already spun today! Come back tomorrow!');
+                var code = (err && err.code) ? String(err.code) : '';
+                if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1 || code.indexOf('already-exists') !== -1) {
+                    showSpinAlreadyCounted();
                 } else if (msg.indexOf('Enter your authenticator code to keep earning rewards') !== -1) {
                     // The shared callable wrapper already showed this.
                 } else if (typeof showToast === 'function') {
@@ -24962,6 +26125,9 @@ document.addEventListener('btcProfileSaved', function() {
                 spinState.serverIndex = idx;
                 clearTimeout(spinTimeout);
                 startDailyGifts();
+                if (!isBonusSpin && reward && window.BipBreakthrough && typeof window.BipBreakthrough.applySpinResponse === 'function' && typeof currentUser !== 'undefined' && currentUser) {
+                    try { window.BipBreakthrough.applySpinResponse(currentUser, reward); window._spinStreakFromResponse = true; } catch (e) {}
+                }
             }).catch(function(err) {
                 clearTimeout(spinTimeout);
                 spinState.error = err || new Error('unknown');
@@ -25027,6 +26193,7 @@ document.addEventListener('btcProfileSaved', function() {
                     rewardText = (reward.label || (landed && landed.label) || 'Spin complete');
                 }
                 mirrorServerSpin(reward);
+                paintSpinStreakLine();
                 if (((reward.tickets || 0) >= 100 || reward.rare) && (typeof window.bqModeAllows !== 'function' || window.bqModeAllows('confetti'))) {
                     if (typeof launchConfetti === 'function') launchConfetti();
                     if (typeof playBadgeSound === 'function') playBadgeSound();
@@ -26411,6 +27578,12 @@ function _nqShuffle(list) {
     return copy;
 }
 
+// Answers stay out of the page's buttons. The server still grades every XP claim.
+var _nqAnswers = {};
+function _nqChoice(btn, attr) {
+    try { return decodeURIComponent(btn.getAttribute(attr) || ''); } catch (e) { return ''; }
+}
+
 window.nachoQuizMe = function(topic) {
     // If not in Nacho Mode, enter it first then quiz
     if (!window._nachoMode) {
@@ -26461,9 +27634,9 @@ window.nachoQuizMe = function(topic) {
         '<div style="color:var(--text);font-size:0.9rem;margin-bottom:12px;">' + escapeHtml(q.question) + '</div>';
     
     var opts = q.options || [];
+    _nqAnswers[q.question] = q.answer;
     for (var i = 0; i < opts.length; i++) {
-        var isCorrect = opts[i] === q.answer;
-        html += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[i]) + '" ' + (isCorrect ? 'data-correct="1" ' : '') + 'onclick="nachoQuizAnswer(this,' + (isCorrect ? 'true' : 'false') + ')" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
+        html += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[i]) + '" onclick="nachoQuizAnswer(this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
     }
     html += '</div>';
     
@@ -26477,7 +27650,11 @@ window.nachoQuizMe = function(topic) {
     nachoChatAppend('nacho', '', html);
 };
 
-window.nachoQuizAnswer = function(btn, correct) {
+window.nachoQuizAnswer = function(btn) {
+    var _nqQ = _nqChoice(btn, 'data-q');
+    var _nqA = _nqChoice(btn, 'data-a');
+    var _nqRight = _nqAnswers[_nqQ];
+    var correct = !!_nqA && _nqA === _nqRight;
     try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_quiz_done_' + _t, 'true'); } catch(e) {}
     var parent = btn.parentElement;
     var buttons = parent.querySelectorAll('button');
@@ -26493,16 +27670,10 @@ window.nachoQuizAnswer = function(btn, correct) {
         btn.style.opacity = '1';
         // awardPoints() fires its own toast on CF success — don't double-toast here.
         // If CF fails (network/cap), awardPoints() surfaces that too.
-        var _nqQ = '';
-        var _nqA = '';
-        try {
-            _nqQ = decodeURIComponent(btn.getAttribute('data-q') || '');
-            _nqA = decodeURIComponent(btn.getAttribute('data-a') || '');
-        } catch (e) {}
-        if (typeof awardPoints === 'function') awardPoints(10, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _nqQ, quizChoice: _nqA || btn.textContent });
+        if (typeof awardPoints === 'function') awardPoints(10, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _nqQ, quizChoice: _nqA });
         var resultDiv = document.createElement('div');
         resultDiv.style.cssText = 'margin-top:8px;padding:8px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;color:#22c55e;font-size:0.85rem;font-weight:700;text-align:center;';
-        resultDiv.textContent = '✅ Correct! +10 XP';
+        resultDiv.textContent = '✅ Correct!';
         btn.parentElement.appendChild(resultDiv);
     } else {
         btn.style.background = '#ef4444';
@@ -26510,7 +27681,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         btn.style.borderColor = '#ef4444';
         btn.style.opacity = '1';
         buttons.forEach(function(b) {
-            if (b !== btn && b.getAttribute('data-correct') === '1') {
+            if (b !== btn && _nqChoice(b, 'data-a') === _nqRight) {
                 b.style.borderColor = '#22c55e';
                 b.style.color = '#22c55e';
                 b.style.opacity = '1';
@@ -26521,6 +27692,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         resultDiv.textContent = '❌ Incorrect. Try another!';
         btn.parentElement.appendChild(resultDiv);
     }
+    return correct;
 };
 
     // Render full chat from history
@@ -26640,7 +27812,7 @@ window.nachoQuizAnswer = function(btn, correct) {
                 var catQ = _qBank[cat];
                 if (!Array.isArray(catQ)) return;
                 catQ.forEach(function(q) {
-                    flatQQ.push({ question: q.q, options: [q.a].concat(q.wrong || []), answer: q.a, category: cat });
+                    flatQQ.push({ question: q.q, options: _nqShuffle([q.a].concat(q.wrong || [])), answer: q.a, category: cat });
                 });
             });
         }
@@ -26706,14 +27878,16 @@ window.nachoQuizAnswer = function(btn, correct) {
             '<div style="color:var(--text);font-size:0.85rem;margin-bottom:10px;font-weight:600;">' + escapeHtml(q.question) + '</div>';
         var opts = q.options || [];
         for (var i = 0; i < opts.length; i++) {
-            var isCorrect = opts[i] === q.answer;
-            html += '<button ' + (isCorrect ? 'data-correct="1" ' : '') + 'onclick="convoQuizAnswer(this,' + isCorrect + ')" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
+            html += '<button data-a="' + encodeURIComponent(opts[i]) + '" onclick="convoQuizAnswer(this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
         }
         html += '</div>';
         nachoChatAppend('nacho', '', html);
     }
 
-    window.convoQuizAnswer = function(btn, correct) {
+    window.convoQuizAnswer = function(btn) {
+        var _cq = (window._convoQuizQuestions || [])[window._convoQuizIdx || 0] || {};
+        var picked = _nqChoice(btn, 'data-a');
+        var correct = !!picked && picked === _cq.answer;
         var parent = btn.parentElement;
         var buttons = parent.querySelectorAll('button');
         buttons.forEach(function(b) {
@@ -26738,7 +27912,7 @@ window.nachoQuizAnswer = function(btn, correct) {
             btn.style.borderColor = '#ef4444';
             btn.style.opacity = '1';
             buttons.forEach(function(b) {
-                if (b !== btn && b.getAttribute('data-correct') === '1') {
+                if (b !== btn && _nqChoice(b, 'data-a') === _cq.answer) {
                     b.style.background = '#22c55e'; b.style.color = '#fff'; b.style.borderColor = '#22c55e'; b.style.opacity = '1';
                 }
             });
@@ -26751,13 +27925,13 @@ window.nachoQuizAnswer = function(btn, correct) {
         // Next question after delay
         window._convoQuizIdx = (window._convoQuizIdx || 0) + 1;
         setTimeout(showConvoQuizQuestion, 1500);
+        return correct;
     };
 
     function finishConvoQuiz() {
         var score = window._convoQuizScore || 0;
         var total = window._convoQuizTotal || 3;
         var pct = Math.round((score / total) * 100);
-        var pts = score * 5; // 5 pts per correct answer
 
         var emoji = pct >= 80 ? '🏆' : pct >= 60 ? '⭐' : pct >= 40 ? '💪' : '📚';
         var msg = pct >= 80 ? 'Outstanding! You really paid attention!' :
@@ -26770,14 +27944,8 @@ window.nachoQuizAnswer = function(btn, correct) {
             '<div style="font-weight:800;color:var(--heading);font-size:1rem;margin-bottom:4px;">Conversation Quest Complete!</div>' +
             '<div style="font-size:1.2rem;font-weight:900;color:var(--accent);margin-bottom:4px;">' + score + '/' + total + ' correct</div>' +
             '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:8px;">' + msg + '</div>' +
-            (pts > 0 ? '<div style="color:#22c55e;font-weight:700;font-size:0.9rem;">+' + pts + ' XP earned! 🎉</div>' : '') +
         '</div>';
         nachoChatAppend('nacho', '', html);
-
-        if (pts > 0) {
-            if (typeof awardPoints === 'function') awardPoints(pts, '🎯 Conversation Quest!');
-            if (typeof showToast === 'function') showToast('🎯 +' + pts + ' XP — Conversation Quest!');
-        }
     }
 
     function nachoChatThinking() {
@@ -27984,19 +29152,82 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (!document.hidden) updateSidebarTiers();
     }, 10000);
 
-    // Audio system
+    // Audio system — single shared AudioContext, gesture unlock, and safe volume recovery
     window.audioEnabled = localStorage.getItem('btc_audio') !== 'false';
-    window.audioVolume = parseFloat(localStorage.getItem('btc_volume') || '0.5');
+    var _rawAudioVol = parseFloat(localStorage.getItem('btc_volume'));
+    window.audioVolume = (isFinite(_rawAudioVol) && _rawAudioVol >= 0 && _rawAudioVol <= 1) ? _rawAudioVol : 0.5;
+    window._lastNonZeroAudioVolume = window.audioVolume > 0 ? window.audioVolume : 0.5;
 
     window.canPlaySound = function() {
-        return window.audioEnabled && window.audioVolume > 0 && document.visibilityState === 'visible';
+        return !!(window.audioEnabled && typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0 && document.visibilityState === 'visible');
     };
+
+    window.getSharedAudioContext = function() {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        var ctx = window._sharedAudioCtx || window._spinSoundCtx || null;
+        if (!ctx || ctx.state === 'closed') {
+            try { ctx = new AC(); } catch (e) { return null; }
+        }
+        window._sharedAudioCtx = ctx;
+        if (!window._spinSoundCtx || window._spinSoundCtx.state === 'closed') window._spinSoundCtx = ctx;
+        if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+            try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+        }
+        return ctx;
+    };
+
+    window.withSharedAudioContext = function(fn, maxWaitMs) {
+        if (typeof fn !== 'function') return;
+        var ctx = window.getSharedAudioContext();
+        if (!ctx) return;
+        var startedAt = Date.now();
+        function run() {
+            if (!ctx || ctx.state === 'closed') return;
+            if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+            try { fn(ctx); } catch (e) {}
+        }
+        if (ctx.state === 'running') {
+            run();
+            return;
+        }
+        if (typeof ctx.resume === 'function') {
+            try {
+                var p = ctx.resume();
+                if (ctx.state === 'running') { run(); return; }
+                if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+            } catch (e) {}
+        }
+        run();
+    };
+
+    // Global first-gesture & wake-up unlocker so AudioContext is running before SFX fire
+    (function _bindAudioUnlock() {
+        var _silentUnlocked = false;
+        function onGesture() {
+            if (!window.canPlaySound()) return;
+            var ctx = window.getSharedAudioContext();
+            if (!ctx) return;
+            if (!_silentUnlocked) {
+                _silentUnlocked = true;
+                try {
+                    var buf = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+                    var src = ctx.createBufferSource();
+                    src.buffer = buf;
+                    src.connect(ctx.destination);
+                    src.start(0);
+                } catch (e) {}
+            }
+        }
+        ['pointerdown', 'touchend', 'keydown', 'click'].forEach(function(ev) {
+            document.addEventListener(ev, onGesture, { capture: true, passive: true });
+        });
+    })();
 
     // Option A — Coin pickup: two quick ascending dings (used for Lightning tip sent/received)
     window.playCoinSound = function() {
         if (!window.canPlaySound()) return;
-        try {
-            var _ac = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(_ac) {
             var _v = window.audioVolume;
             [[1046.50, 0], [1318.51, 0.09]].forEach(function(pair) {
                 var o = _ac.createOscillator(), g = _ac.createGain();
@@ -28007,15 +29238,14 @@ window.nachoQuizAnswer = function(btn, correct) {
                 o.start(_ac.currentTime + pair[1]);
                 o.stop(_ac.currentTime + pair[1] + 0.18);
             });
-        } catch(e) {}
+        }, 500);
     };
 
     function getVolume() { return window.audioEnabled ? window.audioVolume : 0; }
 
     function playChannelSound() {
         if (!window.canPlaySound()) return;
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(ctx) {
             const vol = window.audioVolume;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -28037,16 +29267,26 @@ window.nachoQuizAnswer = function(btn, correct) {
             gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
             osc2.start(ctx.currentTime + 0.05);
             osc2.stop(ctx.currentTime + 0.25);
-        } catch(e) {}
+        }, 400);
     }
+    window.playChannelSound = playChannelSound;
     function toggleAudio() {
         window.audioEnabled = !window.audioEnabled;
+        if (window.audioEnabled && !(typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0)) {
+            window.audioVolume = (typeof window._lastNonZeroAudioVolume === 'number' && isFinite(window._lastNonZeroAudioVolume) && window._lastNonZeroAudioVolume > 0)
+                ? window._lastNonZeroAudioVolume : 0.5;
+            localStorage.setItem('btc_volume', window.audioVolume.toString());
+        }
         localStorage.setItem('btc_audio', window.audioEnabled.toString());
+        if (window.audioEnabled && typeof window.getSharedAudioContext === 'function') window.getSharedAudioContext();
         updateAudioUI();
         if (typeof showToast === 'function') showToast(window.audioEnabled ? '🔊 Sound on' : '🔇 Sound off');
     }
     function setVolume(val) {
-        window.audioVolume = parseFloat(val);
+        var parsed = parseFloat(val);
+        if (!isFinite(parsed)) return;
+        window.audioVolume = Math.max(0, Math.min(1, parsed));
+        if (window.audioVolume > 0) window._lastNonZeroAudioVolume = window.audioVolume;
         localStorage.setItem('btc_volume', window.audioVolume.toString());
         if (window.audioVolume <= 0) {
             window.audioEnabled = false;
@@ -28723,9 +29963,22 @@ window.nachoQuizAnswer = function(btn, correct) {
             if (typeof updateSidebarTiers === 'function') updateSidebarTiers();
         }
 
-        // Increment global channel visit counter
+        // Increment global channel visit counter.
+        // Community stats (#6): a player's first-ever open of a channel is already
+        // counted by the server trigger onUserChannelVisit, so the browser adds +1
+        // only for repeat opens. "First" is decided here, before onChannelOpen()
+        // adds this channel to the player's list. If we cannot tell (profile not
+        // loaded yet), skip the +1: a missed count is fine, a double count is not.
         try {
-            if (typeof db !== 'undefined' && typeof firebase !== 'undefined') {
+            var _csUser = (typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser : null;
+            var _csProfile = (typeof currentUser !== 'undefined' && currentUser && !currentUser._isLocal) ? currentUser : null;
+            var _csRepeat = false;
+            if (_csUser && _csProfile && (!_csProfile.uid || _csProfile.uid === _csUser.uid)) {
+                var _csSeen = [];
+                if (Array.isArray(_csProfile.visitedChannelsList)) _csSeen = _csSeen.concat(_csProfile.visitedChannelsList);
+                _csRepeat = _csSeen.indexOf(id) !== -1;
+            }
+            if (_csRepeat && typeof db !== 'undefined' && typeof firebase !== 'undefined') {
                 db.collection('stats').doc('global').set({
                     channelVisits: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(function() {});
@@ -29493,6 +30746,20 @@ window.nachoQuizAnswer = function(btn, correct) {
         }
 
         window.addEventListener('popstate', function(e) {
+            // Gifting layers (Inventory sheet, cipher window, key/peer pickers,
+            // claim window) manage their own history. A popstate from gifting
+            // closing its own layer, or a real Back that only closes the top
+            // gifting layer, must not navigate or close chat or other overlays.
+            var _gNow = Date.now();
+            if (window._btcAppIgnoreGiftingPopUntil) {
+                var _gSelf = _gNow <= window._btcAppIgnoreGiftingPopUntil;
+                window._btcAppIgnoreGiftingPopUntil = 0;
+                if (_gSelf) return;
+            }
+            if (window._btcGiftingBackClosedUntil && _gNow <= window._btcGiftingBackClosedUntil) return;
+            if (document.getElementById('decryptCipherOverlay') || document.getElementById('cipherClaimOverlay') ||
+                document.getElementById('peerPickerOverlay') || document.getElementById('keyPickerOverlay') ||
+                document.getElementById('inventorySheetOverlay')) return;
             var state = e.state || {};
             var hash = location.hash.slice(1);
             // Also check clean URL paths
@@ -30129,11 +31396,28 @@ window.unlockSpinAudio = function() {
     } catch (e) {}
     return ctx;
 };
+window._spinWithAudio = function(fn, maxWaitMs) {
+    var ctx = window._spinAudioContext();
+    if (!ctx) return;
+    var startedAt = Date.now();
+    function run() {
+        if (!ctx || ctx.state === 'closed') return;
+        if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+        try { fn(ctx); } catch (e) {}
+    }
+    if (ctx.state === 'running') { run(); return; }
+    if (typeof ctx.resume === 'function') {
+        try {
+            var p = ctx.resume();
+            if (ctx.state === 'running') { run(); return; }
+            if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+        } catch (e) {}
+    }
+    run();
+};
 window.playSpinTick = function() {
     if (!window._spinSoundAllowed()) return;
-    try {
-        var ctx = window._spinAudioContext();
-        if (!ctx) return;
+    window._spinWithAudio(function(ctx) {
         var t = ctx.currentTime;
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
@@ -30145,7 +31429,7 @@ window.playSpinTick = function() {
         gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
         osc.start(t);
         osc.stop(t + 0.08);
-    } catch(e) {}
+    }, 250);
 };
 
 // =============================================
@@ -30260,9 +31544,7 @@ window._updateSEO = function(id, title, desc) {
 
 window.playSpinWin = function() {
     if (!window._spinSoundAllowed()) return;
-    try {
-        var ctx = window._spinAudioContext();
-        if (!ctx) return;
+    var play = function(ctx) {
         var t0 = ctx.currentTime;
         var level = window._spinSoundGain(0.1);
         [523, 659, 784, 1047].forEach(function(freq, i) {
@@ -30278,7 +31560,14 @@ window.playSpinWin = function() {
             osc.start(at);
             osc.stop(t0 + 0.15 * (i + 1) + 0.3);
         });
-    } catch(e) {}
+    };
+    if (typeof window._spinWithAudio === 'function') window._spinWithAudio(play, 1000);
+    else {
+        try {
+            var ctx = window._spinAudioContext();
+            if (ctx) play(ctx);
+        } catch(e) {}
+    }
 };
 
 // ================================================================

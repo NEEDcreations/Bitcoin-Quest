@@ -29,7 +29,8 @@ function loadAds(opts) {
         module: { exports: {} },
         exports: {},
         BQ_ADS_NO_BOOT: true,
-        BQ_ADS_HOLDOUT_PCT: opts.holdoutPct,
+        // Legacy holdout mechanics stay covered at 20; the live default is 0.
+        BQ_ADS_HOLDOUT_PCT: opts.holdoutPct != null ? opts.holdoutPct : (opts.liveDefault ? undefined : 20),
         localStorage: {
             getItem: function (k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
             setItem: function (k, v) { store[k] = String(v); },
@@ -88,16 +89,17 @@ function test(name, fn) {
     }
 }
 
-test('default holdout percentage is one config value at 20', function () {
-    const ads = loadAds();
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
-    assert.strictEqual(ads.holdoutPct(), 20);
+test('the ad-free holdout is over: default is 0', function () {
+    const ads = loadAds({ liveDefault: true });
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
+    assert.strictEqual(ads.holdoutPct(), 0);
+    for (let i = 0; i < 500; i++) assert.strictEqual(ads.shouldShowAds({ user: { uid: 'u' + i, over18: true }, surface: 'home', path: '/' }), true);
 });
 
 test('holdout percentage can be overridden from one config hook', function () {
     const ads = loadAds({ holdoutPct: 10 });
     assert.strictEqual(ads.holdoutPct(), 10);
-    assert.strictEqual(ads.HOLDOUT_PCT, 20);
+    assert.strictEqual(ads.HOLDOUT_PCT, 0);
 });
 
 test('holdout assignment is stable for the same user', function () {
@@ -128,7 +130,7 @@ test('a 10% holdout buckets roughly one in ten ids', function () {
     assert.ok(rate > 0.06 && rate < 0.14, 'got ' + rate);
 });
 
-test('the default 20% holdout buckets roughly one in five ids', function () {
+test('a configured 20% holdout buckets roughly one in five ids', function () {
     const ads = loadAds();
     let held = 0;
     for (let i = 0; i < 2000; i++) {
@@ -381,7 +383,7 @@ test('index.html and 404.html include ads.js, the homepage slot, and the AdSense
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     const html404 = fs.readFileSync(path.join(root, '404.html'), 'utf8');
     assert.strictEqual(html, html404, '404.html must match index.html');
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2899"'));
     assert.ok(html.includes('defer') && html.includes('ads.js'));
     assert.ok(html.includes('id="bqAadsHome"'));
     const heroStart = html.indexOf('id="homeHero"');

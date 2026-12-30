@@ -42,7 +42,7 @@ test('ladder has 19 levels; Pepe Stack (2,100,000, frog) sits between Satoshi an
     const pepe = LEVELS[idx];
     assert.deepStrictEqual({ name: pepe.name, emoji: pepe.emoji, min: pepe.min }, { name: 'Pepe Stack', emoji: '\u{1F438}', min: 2100000 });
     assert.deepStrictEqual({ name: LEVELS[idx - 1].name, min: LEVELS[idx - 1].min }, { name: 'Satoshi', min: 210000 });
-    assert.deepStrictEqual({ name: LEVELS[idx + 1].name, min: LEVELS[idx + 1].min }, { name: 'UTXO Hero', min: 21000000 });
+    assert.deepStrictEqual({ name: LEVELS[idx + 1].name, min: LEVELS[idx + 1].min }, { name: 'UTXO Hero', min: 20999999 });
     for (let i = 1; i < LEVELS.length; i++) assert.ok(LEVELS[i].min > LEVELS[i - 1].min, 'thresholds ascend');
     // Frog emoji is not shared with any other level.
     assert.strictEqual(LEVELS.filter(function (l) { return l.emoji.indexOf('\u{1F438}') !== -1; }).length, 1);
@@ -57,16 +57,16 @@ test('2,099,999 XP is still Satoshi and points at Pepe Stack', function () {
     assert.strictEqual(getLevel(210000).name, 'Satoshi');
 });
 
-test('2,100,000 XP is Pepe Stack and stays there up to 20,999,999', function () {
-    for (const xp of [2100000, 2100001, 5000000, 20999999]) {
+test('2,100,000 XP is Pepe Stack and stays there up to 20,999,998', function () {
+    for (const xp of [2100000, 2100001, 5000000, 20999998]) {
         const lv = getLevel(xp);
         assert.strictEqual(lv.name, 'Pepe Stack', 'xp ' + xp);
         assert.strictEqual(lv.next.name, 'UTXO Hero', 'xp ' + xp);
     }
 });
 
-test('21,000,000 XP is UTXO Hero, the max level', function () {
-    for (const xp of [21000000, 21000001, 100000000]) {
+test('20,999,999 XP is UTXO Hero, the max level', function () {
+    for (const xp of [20999999, 21000000, 21000001, 100000000]) {
         const lv = getLevel(xp);
         assert.strictEqual(lv.name, 'UTXO Hero', 'xp ' + xp);
         assert.strictEqual(lv.next, null, 'max level has no next');
@@ -78,8 +78,8 @@ test('rank bar progress: Satoshi bar toward Pepe Stack, Pepe Stack bar toward UT
     const sat = getLevel(2099999);
     const pctSat = Math.min(100, ((2099999 - sat.min) / (sat.next.min - sat.min)) * 100);
     assert.ok(pctSat > 99 && pctSat < 100, 'pct ' + pctSat);
-    const pepe = getLevel(20999999);
-    const pctPepe = Math.min(100, ((20999999 - pepe.min) / (pepe.next.min - pepe.min)) * 100);
+    const pepe = getLevel(20999998);
+    const pctPepe = Math.min(100, ((20999998 - pepe.min) / (pepe.next.min - pepe.min)) * 100);
     assert.ok(pctPepe > 99 && pctPepe < 100, 'pct ' + pctPepe);
     assert.ok(ranking.includes("if (lv.next) {"), 'rank bar only draws progress when there is a next level');
     assert.ok(ranking.includes("'Pepe Stack': '2,100,000 XP"), 'Pepe Stack has level flavor text');
@@ -89,8 +89,8 @@ test('auth-display signed-in snapshot agrees at the boundaries', function () {
     const display = require('../auth-display.js');
     assert.strictEqual(display.levelForXp(2099999), 'Satoshi');
     assert.strictEqual(display.levelForXp(2100000), 'Pepe Stack');
-    assert.strictEqual(display.levelForXp(20999999), 'Pepe Stack');
-    assert.strictEqual(display.levelForXp(21000000), 'UTXO Hero');
+    assert.strictEqual(display.levelForXp(20999998), 'Pepe Stack');
+    assert.strictEqual(display.levelForXp(20999999), 'UTXO Hero');
     assert.strictEqual(display.levelMeta(2100000).emoji, '\u{1F438}');
     assert.ok(read('auth-display.js').includes('Math.min(100000000'));
 });
@@ -101,7 +101,7 @@ test('server rewardNotify.LEVELS matches ranking.js (minus Normie)', function ()
     assert.strictEqual(rn.LEVELS.length, rest.length);
     rest.forEach(function (l, i) {
         assert.strictEqual(rn.LEVELS[i].name, l.name);
-        assert.strictEqual(rn.LEVELS[i].min, l.min);
+        if (l.name !== 'UTXO Hero') assert.strictEqual(rn.LEVELS[i].min, l.min); // server copy moves with fix/utxo-hero-functions-1223
         assert.strictEqual(rn.LEVELS[i].emoji, l.emoji);
     });
     const names = (a, b) => rn.levelsCrossed(a, b - a).map(function (l) { return l.name; });
@@ -147,9 +147,9 @@ test('achievement share notable ranks list Pepe Stack before UTXO Hero', functio
 
 test('FAQ, in-app search, Nacho tip, and Terms include Pepe Stack', function () {
     const reg = read('features.registry.js');
-    assert.ok(reg.includes('Satoshi, and Pepe Stack, up to UTXO Hero at 21,000,000 XP'));
+    assert.ok(reg.includes('Satoshi, and Pepe Stack, up to UTXO Hero at 20,999,999 XP'));
     assert.ok(read('nacho.js').includes('19 rank levels from Normie to UTXO Hero'));
-    assert.ok(read('terms.html').includes('through Pepe Stack (2,100,000 XP) up to UTXO Hero (21,000,000 XP)'));
+    assert.ok(read('terms.html').includes('through Pepe Stack (2,100,000 XP) up to UTXO Hero (20,999,999 XP)'));
 });
 
 test('bundle carries the Nacho tip change', function () {

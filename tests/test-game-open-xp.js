@@ -2,7 +2,7 @@
 'use strict';
 
 // Proof of Play game-open XP: 5 XP once per game per Eastern-time day, at most
-// 25 base XP a day, XP only. Server decides the game list, day and amount.
+// 25 XP a day, XP only. Server decides the game list, day and amount.
 
 const assert = require('assert');
 const fs = require('fs');
@@ -116,7 +116,7 @@ async function rejects(p, code) {
     assert.fail('expected rejection ' + code);
 }
 
-test('constants: 5 XP a game, 25 base a day, 28 known games', () => {
+test('constants: 5 XP a game, 25 a day, 28 known games', () => {
     assert.strictEqual(gx.GAME_OPEN_XP, 5);
     assert.strictEqual(gx.DAILY_BASE_MAX, 25);
     assert.strictEqual(G.length, 28);
@@ -526,9 +526,9 @@ test('deleteAccount keeps game_open_days with the other daily caps', () => {
     assert.ok(del.CAP_SUBCOLLECTIONS.indexOf('game_open_days') !== -1);
 });
 
-test('guide wording: hard 25, Double XP included, no direct OrangeTix or sats', () => {
+test('guide wording: hard 25, Double XP does not raise it, no direct OrangeTix or sats', () => {
     const g = read('earn-xp-guide.js');
-    assert.ok(g.includes('up to <strong>25 XP</strong> a day, Double XP included'));
+    assert.ok(g.includes('up to <strong>25 XP</strong> a day. Double XP doesn\\\'t raise it.'));
     assert.ok(g.includes('Opening a game pays no OrangeTix or sats directly'));
 });
 

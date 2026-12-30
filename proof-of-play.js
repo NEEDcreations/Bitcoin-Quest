@@ -297,7 +297,7 @@ window._popExternalAnchor = _popExternalAnchor;
 // ---- Game-open XP (server decides; see functions/src/gameOpenXp.js) ----
 // Fire-and-forget. Opening a game never waits on this call and never fails
 // because of it. The server pays 5 XP once per game per Eastern-time day,
-// at most 25 base XP a day. The small XP message shows only when the server
+// at most 25 XP a day, even on Double XP days. The small XP message shows only when the server
 // says XP was really given.
 var _popXpAsked = {};
 
