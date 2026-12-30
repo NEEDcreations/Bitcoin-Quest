@@ -16987,5 +16987,54 @@ window.openMyBadges = function() {
     });
     window.openHomeLeaderboards = open;
     window.closeHomeLeaderboards = close;
+
+    // Home trophy buttons open the new window: the floating trophy, and the
+    // right-rail Leaderboard header that replaces it on wide Home.
+    function homeTrophyTarget(t) {
+        if (!t || typeof t.closest !== 'function') return null;
+        return t.closest('#lbFloatBtn') || t.closest('#bqRailLbHead');
+    }
+    function trophyCanOpenNew() {
+        return !!document.getElementById('homeLbDialog') && !document.body.classList.contains('bq-mode-lite');
+    }
+    // Same counters toggleLeaderboard sets when it opens the old panel.
+    function countTrophyOpen() {
+        try {
+            var d = new Date();
+            var dk = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+            localStorage.setItem('btc_lb_visited_' + dk, '1');
+            var opens = (parseInt(localStorage.getItem('btc_lb_opens') || '0') || 0) + 1;
+            localStorage.setItem('btc_lb_opens', opens.toString());
+            var milestones = [5, 10, 50, 100, 500];
+            var ids = ['lb_lurker_5', 'lb_lurker_10', 'lb_lurker_50', 'lb_lurker_100', 'lb_lurker_500'];
+            milestones.forEach(function (m, i) {
+                if (opens !== m) return;
+                if (typeof checkBadges === 'function') setTimeout(checkBadges, 400);
+                else if (typeof HIDDEN_BADGES !== 'undefined') {
+                    var def = HIDDEN_BADGES.find(function (b) { return b.id === ids[i]; });
+                    if (def && typeof showBadgeToast === 'function') setTimeout(function () { showBadgeToast(def); }, 400);
+                }
+            });
+        } catch (e) {}
+    }
+    function openFromTrophy(t, e) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!root.hidden) return;
+        countTrophyOpen();
+        open(t);
+    }
+    window.addEventListener('click', function (e) {
+        if (e.button != null && e.button !== 0) return;
+        var t = homeTrophyTarget(e.target);
+        if (t && trophyCanOpenNew()) openFromTrophy(t, e);
+    }, true);
+    window.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+        var t = homeTrophyTarget(e.target);
+        // A real <button> turns Enter/Space into a click; the rail header is an h3.
+        if (!t || t.id === 'lbFloatBtn' || !trophyCanOpenNew()) return;
+        openFromTrophy(t, e);
+    }, true);
 })();
 // END Home leaderboards

@@ -90,7 +90,7 @@ function setup(options={}) {
     const start=html.indexOf('    <div id="homeLbDialog"');
     const endMarker='            <div id="homeLbMine" aria-label="Your rank" hidden></div>';
     const end=html.indexOf('\n    </div>',html.indexOf(endMarker))+'\n    </div>'.length;
-    doc.body.innerHTML='<main>'+ '<button id="homeLeaderboardBtn">LEADERBOARD</button>' +'</main><div id="leaderboard"></div>'+html.slice(start,end);
+    doc.body.innerHTML='<main>'+ '<button id="homeLeaderboardBtn">LEADERBOARD</button>' +'<button id="lbFloatBtn">🏆</button><h3 id="bqRailLbHead">Leaderboard <small>XP, all time</small></h3>'+'</main><div id="leaderboard"></div>'+html.slice(start,end);
     const win={listeners:{},addEventListener:El.prototype.addEventListener,removeEventListener:El.prototype.removeEventListener};
     const reads=[], timers=new Map(); let timerId=0;
     const rows=Array.from({length:60},(_,i)=>({uid:'u'+(i+1),username:'Player'+(i+1),value:1000-i,points:1000-i,rank:i+1}));
@@ -149,7 +149,7 @@ function setup(options={}) {
             preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){}};
         (win.listeners.keydown||[]).slice().forEach(f=>f(e));
     }
-    return {$,doc,win,reads,timers,options,tab,key,list:()=>$('homeLbBody').all().filter(e=>e.classList.contains('home-lb-row')).map(e=>e.textContent)};
+    return {$,doc,win,reads,timers,options,tab,key,store,list:()=>$('homeLbBody').all().filter(e=>e.classList.contains('home-lb-row')).map(e=>e.textContent)};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
 (async()=>{
@@ -222,6 +222,37 @@ const flush=()=>new Promise(r=>setImmediate(r));
    t.key('Tab',t.doc.activeElement,false);assert.strictEqual(t.doc.activeElement,close);
    t.key('Escape');assert(t.$('homeLbDialog').hidden);assert.strictEqual(t.doc.activeElement,b);
    assert(!t.doc.body.children[0].hasAttribute('inert'));assert.strictEqual(t.timers.size,0);
+ });
+ await test('Home trophy and rail header open the new window and keep Lurker credit',async()=>{
+   const t=setup();
+   const trophy=t.$('lbFloatBtn'), head=t.$('bqRailLbHead');
+   function fire(type,target,extra={}){
+     const e={type,target,button:0,key:extra.key,defaultPrevented:false,stopped:false,
+       preventDefault(){this.defaultPrevented=true;},stopImmediatePropagation(){this.stopped=true;}};
+     (t.win.listeners[type]||[]).slice().forEach(f=>f(e));
+     return e;
+   }
+   const click=fire('click',trophy);await flush();
+   assert(click.stopped&&click.defaultPrevented);
+   assert(!t.$('homeLbDialog').hidden);
+   assert.strictEqual(t.store.get('btc_lb_opens'),'1');
+   assert([...t.store.keys()].some(k=>k.startsWith('btc_lb_visited_')));
+   t.key('Escape');assert(t.$('homeLbDialog').hidden);
+   assert.strictEqual(t.doc.activeElement,trophy);
+   const key=fire('keydown',head.children[0]||head,{key:'Enter'});await flush();
+   assert(key.stopped);assert(!t.$('homeLbDialog').hidden);
+   assert.strictEqual(t.store.get('btc_lb_opens'),'2');
+   t.win.closeHomeLeaderboards();
+   assert.strictEqual(t.doc.activeElement,head);
+   const space=fire('keydown',trophy,{key:' '});
+   assert(!space.stopped);assert(t.$('homeLbDialog').hidden);
+   t.doc.body.classList.add('bq-mode-lite');
+   const lite=fire('click',trophy);
+   assert(!lite.stopped);assert(t.$('homeLbDialog').hidden);
+   assert.strictEqual(t.store.get('btc_lb_opens'),'2');
+   t.doc.body.classList.remove('bq-mode-lite');
+   const other=fire('click',t.$('homeLeaderboardBtn'));
+   assert(!other.stopped);
  });
  console.log(passed+' tests passed');
 })().catch(e=>{console.error(e);process.exit(1);});
