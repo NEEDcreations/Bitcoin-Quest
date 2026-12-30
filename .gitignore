@@ -10,8 +10,11 @@ functions/private-bank/*
 functions/private-bank/trivia-key.json
 test.sh
 scripts/*
+!scripts/update-ticker.js
+!scripts/update-ticker.sh
 !scripts/migrate-push-optin.js
 !scripts/backfill-badge-favor.js
+!scripts/build-topic-search-index.js
 !scripts/raid-boss-activity.js
 !scripts/raid-boss-inspect.js
 !scripts/backfill-leaderboard-snapshots.js
@@ -32,6 +35,11 @@ username-spaces-private/
 *.bak*
 *.working-backup
 *.src.bak
+
+# Staging build output (scripts/build-staging.sh). Holds staging-only material
+# (App Check debug token, Turnstile test sitekey). Never commit (Red Team D1).
+out/
+/_site/
 
 # Local dependency installs (real dirs or symlinks). Never commit.
 node_modules

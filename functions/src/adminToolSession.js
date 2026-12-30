@@ -28,6 +28,9 @@ const SESSION_RE = /^[a-f0-9]{32}$/;
 // Every tile on the Admin tools banner (admin-panel.js GROUPS ids).
 const ADMIN_TOOLS = Object.freeze({
     killSwitch: 'Kill switch',
+    // Added after #325 was written; their own callables already need a fresh proof.
+    accountLocks: 'Locked accounts',
+    favorClaims: "Satoshi's Favor claims",
     cipherWins: 'Cipher sats wins',
     factionPrize: 'Faction race payouts',
     faucetAbuse: 'Faucet abuse reports',

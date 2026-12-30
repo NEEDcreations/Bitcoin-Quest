@@ -13,11 +13,19 @@ const crypto = require('crypto');
 const logic = require('./src/tctvDripLogic');
 const tctvPresence = require('./tctv-presence-lib');
 const { offsetDateKey } = require('./src/offsetDay');
+const originals = require('./src/tctvOriginals');
+const killSwitch = require('./src/killSwitch');
 
 const db = admin.firestore();
 const POT_REF = () => db.collection('tctv_drip_pot').doc('current');
 const CFG_REF = () => db.collection('tctv_drip_config').doc('settings');
 const STAGING = process.env.GCLOUD_PROJECT === 'bitcoin-quest-staging';
+
+// Legal / Phil (Nov 25): TCTV watch time must not pay sats. This flag
+// hard-disables distribute() and the tick payout path even if the
+// config switch is on. Existing pot docs and user balances are left
+// untouched. No sats are moved.
+const DRIP_SATS_PAYOUTS_DISABLED = true;
 
 function HttpsError(code, msg) { return new functionsV1.https.HttpsError(code, msg); }
 
@@ -32,10 +40,16 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
     if (!context.auth) throw HttpsError('unauthenticated', 'Must be signed in');
     const provider = (context.auth.token && context.auth.token.firebase) ? context.auth.token.firebase.sign_in_provider : '';
     if (provider === 'anonymous') throw HttpsError('permission-denied', 'Sign in required');
+    if (await killSwitch.isOffline(db)) throw HttpsError('unavailable', killSwitch.OFFLINE_MESSAGE);
     const uid = context.auth.uid;
     const body = data || {};
     if (!logic.validDeviceId(body.deviceId)) throw HttpsError('invalid-argument', 'Bad request');
     const deviceKey = crypto.createHash('sha256').update(String(body.deviceId)).digest('hex').slice(0, 32);
+    const videoId = typeof body.videoId === 'string' ? body.videoId.slice(0, 80) : '';
+    const rate = Number(body.playbackRate);
+    const originalOk = originals.taskEnabled() && originals.isOriginal(videoId)
+        && body.muted !== true && body.paused !== true
+        && Number.isFinite(rate) && rate > 0 && rate <= 1;
     const playing = body.playing === true && body.visible === true;
     const promptAnswer = typeof body.promptToken === 'string' ? body.promptToken.slice(0, 64) : '';
 
@@ -52,16 +66,19 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
     const userRef = db.collection('users').doc(uid);
     const presRef = db.collection('tctv_presence').doc(uid);
 
-    // Account age is checked once per pot and cached on the watch doc.
+    // Account age: the creation time is read once and cached on the watch doc,
+    // and the age gate is re-checked on every check-in, so a young account
+    // starts counting once it is old enough instead of staying out all pot.
     const wPeek = await wRef.get();
-    let ageOk = wPeek.exists ? wPeek.data().ageOk : undefined;
-    if (ageOk === undefined) {
+    const peek = wPeek.exists ? (wPeek.data() || {}) : {};
+    let createdMs = Number(peek.acctCreatedMs);
+    if (!(Number.isFinite(createdMs) && createdMs > 0)) {
         try {
             const u = await admin.auth().getUser(uid);
-            const created = new Date(u.metadata.creationTime).getTime();
-            ageOk = Number.isFinite(created) && (nowMs - created) >= cfg.minAccountAgeDays * 86400000;
+            createdMs = new Date(u.metadata.creationTime).getTime();
         } catch (e) { throw HttpsError('unavailable', 'Try again later'); }
     }
+    const ageOk = logic.ageOkAt(createdMs, nowMs, cfg);
 
     return db.runTransaction(async (tx) => {
         const [wSnap, dSnap, uSnap, prSnap] = await Promise.all([tx.get(wRef), tx.get(devRef), tx.get(userRef), tx.get(presRef)]);
@@ -72,13 +89,13 @@ const tctvDripCheckin = functionsV1.runWith({ enforceAppCheck: true }).https.onC
         const pres = prSnap.exists ? prSnap.data() : null;
         const dev = dSnap.exists ? (dSnap.data() || {}) : {};
         const plan = logic.planCheckin(prev, {
-            uid, nowMs, cfg, playing, promptAnswer,
+            uid, nowMs, cfg, playing, promptAnswer, originalOk,
             presenceFresh: !!pres && tctvPresence.isFreshPresence(pres, nowMs) && tctvPresence.isTctvStation(pres.station),
             deviceOwner: dev.uid || '', deviceLastMs: dev.lastMs || 0,
             newToken: crypto.randomBytes(12).toString('hex'),
         });
         if (plan.reject) return { ok: false, reason: plan.reason };
-        const base = { uid, potId: pot.potId, ageOk: ageOk === true, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+        const base = { uid, potId: pot.potId, ageOk: ageOk === true, acctCreatedMs: Number.isFinite(createdMs) ? createdMs : 0, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
         if (plan.patch) {
             // Ineligible-by-age accounts still get a watch doc (for the UI) but never accrue seconds.
             const patch = Object.assign({}, plan.patch);
@@ -125,7 +142,7 @@ async function loadEntries(potId, cfg) {
     snap.docs.forEach((d, i) => {
         const w = d.data() || {};
         const u = userSnaps[i];
-        if (!u.exists || logic.isAgentOrBlocked(u.data()) || w.ageOk !== true) return;
+        if (!u.exists || logic.isAgentOrBlocked(u.data()) || !(w.ageOk === true || logic.ageOkAt(w.acctCreatedMs, Date.now(), cfg))) return;
         entries.push({ uid: w.uid, seconds: Math.min(Number(w.seconds) || 0, cfg.perAccountLimitSeconds) });
     });
     return entries;
@@ -134,6 +151,10 @@ async function loadEntries(potId, cfg) {
 // The share plan is frozen in tctv_drip_history before any credit, so a
 // retried tick pays exactly the same shares. Ledger docs stay one per user per pot.
 async function distribute(pot, cfg) {
+    if (DRIP_SATS_PAYOUTS_DISABLED) {
+        console.warn('[tctvDrip] distribute hard-disabled; no sats paid for watch time');
+        return { wait: false, paid: 0, rollover: 0, shares: [], disabled: true, reason: 'hard-disabled' };
+    }
     const potId = pot.potId;
     const histRef = db.collection('tctv_drip_history').doc(potId);
     let hist = (await histRef.get()).data() || null;
@@ -187,15 +208,17 @@ async function refreshProjections(potId, cfg) {
         // Age-ok non-blocked watchers get their projected sats (0 if still under
         // the 30-minute qualify bar). Everyone else gets 0 so the UI never keeps
         // a stale number from an earlier pot state.
-        const sats = (uid && w.ageOk === true && byUid.has(uid)) ? (byUid.get(uid) || 0) : 0;
+        const sats = (uid && byUid.has(uid)) ? (byUid.get(uid) || 0) : 0;
         const prev = Number(w.projectedShareSats);
         const prevWait = w.projectedShareWaiting === true;
-        if (prev === sats && prevWait === plan.waiting && Number(w.projectedSharePot) === Number(cfg.targetSats)) continue;
+        if (prev === sats && prevWait === plan.waiting && Number(w.projectedSharePot) === Number(cfg.targetSats) && Number(w.qualifySeconds) === Number(cfg.minQualifySeconds)) continue;
         batch.set(doc.ref, {
             projectedShareSats: sats,
             projectedShareWaiting: plan.waiting === true,
             projectedSharePot: Math.floor(cfg.targetSats),
             projectedShareAtMs: nowMs,
+            // Lets the UI say how much longer until this viewer qualifies for a share.
+            qualifySeconds: Math.floor(cfg.minQualifySeconds),
         }, { merge: true });
         n++;
         if (n >= 400) await commit();
@@ -206,6 +229,16 @@ async function refreshProjections(potId, cfg) {
 async function runTick() {
     const { cfg, raw } = await loadConfig();
     const nowMs = Date.now();
+    if (await killSwitch.isOffline(db)) {
+        console.warn('[tctvDrip] tick skipped: kill switch on');
+        return;
+    }
+    // Leave existing pot docs and balances untouched. Do not accrue, reserve,
+    // distribute, or open a next pot while sats payouts are hard-disabled.
+    if (DRIP_SATS_PAYOUTS_DISABLED) {
+        console.warn('[tctvDrip] tick: sats payouts hard-disabled; pot left as-is');
+        return;
+    }
     const potRef = POT_REF();
     let pot = (await potRef.get()).data() || null;
     if (!pot || !pot.potId) {
@@ -299,4 +332,4 @@ const tctvDripTick = onSchedule({ schedule: 'every 1 minutes', timeZone: 'UTC', 
     try { await runTick(); } catch (e) { console.error('[tctvDrip] tick', e && e.message); }
 });
 
-module.exports = { tctvDripCheckin, tctvDripTick, _runTick: runTick };
+module.exports = { tctvDripCheckin, tctvDripTick, _runTick: runTick, DRIP_SATS_PAYOUTS_DISABLED: DRIP_SATS_PAYOUTS_DISABLED, _distribute: distribute };
