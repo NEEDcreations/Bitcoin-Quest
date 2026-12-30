@@ -16,7 +16,7 @@ function test(name, fn) {
 const privacy = read('privacy.html');
 
 // Insurance/Legal text, verbatim. Link tags are stripped before comparing.
-const LEGAL_TEXT = "We show ads only to users, including guests, who have confirmed they are 18 or older. We never show ads to Kids or Classroom accounts. We don't sell personal information for money. When Google AdSense shows you an ad, Google may collect cookie and device identifiers, which some state laws, including California's, may treat as 'sharing' for cross-context behavioral advertising. We don't show A-ADS ads to users who opt out or whose browser sends a Global Privacy Control signal. You can opt out of this sharing at any time with the Your Privacy Choices link at the bottom of every page. We also honor Global Privacy Control (GPC) signals from your browser as an opt-out. When you opt out, you'll see only non-personalized ads. You can also manage Google's ad personalization in Google's Ads Settings. We don't knowingly sell or share personal information of anyone under 18. We don't currently show ads in the EEA, UK or Switzerland.";
+const LEGAL_TEXT = "We show ads only to accounts signed in with a login method that have confirmed they are 18 or older, and guests (including username-only accounts) who tapped \"I'm 18+\". We never show ads to Kids or Classroom accounts. Ads can appear on Home (in the main column, or in the right side rail on wide screens), the Learn hub, and the Proof of Play arcade. We don't sell personal information for money. When Google AdSense shows you an ad, Google may collect cookie and device identifiers, which some state laws, including California's, may treat as 'sharing' for cross-context behavioral advertising. We don't show A-ADS ads to users who opt out or whose browser sends a Global Privacy Control signal. You can opt out of this sharing at any time with the Your Privacy Choices link at the bottom of every page. We also honor Global Privacy Control (GPC) signals from your browser as an opt-out. If you opt out, or your browser sends a Global Privacy Control signal, we do not show you ads. We don't knowingly sell or share personal information of anyone under 18. We don't currently show ads in the EEA, UK or Switzerland.";
 function plain(html) { return html.replace(/<[^>]+>/g, ''); }
 function adsSection() {
     const start = privacy.indexOf('<h2 id="advertising">Advertising</h2>');
@@ -40,9 +40,9 @@ test('the section carries the Insurance/Legal text verbatim', function () {
     assert.strictEqual(privacy.split("We don't show A-ADS ads to users who opt out or whose browser sends a Global Privacy Control signal.").length, 3);
 });
 
-test('the section links Google Ads Settings and nothing else from the old draft', function () {
+test('the section drops the Google Ads Settings link while AdSense is unapproved, and nothing else from the old draft', function () {
     const s = adsSection();
-    assert.ok(s.includes('href="https://adssettings.google.com"'));
+    assert.ok(!s.includes('href="https://adssettings.google.com"'));
     assert.ok(!s.includes('youronlinechoices.eu'));
     const links = s.match(/<a [^>]*>/g) || [];
     links.forEach(function (a) { assert.ok(a.includes('rel="noopener"') || a.includes('href="#'), a); });
@@ -86,21 +86,56 @@ test('no line still says the Site has no ad networks or ad cookies', function ()
     assert.ok(!privacy.includes('we do not share it for cross-context behavioral advertising'));
 });
 
-test('reworded lines match ads.js: 18+ only, AdSense plus A-ADS, ad cookies', function () {
-    assert.ok(privacy.includes('We use two ad networks, Google AdSense and A-ADS, only for signed-in users or guests who have confirmed they are 18 or older'));
-    assert.ok(privacy.includes('Google AdSense and A-ADS show ads only to signed-in users or guests who have confirmed they are 18 or older, and they can use their own ad and measurement cookies'));
-    assert.ok(privacy.includes('<li>Advertising or marketing cookies of our own. When Google AdSense or A-ADS shows an ad'));
+test('reworded lines match ads.js: 18+ only, username-only accounts are guests, ad cookies', function () {
+    const who = 'accounts signed in with a login method that have confirmed they are 18 or older, and guests (including username-only accounts) who tapped "I\'m 18+"';
+    assert.ok(privacy.includes('We use ad networks, A-ADS today and Google AdSense if Google approves the Site, only for ' + who));
+    assert.ok(privacy.includes('A-ADS, and Google AdSense if Google approves the Site, show ads only to ' + who + ', and they can use their own ad and measurement cookies'));
+    assert.ok(privacy.includes('<li>Advertising or marketing cookies of our own. When A-ADS, or Google AdSense if Google approves the Site, shows an ad'));
     assert.ok(privacy.includes('<li>Cross-site tracking cookies of our own</li>'));
+    assert.ok(!privacy.includes('signed-in users or guests who have confirmed they are 18 or older'));
 });
 
-test('the ad-free group is 20% and the section names the storage keys', function () {
-    const sec = adsSection();
-    assert.ok(sec.includes('about 20% of eligible users are placed in an ad-free group'));
-    ['bq_ads_device', 'bq_ads_agg_today', 'bq_ads_agg_yday'].forEach(function (k) { assert.ok(sec.includes('<code>' + k + '</code>'), k); });
-    assert.ok(sec.indexOf('Advertising and your choices.') < sec.indexOf('Ad-free group.'));
-    assert.ok(privacy.includes('<code>bq_ads_device</code> is a random device id used only to place this device in or out of the ad-free group'));
-    const storage = privacy.slice(privacy.indexOf('<h3>Browser localStorage</h3>'), privacy.indexOf('<h3>Service Worker Cache</h3>'));
-    assert.ok(storage.includes('bq_ads_device'));
+test('the ended 20% ad-free group is gone from the policy', function () {
+    assert.ok(!privacy.includes('ad-free group'));
+    assert.ok(!privacy.includes('about 20% of eligible users'));
+    ['bq_ads_device', 'bq_ads_agg_today', 'bq_ads_agg_yday'].forEach(function (k) { assert.ok(!privacy.includes(k), k); });
+    assert.ok(!privacy.includes('The random ad device id described below'));
+});
+
+test('ads.js no longer writes bq_ads_device or bq_ads_agg_* while the holdout is 0, and clears old values', function () {
+    const ads = read('ads.js');
+    assert.ok(/var HOLDOUT_PCT = 0;/.test(ads), 'live holdout default is 0');
+    assert.ok(ads.includes("if (holdoutPct() === 0) return 'dev:none';"), 'no device id without a session at 0%');
+    assert.ok(ads.includes("if (holdoutPct() === 0 || (group !== 'holdout' && group !== 'ads')) {"), 'no aggregate writes at 0%');
+    assert.ok(ads.includes('clearEndedHoldoutStorage();'), 'boot clears stale keys');
+    ['DEVICE_KEY', 'AGG_TODAY_KEY', 'AGG_YDAY_KEY'].forEach(function (k) {
+        assert.ok(ads.includes('localStorage.removeItem(' + k + ');'), k);
+    });
+    // Guest choice from #598 is untouched.
+    assert.ok(ads.includes("var GUEST_CHOICE_KEY = 'bq_ads_guest_choice';"));
+    assert.ok(privacy.includes('<code>bq_ads_guest_choice</code>'));
+});
+
+test('the policy does not promise non-personalized ads or Google ad settings while AdSense is unapproved', function () {
+    assert.ok(/var ADSENSE_APPROVED = false;/.test(read('ads.js')), 'AdSense still unapproved');
+    assert.ok(!privacy.includes('non-personalized'));
+    assert.ok(!privacy.includes('adssettings.google.com'));
+    assert.strictEqual(privacy.split('If you opt out, or your browser sends a Global Privacy Control signal, we do not show you ads.').length, 3);
+    assert.ok(privacy.includes('Google AdSense is not approved for the Site yet, so it is not loaded.'));
+    assert.ok(privacy.includes('Today every ad spot uses A-ADS, because Google AdSense is not approved for the Site yet and is not loaded.'));
+});
+
+test('placements are described as Home, the Learn hub, and the Proof of Play arcade', function () {
+    const ads = read('ads.js');
+    const allowed = ads.slice(ads.indexOf('var ALLOWED_SURFACES'), ads.indexOf('};', ads.indexOf('var ALLOWED_SURFACES')));
+    ['home', 'learning-quests', 'proof-of-play', 'arcade'].forEach(function (k) { assert.ok(allowed.includes(k), k); });
+    assert.ok(!privacy.includes('home, Learn, and arcade'));
+    const places = 'Home (in the main column, or in the right side rail on wide screens), the Learn hub, and the Proof of Play arcade';
+    assert.ok(privacy.split(places).length >= 4, 'placements named in the table and both choices paragraphs');
+});
+
+test('Last updated is December 30, 2026', function () {
+    assert.ok(privacy.includes('<p class="subtitle">Last updated: December 30, 2026</p>'));
 });
 
 test('S20 Sale and share uses the same text and drops the [LEGAL REVIEW] draft', function () {
@@ -115,7 +150,7 @@ test('Terms 34a no longer says there are no ad cookies and points to Advertising
     const terms = read('terms.html');
     assert.ok(!terms.includes('We do <strong>not</strong> use advertising cookies, cross-site tracking cookies, or third-party analytics'));
     assert.ok(terms.includes('We do <strong>not</strong> set advertising cookies or cross-site tracking cookies of our own'));
-    assert.ok(terms.includes('Google AdSense and A-ADS may set their own ad and measurement cookies only when they show an ad to a signed-in user or a guest who has confirmed they are 18 or older'));
+    assert.ok(terms.includes('Google AdSense and A-ADS may set their own ad and measurement cookies only when they show an ad to an account signed in with a login method that has confirmed they are 18 or older, or to a guest (including a username-only account) who tapped "I\'m 18+"'));
     assert.ok(terms.includes('href="/privacy.html#advertising"'));
     assert.ok(terms.includes('We do not set advertising cookies of our own.'));
 });
@@ -124,16 +159,18 @@ test('Section 5 lists Google AdSense and A-ADS as providers', function () {
     const s5 = privacy.slice(privacy.indexOf('<h2>5. Third-Party Services</h2>'), privacy.indexOf('<h2>6. Data Sharing</h2>'));
     assert.ok(s5.includes('<tr><td>Google AdSense</td>'));
     assert.ok(s5.includes('<tr><td>A-ADS</td>'));
-    assert.ok(s5.includes('Ads in the home, Learn, and arcade ad slots, only for signed-in users or guests who have confirmed they are 18 or older. Users who opt out get non-personalized ads only</td>'));
-    assert.ok(s5.includes('Ads in the home, Learn, and arcade ad slots, only for signed-in users or guests who have confirmed they are 18 or older and have not opted out</td>'));
-    assert.ok(!s5.includes('Ads on some Learn and arcade pages'));
-    assert.ok(!s5.includes('An ad on the home page'));
+    assert.ok(s5.includes('Google AdSense is not approved for the Site yet, so it is not loaded.'));
+    assert.ok(s5.includes('only for accounts signed in with a login method that have confirmed they are 18 or older, and guests (including username-only accounts) who tapped "I\'m 18+", and only if they have not opted out'));
+    assert.ok(!s5.includes('Ads in the home, Learn, and arcade ad slots'));
+    assert.ok(!s5.includes('Users who opt out get non-personalized ads only'));
 });
 
-test('the storage list has the ad group count keys', function () {
+test('the storage list no longer has the ad group count keys, and keeps the guest choice key', function () {
     const storage = privacy.slice(privacy.indexOf('<h3>Browser localStorage</h3>'), privacy.indexOf('<h3>Service Worker Cache</h3>'));
-    assert.ok(storage.includes('<code>bq_ads_agg_today</code>'));
-    assert.ok(storage.includes('<code>bq_ads_agg_yday</code>'));
+    assert.ok(!storage.includes('bq_ads_agg_today'));
+    assert.ok(!storage.includes('bq_ads_agg_yday'));
+    assert.ok(!storage.includes('bq_ads_device'));
+    assert.ok(storage.includes('<code>bq_ads_guest_choice</code>'));
 });
 
 test('no email opt-out promise and no sell-for-advertising line remain', function () {
@@ -151,7 +188,7 @@ test('the section adds Premium ad-free and the partner-sites link after the Lega
     assert.ok(legalEnd > 0 && extra > legalEnd);
     assert.ok(sec.includes('href="https://policies.google.com/technologies/partner-sites"'));
     assert.ok(plain(sec).includes('Google explains how it uses this data in How Google uses information from sites or apps that use our services.'));
-    assert.ok(extra < sec.indexOf('Ad-free group.'));
+    assert.ok(sec.indexOf('<strong>Ads for guests') < extra);
 });
 
 test('Terms no longer says it does not sell for advertising', function () {
