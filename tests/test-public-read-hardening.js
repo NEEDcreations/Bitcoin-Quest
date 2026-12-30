@@ -31,9 +31,12 @@ test('app.js only reads its own visits doc, never lists the collection', functio
     reads.forEach(function (r) { assert.ok(/\.doc\(visitorId\)/.test(r), r); });
     assert.ok(/var visitorId = authUser\.uid;/.test(app));
 });
-test('presence needs a session; timechain_viewers is closed', function () {
+test('presence keeps the live one-doc get and blocks listing; timechain_viewers is closed', function () {
+    // Live since f8134acda (Dec 10): profile and leaderboard dots read one presence doc,
+    // and listing the collection is closed. Keep that instead of the older session-only read.
     const pres = rules.slice(rules.indexOf('match /presence/{userId}'), rules.indexOf('match /presence/{userId}') + 400);
-    assert.ok(/allow read: if request\.auth != null;/.test(pres));
+    assert.ok(/allow get: if true;/.test(pres));
+    assert.ok(/allow list: if false;/.test(pres));
     assert.ok(!/allow read: if true;/.test(pres));
     const tv = rules.slice(rules.indexOf('match /timechain_viewers/{stationId}'), rules.indexOf('match /timechain_viewers/{stationId}') + 300);
     assert.ok(/allow read: if false;/.test(tv));

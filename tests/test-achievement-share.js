@@ -123,7 +123,7 @@ test('server profile diff fires only the significant achievements', () => {
     const maxi = share.diffServerProfile({ points: 2016 }, { points: 2140 });
     assert.strictEqual(maxi[0].id, 'rank:maxi');
     assert.strictEqual(share.NOTABLE_RANKS[0].name, 'Maxi');
-    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'Satoshi');
+    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'UTXO Hero');
     const same = share.diffServerProfile({ certPassed_prop: true }, { certPassed_prop: true });
     assert.strictEqual(same.some(function (ev) { return ev.type === 'cert_scholar'; }), false);
     const scholar = share.diffServerProfile({ certPassed_prop: false }, { certPassed_prop: true });
@@ -387,9 +387,12 @@ test('shown marker is an owner string and the worker OG is static', () => {
 test('pages ship one script, one Latest line, and the v2394 cache', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('achievement-share.js?v=20261031_v2447'));
-    assert.ok(html.includes('timechain-tv.js?v=20261105_v2502'));
-    assert.ok(html.includes('features.registry.js?v=20261104_v2482'));
+    assert.ok(html.includes('achievement-share.js?v=20261109_v2536'));
+    assert.ok(!html.includes('achievement-share.js?v=20261031_v2447'));
+    assert.ok(html.includes('timechain-tv.js?v=20261210_v2838'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
+    assert.ok(html.includes('features.registry.js?v=20261210_v2860'));
     const notes = read('patch-notes.html');
     assert.strictEqual((notes.match(/Latest:/g) || []).length, 0);
     assert.ok(!notes.includes('Latest: ' + STREAKS_NOTE));
@@ -399,7 +402,8 @@ test('pages ship one script, one Latest line, and the v2394 cache', () => {
     assert.ok(!notes.includes('Latest: ' + SHARE_NOTE));
     assert.ok(!notes.includes('Latest: Inventory explains'));
 
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2455'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2692'"));
+    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2455'"));
     assert.ok(!read('sw.js').includes('btc-archive-v2438'));
     assert.ok(!read('sw.js').includes('btc-archive-v2437'));
     assert.ok(!read('sw.js').includes('btc-archive-v2436'));
