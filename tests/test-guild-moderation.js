@@ -264,8 +264,14 @@ async function main() {
         assert.strictEqual(r[0].reporterUid, 'h1');
         assert.strictEqual(r[0].status, 'pending');
         assert.strictEqual(rows(w, 'admin_notifications/').length, 1);
-        for (let i = 0; i < 9; i++) await w.call('h1', { action: 'reportGuild', guildId: gid, field: 'symbol', reason: 'other' });
-        await rejects(w.call('h1', { action: 'reportGuild', guildId: gid, field: 'symbol', reason: 'other' }), 'resource-exhausted');
+        // Different targets each time, since the same target is deduped for 24 hours.
+        const others = [];
+        for (let i = 2; i < 12; i++) {
+            w.store['users/L' + i] = user('lead' + i, 'cyber_hornets');
+            others.push(await makeGuild(w, 'L' + i, 'Vault Number ' + ['Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven'][i - 2]));
+        }
+        for (let i = 0; i < 9; i++) await w.call('h1', { action: 'reportGuild', guildId: others[i], field: 'symbol', reason: 'other' });
+        await rejects(w.call('h1', { action: 'reportGuild', guildId: others[9], field: 'symbol', reason: 'other' }), 'resource-exhausted');
         assert.strictEqual(rows(w, 'reports/').length, 10);
     });
 
@@ -332,9 +338,126 @@ async function main() {
         const mail = alerts.buildAlertEmail({ source: 'guild_chat', reason: 'spam', messageText: 'x'.repeat(200) + ' bob@example.com', reporterUid: 'reporter12345', reportedUid: 'reported12345' }, 'report12345');
         assert.strictEqual(mail.to, 'info.603btc@gmail.com');
         assert.ok(mail.text.indexOf('reporter12345') === -1 && mail.text.indexOf('reported12345') === -1 && mail.text.indexOf('report12345') === -1);
-        assert.ok(mail.text.indexOf('Admin queue: https://bitcoineducation.quest/') !== -1);
+        assert.ok(mail.text.indexOf('Admin queue: https://console.firebase.google.com/project/bitcoin-education-archive/firestore/databases/-default-/data/~2Freports') !== -1);
         const snip = mail.text.split('Snippet: ')[1].split('\n')[0];
         assert.ok(snip.length <= 83, 'snippet ' + snip.length);
+    });
+
+    await test('L1 blocked names: punctuation such as ! cannot hide mod; Modern stays allowed', function () {
+        ['mod!', 'Mod!', 'M0D!', 'mods!', 'mod!s', 'Mod! Squad', 'bitcoin!quest', '603!btc'].forEach(function (n) {
+            assert.strictEqual(guildsLib.validateName(n).ok, false, n);
+        });
+        ['Modern', 'Modern Art', 'model', 'Modest'].forEach(function (n) { assert.strictEqual(guildsLib.validateName(n).ok, true, n); });
+    });
+
+    await test('M2 guild chat delete: an Officer cannot remove the Leader message; the Leader and the author can', async function () {
+        const w = world(hornets(4));
+        const gid = await makeGuild(w, 'h0');
+        await addMember(w, gid, 'h0', 'h1');
+        await w.call('h0', { action: 'promote', guildId: gid, uid: 'h1' });
+        await addMember(w, gid, 'h0', 'h2');
+        const lead = await send(w, 'h0', 'leader note');
+        await rejects(w.call('h1', { action: 'deleteMessage', guildId: gid, msgId: lead.id }), 'permission-denied', /Leader/);
+        assert.strictEqual(msgs(w, gid).length, 1);
+        await w.call('h0', { action: 'deleteMessage', guildId: gid, msgId: lead.id });
+        assert.strictEqual(msgs(w, gid).length, 0);
+        // A Leader who steps down can still remove their own earlier message.
+        const own = await send(w, 'h0', 'leader again');
+        await w.call('h0', { action: 'handoff', guildId: gid, uid: 'h1' });
+        await w.call('h0', { action: 'deleteMessage', guildId: gid, msgId: own.id });
+        assert.strictEqual(msgs(w, gid).length, 0);
+    });
+
+    await test('L5 hide and unhide write guild_audit rows with the admin uid and time', async function () {
+        const w = world(hornets(1));
+        const gid = await makeGuild(w, 'h0', 'Audit Me');
+        await w.call('adm1', { action: 'hide', guildId: gid }, ADMIN);
+        await w.call('adm1', { action: 'unhide', guildId: gid }, ADMIN);
+        const a = rows(w, 'guild_audit/');
+        assert.deepStrictEqual(a.map(function (r) { return r.action; }).sort(), ['hide', 'unhide']);
+        a.forEach(function (r) { assert.strictEqual(r.uid, 'adm1'); assert.strictEqual(typeof r.atMs, 'number'); assert.strictEqual(r.guildId, gid); });
+    });
+
+    await test('L6 unhide: a saved name taken meanwhile is not restored; symbol and description are', async function () {
+        const w = world(hornets(3));
+        const gid = await makeGuild(w, 'h0', 'Old Name');
+        await w.call('adm1', { action: 'hide', guildId: gid }, ADMIN);
+        await w.call('h0', { action: 'edit', guildId: gid, name: 'Fresh Name', symbol: guildsLib.SYMBOLS[2] });
+        // The rename while hidden released "Old Name"; here another guild takes "Fresh Name".
+        const key = 'guild_names/cyber_hornets__' + require('../functions/src/reservedNames').foldName('Fresh Name');
+        delete w.store[key];
+        w.store[key] = { guildId: 'otherguild', faction: 'cyber_hornets' };
+        const out = await w.call('adm1', { action: 'unhide', guildId: gid }, ADMIN);
+        const g = w.guild(gid);
+        assert.strictEqual(g.hidden, false);
+        assert.strictEqual(g.name, 'Guild under review');
+        assert.strictEqual(g.symbol, guildsLib.SYMBOLS[2]);
+        assert.strictEqual(g.description, 'Stack and learn.');
+        assert.strictEqual(out.nameKept, true);
+        assert.ok(/another guild/.test(out.message));
+        assert.strictEqual(w.store[key].guildId, 'otherguild');
+        assert.strictEqual(rows(w, 'guild_audit/').filter(function (r) { return r.action === 'unhide' && r.nameKept === true; }).length, 1);
+    });
+
+    await test('L2 dedupe: the same reporter and guild field or message within 24 hours is refused with Already reported', async function () {
+        const w = world(hornets(3));
+        const gid = await makeGuild(w, 'h0');
+        await addMember(w, gid, 'h0', 'h1');
+        await w.call('h1', { action: 'reportGuild', guildId: gid, field: 'name', reason: 'spam' });
+        await rejects(w.call('h1', { action: 'reportGuild', guildId: gid, field: 'name', reason: 'spam' }), 'already-exists', /Already reported/);
+        await w.call('h1', { action: 'reportGuild', guildId: gid, field: 'symbol', reason: 'spam' });
+        const m = await send(w, 'h0', 'hello there');
+        await w.call('h1', { action: 'reportMessage', guildId: gid, msgId: m.id, reason: 'spam' });
+        await rejects(w.call('h1', { action: 'reportMessage', guildId: gid, msgId: m.id, reason: 'spam' }), 'already-exists', /Already reported/);
+        assert.strictEqual(rows(w, 'reports/').length, 3);
+        w.tick(24 * 60 * 60 * 1000 + 1000);
+        await w.call('h1', { action: 'reportGuild', guildId: gid, field: 'name', reason: 'spam' });
+        assert.strictEqual(rows(w, 'reports/').length, 4);
+    });
+
+    await test('M1a profile report: server action, 10 per day cap, dedupe per reporter and profile, works before launch', async function () {
+        const users = hornets(3);
+        users.t1 = user('target one', 'honey_badgers');
+        const w = world(users, { now: guildsLib.LAUNCH_MS - 2 * 24 * 60 * 60 * 1000 });
+        const out = await w.call('h0', { action: 'reportProfile', reportedUid: 't1', reason: 'spam' });
+        assert.strictEqual(out.reported, true);
+        const r = rows(w, 'reports/');
+        assert.strictEqual(r.length, 1);
+        assert.strictEqual(r[0].reporterUid, 'h0');
+        assert.strictEqual(r[0].reportedUid, 't1');
+        assert.strictEqual(r[0].reportedName, 'target one');
+        assert.strictEqual(r[0].status, 'pending');
+        assert.strictEqual(r[0].serverWritten, true);
+        await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 't1', reason: 'scam' }), 'already-exists', /Already reported/);
+        await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 'h0', reason: 'spam' }), 'invalid-argument');
+        await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 't1', reason: 'nope' }), 'invalid-argument');
+        await rejects(w.h.guildAction({ action: 'reportProfile', reportedUid: 't1', reason: 'spam' }, {}), 'unauthenticated');
+        // Daily cap: 10 a day across hours.
+        const w2 = world(users);
+        for (let i = 0; i < 10; i++) {
+            const t = 'tg' + i;
+            w2.store['users/' + t] = user('t' + i, 'honey_badgers');
+            await w2.call('h0', { action: 'reportProfile', reportedUid: t, reason: 'spam' });
+            if (i === 4) w2.tick(61 * 60 * 1000);
+        }
+        w2.store['users/tgX'] = user('tx', 'honey_badgers');
+        w2.tick(61 * 60 * 1000);
+        await rejects(w2.call('h0', { action: 'reportProfile', reportedUid: 'tgX', reason: 'spam' }), 'resource-exhausted');
+        assert.strictEqual(rows(w2, 'reports/').length, 10);
+        w2.tick(24 * 60 * 60 * 1000);
+        await w2.call('h0', { action: 'reportProfile', reportedUid: 'tgX', reason: 'spam' });
+        assert.strictEqual(rows(w2, 'reports/').length, 11);
+    });
+
+    await test('M1a client and rules: profile reports go through guildAction; clients cannot create reports', function () {
+        ['messaging.js', 'bundle.src.js'].forEach(function (f) {
+            const js = fs.readFileSync(path.join(root, f), 'utf8');
+            assert.strictEqual(js.indexOf("db.collection('reports').add("), -1, f);
+            assert.ok(js.indexOf("action: 'reportProfile'") !== -1, f);
+        });
+        const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+        const block = rules.slice(rules.indexOf('match /reports/{reportId} {'), rules.indexOf('match /report_dedupe/'));
+        assert.ok(block.indexOf('allow create, update, delete: if false;') !== -1);
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

@@ -309,8 +309,13 @@ async function main() {
         await assertFails(getDoc(doc(adminDb, 'report_alert_state/r1')));
         await assertFails(setDoc(doc(bob, 'report_alert_state/r2'), { status: 'sent' }));
     });
-    await check('reports: profile reports still allowed; clients cannot forge chat, guild or room reports', async function () {
-        await assertSucceeds(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', reportedUid: 'alice', reason: 'spam', status: 'pending' }));
+    await check('reports: no client creates, profile reports included; status and note cannot be set by clients', async function () {
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', reportedUid: 'alice', reason: 'spam', status: 'pending' }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', reportedUid: 'alice', reason: 'spam' }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', reportedUid: 'alice', reason: 'spam', status: 'handled', note: 'x' }));
+        await assertFails(addDoc(collection(adminDb, 'reports'), { reporterUid: 'admin', reportedUid: 'alice', reason: 'spam', status: 'pending' }));
+        await assertFails(setDoc(doc(bob, 'report_dedupe/bob__profile_alice'), { reporterUid: 'bob' }));
+        await assertFails(getDoc(doc(bob, 'report_dedupe/bob__profile_alice')));
         await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', source: 'guild', guildId: 'g1', guildField: 'name' }));
         await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', source: 'faction_chat', messageId: 'm1' }));
         await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', serverWritten: true }));

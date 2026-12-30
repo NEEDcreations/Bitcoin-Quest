@@ -981,9 +981,13 @@ function createFactionChatHandlers(deps) {
             let ctx = [];
             try { ctx = chatReports.contextOf(((await t.get(msgs.orderBy('atMs', 'desc').limit(chatReports.CONTEXT_MESSAGES))) || {}).docs || []); } catch (e) { ctx = []; }
             const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const ddRef = chatReports.dedupeRef(db, uid, 'factionmsg_' + faction + '_' + mid);
+            const ddSnap = await t.get(ddRef);
             const now = nowMs();
+            if (chatReports.dedupeActive(ddSnap && ddSnap.exists ? (ddSnap.data() || {}) : null, now)) throw fail('already-exists', 'Already reported');
             const plan = chatReports.planReportRate(snapData(rateSnap), now);
             if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            t.set(ddRef, chatReports.dedupeRow(uid, now, expireAt(now + 24 * 60 * 60 * 1000 + 60000)));
             const ref = db.collection('reports').doc();
             reportId = ref.id;
             snippetText = typeof m.text === 'string' ? m.text : '';
@@ -994,7 +998,7 @@ function createFactionChatHandlers(deps) {
                 reporterUid: uid, reporterName: safeUsername(c.user), reason: reason, note: chatReports.cleanNote(data.note),
                 messageText: snippetText.slice(0, MSG_MAX), contextMessages: ctx, contextCount: ctx.length,
             }, now, stamp());
-            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
             t.set(ref, saved);
             t.set(db.collection('admin_notifications').doc(), chatReports.notification(saved, ref.id, stamp()));
         });

@@ -1322,6 +1322,35 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
     await clearArticleXpUid(db, batcher, uid, documentIdField);
     await dropPendingCipherReveals(db, batcher, uid, documentIdField);
 
+    // Reports stay for moderation, but the deleted account's uid and name
+    // are replaced on reports it filed and reports about it. Its report
+    // rate row and dedupe markers go too. reports is retained, so these
+    // writes use a batch directly instead of the batcher.
+    {
+        const scrub = new Map();
+        const filed = await collectDocs(db.collection('reports').where('reporterUid', '==', uid), documentIdField);
+        filed.forEach(function (doc) { scrub.set(doc.ref.path, { ref: doc.ref, patch: { reporterUid: DELETED_LABEL, reporterName: DELETED_LABEL } }); });
+        const about = await collectDocs(db.collection('reports').where('reportedUid', '==', uid), documentIdField);
+        about.forEach(function (doc) {
+            const prev = scrub.get(doc.ref.path);
+            const patch = { reportedUid: DELETED_LABEL, reportedName: DELETED_LABEL };
+            if (prev) Object.assign(prev.patch, patch);
+            else scrub.set(doc.ref.path, { ref: doc.ref, patch: patch });
+        });
+        const marks = await collectDocs(db.collection('report_dedupe').where('reporterUid', '==', uid), documentIdField);
+        const rateRef = db.collection('rate_limits').doc('report_' + uid);
+        const rateSnap = await rateRef.get();
+        if (scrub.size || marks.length || (rateSnap && rateSnap.exists)) {
+            let batch = db.batch();
+            let n = 0;
+            const flush = async function () { if (n) { await batch.commit(); batch = db.batch(); n = 0; } };
+            for (const item of scrub.values()) { batch.update(item.ref, item.patch); n++; if (n >= 400) await flush(); }
+            for (let i = 0; i < marks.length; i++) { batch.delete(marks[i].ref); n++; if (n >= 400) await flush(); }
+            if (rateSnap && rateSnap.exists) { batch.delete(rateRef); n++; }
+            await flush();
+        }
+    }
+
     let deletedDocs = 0;
     for (let i = 0; i < DELETION_QUERIES.length; i++) {
         const q = DELETION_QUERIES[i];

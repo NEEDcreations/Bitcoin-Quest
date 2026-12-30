@@ -221,9 +221,15 @@ function rows(w, prefix) { return Object.keys(w.store).filter(function (k) { ret
 
     await test('faction chat report: rate limit 10 per hour, shared with guild reports; refused reports write nothing', async function () {
         const w = world();
-        const id = await post(w, 'memHornet1', HB, 'again');
-        for (let i = 0; i < 10; i++) await w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: id, reason: 'spam' });
-        await rejects(w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: id, reason: 'spam' }), 'resource-exhausted');
+        // Different messages each time, since the same message is deduped for 24 hours.
+        const ids = [];
+        for (let i = 0; i < 11; i++) {
+            const id = 'seedmsg' + i;
+            w.store['faction_chats/' + HB + '/messages/' + id] = { uid: 'memHornet1', name: 'MemberHornet', text: 'again ' + i, atMs: JAN10 - 1000 };
+            ids.push(id);
+        }
+        for (let i = 0; i < 10; i++) await w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: ids[i], reason: 'spam' });
+        await rejects(w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: ids[10], reason: 'spam' }), 'resource-exhausted');
         assert.strictEqual(rows(w, 'reports/').length, 10);
     });
 
@@ -231,6 +237,17 @@ function rows(w, prefix) { return Object.keys(w.store).filter(function (k) { ret
         const w = world({ seed: { 'users/memHornet1': { username: 'MemberHornet', faction: HB, kidsAccount: true, isKid: true, ageGroup: 'kid' } } });
         await post(w, 'memHornet1', HB, 'hi from a kid');
         assert.strictEqual(msgsOf(w.store, HB).length, 1);
+    });
+
+    await test('L2 faction chat report: the same reporter and message within 24 hours is refused with Already reported', async function () {
+        const w = world();
+        const id = await post(w, 'memHornet1', HB, 'dup me');
+        await w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: id, reason: 'spam' });
+        await rejects(w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: id, reason: 'spam' }), 'already-exists', /Already reported/);
+        assert.strictEqual(rows(w, 'reports/').length, 1);
+        w.setNow(JAN10 + 24 * 60 * 60 * 1000 + 1000);
+        await w.act(ctx('leadHornet'), { action: 'report', faction: HB, msgId: id, reason: 'spam' });
+        assert.strictEqual(rows(w, 'reports/').length, 2);
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

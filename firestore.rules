@@ -1535,14 +1535,14 @@ service cloud.firestore {
     match /reports/{reportId} {
       allow read: if request.auth != null
                   && isAdmin();
-      allow create: if clientWritesOk() && (request.auth != null
-                    && request.resource.data.reporterUid == request.auth.uid)
-                    // Chat, guild and private room reports are written only
-                    // by the server. Clients cannot forge them or their context.
-                    && !request.resource.data.keys().hasAny([
-                         'source', 'contextMessages', 'contextCount', 'serverWritten',
-                         'roomId', 'roomCode', 'roomOwnerUid', 'messageId',
-                         'guildId', 'guildField', 'messageText']);
+      // Every report (profile, chat, guild, private room) is written only by
+      // the server, which applies the per-player report limits.
+      allow create, update, delete: if false;
+    }
+
+    // Report dedupe markers. Server only.
+    match /report_dedupe/{docId} {
+      allow read, write: if false;
     }
 
     // Report alert markers. Server only.

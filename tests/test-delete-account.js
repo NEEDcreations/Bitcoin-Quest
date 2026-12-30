@@ -521,7 +521,7 @@ const RETAINED_KEYS = [
     'cipher_wins/win1',
     'lightning_addresses/addr1',
     'referrals/u1',
-    'reports/rep1',
+
     'satoshiFavor/current/cooldowns/u1_rig1',
 ];
 
@@ -894,6 +894,11 @@ function auth(uid, extras) {
         });
 
         assert.deepStrictEqual(snapshot(db, RETAINED_KEYS), before);
+        // Reports stay, with the deleted account's reporter uid and name anonymized.
+        assert.strictEqual(db.docs.has('reports/rep1'), true);
+        assert.strictEqual(db.docs.get('reports/rep1').reporterUid, '[deleted]');
+        assert.strictEqual(db.docs.get('reports/rep1').reporterName, '[deleted]');
+        assert.strictEqual(db.docs.get('reports/rep1').reason, 'spam');
         ['beats/u1/', 'beats-covers/u1/', 'avatars/u1/'].forEach(function(prefix) {
             assert.ok(bucket.calls.indexOf(prefix) !== -1, prefix);
         });
