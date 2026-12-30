@@ -5,6 +5,7 @@
 // the form fields the player just chose.
 
 const { rewardBlocked } = require('./cipherClaim');
+const kidsAccount = require('../kids-account');
 
 const LEVELS = { beginner: true, intermediate: true, advanced: true };
 const GOALS = { learn: true, teach: true };
@@ -163,6 +164,9 @@ function createHandler(opts) {
             if (accountClosed(user, ledger)) {
                 throw new HttpsError('permission-denied', 'This account cannot find a buddy right now.');
             }
+            if (kidsAccount.isKidsAccount(user)) {
+                throw new HttpsError('permission-denied', 'Find a Buddy is not available on this account.');
+            }
 
             const candidates = [];
             waitSnap.forEach(function (doc) {
@@ -220,6 +224,7 @@ function createHandler(opts) {
                 const otherUser = otherUserSnap.data() || {};
                 const otherLedger = otherLedgerSnap.exists ? (otherLedgerSnap.data() || {}) : {};
                 if (accountClosed(otherUser, otherLedger)) continue;
+                if (kidsAccount.isKidsAccount(otherUser)) continue;
                 if (blockedEitherWay(user, otherUser, uid, c.uid)) continue;
                 chosen = {
                     uid: c.uid,

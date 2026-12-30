@@ -8,6 +8,33 @@
 var COLLECTION = 'buddy_pool';
 var MATCH_COLLECTION = 'buddy_matches';
 
+var BUDDY_KIDS_MSG = 'Find a Buddy is not available on Kids accounts.';
+
+function buddyKidsAccount(user) {
+    if (window.bqKidsAccount && typeof window.bqKidsAccount.isKidsAccount === 'function') {
+        return !!window.bqKidsAccount.isKidsAccount(user);
+    }
+    if (!user) return false;
+    if (user.isMinor === true || user.under13 === true) return true;
+    if (user.kids === true || user.isKids === true || user.kidsMode === true) return true;
+    var band = String(user.ageBand || user.age_band || '').toLowerCase();
+    if (band === 'under13' || band === 'minor' || band === 'child' || band === 'kids' || band === 'kid') return true;
+    var label = String(user.accountType || user.planType || user.plan || user.role || user.mode || '').toLowerCase();
+    return label === 'kids' || label === 'kid' || label === 'child' || label === 'family-child' || label === 'minor';
+}
+
+function buddyCurrentUser() {
+    return (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+}
+
+function buddyKidsBlocked() {
+    return buddyKidsAccount(buddyCurrentUser());
+}
+
+function buddyKidsRefuse() {
+    if (typeof showToast === 'function') showToast(BUDDY_KIDS_MSG);
+}
+
 window.showBuddyFinder = function() {
     var auth = typeof firebase !== 'undefined' ? firebase.auth() : null;
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
@@ -15,10 +42,10 @@ window.showBuddyFinder = function() {
         else if (typeof showToast === 'function') showToast('🔒 Sign in to find a Bitcoin Buddy');
         return;
     }
-
     var uid = auth.currentUser.uid;
     var _db = firebase.firestore();
 
+    function continueBuddyFinder() {
     // Check for existing match first
     _db.collection(MATCH_COLLECTION).where('user1.uid', '==', uid).limit(1).get().then(function(snap1) {
         if (!snap1.empty) { _showExistingMatch(snap1.docs[0], uid); return; }
@@ -31,6 +58,26 @@ window.showBuddyFinder = function() {
             }).catch(function() { _showFreshBuddyForm(); });
         }).catch(function() { _showFreshBuddyForm(); });
     }).catch(function() { _showFreshBuddyForm(); });
+    }
+
+    if (buddyKidsBlocked()) {
+        buddyKidsRefuse();
+        return;
+    }
+    _db.collection('users').doc(uid).get().then(function(doc) {
+        var profile = doc && doc.exists ? doc.data() : buddyCurrentUser();
+        if (buddyKidsAccount(profile)) {
+            buddyKidsRefuse();
+            return;
+        }
+        continueBuddyFinder();
+    }).catch(function() {
+        if (buddyKidsBlocked()) {
+            buddyKidsRefuse();
+            return;
+        }
+        continueBuddyFinder();
+    });
 };
 
 var BUDDY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -280,6 +327,13 @@ window.submitBuddyRequest = async function() {
     btn.disabled = true;
     btn.textContent = '🔍 Searching for a match...';
 
+    if (buddyKidsBlocked()) {
+        btn.disabled = false;
+        btn.textContent = '🤝 Find My Buddy';
+        buddyKidsRefuse();
+        return;
+    }
+
     var uid = _auth.currentUser.uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Bitcoiner';
     var level = window._buddyLevel || 'beginner';
@@ -392,10 +446,15 @@ window.submitBuddyRequest = async function() {
 
 // Inject Buddy button into Global Chat header
 function injectBuddyButton() {
+    var existing = document.getElementById('buddyBtn');
+    if (buddyKidsBlocked()) {
+        if (existing && existing.remove) existing.remove();
+        return;
+    }
     var chatHub = document.querySelector('#globalChatMessages');
     if (!chatHub) return;
     var parent = chatHub.parentElement;
-    if (!parent || document.getElementById('buddyBtn')) return;
+    if (!parent || existing) return;
 
     // Find the chat header area
     var header = parent.querySelector('div[style*="border-bottom"]') || parent.firstElementChild;
@@ -422,7 +481,7 @@ if (_origRenderChat2) {
 // MutationObserver for dynamic injection
 if (typeof MutationObserver !== 'undefined') {
     var buddyObs = new MutationObserver(function() {
-        if (document.getElementById('globalChatMessages') && !document.getElementById('buddyBtn')) {
+        if (document.getElementById('globalChatMessages')) {
             injectBuddyButton();
         }
     });
@@ -438,6 +497,7 @@ var BUDDY_ALERT_COUNT_KEY = 'btc_buddy_alert_count';
 function checkBuddyPoolAlert() {
     // Don't alert if user isn't signed in
     if (typeof firebase === 'undefined' || !firebase.auth || !firebase.auth().currentUser) return;
+    if (buddyKidsBlocked()) return;
     var uid = firebase.auth().currentUser.uid;
 
     // Rate limit: only show every 3 sessions
