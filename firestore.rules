@@ -653,10 +653,13 @@ service cloud.firestore {
     // Never contains email, known_ips, fingerprint, or financial fields.
     // =============================================
     match /public_profiles/{uid} {
-      // Any authenticated user (incl. anonymous) can read any public profile.
+      // Any authenticated user (incl. anonymous) can open one public profile.
+      // Lists are for username lookups only. The app never asks for more than 10,
+      // so a query with no limit or a bigger one is refused.
       // Writes are admin-SDK only (syncPublicProfile trigger). usernameNeedsRepick
       // cannot be set or cleared here either, because no client write is allowed.
-      allow read: if request.auth != null;
+      allow get: if request.auth != null;
+      allow list: if request.auth != null && request.query.limit <= 10;
       allow write: if false;
     }
 

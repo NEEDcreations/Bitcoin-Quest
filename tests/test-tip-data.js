@@ -280,11 +280,13 @@ function pvpRow(username, addr) {
     return c.innerHTML;
 }
 [['leaderboard', lbRow], ['PvP', pvpRow]].forEach(function(row) {
-    test(row[0] + ' tip data round-trips odd names and addresses', function() {
+    test(row[0] + ' tip data round-trips odd names and never carries an address', function() {
         NAMES.concat([ADDR]).forEach(function(name) {
             const html = row[1](name, ADDR);
             const tag = tipAttr(html);
-            const o = checkData(tag.attrs['data-tip-action'], name, ADDR);
+            const o = checkData(tag.attrs['data-tip-action'], name);
+            assert.strictEqual(o.lightningAddress, undefined, 'no address in the row');
+            if (name !== ADDR) assert.strictEqual(html.indexOf(ADDR), -1, 'address not on the page');
             assert.strictEqual(o.label, 'Tip ' + name);
             H.handlerTexts(html).forEach(function(h) { assert.strictEqual(h.indexOf('MARKT'), -1, h); assert.strictEqual(h.indexOf('lnbc'), -1, h); });
             assert.ok(/_tipFromEl\(this\)/.test(tag.attrs.onclick || ''), 'tip click reads markup through the shared reader');
@@ -292,15 +294,11 @@ function pvpRow(username, addr) {
                 const t = loadTips(lt[1], lt[2]);
                 clickMarkup(t, tag);
                 assert.strictEqual(t.win._tipOpts.recipientName, name);
-                assert.strictEqual(t.win._tipOpts.lightningAddress, ADDR);
+                assert.strictEqual(t.win._tipOpts.lightningAddress, '');
                 assert.strictEqual(t.win._tipOpts.bolt11, undefined);
                 assert.strictEqual(t.win._tipOpts.fixedAmount, false);
             });
         });
-    });
-    test(row[0] + ' tip data drops a non-text address', function() {
-        const o = JSON.parse(tipAttr(row[1]('Ada', { x: 1 })).attrs['data-tip-action']);
-        assert.strictEqual(o.lightningAddress, '');
     });
 });
 

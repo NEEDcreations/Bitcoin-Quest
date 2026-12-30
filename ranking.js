@@ -8214,7 +8214,6 @@ function _lbUsersFromSnap(doc, period) {
             faction: r.faction || '',
             earnedHidden: certs,
             lastSeen: r.lastSeen || null,
-            lightningAddress: r.lightningAddress || '',
             _rank: r.rank || 0
         };
     });
@@ -8238,7 +8237,6 @@ function _lbYouOutside(users, period) {
         faction: currentUser.faction || '',
         earnedHidden: currentUser.earnedHidden || [],
         lastSeen: currentUser.lastSeen || null,
-        lightningAddress: currentUser.lightningAddress || currentUser.lightning || '',
         _rankLabel: '50+',
         _you: true
     };
@@ -8261,7 +8259,7 @@ function _lbXpRowHtml(d, period, index) {
     if (d.earnedHidden && d.earnedHidden.indexOf('cert_tech') !== -1) certIcons += ' 🛠️';
     var safeId = String(d.id || '').replace(/[^A-Za-z0-9_-]/g, '');
     var _lbName = (typeof d.username === 'string' ? d.username : '') || 'Anon';
-    var _lbTipData = JSON.stringify({ recipientName: _lbName, recipientUid: safeId, lightningAddress: typeof d.lightningAddress === 'string' && d.lightningAddress ? d.lightningAddress : (typeof d.lightning === 'string' ? d.lightning : ''), context: 'leaderboard', label: 'Tip ' + _lbName }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var _lbTipData = JSON.stringify({ recipientName: _lbName, recipientUid: safeId, context: 'leaderboard', label: 'Tip ' + _lbName }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     var _lbNameStyle = d.faction && typeof window._factionNameStyle === 'function' ? window._factionNameStyle(d.faction) : '';
     var peerTag = (window._myPeers && window._myPeers.has(d.id || '')) ? '<span title="Your peer" style="margin-right:2px;">🧡</span>' : '';
     var score = period === 'weekly' ? (d.weeklyXP || 0).toLocaleString() + ' wXP' : period === 'monthly' ? (d.monthlyXP || 0).toLocaleString() + ' mXP' : (d.points || 0).toLocaleString() + ' XP';
@@ -9174,7 +9172,7 @@ function _renderPvpSnapshot(container, doc) {
         var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
         var pvpIcon = wins >= 100 ? '👑' : wins >= 50 ? '🏆' : wins >= 25 ? '🏟️' : wins >= 5 ? '🥊' : '⚔️';
         var record = LbPrefix.pvpRecordText(wins, losses);
-        var _pvpTipData = JSON.stringify({ recipientName: _pvpName, recipientUid: safeId, lightningAddress: typeof p.lightningAddress === 'string' ? p.lightningAddress : '', context: 'pvp', label: 'Tip ' + _pvpName }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        var _pvpTipData = JSON.stringify({ recipientName: _pvpName, recipientUid: safeId, context: 'pvp', label: 'Tip ' + _pvpName }).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         var peerTag = (window._myPeers && window._myPeers.has(safeId)) ? '<span title="Your peer" style="margin-right:2px;">🧡</span>' : '';
         return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '" onclick="showUserProfile(\'' + safeId + '\')" style="cursor:pointer;" title="View profile">' +
             '<span class="lb-rank">' + medal + '</span>' +

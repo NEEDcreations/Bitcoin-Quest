@@ -102,10 +102,11 @@ function domainOfAddress(address) {
     return host;
 }
 
+// Read from the private users doc. The address is never on a public profile.
 async function recipientLightning(recipientUid) {
-    const pub = await db().collection('public_profiles').doc(recipientUid).get();
-    if (!pub.exists) return '';
-    const data = pub.data() || {};
+    const user = await db().collection('users').doc(recipientUid).get();
+    if (!user.exists) return '';
+    const data = user.data() || {};
     return String(data.lightningAddress || data.lightning || data.lnAddress || '').trim().toLowerCase();
 }
 

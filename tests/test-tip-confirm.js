@@ -99,7 +99,7 @@ test('LUD-21 settled verifies, and private or http URLs are refused', () => {
     assert.ok(verify.indexOf('verify-host-mismatch') < verify.indexOf('tryNwc'));
     assert.ok(verify.indexOf('verify-host-blocked') < verify.indexOf('tryNwc'));
     assert.ok(verify.indexOf("'self-tip'") < verify.indexOf('tryLud21'));
-    assert.ok(service.indexOf("collection('public_profiles')") !== -1);
+    assert.ok(service.indexOf("collection('public_profiles')") === -1, 'address comes from the private users doc');
     assert.ok(service.indexOf("collection('tip_hashes')") !== -1);
     assert.ok(service.indexOf('lookupInvoice') !== -1);
     assert.ok(service.indexOf('interpretNwcLookup(invoice, hash)') !== -1);
@@ -173,7 +173,7 @@ test('badge credit requires a server invoice and an allowlisted verify host', ()
     assert.ok(serverAt > 0);
     assert.ok(client.indexOf('opts.bolt11') < serverAt);
     assert.ok(client.includes('confirmTipSent'));
-    assert.ok(client.includes('social tip only'));
+    assert.ok(client.includes('tipServerProblem('));
     const deployed = fs.readFileSync(path.join(__dirname, '..', 'lightning-tips.js'), 'utf8');
     assert.ok(deployed.includes('requestTipInvoice'));
 });

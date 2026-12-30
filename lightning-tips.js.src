@@ -452,7 +452,6 @@ window.showTipOverlay = function(opts) {
     var fixed = opts.fixedAmount;
     var label = opts.label || 'Send Tip';
     var hasBolt11 = !!opts.bolt11;
-    var hasLnAddr = !!opts.lightningAddress;
     var connected = isLnConnected();
 
     var ov = document.createElement('div');
@@ -504,9 +503,6 @@ window.showTipOverlay = function(opts) {
         '<button id="tipPayBtn" onclick="executeTip()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:14px;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;transition:0.2s;touch-action:manipulation;margin-bottom:6px;">⚡ ' + escapeHtml(label) + '</button>' +
 
         '<div id="tipResult" style="margin-top:8px;text-align:center;font-size:0.82rem;"></div>' +
-
-        // LN address info
-        (hasLnAddr ? '<div style="text-align:center;margin-top:8px;font-size:0.72rem;color:var(--text-faint);">Lightning Address: ' + escapeHtml(opts.lightningAddress) + '</div>' : '') +
 
         '<button onclick="this.closest(\'[id=tipOverlay]\').remove()" style="width:100%;padding:9px;background:none;border:none;color:var(--text-faint);font-size:0.82rem;cursor:pointer;font-family:inherit;margin-top:6px;">Cancel</button>' +
     '</div>';
@@ -578,6 +574,21 @@ function _tipResetBtn(btn, opts) {
     btn.textContent = '\u26a1 ' + (opts.label || 'Send Tip');
     btn.disabled = false;
 }
+
+// Plain words for a failed requestTipInvoice. Null means the player has no
+// Lightning Address, so the caller shows the invite instead.
+function tipServerProblem(err, name) {
+    var code = String((err && err.code) || '').replace(/^functions\//, '');
+    var msg = String((err && err.message) || '');
+    var who = name || 'This user';
+    if (/has no Lightning address/i.test(msg)) return null;
+    if (/not on the tip list/i.test(msg)) return { text: who + '\'s wallet can\'t take tips here yet. Message them to ask for an invoice.', dm: true };
+    if (code === 'unauthenticated' || /sign in/i.test(msg)) return { text: 'Sign in to send a tip.' };
+    if (/could not reach that wallet/i.test(msg)) return { text: 'Could not reach ' + who + '\'s wallet. No payment was sent. Try again in a bit.' };
+    if (msg && (code === 'invalid-argument' || code === 'resource-exhausted' || code === 'unavailable')) return { text: msg };
+    return { text: 'This tip could not be sent. No payment was made. Try again later.' };
+}
+window._tipServerProblem = tipServerProblem;
 
 function _tipVerifyFailed(res, btn, opts) {
     res.innerHTML = '<span style="color:#ef4444;">' + TIP_VERIFY_ERROR + '</span>';
@@ -659,6 +670,7 @@ window.executeTip = async function() {
 
         // Server invoice is the only path that can earn a tip badge. A pre-made
         // bolt11 above, and the client LNURL fetch below, stay social-only.
+        var serverProblem = null;
         if (opts.recipientUid && typeof firebase !== 'undefined' && firebase.functions) {
             try {
                 var invFn = firebase.functions().httpsCallable('requestTipInvoice');
@@ -688,28 +700,21 @@ window.executeTip = async function() {
                     return;
                 }
             } catch (serverErr) {
-                console.warn('[TIP] server invoice unavailable, social tip only:', serverErr && serverErr.message);
+                console.warn('[TIP] server invoice unavailable:', serverErr && serverErr.message);
+                serverProblem = tipServerProblem(serverErr, opts.recipientName);
             }
         }
 
-        // If no Lightning Address provided, try to look it up from Firestore
-        if (!opts.lightningAddress && opts.recipientUid && typeof db !== 'undefined') {
-            try {
-                // Profiles show the address from public_profiles (the users doc is
-                // owner-only, so reading it for someone else always failed).
-                var userDoc = await db.collection('public_profiles').doc(opts.recipientUid).get();
-                if (userDoc.exists) {
-                    var userData = userDoc.data();
-                    var _addr = String(userData.lightningAddress || userData.lightning || userData.lnAddress || '').trim();
-                    if (_addr && _addr.length <= 320 && /^[^\s@<>"']+@[a-z0-9.-]+$/i.test(_addr)) {
-                        opts.lightningAddress = _addr;
-                        // Also fix the recipient name if it's generic
-                        if ((!opts.recipientName || opts.recipientName === 'this user') && userData.username) {
-                            opts.recipientName = userData.username;
-                        }
-                    }
-                }
-            } catch(e) { /* user doc not accessible or doesn't exist */ }
+        // Player addresses stay private, so there is no lookup in the browser.
+        // Say what the server said, unless the player simply has no wallet yet.
+        if (serverProblem && !opts.lightningAddress) {
+            res.innerHTML = '<div style="padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;text-align:left;margin-top:8px;">' +
+                '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.5;">' + escapeHtml(serverProblem.text) + '</div>' +
+                (serverProblem.dm ? '<button data-tip-action="dm" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;margin-top:8px;">💬 DM to request invoice</button>' : '') +
+            '</div>';
+            tipBindDm(res, opts, amount);
+            _tipResetBtn(btn, opts);
+            return;
         }
 
         // If recipient has a Lightning Address, construct LNURL-pay flow
