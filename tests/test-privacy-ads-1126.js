@@ -115,7 +115,7 @@ test('Terms 34a no longer says there are no ad cookies and points to Advertising
     const terms = read('terms.html');
     assert.ok(!terms.includes('We do <strong>not</strong> use advertising cookies, cross-site tracking cookies, or third-party analytics'));
     assert.ok(terms.includes('We do <strong>not</strong> set advertising cookies or cross-site tracking cookies of our own'));
-    assert.ok(terms.includes('Google AdSense and A-ADS may set their own ad and measurement cookies only when they show an ad to a signed-in user who has confirmed they are 18 or older'));
+    assert.ok(terms.includes('Google AdSense and A-ADS may set their own ad and measurement cookies only when they show an ad to a signed-in user or a guest who has confirmed they are 18 or older'));
     assert.ok(terms.includes('href="/privacy.html#advertising"'));
     assert.ok(terms.includes('We do not set advertising cookies of our own.'));
 });
