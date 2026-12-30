@@ -1365,6 +1365,243 @@ function _markDailyActivity(type) {
     localStorage.setItem('btc_daily_activities', JSON.stringify(state));
 }
 
+// Daily Trifecta navigation only. Rewards stay in _checkDailyAllThree().
+// TRIFECTA UI START
+(function() {
+    var steps = [
+        { id: 'quiz', label: 'Quiz', field: 'lastQuizDate' },
+        { id: 'trivia', label: 'Trivia', field: 'lastTriviaDate' },
+        { id: 'poll', label: 'Poll', field: 'lastPollDate' }
+    ];
+    var KEY = 'btc_daily_trifecta_ui';
+    var memory = null, timer = null, active = null, pending = null;
+
+    function day() {
+        if (typeof window.getDailyKey === 'function') return window.getDailyKey();
+        return new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+    }
+    function uid() {
+        try {
+            if (typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous)
+                return auth.currentUser.uid || '';
+        } catch (e) {}
+        return '';
+    }
+    function record() {
+        var who = uid(), today = day();
+        var saved = memory;
+        try {
+            var raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+            if (raw && raw.uid === who && raw.day === today) {
+                if (saved && saved.uid === who && saved.day === today) {
+                    steps.forEach(function(st) {
+                        if ((raw.shown || []).indexOf(st.id) !== -1 && saved.shown.indexOf(st.id) === -1) saved.shown.push(st.id);
+                    });
+                } else {
+                    saved = { uid: who, day: today, shown: Array.isArray(raw.shown) ? raw.shown.slice() : [] };
+                }
+            }
+        } catch (e) {}
+        if (!saved || saved.uid !== who || saved.day !== today) saved = { uid: who, day: today, shown: [] };
+        memory = saved;
+        return saved;
+    }
+    function save(rec) {
+        try { localStorage.setItem(KEY, JSON.stringify(rec)); } catch (e) {}
+    }
+    function progress() {
+        var today = day(), who = uid(), rec = record(), out = {};
+        var local = {};
+        try { local = JSON.parse(localStorage.getItem('btc_daily_activities') || '{}') || {}; } catch (e) {}
+        var user = (typeof currentUser !== 'undefined' && currentUser) || window.currentUser || {};
+        if (user.uid && user.uid !== who) user = {};
+        var home = null;
+        try {
+            if (typeof window._todayTrifectaProgress === 'function') home = window._todayTrifectaProgress();
+        } catch (e2) {}
+        steps.forEach(function(st) {
+            out[st.id] = !!(rec.shown.indexOf(st.id) !== -1 ||
+                (local.date === today && local[st.id]) ||
+                String(user[st.field] || '') === today ||
+                (home && home[st.id]));
+        });
+        return out;
+    }
+    function count(p) {
+        return steps.filter(function(st) { return p[st.id]; }).length;
+    }
+    function nextStep(p, from) {
+        var start = 0;
+        steps.forEach(function(st, i) { if (st.id === from) start = i + 1; });
+        for (var i = 0; i < steps.length; i++) {
+            var st = steps[(start + i) % steps.length];
+            if (!p[st.id]) return st;
+        }
+        return null;
+    }
+    function el(tag, text, css) {
+        var e = document.createElement(tag);
+        if (text) e.textContent = text;
+        if (css) e.style.cssText = css;
+        return e;
+    }
+    function dismiss(restoreFocus) {
+        if (!active) return;
+        var previous = active.previous;
+        active.overlay.remove();
+        active = null;
+        if (restoreFocus && previous && typeof previous.focus === 'function') {
+            try { previous.focus({ preventScroll: true }); } catch (e) {}
+        }
+    }
+    function closeQuiz() {
+        var modal = document.getElementById('questModal');
+        if (modal && modal.classList.contains('open')) {
+            if (typeof window.closeQuest === 'function') window.closeQuest();
+            else if (typeof closeQuest === 'function') closeQuest();
+        }
+    }
+    function home() {
+        dismiss(false);
+        closeQuiz();
+        window._qhOpenToken = (window._qhOpenToken || 0) + 1;
+        if (document.getElementById('questHubOverlay')) _closeQuestScreen();
+        if (window._chatOverlayOpen && typeof toggleChatOverlay === 'function') {
+            try { toggleChatOverlay(); } catch (e) {}
+        }
+        if (typeof window.goHome === 'function') window.goHome();
+        else if (typeof goHome === 'function') goHome();
+        if (typeof window._paintTodayCard === 'function') window._paintTodayCard({ tilesOnly: true });
+    }
+    function next(from) {
+        if (active && (active.uid !== uid() || active.day !== day())) {
+            dismiss(false);
+            return;
+        }
+        var p = progress();
+        var st = nextStep(p, from);
+        if (!st) {
+            dismiss(false);
+            render(from);
+            return;
+        }
+        dismiss(false);
+        closeQuiz();
+        window._qhOpenToken = (window._qhOpenToken || 0) + 1;
+        var backBar = document.getElementById('qhBackBar');
+        if (backBar) backBar.style.display = 'none';
+        var openToday = window.openTodayQuest;
+        if (typeof openToday === 'function') openToday(st.id);
+        else window.showQuestHub(st.id);
+        var body = document.getElementById('questHubBody');
+        if (body) body.scrollTop = 0;
+        var hub = document.getElementById('questHubOverlay');
+        if (hub) hub.scrollTop = 0;
+    }
+    function button(text, primary, action, name) {
+        var b = el('button', text,
+            'flex:1 1 120px;min-height:46px;padding:12px 16px;border-radius:10px;font-family:inherit;font-size:0.95rem;font-weight:800;cursor:pointer;touch-action:manipulation;' +
+            (primary ? 'background:#f7931a;color:#111827;border:1px solid #f7931a;' :
+                'background:transparent;color:var(--text,#e2e8f0);border:1px solid var(--border,#334155);'));
+        b.type = 'button';
+        b.setAttribute('data-trifecta-action', name);
+        b.onclick = action;
+        return b;
+    }
+    function render(from) {
+        var p = progress(), done = count(p), st = nextStep(p, from);
+        var previous = active ? active.previous : document.activeElement;
+        dismiss(false);
+        var overlay = el('div', '',
+            'position:fixed;inset:0;background:rgba(2,6,23,0.65);z-index:480000;display:flex;align-items:flex-end;justify-content:center;padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px));box-sizing:border-box;');
+        overlay.id = 'dailyTrifectaPopup';
+        var sheet = el('div', '',
+            'background:var(--bg-side,#141425);color:var(--text,#e2e8f0);border:1px solid var(--border,#334155);width:100%;max-width:420px;max-height:85vh;max-height:85dvh;overflow-y:auto;border-radius:20px;padding:18px;box-sizing:border-box;box-shadow:0 16px 50px rgba(0,0,0,0.45);outline:none;');
+        sheet.setAttribute('role', 'dialog');
+        sheet.setAttribute('aria-modal', 'true');
+        sheet.setAttribute('aria-labelledby', 'dailyTrifectaTitle');
+        sheet.setAttribute('tabindex', '-1');
+
+        var header = el('div', '', 'display:flex;align-items:center;justify-content:space-between;gap:8px;');
+        var title = el('h2', 'Daily Trifecta', 'margin:0;color:var(--heading,#f8fafc);font-size:1.25rem;');
+        title.id = 'dailyTrifectaTitle';
+        var close = el('button', '×', 'background:none;border:none;color:var(--text-muted,#cbd5e1);font-size:1.5rem;cursor:pointer;min-width:40px;min-height:40px;');
+        close.type = 'button';
+        close.setAttribute('aria-label', 'Close Daily Trifecta');
+        close.onclick = function() { dismiss(true); };
+        header.appendChild(title);
+        header.appendChild(close);
+        sheet.appendChild(header);
+
+        sheet.appendChild(el('p', st ? done + ' of 3 done' : '3 of 3 done. Daily Trifecta complete!',
+            'margin:10px 0;font-weight:700;'));
+        var list = el('ul', '', 'list-style:none;margin:0 0 16px;padding:0;');
+        steps.forEach(function(item) {
+            var li = el('li', (p[item.id] ? '✓ ' : '○ ') + item.label + (p[item.id] ? ': done' : ': to do'),
+                'padding:5px 0;font-size:0.92rem;');
+            list.appendChild(li);
+        });
+        sheet.appendChild(list);
+        if (st) sheet.appendChild(el('p', 'Up next: ' + st.label, 'margin:0 0 10px;font-size:0.9rem;'));
+
+        var actions = el('div', '', 'display:flex;flex-wrap:wrap;gap:8px;');
+        if (st) actions.appendChild(button('Next', true, function() { next(from); }, 'next'));
+        actions.appendChild(button('Home', !st, home, 'home'));
+        sheet.appendChild(actions);
+        overlay.appendChild(sheet);
+        overlay.onclick = function(e) { if (e.target === overlay) dismiss(true); };
+        overlay.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') {
+                e.stopPropagation();
+                dismiss(true);
+            } else if (e.key === 'Tab') {
+                var buttons = st ? [close, actions.children[0], actions.children[1]] : [close, actions.children[0]];
+                var i = buttons.indexOf(document.activeElement);
+                e.preventDefault();
+                if (e.shiftKey) i = i <= 0 ? buttons.length - 1 : i - 1;
+                else i = (i + 1) % buttons.length;
+                buttons[i].focus();
+            }
+        });
+        active = { overlay: overlay, previous: previous, uid: uid(), day: day() };
+        document.body.appendChild(overlay);
+        if (typeof sheet.focus === 'function') {
+            try { sheet.focus({ preventScroll: true }); } catch (e) {}
+        }
+    }
+
+    window._dailyTrifecta = {
+        begin: function(type) {
+            try {
+                var who = uid();
+                if (!who) return null;
+                var p = progress();
+                return { type: type, uid: who, day: day(), already: !!p[type] || count(p) === 3 };
+            } catch (e) { return null; }
+        },
+        complete: function(before) {
+            try {
+                if (!before || before.already || before.uid !== uid() || before.day !== day()) return;
+                var rec = record();
+                if (rec.shown.indexOf(before.type) !== -1) return;
+                rec.shown.push(before.type);
+                save(rec);
+                pending = before;
+                if (timer !== null) clearTimeout(timer);
+                timer = setTimeout(function() {
+                    timer = null;
+                    var item = pending;
+                    pending = null;
+                    try {
+                        if (item && item.uid === uid() && item.day === day()) render(item.type);
+                    } catch (e) {}
+                }, 350);
+            } catch (e) {}
+        }
+    };
+})();
+// TRIFECTA UI END
+
 function _trifectaTail(info) {
     info = info || {};
     if (info.wasActive) return '+3 min';
@@ -1950,6 +2187,7 @@ async function submitQuest() {
     });
 
     var serverData = null;
+    var trifectaBefore = window._dailyTrifecta ? window._dailyTrifecta.begin('quiz') : null;
     try {
         serverData = await _gradeQuestOnServer(currentQuest, answers, !!isRetry);
     } catch (e) {
@@ -2009,6 +2247,10 @@ async function submitQuest() {
     localStorage.setItem('btc_quest_daily', JSON.stringify(qLog));
 
     var serverQualified = !!(serverData && serverData.graded && (serverData.pts || 0) > 0 && !serverData.banned);
+    // The server counts every graded quiz for today's trifecta, including 0-point attempts.
+    if (window._dailyTrifecta && serverData && serverData.graded && !serverData.banned) {
+        window._dailyTrifecta.complete(trifectaBefore);
+    }
     if (awarded > 0) {
         if (typeof notifySelfQuest === 'function') notifySelfQuest(currentQuest.title);
         if (typeof notifySelfPoints === 'function') notifySelfPoints(awarded, '🏆 Quest: ' + (currentQuest.title || 'Quest'));
@@ -5986,6 +6228,7 @@ window.triviaAnswer = function(chosenIdx) {
     }
 
     window._triviaSubmitting = true;
+    var trifectaBefore = window._dailyTrifecta ? window._dailyTrifecta.begin('trivia') : null;
     _markTriviaChecking(chosenIdx, todayKey);
 
     function _abortTrivia(message) {
@@ -6066,6 +6309,9 @@ window.triviaAnswer = function(chosenIdx) {
                 answerIndex: d.answerIndex,
                 explanation: d.explanation
             });
+            if (window._dailyTrifecta && !d.alreadyClaimed && d.reason !== 'already-claimed') {
+                window._dailyTrifecta.complete(trifectaBefore);
+            }
         }).catch(function() {
             _abortTrivia('❌ Could not grade trivia. Try again.');
         });
@@ -6434,6 +6680,7 @@ window.pollVote = function(chosenIdx) {
 
     window._pollSubmitting = true;
     window._pollVoteReady = false;
+    var trifectaBefore = window._dailyTrifecta ? window._dailyTrifecta.begin('poll') : null;
 
     // Disable buttons immediately to prevent double-tap
     var pollBtns = document.querySelectorAll('#pollOptions button');
@@ -6469,6 +6716,7 @@ window.pollVote = function(chosenIdx) {
                     if (typeof showToast === 'function') showToast(awarded > 0 ? ('📊 Vote recorded! +' + awarded + ' XP' + (data.doubled === true ? ' 2x' : '')) : '📊 Vote recorded!', 3000);
                     _markDailyActivity('poll');
                     _checkDailyAllThree();
+                    if (window._dailyTrifecta) window._dailyTrifecta.complete(trifectaBefore);
                     _showPollBody(true);
                 }
             }).catch(function(e) {

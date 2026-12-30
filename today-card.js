@@ -104,6 +104,10 @@
         return String(serverField('lastPollDate')) === todayKey();
     }
 
+    window._todayTrifectaProgress = function () {
+        return { quiz: quizDone(), trivia: triviaDone(), poll: pollDone() };
+    };
+
     function spinDone() {
         var utc = new Date().toISOString().split('T')[0];
         var offset = todayKey();

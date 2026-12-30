@@ -984,7 +984,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261230_v2900';
+        s.src = 'quests.js?v=20261230_v2908';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;

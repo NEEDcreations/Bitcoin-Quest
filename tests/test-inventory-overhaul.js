@@ -142,7 +142,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2859'
     assert.ok(html.includes('min-width:44px; min-height:44px'));
     assert.ok(html.includes('gifting.js?v=20261218_v2868'));
     assert.ok(html.includes('desktop-rails.js?v=20261220_v2884'));
-    assert.ok(html.includes('today-card.js?v=20261210_v2848'));
+    assert.ok(html.includes('today-card.js?v=20261230_v2908'));
     assert.ok(html.includes('bundle.min.js?v=20261220_v2872'));
     const rails = read('desktop-rails.js');
     assert.ok(rails.includes("nav('inventory', '🎒', 'Inventory')"));
