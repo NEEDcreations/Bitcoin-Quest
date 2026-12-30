@@ -9,19 +9,22 @@ var TEMPLATES = [
     {
         emoji: '📘',
         title: 'Your First Meetup',
-        desc: 'Complete agenda for a 1-hour beginner-friendly Bitcoin meetup. Icebreakers, key talking points, and Q&A structure.',
+        desc: 'A 1-hour agenda for a first-time Alliance host running a meetup for people who are new to Bitcoin. Every block is timed, and one is marked as the one to skip if you run late, so Q&A never gets cut.',
         duration: '1 hour',
-        level: 'Beginner',
+        level: 'Beginner · First-time host',
         color: '#22c55e',
         agenda: [
-            { time: '0:00', item: '👋 Welcome & Icebreaker', detail: 'Introduce yourself. Ask: "What made you curious about Bitcoin?" Go around the room. No wrong answers.' },
-            { time: '0:10', item: '📖 What is Bitcoin? (10 min)', detail: 'Cover the basics: digital money, 21 million cap, no company controls it, runs 24/7. Use the One-Stop-Shop channel as a guide.' },
-            { time: '0:20', item: '💡 Why Bitcoin Matters (10 min)', detail: 'Inflation, broken money, financial freedom. Use the Money and Problems of Money channels.' },
-            { time: '0:30', item: '📱 Live Demo: Buy $5 of Bitcoin (10 min)', detail: 'Open Strike/Cash App on your phone. Buy $5 live. Show how fast and easy it is. This is the most powerful moment.' },
-            { time: '0:40', item: '⚡ Lightning Demo (5 min)', detail: 'Send sats between phones. Have everyone download Wallet of Satoshi. Send 100 sats to each attendee.' },
-            { time: '0:45', item: '❓ Open Q&A (15 min)', detail: 'Let people ask anything. Common questions: Is it too late? Is it safe? What about scams? Use Nacho for instant answers.' },
+            { time: '0:00', mins: 5,  item: '👋 Welcome & Ground Rules (5 min)', detail: 'Say who you are and why you started hosting. Point out the Wi-Fi, restrooms, and that every question is welcome. Nobody needs to buy anything tonight.' },
+            { time: '0:05', mins: 10, item: '🙋 Icebreaker Circle (10 min)', detail: 'Go around the room: name plus "What made you curious about Bitcoin?" Keep each answer to about 30 seconds. Write repeat questions down for Q&A.' },
+            { time: '0:15', mins: 10, item: '📖 What is Bitcoin? (10 min)', detail: 'Plain basics: money on the internet that no company or government runs, only 21 million will ever exist, and it works 24/7. Use the One-Stop-Shop channel as your script.' },
+            { time: '0:25', mins: 10, item: '💡 Why People Use It (10 min)', detail: 'One short story about inflation or a blocked payment, then why fixed supply matters. Use the Money and Problems of Money channels. Skip this one if you are running late.', skip: true },
+            { time: '0:35', mins: 10, item: '📱 Live Demo: Your First Sats (10 min)', detail: 'Help everyone install a simple Lightning wallet and send 100 sats to each person from your phone. Seeing sats arrive is the moment that sticks.' },
+            { time: '0:45', mins: 3,  item: '🛡️ Stay Safe (3 min)', detail: 'Three rules: never share a seed phrase, nobody legit asks you to send Bitcoin first, and start small.' },
+            { time: '0:48', mins: 10, item: '❓ Open Q&A (10 min)', detail: 'Answer the questions you wrote down first. Common ones: Is it too late? Is it safe? What about scams? It is fine to say "I don\'t know, let\'s look it up together."' },
+            { time: '0:58', mins: 2,  item: '📅 Wrap-Up & Next Date (2 min)', detail: 'Share the archive link and the date of the next meetup. Thank everyone and take a group photo (with consent).' },
         ],
-        tips: '• Keep it conversational, not a lecture\n• Have a sign with the Wi-Fi password\n• Bring a portable phone charger\n• Take a group photo (with consent)\n• Share the archive link: btcedu.quest',
+        runningLate: 'Running late? Skip "Why People Use It" (0:25, 10 min). Drop one sentence of it into "What is Bitcoin?" and go straight to the live demo, so you still have the full 10 minutes for Q&A.',
+        tips: '• First time hosting? Arrive 20 minutes early to set up\n• Keep it conversational, not a lecture\n• Have a sign with the Wi-Fi password\n• Pre-load a few thousand sats for the demo\n• Bring a portable phone charger\n• Share the archive link: btcedu.quest',
         channels: ['one-stop-shop', 'money', 'problems-of-money', 'use-cases']
     },
     {
@@ -157,11 +160,19 @@ window.showMeetupTemplate = function(idx) {
     // Agenda
     html += '<div style="font-size:0.72rem;color:' + t.color + ';font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">📋 AGENDA</div>';
     t.agenda.forEach(function(a) {
-        html += '<div style="display:flex;gap:10px;margin-bottom:10px;padding:10px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;">' +
+        var skipTag = a.skip ? '<span class="mb-skip-tag" style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;background:rgba(245,158,11,0.15);border:1px solid rgba(245,158,11,0.5);color:#f59e0b;font-size:0.62rem;font-weight:800;letter-spacing:0.5px;vertical-align:middle;">SKIP IF LATE</span>' : '';
+        html += '<div' + (a.skip ? ' data-skip-if-late="1"' : '') + ' style="display:flex;gap:10px;margin-bottom:10px;padding:10px 12px;background:var(--card-bg);border:1px ' + (a.skip ? 'dashed rgba(245,158,11,0.6)' : 'solid var(--border)') + ';border-radius:10px;">' +
             '<div style="color:' + t.color + ';font-weight:800;font-size:0.75rem;flex-shrink:0;min-width:35px;">' + a.time + '</div>' +
-            '<div><div style="color:var(--heading);font-weight:700;font-size:0.85rem;">' + a.item + '</div>' +
+            '<div><div style="color:var(--heading);font-weight:700;font-size:0.85rem;">' + a.item + skipTag + '</div>' +
             '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.5;margin-top:2px;">' + a.detail + '</div></div></div>';
     });
+
+    // Running late? One named activity to skip so Q&A keeps its time
+    if (t.runningLate) {
+        html += '<div class="mb-running-late" role="note" style="margin-top:4px;margin-bottom:6px;padding:12px 14px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.45);border-radius:12px;">' +
+            '<div style="font-size:0.72rem;color:#f59e0b;font-weight:800;margin-bottom:4px;">⏰ RUNNING LATE?</div>' +
+            '<div style="color:var(--text);font-size:0.82rem;line-height:1.5;">' + esc(t.runningLate.replace(/^Running late\?\s*/, '')) + '</div></div>';
+    }
 
     // Tips
     if (t.tips) {
@@ -209,9 +220,13 @@ window.downloadMeetupTemplate = function(idx) {
         // Strip emoji for clean text
         var item = a.item.replace(/[\u{1F300}-\u{1FAD6}\u{2600}-\u{27BF}]\s*/gu, '').trim();
         lines.push('');
-        lines.push('[' + a.time + ']  ' + item);
+        lines.push('[' + a.time + ']  ' + item + (a.skip ? '  (SKIP IF LATE)' : ''));
         lines.push('        ' + a.detail);
     });
+    if (t.runningLate) {
+        lines.push('');
+        lines.push('>> ' + t.runningLate);
+    }
     if (t.tips) {
         lines.push('');
         lines.push('═══════════════════════════════════════');

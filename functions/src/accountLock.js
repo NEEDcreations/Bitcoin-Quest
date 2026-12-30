@@ -1097,12 +1097,32 @@ function makeSeedGuardServer(deps) {
     // A server check refused the text before anything was stored (nachoAnnounce).
     // Admins still hear about it; nothing is locked because nothing was posted.
     async function alertRejected(channel, senderUid, wordCount) {
+      try {
+        // Same global cap as block-only alerts (#487 QA): at most
+        // HELD_GLOBAL_MAX per clock hour across held and refused posts, then
+        // one summary for the hour.
+        const bucket = Math.floor(now() / PREVIEW_ALERT_BUCKET_MS);
+        const slot = await takeHeldSlot(bucket);
+        if (slot === -1) {
+            if (await claimOnce(incidentId('held', ['summary', String(bucket)]), {
+                type: REASON, channel: 'held_summary', heldOnly: true, senderUid: null,
+                createdAt: FieldValue.serverTimestamp(), createdAtMs: now(),
+            })) {
+                await alertAdmins({ id: incidentId('held', ['summary', String(bucket)]), channel: channel, heldSummary: true });
+                return { summary: true };
+            }
+            return { capped: true };
+        }
         const name = await usernameOf(senderUid);
         return alertAdmins({
             id: incidentId(channel, ['rejected', String(now())]),
             channel: channel, rejected: true, wordCount: wordCount || 0,
             whenEt: etStamp(now()), senderMask: maskName(name),
         });
+      } catch (e) {
+        console.warn('[seedGuard] refused alert failed');
+        return { error: true };
+      }
     }
 
     return { handleMessage: handleMessage, handlePreview: handlePreview, lockAccount: lockAccount, alertAdmins: alertAdmins, alertRetryDrop: alertRetryDrop, alertRejected: alertRejected, alertHeld: alertHeld };
