@@ -252,13 +252,13 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2897 and quests.js loads citadel-shop.js at v2897', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2897'"));
+test('SW is v2898 and quests.js loads citadel-shop.js at v2898', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2898'"));
     const q = read('quests.js');
-    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261223_v2897';"));
+    assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261230_v2898';"));
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').includes('ranking.js?v=20261224_v2897'));
-    assert.ok(read('index.html').includes('quests.js?v=20261224_v2897'));
+    assert.ok(read('index.html').includes('ranking.js?v=20261230_v2898'));
+    assert.ok(read('index.html').includes('quests.js?v=20261230_v2898'));
     assert.ok(!read('index.html').includes('quests.js?v=20261220_v2882'));
 });
 

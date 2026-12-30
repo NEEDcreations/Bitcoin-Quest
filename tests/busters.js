@@ -1,3 +1,4 @@
+// Cache-buster pin. Combined Jan 3 launch merged with gh-pages (Dec 30, 2026): SW btc-archive-v2898.
 // Cache-buster pin. Release B (Dec 24, 2026): SW btc-archive-v2897 (v2887 is release A). bundle.min.js, beats.js, features.registry.js, gifting.js, nacho-qa.js, quests.js, ranking.js and timechain-tv.js are 20261224_v2897.
 // Cache-buster pin. Staging batch #522 + #518 + #521 (Dec 17, 2026): SW btc-archive-v2871, bundle.min.js, gifting.js, notifications.js and ranking.js 20261218_v2868; desktop-rails.js and global-chat.js stay 20261217_v2866.
 // Cache-buster pin. #500 Home rail Chat card ship: SW btc-archive-v2866, desktop-rails.js and global-chat.js 20261217_v2866, seasonal-themes.js stays 20261217_v2865, bundle.min.js stays 20261217_v2864.
@@ -403,7 +404,8 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes('premium-buy.js?v=20261217_p322'));
     assert.ok(!html.includes('ranking.js?v=20261114_v2565'));
     assert.ok(!html.includes('ranking.js?v=20261104_v2483'));
-    assert.ok(html.includes('/tctv-drip.js?v=20261220_v2878'));
+    assert.ok(html.includes('/tctv-drip.js?v=20261226_v2892'));
+    assert.ok(!html.includes('tctv-drip.js?v=20261220_v2878'));
     assert.ok(!html.includes('tctv-drip.js?v=20261128_v2744'));
     assert.ok(!html.includes('tctv-drip.js?v=20261117_v2588'));
     assert.ok(!html.includes('tctv-drip.js?v=20261114_v2573'));
@@ -607,7 +609,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes('favorites.js?v=20261105_v2501'));
     assert.ok(!html.includes('favorites.js?v=20261105_v2494'));
     assert.ok(html.includes('achievement-share.js?v=20261220_v2876'));
-    assert.ok(html.includes('bip-breakthrough.js?v=20261105_v2499'));
+    assert.ok(html.includes('bip-breakthrough.js?v=20261226_v2892'));
     assert.ok(!html.includes('achievement-share.js?v=20261104_v2476'));
     assert.ok(html.includes('miniapp-share.js?v=20261128_v2744'));
     assert.ok(!html.includes('miniapp-share.js?v=20261031_v2447'));
@@ -1074,7 +1076,7 @@ test('RLDA-40 ads.js is pinned at 20261126_v2714 and not protocol-relative', () 
     const html = read('index.html');
     const html404 = read('404.html');
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2898"'));
     assert.ok(html.includes('id="bqAadsHome"'));
     assert.ok(!html.includes('src="ads.js'));
     const ads = read('ads.js');
@@ -1139,7 +1141,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('ads.js?v=20261126_v2706'));
     assert.ok(!html.includes('ads.js?v=20261126_v2696'));
     assert.ok(!html.includes('twa-mode.js?v=20261126_v2700'));
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2898"'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2704'));
     assert.ok(read('waitlist.html').includes('src="/waitlist.js?v=20261128_v2744"'));
     assert.ok(!read('waitlist.html').includes('waitlist.js?v=20261126_v2696'));

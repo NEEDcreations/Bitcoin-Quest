@@ -115,6 +115,7 @@ function harness() {
     };
     vm.createContext(sandbox);
     vm.runInContext(extractFunction(read('messaging.js'), 'window._sendPeerRequest = async function'), sandbox);
+    vm.runInContext(extractFunction(read('messaging.js'), 'window._paintPeerKeysBtn = function'), sandbox);
     vm.runInContext(extractFunction(read('ranking.js'), 'window.managePeer = async function'), sandbox);
     return { state: state, sandbox: sandbox };
 }
@@ -381,8 +382,9 @@ queue.push(test('profile send accepts their request when they already sent one (
     await h.sandbox.window._sendPeerRequest(btn, 'peer-1234');
     assert.deepStrictEqual(h.state.calls.map(c => c.data.action), ['send', 'accept']);
     assert.strictEqual(h.state.calls[1].data.targetUid, 'peer-1234');
-    assert.strictEqual(btn.textContent, '🧡 Peers');
-    assert.strictEqual(btn.disabled, true);
+    assert.strictEqual(btn.textContent, '🧡 Peers/Keys');
+    assert.strictEqual(btn.disabled, false);
+    assert.strictEqual(typeof btn.onclick, 'function');
     assert.ok(h.sandbox.window._myPeers.has('peer-1234'));
     assert.ok(h.state.toasts.some(t => /you are peers now/.test(t)));
 }));
@@ -607,12 +609,26 @@ queue.push(test('More quests opens Nook/Inv from the Today card', function() {
     assert.ok(quests.includes('window._focusTodayCard'));
 }));
 
+// Current cache-buster pins, read from the files instead of hardcoded, so
+// these checks survive a version bump (stale-pin fix, Dec 16).
+function swVersion() {
+    const m = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
+    assert.ok(m, 'sw.js CACHE_NAME');
+    return m[1];
+}
+function pinOf(text, file) {
+    const f = file.replace(/\./g, '\\.');
+    const m = text.match(new RegExp('(^|[/"\'\\s])' + f + '\\?v=([A-Za-z0-9_]+)'));
+    assert.ok(m, file + ' has a ?v= pin');
+    return m[2];
+}
+
 queue.push(test('cache busters are current and index.html matches 404.html', function() {
     const html = read('index.html');
     const html404 = read('404.html');
     const sw = read('sw.js');
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('ranking.js?v=20261220_v2878'));
+    assert.ok(html.includes('ranking.js?v=' + pinOf(html, 'ranking.js')), 'ranking.js is pinned');
     assert.ok(!html.includes('ranking.js?v=20261029_v2431'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2378'));
@@ -637,7 +653,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual(html.includes('ranking.js?v=20261023_v2333'), false);
     assert.strictEqual(html.includes('ranking.js?v=20261022_v2269'), false);
     assert.strictEqual(html.includes('ranking.js?v=20261022_lightfix'), false);
-    assert.ok(html.includes('gifting.js?v=20261218_v2868'));
+    assert.ok(html.includes('gifting.js?v=' + pinOf(html, 'gifting.js')), 'gifting.js is pinned');
     assert.ok(!html.includes('gifting.js?v=20261029_v2429'));
     assert.ok(!html.includes('gifting.js?v=20261026_v2400'));
     assert.ok(!html.includes('gifting.js?v=20261026_v2399'));
@@ -645,7 +661,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.ok(!html.includes('gifting.js?v=20261024_v2358'));
     assert.ok(!html.includes('gifting.js?v=20261024_v2357'));
     assert.ok(!html.includes('gifting.js?v=20261022_v2254'));
-    assert.ok(html.includes('notifications.js?v=20261220_v2878'));
+    assert.ok(html.includes('notifications.js?v=' + pinOf(html, 'notifications.js')), 'notifications.js is pinned');
     assert.ok(!html.includes('notifications.js?v=20261024_v2355'));
     assert.ok(!html.includes('notifications.js?v=20261024_v2354'));
     assert.ok(!html.includes('notifications.js?v=20261024_v2352'));
@@ -654,7 +670,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual(html.includes('gifting.js?v=20261022_lightfix'), false);
     assert.strictEqual(html.includes('ranking.js?v=20261022_lightfix'), false);
     assert.strictEqual(html.includes('gifting.js?v=20261022_v2251'), false);
-    assert.ok(html.includes('bundle.min.js?v=20261220_v2878'));
+    assert.ok(html.includes('bundle.min.js?v=' + pinOf(html, 'bundle.min.js')), 'bundle.min.js is pinned');
     assert.ok(!html.includes('bundle.min.js?v=20261029_v2429'));
     assert.ok(!html.includes('bundle.min.js?v=20261026_v2391'));
     assert.ok(!html.includes('bundle.min.js?v=20261026_v2386'));
@@ -692,7 +708,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual(html.includes('bundle.min.js?v=20261022_v2279'), false);
     assert.strictEqual(html.includes('bundle.min.js?v=20261022_v2271'), false);
     assert.strictEqual(html.includes('bundle.min.js?v=20261022_v2268'), false);
-    assert.ok(html.includes('global-chat.js?v=20261219_v2871'));
+    assert.ok(html.includes('global-chat.js?v=' + pinOf(html, 'global-chat.js')), 'global-chat.js is pinned');
     assert.ok(!html.includes('global-chat.js?v=20261030_v2436'));
     assert.ok(!html.includes('global-chat.js?v=20261029_v2432'));
     assert.ok(!html.includes('global-chat.js?v=20261026_v2379'));
@@ -729,7 +745,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual(html.includes('global-chat.js?v=20261022_v2263'), false);
     assert.strictEqual(html.includes('global-chat.js?v=20261022_v2261'), false);
     assert.strictEqual(html.includes('global-chat.js?v=20261022_v2252'), false);
-    assert.ok(html.includes('features.registry.js?v=20261220_v2876'));
+    assert.ok(html.includes('features.registry.js?v=' + pinOf(html, 'features.registry.js')), 'features.registry.js is pinned');
     assert.ok(!html.includes('features.registry.js?v=20261024_v2361'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2357'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2355'));
@@ -739,11 +755,11 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.ok(!html.includes('features.registry.js?v=20261023_v2330'));
     assert.strictEqual(html.includes('features.registry.js?v=20261022_v2266'), false);
     assert.strictEqual(html.includes('features.registry.js?v=20261022_v2265'), false);
-    assert.ok(html.includes('satoshi-favor.js?v=20261128_v2744'));
+    assert.ok(html.includes('satoshi-favor.js?v=' + pinOf(html, 'satoshi-favor.js')), 'satoshi-favor.js is pinned');
     assert.ok(!html.includes('satoshi-favor.js?v=20261024_v2351'));
     assert.ok(!html.includes('satoshi-favor.js?v=20261023_v2323'));
     assert.strictEqual(html.includes('satoshi-favor.js?v=20261022_v2250'), false);
-    assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261220_v2878/g) || []).length, 4);
+    assert.strictEqual((html.match(new RegExp('(^|[^a-z-])quests\\.js\\?v=' + pinOf(html, 'quests.js'), 'g')) || []).length, 4);
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261030_v2435/g) || []).length, 0);
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261028_v2415/g) || []).length, 0);
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261026_v2381/g) || []).length, 0);
@@ -756,12 +772,12 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261023_v2341/g) || []).length, 0);
     assert.ok(!html.includes('quests.js?v=20261023_v2334'));
     assert.strictEqual((html.match(/(^|[^a-z-])quests\.js\?v=20261023_v2333/g) || []).length, 0);
-    assert.strictEqual((html.match(/learning-quests\.js\?v=20261026_v2377/g) || []).length, 3);
+    assert.strictEqual((html.match(new RegExp('learning-quests\\.js\\?v=' + pinOf(html, 'learning-quests.js'), 'g')) || []).length, 3);
     assert.ok(!html.includes('learning-quests.js?v=20261026_v2380'));
     assert.ok(!html.includes('learning-quests.js?v=20261023_v2324'));
     assert.strictEqual((html.match(/quests\.js\?v=20261022_v2279/g) || []).length, 0);
     assert.strictEqual((html.match(/quests\.js\?v=20261022_v2263/g) || []).length, 0);
-    assert.ok(html.includes('lightning-tips.js?v=20261219_v2871'));
+    assert.ok(html.includes('lightning-tips.js?v=' + pinOf(html, 'lightning-tips.js')), 'lightning-tips.js is pinned');
     assert.strictEqual(html.includes('ranking.js?v=20261022_v2250'), false);
     assert.strictEqual(html.includes('ranking.js?v=20261022_v2246'), false);
     assert.strictEqual(html.includes('ranking.js?v=20261022_v2245'), false);
@@ -773,7 +789,7 @@ queue.push(test('cache busters are current and index.html matches 404.html', fun
     assert.strictEqual(html.includes('quests.js?v=20261022_v2245'), false);
     assert.strictEqual(html.includes('quests.js?v=20261022_openpolish'), false);
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2878'"));    assert.ok(!sw.includes('btc-archive-v2438'));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-" + swVersion() + "'"));    assert.ok(!sw.includes('btc-archive-v2438'));
     assert.ok(!sw.includes('btc-archive-v2437'));
     assert.ok(!sw.includes('btc-archive-v2436'));
     assert.ok(!sw.includes('btc-archive-v2435'));
@@ -930,6 +946,7 @@ queue.push(test('inventory explains sending keys and only hints when there are n
                 remove: function() {},
                 setAttribute: function(k, v) { node.attributes[k] = String(v); },
                 getAttribute: function(k) { return node.attributes[k]; },
+                removeAttribute: function(k) { delete node.attributes[k]; },
                 addEventListener: function() {},
                 focus: function() {},
             };

@@ -96,22 +96,11 @@ window.presentBadgeBackfillToast = function(user) {
 };
 
 function presentBadgeCollection() {
+    // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+    if (typeof window.openMyBadges === 'function') { window.openMyBadges(); return; }
     var lb = document.getElementById('leaderboard');
     var open = lb && lb.classList.contains('open') && !lb.classList.contains('minimized');
     if (!open && typeof toggleLeaderboard === 'function') toggleLeaderboard();
-    var tries = 0;
-    var timer = setInterval(function() {
-        tries += 1;
-        var headers = document.querySelectorAll('#leaderboard h4');
-        for (var i = 0; i < headers.length; i++) {
-            if (headers[i].textContent === 'Your Badges') {
-                headers[i].scrollIntoView({ block: 'start' });
-                clearInterval(timer);
-                return;
-            }
-        }
-        if (tries > 20) clearInterval(timer);
-    }, 300);
 }
 
 // Start listening for notifications

@@ -283,9 +283,13 @@ function _soundGain() {
 }
 
 function _audioCtx() {
+    if (typeof window.getSharedAudioContext === 'function') {
+        var shared = window.getSharedAudioContext();
+        if (shared && shared.state !== 'closed') return shared;
+    }
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!window._sharedAudioCtx) {
+    if (!window._sharedAudioCtx || window._sharedAudioCtx.state === 'closed') {
         try { window._sharedAudioCtx = new AC(); } catch (e) { return null; }
     }
     return window._sharedAudioCtx;
@@ -293,12 +297,12 @@ function _audioCtx() {
 
 function _unlockAudio() {
     var ctx = _audioCtx();
-    if (ctx && ctx.state === 'suspended') {
+    if (ctx && ctx.state !== 'running' && typeof ctx.resume === 'function') {
         try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) { /* iOS may reject until a tap */ }
     }
     if (ctx) {
         try {
-            var buf = ctx.createBuffer(1, 1, ctx.sampleRate);
+            var buf = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
             var src = ctx.createBufferSource();
             src.buffer = buf;
             var silent = ctx.createGain();
@@ -309,6 +313,24 @@ function _unlockAudio() {
         } catch (e) { /* the tap still resumed the context */ }
     }
     return ctx;
+}
+
+function _withGiftAudio(fn) {
+    var ctx = _unlockAudio();
+    if (!ctx) return;
+    function run() {
+        if (!ctx || ctx.state === 'closed') return;
+        try { fn(ctx); } catch (e) { /* sound is optional */ }
+    }
+    if (ctx.state === 'running') { run(); return; }
+    if (typeof ctx.resume === 'function') {
+        try {
+            var p = ctx.resume();
+            if (ctx.state === 'running') { run(); return; }
+            if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+        } catch (e) {}
+    }
+    run();
 }
 
 function _noiseBurst(ctx, when, dur, gainVal, freq) {
@@ -349,23 +371,19 @@ function _tone(ctx, when, dur, freq, gainVal, type) {
 
 function _playGiftChime() {
     if (!_soundOn()) return;
-    var ctx = _unlockAudio();
-    if (!ctx) return;
-    try {
+    _withGiftAudio(function(ctx) {
         var t = ctx.currentTime + 0.02;
         var g = _soundGain();
         _noiseBurst(ctx, t + 0.55, 0.09, g * 0.9, 900);
         _tone(ctx, t + 0.55, 0.12, 520, g * 0.7, 'triangle');
         _tone(ctx, t + 0.66, 0.28, 880, g * 0.55, 'sine');
         _tone(ctx, t + 0.78, 0.36, 1320, g * 0.4, 'sine');
-    } catch (e) { /* sound is optional */ }
+    });
 }
 
 function _playUnlockSound() {
     if (!_soundOn()) return;
-    var ctx = _unlockAudio();
-    if (!ctx) return;
-    try {
+    _withGiftAudio(function(ctx) {
         var t = ctx.currentTime + 0.02;
         var g = _soundGain();
         _noiseBurst(ctx, t, 0.045, g * 0.7, 1800);
@@ -387,7 +405,7 @@ function _playUnlockSound() {
         whoosh.stop(t + 1.08);
         _tone(ctx, t + 1.05, 0.22, 70, g * 0.85, 'sine');
         _noiseBurst(ctx, t + 1.05, 0.08, g * 0.5, 180);
-    } catch (e) { /* sound is optional */ }
+    });
 }
 
 function _paintSoundBtn(btn) {
@@ -403,6 +421,10 @@ function _toggleAppSound(btn) {
     else {
         var on = !_soundOn();
         window.audioEnabled = on;
+        if (on && !(typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0)) {
+            window.audioVolume = 0.5;
+            try { localStorage.setItem('btc_volume', '0.5'); } catch (e) { /* private mode */ }
+        }
         try { localStorage.setItem('btc_audio', on ? 'true' : 'false'); } catch (e) { /* private mode */ }
     }
     _paintSoundBtn(btn);
@@ -3479,7 +3501,7 @@ function _inventoryItemSpecs(user, holdings) {
     var dxMin = dxActive ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
     var specs = [
         { key: 'freeze', icon: '🧊', name: 'Streak Freezes', qty: u.streakFreezes || 0, note: 'Auto-applied when you miss a day — nothing to do.' },
-        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Grants 100 hashes with no cooldown.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
+        { key: 'hash', icon: '⚡', name: 'Hash Boosters', qty: u.hashBoosters || 0, note: 'Tap Activate during an open window. Loads 100 cooldown-free hashes to tap with no rate limit.', activate: { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateHashBooster', btn); } } },
         { key: 'hint', icon: '🧠', name: 'Hint Tokens', qty: u.hintTokens || 0, note: 'Used automatically from the quiz screen.' },
         { key: 'dxp', icon: '🎯', name: 'Double XP', qty: Math.max(u.doubleXPCharges || 0, dxActive ? 1 : 0), note: dxActive ? ('Double XP is active (' + dxMin + ' min left).') : '2× XP for 1 hour.', activate: dxActive ? null : { label: 'Activate', run: function(btn) { _invokeNook('_nookActivateDoubleXP', btn); } } },
         { key: 'spin', icon: '🎰', name: 'Bonus Spins', qty: u.bonusSpins || 0, note: 'Spin the wheel without using your daily spin.', activate: { label: 'Use', run: function(btn) { _invokeNook('_nookUseBonusSpin', btn); } } },
