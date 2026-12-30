@@ -121,6 +121,90 @@ function userView(uid, data) {
     return Object.assign({ uid: uid }, data || {});
 }
 
+// Public invite greeting only (referral welcome popup). Read-only.
+// Returns { name: <inviter's public username> } or the neutral { name: null }.
+// Bad, unknown, self, banned, hidden and rate-limited lookups all get the same
+// neutral answer, so a code cannot be used to test who exists. Never returns a
+// uid, email or any other profile field. Not used for attaching or paying
+// referrals. Callers may be signed out, so the limit is per network address,
+// keyed like the other network rate limits (hashed, no raw address stored).
+const INVITE_LOOKUP_HOUR_MS = 60 * 60 * 1000;
+const INVITE_LOOKUP_HOUR_MAX = 30;
+const INVITE_LOOKUP_ROW_TTL_MS = 24 * 60 * 60 * 1000;
+
+function inviteWelcomeName(raw) {
+    if (typeof raw !== 'string') return '';
+    const name = raw.trim();
+    // Current names are 3-20 chars of A-Za-z0-9_-. (usernamePolicy.js). Older
+    // names may hold spaces. Anything else (markup, @, links, odd symbols) is
+    // not shown.
+    if (!/^[A-Za-z0-9_\-. ]{1,32}$/.test(name)) return '';
+    const lower = name.toLowerCase();
+    if (lower === 'anonymous' || lower === 'anon') return '';
+    return name;
+}
+
+async function takeInviteLookupRate(context, now) {
+    const ip = requestIp(context);
+    if (!ip) return false;
+    const { networkRateDocId } = require('./rateLimitSalt');
+    const ref = db().collection('rate_limits').doc(await networkRateDocId(db(), 'refinvite_', ip, now));
+    let ok = false;
+    await db().runTransaction(async function(t) {
+        const snap = await t.get(ref);
+        const prev = snap.exists ? (snap.data() || {}) : {};
+        const start = Number(prev.windowStartMs) || 0;
+        const sameHour = start && now - start < INVITE_LOOKUP_HOUR_MS;
+        const count = sameHour ? (Number(prev.count) || 0) : 0;
+        if (count >= INVITE_LOOKUP_HOUR_MAX) { ok = false; return; }
+        ok = true;
+        t.set(ref, {
+            windowStartMs: sameHour ? start : now,
+            count: count + 1,
+            expireAt: new Date(now + INVITE_LOOKUP_ROW_TTL_MS),
+        });
+    });
+    return ok;
+}
+
+async function lookupReferralInvite(data, context) {
+    const miss = { name: null };
+    // Rate-limited, missing address and error answers are not final: the client
+    // must not mark the code as shown, so a later load can try again (Red Team).
+    const retry = { name: null, retry: true };
+    try {
+        const now = Date.now();
+        if (!(await takeInviteLookupRate(context, now))) return retry;
+        const code = referrals.normalizeCode(data && data.refCode);
+        if (!code) return miss;
+        const codeDoc = await db().collection('referralCodes').doc(code).get();
+        if (!codeDoc.exists) return miss;
+        const owner = String((codeDoc.data() || {}).uid || '');
+        if (!owner) return miss;
+        const caller = (context && context.auth && context.auth.uid) ? String(context.auth.uid) : '';
+        if (caller && (owner === caller || referrals.isSelfReferral(caller, code) || referrals.isSelfReferral(caller, owner))) {
+            return miss;
+        }
+        const [userSnap, ledgerSnap, pubSnap] = await Promise.all([
+            db().collection('users').doc(owner).get(),
+            db().collection('faucet_ledger').doc(owner).get(),
+            db().collection('public_profiles').doc(owner).get(),
+        ]);
+        if (!userSnap.exists || !pubSnap.exists) return miss;
+        const user = userSnap.data() || {};
+        const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : {};
+        if (user.banned === true || user.satsDisabled === true || user.ban_reason || ledger.banned === true) return miss;
+        if (user.mergedInto) return miss;
+        const pub = pubSnap.data() || {};
+        if (user.usernameNeedsRepick === true || pub.usernameNeedsRepick === true) return miss;
+        const name = inviteWelcomeName(pub.username);
+        if (!name) return miss;
+        return { name: name };
+    } catch (e) {
+        return retry;
+    }
+}
+
 async function lookupReferrerUid(code, selfUid) {
     const normalized = referrals.normalizeCode(code);
     if (!normalized) return '';
@@ -1017,6 +1101,7 @@ module.exports = {
     recordReferralArrival: recordReferralArrival,
     adoptGuestArrival: adoptGuestArrival,
     lookupReferrerUid: lookupReferrerUid,
+    lookupReferralInvite: lookupReferralInvite,
     deleteMyReferralSignal: deleteMyReferralSignal,
     countReferralMaxiFor: countReferralMaxiFor,
     persistReferralMaxiCount: persistReferralMaxiCount,
