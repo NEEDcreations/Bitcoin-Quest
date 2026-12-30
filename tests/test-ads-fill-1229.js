@@ -72,7 +72,12 @@ function stub(o) {
         });
         await test('guest, no age, Kids, Classroom and Premium still get no ad', async () => {
             for (const o of [{ guest: true }, { doc: { username: 't' } }, { doc: { over18: true, isKids: true } }, { doc: { over18: true, classroom: true } }, { doc: { over18: true, premium: { active: true } } }]) {
-                const p = await open(o); assert.strictEqual(await st(p), 'hidden', JSON.stringify(o)); await p.close();
+                const p = await open(o);
+                if (o.guest) {
+                    assert.strictEqual(await p.locator('#bqGuestAdPrompt').count(), 1, JSON.stringify(o));
+                    assert.strictEqual(await p.locator('iframe[data-aa], ins.adsbygoogle').count(), 0, JSON.stringify(o));
+                } else assert.strictEqual(await st(p), 'hidden', JSON.stringify(o));
+                await p.close();
             }
         });
         await test('Learn and arcade use A-ADS while AdSense is unapproved; closing Learn restores Home', async () => {
