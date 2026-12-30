@@ -103,7 +103,7 @@ test('the Today tile reads the server count and shows n/5', function () {
     assert.ok(html.indexOf('>Flex</span>') > 0);
     assert.ok(html.indexOf('id="todayFlexSub"') > 0);
     assert.ok(html.indexOf('>0/5</span>') > 0);
-    assert.ok(html.indexOf('today-card.js?v=20261209_v2804') > 0);
+    assert.ok(html.indexOf('today-card.js?v=20261210_v2848') > 0);
     assert.ok(html.indexOf('today-card.js?v=20261209_v2801') === -1);
     assert.ok(html.indexOf('today-card.js?v=20261209_v2801') === -1);
     assert.ok(html.indexOf('today-card.js?v=20261209_v2801') === -1);

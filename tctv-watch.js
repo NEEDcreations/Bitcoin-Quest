@@ -22,10 +22,14 @@
     var PENDING_CAP_SECONDS = 60;
     var GOAL_SECONDS = 600;
     var KICK_GAP_MS = 20000;
+    var INFLIGHT_MAX_MS = 40000;
+    var LISTEN_AFTER_MS = 4000;
+    var LISTEN_EVERY_MS = 3000;
     var TOAST_TEXT = '📺 +100 XP and +1 🎟️ orange ticket for watching Timechain TV!';
     var TASK_CARD = 'Watch 10 minutes of Timechain TV today to earn 100 XP and 1 OrangeTix. YouTube videos and Bitcoin Quest Originals both count.';
     var timer = null;
     var inflight = false;
+    var inflightAt = 0;
     var lifeCapped = false;
     var confirmedSeconds = 0;
     var creditAnchorMs = null;
@@ -105,6 +109,88 @@
         return typeof videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(videoId);
     }
 
+    // The YouTube embed reports its own playerState, muted flag and playback
+    // rate to this page by postMessage. The JS API object only exposes them
+    // once its handshake finishes, and the iframe fallback has no getters for
+    // muted or rate at all. Read the same values straight from the embed so
+    // real playback still counts in both cases. Only messages from the live
+    // player iframe on a YouTube origin are used, and the flags still go to
+    // the server, which applies its own pacing and presence checks.
+    var embed = { frame: null, state: null, muted: null, rate: null, videoId: '', at: 0, firstSeen: 0, listenAt: 0 };
+
+    function embedFrame() {
+        var el = document.getElementById('tctv-player');
+        if (el && el.tagName === 'IFRAME') return el;
+        var host = document.getElementById('tctv-video-container');
+        return host && host.querySelector ? host.querySelector('iframe') : null;
+    }
+
+    function youtubeOrigin(origin) {
+        return origin === 'https://www.youtube.com' || origin === 'https://youtube.com' ||
+            origin === 'https://www.youtube-nocookie.com';
+    }
+
+    function syncEmbedFrame() {
+        var frame = embedFrame();
+        if (frame !== embed.frame) {
+            embed.frame = frame;
+            embed.state = null;
+            embed.muted = null;
+            embed.rate = null;
+            embed.videoId = '';
+            embed.at = 0;
+            embed.firstSeen = frame ? Date.now() : 0;
+            embed.listenAt = 0;
+        }
+        return frame;
+    }
+
+    function onEmbedMessage(ev) {
+        try {
+            if (!ev || !youtubeOrigin(ev.origin)) return;
+            var frame = syncEmbedFrame();
+            if (!frame || ev.source !== frame.contentWindow) return;
+            var data = ev.data;
+            if (typeof data === 'string') {
+                if (data.charAt(0) !== '{') return;
+                data = JSON.parse(data);
+            }
+            if (!data || typeof data !== 'object') return;
+            var info = data.info;
+            if (data.event === 'onStateChange' && typeof info === 'number') embed.state = info;
+            if (info && typeof info === 'object') {
+                if (typeof info.playerState === 'number') embed.state = info.playerState;
+                if (typeof info.muted === 'boolean') embed.muted = info.muted;
+                if (typeof info.playbackRate === 'number') embed.rate = info.playbackRate;
+                if (info.videoData && typeof info.videoData.video_id === 'string') embed.videoId = info.videoData.video_id;
+            }
+            embed.at = Date.now();
+        } catch (e) {}
+    }
+    if (typeof window.addEventListener === 'function') window.addEventListener('message', onEmbedMessage);
+
+    // When the JS API player never finishes its handshake (its own messages
+    // fail with an origin error), the embed stays silent. Say "listening" to
+    // the iframe ourselves, the way the iframe fallback does. Skipped while the
+    // API player is working, so its own channel is never touched.
+    function apiReady(yt) {
+        return !!yt && typeof yt.getPlayerState === 'function' && typeof yt.isMuted === 'function';
+    }
+
+    function nudgeEmbed() {
+        var frame = syncEmbedFrame();
+        if (!frame || !frame.contentWindow) return;
+        var yt = window._tctvYtPlayer;
+        if (yt && yt._tctvIframeShim) return;
+        if (apiReady(yt) || embed.at) return;
+        var now = Date.now();
+        if (now - embed.firstSeen < LISTEN_AFTER_MS || now - embed.listenAt < LISTEN_EVERY_MS) return;
+        embed.listenAt = now;
+        try {
+            frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: frame.id || 'tctv-player', channel: 'widget' }), '*');
+        } catch (e) {}
+    }
+
     function playbackFlags() {
         var visible = typeof document !== 'undefined' && document.visibilityState === 'visible';
         var source = window._tctvCurrentSource || '';
@@ -150,18 +236,27 @@
             playing = !paused;
         } else if (source === 'youtube' && window._tctvYtPlayer) {
             var yt = window._tctvYtPlayer;
+            var em = embed.at && syncEmbedFrame() === embed.frame ? embed : null;
+            var ytState = null;
             try {
-                var state = typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
-                var playingState = (window.YT && window.YT.PlayerState) ? window.YT.PlayerState.PLAYING : 1;
-                playing = state === playingState;
-                paused = !playing;
-            } catch (e) { paused = true; playing = false; }
+                ytState = typeof yt.getPlayerState === 'function' ? yt.getPlayerState() : null;
+            } catch (e) { ytState = null; }
+            if (typeof ytState !== 'number' && em && typeof em.state === 'number') ytState = em.state;
+            var playingState = (window.YT && window.YT.PlayerState) ? window.YT.PlayerState.PLAYING : 1;
+            playing = ytState === playingState;
+            paused = !playing;
+            var ytMuted = null;
             try {
-                muted = typeof yt.isMuted === 'function' ? !!yt.isMuted() : true;
-            } catch (e) { muted = true; }
+                if (typeof yt.isMuted === 'function') ytMuted = !!yt.isMuted();
+            } catch (e) { ytMuted = null; }
+            if (ytMuted == null && em && typeof em.muted === 'boolean') ytMuted = em.muted;
+            muted = ytMuted == null ? true : ytMuted;
+            var ytRate = null;
             try {
-                rate = typeof yt.getPlaybackRate === 'function' ? Number(yt.getPlaybackRate()) : 0;
-            } catch (e) { rate = 0; }
+                if (typeof yt.getPlaybackRate === 'function') ytRate = Number(yt.getPlaybackRate());
+            } catch (e) { ytRate = null; }
+            if ((ytRate == null || !isFinite(ytRate)) && em && typeof em.rate === 'number') ytRate = em.rate;
+            rate = ytRate == null ? 0 : ytRate;
             if (!isFinite(rate) || rate <= 0) rate = 0;
         }
         return {
@@ -185,6 +280,18 @@
         if (!f.creditOk || !f.visible || f.muted || f.paused || !f.playing) return false;
         if (!(f.playbackRate > 0) || f.playbackRate > 1) return false;
         return true;
+    }
+
+    // Short reason the timer is not counting while a YouTube video is on the
+    // screen. Shown on the chip and logged once per change, so a muted or
+    // fast-forwarded player is not a silent 0/10.
+    function holdReason() {
+        if (!onTv() || !watchUser() || window._tctvWatchDoneToday === true) return '';
+        var f = playbackFlags();
+        if (!f.creditOk || !f.visible) return '';
+        if (f.playing && f.muted) return 'Unmute to count';
+        if (f.playing && f.playbackRate > 1) return 'Play at 1x to count';
+        return '';
     }
 
     function isPlaying() {
@@ -289,10 +396,19 @@
                 btn.setAttribute('title', TASK_CARD);
             }
         }
-        placeChip(seconds, done, subText);
+        var hold = done ? '' : holdReason();
+        placeChip(seconds, done, subText, hold);
+        noteHold(hold);
     }
 
-    function placeChip(seconds, done, subText) {
+    var heldFor = '';
+    function noteHold(reason) {
+        if (reason === heldFor) return;
+        heldFor = reason;
+        if (reason && typeof console !== 'undefined' && console.info) console.info('[TCTV] watch timer paused:', reason);
+    }
+
+    function placeChip(seconds, done, subText, hold) {
         var host = document.getElementById('tctv-video-container');
         var existing = document.getElementById('tctvWatchChip');
         if (!host || !onTv() || !watchUser() || !dailyTaskEnabled()) {
@@ -309,7 +425,7 @@
         existing.className = done ? 'tctv-watch-chip is-done' : 'tctv-watch-chip';
         var text = existing.querySelector('.tctv-watch-chip-text');
         var fill = existing.querySelector('.tctv-watch-chip-fill');
-        if (text) text.textContent = done ? 'Done ✓' : ('📺 ' + subText);
+        if (text) text.textContent = done ? 'Done ✓' : ('📺 ' + subText + (hold ? ' · ' + hold : ''));
         if (fill) fill.style.width = Math.min(100, Math.round((seconds / GOAL_SECONDS) * 100)) + '%';
         existing.setAttribute('aria-label', done ? (awardLabel || 'Done for today') : ('Watch progress, ' + subText));
     }
@@ -417,11 +533,18 @@
         }
     }
 
+    // A request that never settles must not block every later heartbeat.
+    function busy() {
+        if (inflight && inflightAt && Date.now() - inflightAt > INFLIGHT_MAX_MS) inflight = false;
+        return inflight;
+    }
+
     function sendHeartbeat() {
-        if (inflight || heartbeatsDone()) return;
+        if (busy() || heartbeatsDone()) return;
         if (!isEligiblePlayback()) return;
         if (typeof firebase === 'undefined' || !firebase.functions) return;
         inflight = true;
+        inflightAt = Date.now();
         try {
             function fail(err) {
                 var code = appCheckErrorCode(err);
@@ -456,7 +579,7 @@
     }
 
     function maybeKick() {
-        if (inflight || heartbeatsDone()) return;
+        if (busy() || heartbeatsDone()) return;
         if (clockFresh(Date.now())) return;
         var now = Date.now();
         if (kickAt && now - kickAt < KICK_GAP_MS) return;
@@ -481,6 +604,7 @@
         seenDay = day;
         observeRow();
         samplePlay();
+        if (onTv() && watchUser()) nudgeEmbed();
         if (heartbeatsDone() || document.visibilityState !== 'visible' || !watchUser() || !onTv()) {
             disarm();
             render();

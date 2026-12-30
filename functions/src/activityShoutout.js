@@ -156,6 +156,11 @@ async function announceActivity(opts) {
             if (lockSnap.exists) addressLock = lockSnap.data() || {};
         }
     }
+    let accountLocked = false;
+    if (/^[A-Za-z0-9_-]{1,128}$/.test(freshUid)) {
+        const lockSnap = await db.collection('account_locks').doc(freshUid).get();
+        accountLocked = !!(lockSnap.exists && (lockSnap.data() || {}).locked === true);
+    }
 
     if (await authorIsGuest(o.admin, freshUid, user, o.getAuthUser)) {
         return rememberSkip(db, ids, 'anonymous', freshUid, nowMs);
@@ -169,6 +174,7 @@ async function announceActivity(opts) {
         user: user,
         ledger: ledger,
         addressLock: addressLock,
+        accountLocked: accountLocked,
         nowMs: nowMs,
     });
     if (!plan.post) {
