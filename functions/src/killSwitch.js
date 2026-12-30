@@ -124,6 +124,7 @@ const GATED = Object.freeze({
         'pollVote',
         'chooseFaction',
         'managePeer',
+        'requestBuddyMatch',
         'decryptCipher',
         // Citadel shop: debit OrangeTix or grant parts. getCitadelShopStatus is
         // read-only and stays up. Each also self-checks isOffline (fail closed).

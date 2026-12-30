@@ -2491,10 +2491,9 @@ service cloud.firestore {
     // Buddy matching pool
     // [AUDIT FIX L-NEW-6] Enforce 1 entry per user via document ID
     match /buddy_pool/{docId} {
-      allow read: if request.auth != null;
-      allow create: if clientWritesOk() && (request.auth != null
-                    && docId == request.auth.uid
-                    && request.resource.data.uid == request.auth.uid);
+      allow read: if request.auth != null
+                  && (docId == request.auth.uid || resource.data.uid == request.auth.uid);
+      allow create, update: if false;
       allow delete: if clientWritesOk() && (request.auth != null
                     && (docId == request.auth.uid || resource.data.uid == request.auth.uid || isAdmin()));
     }
@@ -2623,13 +2622,8 @@ service cloud.firestore {
                   && (resource.data.user1.uid == request.auth.uid
                       || resource.data.user2.uid == request.auth.uid);
       
-      // Prevent arbitrary match creation — enforce deterministic UID-based document ID
-      allow create: if clientWritesOk() && (request.auth != null
-                    && (request.resource.data.user1.uid == request.auth.uid || request.resource.data.user2.uid == request.auth.uid)
-                    && (request.resource.data.user1.uid < request.resource.data.user2.uid ? 
-                        docId == request.resource.data.user1.uid + '_' + request.resource.data.user2.uid : 
-                        docId == request.resource.data.user2.uid + '_' + request.resource.data.user1.uid));
-      
+      allow create, update: if false;
+      // Find a New Buddy still ends a match from the app.
       allow delete: if clientWritesOk() && (request.auth != null
                     && (resource.data.user1.uid == request.auth.uid
                         || resource.data.user2.uid == request.auth.uid));
