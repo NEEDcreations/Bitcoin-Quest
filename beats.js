@@ -52,6 +52,13 @@ function beatsTrackPayee(trackId) {
     _beatsTrackPay.set(trackId, p);
     return p;
 }
+// Attribute escape for ids placed in data-* attributes (handlers read
+// them back from this.dataset, never from inline JS strings).
+function _beatsIdAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
 function _beatsAttr(v) { return typeof escapeHtml === 'function' ? escapeHtml(String(v == null ? '' : v)) : String(v == null ? '' : v).replace(/[&<>"']/g, ''); }
 function _beatsRm(id) { var o = document.getElementById(id); if (o) o.remove(); }
 function _beatsTip(d) { if (beatsUidOk(d.author) && typeof beatsTipCurrentArtistById === 'function') beatsTipCurrentArtistById(d.author, d.id); }
@@ -807,11 +814,86 @@ window.beatsTab = function(tab) {
     }
 };
 
+// ---- Per-tab/filter in-memory list cache (avoid "Loading..." flashes on repeat views) ----
+var _beatsListCache = {};
+function _beatsListCacheKey(tab) {
+    var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+    var key = String(tab || 'discover') + '|u:' + uid;
+    if (!tab || tab === 'discover') {
+        key += '|s:' + (window._beatsDiscoverSort || 'newest') + '|g:' + (window._beatsGenreFilter || '') +
+            '|ai:' + (window._beatsHideAI ? '1' : '0') + '|src:' + (window._beatsSourceFilter || '');
+    }
+    if (tab === 'likes') {
+        try { key += '|l:' + safeJSON('btc_beats_liked', []).slice(0, 30).join(','); } catch (e) {}
+    }
+    return key;
+}
+function _beatsListHasRows(listEl) {
+    return !!(listEl && listEl.querySelector && listEl.querySelector('.beats-track-row'));
+}
+function _beatsListBusy(listEl, busy) {
+    if (!listEl) return;
+    if (busy) {
+        listEl.style.opacity = '0.65';
+        listEl.style.transition = 'opacity 0.15s';
+        listEl.setAttribute('aria-busy', 'true');
+    } else {
+        listEl.style.opacity = '';
+        listEl.removeAttribute('aria-busy');
+    }
+}
+// Show cached rows for this tab/filter right away, or keep the rows already on
+// screen, instead of replacing the list with "Loading...".
+function _beatsListShowCachedOrKeep(listEl, tab) {
+    if (!listEl) return false;
+    var cached = _beatsListCache[_beatsListCacheKey(tab)];
+    if (cached && cached.indexOf('beats-track-row') !== -1) {
+        if (listEl.innerHTML !== cached) listEl.innerHTML = cached;
+        _beatsListBusy(listEl, true);
+        return true;
+    }
+    if (_beatsListHasRows(listEl)) {
+        _beatsListBusy(listEl, true);
+        return true;
+    }
+    return false;
+}
+// Watch the track list: once a load paints real content (or an empty/error
+// state) clear the busy state and remember the HTML for this tab/filter.
+var _beatsListWatchTab = null;
+function _beatsListIsLoadingPlaceholder(html) {
+    return html.indexOf('beats-track-row') === -1 && html.indexOf('Loading...') !== -1 && html.length < 200;
+}
+function _beatsListWatch(listEl, tab) {
+    _beatsListWatchTab = tab;
+    if (!listEl || listEl._beatsWatching || typeof MutationObserver === 'undefined') return;
+    listEl._beatsWatching = true;
+    var mo = new MutationObserver(function() {
+        var el = document.getElementById('beatsTrackList');
+        if (!el) return;
+        if (el.getAttribute('aria-busy') === 'true') {
+            if (_beatsListIsLoadingPlaceholder(el.innerHTML || '')) return;
+            _beatsListBusy(el, false);
+        }
+        _beatsListStore(el);
+    });
+    mo.observe(listEl, { childList: true });
+}
+function _beatsListStore(el) {
+    if (_beatsListWatchTab == null) return;
+    var html = el.innerHTML || '';
+    if (_beatsListIsLoadingPlaceholder(html) || html.indexOf('Firebase not ready') !== -1) return;
+    _beatsListCache[_beatsListCacheKey(_beatsListWatchTab)] = html;
+}
+
 // ---- Load tracks from Firestore ----
 window.beatsLoadTracks = function(tab) {
     var listEl = document.getElementById('beatsTrackList');
     if (!listEl) return;
-    listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+    if (typeof _beatsListWatch === 'function') _beatsListWatch(listEl, tab);
+    if (!(typeof _beatsListShowCachedOrKeep === 'function' && _beatsListShowCachedOrKeep(listEl, tab))) {
+        listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+    }
 
     if (typeof db === 'undefined') {
         listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Firebase not ready. Please wait...</div>';
@@ -1928,7 +2010,7 @@ window.beatsEditTrack = function(trackId, artistUid) {
                 '<input type="file" id="beatsEditCover" accept="image/*" style="display:block;margin-top:4px;font-size:0.8rem;color:var(--text-muted);"></label>' +
             '<div style="display:flex;gap:8px;">' +
                 '<button onclick="document.getElementById(\'beatsEditOverlay\').remove()" style="flex:1;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);cursor:pointer;font-family:inherit;font-size:0.85rem;">Cancel</button>' +
-                '<button onclick="beatsSaveTrackEdit(\'' + trackId + '\',\'' + artistUid + '\')" style="flex:1;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">💾 Save</button>' +
+                '<button data-bq-t1="' + _beatsIdAttr(trackId) + '" data-bq-t2="' + _beatsIdAttr(artistUid) + '" onclick="beatsSaveTrackEdit(this.dataset.bqT1,this.dataset.bqT2)" style="flex:1;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">💾 Save</button>' +
             '</div>' +
         '</div>';
         document.body.appendChild(overlay);
@@ -2733,14 +2815,28 @@ window.beatsShowComments = function(trackId) {
 };
 
 if (!window._beatsCommentGen) window._beatsCommentGen = 0;
-window.beatsLoadComments = function(trackId) {
+window.beatsLoadComments = function(trackId, opts) {
     var listEl = document.getElementById('beatsCommentsList');
     if (!listEl || typeof db === 'undefined') return;
 
     // Generation counter — stale async responses from a previous track are discarded
     var gen = ++window._beatsCommentGen;
 
-    listEl.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading comments...</div>';
+    // { silent: true } (after posting/deleting a comment): keep the current
+    // comments visible and swap them when fresh data arrives.
+    var silent = !!(opts && opts.silent) && window._beatsCommentsShownFor === trackId &&
+        (listEl.textContent || '').indexOf('Loading comments...') === -1;
+    if (silent) {
+        listEl.style.opacity = '0.7';
+        listEl.setAttribute('aria-busy', 'true');
+    } else {
+        listEl.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading comments...</div>';
+    }
+    function _done() {
+        var el = document.getElementById('beatsCommentsList');
+        if (el) { el.style.opacity = ''; el.removeAttribute('aria-busy'); }
+        window._beatsCommentsShownFor = trackId;
+    }
 
     // Determine if current user is admin
     var _cu = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
@@ -2754,6 +2850,7 @@ window.beatsLoadComments = function(trackId) {
             if (gen !== window._beatsCommentGen) return;
             var listEl2 = document.getElementById('beatsCommentsList');
             if (!listEl2) return;
+            _done();
             if (snap.empty) {
                 listEl2.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">No comments yet. Be the first! 🎵</div>';
                 return;
@@ -2780,7 +2877,9 @@ window.beatsLoadComments = function(trackId) {
         })
         .catch(function(e) {
             if (gen !== window._beatsCommentGen) return;
+            _done();
             console.error('Load comments error:', e);
+            if (silent) return;
             var listEl3 = document.getElementById('beatsCommentsList');
             if (listEl3) listEl3.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Error loading comments</div>';
         });
@@ -2826,7 +2925,7 @@ window.beatsPostComment = function(trackId) {
     }).then(function(ref) {
         input.value = '';
         input.disabled = false;
-        beatsLoadComments(trackId);
+        beatsLoadComments(trackId, { silent: true });
         try { var _bcc = parseInt(localStorage.getItem('btc_beats_comments') || '0') + 1; localStorage.setItem('btc_beats_comments', _bcc.toString()); } catch(e) {}
         // Award points for commenting
         if (typeof awardPoints === 'function') {
@@ -2884,7 +2983,7 @@ window.beatsDeleteComment = function(trackId, commentId) {
                 commentCount: firebase.firestore.FieldValue.increment(-1)
             }).catch(function() {});
             // Reload comments
-            beatsLoadComments(trackId);
+            beatsLoadComments(trackId, { silent: true });
         })
         .catch(function(e) {
             console.error('Delete comment error:', e);
@@ -3017,8 +3116,12 @@ window.beatsSetGenre = function(genre) {
         }
         if (typeof beatsRenderSourceFilters === 'function') beatsRenderSourceFilters();
 
-        listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+        if (typeof _beatsListWatch === 'function') _beatsListWatch(listEl, tab);
+    if (!(typeof _beatsListShowCachedOrKeep === 'function' && _beatsListShowCachedOrKeep(listEl, tab))) {
+            listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Loading...</div>';
+        }
         if (typeof db === 'undefined') {
+            _beatsListBusy(listEl, false);
             listEl.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-faint);">Firebase not ready.</div>';
             return;
         }
@@ -3360,7 +3463,7 @@ window.beatsShowArtistPage = function(uid) {
             '</div>' : '') +
             // Action buttons
             '<div style="display:flex;gap:8px;margin-bottom:20px;">' +
-                ((u.lightningAddress || u.lightning) ? '<button onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsTipArtistFromPage(\'' + uid + '\')" style="flex:1;padding:12px;background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#eab308;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">⚡ Tip Artist</button>' : '') +
+                ((u.lightningAddress || u.lightning) ? '<button data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsTipArtistFromPage(this.dataset.bqT1)" style="flex:1;padding:12px;background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#eab308;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">⚡ Tip Artist</button>' : '') +
                 (isV4V && (ad.wavlakeUrl || ad.sourceUrl) ? '<a href="' + escapeHtml(sanitizeUrl(ad.wavlakeUrl || ad.sourceUrl || '')) + '" target="_blank" rel="noopener" style="flex:1;padding:12px;background:var(--card-bg);border:1px solid var(--border);color:var(--text);border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px;">🌐 Artist Page</a>' : '') +
             '</div>' +
             // Discography — grouped by album, then singles
@@ -3433,7 +3536,7 @@ window.beatsShowArtistPage = function(uid) {
                     // Find the track's index in the original tracks array for playback
                     var origIdx = tracks.indexOf(t);
                     html += '<div style="display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:0.15s;margin-bottom:3px;" onmouseover="this.style.background=\'rgba(247,147,26,0.05)\'" onmouseout="this.style.background=\'none\'">' +
-                        '<div onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsArtistPlayTrack(\'' + uid + '\',' + origIdx + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">' +
+                        '<div data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsArtistPlayTrack(this.dataset.bqT1,' + origIdx + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">' +
                             '<div style="width:22px;color:var(--text-faint);font-size:0.7rem;text-align:center;flex-shrink:0;">' + (t.trackNumber || '') + '</div>' +
                             '<div style="flex:1;min-width:0;">' +
                                 '<div style="color:var(--heading);font-weight:600;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + beatsSlot(t.title || 'Untitled') + '</div>' +
@@ -3441,7 +3544,7 @@ window.beatsShowArtistPage = function(uid) {
                             '</div>' +
                             '<div style="flex-shrink:0;color:var(--text-faint);font-size:0.68rem;">' + (t.duration ? beatsFormatTime(t.duration) : '') + '</div>' +
                         '</div>' +
-                        (isOwner ? '<button onclick="event.stopPropagation();beatsEditTrack(\'' + t.id + '\',\'' + uid + '\')" style="flex-shrink:0;width:26px;height:26px;border-radius:6px;background:none;border:1px solid var(--border);color:var(--text-faint);font-size:0.7rem;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Edit">✏️</button>' : '') +
+                        (isOwner ? '<button data-bq-t1="' + _beatsIdAttr(t.id) + '" data-bq-t2="' + _beatsIdAttr(uid) + '" onclick="event.stopPropagation();beatsEditTrack(this.dataset.bqT1,this.dataset.bqT2)" style="flex-shrink:0;width:26px;height:26px;border-radius:6px;background:none;border:1px solid var(--border);color:var(--text-faint);font-size:0.7rem;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Edit">✏️</button>' : '') +
                     '</div>';
                 });
                 html += '</div></div>';
@@ -3455,7 +3558,7 @@ window.beatsShowArtistPage = function(uid) {
             singles.forEach(function(t) {
                 var origIdx = tracks.indexOf(t);
                 html += '<div style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;cursor:pointer;transition:0.15s;margin-bottom:4px;background:var(--card-bg);border:1px solid var(--border);" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
-                    '<div onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsArtistPlayTrack(\'' + uid + '\',' + origIdx + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">' +
+                    '<div data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsArtistPlayTrack(this.dataset.bqT1,' + origIdx + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">' +
                         '<div style="width:36px;height:36px;border-radius:6px;background:linear-gradient(135deg,#1e293b,#0f172a);display:flex;align-items:center;justify-content:center;font-size:0.9rem;flex-shrink:0;overflow:hidden;">' + ((t.coverArt || t.coverUrl) ? '<img src="' + _safeCover(t.coverUrl || t.coverArt) + '" style="width:100%;height:100%;object-fit:cover;">' : '🎵') + '</div>' +
                         '<div style="flex:1;min-width:0;">' +
                             '<div style="color:var(--heading);font-weight:600;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + beatsSlot(t.title || 'Untitled') + '</div>' +
@@ -3463,18 +3566,18 @@ window.beatsShowArtistPage = function(uid) {
                         '</div>' +
                         '<div style="flex-shrink:0;color:var(--text-faint);font-size:0.7rem;">' + (t.duration ? beatsFormatTime(t.duration) : '') + '</div>' +
                     '</div>' +
-                    (isOwner ? '<button onclick="event.stopPropagation();beatsEditTrack(\'' + t.id + '\',\'' + uid + '\')" style="flex-shrink:0;width:30px;height:30px;border-radius:8px;background:none;border:1px solid var(--border);color:var(--text-faint);font-size:0.75rem;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Edit track">✏️</button>' : '') +
+                    (isOwner ? '<button data-bq-t1="' + _beatsIdAttr(t.id) + '" data-bq-t2="' + _beatsIdAttr(uid) + '" onclick="event.stopPropagation();beatsEditTrack(this.dataset.bqT1,this.dataset.bqT2)" style="flex-shrink:0;width:30px;height:30px;border-radius:8px;background:none;border:1px solid var(--border);color:var(--text-faint);font-size:0.75rem;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Edit track">✏️</button>' : '') +
                 '</div>';
             });
         }
 
         if (tracks.length === 0) html += '<div style="text-align:center;padding:20px;color:var(--text-faint);">No tracks uploaded yet</div>';
-        html += '</div>'; // close discography container
         html += '</div>'; // close beatsArtistBody
         // App profile body — only injected when the user has a real app account
         if (hasAppProfile) {
             html += '<div id="beatsAppBody" style="display:none;padding:8px 0;"><div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.85rem;">Loading app profile...</div></div>';
         }
+        html += '</div>'; // close artist window card
         overlay.innerHTML = html;
         // After rendering, load the app profile content into beatsAppBody if applicable
         if (hasAppProfile) {
@@ -4511,7 +4614,7 @@ window.beatsRenderArtists=function(){
             html+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;">';
             artistList.forEach(function(artist){
                 var img=artist.avatarUrl ? '<div style="width:68px;height:68px;border-radius:50%;margin:0 auto 8px;background:linear-gradient(135deg,#1e293b,#0f172a);overflow:hidden;flex-shrink:0;"><img src="'+_safeCover(artist.avatarUrl)+'" style="width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\'"></div>' : '<div style="width:68px;height:68px;border-radius:50%;margin:0 auto 8px;background:linear-gradient(135deg,var(--accent),#ea580c);display:flex;align-items:center;justify-content:center;font-size:1.6rem;">🎤</div>';
-                html+='<div onclick="beatsShowArtistPage(\''+artist.id+'\')" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px 10px;cursor:pointer;text-align:center;transition:0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.transform=\'translateY(-2px)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.transform=\'\'">';
+                html+='<div data-bq-t1="' + _beatsIdAttr(artist.id) + '" onclick="beatsShowArtistPage(this.dataset.bqT1)" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px 10px;cursor:pointer;text-align:center;transition:0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\';this.style.transform=\'translateY(-2px)\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.transform=\'\'">';
                 html+=img;
                 html+='<div style="color:var(--heading);font-weight:700;font-size:0.8rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:3px;">'+beatsSlot(artist.name)+'</div>';
                 html+='<div style="color:var(--text-faint);font-size:0.65rem;">'+artist.count+' track'+(artist.count!==1?'s':'')+(artist.claimed&&artist.claimed!==false?' • ⚡ V4V':'')+'</div>';
@@ -4842,6 +4945,51 @@ function _v4vRow(name, sats, status, detail) {
                 inner.appendChild(attr);
             }
         }
+    };
+})();
+
+// Credit line for Internet Archive tracks: artist, license, and source.
+// Creative Commons licenses ask for this wherever the track is shown.
+window._beatsArchiveCredit = function(track) {
+    if (!track || track.source !== 'archive.org') return null;
+    var lic = String(track.archiveLicense || '').match(/^https?:\/\/(?:www\.)?creativecommons\.org\/licenses\/([a-z-]+)\/(\d\.\d)\/(?:([a-z]{2})\/)?$/i);
+    var src = String(track.sourceUrl || '').match(/^https?:\/\/(?:www\.)?archive\.org\/details\/[A-Za-z0-9._-]+$/i);
+    return {
+        artist: String(track.artist || track.authorName || 'Unknown'),
+        license: lic ? 'CC ' + lic[1].toUpperCase() + ' ' + lic[2] + (lic[3] ? ' ' + lic[3].toUpperCase() : '') : '',
+        licenseUrl: lic ? lic[0].replace(/^http:/i, 'https:') : '',
+        sourceUrl: src ? src[0].replace(/^http:/i, 'https:') : ''
+    };
+};
+(function() {
+    var _orig = window.beatsShowTrackDetail;
+    window.beatsShowTrackDetail = function(idx) {
+        _orig(idx);
+        var credit = window._beatsArchiveCredit(window._beatsQueue && window._beatsQueue[idx]);
+        var overlay = document.getElementById('beatsDetailOverlay');
+        var inner = credit && overlay ? overlay.querySelector('[style*="background:var(--bg-side"]') : null;
+        if (!inner) return;
+        function link(text, url) {
+            if (!url) return document.createTextNode(text);
+            var a = document.createElement('a');
+            a.href = url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.style.color = 'var(--accent)';
+            a.textContent = text;
+            return a;
+        }
+        var line = document.createElement('div');
+        line.id = 'beatsArchiveCredit';
+        line.style.cssText = 'text-align:center;color:var(--text-muted);font-size:0.72rem;line-height:1.5;margin-top:12px;overflow-wrap:anywhere;';
+        var who = (typeof beatsCensor === 'function') ? beatsCensor(credit.artist) : credit.artist;
+        line.appendChild(document.createTextNode('Music by ' + who + ' \u00B7 '));
+        if (credit.license) {
+            line.appendChild(link(credit.license, credit.licenseUrl));
+            line.appendChild(document.createTextNode(' \u00B7 '));
+        }
+        line.appendChild(link('Internet Archive', credit.sourceUrl));
+        inner.appendChild(line);
     };
 })();
 

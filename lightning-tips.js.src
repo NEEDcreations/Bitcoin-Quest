@@ -42,12 +42,105 @@ function tipBindDm(box, opts, amount) {
     box.addEventListener('click', function(ev) {
         var t = ev.target;
         var el = t && t.closest ? t.closest('[data-tip-action]') : null;
-        if (!el || !box.contains(el) || el.getAttribute('data-tip-action') !== 'dm') return;
+        if (!el || !box.contains(el)) return;
+        var act = el.getAttribute('data-tip-action');
+        if (act === 'invite') {
+            if (el.disabled) return;
+            el.disabled = true;
+            Promise.resolve(window.bqTipWalletInvite({ uid: uid, name: name })).then(function(r) {
+                if (!r || !r.ok) el.disabled = false;
+                else el.textContent = '\u2705 Invite posted in Global Chat';
+            }, function() { el.disabled = false; });
+            return;
+        }
+        if (act !== 'dm') return;
         var ov = el.closest('[id=tipOverlay]');
         if (ov) ov.remove();
         if (tipUidOk(uid) && typeof openDMConversation === 'function') openDMConversation(uid, name, '\u26a1 Tip: ' + sats + ' sats');
         else if (typeof go === 'function') go('dms');
     });
+}
+
+// ─── Invite to add a Lightning wallet ────────────────────
+// When the person you want to tip has no Lightning Address, post one line in
+// Global Chat that tags them: "Hey @x, @y wants to tip you, add a lightning wallet".
+// global-chat.js turns the closing words into a link to the Lightning wallet
+// screen. Cooldown: one invite per sender every 5 minutes, and one per
+// sender and recipient per day. Same chat create rules as any user message.
+var TIP_INVITE_ANY_MS = 5 * 60 * 1000;
+var TIP_INVITE_PAIR_MS = 24 * 60 * 60 * 1000;
+var TIP_NOTIF_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+function tipInviteText(targetName, senderName) {
+    return 'Hey @' + targetName + ', @' + senderName + ' wants to tip you, add a lightning wallet';
+}
+window.bqTipWalletInviteText = tipInviteText;
+function tipInviteKey(me) { return 'bq_tip_invites_' + me; }
+function tipInviteState(me) {
+    var st = null;
+    try { st = JSON.parse(localStorage.getItem(tipInviteKey(me)) || 'null'); } catch (e) { st = null; }
+    if (!st || typeof st !== 'object') st = {};
+    if (typeof st.any !== 'number') st.any = 0;
+    if (!st.pairs || typeof st.pairs !== 'object') st.pairs = {};
+    return st;
+}
+function tipInviteCheck(st, targetUid, now) {
+    if (now - st.any < TIP_INVITE_ANY_MS) return 'cooldown';
+    var last = st.pairs[targetUid];
+    if (typeof last === 'number' && now - last < TIP_INVITE_PAIR_MS) return 'cooldown_pair';
+    return '';
+}
+window._tipInviteCheck = tipInviteCheck;
+function tipInviteSave(me, st, targetUid, now) {
+    var pairs = {};
+    for (var k in st.pairs) {
+        if (Object.prototype.hasOwnProperty.call(st.pairs, k) && typeof st.pairs[k] === 'number' && now - st.pairs[k] < TIP_INVITE_PAIR_MS) pairs[k] = st.pairs[k];
+    }
+    pairs[targetUid] = now;
+    try { localStorage.setItem(tipInviteKey(me), JSON.stringify({ any: now, pairs: pairs })); } catch (e) {}
+}
+function tipInviteToast(msg) { if (typeof showToast === 'function') showToast(msg); }
+window.bqTipWalletInvite = function(target) {
+    target = target || {};
+    var targetUid = String(target.uid || '');
+    var targetName = String(target.name || '').trim();
+    if (typeof auth === 'undefined' || !auth || !auth.currentUser || auth.currentUser.isAnonymous) {
+        tipInviteToast('Sign in to chat!');
+        return Promise.resolve({ ok: false, reason: 'auth' });
+    }
+    var me = auth.currentUser.uid;
+    var senderName = (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.username === 'string') ? currentUser.username.trim() : '';
+    if (!tipUidOk(targetUid) || targetUid === me || !targetName || targetName.length > 40 || /[\r\n]/.test(targetName)) return Promise.resolve({ ok: false, reason: 'target' });
+    if (!senderName || senderName === 'Anon') {
+        tipInviteToast('Set a username first in Settings!');
+        return Promise.resolve({ ok: false, reason: 'username' });
+    }
+    if (typeof window.isUserBlocked === 'function' && window.isUserBlocked(targetUid) === true) return Promise.resolve({ ok: false, reason: 'blocked' });
+    var now = Date.now();
+    var st = tipInviteState(me);
+    var wait = tipInviteCheck(st, targetUid, now);
+    if (wait) {
+        tipInviteToast(wait === 'cooldown_pair' ? 'You already invited them today.' : 'You sent an invite a moment ago. Try again in a few minutes.');
+        return Promise.resolve({ ok: false, reason: wait });
+    }
+    var text = tipInviteText(targetName, senderName);
+    if (text.length > 300 || typeof db === 'undefined' || !db || typeof firebase === 'undefined' || !firebase.firestore) return Promise.resolve({ ok: false, reason: 'unavailable' });
+    tipInviteSave(me, st, targetUid, now);
+    return db.collection('global_chat').add({
+        uid: me, name: senderName, text: text, isNachoAuto: false,
+        ts: firebase.firestore.FieldValue.serverTimestamp()
+    }).then(function() {
+        if (TIP_NOTIF_ID_RE.test(targetUid) && typeof window.notifyChatMention === 'function') window.notifyChatMention(targetUid, senderName, text.substring(0, 60));
+        tipInviteToast('\u2705 Invite posted in Global Chat');
+        return { ok: true, text: text };
+    }, function() {
+        tipInviteToast('Could not post the invite. Try again later.');
+        return { ok: false, reason: 'write' };
+    });
+};
+
+function tipInviteButton(opts) {
+    if (!opts || !tipUidOk(String(opts.recipientUid || ''))) return '';
+    return '<button data-tip-action="invite" style="width:100%;padding:10px;background:none;border:1px solid var(--accent);color:var(--accent);border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;margin-top:8px;">\uD83D\uDCE3 Invite them to add a Lightning wallet</button>';
 }
 
 // ─── Tip options ─────────────────────────────────────────
@@ -685,6 +778,7 @@ window.executeTip = async function() {
                 '<div style="color:var(--heading);font-size:0.82rem;font-weight:700;margin-bottom:4px;">⚡ No Lightning Address found</div>' +
                 '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.5;"><strong>' + escapeHtml(opts.recipientName || 'This user') + '</strong> hasn\'t set up a Lightning Address yet. Ask them to add one in <strong>Settings → Profile → Lightning</strong>, or send them an invoice via DMs.</div>' +
                 (opts.recipientUid ? '<button data-tip-action="dm" style="width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;margin-top:8px;">💬 DM to request invoice</button>' : '') +
+                tipInviteButton(opts) +
             '</div>';
             tipBindDm(res, opts, amount);
             btn.textContent = '⚡ ' + (opts.label || 'Send Tip');
@@ -697,7 +791,9 @@ window.executeTip = async function() {
             '<div style="color:var(--heading);font-size:0.82rem;font-weight:700;margin-bottom:4px;">⚡ Can\'t tip yet</div>' +
             '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.5;margin-bottom:8px;"><strong>' + escapeHtml(opts.recipientName || 'This user') + '</strong> hasn\'t added a Lightning Address to their profile yet. Ask them to add one in Settings → Profile.</div>' +
             '<button onclick="this.closest(\'[id=tipOverlay]\').remove();go(\'lightning\')" style="width:100%;padding:9px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;">⚡ Connect Your Wallet</button>' +
+            tipInviteButton(opts) +
         '</div>';
+        tipBindDm(res, opts, amount);
         btn.textContent = '⚡ ' + (opts.label || 'Send Tip');
         btn.disabled = false;
 

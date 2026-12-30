@@ -316,7 +316,7 @@ test('Normie and Curious are off the contributeFavor whitelist and still award n
     assert.ok(favor.LEVEL_TIERS.level_up.indexOf('Normie') === -1);
     assert.ok(favor.LEVEL_TIERS.level_up.indexOf('Curious') === -1);
     assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_5, ['Maxi', 'Maxi II', 'Maxi III']);
-    assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_10, ['Papa John', 'Full Node', 'Whale', 'Sovereign', 'Cypherpunk', 'Satoshi']);
+    assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_10, ['Papa John', 'Full Node', 'Whale', 'Sovereign', 'Cypherpunk', 'Satoshi', 'Pepe Stack', 'UTXO Hero']);
 
     const pleb = favor.planLevelFavor(0, 144);
     assert.strictEqual(pleb.length, 1);

@@ -34,7 +34,9 @@ function loadAds(opts) {
         BQ_ADS_NO_BOOT: true,
         BQ_ADS_TEST_EXPORTS: true,
         process: { versions: { node: process.versions.node } },
-        BQ_ADS_HOLDOUT_PCT: opts.holdoutPct,
+        BQ_ADS_HOLDOUT_PCT: opts.holdoutPct != null ? opts.holdoutPct : 20,
+        // These cases cover the AdSense path used once Google approves the site.
+        BQ_ADSENSE_APPROVED: true,
         ADS_EEA_ENABLED: opts.eeaEnabled,
         BQ_ADS_EEA_ENABLED: opts.bqEeaEnabled,
         navigator: opts.navigator || {},
@@ -572,9 +574,9 @@ pending.push(test('index.html and 404.html have the footer link, the hash handof
     assert.ok(html.indexOf('href="#privacy-choices"') !== -1);
     assert.ok(html.indexOf("btc_open_privacy_choices") !== -1);
     assert.ok(html.indexOf('id="bqSitePrivacyFooter"') !== -1);
-    assert.ok(html.indexOf('src="/ads.js?v=20261209_v2845"') !== -1);
+    assert.ok(html.indexOf('src="/ads.js?v=20261230_v2899"') !== -1);
     assert.ok(html.indexOf('.bq-ad-slot-home.bq-ad-reserved:not([hidden]) { min-height: 120px;') !== -1);
-    assert.ok(html.indexOf('src="/ranking.js?v=20261216_v2861"') !== -1);
+    assert.ok(html.indexOf('src="/ranking.js?v=20261220_v2873"') !== -1);
     const settings = fs.readFileSync(path.join(root, 'ranking.js'), 'utf8');
     assert.ok(settings.indexOf('id="bqPrivacyChoices"') !== -1);
     assert.ok(settings.indexOf('Do not sell or share my personal information') !== -1);
@@ -604,8 +606,8 @@ pending.push(test('the callable name is setPrivacyShareOptOut and the default EE
     const src = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
     assert.ok(src.indexOf('exports.setPrivacyShareOptOut') !== -1);
     const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2864'") !== -1);
-    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2864'") !== -1);
+    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2873'") !== -1);
+    assert.ok(sw.indexOf("const CACHE_NAME = 'btc-archive-v2873'") !== -1);
 }));
 
 pending.push(test('opt-out falls back to NPA AdSense on home, and still hides ads when the claim modal is open', async function () {

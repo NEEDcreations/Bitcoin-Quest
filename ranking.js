@@ -2,6 +2,13 @@
 // This code is proprietary. See LICENSE file. Do not copy or redistribute.
 // =============================================
 // Bitcoin Education Archive - Ranking System
+// Attribute escape for ids placed in data-* attributes (handlers read
+// them back from this.dataset, never from inline JS strings).
+function _rankingAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
 // =============================================
 
 // The main bundle replaces these once it parses. Auth now resolves before that
@@ -16,6 +23,48 @@ function spendableXp(user) {
     if (unclaimable < 0) unclaimable = 0;
     return (Number(u.points) || 0) - (Number(u.pointsClaimed) || 0) - (Number(u.pointsDonated) || 0) - (Number(u.pointsExchanged) || 0) - unclaimable;
 }
+
+// Settings > Sats > Donate: repaint the balance card, breakdown line, quick %
+// buttons, input max and donated total from the user in memory. The old patch
+// looked under #settingsModal, which does not exist (Settings is #usernameModal),
+// so after a donation every number stayed at the pre-donation amount and the
+// quick buttons kept offering the old amounts until reload.
+function patchSatsDonateSection(root, user) {
+    var scope = root || (typeof document !== 'undefined' ? (document.getElementById('usernameModal') || document) : null);
+    if (!scope || typeof scope.querySelector !== 'function') return null;
+    var u = user || {};
+    var pts = Number(u.points) || 0;
+    var claimed = Number(u.pointsClaimed) || 0;
+    var donated = Number(u.pointsDonated) || 0;
+    var exchanged = Number(u.pointsExchanged) || 0;
+    var unclaimable = Math.max(0, Number(u.unclaimableXp) || 0);
+    var available = Math.max(0, spendableXp(u));
+    var avEl = scope.querySelector('[data-sats-charity-avail]');
+    if (avEl) avEl.textContent = '\u2764\ufe0f ' + available.toLocaleString() + ' XP';
+    var breakdown = scope.querySelector('[data-sats-charity-breakdown]');
+    if (breakdown) breakdown.textContent = pts.toLocaleString() + ' total - ' + claimed.toLocaleString() + ' claimed - ' + donated.toLocaleString() + ' donated - ' + exchanged.toLocaleString() + ' exchanged - ' + unclaimable.toLocaleString() + ' unclaimable';
+    var btns = scope.querySelectorAll('[data-sats-charity-pct]');
+    for (var i = 0; i < btns.length; i++) {
+        var pct = parseInt(btns[i].getAttribute('data-sats-charity-pct'), 10) || 0;
+        var amt = Math.floor(available * pct / 100);
+        btns[i].setAttribute('data-sats-charity-amt', String(amt));
+        btns[i].setAttribute('onclick', 'window._satsCharitySetAmt(' + amt + ')');
+        var sub = btns[i].querySelector('span');
+        if (sub) sub.textContent = amt.toLocaleString();
+    }
+    var inp = scope.querySelector('#satsCharityAmtInput');
+    if (inp) {
+        inp.max = available;
+        if (inp.setAttribute) inp.setAttribute('max', String(available));
+    }
+    var don = scope.querySelector('[data-sats-donated-total]');
+    if (don) {
+        don.textContent = donated > 0 ? (donated.toLocaleString() + ' XP already donated - thank you! \u2764\ufe0f') : '';
+        don.style.display = donated > 0 ? '' : 'none';
+    }
+    return { available: available, donated: donated };
+}
+if (typeof window !== 'undefined') window.patchSatsDonateSection = patchSatsDonateSection;
 
 if (typeof escapeHtml !== 'function') {
     var escapeHtml = function (str) {
@@ -209,6 +258,8 @@ const LEVELS = [
     { name: 'Sovereign',      emoji: '🏴', min: 100000 },
     { name: 'Cypherpunk',     emoji: '🔒', min: 133337 },
     { name: 'Satoshi',        emoji: '👑', min: 210000 },
+    { name: 'Pepe Stack',     emoji: '🐸', min: 2100000 },
+    { name: 'UTXO Hero',      emoji: '🦸', min: 20999999 },
 ];
 
 // Client-side QR code generation (avoids leaking payment data to third-party APIs)
@@ -740,6 +791,11 @@ function installMfaCallablePatch() {
 function _mfaFailure(e) {
     var code = (e && e.code) || '';
     var msg = (e && e.message) || '';
+    var blob = (code + ' ' + msg).toLowerCase();
+    var networkish = blob.indexOf('deadline') !== -1 || blob.indexOf('timed out') !== -1 || blob.indexOf('timeout') !== -1 || blob.indexOf('network-request-failed') !== -1 || blob.indexOf('failed to fetch') !== -1 || code.indexOf('unavailable') !== -1;
+    if (networkish && msg.indexOf('Authenticator') === -1 && msg.indexOf('unavailable') === -1) {
+        return 'The check timed out. Check your connection and try again.';
+    }
     if (code.indexOf('resource-exhausted') !== -1 || msg.indexOf('Too many attempts') !== -1) {
         if (msg.indexOf('tomorrow') !== -1) return 'Too many attempts. Try again tomorrow.';
         return 'Too many attempts. Wait 2 minutes.';
@@ -750,10 +806,72 @@ function _mfaFailure(e) {
     if (msg.indexOf('Invalid recovery code') !== -1) return 'That recovery code is not valid.';
     if (msg.indexOf('fresh authenticator') !== -1) return 'Enter a fresh authenticator code. A remembered device is not enough.';
     if (msg.indexOf('Device is not trusted') !== -1) return 'This device is not remembered. Enter your authenticator code.';
-    if (msg.indexOf('Invalid code') !== -1) return 'That code is not valid.';
+    if (code.indexOf('code-expired') !== -1 || (blob.indexOf('expired') !== -1 && blob.indexOf('code') !== -1)) return 'That code has expired. Enter a new one from your authenticator app.';
+    if (msg.indexOf('Invalid code') !== -1 || msg.indexOf('That code is not valid') !== -1) return 'That code is wrong or has expired. Enter a new one from your authenticator app.';
     if (msg.indexOf('unavailable') !== -1) return 'Authenticator setup is unavailable right now.';
+    if (networkish) return 'The check timed out. Check your connection and try again.';
     return msg || 'Something went wrong.';
 }
+
+// Immediate feedback while totpCheck / totpVerify / totpStepUp run. Those
+// functions can sit on a cold start, so the button and status change right
+// away, and a follow-up line appears after 5 seconds if still waiting.
+window._startTotpVerifyUi = function(btn, statusEl, idleLabel) {
+    var finished = false;
+    var timer = null;
+    var previous = btn ? (btn.getAttribute('data-idle-label') || btn.textContent || idleLabel || 'Verify') : (idleLabel || 'Verify');
+    if (btn && !btn.getAttribute('data-idle-label') && idleLabel) btn.setAttribute('data-idle-label', idleLabel);
+    if (btn && btn.getAttribute('data-idle-label')) previous = btn.getAttribute('data-idle-label');
+    else if (idleLabel) previous = idleLabel;
+    if (btn) {
+        btn.setAttribute('data-idle-label', previous);
+        btn.disabled = true;
+        btn.setAttribute('aria-busy', 'true');
+        btn.innerHTML = '<span aria-hidden="true" style="display:inline-block;width:12px;height:12px;margin-right:8px;border:2px solid rgba(255,255,255,0.35);border-top-color:#fff;border-radius:50%;vertical-align:-1px;animation:totpVerifySpin 0.8s linear infinite;"></span>Verifying your code...';
+    }
+    if (statusEl) {
+        statusEl.style.color = 'var(--text-muted,#aaa)';
+        statusEl.textContent = 'Verifying your code...';
+    }
+    if (typeof document !== 'undefined' && document.head && !document.getElementById('totpVerifySpinStyle')) {
+        var st = document.createElement('style');
+        st.id = 'totpVerifySpinStyle';
+        st.textContent = '@keyframes totpVerifySpin{to{transform:rotate(360deg)}}';
+        document.head.appendChild(st);
+    }
+    timer = setTimeout(function() {
+        if (finished) return;
+        if (statusEl) statusEl.textContent = 'Still working, this can take a few seconds.';
+    }, 5000);
+    function stop() {
+        finished = true;
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (btn) {
+            btn.disabled = false;
+            btn.removeAttribute('aria-busy');
+            btn.textContent = previous;
+        }
+    }
+    return {
+        succeed: function(msg) {
+            stop();
+            if (btn) btn.disabled = true;
+            if (statusEl) {
+                statusEl.style.color = '#22c55e';
+                statusEl.textContent = msg || 'Code verified.';
+            }
+        },
+        fail: function(err) {
+            stop();
+            var text = _mfaFailure(err);
+            if (statusEl) {
+                statusEl.style.color = '#ef4444';
+                statusEl.textContent = text;
+            }
+            return text;
+        }
+    };
+};
 
 function _isMfaBlock(e) {
     var msg = (e && e.message) || '';
@@ -1320,7 +1438,9 @@ function initRanking() {
             // Admin chrome follows the claim of the account signed in now. Any
             // auth change drops it until settleAdminClaim() re-reads the token.
             if (!user || user.isAnonymous || user.uid !== window._adminClaimUid) {
+                var wasAdminAuth = window._isAdminClaim === true;
                 window._isAdminClaim = false;
+                syncAdsAfterAdminClaim(wasAdminAuth);
                 window._adminClaimSettle = null;
                 window._adminClaimUid = (user && !user.isAnonymous) ? user.uid : null;
                 if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
@@ -3067,75 +3187,13 @@ function showPWAAuthFallback(providerName) {
     document.body.appendChild(msg);
 }
 
-// Facebook Sign-In - uses FB SDK for PWA compatibility
-var FB_APP_ID = '1400842698021858';
-
-window.fbAsyncInit = function() {
-    FB.init({ appId: FB_APP_ID, cookie: true, xfbml: false, version: 'v19.0' });
-};
-
-// Lazy-load FB SDK on first click — avoids loading a third-party tracker on every page paint
-function _loadFBSDK() {
-    return new Promise(function(resolve) {
-        if (typeof FB !== 'undefined') { resolve(); return; }
-        var s = document.createElement('script');
-        s.src = 'https://connect.facebook.net/en_US/sdk.js';
-        s.integrity = 'sha384-3oqMa0wr/MCmsCFJBDgYA0AEWQ6whqOB0l3fAGZ8mfLLQDhXBWsV2YLdRxAFYqN';
-        s.crossOrigin = 'anonymous';
-        s.async = true;
-        s.defer = true;
-        s.onload = function() { resolve(); };
-        s.onerror = function() { resolve(); }; // fall through to popup flow
-        document.head.appendChild(s);
-    });
-}
-
+// Facebook Sign-In - direct Firebase OAuth, same path as X/GitHub.
+// The Facebook JS SDK (loaded from Facebook's CDN) was removed: its
+// hardcoded SRI hash went stale whenever Facebook changed the file, so browsers
+// blocked the SDK on every load (Meta Platform Term 7.a).
 window.signInWithFacebook = async function() {
     window._captureSignupFormState();
-    await _loadFBSDK();
-    if (typeof FB !== 'undefined') {
-        try {
-            await signInWithFBSDK();
-            return;
-        } catch(fbErr) {
-            if (fbErr && fbErr.message === 'Facebook login cancelled') return;
-            if (surfaceMfaRequired(fbErr)) return;
-            console.warn('[Auth] FB SDK failed:', fbErr);
-        }
-    }
     await signInWithProvider(new firebase.auth.FacebookAuthProvider());
-}
-
-async function signInWithFBSDK() {
-    var anonUid = (auth.currentUser && auth.currentUser.isAnonymous) ? auth.currentUser.uid : null;
-    return new Promise(function(resolve, reject) {
-        FB.login(function(response) {
-            if (!response.authResponse) { reject(new Error('Facebook login cancelled')); return; }
-            var credential = firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-            var guest = auth.currentUser;
-            var chain;
-            if (guest && guest.isAnonymous && typeof guest.linkWithCredential === 'function') {
-                chain = guest.linkWithCredential(credential).then(function(linked) {
-                    try { localStorage.removeItem('btc_guest_link'); } catch (e1) {}
-                    return _handleSignInResultGlobal(linked.user, null, null).then(function() { return linked.user; });
-                }).catch(function(linkErr) {
-                    var linkCode = linkErr && linkErr.code;
-                    if (linkCode === 'auth/credential-already-in-use' || linkCode === 'auth/email-already-in-use') {
-                        var fbCred = linkErr.credential || firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken);
-                        return auth.signInWithCredential(fbCred).then(function(signed) {
-                            return _handleSignInResultGlobal(signed.user, anonUid, null).then(function() { return signed.user; });
-                        });
-                    }
-                    throw linkErr;
-                });
-            } else {
-                chain = auth.signInWithCredential(credential).then(function(result) {
-                    return _handleSignInResultGlobal(result.user, anonUid, null).then(function() { return result.user; });
-                });
-            }
-            chain.then(resolve).catch(reject);
-        }, { scope: 'email,public_profile' });
-    });
 }
 
 // Nostr sign-in - full modal with extension/nsec/npub options
@@ -3507,7 +3565,7 @@ function isInAppBrowser() {
     return /FBAN|FBAV|Instagram|Twitter|Line\/|Snapchat|BytedanceWebview|musical_ly|TikTok|Weibo|MicroMessenger|LinkedInApp|Telegram/i.test(ua);
 }
 
-// Module-scope auth helpers (accessible from GIS, FB SDK, and signInWithProvider)
+// Module-scope auth helpers (accessible from GIS and signInWithProvider)
 async function _saveAnonDataGlobal() {
     var anonUser = auth.currentUser;
     var anonUid = null, anonData = null;
@@ -3941,8 +3999,10 @@ function loadUserLocal(uid) {
 function settleAdminClaim() {
     var user = auth && auth.currentUser;
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') {
+        var wasAdminNone = window._isAdminClaim === true;
         window._isAdminClaim = false;
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
+        syncAdsAfterAdminClaim(wasAdminNone);
         return;
     }
     // The auth listener and loadUser both settle. One pass per uid per 5s.
@@ -3954,7 +4014,9 @@ function settleAdminClaim() {
     function applyClaim(tokenResult) {
         // A late answer for an account that already signed out is dropped.
         if (!auth || auth.currentUser !== user) return;
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        syncAdsAfterAdminClaim(wasAdmin);
         // Firestore's onSnapshot often fires from cache before the claim lands,
         // so own messages render with isAdmin=false and miss the pin button.
         if (window._isAdminClaim && window._chatAllMsgs && typeof renderChatMessages === 'function') {
@@ -3968,7 +4030,9 @@ function settleAdminClaim() {
         applyClaim(tokenResult);
     }).catch(function () {
         if (!forcedLanded && auth && auth.currentUser === user) {
+            var wasAdmin = window._isAdminClaim === true;
             window._isAdminClaim = false;
+            syncAdsAfterAdminClaim(wasAdmin);
             if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         }
     });
@@ -3979,11 +4043,22 @@ function settleAdminClaim() {
     }).catch(function () {});
 }
 
+// ads.js reads window._isAdminClaim each time it decides. If ads.js decided
+// before the admin token claim settled, an admin in a holdout bucket stayed
+// hidden (reason "holdout") until the next navigation or auth event. Re-run
+// the ads decision whenever the claim flag changes, in either direction.
+function syncAdsAfterAdminClaim(wasAdmin) {
+    if ((window._isAdminClaim === true) === (wasAdmin === true)) return;
+    if (window.bqAds && typeof window.bqAds.sync === 'function') {
+        try { window.bqAds.sync(); } catch (_) {}
+    }
+}
+
 // Home-page admin shortcut. Visible only when the Firebase custom claim
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261210_v2860';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261220_v2882';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
@@ -4049,7 +4124,9 @@ function openHomeAdminTools() {
     if (!user || user.isAnonymous || typeof user.getIdTokenResult !== 'function') return;
     user.getIdTokenResult().then(function (tokenResult) {
         var ok = !!(tokenResult && tokenResult.claims && tokenResult.claims.admin === true);
+        var wasAdmin = window._isAdminClaim === true;
         window._isAdminClaim = ok;
+        syncAdsAfterAdminClaim(wasAdmin);
         if (typeof syncHomeAdminBtn === 'function') syncHomeAdminBtn();
         if (!ok) return;
         loadHomeAdminPanel(function (loaded) {
@@ -6588,7 +6665,7 @@ function updateRankUI() {
                 source = 'level_up';
             } else if (['Maxi','Maxi II','Maxi III'].includes(levelName)) {
                 source = 'level_up_5';
-            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'].includes(levelName)) {
+            } else if (['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'].includes(levelName)) {
                 source = 'level_up_10';
             }
             if (source) {
@@ -6745,7 +6822,7 @@ function updateUserDisplay(lv) {
             el.style.cssText = 'position:fixed;bottom:var(--above-fab, calc(72px + env(safe-area-inset-bottom, 0px) + 12px + 48px + 10px));left:12px;right:12px;z-index:200;display:flex;align-items:center;gap:10px;padding:10px 16px;background:linear-gradient(135deg,#1a1a2e,#2d1f4e);border:2px solid #f7931a;border-radius:14px;box-shadow:0 4px 20px rgba(247,147,26,0.3);font-size:0.85rem;cursor:pointer;';
         }
 
-        el.onclick = function(e) { if(!_isMob && e.target.closest('button')) return; showSettingsPage('account'); };
+        el.onclick = function(e) { if(e.target.closest('button') || e.target.closest('#notifOverlayBtn')) return; showSettingsPage('account'); };
 
         el.innerHTML =
             (_isMob ? '<button onclick="event.stopPropagation();minimizeSignUpBanner();" style="position:absolute;top:-8px;right:-8px;background:var(--bg-side,#1a1a2e);border:1px solid var(--border,#333);color:var(--text-muted,#888);width:24px;height:24px;border-radius:50%;font-size:0.75rem;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:1;padding:0;line-height:1;">▼</button>' : '') +
@@ -6770,7 +6847,7 @@ function updateUserDisplay(lv) {
                 })() +
                 (_isMob ? '<div style="color:#aaa;font-size:0.7rem;margin-top:2px;">Sign in to keep your XP!</div>' : '') +
             '</div>' +
-            (!_isMob ? '<div id="notifBellPlaceholder" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;"></div>' : '') +
+            (!_isMob ? '<div id="notifBellPlaceholder" style="width:44px;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;"></div>' : '') +
             (!_isMob ? '<div onclick="event.stopPropagation();showUsernamePrompt();" style="background:#f7931a;color:#000;padding:6px 12px;border-radius:8px;font-weight:900;font-size:0.65rem;white-space:nowrap;cursor:pointer;">SIGN UP</div>' : '') +
             (_isMob ? '<div onclick="event.stopPropagation();showUsernamePrompt();" style="margin-left:auto;background:#f7931a;color:#000;padding:6px 14px;border-radius:10px;font-weight:800;font-size:0.8rem;white-space:nowrap;">Sign Up →</div>' : '');
     } else {
@@ -6813,7 +6890,8 @@ function updateUserDisplay(lv) {
         }
 
         // Clicking the user display opens settings (except block height link)
-        el.onclick = function(e) { if (e.target.closest('a')) return; showSettings(); };
+        // The notification bell is docked inside this card; its tap must never open Settings.
+        el.onclick = function(e) { if (e.target.closest('a') || e.target.closest('button') || e.target.closest('#notifOverlayBtn')) return; showSettings(); };
 
         var displayName = currentUser.username || (auth.currentUser && auth.currentUser.displayName) || 'Anon';
 
@@ -6857,7 +6935,7 @@ function updateUserDisplay(lv) {
                     '</div>';
                 })() +
             '</div>' +
-            (!_isMob ? '<div id="notifBellPlaceholder" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;"></div>' : '');
+            (!_isMob ? '<div id="notifBellPlaceholder" style="width:44px;height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;"></div>' : '');
     }
     el.style.display = 'flex';
 
@@ -8211,20 +8289,8 @@ function _lbXpRowsHtml(allUsers, period) {
     return html;
 }
 
-function _lbBadgeShellHtml() {
-    // Public catalog / skeleton must paint even when auth or the snapshot is
-    // still waiting. Ranks fill in later when getBadgeHTML has earned data.
-    var inner = '';
-    if (typeof getBadgeHTML === 'function') {
-        try { inner = getBadgeHTML() || ''; } catch (e) { inner = ''; }
-    }
-    if (!inner) {
-        var sk = '';
-        for (var i = 0; i < 12; i++) sk += '<div class="badge-skel" style="height:72px;border-radius:10px;background:var(--border,#333);opacity:0.35;"></div>';
-        inner = '<div class="badges-grid" style="min-height:120px;display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;">' + sk + '</div>';
-    }
-    return '<div class="lb-levels" id="lbBadgesSlot"><h4>Your Badges</h4>' + inner + '</div>';
-}
+// Dec 26, 2026 (Phil): the badge catalog, collections and community badge distribution
+// moved out of the Leaderboard into the player's own Badges & Progress (Settings > Stats).
 
 async function toggleLeaderboard() {
     const lb = document.getElementById('leaderboard');
@@ -8261,11 +8327,11 @@ async function toggleLeaderboard() {
     var _lbEarlyPeriod = window._lbPeriod || 'alltime';
     var _lbEarlyDoc = _lbSnapRead(_lbBoardSpec(_lbEarlyPeriod).docId);
     if (_lbEarlyDoc) {
-        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>' + _lbBadgeShellHtml();
+        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList">' + _lbXpRowsHtml(_lbUsersFromSnap(_lbEarlyDoc, _lbEarlyPeriod), _lbEarlyPeriod) + '</div>';
         if (typeof window.bqRefreshPresenceDots === 'function') window.bqRefreshPresenceDots(document.getElementById('lbXpList'));
         _lbKickRestPaint();
     } else {
-        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>' + _lbBadgeShellHtml();
+        lb.innerHTML = '<div class="lb-header"><h3>🏆 Leaderboard</h3></div><div class="lb-list" id="lbXpList" style="padding:20px;text-align:center;color:#475569;">Loading leaderboard...</div>';
     }
     lb.classList.add('open');
     if (fab) fab.style.display = 'none';
@@ -8273,7 +8339,7 @@ async function toggleLeaderboard() {
     // Leaderboard open sound - dramatic reveal
     if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
         try {
-            if (!window._sharedAudioCtx) window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); var ctx = window._sharedAudioCtx; if (ctx.state === "suspended") ctx.resume();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== "running" && typeof ctx.resume === "function") { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
             // Rising whoosh + chime
             const now = ctx.currentTime;
@@ -8312,7 +8378,7 @@ async function toggleLeaderboard() {
                 var _lbWaitList = document.getElementById('lbXpList');
                 var _lbWaitMsg = '<div style="padding:20px;text-align:center;color:#f97316;">Sign-in is still finishing. <button type="button" onclick="toggleLeaderboard()" style="margin-left:8px;padding:6px 12px;background:var(--accent,#f7931a);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;">Try again</button></div>';
                 if (_lbWaitList) _lbWaitList.innerHTML = _lbWaitMsg;
-                else if (!document.getElementById('lbBadgesSlot')) lb.innerHTML = _lbWaitMsg + _lbBadgeShellHtml();
+                else lb.innerHTML = _lbWaitMsg;
                 return;
             }
         }
@@ -8346,13 +8412,14 @@ async function toggleLeaderboard() {
         html += '</div>';
 
         // Badges section
-        html += _lbBadgeShellHtml();
-
         // Daily Streaks — directly above the Quest list. One cached stats doc.
         html += '<div id="streakBoard" class="streak-board"><div class="streak-lb-loading">Loading Daily Streaks...</div></div>';
 
         // Quests — between Daily Streaks and Top Predictors. One stats doc per tab.
         html += '<div id="questBoard" class="quest-board"><div class="quest-lb-loading">Loading Quests...</div></div>';
+
+        // TCTV Minutes Viewed (all time) — right after Quests. One hourly stats doc.
+        html += '<div id="tctvMinutesBoard" class="quest-board tctv-minutes-board"><div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div></div>';
 
         // Top Predictors — above PVP. One stats doc holds all three periods.
         html += '<div id="predictorBoard" style="margin-top:24px;padding:16px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;">' +
@@ -8382,12 +8449,9 @@ async function toggleLeaderboard() {
         // Secondary boards, badges, rank replay and share prewarm are below the
         // first paint of the XP list. Run them on idle so open stays responsive.
         var _lbAfterPaint = function () {
-            var badgeSlot = document.getElementById('lbBadgesSlot');
-            if (badgeSlot && typeof getBadgeHTML === 'function' && badgeSlot.childNodes.length <= 1) {
-                badgeSlot.innerHTML = '<h4>Your Badges</h4>' + getBadgeHTML();
-            }
             _loadStreakLeaderboard();
             _loadQuestLeaderboard();
+            _loadTctvMinutesLeaderboard();
             _loadPredictorLeaderboard();
             _loadPVPLeaderboard();
             _lbRankReplayAll();
@@ -8993,6 +9057,87 @@ async function _loadQuestLeaderboard() {
     }
     _renderQuestBoard();
 }
+
+// TCTV Minutes Viewed — all time. One server snapshot: stats/tctv_minutes_leaderboard.
+var TCTV_MINUTES_LB_DOC = 'tctv_minutes_leaderboard';
+
+function _tctvMinutesName(raw) {
+    var shown = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!shown || /^(anon|anonymous)$/i.test(shown) || shown.indexOf('@') !== -1) return 'Anon';
+    return shown;
+}
+
+function _renderTctvMinutesBoard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var data = (slot && slot.data) || {};
+    var rows = Array.isArray(data.rows) ? data.rows.slice() : [];
+    rows.sort(function(a, b) {
+        var bm = Number(b && b.minutes) || 0, am = Number(a && a.minutes) || 0;
+        if (bm !== am) return bm - am;
+        return (Number(b && b.seconds) || 0) - (Number(a && a.seconds) || 0);
+    });
+    var html = '<div class="quest-lb-head"><h4>📺 TCTV Minutes Viewed</h4></div>';
+    html += '<p class="quest-lb-note">All-time minutes watched on Timechain TV. Signed-in viewers only, updated hourly.</p>';
+    html += '<div id="tctvMinutesLeaderboardList">';
+    if (!slot) {
+        html += '<div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div>';
+    } else if (!rows.length) {
+        html += '<div class="quest-lb-empty">No watch time ranked yet.</div>';
+    } else {
+        var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+        var render = function (entry, i) {
+            var rank = i + 1;
+            var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
+            var shown = _tctvMinutesName(entry && entry.name);
+            var blank = shown === 'Anon';
+            var name = typeof escapeHtml === 'function' ? escapeHtml(shown) : String(shown).replace(/[&<>"']/g, '');
+            var isMe = !!(myUid && entry && entry.uid && entry.uid === myUid);
+            var minutes = Math.max(0, Math.floor(Number(entry && entry.minutes) || 0));
+            var uid = entry && typeof entry.uid === 'string' ? entry.uid.replace(/[^A-Za-z0-9_-]/g, '') : '';
+            var open = (!blank && uid && typeof showUserProfile === 'function') ? ' onclick="showUserProfile(\'' + uid + '\')"' : '';
+            return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' style="cursor:' + (open ? 'pointer' : 'default') + ';" title="' + (open ? 'View profile' : '') + '">' +
+                '<span class="lb-rank">' + medal + '</span>' +
+                (typeof _predAvatarHtml === 'function' ? _predAvatarHtml({ profilePic: entry && entry.avatar, username: shown }) : '') +
+                '<span class="lb-name">' + name + '</span>' +
+                '<span class="lb-score" title="Minutes watched">' + minutes.toLocaleString('en-US') + ' min</span>' +
+            '</div>';
+        };
+        if (typeof _lbSplitRows === 'function') {
+            var split = _lbSplitRows(rows, render);
+            html += split.html;
+            html += _lbRestMarker('tctvMinutesLeaderboardList', split, render);
+        } else {
+            rows.forEach(function(entry, i) { html += render(entry, i); });
+        }
+    }
+    html += '</div>';
+    root.innerHTML = html;
+    if (typeof _lbKickRestPaint === 'function') _lbKickRestPaint();
+}
+
+async function _loadTctvMinutesLeaderboard() {
+    var root = document.getElementById('tctvMinutesBoard');
+    if (!root) return;
+    var slot = window._tctvMinutesLbCache;
+    var now = Date.now();
+    var fresh = slot && slot.time && (now - slot.time < 600000);
+    if (!fresh) {
+        try {
+            if (typeof db === 'undefined' || !db) {
+                window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+            } else {
+                var doc = await db.collection('stats').doc(TCTV_MINUTES_LB_DOC).get();
+                window._tctvMinutesLbCache = { data: doc.exists ? (doc.data() || {}) : {}, time: now };
+            }
+        } catch (e) {
+            window._tctvMinutesLbCache = { data: (slot && slot.data) || {}, time: now };
+        }
+    }
+    _renderTctvMinutesBoard();
+}
+window._loadTctvMinutesLeaderboard = _loadTctvMinutesLeaderboard;
 
 // PVP leaderboard. One snapshot doc, already ordered by win rate. Wins and losses are on each row.
 function _renderPvpSnapshot(container, doc) {
@@ -9802,6 +9947,203 @@ document.addEventListener('click', function(e) {
     });
 });
 
+// ---- The Signal newsletter choice (Settings > Scholar > The Weekly Signal) ----
+// Subscribe used to call optInNewsletter(), which lived in features.js until the
+// newsletter popup was removed on Jun 28, 2026. The buttons kept a
+// typeof guard, so since then a tap saved nothing and showed nothing.
+// These buttons now save the player's own choice in newsletterOptIn, with the
+// time of the choice in newsletterOptInDate. Nothing is opted in by default,
+// and the app sends no email, so the wording promises no schedule or email.
+var _newsletterBusy = false;
+var _newsletterNote = null; // { uid, kind: 'ok'|'err'|'info', text } shown after the last tap
+
+function _nlAuthUser() {
+    try { return (typeof auth !== 'undefined' && auth && auth.currentUser) || null; } catch (e) { return null; }
+}
+
+// Kids / Classroom check, same flags as kids-account.js and ads.js.
+function newsletterMinorAccount(profile, au) {
+    var list = [profile, au];
+    var boolFlags = ['isMinor', 'under13', 'kids', 'isKids', 'kidsMode', 'classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat'];
+    var bands = ['under13', 'minor', 'child', 'kids', 'kid'];
+    var labels = ['kids', 'kid', 'child', 'family-child', 'minor', 'classroom', 'student', 'school', 'family', 'family-classroom'];
+    for (var i = 0; i < list.length; i++) {
+        var u = list[i];
+        if (!u) continue;
+        for (var b = 0; b < boolFlags.length; b++) if (u[boolFlags[b]] === true) return true;
+        var band = String(u.ageBand || u.age_band || '').toLowerCase();
+        if (band && bands.indexOf(band) !== -1) return true;
+        var label = String(u.accountType || u.planType || u.plan || u.role || u.mode || '').toLowerCase();
+        if (label && labels.indexOf(label) !== -1) return true;
+        var plan = u.premium && typeof u.premium === 'object' ? String(u.premium.plan || '').toLowerCase() : '';
+        if (u.premium && typeof u.premium === 'object' && u.premium.family === true) return true;
+        if (plan && (plan === 'family' || plan === 'classroom' || plan.indexOf('family') === 0 || plan.indexOf('classroom') === 0)) return true;
+    }
+    return false;
+}
+
+// 'guest' | 'minor' | 'noemail' | 'in' | 'out'
+function newsletterState() {
+    var au = _nlAuthUser();
+    var profile = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!au || au.isAnonymous) return 'guest';
+    if (newsletterMinorAccount(profile, null)) return 'minor';
+    var optedIn = !!(profile && profile.newsletterOptIn === true);
+    if (optedIn) return 'in';
+    if (!au.email) return 'noemail';
+    return 'out';
+}
+
+function _nlEsc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function newsletterBoxHtml(tab) {
+    var state = newsletterState();
+    var au = _nlAuthUser();
+    var big = tab === 'signal';
+    var btnBase = 'padding:' + (big ? '10px 20px' : '8px 18px') + ';border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;font-size:' + (big ? '0.9rem' : '0.8rem') + ';';
+    var primary = btnBase + 'background:var(--accent);color:#fff;border:none;';
+    var secondary = btnBase + 'background:var(--card-bg);color:var(--text);border:1px solid var(--border);';
+    var html = '<div id="newsletterBox" data-nl-state="' + state + '" style="padding:' + (big ? '20px' : '16px') + ';background:var(--accent-bg,rgba(247,147,26,0.05));border-radius:' + (big ? '16px' : '12px') + ';text-align:center;' + (big ? 'margin-top:16px;' : '') + 'border:1px dashed var(--accent);">';
+    if (big) html += '<div style="font-size:1.5rem;margin-bottom:8px;">📧</div>';
+    html += '<div style="color:var(--heading);font-weight:700;font-size:' + (big ? '0.9rem' : '0.85rem') + ';margin-bottom:6px;">' + (big ? '' : '📧 ') + 'Get The Signal via Email</div>';
+    var note = '';
+    if (_newsletterNote && au && _newsletterNote.uid === au.uid) {
+        var col = _newsletterNote.kind === 'err' ? '#ef4444' : (_newsletterNote.kind === 'ok' ? '#22c55e' : 'var(--text)');
+        note = '<div id="newsletterNote" role="status" style="margin-top:10px;font-size:0.8rem;line-height:1.4;color:' + col + ';">' + _nlEsc(_newsletterNote.text) + '</div>';
+    }
+    var body = '';
+    if (state === 'guest') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">Sign in with an account that has an email address to choose this.</p>' +
+            '<button type="button" onclick="showSettingsPage(\'account\')" style="' + secondary + '">Sign in</button>';
+    } else if (state === 'minor') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0;">Email signup is not available on Kids or Classroom accounts.</p>';
+    } else if (state === 'noemail') {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">This account has no email address, so it can\'t be signed up for email.</p>' +
+            '<button type="button" onclick="showSettingsPage(\'account\')" style="' + secondary + '">Add an email in Account settings</button>';
+    } else if (state === 'in') {
+        body = '<div style="color:#22c55e;font-size:0.85rem;font-weight:700;margin-bottom:10px;">✅ You chose to get The Signal by email.</div>' +
+            '<button type="button" id="newsletterOffBtn" onclick="setNewsletterChoice(false, \'' + tab + '\')" style="' + secondary + '">Turn off</button>';
+    } else {
+        body = '<p style="color:var(--text-muted);font-size:0.8rem;margin:0 0 12px;">Save that you want The Signal by email. You can turn it off here anytime.</p>' +
+            '<button type="button" id="newsletterOnBtn" onclick="setNewsletterChoice(true, \'' + tab + '\')" style="' + primary + '">' + (big ? 'Subscribe to The Signal' : 'Subscribe') + '</button>';
+    }
+    html += body + note;
+    html += '<div style="margin-top:10px;font-size:0.75rem;"><a href="https://substack.com/@603btc" target="_blank" rel="noopener" style="color:var(--accent);">Read The Signal on Substack</a></div>';
+    html += '</div>';
+    return html;
+}
+
+function _nlRerender(tab) {
+    try {
+        if (typeof settingsTab !== 'undefined' && (settingsTab === 'scholar' || settingsTab === 'signal')) {
+            var panel = document.getElementById('signalPanel');
+            var wasOpen = panel ? panel.style.display !== 'none' : false;
+            showSettingsPage(settingsTab);
+            if (settingsTab === 'scholar' && wasOpen) {
+                var p2 = document.getElementById('signalPanel');
+                if (p2) p2.style.display = 'block';
+            }
+        }
+    } catch (e) {}
+}
+
+async function setNewsletterChoice(want, tab) {
+    want = want === true;
+    if (_newsletterBusy) return;
+    var au = _nlAuthUser();
+    var state = newsletterState();
+    if (!au || state === 'guest') {
+        _newsletterNote = au ? { uid: au.uid, kind: 'info', text: 'Sign in with an account that has an email address to choose this.' } : null;
+        _nlRerender(tab);
+        return;
+    }
+    if (state === 'minor') {
+        _newsletterNote = { uid: au.uid, kind: 'info', text: 'Email signup is not available on Kids or Classroom accounts.' };
+        _nlRerender(tab);
+        return;
+    }
+    if (want && !au.email) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'This account has no email address. Add one in Settings, on the Account tab.' };
+        _nlRerender(tab);
+        return;
+    }
+    var profile = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!profile || profile.uid !== au.uid) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'Your account is still loading. Try again in a moment.' };
+        _nlRerender(tab);
+        return;
+    }
+    // Offline, Firestore would hold the write and send it later without telling
+    // the player. Say so now and write nothing.
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'You seem to be offline, so your choice was not saved. Reconnect and try again.' };
+        _nlRerender(tab);
+        return;
+    }
+    _newsletterBusy = true;
+    var btns = document.querySelectorAll('#newsletterOnBtn, #newsletterOffBtn');
+    for (var i = 0; i < btns.length; i++) { btns[i].disabled = true; btns[i].style.opacity = '0.6'; }
+    var timedOut = false;
+    try {
+        var ref = db.collection('users').doc(au.uid);
+        var patch = { newsletterOptIn: want, newsletterOptInDate: firebase.firestore.FieldValue.serverTimestamp() };
+        var writeDone = (async function() {
+            try {
+                await ref.update(patch);
+            } catch (e) {
+                if (e && (e.code === 'not-found' || /No document to update/i.test(String(e.message || '')))) {
+                    await ref.set(patch, { merge: true });
+                } else {
+                    throw e;
+                }
+            }
+        })();
+        // Slow connection: stop waiting after 12 s. If the write lands later,
+        // the saved state is shown then.
+        var timer = null;
+        var timeout = new Promise(function(resolve) { timer = setTimeout(function() { resolve('timeout'); }, 12000); });
+        var outcome = await Promise.race([writeDone.then(function() { return 'ok'; }), timeout]);
+        clearTimeout(timer);
+        if (outcome === 'timeout') {
+            timedOut = true;
+            _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not confirm your choice was saved. Check your connection. If it saves late, this box will update.' };
+            writeDone.then(function() {
+                if (currentUser && currentUser.uid === au.uid) {
+                    currentUser.newsletterOptIn = want;
+                    currentUser.newsletterOptInDate = new Date();
+                }
+                _newsletterNote = { uid: au.uid, kind: 'ok', text: want ? 'Saved. You chose to get The Signal by email.' : 'Saved. You turned off The Signal by email.' };
+                _newsletterBusy = false;
+                _nlRerender(tab);
+            }, function(e) {
+                console.log('Newsletter choice save failed:', e && (e.code || e.message));
+                _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not save your choice. Nothing was changed. Check your connection and try again.' };
+                _newsletterBusy = false;
+                _nlRerender(tab);
+            });
+            _nlRerender(tab);
+            return;
+        }
+        // Saved. Only now change what the player sees.
+        if (currentUser && currentUser.uid === au.uid) {
+            currentUser.newsletterOptIn = want;
+            currentUser.newsletterOptInDate = new Date();
+        }
+        _newsletterNote = { uid: au.uid, kind: 'ok', text: want ? 'Saved. You chose to get The Signal by email.' : 'Saved. You turned off The Signal by email.' };
+    } catch (e) {
+        console.log('Newsletter choice save failed:', e && (e.code || e.message));
+        _newsletterNote = { uid: au.uid, kind: 'err', text: 'Could not save your choice. Nothing was changed. Check your connection and try again.' };
+    } finally {
+        if (!timedOut) _newsletterBusy = false;
+    }
+    _nlRerender(tab);
+}
+window.setNewsletterChoice = setNewsletterChoice;
+window.newsletterBoxHtml = newsletterBoxHtml;
+window.newsletterState = newsletterState;
+
 function showSettingsPage(tab) {
     try {
     if (window._btcTotpHold) return;
@@ -10092,7 +10434,7 @@ function showSettingsPage(tab) {
         }
 
         // Peers / Gifts section - collapsible, above Advanced Account
-        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersGiftsBadge"></span> <span>▼</span></button>';
+        html += '<button onclick="var p=document.getElementById(\'peersSectionContent\');p.style.display=p.style.display===\'none\'?\'block\':\'none\';var _arrows=this.querySelectorAll(\'span\');if(_arrows.length)_arrows[_arrows.length-1].textContent=p.style.display===\'none\'?\'▼\':\'▲\'" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;display:flex;align-items:center;justify-content:center;gap:6px;">🧡 Peers / Gifts <span id="peersReqBadge" style="color:#f97316;"></span><span id="peersGiftsBadge"></span> <span>▼</span></button>';
         html += '<div id="peersSectionContent" style="display:none;margin-bottom:12px;">';
         html += '<style>@media(max-width:420px){.peer-action-row .peer-primary,.peer-action-row .peer-more{flex-basis:100%!important;}}'
             + '#peersSectionContent .peer-sent{color:#f97316;}#peersSectionContent .peer-hold{color:#c4b5fd;}#peersSectionContent .peer-remove{color:#fca5a5;}'
@@ -10267,7 +10609,7 @@ function accountDeleteRowHtml(user) {
         html += '<button onclick="saveArtistProfile()" id="artistSaveBtn" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 4px 15px rgba(247,147,26,0.3);margin-bottom:12px;">💾 Save Artist Profile</button>';
 
         // View artist page button
-        html += '<button onclick="hideUsernamePrompt();if(typeof beatsShowArtistPage===\'function\')beatsShowArtistPage(\'' + (auth && auth.currentUser ? auth.currentUser.uid : '') + '\')" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;cursor:pointer;font-family:inherit;">👀 Preview My Artist Page</button>';
+        html += '<button data-bq-u1="' + _rankingAttr((auth && auth.currentUser ? auth.currentUser.uid : '')) + '" onclick="hideUsernamePrompt();if(typeof beatsShowArtistPage===\'function\')beatsShowArtistPage(this.dataset.bqU1)" style="width:100%;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;cursor:pointer;font-family:inherit;">👀 Preview My Artist Page</button>';
 
     } else if (settingsTab === 'scholar') {
         // Scholar - Quests, Certifications, Flashcards
@@ -10339,28 +10681,15 @@ function accountDeleteRowHtml(user) {
         html += '<style>#signalLiveNews::-webkit-scrollbar{display:none;}</style>';
 
         // Featured deep dives
-        var signalPosts = [
-            { date: 'Feb 26, 2026', title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But energy IS the point.', channel: 'pow-vs-pos' },
-            { date: 'Feb 19, 2026', title: 'The Great Definancialization', snippet: 'Why we don\'t need thousands of stocks if we have one form of hard money.', channel: 'problems-of-money' },
-            { date: 'Feb 12, 2026', title: 'The 21 Million Cap is Inviolate', snippet: 'Even if every miner wanted to change the supply, they couldn\'t.', channel: 'scarce' }
-        ];
+        var signalPosts = window.btcDeepDives(3);
         signalPosts.forEach(function(n) {
             html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:10px;text-align:left;">' +
-                '<div style="font-size:0.65rem;color:var(--accent);font-weight:800;margin-bottom:4px;">' + n.date.toUpperCase() + '</div>' +
                 '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;margin-bottom:4px;">' + n.title + '</div>' +
                 '<div style="color:var(--text-muted);font-size:0.78rem;line-height:1.4;margin-bottom:8px;">' + n.snippet + '</div>' +
                 '<button onclick="hideUsernamePrompt();go(\'' + n.channel + '\')" style="padding:6px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">📖 Read →</button></div>';
         });
 
-        // Subscribe
-        var isOptedIn = (currentUser && currentUser.newsletterOptIn);
-        if (!isOptedIn) {
-            html += '<div style="padding:16px;background:var(--accent-bg);border-radius:12px;text-align:center;border:1px dashed var(--accent);">' +
-                '<div style="color:var(--heading);font-weight:700;font-size:0.85rem;margin-bottom:8px;">📧 Get The Signal via Email</div>' +
-                '<button onclick="if(typeof optInNewsletter===\'function\')optInNewsletter();showSettingsPage(\'scholar\')" style="padding:8px 18px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.8rem;">Subscribe</button></div>';
-        } else {
-            html += '<div style="text-align:center;padding:12px;color:#22c55e;font-size:0.8rem;">✅ Subscribed to The Signal!</div>';
-        }
+        html += newsletterBoxHtml('scholar');
         html += '</div>'; // close signalPanel
 
     } else if (settingsTab === 'signal') {
@@ -10378,13 +10707,7 @@ function accountDeleteRowHtml(user) {
             '<button onclick="localStorage.setItem(\'btc_ticker_enabled\',localStorage.getItem(\'btc_ticker_enabled\')===\'true\'?\'false\':\'true\');showSettingsPage(\'signal\');" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (_sigTickerOn ? '#22c55e' : 'var(--bg-side)') + ';color:' + (_sigTickerOn ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (_sigTickerOn ? 'ON' : 'OFF') + '</button></div>';
 
         // Curated editorial + live news from ticker
-        var signalPosts = [
-            { date: 'Feb 26, 2026', title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But Gigi explains why energy IS the point - PoW converts real-world resources into unforgeable security.', channel: 'pow-vs-pos' },
-            { date: 'Feb 19, 2026', title: 'The Great Definancialization', snippet: 'Parker Lewis breaks down why we don\'t need thousands of stocks, bonds, and derivatives if we have one form of hard money that can\'t be debased.', channel: 'problems-of-money' },
-            { date: 'Feb 12, 2026', title: 'The 21 Million Cap is Inviolate', snippet: 'Why even if every miner in the world wanted to change the supply, they couldn\'t. The users run the rules.', channel: 'scarce' },
-            { date: 'Feb 5, 2026', title: 'Not Your Keys, Not Your Coins', snippet: 'After another exchange collapse, the importance of self-custody has never been clearer. Here\'s how to take control.', channel: 'self-custody' },
-            { date: 'Jan 29, 2026', title: 'The Halving: Scarcity You Can Verify', snippet: 'Every 210,000 blocks, the supply issuance gets cut in half. No vote. No committee. Just code.', channel: 'difficulty-adjustment' }
-        ];
+        var signalPosts = window.btcDeepDives(5);
 
         // Live Signal headlines from ticker (newsletter-data.json)
         html += '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;font-weight:700;">📡 Live Signals</div>';
@@ -10399,7 +10722,6 @@ function accountDeleteRowHtml(user) {
 
         signalPosts.forEach(function(n) {
             html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:12px;text-align:left;">' +
-                '<div style="font-size:0.7rem;color:var(--accent);font-weight:800;margin-bottom:4px;">' + n.date.toUpperCase() + '</div>' +
                 '<div style="color:var(--heading);font-weight:700;font-size:1rem;margin-bottom:6px;">' + n.title + '</div>' +
                 '<div style="color:var(--text-muted);font-size:0.85rem;line-height:1.5;margin-bottom:10px;">' + n.snippet + '</div>' +
                 '<button onclick="hideUsernamePrompt();go(\'' + n.channel + '\')" style="padding:8px 16px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">📖 Read in Archive →</button>' +
@@ -10457,17 +10779,7 @@ function accountDeleteRowHtml(user) {
             });
         }, 100);
 
-        var isOptedIn = (currentUser && currentUser.newsletterOptIn);
-        if (!isOptedIn) {
-            html += '<div style="padding:20px;background:var(--accent-bg,rgba(247,147,26,0.05));border-radius:16px;text-align:center;margin-top:16px;border:1px dashed var(--accent);">' +
-                '<div style="font-size:1.5rem;margin-bottom:8px;">📧</div>' +
-                '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;margin-bottom:4px;">Get The Signal via Email</div>' +
-                '<p style="color:var(--text-muted);font-size:0.8rem;margin-bottom:12px;">Weekly curated Bitcoin insights. No spam, pure signal.</p>' +
-                '<button onclick="if(typeof optInNewsletter===\'function\')optInNewsletter();showSettingsPage(\'signal\')" style="padding:10px 20px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit;">Subscribe to The Signal</button>' +
-                '</div>';
-        } else {
-            html += '<div style="text-align:center;padding:16px;color:#22c55e;font-size:0.85rem;">✅ You\'re subscribed to The Signal!</div>';
-        }
+        html += newsletterBoxHtml('signal');
 
     } else if (settingsTab === 'tickets') {
         // Orange Tickets & Referral Program
@@ -10624,7 +10936,7 @@ function accountDeleteRowHtml(user) {
             ? '<span style="color:#ef4444;">' + _displayAvail.toLocaleString() + ' available XP</span> <span style="font-size:0.65rem;color:#ef4444;">(claims + donations exceed current total - keep earning!)</span>'
             : _displayAvail.toLocaleString() + ' available XP (' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable)';
         html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + _availLabel + '</div>';
-        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats</div>';
+        html += '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:8px;">' + (_satCap === Infinity ? 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' sats (Premium: no lifetime cap)' : 'Lifetime withdrawn: ' + satsWithdrawn.toLocaleString() + ' / 15,000 sats') + '</div>';
         html += '</div>';
         var cipherBal = Math.max(0, Math.floor(Number(currentUser && currentUser.cipherSatsBalance) || 0));
         var cipherReady = cipherBal >= window.CIPHER_SATS_RULES.min && !satsHeld;
@@ -10684,7 +10996,9 @@ function accountDeleteRowHtml(user) {
             { met: meetsMin, label: 'Minimum 100 sats (1,000 XP)', detail: meetsMin ? '✓ ' + satsBalance + ' sats available' : satsBalance + '/100 sats - earn ' + ((100 - satsBalance) * 10) + ' more XP' },
             { met: _reqLnOk, label: 'Lightning Address saved', detail: _reqLnOk ? '✓ Saved (locked to your account)' : 'Add one below. It cannot be changed later.' },
             { met: !onCooldown, label: '1 claim every 24 hours', detail: onCooldown ? 'Next claim in ' + cooldownStr : '✓ Ready' },
-            { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
+            lifetimeSatCap() === Infinity
+                ? { met: true, label: 'Lifetime limit: none (Premium)', detail: '✓ No lifetime cap for paid Premium' }
+                : { met: _reqLifeLeft > 0, label: 'Lifetime limit 15,000 sats', detail: _reqLifeLeft > 0 ? '✓ ' + _reqLifeLeft.toLocaleString() + ' sats left' : 'Lifetime limit reached' },
             { met: !satsHeld, label: 'Account in good standing', detail: satsHeld ? 'Withdrawals are paused on this account for now' : '✓ One account per person and device' }
         ];
         // Always show chat + TCTV rows. Grandfathered accounts (before CLAIM_REQS_START)
@@ -10738,7 +11052,9 @@ function accountDeleteRowHtml(user) {
         html += '• <strong>Min claim: 100 sats</strong> (1,000 XP)<br>';
         html += '• <strong>Max claim: 200 sats/day</strong><br>';
         html += '• <strong>1 claim per 24 hours</strong><br>';
-        html += '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
+        html += lifetimeSatCap() === Infinity
+            ? '• <strong>Lifetime max: none</strong> for paid Premium (daily and per-claim limits still apply)<br>'
+            : '• <strong>Lifetime max: 15,000 sats</strong> per account<br>';
         html += '• <strong>Daily XP:</strong> full through 500, half through 900, then a quarter until 1,000<br>';
         html += '• Unclaimed sats roll over - no expiration<br>';
         html += '• Payouts via Lightning Network ⚡<br>';
@@ -10813,7 +11129,7 @@ function accountDeleteRowHtml(user) {
         html += '<div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;">Available to Donate</div>';
         html += '<div data-sats-charity-avail style="font-size:2rem;font-weight:900;color:#ef4444;margin:8px 0;">❤️ ' + _donateAvail.toLocaleString() + ' XP</div>';
         var _rawAvailForDonate = userPts - pointsClaimed - pointsDonated - pointsExchanged - unclaimableXp;
-        html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable</div>';
+        html += '<div data-sats-charity-breakdown style="font-size:0.75rem;color:var(--text-muted);">' + userPts.toLocaleString() + ' total - ' + pointsClaimed.toLocaleString() + ' claimed - ' + pointsDonated.toLocaleString() + ' donated - ' + pointsExchanged.toLocaleString() + ' exchanged - ' + unclaimableXp.toLocaleString() + ' unclaimable</div>';
         if (_rawAvailForDonate < 0) {
             html += '<div style="margin-top:8px;font-size:0.75rem;color:#ef4444;font-weight:600;">⚠️ XP fully used - earn more to donate again</div>';
         }
@@ -10835,7 +11151,7 @@ function accountDeleteRowHtml(user) {
                 html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">';
                 _quickPcts.forEach(function(pct) {
                     var amt = Math.floor(_donateAvail * pct / 100);
-                    html += '<button onclick="window._satsCharitySetAmt(' + amt + ')" style="flex:1;min-width:50px;padding:8px 4px;border-radius:10px;border:1px solid var(--border);background:none;color:var(--text-muted);font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;" onmouseover="this.style.borderColor=\'#ef4444\';this.style.color=\'#ef4444\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.color=\'var(--text-muted)\'">' + pct + '%<br><span style="font-size:0.65rem;font-weight:400;">' + amt.toLocaleString() + '</span></button>';
+                    html += '<button data-sats-charity-pct="' + pct + '" onclick="window._satsCharitySetAmt(' + amt + ')" style="flex:1;min-width:50px;padding:8px 4px;border-radius:10px;border:1px solid var(--border);background:none;color:var(--text-muted);font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;" onmouseover="this.style.borderColor=\'#ef4444\';this.style.color=\'#ef4444\'" onmouseout="this.style.borderColor=\'var(--border)\';this.style.color=\'var(--text-muted)\'">' + pct + '%<br><span style="font-size:0.65rem;font-weight:400;">' + amt.toLocaleString() + '</span></button>';
                 });
                 html += '</div>';
                 html += '<div style="display:flex;gap:8px;margin-bottom:12px;">';
@@ -10845,9 +11161,8 @@ function accountDeleteRowHtml(user) {
                 html += '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:0.82rem;color:var(--text-muted);"><input type="checkbox" id="satsCharityAnonToggle" style="width:16px;height:16px;cursor:pointer;accent-color:#ef4444;"> Donate anonymously</label>';
                 html += '</div>';
                 html += '<button onclick="window._satsCharitySubmit()" style="width:100%;padding:14px;background:linear-gradient(135deg,#ef4444,#dc2626);border:none;border-radius:12px;color:#fff;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;margin-bottom:16px;">❤️ Donate XP for Charity</button>';
-                if (pointsDonated > 0) {
-                    html += '<div data-sats-donated-total style="font-size:0.75rem;color:var(--text-faint);text-align:center;margin-bottom:16px;">' + pointsDonated.toLocaleString() + ' XP already donated - thank you! ❤️</div>';
-                }
+                // Always rendered so the first donation can fill it in place.
+                html += '<div data-sats-donated-total style="font-size:0.75rem;color:var(--text-faint);text-align:center;margin-bottom:16px;' + (pointsDonated > 0 ? '' : 'display:none;') + '">' + (pointsDonated > 0 ? pointsDonated.toLocaleString() + ' XP already donated - thank you! ❤️' : '') + '</div>';
             } else {
                 html += '<div style="width:100%;padding:20px 16px;background:rgba(239,68,68,0.06);border:1px solid rgba(239,68,68,0.2);border-radius:12px;text-align:center;margin-bottom:16px;">';
                 html += '<div style="font-size:1.8rem;margin-bottom:8px;">💸</div>';
@@ -10983,6 +11298,12 @@ function accountDeleteRowHtml(user) {
             '<span style="color:var(--text);font-size:0.85rem;">Show Nacho</span>' +
             '<button onclick="if(typeof ' + (nachoOn ? 'hideNacho' : 'showNacho') + '===\'function\'){' + (nachoOn ? 'hideNacho()' : 'showNacho()') + '}showSettingsPage(\'prefs\')" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (nachoOn ? '#22c55e' : 'var(--bg-side)') + ';color:' + (nachoOn ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (nachoOn ? 'ON' : 'OFF') + '</button></div>' +
             '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:6px;">Your friendly Bitcoin deer guide. Tap – on him to minimize, then tap 🦌 to bring him back.</div>';
+
+        // Keep Nacho at the bottom (off by default). nacho.js reads btc_nacho_keep_bottom.
+        const nachoKeepBottom = localStorage.getItem('btc_nacho_keep_bottom') === 'true';
+        html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">' +
+            '<div><span style="color:var(--text);font-size:0.85rem;">Keep Nacho at the bottom</span><div style="color:var(--text-faint);font-size:0.7rem;">Off: drag him anywhere. On: he stays on the bottom line and only moves sideways.</div></div>' +
+            '<button onclick="if(typeof toggleNachoKeepBottom===\'function\')toggleNachoKeepBottom()" style="padding:6px 16px;border:1px solid var(--border);border-radius:8px;background:' + (nachoKeepBottom ? '#22c55e' : 'var(--bg-side)') + ';color:' + (nachoKeepBottom ? '#fff' : 'var(--text-muted)') + ';font-size:0.8rem;cursor:pointer;font-family:inherit;font-weight:600;">' + (nachoKeepBottom ? 'ON' : 'OFF') + '</button></div>';
 
         // Nacho sound toggle
         const nachoSoundOn = localStorage.getItem('btc_nacho_sound') !== 'false';
@@ -11210,13 +11531,13 @@ function accountDeleteRowHtml(user) {
                         var safeName = name.replace(/[\'"]/g, '');
                         listHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;' + (loaded > 0 ? 'border-top:1px solid var(--border);' : '') + '">' +
                             '<span style="color:var(--text);font-size:0.85rem;">' + (typeof escapeHtml === 'function' ? escapeHtml(name) : name) + '</span>' +
-                            '<button onclick="if(typeof unblockUser===\'function\'){unblockUser(\'' + uid + '\',\'' + safeName + '\')};setTimeout(function(){showSettingsPage(\'security\')},300)" style="padding:5px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">✅ Unblock</button></div>';
+                            '<button data-bq-u1="' + _rankingAttr(uid) + '" onclick="if(typeof unblockUser===\'function\'){unblockUser(this.dataset.bqU1,\'' + safeName + '\')};setTimeout(function(){showSettingsPage(\'security\')},300)" style="padding:5px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">✅ Unblock</button></div>';
                         loaded++;
                         if (loaded === merged.length && rowsEl) rowsEl.innerHTML = listHtml;
                     }).catch(function() {
                         listHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-top:1px solid var(--border);">' +
                             '<span style="color:var(--text-faint);font-size:0.85rem;">Unknown User</span>' +
-                            '<button onclick="if(typeof unblockUser===\'function\'){unblockUser(\'' + uid + '\')};setTimeout(function(){showSettingsPage(\'security\')},300)" style="padding:5px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">✅ Unblock</button></div>';
+                            '<button data-bq-u1="' + _rankingAttr(uid) + '" onclick="if(typeof unblockUser===\'function\'){unblockUser(this.dataset.bqU1)};setTimeout(function(){showSettingsPage(\'security\')},300)" style="padding:5px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">✅ Unblock</button></div>';
                         loaded++;
                         if (loaded === merged.length && rowsEl) rowsEl.innerHTML = listHtml;
                     });
@@ -11396,6 +11717,7 @@ function accountDeleteRowHtml(user) {
         var _totalBadges = (typeof BADGE_DEFS !== 'undefined' ? BADGE_DEFS.length : 190) +
             (typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined' ? FLEX_ACTIONS.length * FLEX_BADGE_MILESTONES.length : 160);
         html += statRow('Badges Earned', _badgeCount + ' / ' + _totalBadges, '🏅');
+        html += window._badgePctPlaceholderHtml(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
 
         // Reading progress
         try {
@@ -11412,6 +11734,15 @@ function accountDeleteRowHtml(user) {
         }
 
         html += '</div>';
+
+        // Badges & Progress (Dec 26, 2026, Phil): the player's own badge progress, the badge
+        // catalog and its dropdowns, Badge Collections and Community Badge Distribution.
+        // Moved here from the Leaderboard. Private: only the signed-in player sees this tab.
+        html += '<div id="myBadgesSection" class="my-badges-section" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;text-align:left;">' +
+            '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:12px;">🏅 Badges &amp; Progress</div>' +
+            '<div id="myBadgesProgress"></div>' +
+            '<div id="myBadgesCatalog"><h4 style="margin:0 0 8px;">Your Badges</h4></div>' +
+            '</div>';
 
         // Cosmetics panel in Settings Data tab
         var _settCosmetics = (typeof currentUser !== 'undefined' && currentUser) ? (currentUser.ownedCosmetics || []) : [];
@@ -11592,6 +11923,8 @@ function accountDeleteRowHtml(user) {
 
     html += '<span class="skip" onclick="hideUsernamePrompt()" style="color:var(--text-faint);font-size:0.85rem;margin-top:12px;cursor:pointer;display:block;text-align:center;">Close</span>';
     box.innerHTML = html;
+    if (settingsTab === 'data' && typeof window._badgePctFill === 'function') window._badgePctFill(currentUser, typeof earnedBadges !== 'undefined' ? earnedBadges : null);
+    if (settingsTab === 'data' && typeof window._fillMyBadgesSection === 'function') window._fillMyBadgesSection();
     if (settingsTab === 'sats' && typeof window.syncEarnXpDisclosures === 'function') window.syncEarnXpDisclosures();
     if (settingsTab === 'prefs') {
         var modePicker = document.getElementById('experienceModePicker');
@@ -11628,7 +11961,7 @@ function accountDeleteRowHtml(user) {
                 return;
             }
             var s = document.createElement('script');
-            s.src = 'notifications.js?v=20261210_v2860';
+            s.src = 'notifications.js?v=20261226_v2892';
             s.onload = fill;
             document.body.appendChild(s);
         }, 0);
@@ -11799,16 +12132,12 @@ function accountDeleteRowHtml(user) {
                         }
                         if (typeof window._charityThankYou === 'function') window._charityThankYou(amt, result.data && result.data.newBadges || [], result.data && result.data.bonusPts || 0);
                         if (typeof window._charityStatsLoaded !== 'undefined') window._charityStatsLoaded = false;
-                        var _avEl = document.querySelector('#settingsModal [data-sats-charity-avail]');
-                        if (_avEl) {
-                            var _newAvail = Math.max(0, spendableXp(currentUser));
-                            _avEl.textContent = '\u2764\ufe0f ' + _newAvail.toLocaleString() + ' XP';
-                        }
-                        var _donEl = document.querySelector('#settingsModal [data-sats-donated-total]');
-                        if (_donEl) _donEl.textContent = (currentUser.pointsDonated||0).toLocaleString() + ' XP already donated \u2014 thank you! \u2764\ufe0f';
-                        if (typeof _patchCharityRecent === 'function') _patchCharityRecent();
                         var _inp3 = document.getElementById('satsCharityAmtInput');
                         if (_inp3) _inp3.value = '';
+                        var _patched = patchSatsDonateSection(document.getElementById('usernameModal') || document, currentUser);
+                        if (typeof _patchCharityRecent === 'function') _patchCharityRecent();
+                        // Nothing left to give: redraw so the form becomes the "No XP Available" card.
+                        if (_patched && _patched.available <= 0 && window._satsSubTab === 'donate' && typeof showSettingsPage === 'function') showSettingsPage('sats');
                     } catch (_uiErr) {
                         if (typeof showToast === 'function') showToast('❤️ Donation saved. Refresh if the totals look stale.', 4000);
                     }
@@ -11861,13 +12190,22 @@ function accountDeleteRowHtml(user) {
                     reqHtml += '<h4 style="font-size:0.85rem;margin:0 0 8px;color:var(--text);">Incoming Requests</h4>';
                     reqSnap.forEach(function(doc) {
                         var d = doc.data();
+                        var _reqFrom = String(d.from || '');
+                        if (!/^[A-Za-z0-9_-]{4,128}$/.test(_reqFrom)) return;
+                        var _reqName = String(d.fromUsername || 'Bitcoiner');
+                        _reqName = (typeof escapeHtml === 'function') ? escapeHtml(_reqName) : _reqName.replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
                         reqHtml += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--border);">' +
-                            '<span style="font-size:0.85rem;">🧡 ' + (d.fromUsername || 'Bitcoiner') + '</span>' +
+                            '<button type="button" data-peer-action="profile" data-peer-uid="' + _reqFrom + '" title="View profile" style="min-width:0;padding:4px 0;background:none;border:none;color:var(--text);font-size:0.85rem;text-align:left;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;overflow-wrap:anywhere;cursor:pointer;font-family:inherit;">🧡 ' + _reqName + '</button>' +
                             '<div style="display:flex;gap:6px;">' +
-                            '<button onclick="window.managePeer(\'accept\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
-                            '<button onclick="window.managePeer(\'decline\',\'' + d.from + '\',this).then(function(){if(typeof showSettingsPage===\'function\')showSettingsPage(\'account\')})" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
+                            '<button type="button" data-peer-action="accept-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.75rem;cursor:pointer;font-family:inherit;">Accept</button>' +
+                            '<button type="button" data-peer-action="decline-req" data-peer-uid="' + _reqFrom + '" style="padding:4px 10px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;">Decline</button>' +
                             '</div></div>';
                     });
+                    // Open the collapsed Peers section so waiting requests are seen.
+                    var _peersBox = document.getElementById('peersSectionContent');
+                    if (_peersBox && reqHtml) _peersBox.style.display = 'block';
+                    var _reqBadge = document.getElementById('peersReqBadge');
+                    if (_reqBadge && reqHtml) _reqBadge.textContent = ' · ' + reqSnap.size + ' request' + (reqSnap.size === 1 ? '' : 's');
                 }
 
                 // Load current peers
@@ -11937,6 +12275,8 @@ function accountDeleteRowHtml(user) {
                         if (pLastStr) summaryParts.push(pLastStr);
                         summaryParts.push(pLvl.emoji + ' ' + pLvl.name);
                         if (pStreak > 0) summaryParts.push('🔥 ' + pStreak + 'd');
+                        var _bond = typeof window.peerPartnershipText === 'function' ? window.peerPartnershipText(puid, userData.peerData) : '';
+                        if (_bond) summaryParts.push('🤝 ' + _bond);
                         var summaryText = summaryParts.join(' · ');
                         var _sendLabel = _keysSentToday ? '🔑 Sent today' : '🔑 Send keys';
                         var _sendStyle = _keysSentToday
@@ -11985,6 +12325,11 @@ function accountDeleteRowHtml(user) {
                         else if (action === 'more') window._togglePeerMore(btn);
                         else if (action === 'remove') window.confirmRemovePeer(uid, btn);
                         else if (action === 'profile') window._viewPeerProfile(uid);
+                        else if ((action === 'accept-req' || action === 'decline-req') && typeof window.managePeer === 'function') {
+                            Promise.resolve(window.managePeer(action === 'accept-req' ? 'accept' : 'decline', uid, btn)).then(function() {
+                                if (typeof showSettingsPage === 'function') showSettingsPage('account');
+                            });
+                        }
                     });
                 }
                 var listEl2 = document.getElementById('peersList');
@@ -12179,11 +12524,41 @@ function changeLanguage(lang) {
         bqLoadTranslateWidget(function() { triggerGoogleTranslate(saved); });
     }
     if (typeof window.addEventListener === 'function') {
-        window.addEventListener('hashchange', function() {
+        var reapply = function() {
             var cur = '';
             try { cur = localStorage.getItem('btc_lang') || ''; } catch (e) {}
-            if (bqLangOk(cur) && _bqGtReady && !bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
-        });
+            if (!bqLangOk(cur) || !_bqGtReady) return;
+            bqApplyLangDir(cur);
+            if (!bqLangApplied(cur)) triggerGoogleTranslate(cur, { maxTries: 20 });
+        };
+        window.addEventListener('hashchange', reapply);
+        window.addEventListener('popstate', reapply);
+        // Late paints (views and lists rendered after load, or swapped in place) can come
+        // back in English without a route change. Watch for new nodes and re-apply, debounced.
+        // Google Translate's own output (<font> tags, skiptranslate nodes) is ignored so the
+        // translation itself never retriggers this.
+        if (typeof MutationObserver === 'function' && document.body && typeof setTimeout === 'function') {
+            var pending = null;
+            var fromTranslate = function(n) {
+                if (!n || n.nodeType !== 1) return true;
+                var tag = String(n.tagName || '').toUpperCase();
+                if (tag === 'FONT' || tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK') return true;
+                var cls = typeof n.className === 'string' ? n.className : '';
+                return /(^|\s)(skiptranslate|goog-te)/.test(cls) || n.id === 'gtranslateWidget';
+            };
+            var obs = new MutationObserver(function(records) {
+                var relevant = false;
+                for (var i = 0; i < records.length && !relevant; i++) {
+                    var added = records[i].addedNodes || [];
+                    for (var j = 0; j < added.length; j++) {
+                        if (!fromTranslate(added[j])) { relevant = true; break; }
+                    }
+                }
+                if (!relevant || pending) return;
+                pending = setTimeout(function() { pending = null; reapply(); }, 400);
+            });
+            obs.observe(document.body, { childList: true, subtree: true });
+        }
     }
 })();
 /* LANG_END */
@@ -12306,61 +12681,57 @@ window.removeProfilePic = function() {
     }).catch(function() {});
 };
 
-async function saveProfile() {
-    var status = document.getElementById('profileStatus');
+// PROFILE_SAVE_SHARED_START (#13)
+// One save path for the profile fields. Settings' Save Profile and the
+// "Edit profile" form on your own profile (messaging.js) both call this.
+// fields: { bio, country, links: { website, twitter, nostr, instagram, tiktok,
+// github, contactEmail } (only keys present are written), cleared: [keys whose
+// row was removed], lightning: typed value or undefined }.
+// Resolves { ok:true, updateData, freshLn } or { ok:false, reason, message }.
+// Always writes to the signed-in user's own id.
+async function bqSaveProfileFields(fields) {
+    fields = fields || {};
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
-        if (typeof showSignInPrompt === 'function') showSignInPrompt();
-        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
-        return;
+        return { ok: false, reason: 'signin' };
     }
-
     var uid = auth.currentUser.uid;
-    var bio = document.getElementById('profileBio') ? document.getElementById('profileBio').value.trim() : '';
-
-    var countryEl = document.getElementById('countryInput');
-    var country = countryEl ? countryEl.value.trim().substring(0, 60) : '';
+    var bio = typeof fields.bio === 'string' ? fields.bio.trim() : '';
+    var country = typeof fields.country === 'string' ? fields.country.trim().substring(0, 60) : '';
     // Validate country against the known list - reject freeform text
     if (country && window._countryList && window._countryList.indexOf(country) === -1) {
-        if (typeof showToast === 'function') showToast('\u26a0\ufe0f Please select a valid country from the dropdown list.');
-        countryEl.focus();
-        return;
+        return { ok: false, reason: 'country', message: '\u26a0\ufe0f Please select a valid country from the dropdown list.' };
     }
     var updateData = { bio: bio, country: country };
     var _lnProfileError = '';
     var _profileFreshLn = '';
-
-    // Social links mapping
     var links = ['website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail', 'lightning'];
-    // URL scheme validation - block javascript:, data:, vbscript: etc.
     var _safeUrl = function(url) {
         if (!url) return '';
         url = url.trim();
         if (/^(javascript|data|vbscript|blob):/i.test(url)) return '';
         return url;
     };
+    var inLinks = fields.links || {};
+    var cleared = fields.cleared || [];
     links.forEach(function(k) {
-        var el = document.getElementById('profile_' + k);
         if (k === 'lightning') {
+            if (typeof fields.lightning === 'undefined') return;
             var lockedRaw = currentUser ? String(currentUser.lightning || currentUser.lightningAddress || '') : '';
             if (lockedRaw) {
-                if (el) {
-                    var typedLn = normalizeClientLn(el.value);
-                    if (typedLn && typedLn !== normalizeClientLn(lockedRaw)) _lnProfileError = LN_ADDRESS_LOCKED_NOTICE;
-                }
+                var typedLn = normalizeClientLn(fields.lightning);
+                if (typedLn && typedLn !== normalizeClientLn(lockedRaw)) _lnProfileError = LN_ADDRESS_LOCKED_NOTICE;
                 return;
             }
-            if (el) {
-                var freshLn = normalizeClientLn(el.value);
-                if (freshLn && !clientLnValid(freshLn)) {
-                    _lnProfileError = 'Enter a valid Lightning Address (e.g. you@walletofsatoshi.com)';
-                    return;
-                }
-                if (freshLn) _profileFreshLn = freshLn;
+            var freshLn = normalizeClientLn(fields.lightning);
+            if (freshLn && !clientLnValid(freshLn)) {
+                _lnProfileError = 'Enter a valid Lightning Address (e.g. you@walletofsatoshi.com)';
+                return;
             }
+            if (freshLn) _profileFreshLn = freshLn;
             return;
         }
-        if (el) {
-            var val = el.value.trim();
+        if (Object.prototype.hasOwnProperty.call(inLinks, k)) {
+            var val = String(inLinks[k] == null ? '' : inLinks[k]).trim();
             if (k === 'contactEmail') {
                 val = val.replace(/[\\'"<>]/g, '');
             } else if (k === 'nostr') {
@@ -12370,63 +12741,92 @@ async function saveProfile() {
                 if (k === 'website') val = _normalizeUrl(val) === '#' ? '' : _normalizeUrl(val);
             }
             updateData[k] = val;
-        }
-        else if (currentUser && typeof currentUser[k] !== 'undefined') {
-            // If the element doesn't exist but the user had it, we check if it was removed
-            // Actually, addProfileLink adds the element. If it's gone from DOM, they likely clicked Remove.
-            // But we only want to null it if it was explicitly removed.
-            // pf-link-row has data-key.
-            var row = document.querySelector('.pf-link-row[data-key="' + k + '"]');
-            if (!row) updateData[k] = '';
+        } else if (cleared.indexOf(k) !== -1) {
+            updateData[k] = '';
         }
     });
-
-    if (_lnProfileError) {
-        if (status) status.textContent = _lnProfileError;
-        if (typeof showToast === 'function') showToast(_lnProfileError);
-        return;
-    }
-
+    if (_lnProfileError) return { ok: false, reason: 'lightning', message: _lnProfileError };
     if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([bio])) {
-        if (status) status.textContent = '';
+        return { ok: false, reason: 'seed' };
+    }
+    try {
+        await db.collection('users').doc(uid).update(updateData);
+    } catch (e) {
+        return { ok: false, reason: 'write', error: e };
+    }
+    // One-time +100 XP reward + Global Citizen badge for adding country for the first time
+    var _prevCountry = currentUser ? (currentUser.country || '') : '';
+    if (country && !_prevCountry) {
+        if (typeof awardPoints === 'function') {
+            awardPoints(100, 'badge_earned', null, null, null, 'country_set');
+        }
+        if (typeof checkBadges === 'function') {
+            setTimeout(function() { checkBadges(); }, 500);
+        }
+    }
+    if (currentUser) Object.assign(currentUser, updateData);
+    return { ok: true, updateData: updateData, freshLn: _profileFreshLn };
+}
+window.bqSaveProfileFields = bqSaveProfileFields;
+
+// Reads the Settings form exactly as before, then saves through bqSaveProfileFields.
+async function saveProfile() {
+    var status = document.getElementById('profileStatus');
+    if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
         return;
     }
-
-    try {
-        if (status) status.innerHTML = '<span style="color:var(--accent);">Saving...</span>';
-        await db.collection('users').doc(uid).update(updateData);
-
-        // One-time +100 XP reward + Global Citizen badge for adding country for the first time
-        var _prevCountry = currentUser ? (currentUser.country || '') : '';
-        if (country && !_prevCountry) {
-            if (typeof awardPoints === 'function') {
-                awardPoints(100, 'badge_earned', null, null, null, 'country_set');
-            }
-            // Trigger badge check so Global Citizen badge is awarded immediately
-            if (typeof checkBadges === 'function') {
-                setTimeout(function() { checkBadges(); }, 500);
-            }
+    var fields = { bio: '', country: '', links: {}, cleared: [] };
+    fields.bio = document.getElementById('profileBio') ? document.getElementById('profileBio').value : '';
+    var countryEl = document.getElementById('countryInput');
+    fields.country = countryEl ? countryEl.value : '';
+    ['website', 'twitter', 'nostr', 'instagram', 'tiktok', 'github', 'contactEmail', 'lightning'].forEach(function(k) {
+        var el = document.getElementById('profile_' + k);
+        if (k === 'lightning') {
+            if (el) fields.lightning = el.value;
+            return;
         }
-
-        // Update local currentUser object
-        Object.assign(currentUser, updateData);
-
+        if (el) {
+            fields.links[k] = el.value;
+        } else if (currentUser && typeof currentUser[k] !== 'undefined') {
+            var row = document.querySelector('.pf-link-row[data-key="' + k + '"]');
+            if (!row) fields.cleared.push(k);
+        }
+    });
+    var _prevStatusHtml = status ? status.innerHTML : '';
+    if (status) status.innerHTML = '<span style="color:var(--accent);">Saving...</span>';
+    var res = await bqSaveProfileFields(fields);
+    // Validation stopped before the write: put the status line back as it was.
+    if (!res.ok && res.reason !== 'write' && res.reason !== 'lightning' && res.reason !== 'seed' && status) status.innerHTML = _prevStatusHtml;
+    if (res.ok) {
         if (status) status.innerHTML = '<span style="color:#22c55e;">✅ Saved</span>';
-        // Settings stays open, so this toast shows over it right away.
         if (typeof showToast === 'function') showToast('✅ Saved');
-        if (_profileFreshLn) openWithdrawalAddress({ mode: 'reset', address: _profileFreshLn, start: 'confirm' });
-
-        // Small delay then close or refresh settings view
+        if (res.freshLn) openWithdrawalAddress({ mode: 'reset', address: res.freshLn, start: 'confirm' });
         setTimeout(function() {
             if (status) status.innerHTML = '';
             showSettingsPage('account');
         }, 1500);
-    } catch(e) {
-        console.error('Error saving profile:', e);
+        return;
+    }
+    if (res.reason === 'signin') {
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+        else if (typeof showUsernamePrompt === 'function') showUsernamePrompt();
+    } else if (res.reason === 'country') {
+        if (typeof showToast === 'function') showToast(res.message);
+        if (countryEl) countryEl.focus();
+    } else if (res.reason === 'lightning') {
+        if (status) status.textContent = res.message;
+        if (typeof showToast === 'function') showToast(res.message);
+    } else if (res.reason === 'seed') {
+        if (status) status.textContent = '';
+    } else {
+        console.error('Error saving profile:', res.error);
         if (status) status.innerHTML = '<span style="color:#ef4444;">❌ Error saving</span>';
         if (typeof showToast === 'function') showToast('❌ Error saving profile');
     }
 }
+// PROFILE_SAVE_SHARED_END
 
 // Clear all user-specific localStorage to prevent cross-account leakage
 // ---- Artist Profile Modal ----
@@ -12487,7 +12887,7 @@ window.showArtistProfileModal = function() {
         '</div>' +
         // Save + Preview
         '<button onclick="saveArtistProfile()" id="artistSaveBtn" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 4px 15px rgba(247,147,26,0.3);margin-bottom:8px;">💾 Save Artist Profile</button>' +
-        '<button onclick="document.getElementById(\'artistProfileModal\').remove();if(typeof beatsShowArtistPage===\'function\')beatsShowArtistPage(\'' + uid + '\')" style="width:100%;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.82rem;cursor:pointer;font-family:inherit;">👀 Preview My Artist Page</button>' +
+        '<button data-bq-u1="' + _rankingAttr(uid) + '" onclick="document.getElementById(\'artistProfileModal\').remove();if(typeof beatsShowArtistPage===\'function\')beatsShowArtistPage(this.dataset.bqU1)" style="width:100%;padding:10px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.82rem;cursor:pointer;font-family:inherit;">👀 Preview My Artist Page</button>' +
     '</div>';
 
     document.body.appendChild(overlay);
@@ -12561,6 +12961,22 @@ function _pasteFieldFallback(field) {
     try { document.execCommand('paste'); } catch(e) {}
     if (typeof showToast === 'function') showToast('📋 Field ready - tap and hold, then tap Paste', 5000);
 }
+
+// Featured Deep Dives in The Weekly Signal. These articles are not dated news,
+// so they show no date. The list moves on by one every Monday (UTC).
+window.btcDeepDives = function(count, now) {
+    var pool = [
+        { title: 'Why Proof of Stake is just Fiat 2.0', snippet: 'Most cryptos claim to be better than Bitcoin because they use less energy. But Gigi explains why energy IS the point - PoW converts real-world resources into unforgeable security.', channel: 'pow-vs-pos' },
+        { title: 'The Great Definancialization', snippet: 'Parker Lewis breaks down why we don\'t need thousands of stocks, bonds, and derivatives if we have one form of hard money that can\'t be debased.', channel: 'problems-of-money' },
+        { title: 'The 21 Million Cap is Inviolate', snippet: 'Why even if every miner in the world wanted to change the supply, they couldn\'t. The users run the rules.', channel: 'scarce' },
+        { title: 'Not Your Keys, Not Your Coins', snippet: 'Bitcoin left on an exchange is only a promise. Here\'s how to take control.', channel: 'self-custody' },
+        { title: 'The Halving: Scarcity You Can Verify', snippet: 'Every 210,000 blocks, the supply issuance gets cut in half. No vote. No committee. Just code.', channel: 'difficulty-adjustment' }
+    ];
+    // Day 4 after the Unix epoch was a Monday.
+    var week = Math.floor((Math.floor((now == null ? Date.now() : now) / 86400000) - 4) / 7);
+    var start = ((week % pool.length) + pool.length) % pool.length;
+    return pool.slice(start).concat(pool.slice(0, start)).slice(0, count);
+};
 
 // Load Signal live news content
 window.loadSignalContent = function() {
@@ -13992,7 +14408,7 @@ window.togglePushNotifications = function() {
     };
     if (typeof window.enablePushFromTap === 'function') { run(); return; }
     var s = document.createElement('script');
-    s.src = 'notifications.js?v=20261210_v2860';
+    s.src = 'notifications.js?v=20261226_v2892';
     s.onload = run;
     document.body.appendChild(s);
 };
@@ -14189,8 +14605,7 @@ window._submitTotpSignIn = async function() {
         if (statusEl) statusEl.textContent = 'Enter the full 6-digit code';
         return;
     }
-    if (btn) { btn.disabled = true; btn.textContent = 'Verifying...'; }
-    if (statusEl) statusEl.textContent = '';
+    var ui = window._startTotpVerifyUi(btn, statusEl, 'Verify');
     try {
         var rememberEl = document.getElementById('totpRememberDevice');
         var remember = !rememberEl || rememberEl.checked;
@@ -14204,6 +14619,7 @@ window._submitTotpSignIn = async function() {
         var checkFn = firebase.functions().httpsCallable('totpCheck');
         var checked = await checkFn(payload);
         var checkedData = (checked && checked.data) || {};
+        ui.succeed('Code verified.');
         if (auth && auth.currentUser && checkedData.sessionId) window._rememberMfaSession(auth.currentUser.uid, checkedData.sessionId, checkedData.expiresAt);
         if (auth && auth.currentUser) {
             if (checkedData.deviceToken) window._rememberMfaDevice(auth.currentUser.uid, checkedData.deviceToken);
@@ -14235,9 +14651,7 @@ window._submitTotpSignIn = async function() {
             window.btcAuthDisplay.markNeeds2fa(auth.currentUser.uid);
         }
         if (typeof updateAuthButton === 'function') updateAuthButton();
-        if (btn) { btn.disabled = false; btn.textContent = 'Verify'; }
-        var msg = _mfaFailure(e);
-        if (statusEl) statusEl.textContent = msg;
+        ui.fail(e);
         if (inp) { inp.value = ''; inp.focus(); }
     }
 };
@@ -14527,7 +14941,14 @@ window._submitRecoveryCode = async function (kind) {
                 localStorage.removeItem('btc_mfa_device_' + auth.currentUser.uid);
             } catch (e) {}
         }
+        // 2FA is off now. Drop the stale local flags, then finish the shared
+        // refresh prompt so the original call and any joined calls retry
+        // instead of waiting forever.
+        window._totpChallengeRefresh = false;
+        if (window._mfaStatus && typeof window._mfaStatus === 'object') window._mfaStatus.enabled = false;
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.totpEnabled = false;
         if (typeof showToast === 'function') showToast('Two-factor authentication is off. You can turn it on again in Settings.');
+        if (typeof window._mfaRefreshResolve === 'function') window._mfaRefreshResolve();
         if (typeof loadUser === 'function' && auth && auth.currentUser) loadUser(auth.currentUser.uid);
     } catch (e) {
         if (statusEl) statusEl.textContent = _mfaFailure(e);
@@ -14661,15 +15082,15 @@ window._showFreshStepUp = function (action) {
         async function submit() {
             var code = input ? input.value.trim() : '';
             if (code.length < 6) { if (status) status.textContent = 'Enter the full 6-digit code'; return; }
-            if (button) { button.disabled = true; button.textContent = 'Checking...'; }
+            var ui = window._startTotpVerifyUi(button, status, 'Continue');
             try {
                 var res = await firebase.functions().httpsCallable('totpStepUp')({ code: code, action: action });
                 var proof = res && res.data && res.data.freshProofId;
                 if (!proof) throw new Error('Enter a fresh authenticator code for this action.');
+                ui.succeed('Code verified.');
                 finish(proof);
             } catch (e) {
-                if (button) { button.disabled = false; button.textContent = 'Continue'; }
-                if (status) status.textContent = _mfaFailure(e);
+                ui.fail(e);
                 if (input) { input.value = ''; input.focus(); }
             }
         }
@@ -14770,7 +15191,8 @@ async function startTotpSetup() {
                     '<img src="' + qrDataUrl + '" style="width:200px;height:200px;border-radius:8px;border:2px solid var(--border);margin-bottom:12px;">' +
                     '<div style="color:var(--text-faint);font-size:0.75rem;margin-bottom:8px;">Or enter this key manually: <strong style="font-family:monospace;">' + (result.data.secret || '') + '</strong></div>' +
                     '<input type="text" id="totpVerifyCode" inputmode="numeric" placeholder="Enter 6-digit code" maxlength="6" style="width:100%;padding:10px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.9rem;font-family:inherit;outline:none;text-align:center;margin-bottom:8px;">' +
-                    '<button onclick="verifyTotpSetup()" style="width:100%;padding:10px;background:#22c55e;color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer;">Verify & Enable</button>' +
+                    '<div id="totpSetupStatus" style="font-size:0.8rem;color:var(--text-muted,#aaa);min-height:18px;margin-bottom:8px;"></div>' +
+                    '<button id="totpSetupVerifyBtn" onclick="verifyTotpSetup()" style="width:100%;padding:10px;background:#22c55e;color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer;">Verify & Enable</button>' +
                     '</div>';
             }
         } else {
@@ -14783,17 +15205,26 @@ async function startTotpSetup() {
 
 async function verifyTotpSetup() {
     var code = document.getElementById('totpVerifyCode');
-    if (!code || code.value.trim().length !== 6) { showToast('Enter a 6-digit code'); return; }
+    var statusEl = document.getElementById('totpSetupStatus');
+    var btn = document.getElementById('totpSetupVerifyBtn');
+    if (!code || code.value.trim().length !== 6) {
+        if (statusEl) { statusEl.style.color = '#ef4444'; statusEl.textContent = 'Enter a 6-digit code'; }
+        else showToast('Enter a 6-digit code');
+        return;
+    }
+    var ui = window._startTotpVerifyUi(btn, statusEl, 'Verify & Enable');
     try {
         var verifyFn = firebase.functions().httpsCallable('totpVerify');
         var verified = await verifyFn({ code: code.value.trim() });
         var verifiedData = (verified && verified.data) || {};
+        ui.succeed('Authenticator app is on');
         if (auth && auth.currentUser && verifiedData.sessionId) window._rememberMfaSession(auth.currentUser.uid, verifiedData.sessionId, verifiedData.expiresAt);
         if (verifiedData.recoveryCodes) window._showRecoveryCodes(verifiedData.recoveryCodes);
         showToast('Authenticator app is on');
         showSettingsPage('security');
     } catch(e) {
-        showToast(_mfaFailure(e));
+        var text = ui.fail(e);
+        showToast(text);
     }
 }
 
@@ -15261,8 +15692,11 @@ window.submitSatsClaim = async function() {
                 '<div style="font-size:2rem;font-weight:900;color:#fff;margin-bottom:8px;">' + sentAmount + ' sats</div>' +
                 '<div style="font-size:0.85rem;color:#94a3b8;line-height:1.5;margin-bottom:16px;">sent to your Lightning wallet ⚡' + (feeAmount ? '<br>' + paidAmount + ' claimed − ' + feeAmount + ' sat Lightning fee' : '') + '<br>Check your wallet to confirm!</div>' +
                 '<div style="padding:10px;background:rgba(247,147,26,0.08);border:1px solid rgba(247,147,26,0.2);border-radius:10px;margin-bottom:12px;">' +
-                    '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
-                    '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>' +
+                    (_claimCap === Infinity
+                        ? '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ No lifetime cap with paid Premium</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' lifetime total claimed</div>'
+                        : '<div style="font-size:0.85rem;color:#f7931a;font-weight:800;">⚡ ' + _remaining.toLocaleString() + ' sats remaining to claim!</div>' +
+                          '<div style="font-size:0.7rem;color:var(--text-faint);margin-top:3px;">' + _totalClaimed.toLocaleString() + ' / 15,000 lifetime total claimed</div>') +
                 '</div>' +
                 '<div style="padding:10px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.25);border-radius:10px;margin-bottom:16px;">' +
                     '<div style="font-size:0.75rem;color:#22c55e;font-weight:700;">🧡 Thank you for learning Bitcoin with us!</div>' +
@@ -15434,14 +15868,16 @@ window.loadSatsHistory = function() {
         var summary = '<div style="margin-bottom:12px;padding:12px;background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.15);border-radius:10px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
                 '<span style="font-size:0.75rem;color:var(--text-muted);">Lifetime Claimed</span>' +
-                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + ' / ' + LIFETIME_MAX.toLocaleString() + ' sats</span>' +
+                '<span style="font-size:0.85rem;font-weight:800;color:var(--accent);">⚡ ' + totalWithdrawn.toLocaleString() + (LIFETIME_MAX === Infinity ? ' sats (Premium: no lifetime cap)' : ' / ' + LIFETIME_MAX.toLocaleString() + ' sats') + '</span>' +
             '</div>' +
             '<div style="height:6px;background:rgba(255,255,255,0.1);border-radius:3px;overflow:hidden;margin-bottom:6px;">' +
                 '<div style="height:100%;width:' + pct + '%;background:' + barColor + ';border-radius:3px;transition:width 0.5s;"></div>' +
             '</div>' +
             '<div style="display:flex;justify-content:space-between;font-size:0.7rem;">' +
-                '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
-                '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>' +
+                (LIFETIME_MAX === Infinity
+                    ? '<span style="color:var(--text-faint);">No lifetime cap (paid Premium)</span>'
+                    : '<span style="color:var(--text-faint);">' + pct + '% used</span>' +
+                      '<span style="color:' + (remaining > 0 ? '#22c55e' : '#ef4444') + ';font-weight:700;">' + remaining.toLocaleString() + ' sats remaining</span>') +
             '</div>' +
         '</div>';
         el.innerHTML = summary + rows;
@@ -15465,7 +15901,7 @@ function showLevelUpCelebration(lv) {
     // Play triumphant sound
     if (typeof canPlaySound === 'function' && !canPlaySound()) {} else if (typeof audioEnabled !== 'undefined' && !audioEnabled) {} else {
         try {
-            if (!window._sharedAudioCtx) window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)(); var ctx = window._sharedAudioCtx; if (ctx.state === "suspended") ctx.resume();
+            var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) throw 0; if (ctx.state !== "running" && typeof ctx.resume === "function") { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
             const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
             // Triumphant fanfare: C5, E5, G5, C6, E6, G6
             const notes = [523.25, 659.25, 783.99, 1046.50, 1318.5, 1568.0];
@@ -15523,6 +15959,8 @@ function getLevelFlavor(name) {
         'Sovereign': 'Self-sovereign. 100K channels deep. No permission needed. You ARE the bank.',
         'Cypherpunk': '133,337 - leet beyond leet. Privacy is a right, not a privilege. Code is law.',
         'Satoshi': 'The pinnacle. You\'ve achieved legendary status.',
+        'Pepe Stack': '2,100,000 XP. Stacked, rare, and unbothered. Next stop: UTXO Hero.',
+        'UTXO Hero': '20,999,999 XP, one for every bitcoin. The pinnacle. You\'ve achieved legendary status.',
     };
     return flavors[name] || 'You\'re leveling up!';
 }
@@ -15761,7 +16199,22 @@ window.managePeer = async function(action, targetUid, btnEl) {
         } catch(e) {
             var code = (e && e.code) ? String(e.code) : '';
             var msg = (e && e.message) ? String(e.message) : 'Error';
-            if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
+            // They already sent us a request: both people want this, so accept theirs.
+            if (action === 'send' && /already sent you a request/i.test(msg)) {
+                try {
+                    var acceptRes = await firebase.functions().httpsCallable('managePeer')({ action: 'accept', targetUid: targetUid });
+                    if (!(acceptRes && acceptRes.data && acceptRes.data.success)) throw new Error('Could not update peer');
+                    window._myPeers = window._myPeers || new Set();
+                    if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
+                    if (btnEl) btnEl.textContent = '🧡 Peers';
+                    if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
+                    if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
+                    return;
+                } catch (acceptErr) {
+                    msg = (acceptErr && acceptErr.message) ? String(acceptErr.message) : msg;
+                    code = '';
+                }
+            } else if (code.indexOf('already-exists') !== -1 || msg.indexOf('already-exists') !== -1) {
                 if (action === 'accept' && typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
             }
@@ -15786,4 +16239,231 @@ window.managePeer = async function(action, targetUid, btnEl) {
         }
     })();
     return job;
+};
+
+// ---- Badge community percentile rank (Jan 3) ----
+// A player's public badge count compared with the Maxi community (players with
+// 2,140+ XP, Phil's Nov 6 rule). The nightly refreshBadgeDistribution job writes
+// qualifiedBadgeCountHist to stats/badge_distribution: badge count -> number of
+// Maxi players holding that many public badges.
+// Percentile = share of Maxi players holding strictly fewer public badges.
+// Players with the same badge count get the same percentile and tier (shared
+// ties). Players with 0 badges see nothing (Phil, Dec 7).
+var BADGE_PCT_MIN_XP = 2140;
+var BADGE_PCT_TIERS = [
+    { min: 99, label: 'TOP 1%', fill: '#fde047', border: '#a16207', ink: '#1c1917' },
+    { min: 90, label: 'TOP 10%', fill: '#cbd5e1', border: '#64748b', ink: '#0f172a' },
+    { min: 80, label: 'TOP 20%', fill: '#cd7f32', border: '#7c2d12', ink: '#1c1007' }
+];
+
+function _badgePctHiddenIds() {
+    var hidden = Object.create(null);
+    var cat = (typeof window !== 'undefined' && window.BADGE_CATALOG) ? window.BADGE_CATALOG : null;
+    if (cat) Object.keys(cat).forEach(function(id) { if (cat[id] && cat[id].hidden === true) hidden[id] = true; });
+    if (typeof BADGE_DEFS !== 'undefined' && Array.isArray(BADGE_DEFS)) {
+        BADGE_DEFS.forEach(function(b) { if (b && b.hidden === true && b.id) hidden[b.id] = true; });
+    }
+    return hidden;
+}
+
+// Distinct public badges from visibleBadges and earnedBadges, minus hidden ones.
+// Mirrors the server count (badge_awards plus visibleBadges, public badges only).
+window._badgePctPublicCount = function(user, earned) {
+    var hidden = _badgePctHiddenIds();
+    var seen = Object.create(null);
+    var n = 0;
+    function add(id) {
+        if (typeof id !== 'string' || !id || hidden[id] || seen[id]) return;
+        seen[id] = true;
+        n++;
+    }
+    if (user && Array.isArray(user.visibleBadges)) user.visibleBadges.forEach(add);
+    if (earned) {
+        if (typeof earned.forEach === 'function') earned.forEach(add);
+        else if (Array.isArray(earned)) earned.forEach(add);
+    }
+    return n;
+};
+
+window._badgePctCompute = function(badgeCount, hist) {
+    var mine = Number(badgeCount);
+    if (!isFinite(mine) || mine <= 0) return null;
+    if (!hist || typeof hist !== 'object' || Array.isArray(hist)) return null;
+    var total = 0, below = 0;
+    Object.keys(hist).forEach(function(k) {
+        var c = Number(k), v = Number(hist[k]);
+        if (!isFinite(c) || !isFinite(v) || v <= 0) return;
+        total += v;
+        if (c < mine) below += v;
+    });
+    if (total <= 0) return null;
+    var pct = Math.floor((below / total) * 1000) / 10;
+    if (pct > 100) pct = 100;
+    var tier = null;
+    for (var i = 0; i < BADGE_PCT_TIERS.length; i++) {
+        if (pct >= BADGE_PCT_TIERS[i].min) { tier = BADGE_PCT_TIERS[i]; break; }
+    }
+    return { percentile: pct, tier: tier, total: total, below: below };
+};
+
+function _badgePctOrdinal(n) {
+    var v = Math.floor(n);
+    var m100 = v % 100, m10 = v % 10;
+    var suf = (m100 >= 11 && m100 <= 13) ? 'th' : (m10 === 1 ? 'st' : m10 === 2 ? 'nd' : m10 === 3 ? 'rd' : 'th');
+    return v + suf;
+}
+
+window._badgePctRowHtml = function(result) {
+    if (!result) return '';
+    var esc = function(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+    var tierHtml = '';
+    if (result.tier) {
+        var t = result.tier;
+        tierHtml = ' <span class="bq-badge-pct-tier" style="display:inline-block;margin-left:4px;padding:1px 6px;border-radius:8px;font-size:0.62rem;font-weight:700;line-height:1.3;white-space:nowrap;text-shadow:none;-webkit-text-stroke:0;letter-spacing:0.04em;background:' + t.fill + ';border:1px solid ' + t.border + ';color:' + t.ink + ';">' + esc(t.label) + '</span>';
+    }
+    var shown = (Math.floor(result.percentile) === result.percentile) ? _badgePctOrdinal(result.percentile) : (result.percentile.toFixed(1) + '%');
+    return '<div class="bq-badge-pct" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">' +
+        '<span style="color:var(--text-muted);font-size:0.85rem;">\uD83C\uDFC5 Badge Community Rank</span>' +
+        '<span style="color:var(--heading);font-weight:700;font-size:0.85rem;text-align:right;" title="Share of players with 2,140+ XP who hold fewer public badges than you">' + esc(shown) + ' percentile' + tierHtml + '</span></div>';
+};
+
+// Placeholder row (hidden) placed after Badges Earned. Filled after render.
+window._badgePctPlaceholderHtml = function(user, earned) {
+    try {
+        if (window._badgePctPublicCount(user, earned) <= 0) return '';
+    } catch (e) { return ''; }
+    return '<div id="bqBadgePctSlot" hidden></div>';
+};
+
+window._badgePctFill = function(user, earned) {
+    if (typeof document === 'undefined') return;
+    var slot = document.getElementById('bqBadgePctSlot');
+    if (!slot) return;
+    var count = window._badgePctPublicCount(user, earned);
+    if (count <= 0) { slot.innerHTML = ''; slot.hidden = true; return; }
+    function paint(data) {
+        var now = document.getElementById('bqBadgePctSlot');
+        if (!now) return;
+        var hist = data && data.qualifiedBadgeCountHist;
+        var res = window._badgePctCompute(count, hist);
+        now.innerHTML = window._badgePctRowHtml(res);
+        now.hidden = !res;
+    }
+    try {
+        var cached = JSON.parse(localStorage.getItem('btc_badge_pct_hist') || 'null');
+        if (cached && cached.ts && (Date.now() - cached.ts) < 6 * 60 * 60 * 1000 && cached.hist) { paint({ qualifiedBadgeCountHist: cached.hist }); return; }
+    } catch (e) {}
+    if (typeof db === 'undefined' || !db) return;
+    db.collection('stats').doc('badge_distribution').get().then(function(doc) {
+        var data = (doc && doc.exists) ? doc.data() : null;
+        if (data && data.qualifiedBadgeCountHist) {
+            try { localStorage.setItem('btc_badge_pct_hist', JSON.stringify({ ts: Date.now(), hist: data.qualifiedBadgeCountHist })); } catch (e) {}
+        }
+        paint(data);
+    }).catch(function() {});
+};
+// ---- end Badge community percentile rank ----
+
+// ---- Badges & Progress (Dec 26, 2026, Phil) ----
+// Own badge progress + badge catalog/dropdowns + Badge Collections + Community Badge
+// Distribution, shown in Settings > Stats (data tab) and in a Badges & Progress window
+// opened from the Home "Badges" button. Other players' profiles never show progress.
+window._fillMyBadgesSection = function() {
+    var cat = document.getElementById('myBadgesCatalog');
+    if (cat) {
+        var inner = '';
+        if (typeof getBadgeHTML === 'function') {
+            try { inner = getBadgeHTML() || ''; } catch (e) { inner = ''; }
+        }
+        cat.innerHTML = '<h4 style="margin:0 0 8px;">Your Badges</h4>' + (inner || '<div style="color:var(--text-muted);font-size:0.82rem;padding:8px 0;">Badges are still loading. Try again in a moment.</div>');
+    }
+    var prog = document.getElementById('myBadgesProgress');
+    if (prog) {
+        var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : '';
+        if (typeof window._renderProfileBadgeProgress === 'function') {
+            try { window._renderProfileBadgeProgress(uid, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null, prog); } catch (e2) { prog.innerHTML = ''; }
+        } else {
+            prog.innerHTML = '';
+        }
+    }
+};
+
+window._myBadgesCanUseSettings = function() {
+    try {
+        if (window._btcTotpHold) return false;
+        var u = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+        if (u && !u.isAnonymous) return true;
+        if (typeof currentUser !== 'undefined' && currentUser && currentUser.username) return true;
+    } catch (e) {}
+    return false;
+};
+
+window._scrollToMyBadges = function(tries) {
+    tries = tries || 0;
+    var sec = document.getElementById('myBadgesSection');
+    if (sec && sec.offsetParent !== null) {
+        // Instant scroll: smooth scrolling inside the Settings modal did not move in testing.
+        try { sec.scrollIntoView({ block: 'start' }); } catch (e) { sec.scrollIntoView(); }
+        sec.style.transition = 'box-shadow 0.3s';
+        sec.style.boxShadow = '0 0 0 2px rgba(247,147,26,0.6)';
+        setTimeout(function() { sec.style.boxShadow = ''; }, 2000);
+        return;
+    }
+    if (tries < 20) setTimeout(function() { window._scrollToMyBadges(tries + 1); }, 150);
+};
+
+// Guest window: same content, for visitors who have no Settings stats tab yet.
+window._openMyBadgesGuestPanel = function() {
+    var old = document.getElementById('myBadgesPanel');
+    if (old) old.remove();
+    var wrap = document.createElement('div');
+    wrap.id = 'myBadgesPanel';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-label', 'Badges & Progress');
+    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:2100010;display:flex;align-items:flex-start;justify-content:center;padding:16px;overflow-y:auto;box-sizing:border-box;';
+    wrap.addEventListener('click', function(ev) { if (ev.target === wrap) window.closeMyBadges(); });
+    var card = document.createElement('div');
+    card.style.cssText = 'background:var(--bg-side,#1a1a2e);border:1px solid var(--border);border-radius:16px;padding:16px;max-width:520px;width:100%;box-sizing:border-box;margin:auto 0;position:relative;';
+    card.innerHTML = '<button type="button" id="myBadgesPanelClose" aria-label="Close Badges & Progress" style="position:sticky;top:0;float:right;background:var(--bg-side,#1a1a2e);border:1px solid var(--border);color:var(--text-muted);width:36px;height:36px;border-radius:10px;font-size:1.1rem;cursor:pointer;">✕</button>' +
+        '<h3 style="margin:4px 0 12px;color:var(--heading);font-size:1.05rem;">🏅 Badges &amp; Progress</h3>' +
+        '<div id="myBadgesSection" class="my-badges-section" style="text-align:left;">' +
+        '<div id="myBadgesProgress"></div>' +
+        '<div id="myBadgesCatalog"><h4 style="margin:0 0 8px;">Your Badges</h4></div>' +
+        '</div>' +
+        '<div style="margin-top:12px;padding:10px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.78rem;line-height:1.45;">Sign in to save your badges and see them in Settings &gt; Stats.</div>';
+    wrap.appendChild(card);
+    document.body.appendChild(wrap);
+    var closeBtn = card.querySelector('#myBadgesPanelClose');
+    if (closeBtn) closeBtn.addEventListener('click', function() { window.closeMyBadges(); });
+    window._fillMyBadgesSection();
+};
+
+window.closeMyBadges = function() {
+    var p = document.getElementById('myBadgesPanel');
+    if (p) p.remove();
+};
+
+// Home "Badges" button and badge links land here.
+window.openMyBadges = function() {
+    try {
+        var lb = document.getElementById('leaderboard');
+        if (lb && lb.classList.contains('open')) {
+            lb.classList.remove('open');
+            lb.classList.remove('minimized');
+            var fab = document.getElementById('lbFloatBtn');
+            if (fab) fab.style.display = 'flex';
+        }
+    } catch (e) {}
+    if (window._myBadgesCanUseSettings() && typeof showSettingsPage === 'function') {
+        window.closeMyBadges();
+        try {
+            var modal = document.getElementById('usernameModal');
+            if (modal) modal.classList.add('open');
+        } catch (e2) {}
+        showSettingsPage('data');
+        window._scrollToMyBadges(0);
+        return;
+    }
+    window._openMyBadgesGuestPanel();
 };
