@@ -517,6 +517,7 @@ var APP_CHECK_CALLABLES = {
     confirmAccountLink: 1,
     confirmAge18: 1,
     confirmAgeUnder18: 1,
+    dailyCompletionistSync: 1,
     deleteAccount: 1,
     deleteTopicComment: 1,
     exploreTopicTimer: 1,
