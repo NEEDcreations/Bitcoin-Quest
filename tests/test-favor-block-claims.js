@@ -151,6 +151,10 @@ function makeHarness(opts) {
         pays: [],
         alerts: [],
         statusAtPay: [],
+        infoMode: 'ok',        // 'ok' | 'throw' | 'null'
+        ownPubkey: OWN_NODE,   // '' = hidden pubkey (live Alby Hub)
+        balanceThrows: false,
+        warns: [],
     };
     h.deps = {
         db: db,
@@ -161,8 +165,12 @@ function makeHarness(opts) {
         recentSignIn: function () { return h.recent; },
         wallet: function () {
             return {
-                getBalance: async function () { return { balance: h.balanceSats * 1000 }; },
-                getInfo: async function () { return { pubkey: OWN_NODE }; },
+                getBalance: async function () { if (h.balanceThrows) throw new Error('[TIMEOUT] getBalance'); return { balance: h.balanceSats * 1000 }; },
+                getInfo: async function () {
+                    if (h.infoMode === 'throw') throw new Error('[TIMEOUT] getInfo');
+                    if (h.infoMode === 'null') return null;
+                    return { pubkey: h.ownPubkey };
+                },
                 payInvoice: async function (req) {
                     const cid = Array.from(db.store.keys()).filter(function (k) { return k.indexOf('sf_block_claims/') === 0; })
                         .map(function (k) { return db.store.get(k); }).filter(function (c) { return c.status === 'paying'; });
@@ -194,6 +202,7 @@ function makeHarness(opts) {
         classifyLookup: require(path.join(root, 'functions/src/cipherClaim.js')).classifyLookup,
         lookupIntervalMs: 0,
         notifyAdmin: async function (text) { h.alerts.push(text); },
+        logWarn: function (msg, data) { h.warns.push({ msg: msg, data: data }); },
     };
     h.svc = core.createBlockClaimService(h.deps);
     return h;
@@ -580,7 +589,7 @@ test('catch-up ceiling: archived epoch 1-8 blocks + fee allowance, enforced in t
 });
 
 test('catch-up ceiling counts routing fees: overpaid fees cannot push spend past the ceiling', async function () {
-    const h = makeHarness({ config: { perUidDailySats: 1000000 } });
+    const h = makeHarness({ config: { perUidDailySats: 1000000, siteDailySats: 1000000 } });
     await freeze(h, 1);
     h.routingFeeMsat = 900 * 1000;
     // A 900-sat fee is over the routing-fee limit, so each paid claim halts
@@ -676,6 +685,95 @@ test('listMine returns only the caller\'s own blocks', async function () {
     assert.ok(a.claims.every(function (c) { return c.status === 'claimable' && c.payTo === 'al\u2026@wallet.example'; }));
     assert.deepStrictEqual((await h.svc.listMine(ctx(MALLORY), { epochNumbers: [1] })).claims, []);
     assert.deepStrictEqual((await h.svc.listMine(ctx(null), { epochNumbers: [1] })).claims, []);
+});
+
+test('listMine: released claimable stays claimable; unreleased frozen review stays manual_review; paid stays paid', async function () {
+    const h = makeHarness();
+    // Same setup as a live address-changed-after-close hold.
+    h.db.store.set('lightning_addresses/bob@wallet.example', { uid: BOB, address: 'bob@wallet.example', lockedAt: { seconds: CLOSED_MS / 1000 + 60 } });
+    const fr = await freeze(h, 1);
+    assert.strictEqual(fr.result.blocks[3].manualReview, 'address_changed_after_close');
+
+    const unreleased = await h.svc.listMine(ctx(BOB), { epochNumbers: [1] });
+    assert.strictEqual(unreleased.claims.length, 1);
+    assert.strictEqual(unreleased.claims[0].block, 3);
+    assert.strictEqual(unreleased.claims[0].status, 'manual_review', 'no claim doc yet, frozen flag still hides the button');
+
+    assert.strictEqual((await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 })).code, 'manual_review');
+    assert.strictEqual((await h.svc.listMine(ctx(BOB), { epochNumbers: [1] })).claims[0].status, 'manual_review');
+
+    const r = await h.svc.resolveReview('adminUid000001', { epoch: 1, block: 3, action: 'release', note: 'address change accepted' });
+    assert.strictEqual(r.code, 'released');
+    const released = await h.svc.listMine(ctx(BOB), { epochNumbers: [1] });
+    assert.strictEqual(released.claims[0].status, 'claimable');
+    assert.strictEqual(released.claims[0].block, 3);
+    assert.strictEqual(h.db.store.get('sf_payout_results/epoch_1').blocks[3].manualReview, 'address_changed_after_close', 'frozen review flag is left in place');
+
+    const p = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.ok(p.success, JSON.stringify(p));
+    assert.strictEqual((await h.svc.listMine(ctx(BOB), { epochNumbers: [1] })).claims[0].status, 'paid');
+});
+
+// ---------- claimFavorBlock gate order (QA case e) ----------
+async function freezeAddressChange(h) {
+    h.db.store.set('lightning_addresses/bob@wallet.example', { uid: BOB, address: 'bob@wallet.example', lockedAt: { seconds: CLOSED_MS / 1000 + 60 } });
+    const fr = await freeze(h, 1);
+    assert.strictEqual(fr.result.blocks[3].manualReview, 'address_changed_after_close');
+    return fr;
+}
+
+test('claimFavorBlock: paid released block, second claim returns already_paid', async function () {
+    const h = makeHarness();
+    await freezeAddressChange(h);
+    const rel = await h.svc.resolveReview('adminUid000001', { epoch: 1, block: 3, action: 'release', note: 'address change accepted' });
+    assert.strictEqual(rel.code, 'released');
+    const p = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.ok(p.success, JSON.stringify(p));
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').status, 'paid');
+    assert.strictEqual(h.db.store.get('sf_payout_results/epoch_1').blocks[3].manualReview, 'address_changed_after_close', 'frozen review flag is left in place');
+    h.clock += 120000;
+    const again = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.strictEqual(again.code, 'already_paid');
+    assert.strictEqual(h.pays.length, 1);
+});
+
+test('claimFavorBlock: paying released block returns already in progress', async function () {
+    const h = makeHarness();
+    await freezeAddressChange(h);
+    const rel = await h.svc.resolveReview('adminUid000001', { epoch: 1, block: 3, action: 'release', note: 'address change accepted' });
+    assert.strictEqual(rel.code, 'released');
+    const rec = Object.assign({}, h.db.store.get('sf_block_claims/e1_b3'), { status: 'paying' });
+    h.db.store.set('sf_block_claims/e1_b3', rec);
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.strictEqual(r.code, 'in_progress');
+    assert.strictEqual(h.pays.length, 0);
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').status, 'paying');
+});
+
+test('claimFavorBlock: released then re-held stays manual_review', async function () {
+    const h = makeHarness();
+    await freezeAddressChange(h);
+    const rel = await h.svc.resolveReview('adminUid000001', { epoch: 1, block: 3, action: 'release', note: 'address change accepted' });
+    assert.strictEqual(rel.code, 'released');
+    const rec = h.db.store.get('sf_block_claims/e1_b3');
+    assert.strictEqual(rec.reviewReleased, true);
+    assert.strictEqual(rec.status, 'claimable');
+    h.db.store.set('sf_block_claims/e1_b3', Object.assign({}, rec, { status: 'manual_review' }));
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.strictEqual(r.code, 'manual_review');
+    assert.strictEqual(h.pays.length, 0);
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').status, 'manual_review');
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').reviewReleased, true);
+});
+
+test('claimFavorBlock: unreleased frozen block stays manual_review', async function () {
+    const h = makeHarness();
+    await freezeAddressChange(h);
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.strictEqual(r.code, 'manual_review');
+    assert.strictEqual(h.pays.length, 0);
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').status, 'manual_review');
+    assert.ok(!h.db.store.get('sf_block_claims/e1_b3').reviewReleased);
 });
 
 // ---------- routing-fee cap (Red Team #311 item 2) ----------
@@ -1205,6 +1303,307 @@ test('wiring: claimFavorBlock is kill-switch gated, step-up action exists, stagi
     assert.ok(/Mock wallet is staging only/.test(fns));
     const idx = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
     assert.ok(!/adminApproveFavorPayout/.test(idx), 'no admin approve step');
+});
+
+// ---- Hidden wallet pubkey (live Alby Hub get_info returns pubkey '') ----
+
+function assertRefusedNoPay(h, r, code, label) {
+    assert.strictEqual(r.code, code, label + ': ' + JSON.stringify(r));
+    assert.strictEqual(h.pays.length, 0, label + ': nothing paid');
+    const c = h.db.store.get('sf_block_claims/e1_b3');
+    assert.ok(c.status === 'claimable' || c.status === 'manual_review', label + ': block released, got ' + c.status);
+    assert.strictEqual(h.db.store.get('sf_claim_counters/site_2026-11-14').sats, 0, label + ': site counter released');
+}
+
+test('blank pubkey: a valid claim pays once, logs the skipped own_node check (epoch+block only), records ownNodeCheck false', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    h.ownPubkey = '';
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.ok(r.success, JSON.stringify(r));
+    assert.strictEqual(h.pays.length, 1);
+    assert.strictEqual(h.db.store.get('sf_block_claims/e1_b3').status, 'paid');
+    const payout = h.db.store.get('sf_block_payouts/e1_b3');
+    assert.strictEqual(payout.ownNodeCheck, false);
+    const paidAudit = keys(h, 'sf_claim_audit/').map(function (k) { return h.db.store.get(k); }).filter(function (a) { return a.type === 'paid'; });
+    assert.strictEqual(paidAudit.length, 1); assert.strictEqual(paidAudit[0].ownNodeCheck, false);
+    assert.strictEqual(h.warns.length, 1);
+    assert.ok(/WITHOUT own_node check/.test(h.warns[0].msg));
+    assert.deepStrictEqual(h.warns[0].data, { epoch: 1, block: 3 });
+    const blob = JSON.stringify(h.warns);
+    assert.ok(blob.indexOf(BOB) === -1 && blob.indexOf('bob@wallet.example') === -1, 'no uid or address in the log');
+    // A second claim on the same block does not pay again.
+    const again = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.ok(!again.success);
+    assert.strictEqual(h.pays.length, 1);
+});
+
+test('real pubkey: own_node check runs, no warning, payout records ownNodeCheck true', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    assert.ok((await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 })).success);
+    assert.strictEqual(h.warns.length, 0);
+    assert.strictEqual(h.db.store.get('sf_block_payouts/e1_b3').ownNodeCheck, true);
+});
+
+test('getInfo that throws/times out or returns nothing still fails closed as wallet_unavailable, nothing paid', async function () {
+    for (const mode of ['throw', 'null']) {
+        const h = makeHarness();
+        await freeze(h, 1);
+        h.infoMode = mode;
+        const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+        assertRefusedNoPay(h, r, 'wallet_unavailable', 'getInfo ' + mode);
+        assert.strictEqual(h.warns.length, 0, 'no skip warning when it fails closed');
+    }
+});
+
+test('getBalance failure still refuses with wallet_unavailable, even with a blank pubkey', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    h.ownPubkey = '';
+    h.balanceThrows = true;
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assertRefusedNoPay(h, r, 'wallet_unavailable', 'getBalance');
+});
+
+test('wallet floor still holds with a blank pubkey', async function () {
+    const h = makeHarness({ balanceSats: 100 });
+    await freeze(h, 1);
+    h.ownPubkey = '';
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assertRefusedNoPay(h, r, 'wallet_low', 'floor');
+});
+
+test('real pubkey: an invoice paying our own node is still refused', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    h.invoiceMutator = function (d) { d.payeeNodeKey = OWN_NODE; return d; };
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assertRefusedNoPay(h, r, 'bad_invoice', 'own node');
+});
+
+test('blank pubkey: wrong amount, expired, wrong network and missing payee are each still refused', async function () {
+    const cases = [
+        ['wrong amount', function (d) { d.millisatoshis = '4200000'; return d; }],
+        ['expired', function (d) { d.timeExpireDate = 1; return d; }],
+        ['no payee', function (d) { d.payeeNodeKey = ''; return d; }],
+    ];
+    for (const c of cases) {
+        const h = makeHarness();
+        await freeze(h, 1);
+        h.ownPubkey = '';
+        h.invoiceMutator = c[1];
+        const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+        assertRefusedNoPay(h, r, 'bad_invoice', c[0]);
+        assert.strictEqual(h.lastResolve.ln, 'bob@wallet.example', c[0] + ': invoice only for the frozen address');
+    }
+    // Wrong network: a testnet invoice for the right amount.
+    const h = makeHarness();
+    await freeze(h, 1);
+    h.ownPubkey = '';
+    const svc = core.createBlockClaimService(Object.assign({}, h.deps, {
+        resolveInvoice: async function (ln, sats) { h.lastResolve = { ln: ln, sats: sats }; return 'lntb' + sats + 'n1fake'; },
+        decodeInvoice: function (bolt) {
+            return { millisatoshis: String(Number(/^lntb(\d+)n1/.exec(bolt)[1]) * 1000), timeExpireDate: Math.floor(h.clock / 1000) + 600,
+                payeeNodeKey: PAYEE, tags: [{ tagName: 'payment_hash', data: 'ab'.repeat(32) }] };
+        },
+    }));
+    assertRefusedNoPay(h, await svc.claim(ctx(BOB), { epoch: 1, block: 3 }), 'bad_invoice', 'wrong network');
+});
+
+test('staging mock wallet: mockBlankPubkey is staging-only and makes getInfo return a blank pubkey', function () {
+    assert.strictEqual(core.readConfig({}).mockBlankPubkey, false);
+    assert.strictEqual(core.readConfig({ mockBlankPubkey: true }).mockBlankPubkey, true);
+    assert.strictEqual(core.readConfig({ mockBlankPubkey: 'yes' }).mockBlankPubkey, false);
+    const fns = fs.readFileSync(path.join(root, 'functions/src/favorBlockClaimsFns.js'), 'utf8');
+    const smwSrc = fs.readFileSync(path.join(root, 'functions/src/stagingMockWallet.js'), 'utf8');
+    assert.ok(/getInfo: async function \(\) \{ return \{ pubkey: cfg\.mockBlankPubkey === true \? '' : MOCK_NODE_PUBKEY \}; \}/.test(smwSrc));
+    assert.ok(/return require\('\.\/stagingMockWallet'\)\.createMockWallet\(cfg\);/.test(fns));
+    assert.ok(/d\.mockBlankPubkey != null \|\| d\.mockLookupOutcome != null \|\| d\.mockBalanceOutcome != null\) \{\s*if \(!staging\) throw new HttpsError\('permission-denied'/.test(fns), 'same staging-only guard as the other mock fields');
+    assert.ok(/logWarn: function \(msg, data\) \{ require\('firebase-functions\/logger'\)\.warn\(msg, data \|\| \{\}\); \}/.test(fns));
+});
+
+// ---------- reserve-then-pay in msat (max fee included) ----------
+test('capCheck: prize caps unchanged; spend check uses reserved msat plus fee headroom', function () {
+    const cfg = core.readConfig({ perUidDailySats: 12600, siteDailySats: 21000, monthlySats: 45000 });
+    assert.strictEqual(core.capCheck(cfg, 4200, { uidDay: 8400, siteDay: 0, month: 0 }, null), '');
+    assert.strictEqual(core.capCheck(cfg, 4200, { uidDay: 8400, siteDay: 0, month: 0 }, null), '', '3rd 4,200 prize still fits');
+    assert.strictEqual(core.capCheck(cfg, 4200, { uidDay: 12600, siteDay: 0, month: 0 }, null), 'uid_daily_cap');
+    const reserved = 4190 * 1000 + core.routeFeeLimitMsat(4190);
+    assert.ok(reserved > 4190 * 1000);
+    assert.strictEqual(core.capCheck(cfg, 4200, {
+        uidDay: 8400, siteDay: 0, month: 0,
+        uidDayMsat: 2 * reserved, siteDayMsat: 0, monthMsat: 0,
+        reservedMsat: reserved, feeLimitMsatFn: core.routeFeeLimitMsat,
+    }, null), '');
+    assert.strictEqual(core.capCheck(cfg, 4200, {
+        uidDay: 0, siteDay: 0, month: 4200,
+        uidDayMsat: 0, siteDayMsat: 0, monthMsat: reserved,
+        reservedMsat: reserved, feeLimitMsatFn: core.routeFeeLimitMsat,
+    }, { ceiling: 0 }), 'catch_up_ceiling');
+});
+
+test('reserve includes max routing fee in msat; failure releases both sats and msats', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    h.invoiceMutator = function (d) { d.millisatoshis = '1'; return d; };
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.strictEqual(r.code, 'bad_invoice');
+    const site = h.db.store.get('sf_claim_counters/site_2026-11-14') || {};
+    assert.strictEqual(site.sats || 0, 0, 'prize reserve released');
+    assert.strictEqual(site.msats || 0, 0, 'msat reserve released');
+    assert.strictEqual(h.pays.length, 0);
+});
+
+test('paid claim trues spend up to net + actual fee and keeps the prize sats on daily counters', async function () {
+    const h = makeHarness();
+    await freeze(h, 1);
+    assert.ok((await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 })).success);
+    const net = 4190;
+    const uid = h.db.store.get('sf_claim_counters/uid_' + core.uidHash(BOB) + '_2026-11-14');
+    const site = h.db.store.get('sf_claim_counters/site_2026-11-14');
+    const month = h.db.store.get('sf_claim_counters/catchup_e1_8');
+    assert.strictEqual(uid.sats, 4200);
+    assert.strictEqual(site.sats, 4200);
+    assert.strictEqual(uid.msats, net * 1000);
+    assert.strictEqual(site.msats, net * 1000);
+    assert.strictEqual(month.sats, net);
+    assert.strictEqual(month.msats, net * 1000);
+    const claim = h.db.store.get('sf_block_claims/e1_b3');
+    assert.ok(claim.reservedMsat > net * 1000, 'reservation included max fee');
+    assert.strictEqual(claim.reservedMsat, net * 1000 + core.routeFeeLimitMsat(net));
+});
+
+test('cap hit alerts once and does not pay', async function () {
+    const h = makeHarness({ epochs: 2, config: { enabledEpochs: [1, 2], siteDailySats: 4200 } });
+    await freeze(h, 1); await freeze(h, 2);
+    assert.ok((await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 })).success);
+    const r = await h.svc.claim(ctx(CARA), { epoch: 1, block: 4 });
+    assert.strictEqual(r.code, 'site_daily_cap');
+    assert.ok(h.alerts.some(function (a) { return /site daily cap/.test(a); }));
+    assert.strictEqual(h.pays.length, 1);
+});
+
+// ---------- claimFavorBlock account gate: 7-day age (claims age-gate hardening, Nov 27 2026) ----------
+function favorGateHarness(users, docs) {
+    const store = new Map(Object.keys(docs || {}).map(function (k) { return [k, Object.assign({}, docs[k])]; }));
+    function ref(p) {
+        return {
+            get: async function () { const v = store.get(p); return { exists: v !== undefined, data: function () { return v && Object.assign({}, v); } }; },
+            set: async function (d, o) { const prev = store.get(p) || {}; store.set(p, o && o.merge ? Object.assign({}, prev, d) : Object.assign({}, d)); },
+            delete: async function () { store.delete(p); },
+        };
+    }
+    const db = {
+        store: store,
+        collection: function (c) {
+            return {
+                doc: function (id) { return ref(c + '/' + id); },
+                where: function () { return { limit: function () { return this; }, get: async function () { return { forEach: function () {}, docs: [], empty: true }; } }; },
+            };
+        },
+        getAll: async function () { return Promise.all(Array.prototype.slice.call(arguments).map(function (r) { return r.get(); })); },
+    };
+    const authApi = {
+        getUser: async function (uid) { if (!users[uid]) { const e = new Error('nf'); e.code = 'auth/user-not-found'; throw e; } return users[uid]; },
+        getUserByEmail: async function (email) {
+            const hit = Object.keys(users).map(function (k) { return users[k]; }).find(function (u) { return u.email === email; });
+            if (!hit) { const e = new Error('nf'); e.code = 'auth/user-not-found'; throw e; }
+            return hit;
+        },
+        revokeRefreshTokens: async function () {},
+    };
+    function HttpsError(code, msg) { const e = new Error(msg); e.code = code; return e; }
+    const onCall = function (fn) { return fn; };
+    const functionsV1 = { https: { HttpsError: HttpsError, onCall: onCall }, runWith: function () { return { https: { onCall: onCall } }; } };
+    const fns = require(path.join(root, 'functions/src/favorBlockClaimsFns.js')).factory(functionsV1, { db: db, admin: { auth: function () { return authApi; } } });
+    return { db: db, gate: fns.accountGate };
+}
+function favorAuthUser(uid, createdMs) {
+    return {
+        uid: uid, email: uid + '@example.com', emailVerified: true, disabled: false,
+        providerData: [{ providerId: 'password', uid: uid + '@example.com' }],
+        metadata: { creationTime: new Date(createdMs).toUTCString() },
+    };
+}
+async function withHmacSecret(fn) {
+    const prev = process.env.DELETION_HMAC_SECRET;
+    process.env.DELETION_HMAC_SECRET = 'unit-deletion-secret-0123456789';
+    try { return await fn(); } finally { if (prev === undefined) delete process.env.DELETION_HMAC_SECRET; else process.env.DELETION_HMAC_SECRET = prev; }
+}
+
+test('claimFavorBlock account gate: 6d23h59m old is refused, 7d passes; client age fields ignored', async function () {
+    await withHmacSecret(async function () {
+        const tomb = require(path.join(root, 'functions/src/accountTombstone.js'));
+        const now = Date.now();
+        const young = favorAuthUser('fyoung', now - (7 * 86400000 - 60000));
+        const old = favorAuthUser('fold', now - 7 * 86400000 - 5000);
+        require(path.join(root, 'functions/src/ageGateHeld.js')).resetCache();
+        const h = favorGateHarness({ fyoung: young, fold: old }, {
+            'users/fyoung': { emailHash: tomb.emailHmac(young.email), ageDays: 999, created: now - 999 * 86400000, over18: true, ageConfirmed18: true },
+            'users/fold': { emailHash: tomb.emailHmac(old.email), over18: true, ageConfirmed18: true },
+            'config/ageGateHeld': { uids: [], groups: {} },
+        });
+        const ctxOf = function (uid) { return { auth: { uid: uid, token: { email: uid + '@example.com', email_verified: true } } }; };
+        const r1 = await h.gate('fyoung', ctxOf('fyoung'));
+        assert.strictEqual(r1.ok, false);
+        assert.strictEqual(r1.code, 'claim_rules');
+        assert.ok(/7 days/.test(r1.detail), r1.detail);
+        const r2 = await h.gate('fold', ctxOf('fold'));
+        assert.deepStrictEqual(r2, { ok: true });
+    });
+});
+
+test('claimFavorBlock account gate: a pre-aged guest whose first email lands now is refused', async function () {
+    await withHmacSecret(async function () {
+        const now = Date.now();
+        const guest = favorAuthUser('fguest', now - 30 * 86400000);
+        const h = favorGateHarness({ fguest: guest }, { 'users/fguest': { points: 10, over18: true, ageConfirmed18: true } });
+        const r = await h.gate('fguest', { auth: { uid: 'fguest', token: {} } });
+        assert.strictEqual(r.ok, false);
+        assert.strictEqual(r.code, 'claim_rules');
+        assert.ok(h.db.store.get('users/fguest').realAccountAt >= now, 'stamped at first real identity');
+    });
+});
+
+test('hard monthly sats budget: a regular claim that would pass 100,000 sats is refused before any payment', async function () {
+    const h = makeHarness({ epochs: 9, config: { enabledEpochs: [1, 9], monthlySats: 1000000, perUidDailySats: 1000000, siteDailySats: 1000000 } });
+    await freeze(h, 9);
+    h.db.store.set('payout_budget_monthly/2026-11', { month: '2026-11', committedSats: 100000 - 4199 });
+    const r = await h.svc.claim(ctx(BOB), { epoch: 9, block: 3 });
+    assert.strictEqual(r.code, 'monthly_budget');
+    assert.ok(/all used up/.test(r.error), 'friendly message');
+    assert.strictEqual(h.pays.length, 0, 'nothing was paid');
+    assert.strictEqual(h.db.store.get('payout_budget_monthly/2026-11').committedSats, 100000 - 4199, 'counter untouched');
+    h.db.store.set('payout_budget_monthly/2026-11', { month: '2026-11', committedSats: 100000 - 4200 });
+    const ok = await h.svc.claim(ctx(BOB), { epoch: 9, block: 3 });
+    assert.ok(ok.success, 'exactly 100,000 still fits');
+    assert.strictEqual(h.db.store.get('payout_budget_monthly/2026-11').committedSats, 100000);
+});
+
+test('hard monthly sats budget: the reserve is counted before the wallet call and goes back on a definite failure', async function () {
+    const h = makeHarness({ epochs: 9, config: { enabledEpochs: [1, 9], monthlySats: 1000000, perUidDailySats: 1000000, siteDailySats: 1000000 } });
+    await freeze(h, 9);
+    h.db.store.set('payout_budget_monthly/2026-11', { month: '2026-11', committedSats: 1000 });
+    h.payMode = 'refuse';
+    h.lookupState = 'failed';
+    const r = await h.svc.claim(ctx(BOB), { epoch: 9, block: 3 });
+    assert.ok(!r.success);
+    assert.strictEqual(h.db.store.get('payout_budget_monthly/2026-11').committedSats, 1000, 'a failed payment gives the reservation back');
+    h.payMode = 'paid';
+    h.clock += 120000;
+    const ok = await h.svc.claim(ctx(BOB), { epoch: 9, block: 3 });
+    assert.ok(ok.success);
+    assert.strictEqual(h.db.store.get('payout_budget_monthly/2026-11').committedSats, 1000 + 4200);
+});
+
+test('hard monthly sats budget: catch-up epochs 1-8 are outside it', async function () {
+    const h = makeHarness({ config: { perUidDailySats: 1000000 } });
+    await freeze(h, 1);
+    h.db.store.set('payout_budget_monthly/2026-11', { month: '2026-11', committedSats: 100000 });
+    const r = await h.svc.claim(ctx(BOB), { epoch: 1, block: 3 });
+    assert.ok(r.success, 'catch-up pays even with the monthly budget full');
+    assert.strictEqual(h.db.store.get('payout_budget_monthly/2026-11').committedSats, 100000, 'and does not count');
 });
 
 (async function main() {

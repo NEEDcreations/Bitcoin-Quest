@@ -198,7 +198,8 @@ const GOOD = 'Ab3dEf6hIj9lMn2pQr5t';
         await expect('beats track comment with an extra field', function () { return addDoc(collection(user, 'beats_tracks', 'TrackTrackTrackTrack', 'comments'), Object.assign(tcomment(), { html: '<b>' })); }, false);
         await expect('articles with an extra field', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { html: '<b>' })); }, false);
         await expect('playlist with an extra field', function () { return addDoc(collection(user, 'users', 'user1', 'playlists'), Object.assign(playlist(), { html: '<b>' })); }, false);
-        await expect('articles add() as draft', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { status: 'draft' })); }, true);
+        // Live rules (since 98009d1bf) only let clients create published articles.
+        await expect('articles add() as draft', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { status: 'draft' })); }, false);
         await expect('articles with status featured', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { status: 'featured' })); }, false);
         await expect('articles with status markup', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { status: '"><img>' })); }, false);
         await expect('articles created pinned', function () { return addDoc(collection(user, 'articles'), Object.assign(article(), { pinned: true })); }, false);
@@ -213,7 +214,8 @@ const GOOD = 'Ab3dEf6hIj9lMn2pQr5t';
         await expect('author adds id field to own article', function () { return updateDoc(doc(user, 'articles', 'ArticleArticleArticl'), Object.assign({ title: 'A seeded article title', body: 'b' }, spoof)); }, false);
         await expect('author edits own article', function () { return updateDoc(doc(user, 'articles', 'ArticleArticleArticl'), { title: 'An edited article title', body: 'b2' }); }, true);
         await expect('author sets article status featured', function () { return updateDoc(doc(user, 'articles', 'ArticleArticleArticl'), { title: 'An edited article title', body: 'b2', status: 'featured' }); }, false);
-        await expect('author sets article status draft', function () { return updateDoc(doc(user, 'articles', 'ArticleArticleArticl'), { title: 'An edited article title', body: 'b2', status: 'draft' }); }, true);
+        // Live author edits cannot touch status at all.
+        await expect('author sets article status draft', function () { return updateDoc(doc(user, 'articles', 'ArticleArticleArticl'), { title: 'An edited article title', body: 'b2', status: 'draft' }); }, false);
         await expect('upvote an article', function () {
             return updateDoc(doc(other, 'articles', 'ArticleArticleArticl'), { upvotes: increment(1), voters: arrayUnion('user2') });
         }, true);
@@ -262,7 +264,8 @@ const GOOD = 'Ab3dEf6hIj9lMn2pQr5t';
             return updateDoc(doc(other, 'articles', 'HiddenArticleArticle'), { upvotes: increment(1), voters: arrayUnion('user2') });
         }, true);
         await expect('admin unhides an article', function () { return updateDoc(doc(adminDb, 'articles', 'HiddenArticleArticle'), { status: 'published' }); }, true);
-        await expect('author publishes legacy article with no status', function () { return updateDoc(doc(user, 'articles', 'LegacyNoStatusArticl'), { title: 'A legacy article title', body: 'b', status: 'published' }); }, true);
+        // Live author edits cannot touch status at all; only an admin changes it.
+        await expect('author publishes legacy article with no status', function () { return updateDoc(doc(user, 'articles', 'LegacyNoStatusArticl'), { title: 'A legacy article title', body: 'b', status: 'published' }); }, false);
     } finally {
         await env.cleanup();
     }

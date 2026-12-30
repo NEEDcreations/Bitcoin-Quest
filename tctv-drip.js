@@ -11,10 +11,34 @@
         try { var u = firebase.auth().currentUser; return u && !u.isAnonymous ? u : null; } catch (e) { return null; }
     }
     function onTv() { return window._tctvActive === true && !!document.querySelector('.tctv-video-wrap'); }
-    function playing() {
-        var p = window._tctvYtPlayer;
-        if (!p || typeof p.getPlayerState !== 'function') return false;
-        try { return p.getPlayerState() === ((window.YT && window.YT.PlayerState) ? window.YT.PlayerState.PLAYING : 1); } catch (e) { return false; }
+    function originalsPlaying() {
+        var api = window._tctvOriginals;
+        if (!api || typeof api.taskEnabled !== 'function' || !api.taskEnabled()) return false;
+        if (document.visibilityState !== 'visible') return false;
+        var source = window._tctvCurrentSource || (window._tctvStreamPlayer ? 'stream' : '');
+        if (source !== 'stream') return false;
+        var videoId = typeof window._tctvCurrentVideoId === 'string' ? window._tctvCurrentVideoId : '';
+        if (!api.isOriginal(videoId)) return false;
+        var player = window._tctvStreamPlayer;
+        if (!player) return false;
+        try {
+            if (player.paused === true) return false;
+            if (player.muted === true || player.volume === 0) return false;
+            var rate = Number(player.playbackRate);
+            if (!isFinite(rate) || rate <= 0 || rate > 1) return false;
+        } catch (e) { return false; }
+        return true;
+    }
+    function playing() { return originalsPlaying(); }
+    function dripFlags() {
+        var player = window._tctvStreamPlayer || {};
+        var rate = Number(player.playbackRate);
+        return {
+            videoId: typeof window._tctvCurrentVideoId === 'string' ? window._tctvCurrentVideoId : '',
+            muted: player.muted === true || player.volume === 0,
+            paused: player.paused === true,
+            playbackRate: isFinite(rate) ? rate : 0
+        };
     }
     function deviceId() {
         var k = 'tctvDripDevice', id = '';
@@ -29,7 +53,7 @@
     function fmt(n) { return Math.floor(n || 0).toLocaleString(); }
     function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
 
-    var POS_KEY = 'tctvPotPos', MIN_KEY = 'tctvPotMin', SIZE_KEY = 'tctvPotPx', OLD_SIZE_KEY = 'tctvPotSize';
+    var POS_KEY = 'tctvPotPosV2', MIN_KEY = 'tctvPotMinV2', SIZE_KEY = 'tctvPotPx', OLD_SIZE_KEY = 'tctvPotSize';
     // Pot size in px, set by dragging any edge or corner. MIN_POT is the floor; the max follows the viewport.
     // MAIN_MIN is the text-side reserve in potMax (w - 16 - CARD_CHROME - MAIN_MIN).
     // 175px covers the count (worst case 4,999/5,000) plus the 40px minimize margin, so the
@@ -41,13 +65,13 @@
         var s = document.createElement('style'); s.id = 'tctv-drip-css';
         // Floating overlay, outside the player's layout so the video stays centered. Draggable, resizable,
         // minimizable, and it remembers size, minimized state, and spot on this device.
-        // Default is upper-right on desktop (below the bell and title bar, left of the collapsed remote)
-        // and upper-center on phones (below the mobile bar, title row, and channel remote).
-        s.textContent = '#tctv-drip{position:fixed;top:calc(84px + env(safe-area-inset-top, 0px));right:max(76px, env(safe-area-inset-right, 0px));left:auto;bottom:auto;z-index:200001;font-family:inherit;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;max-width:calc(100vw - 16px);--pot:136px;--coin:26px;--fall:100px}' +
+        // First load (including after a storage-key bump) starts minimized in the lower-right,
+        // left of the collapsed remote on desktop and inset from the right edge on phones, so it
+        // never sits over the middle of the video. Tapping the icon expands it; drag-resize still works.
+        s.textContent = '#tctv-drip{position:fixed;bottom:max(24px, env(safe-area-inset-bottom, 0px));right:max(76px, env(safe-area-inset-right, 0px));top:auto;left:auto;z-index:200001;font-family:inherit;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none;max-width:calc(100vw - 16px);--pot:136px;--coin:26px;--fall:100px}' +
                         '#tctv-drip.td-mini{--coin:14px;--fall:36px}' +
             '#tctv-drip[hidden]{display:none}' +
-            'body.ticker-visible #tctv-drip{top:calc(116px + env(safe-area-inset-top, 0px))}' +
-            '@media (max-width:700px){#tctv-drip{top:calc(178px + env(safe-area-inset-top, 0px));left:8px;right:8px;width:fit-content;margin-left:auto;margin-right:auto}body.ticker-visible #tctv-drip{top:calc(210px + env(safe-area-inset-top, 0px))}}' +
+            '@media (max-width:700px){#tctv-drip{top:auto;bottom:max(24px, env(safe-area-inset-bottom, 0px));right:max(12px, env(safe-area-inset-right, 0px));left:auto;width:fit-content;margin-left:0;margin-right:0}}' +
             '@media (max-width:420px){#tctv-drip[data-size="3"] .td-face{font-size:13px}}' +
                         '#tctv-drip .td-card{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;padding:8px;border-radius:28px;background:rgba(17,12,4,.92);border:1px solid rgba(247,147,26,.7);box-shadow:0 10px 28px rgba(0,0,0,.5);cursor:grab;width:max-content;max-width:calc(100vw - 16px);box-sizing:border-box}' +
             '#tctv-drip[data-size="3"] .td-card{padding:10px;border-width:2px;box-shadow:0 0 0 3px rgba(247,147,26,.35),0 16px 42px rgba(247,147,26,.45),0 10px 24px rgba(0,0,0,.5)}' +
@@ -105,10 +129,14 @@
             '#tctv-drip.td-below .td-ptip,#tctv-drip.td-below .td-pop{bottom:auto;top:calc(100% + 8px)}' +
             '#tctv-drip.td-right .td-ptip,#tctv-drip.td-right .td-pop{left:auto;right:0}' +
             '#tctv-drip.td-tipopen .td-ptip,#tctv-drip.td-open .td-pop{display:block}' +
-            '@media (hover:hover){#tctv-drip:has(.td-pinfo:hover) .td-ptip{display:block}}' +
+            '@media (hover:hover){#tctv-drip:has(.td-pinfo:hover) .td-ptip,#tctv-drip .td-ptip:hover{display:block}}' +
+            '#tctv-drip .td-ptip-grow{margin:8px 0 0;color:#fde68a;font-weight:600}' +
+            '#tctv-drip .td-invite{display:inline-flex;align-items:center;justify-content:center;gap:6px;margin-top:8px;min-height:44px;width:100%;box-sizing:border-box;padding:8px 12px;border-radius:10px;border:1px solid rgba(247,147,26,.6);background:#1a120b;color:#fff;font:inherit;font-size:13px;font-weight:800;cursor:pointer}' +
+            '#tctv-drip .td-invite:focus-visible,#tctv-drip .td-pinfo:focus-visible{outline:2px solid #f7931a;outline-offset:2px}' +
             '#tctv-drip .td-bar{height:6px;border-radius:4px;background:rgba(255,255,255,.12);margin:6px 0;overflow:hidden}' +
             '#tctv-drip .td-fill{height:100%;background:linear-gradient(90deg,#f7931a,#ffcf6b);width:0;transition:width .8s ease}' +
-            '#tctv-drip .td-live b{color:#4ade80}' +
+            '#tctv-drip .td-live b,#tctv-drip .td-ptip-rate b{color:#4ade80}' +
+            '#tctv-drip .td-ptip-rate{font-weight:800;margin:0 0 6px}' +
             '#tctv-drip .td-bubble{display:none;position:relative;align-items:center;gap:6px;min-width:44px;min-height:44px;height:48px;padding:4px 12px 4px 4px;border-radius:999px;border:2px solid #f7931a;background:#1a1205;box-shadow:0 6px 18px rgba(0,0,0,.5);cursor:grab;color:#ffcf6b;font-weight:800;font-family:inherit;font-size:13px}' +
             '#tctv-drip .td-bubble .td-pot{width:40px;height:40px;border-radius:50%;box-shadow:none}' +
             '#tctv-drip .td-bubble .td-fx{top:4px;height:40px;left:4px;right:auto;width:40px;border-radius:50%}' +
@@ -173,14 +201,19 @@
         if (card) ro.observe(card);
         if (bubble) ro.observe(bubble);
     }
+    function isMidVideo(p) {
+        var vw = window.innerWidth || 360, vh = window.innerHeight || 640;
+        if (!p || !isFinite(p.x) || !isFinite(p.y)) return true;
+        return p.x > vw * 0.22 && p.x < vw * 0.78 && p.y > vh * 0.18 && p.y < vh * 0.82;
+    }
     function restorePos(el) {
         var p = null; try { p = JSON.parse(lsGet(POS_KEY) || 'null'); } catch (e) {}
-        if (p && isFinite(p.x) && isFinite(p.y)) clampPlace(el, p.x, p.y);
+        if (p && isFinite(p.x) && isFinite(p.y) && !isMidVideo(p)) clampPlace(el, p.x, p.y);
         else {
             el.style.left = ''; el.style.top = ''; el.style.bottom = ''; el.style.right = '';
             el.style.marginLeft = ''; el.style.marginRight = ''; el.style.width = '';
-            el.classList.add('td-below');
-            el.classList.toggle('td-right', window.innerWidth > 700);
+            el.classList.remove('td-below');
+            el.classList.add('td-right');
         }
     }
     // Size is one number (the pot's side in px). Coins and fall distance follow it; data-size buckets keep text tweaks.
@@ -279,18 +312,22 @@
             '<div class="td-main"><button type="button" class="td-pill" aria-expanded="false" aria-label="pot of sats details"><span class="td-face"><span class="td-lbl">pot of sats</span> <span class="td-n"><span class="td-sats">0</span>/<span class="td-target">5,000</span></span></span></button>' +
             '<div class="td-share" aria-live="polite"></div>' +
             '<div class="td-tools">' +
-            '<button type="button" class="td-pinfo" aria-label="About this button" aria-expanded="false">\u24D8</button>' +
+            '<button type="button" class="td-pinfo" aria-label="About the pot of sats" aria-expanded="false" aria-controls="tdPotInfo" aria-haspopup="dialog">\u24D8</button>' +
             '</div></div>' +
             '<button type="button" class="td-min" aria-label="Minimize pot of sats" title="Minimize">\u2013</button>' +
             ['tl', 'tr', 'bl', 'br', 't', 'b', 'l', 'r'].map(function (d) { return '<span class="td-rz td-rz-' + d + '" data-rz="' + d + '" aria-hidden="true"></span>'; }).join('') +
-            '<div class="td-ptip" role="tooltip">You can ignore this, but if you don\u2019t tap it, your watch time won\u2019t be added to the pot of sats.</div>' +
+            '<div class="td-ptip" id="tdPotInfo" role="dialog" aria-label="About the pot of sats"><div class="td-ptip-rate"></div>You can ignore this, but if you don\u2019t tap it, your watch time won\u2019t be added to the pot of sats.' +
+            '<div class="td-ptip-grow">More people watching means a faster sats rate. Invite friends to watch Timechain TV together!</div>' +
+            '<button type="button" class="td-invite" aria-label="Invite friends to watch Timechain TV">\uD83D\uDCFA Invite friends</button></div>' +
             '<div class="td-pop"><div class="td-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="td-fill"></div></div>' +
             '<div class="td-live" aria-live="polite"></div>' +
             '<div style="margin-top:6px;opacity:.85">The pot of sats fills a little every minute while people watch Timechain TV together. More viewers, faster fill. When it\u2019s full, the sats are shared with the viewers who helped fill it, based on how long each person watched. Your Share updates live on this pot while you watch. When the pot is full, that share is added to your sats balance to claim. Keep the video playing and this tab open to take part. Drag this anywhere. Drag any edge or corner to resize it, or tap \u2013 in the corner to minimize it to a small pill. The size and minimized choice stay on this device.</div></div></div>' +
             '<button type="button" class="td-bubble" aria-label="Restore pot of sats">' + img.replace('width="136" height="136"', 'width="40" height="40"') + '<span class="td-bubble-lbl">sats</span><span class="td-bubble-share" hidden></span><span class="td-fx" aria-hidden="true"></span></button>';
         setPot(el, readPot(), false);
-        var miniOn = lsGet(MIN_KEY) === '1';
+        // Missing V2 key (first load, or an old expanded save) starts minimized.
+        var miniOn = lsGet(MIN_KEY) !== '0';
         el.classList.toggle('td-mini', miniOn);
+        el.classList.add('td-right');
         if (!REDUCED && !miniOn && el.getAttribute('data-size') === '3') {
             el.classList.add('td-hello');
             setTimeout(function () { el.classList.remove('td-hello'); }, 4600);
@@ -307,6 +344,21 @@
             el.classList.remove('td-open'); pill.setAttribute('aria-expanded', 'false');
             var o = el.classList.toggle('td-tipopen');
             pinfo.setAttribute('aria-expanded', o ? 'true' : 'false');
+        });
+        var invite = el.querySelector('.td-invite');
+        if (invite) invite.addEventListener('click', function (e) {
+            e.preventDefault(); e.stopPropagation();
+            // Same Timechain TV share card as the player's Share button (keeps the referral code).
+            if (typeof window.miniAppShare === 'function') { window.miniAppShare('tctv'); return; }
+            var url = 'https://bitcoineducation.quest/#timechain-tv';
+            try { if (typeof window.shareDeepUrl === 'function') url = window.shareDeepUrl(url); } catch (x) {}
+            if (navigator.share) { navigator.share({ title: 'Timechain TV', url: url }).catch(function () {}); return; }
+            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { invite.textContent = 'Link copied'; }).catch(function () {});
+        });
+        el.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && el.classList.contains('td-tipopen')) {
+                el.classList.remove('td-tipopen'); pinfo.setAttribute('aria-expanded', 'false'); pinfo.focus();
+            }
         });
         el.querySelector('.td-min').addEventListener('click', function () { setMini(el, true); });
         el.querySelector('.td-bubble').addEventListener('click', function () {
@@ -402,6 +454,8 @@
             : pot.waiting === true ? 'Pot is full! It\u2019s shared once enough viewers have watched long enough. Keep watching to take part.'
             : (pot.status === 'full' || pot.status === 'distributing' ? 'Pot is full! Sharing it with viewers\u2026' : 'Pot is full! Sharing will start soon.');
         el.querySelector('.td-live').innerHTML = line;
+        var tipRate = el.querySelector('.td-ptip-rate');
+        if (tipRate) tipRate.innerHTML = line;
         if (lastBursts !== null && (pot.bursts || 0) > lastBursts) burst(Math.floor(sats / 1000) * 1000);
         lastBursts = pot.bursts || 0;
         scheduleDrops(n);
@@ -530,14 +584,44 @@
         if (!vis || !play) return;
         inflight = true;
         try {
-            firebase.functions().httpsCallable('tctvDripCheckin')({
-                deviceId: deviceId(), visible: vis, playing: play,
-                promptToken: answer ? promptToken : ''
+            var ready = (typeof window._btcAppCheckForClaim === 'function')
+                ? window._btcAppCheckForClaim(8000)
+                : { then: function (ok) { return ok('skip'); } };
+            ready.then(function (token) {
+                if (!token) {
+                    var missing = new Error('app-check');
+                    missing.code = 'app-check';
+                    throw missing;
+                }
+                var flags = dripFlags();
+                return firebase.functions().httpsCallable('tctvDripCheckin')({
+                    deviceId: deviceId(), visible: vis, playing: play,
+                    videoId: flags.videoId, muted: flags.muted, paused: flags.paused,
+                    playbackRate: flags.playbackRate,
+                    promptToken: answer ? promptToken : ''
+                });
             }).then(function (res) {
                 var d = (res && res.data) || {};
                 var el = document.getElementById('tctv-drip');
                 if (d.prompt && el) { promptToken = d.promptToken || ''; showPrompt(el); }
-            }).catch(function () {}).then(function () {
+                if (typeof window._tctvRewardNote === 'function') {
+                    var note = document.getElementById('tctv-reward-note');
+                    if (note && note.textContent.indexOf("Can't verify this browser") !== -1) {
+                        window._tctvRewardNote({ text: '' });
+                    }
+                }
+            }).catch(function (err) {
+                var code = (err && (err.code || err.message)) || 'unknown';
+                console.warn('[TCTV] tctvDripCheckin failed', code, err);
+                if (err && /app-check|appCheck|recaptcha/i.test(String((err.code || '') + ' ' + (err.message || '')))) {
+                    if (typeof window._tctvRewardNote === 'function') {
+                        window._tctvRewardNote({
+                            text: "Can't verify this browser, rewards paused",
+                            onRetry: function () { checkin(answer); }
+                        });
+                    }
+                }
+            }).then(function () {
                 inflight = false;
                 if (answerQueued) { answerQueued = false; checkin(true); }
             });
