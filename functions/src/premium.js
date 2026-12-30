@@ -381,8 +381,12 @@ function manageBillingFor(ent, s) {
 function isPremiumActive(ent, nowMs) { return summarize(ent, nowMs).active; }
 
 // Paid Premium (including Founders and the Family buyer's account) can claim
-// Embers. Trial and referral weeks cannot, and a canceled subscription gets
-// no new grants (leftovers are kept). Frozen or inactive entitlements cannot.
+// Embers. Trial and referral weeks cannot. A card subscription the user
+// canceled keeps its monthly Embers until the paid period ends (Phil, Dec 30,
+// option A); once that period ends, no new grants (leftovers are kept). A card
+// subscription that stopped renewing for another reason (for example a failed
+// renewal, past_due) still gets no new grants. Frozen or inactive entitlements
+// cannot.
 function inReferralWeek(ent, nowMs) {
     const e = ent || {};
     if (e.referralWeek === true) return true;
@@ -408,8 +412,24 @@ function embersGrantAllowed(ent, nowMs, perksStartAtMs) {
     if (s.inTrial) return false;
     if (inReferralWeek(ent, nowMs)) return false;
     if (s.founders) return true;
-    if (ent && ent.stripeSubscriptionId && s.autoRenew !== true) return false;
+    if (ent && ent.stripeSubscriptionId && s.autoRenew !== true) {
+        if (!canceledByUserInPaidPeriod(ent, nowMs)) return false;
+    }
     return true;
+}
+// Card subscription the user canceled (cancel at period end, or ended by the
+// user's cancellation) while the paid period is still running. Set by the
+// subscription webhook (subscriptionCancelByUser). A failed renewal is not a
+// user cancel.
+function canceledByUserInPaidPeriod(ent, nowMs) {
+    const e = ent || {};
+    if (e.subscriptionCancelByUser !== true) return false;
+    const end = Number(e.subscriptionPeriodEndMs) || 0;
+    if (end > 0) return Number(nowMs) < end;
+    // Older record without a stored period end: the paid period ends 3 days
+    // before subscriptionUntilMs (which includes the grace).
+    const until = Number(e.subscriptionUntilMs) || 0;
+    return until > 0 && Number(nowMs) < until - SUB_GRACE_MS;
 }
 function walletEmbers(wallet) {
     const w = wallet || {};
@@ -1660,6 +1680,7 @@ function createPremiumHandlers(deps) {
         const provisional = (o.trialEndMs || pricing.addMonths(r.nowMs, o.interval === 'year' ? 12 : 1)) + SUB_GRACE_MS;
         const fromInvoice = periodEndSec ? (Number(periodEndSec) * 1000 + SUB_GRACE_MS) : (stashed ? stashed * 1000 + SUB_GRACE_MS : 0);
         r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, fromInvoice || provisional);
+        notePeriodEnd(r.ent, periodEndSec || stashed || Math.round(((o.trialEndMs || pricing.addMonths(r.nowMs, o.interval === 'year' ? 12 : 1))) / 1000));
         writeEntitlement(tx, r);
         const orderPatch = {
             status: 'paid',
@@ -1672,6 +1693,49 @@ function createPremiumHandlers(deps) {
         if (g.invoicePatch) Object.assign(orderPatch, g.invoicePatch);
         tx.update(r.orderRef, orderPatch);
         return 'granted';
+    }
+
+    // Latest paid period end (ms, without grace) seen on an invoice or grant.
+    function notePeriodEnd(ent, periodEndSec) {
+        const ms = Number(periodEndSec) * 1000;
+        if (!(ms > 0)) return;
+        ent.subscriptionPeriodEndMs = Math.max(Number(ent.subscriptionPeriodEndMs) || 0, ms);
+    }
+
+    // Paid period end (ms) for this subscription event.
+    function eventPeriodEndMs(obj, ent) {
+        const items = obj && obj.items && Array.isArray(obj.items.data) ? obj.items.data : [];
+        const fromItems = Number(obj && obj.current_period_end) || Number(items[0] && items[0].current_period_end) || 0;
+        if (fromItems > 0) return fromItems * 1000;
+        const stored = Number(ent && ent.subscriptionPeriodEndMs) || 0;
+        if (stored > 0) return stored;
+        const until = Number(ent && ent.subscriptionUntilMs) || 0;
+        if (!(until > 0)) return 0;
+        return ent && ent.subscriptionNoGrace === true ? until : until - SUB_GRACE_MS;
+    }
+
+    // Phil, Dec 30 (option A): the 3-day grace is only for failed renewals.
+    // A subscription the user canceled ends exactly at the paid period end.
+    // User cancel: cancel_at_period_end, or ended with cancellation_details.reason
+    // cancellation_requested. Failed renewal: reason payment_failed, or the
+    // subscription was past_due / unpaid. Fraud, dispute and trial reuse are
+    // handled by subscriptionEnd (revoke) before this runs.
+    function userCanceled(t, obj, ent) {
+        const cd = obj.cancellation_details && typeof obj.cancellation_details === 'object' ? obj.cancellation_details : {};
+        const deleted = t === 'customer.subscription.deleted' || obj.status === 'canceled';
+        if (deleted) {
+            if (cd.reason === 'payment_failed') return false;
+            const prev = String((ent && ent.stripeSubscriptionStatus) || '');
+            if (cd.reason !== 'cancellation_requested' && (prev === 'past_due' || prev === 'unpaid')) return false;
+            return true;
+        }
+        return obj.cancel_at_period_end === true;
+    }
+
+    // Grace for a newly paid period, unless the user has canceled (then the
+    // paid period ends exactly at its end).
+    function graceFor(ent) {
+        return ent && ent.subscriptionCancelByUser === true && ent.autoRenew !== true ? 0 : SUB_GRACE_MS;
     }
 
     // How a canceled or cancel-scheduled subscription ends, from the Stripe
@@ -2001,7 +2065,8 @@ function createPremiumHandlers(deps) {
                     if (o.status === 'paid') {
                         r.ent.stripeSubscriptionId = subId;
                         if (customerId) r.ent.stripeCustomerId = customerId;
-                        r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, periodEnd * 1000 + SUB_GRACE_MS);
+                        r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, periodEnd * 1000 + graceFor(r.ent));
+                        notePeriodEnd(r.ent, periodEnd);
                         writeEntitlement(tx, r);
                         tx.update(r.orderRef, invoicePatch);
                         return 'granted';
@@ -2020,7 +2085,8 @@ function createPremiumHandlers(deps) {
                 if (customerId) r.ent.stripeCustomerId = customerId;
                 r.ent.subscriptionPlan = o.plan;
                 r.ent.subscriptionOrderId = orderId;
-                r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, periodEnd * 1000 + SUB_GRACE_MS);
+                r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, periodEnd * 1000 + graceFor(r.ent));
+                notePeriodEnd(r.ent, periodEnd);
                 // Red Team #322 F-1: proof that a card invoice was actually paid
                 // (amount_paid > 0). The lifetime-cap exemption needs it for card
                 // subscriptions, so the unpaid 3-day grace after a trial never counts.
@@ -2083,6 +2149,7 @@ function createPremiumHandlers(deps) {
                     r.ent.stripeSubEventAt = eventTs;
                     r.ent.stripeSubEventSubId = obj.id || null;
                 }
+                const prevStatus = String(r.ent.stripeSubscriptionStatus || '');
                 r.ent.autoRenew = renewing;
                 r.ent.stripeSubscriptionStatus = String(obj.status || '');
                 const owns = r.ent.stripeSubscriptionId === obj.id || (!!orderId && r.ent.subscriptionOrderId === orderId);
@@ -2113,7 +2180,26 @@ function createPremiumHandlers(deps) {
                     r.ent.subscriptionEndedReason = null;
                     r.ent.subscriptionEndedAtMs = null;
                 }
-                writeEntitlement(tx, r); // paid time already granted stays (with grace)
+                if (owns && obj.status !== 'trialing' && !(Number(r.ent.trialUntilMs) > r.nowMs)) {
+                    const byUser = userCanceled(t, obj, { stripeSubscriptionStatus: prevStatus });
+                    const pe = eventPeriodEndMs(obj, r.ent);
+                    if (byUser && pe > 0) {
+                        // User cancel: end exactly at the paid period end, no grace.
+                        r.ent.subscriptionPeriodEndMs = pe;
+                        r.ent.subscriptionNoGrace = true;
+                        r.ent.subscriptionCancelByUser = true;
+                        r.ent.subscriptionUntilMs = Math.min(Number(r.ent.subscriptionUntilMs) || pe, pe);
+                    } else if (renewing && r.ent.subscriptionNoGrace === true && pe > 0) {
+                        // Cancel undone: the paid period gets its grace back (for a failed renewal).
+                        r.ent.subscriptionNoGrace = false;
+                        r.ent.subscriptionCancelByUser = false;
+                        r.ent.subscriptionUntilMs = Math.max(Number(r.ent.subscriptionUntilMs) || 0, pe + SUB_GRACE_MS);
+                    } else if (!byUser && (t === 'customer.subscription.deleted' || obj.status === 'canceled')) {
+                        // Ended by a failed renewal: paid time plus grace stays.
+                        r.ent.subscriptionCancelByUser = false;
+                    }
+                }
+                writeEntitlement(tx, r);
                 return renewing ? 'renewing' : 'not_renewing';
             });
             return { status: 200, outcome: outcome };

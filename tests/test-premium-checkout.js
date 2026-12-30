@@ -1810,7 +1810,8 @@ test('No refunds: a hand refund is still handled; partial = review only, full = 
     // The full refund replaces the earlier partial amount.
     assert.strictEqual(a.db.store.get('premium_orders/' + out.orderId).refundedCents, 475);
     assert.strictEqual(premium.isPremiumActive(a.db.store.get('premium_entitlements/old'), a.clock.now), false);
-    // Cancel = no renewal, paid time stays (no refund, no early cut-off).
+    // Cancel = no renewal, paid time stays to the period end (no refund, no early cut-off).
+    // Phil, Dec 30 (option A): a user cancel ends exactly at period end, no 3-day grace.
     const b = setup();
     const o2 = await b.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
     await stripePost(b, completed(o2.orderId, 'cs_test_1', { amount_total: 4750 }));
@@ -1820,7 +1821,7 @@ test('No refunds: a hand refund is still handled; partial = review only, full = 
     assert.strictEqual((await stripePost(b, upd)).body.outcome, 'not_renewing');
     const e2 = b.db.store.get('premium_entitlements/old');
     assert.strictEqual(e2.autoRenew, false);
-    assert.strictEqual(e2.subscriptionUntilMs, until);
+    assert.strictEqual(e2.subscriptionUntilMs, until - 3 * 86400000);
     assert.strictEqual(premium.isPremiumActive(e2, b.clock.now), true);
 });
 
@@ -2217,7 +2218,7 @@ test('Spam MED 2: cancel at period end during a trial ends at trial_end; undoing
     assert.strictEqual(ent.subscriptionEndedReason, null);
 });
 
-test('Spam MED 2: grace stays for paid periods (cancel after the trial converted)', async function () {
+test('Spam MED 2 / Phil Dec 30: a user cancel after the trial converted ends at the paid period end, no grace', async function () {
     const a = setup({ config: { trialsEnabled: true, trialDays: 7 } });
     const out = await trialGranted(a, 'new');
     const trialEnd = T0 + 7 * 86400000;
@@ -2229,15 +2230,15 @@ test('Spam MED 2: grace stays for paid periods (cancel after the trial converted
     a.clock.now = trialEnd + 86400000;
     const del = subEvent('customer.subscription.deleted', out.orderId, { status: 'canceled', trial_end: trialEnd / 1000, canceled_at: a.clock.now / 1000, ended_at: a.clock.now / 1000, cancellation_details: { reason: 'cancellation_requested' } });
     assert.strictEqual((await stripePost(a, del)).body.outcome, 'not_renewing');
-    assert.strictEqual(a.db.store.get('premium_entitlements/new').subscriptionUntilMs, paidUntil);
-    // Paid yearly with no trial: cancel keeps paid time + grace.
+    assert.strictEqual(a.db.store.get('premium_entitlements/new').subscriptionUntilMs, paidUntil - 3 * 86400000);
+    // Paid yearly with no trial: a user cancel ends at the paid period end, no grace.
     const b = setup();
     const o2 = await b.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
     await stripePost(b, completed(o2.orderId, 'cs_test_1'));
     const before = b.db.store.get('premium_entitlements/old').subscriptionUntilMs;
     const del2 = subEvent('customer.subscription.deleted', o2.orderId, { status: 'canceled', canceled_at: T0 / 1000, ended_at: T0 / 1000, cancellation_details: { reason: 'cancellation_requested' } });
     assert.strictEqual((await stripePost(b, del2)).body.outcome, 'not_renewing');
-    assert.strictEqual(b.db.store.get('premium_entitlements/old').subscriptionUntilMs, before);
+    assert.strictEqual(b.db.store.get('premium_entitlements/old').subscriptionUntilMs, before - 3 * 86400000);
 });
 
 test('Spam MED 1: a subscription canceled for fraud or trial_reused ends Premium now, with a review row for fraud', async function () {
@@ -3582,6 +3583,78 @@ test('Subscription event ordering: old active event after cancel is ignored, new
     };
     assert.strictEqual((await stripePost(a, updatedFallback)).body.outcome, 'renewing');
     assert.strictEqual(a.db.store.get('premium_entitlements/old').stripeSubEventAt, 2200);
+});
+
+test('Phil Dec 30 (A): a card subscriber who canceled keeps monthly Embers until the paid period ends, then stops', async function () {
+    const a = setup();
+    const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    await stripePost(a, completed(out.orderId, 'cs_test_1'));
+    await stripePost(a, invoicePaid(out.orderId, 4750, { billing_reason: 'subscription_create', lines: { data: [{ period: { end: Math.floor((T0 + 365 * 86400000) / 1000) } }] } }));
+    const periodEnd = T0 + 365 * 86400000;
+    a.clock.now = JAN3 + 86400000;
+    const cancel = subEvent('customer.subscription.updated', out.orderId, { status: 'active', cancel_at_period_end: true, current_period_end: periodEnd / 1000 });
+    assert.strictEqual((await stripePost(a, cancel)).body.outcome, 'not_renewing');
+    let ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.subscriptionUntilMs, periodEnd, 'user cancel ends at period end');
+    assert.strictEqual(premium.embersGrantAllowed(ent, a.clock.now), true, 'canceled but still in the paid period: Embers allowed');
+    const claim = await a.h.claimPremiumAllowance({}, ctx('old'));
+    assert.strictEqual(claim.granted, 100);
+    const st = await a.h.getPremiumStatus({}, ctx('old'));
+    assert.strictEqual(st.embersPerMonth, 100);
+    // Still in the paid period a day before it ends.
+    assert.strictEqual(premium.embersGrantAllowed(ent, periodEnd - 86400000), true);
+    // Period ended: the subscription is deleted by Stripe at period end; no new Embers.
+    a.clock.now = periodEnd + 1000;
+    const del = subEvent('customer.subscription.deleted', out.orderId, { status: 'canceled', ended_at: periodEnd / 1000, cancellation_details: { reason: 'cancellation_requested' } });
+    await stripePost(a, del);
+    ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.subscriptionUntilMs, periodEnd);
+    assert.strictEqual(premium.isPremiumActive(ent, a.clock.now), false);
+    assert.strictEqual(premium.embersGrantAllowed(ent, a.clock.now), false, 'Embers stop after the paid period ends');
+});
+
+test('Phil Dec 30 (A): a failed renewal keeps the 3-day grace and gets no new Embers while not renewing', async function () {
+    const a = setup();
+    const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    await stripePost(a, completed(out.orderId, 'cs_test_1'));
+    await stripePost(a, invoicePaid(out.orderId, 4750, { billing_reason: 'subscription_create', lines: { data: [{ period: { end: Math.floor((T0 + 365 * 86400000) / 1000) } }] } }));
+    const periodEnd = T0 + 365 * 86400000;
+    const before = a.db.store.get('premium_entitlements/old').subscriptionUntilMs;
+    assert.strictEqual(before, periodEnd + 3 * 86400000);
+    a.clock.now = periodEnd + 1000;
+    const pastDue = subEvent('customer.subscription.updated', out.orderId, { status: 'past_due', cancel_at_period_end: false, current_period_end: periodEnd / 1000 });
+    assert.strictEqual((await stripePost(a, pastDue)).body.outcome, 'not_renewing');
+    let ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.subscriptionUntilMs, before, 'failed renewal keeps period end + 3-day grace');
+    assert.strictEqual(premium.isPremiumActive(ent, periodEnd + 2 * 86400000), true, 'grace keeps Premium access');
+    assert.strictEqual(premium.embersGrantAllowed(ent, JAN3 + 86400000), false, 'failed renewal is not a user cancel: no new Embers');
+    // Stripe gives up and cancels for payment failure: grace still stays.
+    const del = subEvent('customer.subscription.deleted', out.orderId, { status: 'canceled', cancellation_details: { reason: 'payment_failed' } });
+    await stripePost(a, del);
+    ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.subscriptionUntilMs, before, 'payment_failed cancel keeps grace');
+    assert.strictEqual(premium.isPremiumActive(ent, before + 1), false);
+});
+
+test('Phil Dec 30 (A): undoing a cancel restores the grace; an old active event after the cancel stays ignored', async function () {
+    const a = setup();
+    const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    await stripePost(a, completed(out.orderId, 'cs_test_1'));
+    await stripePost(a, invoicePaid(out.orderId, 4750, { billing_reason: 'subscription_create', lines: { data: [{ period: { end: Math.floor((T0 + 365 * 86400000) / 1000) } }] } }));
+    const periodEnd = T0 + 365 * 86400000;
+    const cancel = Object.assign(subEvent('customer.subscription.updated', out.orderId, { status: 'active', cancel_at_period_end: true, current_period_end: periodEnd / 1000 }), { created: 2000 });
+    assert.strictEqual((await stripePost(a, cancel)).body.outcome, 'not_renewing');
+    assert.strictEqual(a.db.store.get('premium_entitlements/old').subscriptionUntilMs, periodEnd);
+    const oldActive = Object.assign(subEvent('customer.subscription.updated', out.orderId, { status: 'active', cancel_at_period_end: false, current_period_end: periodEnd / 1000 }), { created: 1900 });
+    assert.strictEqual((await stripePost(a, oldActive)).body.outcome, 'stale');
+    let ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.autoRenew, false);
+    assert.strictEqual(ent.subscriptionUntilMs, periodEnd, 'stale event does not restore grace');
+    const undo = Object.assign(subEvent('customer.subscription.updated', out.orderId, { status: 'active', cancel_at_period_end: false, current_period_end: periodEnd / 1000 }), { created: 2100 });
+    assert.strictEqual((await stripePost(a, undo)).body.outcome, 'renewing');
+    ent = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(ent.autoRenew, true);
+    assert.strictEqual(ent.subscriptionUntilMs, periodEnd + 3 * 86400000, 'undo restores grace');
 });
 
 (async function () {
