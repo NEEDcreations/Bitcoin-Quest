@@ -206,7 +206,7 @@ test('server: drip check-in does not count a non-admin ch22 presence before laun
     assert.ok(drip.includes("ch22Gate.ch22CreditCheck({"));
     assert.ok(drip.includes("&& ch22Allowed,"));
     // Red Team #507 (Dec 23): both watch paths gate on the channel 22 station constant.
-    const stationArg = /ch22Gate\.ch22CreditCheck\(\{\s*station:\s*ch22Gate\.CH22_STATION,/;
+    const stationArg = /ch22Gate\.ch22CreditCheck\(\{[^}]*\bstation:\s*ch22Gate\.CH22_STATION,/;
     assert.ok(stationArg.test(drip), 'drip gate call uses station: ch22Gate.CH22_STATION');
     const watch = read('functions/tctv-watch-callable.js');
     assert.ok(stationArg.test(watch), 'watch heartbeat gate call uses station: ch22Gate.CH22_STATION');

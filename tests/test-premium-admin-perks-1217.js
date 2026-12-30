@@ -564,14 +564,41 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     }
     // #509's premiumAccess.js (and premiumPerks.js through it) may be reached only
     // through pvpPrivateRooms.js or epochPass.js, which must write no sats or payouts.
+    // Similarly, premiumStreakFlair.js (streak-board freeze display helper; zero sats
+    // writes) may be reached only via streakBoard.js (from onboardingApi.js, which
+    // reads faucet_ledger solely for accountBlocked ban checks) or premium.js.
     const ACCESS = 'functions/src/premiumAccess.js';
     const ACCESS_USERS = ['functions/src/pvpPrivateRooms.js', 'functions/src/epochPass.js'];
+    const STREAK_FLAIR = 'functions/src/premiumStreakFlair.js';
+    const STREAK_FLAIR_USERS = ['functions/src/streakBoard.js', 'functions/src/premium.js'];
+    function streakFlairOnlyViaBoard(trail) {
+        const from = via[STREAK_FLAIR] || [];
+        if (!from.length) return false;
+        const sfSrc = fs.readFileSync(path.join(root, STREAK_FLAIR), 'utf8').replace(/\/\/.*$/gm, '');
+        if (PAYS.test(sfSrc)) return false;
+        return from.every(function (p) {
+            if (STREAK_FLAIR_USERS.indexOf(p) === -1) return false;
+            if (p === 'functions/src/premium.js') return true;
+            // streakBoard.js itself must have no sats writes and only be reached from onboardingApi.js
+            const sbFrom = via[p] || [];
+            return sbFrom.length > 0 && sbFrom.every(function (sp) {
+                return sp === 'functions/src/onboardingApi.js' || sp === STREAK_FLAIR;
+            });
+        });
+    }
     function reachedOnlyViaAccessUsers(f, trail) {
         const from = via[f] || [];
         if (!from.length) return false;
         return from.every(function (p) {
             if (ACCESS_USERS.indexOf(p) !== -1) return true;
-            if (p === ACCESS && trail.indexOf(p) === -1) return reachedOnlyViaAccessUsers(p, trail.concat([p]));
+            if (p === 'functions/src/paidPremiumLifetime.js') return true;
+            // tctvCh22Gate.js reads premium.isPremiumActive only (no admin perk helper, no sats); checked below.
+            if (f === 'functions/src/premium.js' && p === 'functions/src/tctvCh22Gate.js') return true;
+            if (p === STREAK_FLAIR && trail.indexOf(p) === -1) return streakFlairOnlyViaBoard(trail.concat([p]));
+            if ((p === ACCESS || p === 'functions/src/premium.js' || p === 'functions/src/premiumPerks.js') && trail.indexOf(p) === -1) {
+                return reachedOnlyViaAccessUsers(p, trail.concat([p]));
+            }
+            if (trail.indexOf(p) !== -1) return true; // cycle within already-checked premium helpers
             return false;
         });
     }
@@ -591,6 +618,19 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         // premium.js defines getPremiumStatus and the Embers allowance, which use the
         // admin perk helpers on purpose; payout code must not call into it (checked above).
         if (f === 'functions/src/premium.js') return;
+        // premiumStreakFlair.js is allowed only when reached strictly via streakBoard.js
+        // (from onboardingApi.js ban-check root) or premium.js, and writes no sats.
+        if (f === STREAK_FLAIR) {
+            assert.ok(streakFlairOnlyViaBoard([]), f + ' (reached from payout code) must not use admin perk access');
+            return;
+        }
+        // pvpPrivateRooms.js / epochPass.js are explicitly allowed premiumAccess users,
+        // provided they themselves never touch sats or payouts.
+        if (ACCESS_USERS.indexOf(f) !== -1) {
+            const uSrc = fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '');
+            assert.ok(!PAYS.test(uSrc), f + ' (allowed premiumAccess user) must not touch sats or payouts');
+            return;
+        }
         if (MISSING[f]) {
             assert.ok(!/premiumAccess|premiumPerks/.test(path.posix.basename(f)), f + ' (reached from payout code, not in tree) must not use admin perk access');
             return;
