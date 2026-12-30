@@ -382,7 +382,7 @@ function _playGiftChime() {
 }
 
 function _playUnlockSound() {
-    if (!_soundOn()) return;
+    if (!_soundOn() || !_cipherSoundPrefOn()) return;
     _withGiftAudio(function(ctx) {
         var t = ctx.currentTime + 0.02;
         var g = _soundGain();
@@ -408,14 +408,31 @@ function _playUnlockSound() {
     });
 }
 
+// The Ciphers & Keys sound button has its own setting, so it no longer
+// flips the app-wide btc_audio switch (which also mutes the Christmas music).
+var CIPHER_SOUND_KEY = 'bq_cipher_sound';
+
+function _cipherSoundPrefOn() {
+    try { return localStorage.getItem(CIPHER_SOUND_KEY) !== 'false'; } catch (e) { return true; }
+}
+
 function _paintSoundBtn(btn) {
     if (!btn) return;
-    var on = _soundOn();
+    var on = _soundOn() && (btn.id !== 'nookSoundToggle' || _cipherSoundPrefOn());
     btn.textContent = on ? '🔊 Sound on' : '🔇 Sound off';
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
 function _toggleAppSound(btn) {
+    if (btn && btn.id === 'nookSoundToggle') {
+        _unlockAudio();
+        // Flip what the button shows. If app sound is off the button reads off,
+        // so a press turns the CIPHER setting on and still leaves app sound alone.
+        var turnOn = !(_soundOn() && _cipherSoundPrefOn());
+        try { localStorage.setItem(CIPHER_SOUND_KEY, turnOn ? 'true' : 'false'); } catch (e) { /* private mode */ }
+        _paintSoundBtn(btn);
+        return;
+    }
     _unlockAudio();
     if (typeof toggleAudio === 'function') toggleAudio();
     else {
