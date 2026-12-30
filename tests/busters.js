@@ -389,7 +389,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes('referral-tiers.js?v=20261209_v2804'));
     assert.ok(html.includes('ranking.js?v=20261220_v2878'));
     assert.ok(!html.includes('ranking.js?v=20261210_v2860'));
-    assert.ok(html.includes('faction-race-prizes.js?v=20261223_v2890'));
+    assert.ok(html.includes('faction-race-prizes.js?v=20261230_v2910'));
     assert.ok(!html.includes('faction-race-prizes.js?v=20261105_v2505'));
     assert.ok(!html.includes('ranking.js?v=20261125_v2694'));
     assert.ok(!html.includes('ranking.js?v=20261119_v2683'));
@@ -400,7 +400,8 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(!html.includes('ranking.js?v=20261116_v2581'));
     assert.ok(!html.includes('ranking.js?v=20261114_v2565'));
     assert.ok(!html.includes('ranking.js?v=20261104_v2483'));
-    assert.ok(html.includes('/tctv-drip.js?v=20261220_v2878'));
+    assert.ok(html.includes('/tctv-drip.js?v=20261226_v2892'));
+    assert.ok(!html.includes('tctv-drip.js?v=20261220_v2878'));
     assert.ok(!html.includes('tctv-drip.js?v=20261128_v2744'));
     assert.ok(!html.includes('tctv-drip.js?v=20261117_v2588'));
     assert.ok(!html.includes('tctv-drip.js?v=20261114_v2573'));
@@ -604,7 +605,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes('favorites.js?v=20261105_v2501'));
     assert.ok(!html.includes('favorites.js?v=20261105_v2494'));
     assert.ok(html.includes('achievement-share.js?v=20261220_v2876'));
-    assert.ok(html.includes('bip-breakthrough.js?v=20261105_v2499'));
+    assert.ok(html.includes('bip-breakthrough.js?v=20261226_v2892'));
     assert.ok(!html.includes('achievement-share.js?v=20261104_v2476'));
     assert.ok(html.includes('miniapp-share.js?v=20261128_v2744'));
     assert.ok(!html.includes('miniapp-share.js?v=20261031_v2447'));
@@ -836,7 +837,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.notStrictEqual(swVersion[1], 'v2605');
     assert.notStrictEqual(swVersion[1], 'v2604');
     assert.notStrictEqual(swVersion[1], 'v2589');
-    assert.ok(html.includes('faction-race-prizes.js?v=20261223_v2890'));
+    assert.ok(html.includes('faction-race-prizes.js?v=20261230_v2910'));
 });
 
 
@@ -1071,7 +1072,7 @@ test('RLDA-40 ads.js is pinned at 20261126_v2714 and not protocol-relative', () 
     const html = read('index.html');
     const html404 = read('404.html');
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2899"'));
     assert.ok(html.includes('id="bqAadsHome"'));
     assert.ok(!html.includes('src="ads.js'));
     const ads = read('ads.js');
@@ -1136,7 +1137,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('ads.js?v=20261126_v2706'));
     assert.ok(!html.includes('ads.js?v=20261126_v2696'));
     assert.ok(!html.includes('twa-mode.js?v=20261126_v2700'));
-    assert.ok(html.includes('src="/ads.js?v=20261209_v2845"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2899"'));
     assert.ok(!html.includes('ranking.js?v=20261126_v2704'));
     assert.ok(read('waitlist.html').includes('src="/waitlist.js?v=20261128_v2744"'));
     assert.ok(!read('waitlist.html').includes('waitlist.js?v=20261126_v2696'));

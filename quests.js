@@ -1720,7 +1720,7 @@ function playWarriorDrum() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -2094,7 +2094,7 @@ function playHooraySound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -4585,7 +4585,7 @@ function _renderNookShop() {
 
     addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
     addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
-    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 cooldown-free hashes (tap Hash in Satoshi\'s Favor with no rate limit). Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
     addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
     addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
     addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
@@ -4816,7 +4816,7 @@ function _renderNookInventoryContent(el) {
     // Hash Boosters
     html += invRow('⚡', 'Hash Boosters', hashBoosters,
         '<button onclick="_nookActivateHashBooster(this)" style="margin-top:4px;padding:5px 12px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:8px;color:#fff;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Activate</button>',
-        'Tap Activate during an open SF window. Grants 100 hashes with NO cooldown — hammer away! Normal rate limit resumes after.');
+        'Tap Activate during an open SF window to load 100 cooldown-free hashes — tap Hash with no rate limit until they\'re used.');
 
     // Hint Tokens
     html += invRow('🧠', 'Hint Tokens', hintTokens,
@@ -4923,7 +4923,8 @@ window._nookActivateHashBooster = function(btnEl) {
                 currentUser.hashBoosters = d.hashBoosters;
                 currentUser.hashBoosterHashes = d.hashBoosterHashes;
             }
-            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! 100 instant hashes ready — no cooldown until they\'re gone!');
+            if (typeof window._sfUpdateBoosterUI === 'function') window._sfUpdateBoosterUI();
+            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! ' + (d.hashBoosterHashes || 100) + ' cooldown-free hashes ready — tap Hash in Satoshi\'s Favor with no rate limit!');
             _renderNookSubTabs();
         }
     }).catch(function(err) {
@@ -7381,7 +7382,7 @@ var RAID_GUIDANCE = {
     'tctvWatchDays':      { action: 'Finish the daily Timechain TV watch.', nav: 'tctv', unitLabel: 'Timechain TV watch day (1/day)', unitAmt: 1 },
     'referralsPaid':      { action: 'Invite a friend who earns 2,140 points outside the Scholar exam. Self-invites do not count.', nav: 'home', unitLabel: 'qualified referral', unitAmt: 1 },
     'articlesPublished':  { action: 'Publish a substantial, original article. The server counts it after 24 hours if it is still up. Posts and articles share a cap of 2 a day.', nav: 'forum', unitLabel: 'article published (max 2/day)', unitAmt: 1 },
-    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in the Leaderboard 🏆', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
+    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in Badges & Progress 🏅', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
     'streakUsers':        { action: 'Hit a 7-day daily visit streak to deal damage!',         nav: 'home',            unitLabel: '7-day streak milestone',     unitAmt: 1   },
     'uniqueTopicsVisited':{ action: "Visit learning topics you haven't read yet (up to 3/day count)!", nav: 'home',  unitLabel: 'new topic visited (max 3/day)', unitAmt: 1 },
     'tipsSent':           { action: 'Send Lightning tips to deal damage!',                    nav: 'home',            unitLabel: 'Lightning tip sent',         unitAmt: 1   },
@@ -7451,37 +7452,10 @@ window._contributeRaidNav = function() {
     if (overlay) overlay.remove();
 
     if (guidance.nav === 'badges') {
-        // Open leaderboard and scroll to badges section
-        if (typeof toggleLeaderboard === 'function') {
-            var lb = document.getElementById('leaderboard');
-            // If leaderboard is already open, close it first so toggleLeaderboard reopens fresh
-            if (lb && lb.classList.contains('open')) {
-                lb.classList.remove('open');
-                var _fab = document.getElementById('lbFloatBtn');
-                if (_fab) _fab.style.display = 'flex';
-            }
-            toggleLeaderboard();
-            // Scroll to badges section after leaderboard loads
-            setTimeout(function() {
-                var lb2 = document.getElementById('leaderboard');
-                if (!lb2) return;
-                // Find the "Your Badges" heading
-                var headings = lb2.querySelectorAll('h4');
-                for (var i = 0; i < headings.length; i++) {
-                    if (headings[i].textContent.indexOf('Badge') !== -1) {
-                        headings[i].scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        // Flash highlight
-                        var parent = headings[i].parentElement;
-                        if (parent) {
-                            parent.style.transition = 'box-shadow 0.3s';
-                            parent.style.boxShadow = '0 0 20px rgba(247,147,26,0.5)';
-                            setTimeout(function() { parent.style.boxShadow = ''; }, 2000);
-                        }
-                        break;
-                    }
-                }
-            }, 800);
-        }
+        // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+        var overlayB = document.getElementById('questHubOverlay');
+        if (overlayB) overlayB.remove();
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
     } else if (guidance.nav === 'chat') {
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
     } else if (guidance.nav === 'tctv') {

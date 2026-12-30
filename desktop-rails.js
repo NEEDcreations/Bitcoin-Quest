@@ -228,10 +228,11 @@
         right.className = 'bq-rail';
         right.setAttribute('aria-label', 'Leaderboard, tools and Bitcoin');
         right.innerHTML =
-            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard/Badges" title="Open the full Leaderboard/Badges">Leaderboard/<wbr>Badges <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
+            '<section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-empty">Loading…</div></div></section>' +
             '<section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>' +
                 '<button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>' +
                 '<button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>' +
+                '<button type="button" class="bq-rail-row" id="bqRailBadges" data-rail="badges"><span aria-hidden="true">🏅</span><span class="bq-rr-full">Badges &amp; Progress</span><span class="bq-rr-short">Badges</span></button>' +
             '</section>' +
             '<section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div>' +
                 '<div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>' +
@@ -343,6 +344,10 @@
                 else if (typeof window.showToast === 'function') window.showToast('AI Tools loading...');
             } else if (k === 'metrics') {
                 if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+            } else if (k === 'badges') {
+                // Dec 26, 2026: Home Badges button opens the player's own Badges & Progress.
+                if (typeof window.openMyBadges === 'function') window.openMyBadges();
+                else if (typeof window.showToast === 'function') window.showToast('Badges loading...');
             }
             else if (t.getAttribute('data-rail-tile')) { var tile = $(t.getAttribute('data-rail-tile')); if (tile) tile.click(); }
             else if (t.getAttribute('data-rail-uid') && typeof window.showUserProfile === 'function') window.showUserProfile(t.getAttribute('data-rail-uid'));

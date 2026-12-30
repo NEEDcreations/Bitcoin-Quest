@@ -219,6 +219,7 @@ var FORUM_ACTIONS = {
     'article-pin': function(id, el) { forumCall('articleTogglePin', id, el.getAttribute('data-pin') === '1'); },
     'article-vote': function(id) { forumCall('articleVote', id); },
     'article-delete': function(id) { forumCall('articleDelete', id); },
+    'article-delete-reply': function(id, el, parent) { forumCall('articleDeleteReply', id, parent); },
     'article-submit-reply': function(id) { forumCall('articleSubmitReply', id); },
     'article-reply-to': function(id, el) { forumCall('articleReplyToComment', id, el.getAttribute('data-author') || 'Anon'); }
 };
@@ -2079,7 +2080,7 @@ async function articleLoadReplies(articleId) {
                 '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">' +
                     '<span style="font-size:0.8rem;' + (r.authorFaction ? window._factionNameStyle(r.authorFaction) : 'color:var(--text-muted)') + ';cursor:pointer;"' + forumProfileAttrs(r.authorId) + '>' + rlv.emoji + ' ' + fEsc(r.authorName || 'Anon') + '</span>' +
                     '<span style="font-size:0.7rem;color:var(--text-faint);">· ' + rDate + '</span>' +
-                    (canDel ? '<button data-forum-action="delete-reply" data-id="' + fEsc(r.id) + '" data-parent="' + fEsc(articleId) + '" style="margin-left:auto;background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;touch-action:manipulation;">🗑️</button>' : '') +
+                    (canDel ? '<button data-forum-action="article-delete-reply" data-id="' + fEsc(r.id) + '" data-parent="' + fEsc(articleId) + '" style="margin-left:auto;background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;touch-action:manipulation;">🗑️</button>' : '') +
                 '</div>' +
                 '<div style="font-size:0.9rem;color:var(--text);line-height:1.6;margin-bottom:6px;">' + bodyHtml + '</div>' +
                 (canReply ? '<button data-forum-action="article-reply-to" data-id="' + fEsc(r.id) + '" data-author="' + fEsc(r.authorName || 'Anon') + '" style="display:inline-flex;align-items:center;gap:4px;background:none;border:1px solid var(--border);border-radius:10px;padding:3px 10px;cursor:pointer;color:var(--text-faint);font-size:0.75rem;font-family:inherit;touch-action:manipulation;">↩ Reply</button>' : '') +
@@ -2102,6 +2103,21 @@ async function articleLoadReplies(articleId) {
         container.innerHTML = html;
     } catch(e) { container.innerHTML = '<div style="color:#ef4444;font-size:0.85rem;">Error loading comments</div>'; }
 }
+
+// Delete an article comment (author or admin). Article comments live in
+// article_replies, so forumDeleteReply never reached them.
+window.articleDeleteReply = async function(replyId, articleId) {
+    if (!auth || !auth.currentUser) return;
+    if (!confirm(isForumAdmin() ? 'Admin: Delete this comment?' : 'Delete your comment? This cannot be undone.')) return;
+    try {
+        await db.collection('article_replies').doc(replyId).delete();
+        // onArticleReplyCountDeleted adjusts replyCount. The client cannot.
+        if (typeof showToast === 'function') showToast('🗑️ Comment deleted');
+        articleLoadReplies(articleId);
+    } catch(e) {
+        if (typeof showToast === 'function') showToast('Error deleting comment');
+    }
+};
 
 window.articleSubmitReply = async function(articleId) {
     var input = document.getElementById('articleReplyInput');
