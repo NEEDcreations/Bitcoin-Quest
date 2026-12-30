@@ -1002,6 +1002,25 @@ function createNacho() {
             #nacho-bubble[data-trivia="1"] {
                 max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - env(safe-area-inset-top, 0px) - 24px);
             }
+            /* Buddy promo: the reserved hero + guest CTA space can shrink the sheet
+               below the promo (down to a sliver on short phones), which cuts the text
+               and hides "Open the Buddy Pool". Let the promo use the space above the
+               nav, and keep its text clear of the round collapse control on the left. */
+            #nacho-bubble:has(#nachoBuddyPromo) {
+                max-height: calc(100dvh - (var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px) + var(--fab-gap, 12px) + var(--fab-size, 48px) + var(--fab-gap, 12px)) - var(--bq-mobile-bar-h, calc(110px + env(safe-area-inset-top, 0px))) - 12px) !important;
+                overflow-y: auto;
+                overflow-x: hidden;
+            }
+            #nacho-bubble:has(#nachoBuddyPromo) #nachoBuddyPromo {
+                padding-left: 28px;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            #nacho-bubble:has(#nachoBuddyPromo) #nachoBuddyPromoBtn {
+                white-space: normal;
+                max-width: 100%;
+                box-sizing: border-box;
+            }
             #nacho-avatar .nacho-name { font-size: 0.7rem; top: calc(100% + 4px); bottom: auto; left: 0; transform: none; width: max-content; max-width: min(230px, 76vw); white-space: normal; padding: 5px 10px; }
         }
         @media (max-width: 480px) {
@@ -3245,6 +3264,8 @@ if (document.readyState === 'loading') {
     // The mobile welcome bubble is a full-width sheet. Keep it off #invitePill
     // so the pill stays visible and receives the tap.
     function keepBubbleOffInvitePill(bubble) {
+        // The buddy promo must keep its full text and button; do not shrink it.
+        if (bubble.querySelector && bubble.querySelector('#nachoBuddyPromo')) return;
         var pill = invitePillBox();
         if (!pill) return;
         var gap = 10;

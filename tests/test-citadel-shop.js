@@ -252,8 +252,8 @@ test('no em-dashes in the shop source', () => {
     assert.ok(!/\\u2014/.test(src));
 });
 
-test('SW is v2907 and quests.js loads citadel-shop.js at v2902', () => {
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2907'"));
+test('SW is v2921 and quests.js loads citadel-shop.js at v2902', () => {
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2921'"));
     const q = read('quests.js');
     assert.ok(q.includes("var CITADEL_SHOP_SRC = '/citadel-shop.js?v=20261230_v2902';"));
     assert.strictEqual(read('index.html'), read('404.html'));

@@ -468,6 +468,60 @@ function injectBuddyButton() {
     btn.onclick = function() { showBuddyFinder(); };
 
     header.appendChild(btn);
+    placeBuddyButton(btn);
+}
+
+// Desktop: the pinned message banner is a one-line flex row, so a button in that
+// row sits on the pinned text. On wide screens keep the button inside the sticky
+// banner but wrap it onto its own row under the text. Phones keep the button in
+// the banner row, unchanged.
+function placeBuddyButton(btn) {
+    btn = btn || document.getElementById('buddyBtn');
+    if (!btn) return;
+    var banner = document.getElementById('chatPinnedBanner');
+    if (banner && btn.parentNode !== banner) banner.appendChild(btn);
+    var wide = (window.innerWidth || 0) > 900;
+    if (wide && banner) {
+        banner.style.flexWrap = 'wrap';
+        btn.style.flex = '0 0 auto';
+        btn.style.order = '6';
+        btn.style.marginLeft = 'auto';
+        btn.style.marginTop = '4px';
+        var br = document.getElementById('buddyBtnBreak');
+        if (!br) {
+            br = document.createElement('span');
+            br.id = 'buddyBtnBreak';
+            br.setAttribute('aria-hidden', 'true');
+        }
+        br.style.cssText = 'flex-basis:100%;width:0;height:0;order:5;';
+        if (br.parentNode !== banner || br.nextElementSibling !== btn) banner.insertBefore(br, btn);
+        return;
+    }
+    if (banner) banner.style.flexWrap = '';
+    btn.style.flex = '';
+    btn.style.marginLeft = '';
+    btn.style.order = '';
+    btn.style.marginTop = '';
+    var oldBr = document.getElementById('buddyBtnBreak');
+    if (oldBr && oldBr.remove) oldBr.remove();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', function() { placeBuddyButton(); });
+}
+if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    var _buddyBtnPlaceQueued = false;
+    var _buddyBtnObserver = new MutationObserver(function() {
+        if (_buddyBtnPlaceQueued || !document.getElementById('buddyBtn')) return;
+        _buddyBtnPlaceQueued = true;
+        setTimeout(function() { _buddyBtnPlaceQueued = false; placeBuddyButton(); }, 0);
+    });
+    var _buddyBtnObserve = function() {
+        var host = document.getElementById('globalChatMessages');
+        if (host) _buddyBtnObserver.observe(host, { childList: true });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _buddyBtnObserve);
+    else _buddyBtnObserve();
 }
 
 // Also add to settings/profile

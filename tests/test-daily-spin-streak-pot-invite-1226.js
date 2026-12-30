@@ -185,8 +185,8 @@ test('TCTV pot info explains the rate and has an Invite friends button', () => {
 test('index.html and 404.html stay identical and SW is v2892', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.strictEqual((html.match(/bundle\.min\.js\?v=20261230_v2902/g) || []).length, 2);
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2907'"));
+    assert.strictEqual((html.match(/bundle\.min\.js\?v=20261230_v2921/g) || []).length, 2);
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2921'"));
 });
 
 console.log(passed + ' passed, ' + failed + ' failed');
