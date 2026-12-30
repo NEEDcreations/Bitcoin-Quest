@@ -330,6 +330,8 @@ async function browserTests() {
                     t.innerHTML = h; document.body.appendChild(t);
                 };
             }, opts.docs, stations);
+            await page.addScriptTag({ content: read('badge-tiers.data.js') });
+            await page.addScriptTag({ content: rankingSrc.split('// One shared tier label')[1] ? rankingSrc.slice(rankingSrc.indexOf('// One shared tier label'), rankingSrc.indexOf('function _renderTctvMinutesBoard()')) : '' });
             await page.addScriptTag({ content: chromeSrc });
 
             await new Promise(r => setTimeout(r, 900));
@@ -384,7 +386,8 @@ async function browserTests() {
                 const box = await page.$eval('#tctv-top-watchers', e => ({ text: e.textContent, chips: e.querySelectorAll('.tctv-top-watcher').length, bold: e.querySelectorAll('b').length, imgs: e.querySelectorAll('img').length, btn: !!e.querySelector('button') }));
                 assert.ok(box.text.includes('Top Watchers'));
                 assert.strictEqual(box.chips, 5);
-                assert.ok(box.text.includes('1,151 min'), box.text);
+                assert.ok(box.text.includes('Timechain TV Watcher · Silver'), box.text);
+                assert.ok(!box.text.includes('1,151 min'), box.text);
                 assert.ok(!box.text.includes('Six'));
                 assert.strictEqual(box.bold, 0);
                 assert.strictEqual(box.imgs, 0);
@@ -420,6 +423,7 @@ async function browserTests() {
                 window.firebase = { firestore: function () { return window.__fakeDb; } };
                 window.__fakeDb = { collection: function () { return { doc: function () { return { get: function () { return Promise.resolve({ exists: doc != null, data: function () { return doc; } }); } }; } }; } };
             }, doc);
+            await page.addScriptTag({ content: read('badge-tiers.data.js') });
             await page.addScriptTag({ content: rankingSrc });
             await page.evaluate(() => { db = window.__fakeDb; return window._loadTctvMinutesLeaderboard(); });
             await new Promise(r => setTimeout(r, 300));
@@ -437,7 +441,8 @@ async function browserTests() {
             assert.ok(out.text.includes('TCTV Minutes Viewed'), out.text);
             assert.strictEqual(out.rows, 3, out.html.slice(0, 500));
             assert.ok(out.text.indexOf('High') < out.text.indexOf('Low'));
-            assert.ok(out.text.includes('99 min'));
+            assert.ok(out.text.includes('Timechain TV Watcher · Bronze'), out.text);
+            assert.ok(!out.text.includes('99 min'), out.text);
             assert.ok(!out.html.includes('me@example.com'));
         });
 

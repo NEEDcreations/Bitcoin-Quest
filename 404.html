@@ -98,6 +98,17 @@
 </script>
     <script>
     try { if (localStorage.getItem('btc_last_signed_in') === '1') document.documentElement.classList.add('btc-signing-in'); } catch (e) {}
+    // Signed-out visitors who haven't answered the 18+ ads question get its space held from the
+    // first paint, so the prompt doesn't push Home down when ads.js shows it. ads.js drops the
+    // class once it knows the prompt won't show; the timer is a backstop.
+    try {
+        if (localStorage.getItem('btc_last_signed_in') !== '1' && !localStorage.getItem('bq_ads_guest_choice')) {
+            document.documentElement.classList.add('bq-guest-ask-reserve');
+            setTimeout(function () {
+                if (!document.getElementById('bqGuestAdPrompt')) document.documentElement.classList.remove('bq-guest-ask-reserve');
+            }, 12000);
+        }
+    } catch (e) {}
     </script>
     <script>
     /* Desktop Home CLS: mark December (America/New_York) so the Christmas tree slot is reserved before first paint. */
@@ -988,6 +999,8 @@
         .bq-ad-slot { position: relative; z-index: 0; width: 100%; max-width: 728px; margin: 0 auto 24px; }
         .bq-ad-slot[hidden] { display: none !important; }
         .bq-ad-slot-home.bq-ad-reserved:not([hidden]) { min-height: 120px; box-sizing: border-box; }
+        html.bq-guest-ask-reserve #bqGuestAdHomeSlot { display: block !important; min-height: 146px; box-sizing: border-box; }
+        @media (min-width: 600px) { html.bq-guest-ask-reserve #bqGuestAdHomeSlot { min-height: 124px; } }
         .bq-ad-slot iframe, .bq-ad-slot ins.adsbygoogle { border: 0; padding: 0; width: 100%; max-width: 100%; display: block; position: relative; z-index: 0; overflow: hidden; }
         .bq-ad-label { font-size: 0.65rem; color: var(--text-faint, #64748b); letter-spacing: 0.06em; text-transform: uppercase; margin: 0 0 6px; text-align: center; }
         /* Expanded invite card stays top-right. Nacho is bottom-left; the FABs are bottom-right. */
@@ -1801,6 +1814,38 @@
             display: none !important;
         }
     }
+        /* Phone layout: keep banners and sheets clear of the bottom nav and Nacho. */
+        @media (max-width: 900px) {
+            html body #pwaInstallBanner,
+            html body #_swUpdateBanner,
+            html body #guideReturnFloat {
+                bottom: calc(var(--fab-bottom, calc(72px + env(safe-area-inset-bottom, 0px) + 12px)) + var(--fab-size, 48px) + 12px) !important;
+                box-sizing: border-box;
+                max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) !important;
+            }
+            html body #pwaInstallBanner,
+            html body #_swUpdateBanner {
+                max-height: calc(100vh - 200px);
+                max-height: calc(100dvh - var(--fab-bottom, 84px) - 84px - env(safe-area-inset-top, 0px));
+                overflow-y: auto;
+            }
+            /* Show one bottom banner at a time; the install prompt returns if the update banner goes away. */
+            html body:has(#_swUpdateBanner) #pwaInstallBanner { display: none !important; }
+            html body #notifPanel {
+                bottom: calc(var(--bnav-h, 72px) + env(safe-area-inset-bottom, 0px)) !important;
+                height: 65vh !important;
+                height: min(65dvh, calc(100dvh - var(--bnav-h, 72px) - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px))) !important;
+                box-sizing: border-box;
+            }
+            html body #nacho-container #nacho-avatar .nacho-name {
+                top: auto !important;
+                bottom: calc(100% + 4px) !important;
+            }
+            html body #questHubModal {
+                max-height: calc(100vh - 140px);
+                max-height: calc(100dvh - 140px) !important;
+            }
+        }
     </style>
     <!-- Google Sign-In (gsi/client) lazy-loaded on demand. Not integrity-pinned: Google replaces this file and does not send CORS headers, so a pinned hash blocks the button. -->
     <script>window._loadGSI=function(){if(window._gsiLoaded)return;window._gsiLoaded=true;var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.appendChild(s);};</script>
@@ -1869,6 +1914,117 @@
     }
     </script>
 <!-- proof-of-walk and proof-of-play are lazy-loaded on demand (saves ~55KB on initial parse) -->
+    <style id="homeLaptopLeaderboardStyles">
+        @media (min-width: 901px) {
+            /* The body stays fixed; only the inner content areas scroll. */
+            body > #main { min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; }
+            body > #sidebar { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+            #sidebar .sidebar-header, #sidebar .search-box, #sidebar .sidebar-promo, #sidebar #rankBar { flex-shrink: 0; }
+            #sidebar > .channels { min-height: 120px; overflow-y: auto; }
+            #sidebarSearchResults { overflow-y: auto; max-height: min(60vh, 50dvh); }
+
+            #home .home-inner > * { flex-shrink: 0; min-width: 0; }
+            #home .today-body { max-height: max(280px, calc(100dvh - 140px)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+            #home #todayFavorStrip { flex-wrap: wrap; }
+            #home #todayFavorTitle { white-space: normal; overflow-wrap: anywhere; }
+            #home #em-quick-actions .today-tile { overflow-x: hidden; overflow-y: auto; overflow-wrap: anywhere; }
+            #home #patchNotesHome p { white-space: normal; overflow-wrap: anywhere; }
+            #home #homeLearnMenu, #home #homeAppsMenu, #home #homeSupportMenu, #home #homeFollowMenu,
+            #home #progressRings, #home #explorationMap, #home #communityWorldMap {
+                max-height: max(240px, calc(100dvh - 160px)); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
+            }
+            #home #explorationMap { overflow-x: auto; }
+            #referralTierLadder { overflow-y: auto; align-items: flex-start; }
+            #referralTierLadder .referral-tier-ladder-card {
+                margin: auto; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; flex-shrink: 0;
+            }
+        }
+        @media (min-width: 1280px) {
+            html #home #bqRailLeft.bq-rail, html #home #bqRailRight.bq-rail { overflow-x: hidden; overflow-y: auto; }
+            html #home .bq-rail-card { flex-shrink: 0; }
+            html #home .bq-rail-card.bq-rail-fill {
+                flex: 0 1 auto; min-height: 132px; overflow: hidden;
+                display: flex; flex-direction: column;
+            }
+            html #home .bq-rail-card > h3, html #home .bq-rail-chat-card > .bq-rail-open { flex-shrink: 0; }
+            html #home #bqRailTop, html #home #bqRailChat {
+                flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto;
+                overscroll-behavior-y: auto; scrollbar-width: thin;
+            }
+            html #home .bq-rail-streak { flex-wrap: wrap; }
+            html #home #bqRailBtcCard .bq-rail-btc strong { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+        }
+
+        #homeLeaderboardSlot { margin: 16px 0; text-align: center; flex-shrink: 0; }
+        #homeLeaderboardBtn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+            width: 100%; max-width: 340px; min-height: 44px; padding: 10px 16px;
+            border: 1px solid var(--border, #334155); border-radius: 12px;
+            background: var(--card-bg, #0f172a); color: var(--heading, #f8fafc);
+            font: inherit; font-weight: 800; letter-spacing: .04em; cursor: pointer;
+        }
+        #homeLeaderboardStatus:empty { display: none; }
+        #homeLeaderboardStatus { margin: 6px 0 0; color: var(--text-muted, #94a3b8); font-size: .8rem; }
+
+        #homeLbDialog { position: fixed; inset: 0; z-index: 2100006; display: flex; align-items: center; justify-content: center;
+            padding: 44px 20px 20px; background: rgba(0,0,0,.65); text-align: left; }
+        #homeLbDialog[hidden], #homeLbDialog [hidden], body.bq-mode-lite #homeLeaderboardSlot { display: none !important; }
+        body.bq-mode-lite #homeLbDialog { display: none !important; }
+        #homeLbDialog .home-lb-sheet { display: flex; flex-direction: column; width: 100%; max-width: 760px;
+            max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); overflow: hidden;
+            background: var(--bg-side, #0f172a); color: var(--text, #e2e8f0); border: 1px solid var(--border, #334155);
+            border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+        #homeLbDialog .home-lb-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border, #334155); }
+        #homeLbDialog h2 { margin: 0; font-size: 1.25rem; color: var(--heading, inherit); }
+        #homeLbDialog button, #homeLbDialog input { font-family: inherit; }
+        #homeLbDialog button { min-height: 44px; padding: 8px 12px; border: 1px solid var(--border, #334155); border-radius: 9px;
+            background: var(--card-bg, #111827); color: var(--text, #e2e8f0); cursor: pointer; font-size: .88rem; font-weight: 700; }
+        #homeLbDialog #homeLbClose { min-width: 44px; }
+        #homeLbDialog :focus-visible, #homeLeaderboardBtn:focus-visible { outline: 3px solid var(--accent, #f7931a); outline-offset: -3px; }
+        #homeLbTabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px 4px; }
+        #homeLbDialog #homeLbTabs button[aria-selected="true"], #homeLbDialog #homeLbPeriods button[aria-pressed="true"] {
+            background: var(--accent-bg, rgba(247,147,26,.15)); border-color: var(--accent, #f7931a); box-shadow: inset 0 -3px 0 var(--accent, #f7931a);
+        }
+        #homeLbPanel { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+        #homeLbPeriods { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px 0; }
+        .home-lb-search { padding: 10px 16px 0; }
+        #homeLbSearchLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+        #homeLbSearch { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border, #334155); border-radius: 9px;
+            background: var(--input-bg, var(--card-bg, #111827)); color: var(--text, #e2e8f0); font-size: 16px; }
+        #homeLbHint, #homeLbNote, #homeLbCount { margin: 0; padding: 4px 16px; font-size: .78rem; color: var(--text-muted, #94a3b8); }
+        #homeLbBody { flex: 1 1 auto; min-height: 80px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding: 8px 16px; scrollbar-width: thin; }
+        #homeLbDialog .home-lb-list { list-style: none; padding: 0; margin: 0; }
+        #homeLbDialog .home-lb-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px;
+            border-bottom: 1px solid var(--border, #334155); font-size: .9rem; }
+        #homeLbDialog .home-lb-row.is-me { background: var(--accent-bg, rgba(247,147,26,.12)); border-radius: 8px; }
+        #homeLbDialog .home-lb-rank { flex: 0 0 38px; font-weight: 800; }
+        #homeLbDialog .home-lb-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+        #homeLbDialog .home-lb-score { flex: 0 1 auto; max-width: 48%; text-align: right; overflow-wrap: anywhere; }
+        #homeLbDialog .home-lb-state { padding: 20px 8px; text-align: center; }
+        #homeLbDialog .home-lb-state p { margin: 0 0 10px; }
+        #homeLbDialog #homeLbMore { margin: 8px 16px; }
+        #homeLbMine { flex: 0 0 auto; padding: 6px 16px 10px; border-top: 1px solid var(--border, #334155); background: var(--bg-side, #0f172a); }
+        #homeLbDialog .home-lb-mine-label { font-size: .72rem; font-weight: 800; text-transform: uppercase; color: var(--text-muted, #94a3b8); }
+        @media (max-width: 900px) {
+            #homeLeaderboardSlot { width: 100%; }
+            #homeLeaderboardBtn { max-width: none; }
+            #homeLbDialog { align-items: flex-end; padding: calc(12px + env(safe-area-inset-top, 0px)) 0 0; }
+            #homeLbDialog .home-lb-sheet { max-width: none; max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px - env(safe-area-inset-top, 0px));
+                border-radius: 16px 16px 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+            #homeLbTabs { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; padding: 10px 12px 6px; }
+            #homeLbTabs button { flex: 0 0 auto; }
+            #homeLbPeriods, .home-lb-search { padding-left: 12px; padding-right: 12px; }
+            #homeLbBody, #homeLbMine { padding-left: 12px; padding-right: 12px; }
+            #homeLbDialog .home-lb-row { gap: 6px; padding: 8px 4px; font-size: .85rem; }
+            #homeLbDialog .home-lb-rank { flex-basis: 32px; }
+        }
+        @media (max-height: 520px) {
+            #homeLbDialog { padding-top: 4px; padding-bottom: 0; }
+            #homeLbDialog .home-lb-sheet { max-height: 100dvh; overflow-y: auto; }
+            #homeLbPanel { flex: 0 0 auto; }
+            #homeLbBody { min-height: 200px; }
+        }
+    </style>
 </head>
 <body>
     <script>
@@ -2188,7 +2344,7 @@
                     <button type="button" class="bq-rail-row bq-rail-open" data-rail="chat"><span aria-hidden="true">💬</span><span class="bq-rr-full">Open chat</span><span class="bq-rr-short">Chat</span></button></section>
             </aside>
             <aside id="bqRailRight" class="bq-rail" aria-label="Leaderboard, tools and Bitcoin">
-                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
+                <section class="bq-rail-card bq-rail-fill" id="bqRailTopCard"><h3 class="bq-rail-lb-head" id="bqRailLbHead" role="button" tabindex="0" aria-label="Open the full Leaderboard" title="Open the full Leaderboard">Leaderboard <small>XP, all time</small></h3><div id="bqRailTop" tabindex="0" role="region" aria-label="Home leaderboard"><div class="bq-rail-guest bq-rail-empty">Sign in to see the top 10.</div><div class="bq-rail-member bq-rail-empty">Loading…</div></div></section>
                 <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
                     <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
                     <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
@@ -2296,6 +2452,7 @@
                 <p class="home-sats-note">Optional small Lightning sats are for adults 18+ only. Caps and rules are in the <a href="/terms.html" target="_blank" rel="noopener" style="color:var(--accent);">Terms</a>.</p>
                 <span id="homeTopicCount" hidden>Bitcoin topics</span>
                 </div>
+                <div id="bqGuestAdHomeSlot" class="bq-ad-slot" hidden></div>
                 <!-- Experience bar placeholder: onboarding.js fills this same element (mountHomeModeBar reuses it). -->
                 <section id="bqHomeModeBar" aria-label="Experience Mode"></section>
                 <div id="bqAadsHome" class="bq-ad-slot bq-ad-slot-home" hidden aria-label="Advertisement"></div>
@@ -2629,7 +2786,7 @@
                         <button type="button" id="todayEarnFavor" onclick="if(window.todayEarnFavor)window.todayEarnFavor()">Earn Favor</button>
                     </div>
                     <div id="todayFavorTip" role="tooltip" hidden><strong>How to earn points:</strong> finish all three daily quests (+1), earn a badge (+1), or level up (+1, more on milestone levels). This is a <strong>community total</strong>: every player's points add up, and at 21 points Satoshi's Favor activates for everyone.</div>
-                    <div class="today-body">
+                    <div class="today-body" tabindex="0" role="region" aria-label="Today's activities">
                         <div class="today-check-head">
                             <h2 id="todayCardTitle">Today</h2>
                             <span id="todayDoneCount" aria-live="polite">0/6 done today</span>
@@ -2685,6 +2842,10 @@
                         <button type="button" id="homeLearnBrowse" class="home-learn-browse" onclick="toggleMenu()">Browse topics</button>
                     </div>
                 </section>
+                <div id="homeLeaderboardSlot">
+                    <button type="button" id="homeLeaderboardBtn" aria-haspopup="dialog" aria-controls="homeLbDialog" aria-expanded="false" onclick="if(window.openHomeLeaderboards){window.openHomeLeaderboards(this)}else{document.getElementById('homeLeaderboardStatus').textContent='Leaderboards are still loading. Try again in a moment.'}"><span aria-hidden="true">🏆</span> LEADERBOARD</button>
+                    <p id="homeLeaderboardStatus" role="status"></p>
+                </div>
                 <button type="button" id="homeMoreToggle" aria-expanded="false" aria-controls="homeMore" onclick="toggleHomeMore()">More ▸</button>
                 <div id="homeMore" hidden></div>
                 <script>if(localStorage.getItem('btc_today_more_open')==='1'){var _tmp=document.getElementById('todayMorePanel');var _tmb=document.getElementById('todayMoreToggle');if(_tmp)_tmp.hidden=false;if(_tmb)_tmb.setAttribute('aria-expanded','true');}</script>
@@ -2999,6 +3160,22 @@
     })();
     </script>
     <div id="leaderboard"></div>
+    <div id="homeLbDialog" role="dialog" aria-modal="true" aria-labelledby="homeLbTitle" hidden>
+        <div class="home-lb-sheet">
+            <div class="home-lb-head"><h2 id="homeLbTitle">Leaderboards</h2><button type="button" id="homeLbClose" aria-label="Close leaderboards">Close</button></div>
+            <div id="homeLbTabs" role="tablist" aria-label="Leaderboards"></div>
+            <div id="homeLbPanel" role="tabpanel" tabindex="0">
+                <div id="homeLbPeriods" role="group" aria-label="Leaderboard period or type"></div>
+                <div class="home-lb-search"><label id="homeLbSearchLabel" for="homeLbSearch">Search players</label><input id="homeLbSearch" type="search" maxlength="40" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" aria-describedby="homeLbHint"></div>
+                <p id="homeLbHint">Search the loaded top 50.</p>
+                <p id="homeLbNote" hidden></p>
+                <p id="homeLbCount" role="status" aria-live="polite"></p>
+                <div id="homeLbBody"></div>
+                <button type="button" id="homeLbMore" aria-expanded="false" aria-controls="homeLbBody" hidden>Show top 50</button>
+                <div id="homeLbMine" aria-label="Your rank" hidden></div>
+            </div>
+        </div>
+    </div>
     <div id="badgeFloatTip"></div>
 
     <div id="usernameModal" onclick="if(event.target===this)hideUsernamePrompt()">

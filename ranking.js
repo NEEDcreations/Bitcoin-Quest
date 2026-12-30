@@ -9067,6 +9067,39 @@ function _tctvMinutesName(raw) {
     return shown;
 }
 
+// One shared tier label for every Timechain TV leaderboard. Display only.
+window._tctvViewerTier = function (r) {
+    r = r || {};
+    var d = window.BADGE_TIER_DATA;
+    var fam = d && d.families && d.families.filter(function (f) { return f.id === 'tctv_watch'; })[0];
+    if (!fam || !d.tiers) return '';
+    var number = function (v) { var n = Number(v); return isFinite(n) ? n : 0; };
+    var seconds = r.seconds != null ? number(r.seconds) : number(r.minutes) * 60;
+    var n = 0;
+    fam.tiers.forEach(function (t, i) { if (seconds / 60 >= t) n = i + 1; });
+    var tier = d.tiers.filter(function (t) { return t.n === n; })[0];
+    return tier ? 'Timechain TV Watcher · ' + tier.name : 'No tier yet';
+};
+window._tctvViewerIsMe = function (r) {
+    var a = typeof auth !== 'undefined' && auth ? auth : window.auth;
+    var u = a && a.currentUser;
+    return !!(u && u.uid && r && r.uid && r.uid === u.uid);
+};
+var _tctvPrivacyAuth = null;
+function _tctvWatchPrivacyAuth(renderedUid) {
+    var a = typeof auth !== 'undefined' && auth ? auth : window.auth;
+    if (!a || typeof a.onAuthStateChanged !== 'function' || _tctvPrivacyAuth === a) return;
+    _tctvPrivacyAuth = a;
+    var last = renderedUid;
+    a.onAuthStateChanged(function (u) {
+        var now = u && u.uid ? u.uid : null;
+        if (now !== last) {
+            last = now;
+            if (document.getElementById('tctvMinutesBoard')) _renderTctvMinutesBoard();
+        }
+    });
+}
+
 function _renderTctvMinutesBoard() {
     var root = document.getElementById('tctvMinutesBoard');
     if (!root) return;
@@ -9079,7 +9112,7 @@ function _renderTctvMinutesBoard() {
         return (Number(b && b.seconds) || 0) - (Number(a && a.seconds) || 0);
     });
     var html = '<div class="quest-lb-head"><h4>📺 TCTV Minutes Viewed</h4></div>';
-    html += '<p class="quest-lb-note">All-time minutes watched on Timechain TV. Signed-in viewers only, updated hourly.</p>';
+    html += '<p class="quest-lb-note">All-time Timechain TV watchers. You see your own minutes; other players show their tier. Updated hourly.</p>';
     html += '<div id="tctvMinutesLeaderboardList">';
     if (!slot) {
         html += '<div class="quest-lb-loading">Loading TCTV Minutes Viewed...</div>';
@@ -9087,6 +9120,7 @@ function _renderTctvMinutesBoard() {
         html += '<div class="quest-lb-empty">No watch time ranked yet.</div>';
     } else {
         var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+        _tctvWatchPrivacyAuth(myUid);
         var render = function (entry, i) {
             var rank = i + 1;
             var medal = rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : '#' + rank;
@@ -9097,11 +9131,17 @@ function _renderTctvMinutesBoard() {
             var minutes = Math.max(0, Math.floor(Number(entry && entry.minutes) || 0));
             var uid = entry && typeof entry.uid === 'string' ? entry.uid.replace(/[^A-Za-z0-9_-]/g, '') : '';
             var open = (!blank && uid && typeof showUserProfile === 'function') ? ' onclick="showUserProfile(\'' + uid + '\')"' : '';
+            isMe = isMe && window._tctvViewerIsMe(entry);
+            var score = isMe ?
+                '<span class="lb-score" title="Minutes watched">' + minutes.toLocaleString('en-US') + ' min</span>' :
+                '<span class="lb-score" title="Timechain TV tier">' + window._tctvViewerTier(entry).replace(/[&<>"']/g, function (c) {
+                    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+                }) + '</span>';
             return '<div class="lb-row' + (isMe ? ' lb-me' : '') + '"' + open + ' style="cursor:' + (open ? 'pointer' : 'default') + ';" title="' + (open ? 'View profile' : '') + '">' +
                 '<span class="lb-rank">' + medal + '</span>' +
                 (typeof _predAvatarHtml === 'function' ? _predAvatarHtml({ profilePic: entry && entry.avatar, username: shown }) : '') +
                 '<span class="lb-name">' + name + '</span>' +
-                '<span class="lb-score" title="Minutes watched">' + minutes.toLocaleString('en-US') + ' min</span>' +
+                score +
             '</div>';
         };
         if (typeof _lbSplitRows === 'function') {
@@ -16467,3 +16507,485 @@ window.openMyBadges = function() {
     }
     window._openMyBadgesGuestPanel();
 };
+
+// BEGIN Home leaderboards (read-only). Uses existing public leaderboard data.
+(function () {
+    'use strict';
+    var root = document.getElementById('homeLbDialog');
+    if (!root) return;
+    var opener, timer = null, seq = 0, inert = [], unsubAuth = null;
+    var memory = {};
+    var state = { board: 'xp', period: 0, query: '', expanded: false };
+    var data = null, status = 'loading', message = '';
+
+    function $(id) { return document.getElementById(id); }
+    function esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
+    }
+    function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+    function fmt(v) { return num(v).toLocaleString(); }
+    function norm(v) {
+        var s = String(v == null ? '' : v).trim();
+        if (s.charAt(0) === '@') s = s.slice(1);
+        s = s.toLowerCase();
+        return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s;
+    }
+    function nameOf(v) {
+        var s = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+        if (!s || /^(anon|anonymous)$/i.test(s) || s.indexOf('@') !== -1) return 'Anon';
+        if (typeof window.missingPublicName === 'function' && window.missingPublicName(s)) return 'Anon';
+        return s;
+    }
+    function user() { return _lbRankAuthUser(); }
+    function profile() { return typeof currentUser !== 'undefined' && currentUser ? currentUser : null; }
+    function arr(v) { return Array.isArray(v) ? v.filter(Boolean) : []; }
+    function database() {
+        if (typeof db === 'undefined' || !db) throw new Error('Database not ready');
+        return db;
+    }
+    async function getDoc(col, id) {
+        var snap = await database().collection(col).doc(id).get();
+        return snap.exists ? (snap.data() || {}) : {};
+    }
+
+    var periods3 = [['alltime', 'All Time'], ['weekly', 'This Week'], ['monthly', 'This Month']];
+    var boards = [
+        { id: 'xp', label: 'XP', periods: periods3 },
+        { id: 'streak', label: 'Daily Streaks', periods: [['alltime', 'All Time'], ['current', 'Current']] },
+        { id: 'quest', label: 'Quests', periods: [['alltime', 'All Time'], ['week', 'This Week'], ['month', 'This Month']] },
+        { id: 'tctv', label: 'Timechain TV', periods: [] },
+        { id: 'predict', label: 'Predictors', periods: periods3 },
+        { id: 'pvp', label: 'PVP', periods: [] },
+        { id: 'favor', label: "Satoshi's Favor", periods: [['alltime', 'All Time'], ['lowest', 'Lowest Hashes'], ['live', 'Live Window']] },
+        { id: 'raid', label: 'Raid Boss', periods: [['alltime', 'All Time'], ['current', 'Current Boss']] },
+        { id: 'factions', label: 'Factions', periods: [['favor', "Satoshi's Favor"], ['charity', 'Faction Giving']] },
+        { id: 'countries', label: 'Countries', periods: [] }
+    ];
+    function board() { return boards.filter(function (b) { return b.id === state.board; })[0]; }
+    function period() { var b = board(); return b.periods.length ? b.periods[state.period][0] : 'alltime'; }
+
+    function snapKey(b, p) {
+        if (b === 'xp') return _lbBoardSpec(p).key;
+        if (b === 'pvp' || b === 'favor' && p === 'alltime' || b === 'raid' && p === 'alltime') return b;
+        return '';
+    }
+    function simpleDoc(b, p) {
+        if (b === 'streak') return 'streak_leaderboard';
+        if (b === 'predict') return 'predictor_leaderboard';
+        if (b === 'tctv') return TCTV_MINUTES_LB_DOC;
+        if (b === 'quest') return QUEST_LB_DOC[p];
+        if (b === 'countries') return 'countries';
+        return '';
+    }
+    function cached(b, p) {
+        var k = snapKey(b, p), now = Date.now();
+        if (k) {
+            var d = _lbSnapRead(LB_BOARDS[k].docId);
+            return d ? { data: d, fresh: _lbSnapFresh(d, LB_BOARDS[k].intervalMs) } : null;
+        }
+        var slot = null;
+        if (b === 'streak' && window._streakLbCache) slot = { time: window._streakLbCacheTime, data: window._streakLbCache.data };
+        if (b === 'predict' && window._predLbCache) slot = { time: window._predLbCacheTime, data: window._predLbCache.data };
+        if (b === 'quest' && window._questLbCache) slot = window._questLbCache[p];
+        if (b === 'tctv') slot = window._tctvMinutesLbCache;
+        if (slot && slot.data && slot.time && now - slot.time < 600000) return { data: slot.data, fresh: true };
+        var m = memory[b + ':' + p];
+        return m ? { data: m.data, fresh: now - m.time < 60000 } : null;
+    }
+    function ms(v) {
+        if (!v) return 0;
+        if (typeof v.toMillis === 'function') return v.toMillis();
+        if (v._seconds) return v._seconds * 1000;
+        if (v.seconds) return v.seconds * 1000;
+        return num(v);
+    }
+
+    async function fetchData(b, p, session) {
+        var k = snapKey(b, p), out;
+        if (!user()) {
+            var u = await _lbAuthReady(7000);
+            if (!u) { var err = new Error('Sign-in is not ready'); err.auth = true; throw err; }
+        }
+        if (session !== seq || root.hidden) return null;
+        var dbase = database();
+        if (k) {
+            out = await _lbSnapFetch(k);
+            if (!out) {
+                // Keep the existing empty state when this snapshot has not been written.
+                out = { rows: [] };
+            }
+        } else if (simpleDoc(b, p)) {
+            out = await getDoc('stats', simpleDoc(b, p));
+        } else if (b === 'favor' && p === 'lowest') {
+            out = await getDoc('satoshiFavor', 'topHashes');
+        } else if (b === 'favor' && p === 'live') {
+            var favor = await getDoc('satoshiFavor', 'current');
+            if (session !== seq || root.hidden) return null;
+            out = { rows: [] };
+            if (favor.favorActive && favor.currentCycleId) {
+                // Keep the existing live-window query limit.
+                var live = await dbase.collection('satoshiFavor').doc('current').collection('session_hashes')
+                    .where('cycleId', '==', favor.currentCycleId).orderBy('count', 'desc').limit(10).get();
+                live.forEach(function (doc) { var r = Object.assign({}, doc.data()); r.uid = r.uid || ''; out.rows.push(r); });
+            }
+        } else if (b === 'raid' && p === 'current') {
+            var boss = window._currentRaidBoss, now = Date.now();
+            if (!boss || !boss._id || boss.defeated || (boss.endTime && ms(boss.endTime) <= now)) {
+                boss = null;
+                var bosses = await dbase.collection('raid_bosses').orderBy('startTime', 'desc').limit(5).get();
+                bosses.forEach(function (doc) {
+                    var r = doc.data() || {};
+                    if (!boss && !r.placeholder && !r.defeated && ms(r.startTime) <= now && ms(r.endTime) > now) {
+                        boss = Object.assign({}, r, { _id: doc.id });
+                    }
+                });
+            }
+            if (session !== seq || root.hidden) return null;
+            out = { rows: [] };
+            if (boss) {
+                var parts = await dbase.collection('raid_bosses').doc(boss._id).collection('participants')
+                    .orderBy('contributed', 'desc').limit(50).get();
+                parts.forEach(function (doc) { var r = Object.assign({}, doc.data()); r.uid = doc.id; out.rows.push(r); });
+            }
+        } else if (b === 'factions') {
+            out = p === 'charity' ? await getDoc('charity_stats', 'global') : await getDoc('satoshiFavor', 'factionTotals');
+        }
+        if (!root.hidden && session === seq) memory[b + ':' + p] = { data: out, time: Date.now() };
+        return out;
+    }
+
+    function viewerTier(r) {
+        if (typeof window._tctvViewerTier === 'function') return window._tctvViewerTier(r);
+        var d = window.BADGE_TIER_DATA;
+        var fam = d && d.families && d.families.filter(function (f) { return f.id === 'tctv_watch'; })[0];
+        if (!fam || !d.tiers) return '';
+        // Prefer an explicitly public earned-tier field when a snapshot provides one.
+        // Otherwise map the existing watch-time band to its tier; never render the count.
+        var seconds = r.seconds != null ? num(r.seconds) : num(r.minutes) * 60;
+        var n = 0;
+        fam.tiers.forEach(function (t, i) { if (seconds / 60 >= t) n = i + 1; });
+        var tier = d.tiers.filter(function (t) { return t.n === n; })[0];
+        return tier ? 'Timechain TV Watcher · ' + tier.name : 'No tier yet';
+    }
+
+    function normalize(raw, b, p) {
+        raw = raw || {};
+        var list, row;
+        if (b === 'streak' || b === 'predict') list = raw[p];
+        else if (b === 'favor' && p === 'lowest') list = raw.entries;
+        else if (b === 'factions') {
+            var totals = p === 'charity' ? (raw.factionTotals || {}) : raw;
+            var c = profile();
+            list = [['cyber_hornets', 'Cyber Hornets'], ['honey_badgers', 'Honey Badgers']].map(function (f) {
+                return { username: f[1], value: num(totals[f[0]]), team: true, mine: !!(c && c.faction === f[0]), exists: totals[f[0]] != null };
+            }).filter(function (r) { return r.exists; });
+            list.sort(function (a, z) { return z.value - a.value; });
+        } else if (b === 'countries') {
+            var counts = raw.counts || {};
+            list = Object.keys(counts).filter(function (c) { return num(counts[c]) > 0; }).map(function (c) {
+                return { username: c, value: num(counts[c]), team: true };
+            }).sort(function (a, z) { return z.value - a.value; });
+        } else list = raw.rows;
+        list = arr(list).slice();
+        if (b === 'tctv') list.sort(function (a, z) {
+            return (num(z.minutes) - num(a.minutes)) || (num(z.seconds) - num(a.seconds));
+        });
+        var xp = b === 'xp' ? _lbUsersFromSnap({ rows: list }, p) : null;
+        var me = user(), own = profile();
+        var rows = _lbCapRows(list).map(function (r, i) {
+            var name = nameOf(b === 'tctv' ? r.name : r.username);
+            var uid = r.uid ? String(r.uid) : '';
+            var mine = false;
+            if (r.team) mine = !!r.mine;
+            else if (me && !me.isAnonymous) {
+                if (uid) mine = uid === me.uid;
+                else if (own && own.username && name !== 'Anon') mine = norm(own.username) === norm(name);
+            }
+            var score = '';
+            if (b === 'xp') {
+                row = xp[i];
+                score = p === 'weekly' ? fmt(row.weeklyXP) + ' wXP' : p === 'monthly' ? fmt(row.monthlyXP) + ' mXP' : fmt(row.points) + ' XP';
+            } else if (b === 'streak') score = fmt(r.streak) + (num(r.streak) === 1 ? ' day' : ' days');
+            else if (b === 'quest') score = fmt(r.passes) + ' quests · ' + fmt(r.pct) + '%';
+            else if (b === 'tctv') score = viewerTier(r);
+            else if (b === 'predict') {
+                var pct = r.pct != null && isFinite(Number(r.pct)) ? Number(r.pct) : _lbPctValue(num(r.correct), num(r.total));
+                score = fmt(pct) + '% · ' + fmt(r.correct) + '/' + fmt(r.total);
+            } else if (b === 'pvp') score = LbPrefix.pvpRecordText(num(r.wins), num(r.losses));
+            else if (b === 'favor') score = p === 'live' ? fmt(r.count) + ' hashes' : p === 'lowest' ? 'Hash ' + fmt(r.value) : fmt(r.value) + ' hashes';
+            else if (b === 'raid') score = fmt(p === 'current' ? r.contributed : r.value) + ' dmg';
+            else if (b === 'factions') score = fmt(r.value) + (p === 'charity' ? ' XP' : ' pts');
+            else if (b === 'countries') score = fmt(r.value) + (num(r.value) === 1 ? ' player' : ' players');
+            var rank;
+            if (b === 'tctv' || r.team || (b === 'raid' && p === 'current') || (b === 'favor' && p !== 'alltime') || ((b === 'streak' || b === 'predict') && !r.rank)) rank = i + 1;
+            else rank = num(r.rank) || i + 1;
+            return { rank: String(rank), name: name, score: score, mine: mine };
+        });
+        var mineRow = rows.filter(function (r) { return r.mine; })[0] || null;
+        if (!mineRow && me && !me.isAnonymous && own) {
+            var outside = null;
+            if (b === 'xp') {
+                var y = _lbYouOutside(xp || [], p);
+                if (y) outside = p === 'weekly' ? fmt(y.weeklyXP) + ' wXP' : p === 'monthly' ? fmt(y.monthlyXP) + ' mXP' : fmt(y.points) + ' XP';
+            } else if (b === 'pvp' && num(own.pvpWins) + num(own.pvpLosses) > 0) {
+                outside = LbPrefix.pvpRecordText(num(own.pvpWins), num(own.pvpLosses));
+            } else if (b === 'raid' && p === 'alltime' && num(own.raidDamageAllTime) > 0) {
+                outside = fmt(own.raidDamageAllTime) + ' dmg';
+            }
+            if (outside !== null) mineRow = { rank: '50+', name: nameOf(own.username), score: outside, mine: true };
+        }
+        return { rows: rows, mine: mineRow };
+    }
+
+    function clearTimer() { if (timer) clearTimeout(timer); timer = null; }
+    function rowHtml(r, pinned) {
+        return '<li class="home-lb-row' + (r.mine ? ' is-me' : '') + '"><span class="home-lb-rank">' +
+            (r.rank === '50+' ? '50+' : '#' + esc(r.rank)) + '</span><span class="home-lb-name">' + esc(r.name) +
+            (r.mine ? (pinned || state.board !== 'factions' ? ' (you)' : '') : '') + '</span><span class="home-lb-score">' + esc(r.score) + '</span></li>';
+    }
+
+    function renderChrome() {
+        $('homeLbTabs').innerHTML = boards.map(function (b) {
+            var on = b.id === state.board;
+            return '<button type="button" role="tab" id="homeLbTab-' + b.id + '" data-home-lb-tab="' + b.id +
+                '" aria-controls="homeLbPanel" aria-selected="' + on + '" tabindex="' + (on ? '0' : '-1') + '">' + esc(b.label) + '</button>';
+        }).join('');
+        $('homeLbPanel').setAttribute('aria-labelledby', 'homeLbTab-' + state.board);
+        var b = board();
+        $('homeLbPeriods').hidden = !b.periods.length;
+        $('homeLbPeriods').innerHTML = b.periods.map(function (p, i) {
+            return '<button type="button" data-home-lb-period="' + i + '" aria-pressed="' + (i === state.period) + '">' + esc(p[1]) + '</button>';
+        }).join('');
+        var label = b.id === 'countries' ? 'Search countries' : b.id === 'factions' ? 'Search factions' : 'Search players';
+        $('homeLbSearchLabel').textContent = label;
+        $('homeLbSearch').placeholder = label;
+        $('homeLbSearch').value = state.query;
+    }
+
+    function render() {
+        var active = document.activeElement;
+        var focusKey = active && root.contains(active) ? active.id : '';
+        var b = board(), p = period();
+        var html = '';
+        var body = $('homeLbBody');
+        var more = $('homeLbMore'), count = $('homeLbCount');
+        more.hidden = true;
+        count.textContent = '';
+        $('homeLbMine').hidden = true;
+        $('homeLbMine').innerHTML = '';
+        body.setAttribute('aria-busy', status === 'loading' || status === 'slow' ? 'true' : 'false');
+
+        var note = b.id === 'tctv' ? 'Watch counts are private. This list shows tiers only.' :
+            b.id === 'favor' && p === 'lowest' ? 'Lowest hashes rank first.' :
+            b.id === 'favor' && p === 'live' ? 'Shows up to 10 players from the current Satoshi\'s Favor window.' : '';
+        $('homeLbNote').textContent = note;
+        $('homeLbNote').hidden = !note;
+
+        if (message) {
+            html += '<div class="home-lb-state" role="status"><p>' + esc(message) + '</p>' +
+                (status === 'slow' || status === 'error' ? '<button type="button" id="homeLbRetry" data-home-lb-retry>Retry</button>' : '') + '</div>';
+        }
+        if (data) {
+            var q = norm(state.query);
+            var found = q ? data.rows.filter(function (r) { return norm(r.name).indexOf(q) !== -1; }) : data.rows;
+            var shown = q ? found : found.slice(0, state.expanded ? 50 : 10);
+            if (!data.rows.length) html += '<div class="home-lb-state"><p>No rankings yet.</p></div>';
+            else if (!shown.length) html += '<div class="home-lb-state"><p>No match in the top ' + data.rows.length + '. Searching beyond this list is not available here.</p></div>';
+            else html += '<ol class="home-lb-list">' + shown.map(function (r) { return rowHtml(r, false); }).join('') + '</ol>';
+            if (q) count.textContent = found.length + (found.length === 1 ? ' match' : ' matches') + ' in ' + data.rows.length + ' loaded results.';
+            else if (state.expanded && data.rows.length < 50 && data.rows.length > 10) count.textContent = 'Showing all ' + data.rows.length + ' available results.';
+            if (!q && data.rows.length > 10) {
+                more.hidden = false;
+                more.textContent = state.expanded ? 'Show top 10' : 'Show top 50';
+                more.setAttribute('aria-expanded', String(state.expanded));
+            }
+            if (data.mine) {
+                var me = data.mine;
+                if (b.id === 'factions') {
+                    $('homeLbMine').innerHTML = '<div class="home-lb-mine-label">Your faction</div><ol class="home-lb-list">' + rowHtml({ rank: me.rank, name: me.name, score: me.score, mine: true }, true) + '</ol>';
+                } else {
+                    $('homeLbMine').innerHTML = '<div class="home-lb-mine-label">Your rank</div><ol class="home-lb-list">' + rowHtml(me, true) + '</ol>';
+                }
+                $('homeLbMine').hidden = false;
+            }
+        }
+        body.innerHTML = html;
+        if (focusKey && $(focusKey)) $(focusKey).focus({ preventScroll: true });
+        else if (focusKey && !root.hidden) $('homeLbPanel').focus({ preventScroll: true });
+    }
+
+    function load(force) {
+        clearTimer();
+        var token = ++seq, b = state.board, p = period();
+        var hit = force ? null : cached(b, p);
+        data = null; message = ''; status = 'loading';
+        if (hit) {
+            try {
+                data = normalize(hit.data, b, p);
+                status = 'ready';
+            } catch (e) { hit = null; data = null; }
+        }
+        if (hit && hit.fresh) { render(); return; }
+        if (!data) message = 'Loading leaderboard…';
+        render();
+        timer = setTimeout(function () {
+            if (token !== seq || root.hidden) return;
+            timer = null;
+            status = 'slow';
+            message = data ? 'Updating is taking longer than usual. Showing saved results.' : 'This leaderboard is taking longer than usual.';
+            render();
+        }, 8000);
+        Promise.resolve().then(function () { return fetchData(b, p, token); }).then(function (next) {
+            if (token !== seq || root.hidden) return;
+            clearTimer();
+            data = normalize(next, b, p);
+            status = 'ready'; message = '';
+            render();
+        }).catch(function (e) {
+            if (token !== seq || root.hidden) return;
+            clearTimer();
+            status = 'error';
+            var code = String(e && e.code || '');
+            message = e && e.auth ? 'Sign-in is still finishing. Try again in a moment.' :
+                code.indexOf('permission-denied') !== -1 ? 'This leaderboard is not available to your current account.' :
+                data ? 'Could not update this leaderboard. Showing saved results.' : 'Could not load this leaderboard.';
+            render();
+        });
+    }
+
+    function focusables() {
+        return Array.prototype.filter.call(root.querySelectorAll('button, input, [tabindex]'), function (el) {
+            if (el.disabled || el.hidden || el.getAttribute('tabindex') === '-1' && el.id !== 'homeLbPanel') return false;
+            if (el.id === 'homeLbPanel') return true;
+            for (var n = el; n && n !== root; n = n.parentNode) if (n.hidden) return false;
+            return !el.getClientRects || el.getClientRects().length > 0;
+        });
+    }
+    function onKey(e) {
+        if (root.hidden) return;
+        if (e.key === 'Escape' || e.key === 'Esc') {
+            e.preventDefault(); e.stopImmediatePropagation(); close(); return;
+        }
+        if (e.key === 'Tab') {
+            var f = focusables();
+            if (!f.length) { e.preventDefault(); return; }
+            var first = f[0], last = f[f.length - 1], a = document.activeElement;
+            if (e.shiftKey && (a === first || !root.contains(a))) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && (a === last || !root.contains(a))) { e.preventDefault(); first.focus(); }
+            e.stopImmediatePropagation();
+            return;
+        }
+        var t = e.target;
+        if (t && t.getAttribute && t.getAttribute('data-home-lb-tab')) {
+            var i = boards.map(function (b) { return b.id; }).indexOf(t.getAttribute('data-home-lb-tab'));
+            var next = -1;
+            if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % boards.length;
+            else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + boards.length) % boards.length;
+            else if (e.key === 'Home') next = 0;
+            else if (e.key === 'End') next = boards.length - 1;
+            if (next >= 0) {
+                e.preventDefault();
+                select(boards[next].id, 0);
+                var tab = $('homeLbTab-' + boards[next].id);
+                tab.focus({ preventScroll: true });
+                if (tab.scrollIntoView) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+        }
+        // Keep the app's single-letter shortcuts from acting behind the dialog.
+        if (e.key !== 'Escape') e.stopImmediatePropagation();
+    }
+    function onFocus(e) {
+        if (!root.hidden && !root.contains(e.target)) $('homeLbClose').focus({ preventScroll: true });
+    }
+    function select(id, i) {
+        state.board = id; state.period = i || 0; state.query = ''; state.expanded = false;
+        $('homeLbBody').scrollTop = 0;
+        renderChrome();
+        load(false);
+    }
+    function open(trigger) {
+        if (!root.hidden) return;
+        if (document.body.classList.contains('bq-mode-lite')) return;
+        opener = trigger || document.activeElement;
+        var old = $('leaderboard');
+        if (old && old.classList.contains('open') && typeof hideLeaderboard === 'function') hideLeaderboard();
+        root.hidden = false;
+        $('homeLeaderboardBtn').setAttribute('aria-expanded', 'true');
+        Array.prototype.forEach.call(document.body.children, function (el) {
+            if (el !== root && !el.hasAttribute('inert') && el.tagName !== 'SCRIPT') {
+                el.setAttribute('inert', '');
+                inert.push(el);
+            }
+        });
+        window.addEventListener('keydown', onKey, true);
+        document.addEventListener('focusin', onFocus, true);
+        try {
+            var a = typeof auth !== 'undefined' && auth ? auth : window.auth;
+            var initial = a && a.currentUser ? a.currentUser.uid : '';
+            if (a && typeof a.onAuthStateChanged === 'function') {
+                unsubAuth = a.onAuthStateChanged(function (u) {
+                    var now = u ? u.uid : '';
+                    if (initial && initial !== now) close();
+                    initial = now;
+                });
+            }
+        } catch (e) {}
+        select('xp', 0);
+        $('homeLbClose').focus({ preventScroll: true });
+    }
+    function close() {
+        if (root.hidden) return;
+        ++seq; clearTimer();
+        root.hidden = true;
+        data = null; memory = {};
+        $('homeLbBody').innerHTML = ''; $('homeLbMine').innerHTML = '';
+        $('homeLbSearch').value = '';
+        window.removeEventListener('keydown', onKey, true);
+        document.removeEventListener('focusin', onFocus, true);
+        if (typeof unsubAuth === 'function') { try { unsubAuth(); } catch (e) {} }
+        unsubAuth = null;
+        inert.forEach(function (el) { el.removeAttribute('inert'); });
+        inert = [];
+        $('homeLeaderboardBtn').setAttribute('aria-expanded', 'false');
+        var back = opener && opener.isConnected !== false && (!opener.getClientRects || opener.getClientRects().length) ? opener : $('homeLeaderboardBtn');
+        if (back && back.focus) back.focus({ preventScroll: true });
+        opener = null;
+    }
+
+    root.addEventListener('click', function (e) {
+        if (e.target === root) { close(); return; }
+        var t = e.target.closest ? e.target.closest('button') : null;
+        if (!t) return;
+        if (t.id === 'homeLbClose') close();
+        else if (t.hasAttribute('data-home-lb-tab')) {
+            var id = t.getAttribute('data-home-lb-tab');
+            if (id !== state.board) select(id, 0);
+            $('homeLbTab-' + id).focus({ preventScroll: true });
+        } else if (t.hasAttribute('data-home-lb-period')) {
+            var i = Number(t.getAttribute('data-home-lb-period'));
+            if (i !== state.period) {
+                state.period = i; state.expanded = false;
+                renderChrome(); load(false);
+                $('homeLbPeriods').children[i].focus({ preventScroll: true });
+            }
+        } else if (t.hasAttribute('data-home-lb-retry')) {
+            $('homeLbPanel').focus({ preventScroll: true });
+            load(true);
+        } else if (t.id === 'homeLbMore') {
+            state.expanded = !state.expanded;
+            render();
+            if (!state.expanded) $('homeLbBody').scrollTop = 0;
+            $('homeLbMore').focus({ preventScroll: true });
+        }
+    });
+    $('homeLbSearch').addEventListener('input', function () {
+        state.query = this.value;
+        $('homeLbBody').scrollTop = 0;
+        render();
+    });
+    window.openHomeLeaderboards = open;
+    window.closeHomeLeaderboards = close;
+})();
+// END Home leaderboards

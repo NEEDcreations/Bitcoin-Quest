@@ -7799,3 +7799,133 @@ if(!window._tctvBlockHeightTimer){window._tctvBlockHeightTimer=setInterval(windo
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { tctvSyncSignupLine(); tctvBindSignupLine(); });
     else { tctvSyncSignupLine(); tctvBindSignupLine(); }
 })();
+
+// Timechain TV phone channel picker (collapse and remember the viewer's choice).
+(function () {
+    'use strict';
+    if (typeof window === 'undefined' || typeof document === 'undefined' || typeof window.matchMedia !== 'function') return;
+    var KEY = 'tctv_channels_open';
+    var mq = window.matchMedia('(max-width: 767px)');
+    var open = false;
+    try { open = window.localStorage.getItem(KEY) === '1'; } catch (e) {}
+
+    var CSS =
+        '#tctv-channel-bar{display:none;}' +
+        '@media (max-width:767px){' +
+        '#tctv-channel-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;box-sizing:border-box;min-height:52px;padding:4px 10px;background:#111;border-top:1px solid #333;border-bottom:1px solid #222;color:#fff;position:relative;z-index:6;}' +
+        '#tctv-channel-current{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.85rem;font-weight:700;}' +
+        '#tctv-channel-toggle{flex:0 0 auto;min-height:44px;padding:6px 14px;border:1px solid #f7931a;border-radius:10px;background:#1a1a1a;color:#fff;font:inherit;font-size:0.85rem;font-weight:700;cursor:pointer;}' +
+        '#tctv-channel-toggle:focus-visible{outline:3px solid #fff;outline-offset:2px;}' +
+        '#tctv-page.tctv-channels-enhanced #tctv-sticky-header{min-height:0 !important;}' +
+        '#tctv-page.tctv-channels-enhanced #tctv-epg-wrapper{min-height:0 !important;flex:1 1 33% !important;}' +
+        '#tctv-page.tctv-channels-enhanced.tctv-channels-collapsed{padding-bottom:calc(var(--bnav-h,72px) + env(safe-area-inset-bottom,0px)) !important;}' +
+        '#tctv-page.tctv-channels-enhanced.tctv-channels-collapsed #tctv-sticky-header{flex:1 1 auto !important;max-height:none !important;overflow-y:auto !important;}' +
+        '#tctv-page.tctv-channels-enhanced.tctv-channels-collapsed #tctv-epg-wrapper{display:none !important;}' +
+        '#tctv-page.tctv-channels-enhanced.tctv-channels-collapsed > #tctv-disclaimer{flex:0 0 auto !important;margin:4px 12px !important;}' +
+        '}';
+
+    function setAttr(el, name, value) {
+        if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+    }
+
+    function sync() {
+        var page = document.getElementById('tctv-page');
+        var grid = document.getElementById('tctv-epg-wrapper');
+        if (!page || !grid) return;
+        if (!document.getElementById('tctv-channel-picker-css')) {
+            var style = document.createElement('style');
+            style.id = 'tctv-channel-picker-css';
+            style.textContent = CSS;
+            document.head.appendChild(style);
+        }
+        var bar = document.getElementById('tctv-channel-bar');
+        if (!bar || bar.parentNode !== page) {
+            bar = document.createElement('div');
+            bar.id = 'tctv-channel-bar';
+            bar.innerHTML = '<span id="tctv-channel-current"></span>' +
+                '<button type="button" id="tctv-channel-toggle" aria-controls="tctv-epg-wrapper" aria-expanded="false">Channels ▾</button>';
+            page.insertBefore(bar, grid);
+            bar.querySelector('#tctv-channel-toggle').addEventListener('click', function () { setOpen(!open); });
+        }
+        var collapsed = mq.matches && !open;
+        page.classList.toggle('tctv-channels-enhanced', mq.matches);
+        page.classList.toggle('tctv-channels-collapsed', collapsed);
+        if (collapsed) setAttr(grid, "inert", ""); else grid.removeAttribute("inert");
+        if (collapsed) setAttr(grid, 'aria-hidden', 'true');
+        else grid.removeAttribute('aria-hidden');
+
+        // Keep the existing disclaimer reachable while the guide is collapsed.
+        var disclaimer = document.getElementById('tctv-disclaimer');
+        if (disclaimer) {
+            if (collapsed && disclaimer.parentNode === grid) page.insertBefore(disclaimer, grid.nextSibling);
+            else if (!collapsed && disclaimer.parentNode === page) grid.insertBefore(disclaimer, grid.lastElementChild);
+        }
+
+        var toggle = document.getElementById('tctv-channel-toggle');
+        setAttr(toggle, 'aria-expanded', open ? 'true' : 'false');
+        var label = open ? 'Channels ▴' : 'Channels ▾';
+        if (toggle.textContent !== label) toggle.textContent = label;
+
+        var current = '';
+        try {
+            var id = typeof window.tctvCurrentStation === 'function' ? String(window.tctvCurrentStation() || '') : '';
+            var list = typeof window.tctvStationCatalog === 'function' ? window.tctvStationCatalog() || [] : [];
+            for (var j = 0; j < list.length; j++) {
+                if (String(list[j].id) === id) { current = list[j].n + ' · ' + list[j].name; break; }
+            }
+        } catch (e) {}
+        var text = document.getElementById('tctv-channel-current');
+        current = current || 'Timechain TV';
+        if (text.textContent !== current) text.textContent = current;
+        setAttr(text, 'title', current);
+    }
+
+    function setOpen(next) {
+        open = next;
+        try { window.localStorage.setItem(KEY, open ? '1' : '0'); } catch (e) {}
+        sync();
+        if (open && mq.matches) {
+            var grid = document.getElementById('tctv-epg-wrapper');
+            var id = typeof window.tctvCurrentStation === 'function' ? String(window.tctvCurrentStation() || '') : '';
+            if (grid) {
+                var rows = grid.querySelectorAll('[data-station-id]');
+                for (var j = 0; j < rows.length; j++) {
+                    if (rows[j].getAttribute('data-station-id') === id) {
+                        var a = rows[j].getBoundingClientRect(), b = grid.getBoundingClientRect();
+                        grid.scrollTop += a.top - b.top - 32;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    function wrap(name) {
+        var orig = window[name];
+        if (typeof orig !== 'function' || orig._tctvChannelsWrap) return;
+        var wrapped = function () {
+            var result = orig.apply(this, arguments);
+            try { sync(); } catch (e) {}
+            return result;
+        };
+        wrapped._tctvChannelsWrap = true;
+        window[name] = wrapped;
+    }
+    wrap('renderTimechainTV');
+    wrap('switchStation');
+
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Escape' || !mq.matches || !open) return;
+        var target = ev.target;
+        if (!target || !target.closest) return;
+        if (!target.closest('#tctv-channel-bar, #tctv-epg-wrapper')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        setOpen(false);
+        var toggle = document.getElementById('tctv-channel-toggle');
+        if (toggle) toggle.focus();
+    });
+    if (mq.addEventListener) mq.addEventListener('change', sync);
+    else if (mq.addListener) mq.addListener(sync);
+    sync();
+})();

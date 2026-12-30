@@ -311,11 +311,15 @@
                 var name = safeName(r && r.name);
                 var pic = safeAvatar(r && r.avatar);
                 var mins = Math.max(0, Math.floor(Number(r && r.minutes) || 0));
+                var isMe = typeof window._tctvViewerIsMe === 'function' && window._tctvViewerIsMe(r);
+                // Never fall back to another player's minutes if ranking.js is unavailable.
+                var watched = isMe ? fmt(mins) + ' min' :
+                    typeof window._tctvViewerTier === 'function' ? window._tctvViewerTier(r) : '';
                 html += '<span class="tctv-top-watcher" style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;background:#1a1a1a;border:1px solid #2a2a2a;border-radius:14px;max-width:100%;">' +
                     '<span>' + medal + '</span>' +
                     (pic ? '<img alt="" width="18" height="18" src="' + esc(pic) + '" style="width:18px;height:18px;border-radius:50%;object-fit:cover;">' : '') +
                     '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px;">' + esc(name) + '</span>' +
-                    '<strong style="color:#22c55e;">' + fmt(mins) + ' min</strong></span>';
+                    '<strong style="color:#22c55e;">' + esc(watched) + '</strong></span>';
             });
             html += '</div>';
         }

@@ -1624,7 +1624,21 @@
         if (f && !f.collapsed && f.el.parentNode !== slot) sync();
     }
 
+    // index.html holds the 18+ prompt's space for likely guests (html.bq-guest-ask-reserve).
+    // Let it go as soon as we know the prompt won't show.
+    function releaseGuestReserve(input) {
+        if (typeof document === 'undefined' || !document.documentElement) return;
+        var html = document.documentElement;
+        if (!html.classList || !html.classList.contains('bq-guest-ask-reserve')) return;
+        if (isUserUnknown(input)) return;
+        var g = guestState(input);
+        if (g && g.state === 'pending') return;
+        if (g && g.state === 'ask' && !fillsBlocked(input) && !pendingPrivacyReload) return;
+        html.classList.remove('bq-guest-ask-reserve');
+    }
+
     function sync(input) {
+        try { releaseGuestReserve(input); } catch (e) {}
         if (typeof document !== 'undefined' && !fillsBlocked(input) && !isUserUnknown(input)) loadGuestAnon(false);
         lastSyncKey = syncKey();
         if (pendingPrivacyReload) {
