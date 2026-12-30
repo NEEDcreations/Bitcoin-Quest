@@ -44,6 +44,7 @@
 const { rewardBlocked } = require('../src/cipherClaim');
 const { planUserBadges } = require('../src/badgeXpBackfill');
 const { applyDailyXp } = require('../src/applyDailyXp');
+const raceGuard = require('../src/raceBackfillGuard');
 const { userLine, grandLine, parseMode } = require('../src/backfillDryRun');
 
 const PAGE = 200;
@@ -103,14 +104,25 @@ async function main() {
     let reportXp = 0;
     let reportFavor = 0;
     let cursor = null;
-    let batch = db.batch();
-    let pending = 0;
+    // Race guard (Rewards review of #558): level-up contributor rows here carry
+    // no raceId and count as race1. From race2 on, no race points are added;
+    // XP, markers and the player's own Favor counter are still written. Each
+    // user's race writes go in one transaction that reads factionTotals.
+    let racePointsSkipped = 0;
+    let raceSeen = await raceGuard.currentRaceId(db);
+    const totalsRef = raceGuard.totalsRefOf(db);
 
-    async function flush() {
-        if (!args.apply || pending === 0) return;
-        await batch.commit();
-        batch = db.batch();
-        pending = 0;
+    async function commitUser(otherWrites, raceWrites, favorPoints, bucket) {
+        if (!args.apply || (!otherWrites.length && !raceWrites.length)) return;
+        if (raceWrites.length && favorPoints > 0) {
+            raceWrites.push({ ref: totalsRef, merge: true, data: {
+                [bucket]: admin.firestore.FieldValue.increment(favorPoints),
+                lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+            } });
+        }
+        const res = await raceGuard.commitRaceWrites(db, raceWrites, otherWrites);
+        if (res.raceId) raceSeen = res.raceId;
+        if (res.skipped) racePointsSkipped += favorPoints;
     }
 
     while (true) {
@@ -195,27 +207,26 @@ async function main() {
                 counts.favorByFaction[factionBucket(user.faction)] += plan.favorPoints;
             }
             if (!args.apply || (paying.length === 0 && plan.levelUps.length === 0)) continue;
+            const otherWrites = [];
+            const raceWrites = [];
             if (paying.length) {
                 const userUpdate = {
                     points: admin.firestore.FieldValue.increment(plan.xp),
                 };
-                batch.update(userDoc.ref, userUpdate);
-                pending += 1;
+                otherWrites.push({ op: 'update', ref: userDoc.ref, data: userUpdate });
                 paying.forEach(function (row) {
-                    batch.set(userDoc.ref.collection('xp_ledger').doc(row.badgeId), {
+                    otherWrites.push({ ref: userDoc.ref.collection('xp_ledger').doc(row.badgeId), data: {
                         tag: 'badge_xp_backfill',
                         badgeId: row.badgeId,
                         xp: row.topUp,
                         newXp: row.newXp,
                         alreadyPaid: row.alreadyPaid,
                         at: admin.firestore.FieldValue.serverTimestamp(),
-                    });
-                    pending += 1;
+                    } });
                     if (awardById[row.badgeId]) {
-                        batch.set(userDoc.ref.collection('badge_awards').doc(row.badgeId), {
+                        otherWrites.push({ ref: userDoc.ref.collection('badge_awards').doc(row.badgeId), merge: true, data: {
                             xp: row.newXp,
-                        }, { merge: true });
-                        pending += 1;
+                        } });
                     }
                 });
             }
@@ -224,7 +235,7 @@ async function main() {
                 let favorSum = 0;
                 plan.levelUps.forEach(function (rank) {
                     favorSum += rank.points;
-                    batch.set(contrib.doc(userDoc.id + '_level_' + rank.name), {
+                    raceWrites.push({ ref: contrib.doc(userDoc.id + '_level_' + rank.name), data: {
                         uid: userDoc.id,
                         source: rank.source,
                         detail: rank.name,
@@ -233,37 +244,30 @@ async function main() {
                         backfill: true,
                         tag: 'badge_xp_backfill',
                         timestamp: admin.firestore.FieldValue.serverTimestamp(),
-                    });
-                    pending += 1;
+                    } });
                 });
-                batch.set(db.collection('satoshiFavor').doc('userSfPoints').collection('users').doc(userDoc.id), {
+                otherWrites.push({ ref: db.collection('satoshiFavor').doc('userSfPoints').collection('users').doc(userDoc.id), merge: true, data: {
                     uid: userDoc.id,
                     points: admin.firestore.FieldValue.increment(favorSum),
                     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-                }, { merge: true });
-                pending += 1;
+                } });
+                await commitUser(otherWrites, raceWrites, favorSum, factionBucket(user.faction));
+            } else {
+                await commitUser(otherWrites, [], 0, null);
             }
-            if (pending >= 400) await flush();
         }
         cursor = snap.docs[snap.docs.length - 1];
         if (snap.size < PAGE) break;
     }
-    await flush();
-    if (args.apply) {
-        const totals = { lastUpdated: admin.firestore.FieldValue.serverTimestamp() };
-        let any = false;
-        ['cyber_hornets', 'honey_badgers', 'unaffiliated'].forEach(function (bucket) {
-            if (counts.favorByFaction[bucket] > 0) {
-                totals[bucket] = admin.firestore.FieldValue.increment(counts.favorByFaction[bucket]);
-                any = true;
-            }
-        });
-        if (any) await db.collection('satoshiFavor').doc('factionTotals').set(totals, { merge: true });
+    if (args.dryRun) {
+        raceSeen = await raceGuard.currentRaceId(db);
+        if (raceSeen !== 'race1') racePointsSkipped = counts.favorPoints;
     }
     if (args.dryRun) {
         reportLines.forEach(function (line) { console.log(line); });
         console.log(grandLine(reportXp, reportFavor));
     }
+    if (raceSeen !== 'race1' || racePointsSkipped > 0) console.log(raceGuard.skipLine(racePointsSkipped, raceSeen, !args.apply));
     console.log(args.apply ? 'applied' : 'dry-run');
     console.log('xp: ' + counts.xp);
     console.log('badges: ' + counts.badges);
