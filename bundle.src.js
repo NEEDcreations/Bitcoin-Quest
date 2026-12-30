@@ -17414,6 +17414,205 @@ window.showUserProfile = function(uid) {
     });
 };
 
+// Shared tooltip for the Badge progress rows. Display only.
+window._pbpTooltip = window._pbpTooltip || (function() {
+    var esc = function(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function(ch) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+        });
+    };
+    var tip = null, active = null, pinned = false, closeTimer = null, observer = null;
+    var lastTouch = 0;
+
+    function element(n) { return n && n.nodeType !== 1 ? n.parentElement : n; }
+    function target(n) {
+        n = element(n);
+        return n && n.closest ? n.closest('[data-pbp-tip]') : null;
+    }
+    function inTip(n) {
+        n = element(n);
+        return !!(tip && n && (n === tip || tip.contains(n)));
+    }
+    function cancelClose() {
+        if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    }
+    function hide() {
+        cancelClose();
+        if (observer) { observer.disconnect(); observer = null; }
+        if (active) active.removeAttribute('aria-describedby');
+        active = null;
+        pinned = false;
+        if (tip && tip.parentNode) tip.parentNode.removeChild(tip);
+    }
+    function visible(el) {
+        if (!el || !document.body || !document.body.contains(el)) return false;
+        for (var n = el; n && n !== document.body; n = n.parentElement) {
+            if (n.hidden || (n.style && n.style.display === 'none')) return false;
+        }
+        if (typeof el.getClientRects === 'function' && el.getClientRects().length === 0) return false;
+        return true;
+    }
+
+    // Same viewport rules as the Satoshi's Favor tooltip: 8px from every edge,
+    // and above the target when there is no room below. The bubble lives on
+    // document.body because badge names and the settings panels clip overflow.
+    function place() {
+        if (!tip || !active) return;
+        var pad = 8;
+        var vw = window.innerWidth || (document.documentElement && document.documentElement.clientWidth) || 320;
+        var vh = window.innerHeight || (document.documentElement && document.documentElement.clientHeight) || 480;
+        var width = Math.max(0, Math.min(260, vw - pad * 2));
+        tip.style.width = width + 'px';
+        tip.style.maxHeight = Math.max(0, vh - pad * 2) + 'px';
+        var r = active.getBoundingClientRect();
+        var tr = tip.getBoundingClientRect();
+        var tw = tr.width || width;
+        var th = tr.height || 0;
+        var left = r.left + (r.width || 0) / 2 - tw / 2;
+        left = Math.max(pad, Math.min(left, vw - tw - pad));
+        var top = r.bottom + pad;
+        if (top + th > vh - pad && (r.top - pad) > (vh - pad - r.bottom)) top = r.top - th - pad;
+        top = Math.max(pad, Math.min(top, vh - th - pad));
+        tip.style.left = Math.round(left) + 'px';
+        tip.style.top = Math.round(top) + 'px';
+    }
+
+    function check() {
+        if (!active) return;
+        if (!visible(active)) { hide(); return; }
+        var r = active.getBoundingClientRect();
+        var vh = window.innerHeight || 480, vw = window.innerWidth || 320;
+        if ((r.width || r.height) && (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw)) { hide(); return; }
+        place();
+    }
+
+    function show(el, pin) {
+        if (!el) return;
+        var lines;
+        try { lines = JSON.parse(el.getAttribute('data-pbp-tip') || ''); } catch (e) { return; }
+        if (!Array.isArray(lines) || !lines.length) return;
+        cancelClose();
+        if (active === el && tip && tip.parentNode) {
+            if (pin) pinned = true;
+            place();
+            return;
+        }
+        hide();
+        if (!document.body) return;
+        if (!tip) {
+            tip = document.createElement('div');
+            tip.id = 'pbpTooltip';
+            tip.setAttribute('role', 'tooltip');
+        }
+        tip.style.cssText = 'position:fixed;z-index:2147483646;left:0;top:0;box-sizing:border-box;max-width:calc(100vw - 16px);overflow-y:auto;overflow-wrap:anywhere;padding:10px 12px;background:var(--bg-side,#1a1a2e);color:var(--text,#e8eef7);border:1px solid var(--accent,#f7931a);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,0.45);font-size:0.75rem;font-weight:500;line-height:1.45;text-align:left;white-space:normal;pointer-events:auto;';
+        tip.innerHTML = lines.map(function(line, i) {
+            return '<div' + (i === 0 ? ' style="font-weight:800;margin-bottom:3px;"' : '') + '>' + esc(line) + '</div>';
+        }).join('');
+        document.body.appendChild(tip);
+        active = el;
+        pinned = !!pin;
+        el.setAttribute('aria-describedby', 'pbpTooltip');
+        place();
+        var MO = window.MutationObserver;
+        if (typeof MO === 'function') {
+            observer = new MO(function() {
+                if (active && !visible(active)) hide();
+            });
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+        }
+    }
+
+    if (typeof document !== 'undefined' && document.addEventListener) {
+        var usePointer = typeof window.PointerEvent !== 'undefined';
+        var over = function(e) {
+            if (usePointer && e.pointerType && e.pointerType !== 'mouse') return;
+            if (!usePointer && lastTouch && Date.now() - lastTouch < 1000) return;
+            if (inTip(e.target)) { cancelClose(); return; }
+            var el = target(e.target);
+            if (el && el !== active) show(el, false);
+            else if (el) cancelClose();
+        };
+        var out = function(e) {
+            if (!active) return;
+            if (usePointer && e.pointerType && e.pointerType !== 'mouse') return;
+            if (!usePointer && lastTouch && Date.now() - lastTouch < 1000) return;
+            var from = target(e.target);
+            if (from !== active && !inTip(e.target)) return;
+            var to = e.relatedTarget;
+            if (target(to) === active || inTip(to)) return;
+            if (pinned || (document.activeElement === active && active._pbpKeyboard)) return;
+            cancelClose();
+            closeTimer = setTimeout(function() { closeTimer = null; hide(); }, 150);
+        };
+        document.addEventListener(usePointer ? 'pointerover' : 'mouseover', over, true);
+        document.addEventListener(usePointer ? 'pointerout' : 'mouseout', out, true);
+
+        document.addEventListener('pointerdown', function(e) {
+            if (e.pointerType === 'touch' || e.pointerType === 'pen') lastTouch = Date.now();
+            else lastTouch = 0;
+            if (active) active._pbpKeyboard = false;
+            if (!target(e.target) && !inTip(e.target)) hide();
+        }, true);
+        document.addEventListener('touchstart', function(e) {
+            lastTouch = Date.now();
+            if (active) active._pbpKeyboard = false;
+            if (!target(e.target) && !inTip(e.target)) hide();
+        }, { capture: true, passive: true });
+
+        document.addEventListener('click', function(e) {
+            var el = target(e.target);
+            if (el) {
+                var touch = !!(lastTouch && Date.now() - lastTouch < 1000);
+                show(el, touch);
+                return;
+            }
+            if (!inTip(e.target)) hide();
+        }, true);
+
+        document.addEventListener('focusin', function(e) {
+            var el = target(e.target);
+            if (!el) return;
+            var touch = !!(lastTouch && Date.now() - lastTouch < 1000);
+            show(el, touch);
+            if (!touch && document.activeElement !== undefined) {
+                var keyboard = true;
+                try { if (el.matches) keyboard = el.matches(':focus-visible'); } catch (err) {}
+                el._pbpKeyboard = keyboard;
+            }
+        }, true);
+        document.addEventListener('focusout', function(e) {
+            var el = target(e.target);
+            if (el && el === active) {
+                el._pbpKeyboard = false;
+                if (!inTip(e.relatedTarget)) hide();
+            }
+        }, true);
+        document.addEventListener('keydown', function(e) {
+            if (!active) return;
+            if (e.key === 'Escape' || e.key === 'Esc') { hide(); return; }
+        }, true);
+        document.addEventListener('keydown', function(e) {
+            var el = target(e.target);
+            if (el && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                show(el, false);
+                el._pbpKeyboard = true;
+            }
+        });
+        document.addEventListener('scroll', function(e) {
+            if (active && !inTip(e.target)) check();
+        }, true);
+        if (window.addEventListener) window.addEventListener('resize', function() { if (active) check(); });
+    }
+
+    return {
+        hide: hide,
+        clearWithin: function(box) {
+            if (active && box && (active === box || (box.contains && box.contains(active)))) hide();
+        }
+    };
+})();
+
 // ---- Profile "Badge progress" section (batch 1223, fix #2) ----
 // Read-only. Uses the tier data badges.js already loaded and the profile doc
 // showUserProfile already fetched; makes no database reads of its own.
@@ -17424,6 +17623,7 @@ window._renderProfileBadgeProgress = function(uid, u, target) {
         // Dec 26, 2026 (Phil): badge progress is private. Another player's profile never shows it;
         // it lives in the player's own Settings > Stats (Badges & Progress) and their own profile.
         var _ownNow = !!(typeof auth !== 'undefined' && auth && auth.currentUser && String(auth.currentUser.uid) === String(uid));
+        if (window._pbpTooltip) window._pbpTooltip.clearWithin(box);
         if (!_ownNow && !(box.id === 'myBadgesProgress' && !(typeof auth !== 'undefined' && auth && auth.currentUser))) { box.innerHTML = ''; return; }
         box.innerHTML = '';
         var fams = window.BADGE_TIER_FAMILIES;
@@ -17492,12 +17692,46 @@ window._renderProfileBadgeProgress = function(uid, u, target) {
 
         var tierName = function(n) { return (names[n - 1] && names[n - 1].name) || ('Tier ' + n); };
         var unitOf = function(r) { return r.f.unitLabel || ''; };
+        var tipAttr = function(lines) { return ' data-pbp-tip="' + esc(JSON.stringify(lines)) + '"'; };
+        var textOf = function(v) { return typeof v === 'string' ? v.trim() : ''; };
+        var badgeTip = function(r) {
+            var f = r.f;
+            var desc = textOf(f.description) || textOf(f.desc);
+            var how = textOf(f.how);
+            var metric = unitOf(r);
+            var lines = [f.label || r.id];
+            if (desc) lines.push(desc);
+            if (how && how !== desc) lines.push(how);
+            if (!desc && !how) {
+                lines.push(metric ? ('This badge tracks your ' + metric + '.') : 'Earn this badge by reaching its tier thresholds.');
+                var first = Number(f.tiers[0] && f.tiers[0][0]) || 0;
+                lines.push('First tier, ' + tierName(1) + ': ' + fmt(first) + (metric ? ' ' + unit(first, metric) : '') + '.');
+            }
+            if (metric) {
+                lines.push('Tracks: ' + metric + (r.have !== null ? ' · Current: ' + fmt(r.have) : '') + '.');
+            }
+            return tipAttr(lines);
+        };
         var markers = function(r) {
-            var h = '<span class="pbp-tiers" role="img" aria-label="' + esc(r.highest ? ('Tier ' + r.highest + ' of 5, ' + tierName(r.highest)) : 'No tier yet, 0 of 5') + '">';
+            var h = '<span class="pbp-tiers" role="group" aria-label="' + esc(r.highest ? ('Tier ' + r.highest + ' of 5, ' + tierName(r.highest)) : 'No tier yet, 0 of 5') + '">';
             for (var k = 1; k <= 5; k++) {
                 var on = k <= r.highest;
                 var col = (names[k - 1] && names[k - 1].color) || 'var(--accent)';
-                h += '<span aria-hidden="true" class="pbp-t' + (on ? ' is-on' : '') + '"' + (on ? ' style="border-color:' + esc(col) + ';color:' + esc(col) + ';"' : '') + '>' + (on ? '✓' : k) + '</span>';
+                var threshold = Number(r.f.tiers[k - 1] && r.f.tiers[k - 1][0]) || 0;
+                var ul = unitOf(r);
+                var title = tierName(k) + ': ' + fmt(threshold) + (ul ? ' ' + unit(threshold, ul) : '');
+                var state = 'Earned';
+                if (!on) {
+                    if (r.have !== null) {
+                        var left = Math.max(0, threshold - r.have);
+                        state = 'Not earned yet · ' + fmt(left) + ' more' + (ul ? ' ' + unit(left, ul) : '') + ' needed';
+                    } else {
+                        state = 'Not earned yet';
+                    }
+                }
+                var lines = [title, r.f.label || r.id, state];
+                h += '<span class="pbp-t' + (on ? ' is-on' : '') + '" tabindex="0" role="img" aria-label="' + esc(title + '. ' + state) + '"' + tipAttr(lines) +
+                    (on ? ' style="border-color:' + esc(col) + ';color:' + esc(col) + ';"' : '') + '>' + (on ? '✓' : k) + '</span>';
             }
             return h + '</span>';
         };
@@ -17520,8 +17754,9 @@ window._renderProfileBadgeProgress = function(uid, u, target) {
                 ' · <strong>' + esc(fmt(left) + ' more ' + unit(left, ul)) + '</strong> to ' + esc(nextName);
         };
         var head = function(r) {
-            return '<div class="pbp-head"><span class="pbp-emoji" aria-hidden="true">' + esc(r.f.emoji || '🏅') + '</span>' +
-                '<span class="pbp-name">' + esc(r.f.label || r.id) + '</span>' + markers(r) + '</div>';
+            var attrs = badgeTip(r);
+            return '<div class="pbp-head"><span class="pbp-emoji" aria-hidden="true"' + attrs + '>' + esc(r.f.emoji || '🏅') + '</span>' +
+                '<span class="pbp-name" tabindex="0"' + attrs + '>' + esc(r.f.label || r.id) + '</span>' + markers(r) + '</div>';
         };
 
         // Nearly Completed: next tier at least half done, closest first, up to 3.
@@ -17552,6 +17787,8 @@ window._renderProfileBadgeProgress = function(uid, u, target) {
             '.pbp-host .pbp-tiers{flex:0 0 auto;display:flex;gap:3px;}' +
             '.pbp-host .pbp-t{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:0.6rem;font-weight:800;color:var(--text-faint);box-sizing:border-box;}' +
             '.pbp-host .pbp-t.is-on{border-width:2px;}' +
+            '.pbp-host [data-pbp-tip]{cursor:pointer;-webkit-tap-highlight-color:transparent;}' +
+            '.pbp-host [data-pbp-tip]:focus-visible{outline:2px solid var(--accent,#f7931a);outline-offset:2px;}' +
             '.pbp-host .pbp-bar{height:6px;background:var(--border);border-radius:3px;overflow:hidden;margin-top:6px;}' +
             '.pbp-host .pbp-bar span{display:block;height:100%;background:var(--accent);border-radius:3px;}' +
             '.pbp-host .pbp-st{font-size:0.7rem;color:var(--text-muted);margin-top:4px;line-height:1.35;}' +
@@ -17584,6 +17821,7 @@ window._renderProfileBadgeProgress = function(uid, u, target) {
             ev.stopPropagation();
             var more = box.querySelector('[data-pbp-more]');
             if (!more) return;
+            if (window._pbpTooltip) window._pbpTooltip.clearWithin(box);
             var open = more.hidden;
             more.hidden = !open;
             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
