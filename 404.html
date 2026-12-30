@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261220_v2882" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261229_v2894" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -862,7 +862,7 @@
         .bq-rail-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 14px; padding: 12px; min-width: 0; overflow: hidden; }
         .bq-rail-card h3 { margin: 0 0 8px; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); font-weight: 800; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
         .bq-rail-card h3 small { font-size: .65rem; font-weight: 700; letter-spacing: 0; text-transform: none; color: var(--text-faint); }
-        .bq-rail-card h3.bq-rail-lb-head { cursor: pointer; border-radius: 6px; transition: color .15s ease; }
+        .bq-rail-card h3.bq-rail-lb-head { cursor: pointer; border-radius: 6px; flex-wrap: wrap; row-gap: 2px; transition: color .15s ease; }
         .bq-rail-card h3.bq-rail-lb-head:hover, .bq-rail-card h3.bq-rail-lb-head:focus-visible { color: var(--accent, #f7931a); }
         .bq-rail-card h3.bq-rail-lb-head:focus-visible { outline: 2px solid var(--accent, #f7931a); outline-offset: 2px; }
         .bq-rail button.bq-rail-row { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border-radius: 9px; cursor: pointer; color: var(--text); font-size: .85rem; font-weight: 600; min-width: 0; overflow: hidden; }
@@ -1619,7 +1619,17 @@
     .topic-card-lock { font-size:0.95rem; }
     .topic-card-new { background:var(--accent); color:#fff; font-size:0.65rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; border-radius:999px; padding:2px 8px; line-height:1.4; }
     .topic-card.is-locked { opacity:0.72; }
-    .topics-browser-empty { margin:32px 0; color:var(--text-muted); font-weight:700; }
+    .topics-browser-empty { margin:32px 0 12px; color:var(--text-muted); font-weight:700; }
+    .topics-browser-suggest { margin:0 0 12px; color:var(--accent); font-size:0.75rem; font-weight:800; letter-spacing:0.14em; text-transform:uppercase; }
+    .topics-browser-ask { display:inline-flex; align-items:center; justify-content:center; min-height:44px; margin-top:18px; padding:10px 18px; border:none; border-radius:12px; background:var(--accent); color:#fff; font-weight:800; font-family:inherit; cursor:pointer; }
+    .topics-browser-ask:focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+    .topics-browser-ask-note { margin:8px 0 24px; color:var(--text-muted); font-size:0.85rem; }
+    @media (max-width: 700px) {
+        .topics-browser-bar { flex-wrap:wrap; }
+        #topicsBrowserTitle { flex:1 1 auto; }
+        .topics-browser-search { flex:1 1 100%; }
+        .topics-browser-grid { grid-template-columns:1fr; }
+    }
     .topic-card-sr { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
     #homeMoreToggle { width:100%; margin:0 0 12px; padding:12px 14px; background:transparent; border:1px dashed #334155; border-radius:12px; color:#94a3b8; font-weight:800; font-family:inherit; cursor:pointer; text-align:left; }
     #homeMore[hidden] { display:none !important; }
@@ -1651,6 +1661,7 @@
     @keyframes ctbGlow { 0%,100% { box-shadow:0 0 0 2px rgba(168,85,247,.85),0 0 14px 3px rgba(59,130,246,.45); } 50% { box-shadow:0 0 0 2px rgba(59,130,246,.9),0 0 24px 6px rgba(168,85,247,.65); } }
     @media (prefers-reduced-motion:reduce) { #citadelTopBanner.citadel-top-banner { animation:none; } }
     #citadelTopBanner .ctb-icon { font-size:2.6rem; line-height:1; flex-shrink:0; filter:drop-shadow(0 0 10px rgba(168,85,247,.7)); }
+    #citadelTopBanner .ctb-head, #citadelTopBanner .ctb-actions { display:contents; }
     #citadelTopBanner .ctb-copy { display:flex; flex-direction:column; gap:3px; flex:1; min-width:0; }
     #citadelTopBanner .ctb-title { font-size:1.7rem; font-weight:900; letter-spacing:.02em; line-height:1.1; color:#fff; }
     #citadelTopBanner .ctb-sub { font-size:.82rem; font-weight:700; color:#d8b4fe; line-height:1.3; }
@@ -1667,6 +1678,44 @@
     #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; background:transparent; border-style:dashed; border-color:rgba(253,230,138,.7); font-weight:900; letter-spacing:.04em; }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks { gap:4px 5px; margin-top:6px; } #citadelTopBanner .ctb-perks > span { font-size:.7rem; padding:3px 8px; } }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks > span { white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; } }
+    /* Phone layout (Dec 23): top row = castle, Citadel + launch date, Coming soon + arrow; the Premium features sit below across the full banner width in a two-column list, so they no longer stack in a narrow middle column. Desktop (641px and up) is unchanged. */
+    @media (max-width:640px) {
+        #citadelTopBanner.citadel-top-banner { display:flex; flex-wrap:wrap; align-items:center; column-gap:10px; row-gap:6px; padding:12px 14px; }
+        #citadelTopBanner .ctb-head { flex:1 1 7rem; }
+        #citadelTopBanner .ctb-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; margin-left:auto; }
+        #citadelTopBanner .ctb-perks { order:10; flex:1 0 100%; }
+        #citadelTopBanner .ctb-copy { display:contents; }
+        #citadelTopBanner .ctb-head { display:flex; flex-direction:column; gap:2px; min-width:min-content; }
+        #citadelTopBanner .ctb-icon { font-size:2.2rem; margin-right:2px; }
+        #citadelTopBanner .ctb-title { font-size:1.45rem; }
+        #citadelTopBanner .ctb-sub { font-size:.76rem; white-space:normal; }
+        #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; }
+        #citadelTopBanner .ctb-go { font-size:1.6rem; }
+        #citadelTopBanner .ctb-perks { box-sizing:border-box; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 12px; margin:9px 0 0; padding:9px 0 0; border-top:1px solid rgba(216,180,254,.32); }
+        #citadelTopBanner .ctb-perks > span { display:flex; align-items:flex-start; gap:6px; min-width:0; max-width:100%; box-sizing:border-box; background:none; border:0; border-radius:0; padding:0; font-size:.78rem; font-weight:700; line-height:1.3; color:#f5f3ff; text-align:left; white-space:normal; overflow-wrap:normal; word-break:normal; hyphens:manual; }
+        #citadelTopBanner .ctb-perks > span::before { content:"\2713" / ""; flex:0 0 auto; color:#c4b5fd; font-weight:900; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-lead { grid-column:1 / -1; justify-self:start; color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-radius:8px; padding:3px 9px; font-weight:900; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-lead::before { content:none; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-ch22::before { content:none; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-ch22 { grid-column:1 / -1; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; font-weight:900; letter-spacing:.04em; }
+        #citadelTopBanner .ctb-perks > span.ctb-perk-more::before { content:"+" / ""; color:#fde68a; }
+    }
+    @media (max-width:360px) {
+        #citadelTopBanner.citadel-top-banner { column-gap:8px; padding:10px 12px; margin-bottom:8px; }
+        #citadelTopBanner .ctb-actions { gap:8px; }
+        #citadelTopBanner .ctb-icon { font-size:1.9rem; }
+        #citadelTopBanner .ctb-title { font-size:1.3rem; }
+        #citadelTopBanner .ctb-sub { font-size:.7rem; }
+        #citadelTopBanner .ctb-status { font-size:.62rem; padding:4px 7px; letter-spacing:.08em; }
+        #citadelTopBanner .ctb-go { font-size:1.4rem; }
+        #citadelTopBanner .ctb-perks { gap:5px 8px; }
+        #citadelTopBanner .ctb-perks > span { font-size:.75rem; gap:5px; }
+    /* 320-wide phones: the longer title made the head as wide as "Citadel Spark", which pushed Coming soon + arrow onto their own row. Cap the head so the title wraps and Coming soon stays on the top row. */
+    @media (max-width:340px) {
+        #citadelTopBanner .ctb-head { max-width:calc(100% - 10.75rem); }
+    }
+    }
     #raidBossHomeCard, #continueReading, #dailyChannel { display:none !important; }
     #fabMinimizeBtn, #mobileSearchBtn { display:none !important; }
     /* Collapsed by default. !important beats inline display:flex from leaderboard close. */
@@ -1729,27 +1778,9 @@
         html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #lbFloatBtn {
             display: none !important;
         }
-        /* Nacho's fixed spot (left: 330px) is the left column once the rails are on.
-           Keep him at the bottom and end the left column above him. Phones are unchanged. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-container,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-toggle {
-            bottom: 12px !important;
-        }
-        /* The speech bubble sits beside the deer and used to cover the left column.
-           Park it at the bottom of the center column instead. */
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble {
-            position: fixed !important;
-            left: calc(100vw - var(--bq-rail-pad, 8px) - var(--bq-rail-w, 200px) - var(--bq-rail-gap, 8px) - 650px + 12px) !important;
-            right: auto !important;
-            bottom: 16px !important;
-            margin: 0 !important;
-            max-width: min(280px, 36vw);
-            max-height: min(240px, 36vh);
-        }
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::before,
-        html:not(.bq-rails-off) body:not(:has(#home.bq-rails-off)) #nacho-bubble::after {
-            display: none !important;
-        }
+        /* Nacho is not pinned here: players can drag him anywhere, and his bubble follows him
+           (nacho.js). "Keep Nacho at the bottom" in Settings docks him. The left column still
+           ends above his default spot. */
     }
     .whats-new-dot { width:8px; height:8px; border-radius:50%; background:#f7931a; display:inline-block; }
     .whats-new-dot[hidden] { display:none !important; }
@@ -2161,25 +2192,30 @@
                 <section class="bq-rail-card" id="bqRailTools"><h3>Tools</h3>
                     <button type="button" class="bq-rail-row" id="bqRailAi" data-rail="ai"><span aria-hidden="true">🤖</span><span class="bq-rr-full">AI Tools</span><span class="bq-rr-short">AI</span></button>
                     <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
+                    <button type="button" class="bq-rail-row" id="bqRailBadges" data-rail="badges"><span aria-hidden="true">🏅</span><span class="bq-rr-full">Badges &amp; Progress</span><span class="bq-rr-short">Badges</span></button>
                 </section>
                 <section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>
                 <div id="bqRailAd" aria-label="Advertisement"></div>
             </aside>
             <div class="home-inner">
                 <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
-                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, and more. Opens the Citadel">
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel Spark, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, exclusive Timechain TV channel 22, redacted, locked for Premium members, and more. Opens the Citadel">
                     <span class="ctb-icon" aria-hidden="true">🏰</span>
-                    <span class="ctb-copy"><span class="ctb-title">Citadel</span><span class="ctb-sub">Launches January 3, 2027</span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
+                    <span class="ctb-copy"><span class="ctb-head"><span class="ctb-title">Citadel Spark</span><span class="ctb-sub" id="citadelTopBannerSub">Coming soon</span></span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
                         <span role="listitem" class="ctb-perk-lead">No maximum on sats claims</span>
                         <span role="listitem">No ads anywhere</span>
                         <span role="listitem">Monthly streak freezes</span>
                         <span role="listitem">Private PvP rooms</span>
-                        <span role="listitem">Premium flair/badges/cosmetics</span>
+                        <span role="listitem">Premium flair/<wbr>badges/<wbr>cosmetics</span>
+                        <span role="listitem" class="ctb-perk-ch22"><span aria-hidden="true">🔒</span> Exclusive Timechain TV channel 22: [REDACTED]</span>
                         <span role="listitem" class="ctb-perk-more">AND MORE!</span>
                     </span></span>
-                    <span class="ctb-status">Coming soon</span>
-                    <span class="ctb-go" aria-hidden="true">›</span>
+                    <span class="ctb-actions"><span class="ctb-status">Coming soon</span><span class="ctb-go" aria-hidden="true">›</span></span>
                 </button>
+
+                <!-- Launch date switch (Dec 23): one line for the Citadel banner and the locked Channel 22 (tctv-ch22-locked.js). true = show "January 3, 2027"; false = "Coming soon" everywhere, no date. -->
+                <script>window.BQ_LAUNCH_DATE_PUBLIC = true;</script>
+                <script>(function(){var s=document.getElementById('citadelTopBannerSub');if(s&&window.BQ_LAUNCH_DATE_PUBLIC===true)s.textContent='Launches January 3, 2027';})();</script>
                 <p id="homeSignedInChip"></p>
                 <script>if (window.btcAuthDisplay) window.btcAuthDisplay.applyBoot();</script>
                 <div id="homeWalletStrip" class="home-wallet-strip">
@@ -3068,33 +3104,35 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261220_v2884" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261220_v2882" defer fetchpriority="high"></script>
+    <script src="/ranking.js?v=20261226_v2892" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/tctv-ch22-locked.js?v=20261224_v2889" defer></script>
+    <script src="/bundle.min.js?v=20261229_v2894" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261220_v2879" defer></script>
+    <script src="/features.registry.js?v=20261226_v2892" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
     <script src="/tctv-chrome.js?v=20261220_v2873" defer></script>
     <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
-    <script src="/tctv-drip.js?v=20261220_v2878" defer></script>
+    <script src="/tctv-drip.js?v=20261226_v2892" defer></script>
 
     <script src="/today-card.js?v=20261210_v2848" defer></script>
+    <script src="/holiday-prompts.js?v=20261223_v2885" defer></script>
     <script src="/explore-topic.js?v=20261209_v2846" defer></script>
     <script src="/citadel-spark.js?v=20261220_v2877" defer></script>
     <script src="/achievement-share.js?v=20261220_v2879" defer></script>
 
-    <script src="/bip-breakthrough.js?v=20261105_v2499" defer></script>
+    <script src="/bip-breakthrough.js?v=20261226_v2892" defer></script>
     <script src="/faction-race-prizes.js?v=20261216_v2861" defer></script>
     
     <script src="/miniapp-share.js?v=20261128_v2744" defer></script>
     <script src="/pvp-lobby-alert.js?v=20261118_v2605" defer></script>
-    <script src="/patches.js?v=20261209_v2804" defer></script>
+    <script src="/patches.js?v=20261226_v2892" defer></script>
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
-    <script src="/learning-quests.js?v=20261026_v2377" defer></script>
-    <script src="/ads.js?v=20261209_v2845" defer></script>
-    <script src="/desktop-rails.js?v=20261220_v2884" defer></script>
+    <script src="/learning-quests.js?v=20261226_v2892" defer></script>
+    <script src="/ads.js?v=20261230_v2899" defer></script>
+    <script src="/desktop-rails.js?v=20261226_v2892" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3104,22 +3142,22 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261223_v2887',
-            'satoshi-favor.js?v=20261128_v2744'
+            'global-chat.js?v=20261230_v2929',
+            'satoshi-favor.js?v=20261229_v2894'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261220_v2882',
+            'quests.js?v=20261226_v2892',
             'hot-topics.js?v=20261128_v2744',
-            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261022_v2285','nacho-qa.js?v=20261128_v2744',
-            'scholar.js?v=20261105_v2490','beats.js?v=20261220_v2882',
+            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261226_v2892','nacho-qa.js?v=20261226_v2892',
+            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2888',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
-            'notifications.js?v=20261220_v2882','gifting.js?v=20261220_v2882','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261226_v2892','gifting.js?v=20261226_v2892','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
-            'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261210_v2860',
-            'timechain-tv.js?v=20261220_v2878',
-            'learning-quests.js?v=20261026_v2377',
+            'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261227_v2893',
+            'timechain-tv.js?v=20261224_v2889',
+            'learning-quests.js?v=20261226_v2892',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
         function _injectScript(src) {
@@ -3406,22 +3444,22 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261220_v2882', 'global-chat.js?v=20261223_v2887'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261220_v2882', 'global-chat.js?v=20261223_v2887'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261223_v2887'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261223_v2887'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261230_v2929'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261230_v2929'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261230_v2929'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261230_v2929'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261219_v2871'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
             'proof-of-play': ['pvp.js?v=20261118_v2605', 'proof-of-play.js?v=20261119_v2682'],
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
-            'learning-quests': ['learning-quests.js?v=20261026_v2377'],
-            'quests':        ['quests.js?v=20261220_v2882'],
-            'questhub':      ['quests.js?v=20261220_v2882'],
-            'app':           ['quests.js?v=20261220_v2882'],
-            'timechain-tv':  ['timechain-tv.js?v=20261220_v2878'],
-            'tv':            ['timechain-tv.js?v=20261220_v2878'],
+            'learning-quests': ['learning-quests.js?v=20261226_v2892'],
+            'quests':        ['quests.js?v=20261226_v2892'],
+            'questhub':      ['quests.js?v=20261226_v2892'],
+            'app':           ['quests.js?v=20261226_v2892'],
+            'timechain-tv':  ['timechain-tv.js?v=20261224_v2889'],
+            'tv':            ['timechain-tv.js?v=20261224_v2889'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
         };
         var scripts = _hashScripts[hash];

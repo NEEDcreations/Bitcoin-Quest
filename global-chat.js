@@ -81,7 +81,9 @@ function _playTypingSound() {
     if (now - _typingSoundLastPlayed < 3000) return; // cooldown
     _typingSoundLastPlayed = now;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)())));
+        if (!ctx) return;
+        if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         // Two short sine bursts — mimics the subtle iOS keyboard typing tick
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
@@ -95,7 +97,6 @@ function _playTypingSound() {
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.07);
         osc.start(ctx.currentTime);
         osc.stop(ctx.currentTime + 0.07);
-        osc.onended = function() { ctx.close(); };
     } catch(e) { /* Web Audio not available */ }
 }
 
@@ -386,6 +387,13 @@ var GC_ACTIONS = {
     },
     dm: function(el, id) {
         var name = Object.prototype.hasOwnProperty.call(_gcDmNames, id) ? _gcDmNames[id] : 'User';
+        // #17b: a conversation picked in the chat panel's DMs tab opens over the
+        // panel, so the panel (and the list's scroll position) is still there
+        // when the DM's back arrow returns to it.
+        if (window._chatOverlayOpen) {
+            if (typeof openDM === 'function') openDM(id, name);
+            return;
+        }
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
         setTimeout(function() { if (typeof openDM === 'function') openDM(id, name); }, 300);
     }
@@ -940,7 +948,7 @@ window.openRaidHub = function() {
     var existing = document.querySelector('script[src*="quests.js"]');
     if (!existing) {
         var s = document.createElement('script');
-        s.src = 'quests.js?v=20261220_v2882';
+        s.src = 'quests.js?v=20261226_v2892';
         s.onload = function() { setTimeout(openNow, 0); };
         document.body.appendChild(s);
         return;
@@ -2189,8 +2197,78 @@ function bindChatTitleClearance() {
     });
 }
 
+// #17: closing something opened from inside chat must leave chat open on the
+// same tab, at the same scroll position.
+var CHAT_CHILD_IDS = ['userProfileModal', 'chatRulesOverlay', 'dmWindow', 'dmInbox', 'reportModal', 'dmUnblockPrompt', 'dmGifPicker', 'dmImagePreview', 'distressWarning', 'tipOverlay', 'usernameModal'];
+
+function chatChildShown(el) {
+    if (!el) return false;
+    if (el.id === 'usernameModal') return !!(el.classList && el.classList.contains('open'));
+    if (el.style && el.style.display === 'none') return false;
+    return true;
+}
+
+// The topmost open window that sits above the chat panel, or null.
+function chatChildTop() {
+    var best = null, bestZ = -Infinity;
+    for (var i = 0; i < CHAT_CHILD_IDS.length; i++) {
+        var el = document.getElementById(CHAT_CHILD_IDS[i]);
+        if (!chatChildShown(el)) continue;
+        var z = parseInt(el.style && el.style.zIndex, 10);
+        if (isNaN(z)) { try { z = parseInt(window.getComputedStyle(el).zIndex, 10); } catch (e) { z = 0; } }
+        if (isNaN(z)) z = 0;
+        if (!best || z >= bestZ) { best = el; bestZ = z; }
+    }
+    return best;
+}
+
+function chatCloseChild(el) {
+    if (!el) return;
+    if (el.id === 'dmWindow' && typeof window.closeDM === 'function') { window.closeDM(); return; }
+    if (el.id === 'usernameModal') { el.classList.remove('open'); return; }
+    if (el.remove) el.remove();
+}
+
+function bindChatChildKeys() {
+    if (window._chatChildKeysBound) return;
+    window._chatChildKeysBound = true;
+    // Phone Back: app.js closes the chat panel on any back press while it is open.
+    // If a window opened from chat is on top, close only that window, put back the
+    // history entry chat added when it opened, and keep chat as it was.
+    window.addEventListener('popstate', function (e) {
+        if (!_overlayOpen) return;
+        // The full profile picture viewer (#19) sits on top of the profile and
+        // has its own Back entry; let the sheet stack close only the viewer.
+        if (document.getElementById('profilePicViewer')) return;
+        if (window._bqViewerSelfPop) { window._bqViewerSelfPop = false; return; }
+        // Fit with #13: Back with the profile edit form open keeps the form and the
+        // typed text. Put back the history entry chat added when it opened.
+        if (document.getElementById('profileEditForm')) {
+            if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+            try { history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash); } catch (err) {}
+            return;
+        }
+        var top = chatChildTop();
+        if (!top) return;
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        chatCloseChild(top);
+        try { history.pushState({ modal: 'chat' }, '', window.location.pathname + window.location.hash); } catch (err) {}
+    }, true);
+    // Escape closes the top window opened from chat (these windows have no Escape
+    // handling of their own). Chat has no Escape close, so it stays open.
+    document.addEventListener('keydown', function (e) {
+        if (!e || (e.key !== 'Escape' && e.key !== 'Esc' && e.keyCode !== 27)) return;
+        if (!_overlayOpen) return;
+        var top = chatChildTop();
+        if (!top) return;
+        if (e.preventDefault) e.preventDefault();
+        if (e.stopPropagation) e.stopPropagation();
+        chatCloseChild(top);
+    }, true);
+}
+
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip';
+var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, #profilePicViewer, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -2256,10 +2334,13 @@ function bindChatOutsideClose() {
         if (!start || !_overlayOpen) return;
         if (start.id != null && e.pointerId != null && e.pointerId !== start.id) return;
         if (chatSurfaceHit(e.target)) return;
+        // Something opened from chat is still on top: this tap belongs to it, not to chat.
+        if (chatChildTop()) return;
         if (Math.abs(e.clientX - start.x) > 10 || Math.abs(e.clientY - start.y) > 10) return;
         if (typeof window.toggleChatOverlay === 'function') window.toggleChatOverlay();
     }, true);
     document.addEventListener('pointercancel', function () { _chatOutside = null; }, true);
+    bindChatChildKeys();
 }
 
 window.toggleChatOverlay = function() {
@@ -2538,6 +2619,20 @@ function renderOverlayChat() {
     _gcSubscribeTyping();
     if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
 }
+
+// #17b: used by the DM back arrow. Shows the DMs tab inside the open chat panel.
+// If the DMs list is already showing, it is left as it is, so its scroll position stays.
+window._bqBackToPanelDMs = function() {
+    if (!_overlayOpen) return false;
+    var body = document.getElementById('overlayDMsBody');
+    var startMount = document.getElementById('dmStartMount');
+    var showingStart = !!(body && startMount && body.contains(startMount));
+    if (_overlayTab !== 'dms' || !body || showingStart) {
+        if (typeof window._switchOverlayTab !== 'function') return false;
+        window._switchOverlayTab('dms');
+    }
+    return true;
+};
 
 window._switchOverlayTab = function(tab) {
     _overlayTab = tab;

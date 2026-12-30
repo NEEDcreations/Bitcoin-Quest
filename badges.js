@@ -1067,7 +1067,7 @@ function showBadgeToast(badge) {
         }
         try {
             if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
-                var _actx = new (window.AudioContext || window.webkitAudioContext)();
+                var _actx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!_actx) throw 0; if (_actx.state !== 'running' && typeof _actx.resume === 'function') { var _rp = _actx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var _vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
                 [[1046.50, 0], [1568.00, 0]].forEach(function(pair) {
                     var o = _actx.createOscillator(), g = _actx.createGain();
@@ -1209,7 +1209,7 @@ function playBadgeSound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const audioCtx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!audioCtx) return; if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') { var _rp = audioCtx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
         notes.forEach((freq, i) => {
@@ -1708,7 +1708,7 @@ function _renderBadgeSets(earnedBadges) {
         '@media (max-width:420px){.bc-card{padding:10px;}.bc-chip{width:46px;}.bc-title{font-size:0.8rem;}}' +
         '</style>';
     html += '<div class="bc-wrap">';
-    html += '<button class="bc-toggle" onclick="var p=document.getElementById(\'' + colId + '\');var open=p.style.display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'">';
+    html += '<button class="bc-toggle" onclick="var p=document.getElementById(\'' + colId + '\');var open=getComputedStyle(p).display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'">';
     html += '<div style="font-size:0.8rem;font-weight:900;color:var(--heading);letter-spacing:1px;text-transform:uppercase;">🏅 Badge Collections</div>';
     html += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;"><span style="font-size:0.68rem;color:var(--text-muted);">' + completed + '/' + cols.length + '</span><span class="bc-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
     html += '</button>';
