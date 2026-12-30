@@ -3334,7 +3334,7 @@ window.beatsSetGenre = function(genre) {
                     if (!genreData[g]) return;
                     var active = window._beatsGenreFilter === g;
                     var label = GENRE_META[g] || g;
-                    chipHtml += '<button class="beats-genre-btn" data-genre="' + escapeHtml(g) + '" onclick="beatsSetGenre(\'' + g + '\')" style="' + chipStyle + (active ? 'border-color:var(--accent);background:var(--accent);color:#fff;' : '') + '">' + label + ' <span style="font-size:0.6rem;opacity:0.65;">(' + genreData[g] + ')</span></button>';
+                    chipHtml += '<button class="beats-genre-btn" data-genre="' + escapeHtml(g) + '" data-bq-t1="' + _beatsIdAttr(g) + '" onclick="beatsSetGenre(this.dataset.bqT1)" style="' + chipStyle + (active ? 'border-color:var(--accent);background:var(--accent);color:#fff;' : '') + '">' + label + ' <span style="font-size:0.6rem;opacity:0.65;">(' + genreData[g] + ')</span></button>';
                 });
                 genreChips.innerHTML = chipHtml;
             }

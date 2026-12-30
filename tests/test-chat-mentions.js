@@ -123,12 +123,13 @@ test('HTML escaping and XSS protection stay intact', function() {
     assert.strictEqual(html.indexOf('<script'), -1, html);
     assert.ok(html.indexOf('&lt;img src=x onerror=alert(1)&gt;') !== -1, html);
     assert.deepStrictEqual(chips(html), ['@chill guy2']);
-    // The leftover text must never land inside the onclick attribute.
-    const onclicks = html.match(/onclick="[^"]*"/g) || [];
-    onclicks.forEach(function(o) { assert.ok(/lookupUserByName\('chill guy2'\)/.test(o), o); });
+    // Name-only mentions keep the username in data-gc-mention, not in an inline handler.
+    assert.strictEqual(html.indexOf('onclick='), -1, html);
+    assert.ok(html.indexOf('data-gc-mention="chill guy2"') !== -1, html);
     const quoteName = render("@chill guy2 ');alert(1);//");
-    assert.strictEqual((quoteName.match(/onclick=/g) || []).length, 1, quoteName);
-    assert.ok(quoteName.indexOf("lookupUserByName('chill guy2')\"") !== -1, quoteName);
+    assert.strictEqual(quoteName.indexOf('onclick='), -1, quoteName);
+    assert.ok(quoteName.indexOf('lookupUserByName(') === -1, quoteName);
+    assert.ok(/data-gc-mention="chill guy2/.test(quoteName), quoteName);
 });
 
 test('uid-tagged shoutouts are unchanged', function() {
