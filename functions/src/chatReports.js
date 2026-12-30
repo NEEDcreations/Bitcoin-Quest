@@ -131,12 +131,16 @@ function dedupeRow(uid, now, expireAt) {
 function contextOf(docs) {
     return (docs || []).map(function (x) {
         const m = (typeof x.data === 'function' ? x.data() : x) || {};
-        return {
+        const out = {
             id: x.id || '',
             name: typeof m.name === 'string' ? m.name.slice(0, 40) : '',
             text: typeof m.text === 'string' ? m.text.slice(0, 280) : '',
             createdAtMs: Number(m.atMs) || 0,
         };
+        // Admin-only reports keep the author id so account deletion can
+        // anonymize this copy, also after a rename.
+        if (typeof m.uid === 'string' && m.uid) out.uid = m.uid;
+        return out;
     }).sort(function (a, b) { return a.createdAtMs - b.createdAtMs; });
 }
 
@@ -151,6 +155,7 @@ function baseReport(report, now, stamp) {
 
 function notification(report, reportId, stamp) {
     const label = report.source === 'guild' ? ('guild ' + report.guildField)
+        : report.source === 'profile' ? 'player profile'
         : (report.source === 'guild_chat' ? 'guild chat message' : 'faction chat message');
     return {
         type: report.source + '_report',

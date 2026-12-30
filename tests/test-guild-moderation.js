@@ -449,6 +449,44 @@ async function main() {
         assert.strictEqual(rows(w2, 'reports/').length, 11);
     });
 
+    await test('profile report writes an admin notification with the same shape as other reports', async function () {
+        const users = hornets(2);
+        const w = world(users);
+        const out = await w.call('h0', { action: 'reportProfile', reportedUid: 'h1', reason: 'harassment' });
+        const n = rows(w, 'admin_notifications/');
+        assert.strictEqual(n.length, 1);
+        assert.deepStrictEqual(Object.keys(n[0]).filter(function (k) { return k !== '_id'; }).sort(), ['createdAt', 'read', 'reportId', 'text', 'type'].sort());
+        assert.strictEqual(n[0].type, 'profile_report');
+        assert.strictEqual(n[0].text, 'A player profile was reported (harassment).');
+        assert.strictEqual(n[0].reportId, out.reportId);
+        assert.strictEqual(n[0].read, false);
+        assert.deepStrictEqual(n[0].createdAt, w.store['reports/' + out.reportId].createdAt);
+        await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 'h1', reason: 'spam' }), 'already-exists');
+        assert.strictEqual(rows(w, 'admin_notifications/').length, 1);
+    });
+
+    await test('profile report for a missing player is refused with one generic message and writes no report', async function () {
+        const users = hornets(2);
+        const w = world(users);
+        delete w.store['users/h1'];
+        const messages = [];
+        for (const target of ['h1', 'neverExisted', '.', '..', '__reserved__']) {
+            const e = await rejects(w.call('h0', { action: 'reportProfile', reportedUid: target, reason: 'spam' }), 'failed-precondition');
+            messages.push(e.message);
+        }
+        assert.deepStrictEqual(Array.from(new Set(messages)), ['This report could not be submitted. Please try again later.']);
+        assert.strictEqual(rows(w, 'reports/').length, 0);
+        assert.strictEqual(rows(w, 'admin_notifications/').length, 0);
+        assert.strictEqual(rows(w, 'report_dedupe/').length, 0);
+        // Refused attempts still count toward the shared limit.
+        for (let i = 0; i < 5; i++) await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 'missing' + i, reason: 'spam' }), 'failed-precondition');
+        w.store['users/h1'] = user('back', 'cyber_hornets');
+        await rejects(w.call('h0', { action: 'reportProfile', reportedUid: 'h1', reason: 'spam' }), 'resource-exhausted');
+        w.tick(24 * 60 * 60 * 1000 + 1000);
+        const ok = await w.call('h0', { action: 'reportProfile', reportedUid: 'h1', reason: 'spam' });
+        assert.strictEqual(ok.reported, true);
+    });
+
     await test('M1a client and rules: profile reports go through guildAction; clients cannot create reports', function () {
         ['messaging.js', 'bundle.src.js'].forEach(function (f) {
             const js = fs.readFileSync(path.join(root, f), 'utf8');

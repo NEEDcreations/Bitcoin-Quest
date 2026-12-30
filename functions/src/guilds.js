@@ -727,10 +727,13 @@ function createGuildHandlers(deps) {
         if (target === uid) throw fail('invalid-argument', 'You cannot report yourself.');
         const reason = chatReports.cleanReason(data.reason, fail);
         let reportId = '';
+        let unavailable = false;
         await db.runTransaction(async function (t) {
+            unavailable = false;
             const userSnap = await t.get(db.collection('users').doc(uid));
             const lockSnap = await t.get(db.collection('account_locks').doc(uid));
-            const targetSnap = await t.get(db.collection('users').doc(target));
+            const validTarget = target !== '.' && target !== '..' && !/^__.*__$/.test(target);
+            const targetSnap = validTarget ? await t.get(db.collection('users').doc(target)) : null;
             const rateSnap = await t.get(chatReports.rateRef(db, uid));
             const ddRef = chatReports.dedupeRef(db, uid, 'profile_' + target);
             const ddSnap = await t.get(ddRef);
@@ -743,16 +746,21 @@ function createGuildHandlers(deps) {
             if (chatReports.dedupeActive(snapData(ddSnap), now)) throw fail('already-exists', 'Already reported');
             const plan = chatReports.planReportRate(snapData(rateSnap), now);
             if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
-            const tu = snapData(targetSnap) || {};
+            const tu = snapData(targetSnap);
+            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
+            // Keep the rate charge for a refused attempt. No report,
+            // dedupe marker or notification is written.
+            if (!tu) { unavailable = true; return; }
             const ref = db.collection('reports').doc();
             reportId = ref.id;
-            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
             t.set(ddRef, chatReports.dedupeRow(uid, now, expireAt(now + 24 * 60 * 60 * 1000 + 60000)));
             t.set(ref, chatReports.baseReport({
                 reportedUid: target, reportedName: safeUsername(tu),
                 reporterUid: uid, reporterName: safeUsername(u), reason: reason, note: chatReports.cleanNote(data.note),
             }, now, stamp()));
+            t.set(db.collection('admin_notifications').doc(), chatReports.notification({ source: 'profile', reason: reason }, ref.id, stamp()));
         });
+        if (unavailable) throw fail('failed-precondition', 'This report could not be submitted. Please try again later.');
         return { reported: true, reportId: reportId };
     }
 

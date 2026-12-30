@@ -106,14 +106,15 @@ const GLOBAL_DOC = '_global';
 function hourOf(ms) { return Math.floor(ms / HOUR_MS); }
 
 function buildDigestEmail(n, hour) {
+    const count = n + (n === 1 ? ' more report' : ' more reports');
     const lines = [
-        n + ' more reports, see the queue.',
+        count + ', see the queue.',
         'Individual alert emails are paused for this hour because the alert limit was reached.',
         'Admin queue: ' + ADMIN_QUEUE_LINK,
     ];
     return {
         to: MAIL_TO,
-        subject: 'Report digest: ' + n + ' more reports',
+        subject: 'Report digest: ' + count,
         text: lines.join('\n'),
         html: '<div style="font-family:sans-serif">' + lines.map(function (l) { return '<p>' + escHtml(l) + '</p>'; }).join('') + '</div>',
         hour: hour,
@@ -130,8 +131,8 @@ function createReportAlerts(deps) {
 
     // Returns { sent: true } or { sent: false, reason }.
     // Caps: 5 alert emails per reporter per day and 20 per hour overall.
-    // Past a cap the report is counted for that hour's digest, and at most one
-    // digest email goes out per hour. Counters move in one transaction with
+    // Past a cap the report is counted for that hour's digest. The first report
+    // of a later hour sends that hour's digest with the final count. Counters move in one transaction with
     // the per-report marker. A failed send is recorded and not retried.
     async function onReportCreated(event) {
         const snap = event && event.data;
@@ -183,10 +184,6 @@ function createReportAlerts(deps) {
                 sends.push({ kind: 'alert' });
             } else if (next.digestHour === hour) {
                 next.digestCount += 1;
-                if (!next.digestSent) {
-                    next.digestSent = true;
-                    sends.push({ kind: 'digest', n: next.digestCount, hour: hour });
-                }
             }
             t.set(stateRef, { status: status, atMs: now });
             t.set(globalRef, next);
