@@ -48,7 +48,12 @@ const DEFAULT_BUCKET = process.env.BQ_DEFAULT_BUCKET || 'bitcoin-education-archi
 const BACKUP_BUCKET = process.env.BQ_BACKUP_BUCKET || (PROJECT + '-backups');
 const SNAPSHOT_BUCKET = process.env.BQ_KILLSWITCH_EXPORT_BUCKET || 'bitcoin-education-archive-killswitch-exports';
 // Set BQ_DEPLOYER_SA to the deploy identity's email when printing commands.
-const DEPLOYER = process.env.BQ_DEPLOYER_SA || '<deployer-sa-email>';
+// The deployer is pinned per project: live rufus2-deploy, staging staging-tester.
+const PINNED_DEPLOYERS = {
+    'bitcoin-education-archive': 'rufus2-deploy@bitcoin-education-archive.iam.gserviceaccount.com',
+    'bitcoin-quest-staging': 'staging-tester@bitcoin-quest-staging.iam.gserviceaccount.com',
+};
+const DEPLOYER = process.env.BQ_DEPLOYER_SA || PINNED_DEPLOYERS[PROJECT] || '<deployer-sa-email>';
 const NEVER_DEPLOY = ['adminApproveFactionPayout'];
 
 // Lowest risk first. Wallet-paying functions go last.
@@ -61,6 +66,7 @@ const BATCHES = [
     { name: 'gen2 schedules + referral/X triggers', fns: ['scheduleRaidBoss', 'scheduleRaidBossCatchup', 'refreshHotTopics', 'tweetSatoshisFavor', 'onUserReferral', 'payQualifiedReferrals'] },
     { name: 'gen1 hot topics, Strava, referral callables', fns: ['refreshHotTopicsHttp', 'refreshHotTopicsForce', 'stravaAuth', 'syncStravaWalks', 'verifyReferral', 'registerReferral'] },
     { name: 'account security: TOTP, username, email change, delete', fns: ['totpSetup', 'totpVerify', 'totpCheck', 'totpDisable', 'totpStepUp', 'regenerateRecoveryCodes', 'recordKnownPhoneFactor', 'adminResetSecondFactor', 'setUsername', 'prepareEmailChange', 'syncEmailChange', 'confirmAccountLink', 'deleteAccount'] },
+    { name: 'cipher rolls and proofs (gen1)', fns: ['getCipherRollCommitments', 'getCipherOpenProof', 'adminListCipherWins', 'decryptCipher', 'adminMarkCipherWinPaid'] },
     { name: 'wallet / NWC (last)', fns: ['getFaucetStats', 'confirmTipSent', 'adminResolveCipherSatsClaim', 'resetLightningAddressOnce', 'claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'tctvDripTick'] },
 ];
 
