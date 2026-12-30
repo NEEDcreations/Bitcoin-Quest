@@ -14256,11 +14256,35 @@ function openWithdrawalAddress(opts) {
     });
 }
 
-function _callResetLightning(addr, proofId) {
-    var token = '';
+function _lnTurnstileToken() {
     var tsEl = document.querySelector('#lnAddrTurnstile [name="cf-turnstile-response"]');
-    if (tsEl) token = tsEl.value || '';
-    if (!token) return Promise.resolve({ ok: false, error: 'Security check pending — please wait a moment and try again.', code: 'turnstile' });
+    return tsEl ? (tsEl.value || '') : '';
+}
+
+// The server only accepts this change within five minutes of a sign-in.
+function _callResetLightning(addr, proofId) {
+    var pending = { ok: false, error: 'Security check pending — please wait a moment and try again.', code: 'turnstile' };
+    if (!_lnTurnstileToken()) return Promise.resolve(pending);
+    // Red Team: the Nostr/Lightning reauth choices can sign in a different
+    // account. Remember who started, and stop if the signed-in account changed.
+    var startedUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+    var signedInReady = typeof window.reauthForSensitiveAction === 'function'
+        ? window.reauthForSensitiveAction('changing your Lightning Address')
+        : Promise.resolve(true);
+    return signedInReady.then(function (ready) {
+        if (!ready) return { ok: false, error: 'Sign in again, then try this.', code: 'reauth' };
+        var nowUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+        if (!startedUid || nowUid !== startedUid) {
+            return { ok: false, error: 'The signed-in account changed. Sign in again, then try this.', code: 'account-changed' };
+        }
+        // The check can expire while the sign-in window is open.
+        var token = _lnTurnstileToken();
+        if (!token) return pending;
+        return _sendResetLightning(addr, proofId, token);
+    });
+}
+
+function _sendResetLightning(addr, proofId, token) {
     var appCheckReady;
     try {
         appCheckReady = (typeof window._btcAppCheckForClaim === 'function')

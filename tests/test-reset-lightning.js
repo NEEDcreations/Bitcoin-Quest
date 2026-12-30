@@ -101,11 +101,12 @@ function memDb(initial) {
 
 const admin = { firestore: { FieldValue: { serverTimestamp: function () { return { ts: 1 }; } } } };
 
-function signedIn(uid) {
+function signedIn(uid, ageSec) {
     return {
         auth: {
             uid: uid,
             token: {
+                auth_time: Math.floor(Date.now() / 1000) - (ageSec || 0),
                 email_verified: true,
                 firebase: { sign_in_provider: 'google.com' },
             },
@@ -287,6 +288,94 @@ queue.push(test('a first write of a missing user doc stamps created from Auth ti
     assert.strictEqual(mem.store['users/user1'].lightningAddress, 'fresh@blink.sv');
     assert.strictEqual(mem.store['users/user1'].lightning, 'fresh@blink.sv');
     assert.strictEqual(mem.store['users/user1'].created._ms, april);
+}));
+
+queue.push(test('an old sign-in is refused before the authenticator step and any lookup', async function () {
+    const mem = memDb({
+        'users/user1': { lightningAddress: 'old@dead.example', emailVerified: true, providers: ['google.com'] },
+    });
+    let stepUps = 0;
+    let lookups = 0;
+    const nowSec = 2000000000;
+    const api = createResetHandlers({
+        db: mem.db,
+        admin: admin,
+        verifyTurnstile: async function () { return true; },
+        requireSecondFactor: async function () { stepUps++; },
+        resolveLnurlInvoice: async function (opts) {
+            lookups++;
+            if (opts.address === 'old@dead.example') throw new Error('gone');
+            return { pr: 'lnbc', domain: 'blink.sv' };
+        },
+        nowSec: function () { return nowSec; },
+    }).resetLightningAddressOnce;
+    const at = function (authTime) {
+        const c = signedIn('user1');
+        if (authTime === undefined) delete c.auth.token.auth_time;
+        else c.auth.token.auth_time = authTime;
+        return c;
+    };
+    const body = { lightningAddress: 'new@blink.sv', turnstileToken: 'ok' };
+    for (const authTime of [nowSec - 301, nowSec + 60, undefined, 'soon']) {
+        await assert.rejects(api(body, at(authTime)), function (e) {
+            return e.code === 'failed-precondition' && /Sign in again/.test(e.message);
+        });
+    }
+    assert.strictEqual(stepUps, 0);
+    assert.strictEqual(lookups, 0);
+    assert.strictEqual(mem.writes.length, 0);
+    const out = await api(body, at(nowSec - 300));
+    assert.strictEqual(out.ok, true);
+    assert.strictEqual(stepUps, 1);
+}));
+
+queue.push(test('signed-out and guest callers are refused before the authenticator step', async function () {
+    const mem = memDb({});
+    let stepUps = 0;
+    const api = createResetHandlers({
+        db: mem.db,
+        admin: admin,
+        verifyTurnstile: async function () { return true; },
+        requireSecondFactor: async function () { stepUps++; },
+    }).resetLightningAddressOnce;
+    const guest = signedIn('user1');
+    guest.auth.token.firebase.sign_in_provider = 'anonymous';
+    await assert.rejects(api({}, {}), function (e) { return e.code === 'unauthenticated'; });
+    await assert.rejects(api({}, guest), function (e) { return e.code === 'permission-denied'; });
+    assert.strictEqual(stepUps, 0);
+}));
+
+queue.push(test('the page asks for a recent sign-in, then reads the security check again', async function () {
+    const src = fs.readFileSync(path.join(root, 'ranking.js'), 'utf8');
+    const from = src.indexOf('function _lnTurnstileToken()');
+    const to = src.indexOf('function _sendResetLightning(');
+    assert.ok(from > 0 && to > from);
+    async function run(tokens, ready) {
+        const seen = { asked: 0, sent: [] };
+        const win = { reauthForSensitiveAction: async function () { seen.asked++; return ready; } };
+        const authObj = { currentUser: { uid: 'user1' } };
+        if (tokens.switchAccount) win.reauthForSensitiveAction = async function () { seen.asked++; authObj.currentUser = { uid: 'user2' }; return ready; };
+        const doc = { querySelector: function () { return { value: tokens.shift() }; } };
+        const send = function (addr, proof, token) { seen.sent.push([addr, proof, token]); return { ok: true }; };
+        const call = new Function('window', 'document', 'auth', '_sendResetLightning', src.slice(from, to) + '; return _callResetLightning;')(win, doc, authObj, send);
+        seen.out = await call('new@blink.sv', 'p1');
+        return seen;
+    }
+    const good = await run(['a', 'b'], true);
+    assert.deepStrictEqual(good.sent, [['new@blink.sv', 'p1', 'b']]);
+    const cancelled = await run(['a', 'b'], false);
+    assert.strictEqual(cancelled.out.code, 'reauth');
+    assert.strictEqual(cancelled.sent.length, 0);
+    const expired = await run(['a', ''], true);
+    assert.strictEqual(expired.out.code, 'turnstile');
+    assert.strictEqual(expired.sent.length, 0);
+    const early = await run([''], true);
+    assert.strictEqual(early.asked, 0);
+    const switchedTokens = ['a', 'b'];
+    switchedTokens.switchAccount = true;
+    const switched = await run(switchedTokens, true);
+    assert.strictEqual(switched.out.code, 'account-changed');
+    assert.strictEqual(switched.sent.length, 0);
 }));
 
 queue.push(test('rules deny client address edits once one is saved, and the reset doc is server-only', function () {
