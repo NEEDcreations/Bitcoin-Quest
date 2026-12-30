@@ -10,6 +10,7 @@ const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const giftingSrc = fs.readFileSync(path.join(root, 'gifting.js'), 'utf8');
+const seasonalSrc = fs.readFileSync(path.join(root, 'seasonal-themes.js'), 'utf8');
 
 let passed = 0;
 let failed = 0;
@@ -34,7 +35,19 @@ MockOsc.prototype.connect = function () {};
 MockOsc.prototype.start = function () { this.ctx.started++; };
 MockOsc.prototype.stop = function () { this._bqStopped = true; };
 MockOsc.prototype.disconnect = function () {};
-function MockAC() { this.currentTime = 0; this.state = 'running'; this.destination = {}; this.started = 0; this.oscs = []; }
+function MockParam() { return { value: 0, setValueAtTime: function () {}, linearRampToValueAtTime: function () {}, exponentialRampToValueAtTime: function () {}, cancelScheduledValues: function () {} }; }
+function MockSource() { this.buffer = null; }
+MockSource.prototype.connect = function () {};
+MockSource.prototype.start = function () {};
+MockSource.prototype.stop = function () {};
+function MockFilter() { this.type = ''; this.frequency = MockParam(); this.Q = MockParam(); }
+MockFilter.prototype.connect = function () {};
+function MockAC() { this.currentTime = 0; this.state = 'running'; this.destination = {}; this.sampleRate = 22050; this.started = 0; this.oscs = []; }
+// The unlock sound and gift chime start with noise bursts (createBuffer), so the
+// mock needs the buffer, source and filter nodes or the sound throws before any oscillator.
+MockAC.prototype.createBuffer = function (channels, length) { return { getChannelData: function () { return new Float32Array(length); } }; };
+MockAC.prototype.createBufferSource = function () { return new MockSource(); };
+MockAC.prototype.createBiquadFilter = function () { return new MockFilter(); };
 MockAC.prototype.createOscillator = function () { const o = new MockOsc(this); this.oscs.push(o); return o; };
 MockAC.prototype.createGain = function () { return new MockGain(); };
 MockAC.prototype.resume = function () { this.state = 'running'; };
@@ -82,8 +95,10 @@ function makeEnv(initial) {
     vm.runInContext(giftingSrc.slice(s, e) +
         '\nwindow._t = { unlock: _playUnlockSound, gift: _playGiftChime, toggle: _toggleAppSound, paint: _paintSoundBtn, button: _soundButton };', sandbox);
 
-    const seasonal = require(path.join(root, 'seasonal-themes.js'));
-    return { store, els, sandbox, t: sandbox._t, seasonal };
+    // Load seasonal-themes.js inside this sandbox so the Christmas music reads
+    // this env's localStorage and window.audioEnabled (Node has neither global).
+    vm.runInContext(seasonalSrc, sandbox);
+    return { store, els, sandbox, t: sandbox._t, seasonal: sandbox.BQSeasonalThemes };
 }
 
 function button(env, id) {
