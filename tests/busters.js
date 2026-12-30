@@ -711,9 +711,9 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     var swVersion = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
     assert.ok(html.includes('tctv-watch.js?v=20261230_v2898'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
-    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_r2'));
-    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_r2'));
-    assert.ok(html.includes('tctv-originals.js?v=20261230_ch22_r2'));
+    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_signed'));
+    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_signed'));
+    assert.ok(html.includes('tctv-originals.js?v=20261230_ch22_signed'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
     assert.ok(html.includes('tctv-chrome.js?v=20261220_v2873'));
     assert.ok(!html.includes('tctv-watch.js?v=20261102_v2464'));

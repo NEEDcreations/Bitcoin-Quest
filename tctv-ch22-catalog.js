@@ -18,8 +18,8 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.mp4",
-            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.en.vtt",
+            hosted: true,
+            captionsLang: "en",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
@@ -37,8 +37,8 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.mp4",
-            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.en.vtt",
+            hosted: true,
+            captionsLang: "en",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
@@ -56,8 +56,8 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.mp4",
-            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.en.vtt",
+            hosted: true,
+            captionsLang: "en",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
@@ -75,8 +75,8 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.mp4",
-            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.en.vtt",
+            hosted: true,
+            captionsLang: "en",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
@@ -94,8 +94,8 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.mp4",
-            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.en.vtt",
+            hosted: true,
+            captionsLang: "en",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
@@ -744,6 +744,9 @@
 
     function playbackSource(entry) {
         if (!entry || entry.rightsPending || !entry.id) return '';
+        // Hosted Originals carry hosted: true. Their file keys live only on the
+        // server; the player gets signed URLs from getCh22MediaUrl at play time.
+        if (entry.hosted === true) return 'r2';
         return isMediaUrl(entry.mediaUrl, '.mp4') ? 'r2' : '';
     }
 

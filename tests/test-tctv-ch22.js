@@ -10,15 +10,49 @@ function read(rel) { return fs.readFileSync(path.join(root, rel), 'utf8'); }
 
 let passed = 0;
 let failed = 0;
+const pendingTests = [];
 function test(name, fn) {
     try {
-        fn();
+        const r = fn();
+        if (r && typeof r.then === 'function') {
+            pendingTests.push(r.then(function () { console.log('✅ ' + name); passed++; }, function (err) { console.log('❌ ' + name + ': ' + err.message); failed++; }));
+            return;
+        }
         console.log('✅ ' + name);
         passed++;
     } catch (err) {
         console.log('❌ ' + name + ': ' + err.message);
         failed++;
     }
+}
+function flush() { return new Promise(function (resolve) { setImmediate(resolve); }); }
+// Signed-link stub for getCh22MediaUrl: returns links on random-looking keys.
+const signedCalls = [];
+function signedStub(opts) {
+    opts = opts || {};
+    return {
+        functions: function () {
+            return {
+                httpsCallable: function (name) {
+                    return function (data) {
+                        signedCalls.push({ name: name, data: data });
+                        if (name !== 'getCh22MediaUrl') return Promise.resolve({ data: { access: 'premium' } });
+                        if (opts.deny) return Promise.reject(Object.assign(new Error('denied'), { code: 'permission-denied' }));
+                        const n = String(parseInt(String(data.videoId).slice(-2), 10) || 0);
+                        const hex = (n.toString(16) + 'abcdef').slice(0, 1).repeat(32);
+                        const exp = Math.floor(Date.now() / 1000) + 900;
+                        const sig = 'c'.repeat(64);
+                        return Promise.resolve({ data: {
+                            videoId: data.videoId,
+                            mediaUrl: 'https://media.bitcoineducation.quest/o/' + hex + '.mp4?exp=' + exp + '&sig=' + sig,
+                            captionsVtt: 'https://media.bitcoineducation.quest/o/' + hex + '.vtt?exp=' + exp + '&sig=' + sig,
+                            expiresAtMs: exp * 1000
+                        } });
+                    };
+                }
+            };
+        }
+    };
 }
 
 const tv = read('timechain-tv.js');
@@ -245,8 +279,8 @@ test('deep links can resolve bq-originals as station 22', function () {
 
 test('sw.js is untouched (Rufus assigns SW versions) and the new scripts are loaded', function () {
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_r2'));
-    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_r2'));
+    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_signed'));
+    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_signed'));
     // Catalog loads before the channel script.
     assert.ok(html.indexOf('tctv-ch22-catalog.js') < html.indexOf('tctv-bq-originals-channel.js'));
     assert.ok(/const CACHE_NAME = 'btc-archive-v\d+'/.test(sw));
@@ -360,21 +394,23 @@ test('the five new Originals are listed with their titles and durations', functi
         assert.strictEqual(e.rightsPending, false);
         assert.strictEqual(e.aspect, '16:9');
     });
-    const uploaded = added.filter(function (e) { return e.mediaUrl; });
+    const uploaded = added.filter(function (e) { return e.hosted === true; });
     assert.strictEqual(uploaded.length, 5);
     const client = require(path.join(root, 'tctv-originals.js'));
     const server = require(path.join(root, 'functions/src/tctvOriginals.js'));
     const gate = require(path.join(root, 'functions/src/tctvCh22Gate.js'));
     uploaded.forEach(function (e) {
         assert.strictEqual(e.streamUid, '');
-        assert.ok(e.mediaUrl.startsWith('https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-'));
-        assert.ok(e.mediaUrl.endsWith('.mp4'));
-        assert.strictEqual(e.captionsVtt, e.mediaUrl.slice(0, -4) + '.en.vtt');
+        // Signed links: the catalog keeps no media or caption URLs (keys live server-side).
+        assert.strictEqual(e.mediaUrl, undefined);
+        assert.strictEqual(e.captionsVtt, undefined);
+        assert.strictEqual(e.captionsLang, 'en');
         [client, server].forEach(function (allow) {
             const o = allow.list().find(function (x) { return x.id === e.id; });
             assert.ok(o, e.id + ' is allowed for watch credit');
-            assert.strictEqual(o.mediaUrl, e.mediaUrl);
-            assert.strictEqual(o.captionsVtt, e.captionsVtt);
+            assert.strictEqual(o.mediaUrl, undefined);
+            assert.strictEqual(o.captionsVtt, undefined);
+            assert.strictEqual(o.hosted, true);
             assert.strictEqual(o.durationSeconds, e.durationSeconds);
             assert.strictEqual(o.rights, 'BQ');
         });
@@ -386,7 +422,7 @@ test('the five new Originals are listed with their titles and durations', functi
         assert.strictEqual(credit.allowed, true, e.id + ': ' + credit.reason);
         assert.strictEqual(gate.ch22CreditCheck({ station: 'bq-originals', videoId: e.id, nowMs: nowMs, access: 'premium' }).allowed, false);
     });
-    assert.strictEqual(new Set(uploaded.map(function (e) { return e.mediaUrl; })).size, 5);
+    assert.strictEqual(new Set(uploaded.map(function (e) { return e.id; })).size, 5);
 });
 
 test('the built-in catalog retains older entries and plays only hosted videos', function () {
@@ -406,7 +442,7 @@ test('the built-in catalog retains older entries and plays only hosted videos', 
         assert.strictEqual(c.aspect, '9:16');
     });
     assert.deepStrictEqual(Array.from(cat.playable(), function (e) { return e.id; }),
-        Array.from(all).filter(function (e) { return e.mediaUrl && !e.rightsPending; }).map(function (e) { return e.id; }));
+        Array.from(all).filter(function (e) { return (e.hosted === true || e.mediaUrl) && !e.rightsPending; }).map(function (e) { return e.id; }));
     cat.playable().forEach(function (e) {
         assert.strictEqual(cat.playbackSource(e), 'r2');
         assert.strictEqual(cat.playbackId(e), e.id);
@@ -429,11 +465,12 @@ test('the built-in catalog retains older entries and plays only hosted videos', 
     assert.strictEqual(pending.join(','), 'YL-1,yellow-style-meme-short');
 });
 
-test('the channel plays five hosted Originals and never YouTube', function () {
+test('the channel plays five hosted Originals and never YouTube', async function () {
     const dom = channelDom();
     const api = loadCatalog();
     const client = require(path.join(root, 'tctv-originals.js'));
     const sb = loadApi({ currentUser: { premium: { active: true } }, catalogApi: api, originals: client.list(), document: dom });
+    sb.firebase = signedStub();
     const videos = sb._tctvCh22.originalsAsVideos();
     assert.strictEqual(videos.length, 5);
     assert.deepStrictEqual(Array.from(videos, function (v) { return v.catalogId; }).sort(), EXPECTED_ORIGINALS.map(function (e) { return e[0]; }));
@@ -445,10 +482,12 @@ test('the channel plays five hosted Originals and never YouTube', function () {
     const played = new Set();
     sb._tctvCh22.onTune(null, null, false);
     for (let i = 0; i < 5; i++) {
+        await flush(); await flush();
         const media = dom.nodes['tctv-player'];
         assert.strictEqual(media.tagName, 'VIDEO');
-        const e = videos.find(function (v) { return v.mediaUrl === media.src; });
-        assert.ok(e, media.src);
+        const e = videos.find(function (v) { return v.id === sb._tctvCurrentVideoId; });
+        assert.ok(e, sb._tctvCurrentVideoId);
+        assert.ok(/^https:\/\/media\.bitcoineducation\.quest\/o\/[0-9a-f]{32}\.mp4\?exp=[0-9]+&sig=[0-9a-f]{64}$/.test(media.src), media.src);
         assert.strictEqual(media.controls, true);
         assert.strictEqual(media.playsInline, true);
         assert.strictEqual(media.crossOrigin, 'anonymous');
@@ -457,7 +496,7 @@ test('the channel plays five hosted Originals and never YouTube', function () {
         assert.strictEqual(track.tagName, 'TRACK');
         assert.strictEqual(track.kind, 'captions');
         assert.strictEqual(track.srclang, 'en');
-        assert.strictEqual(track.src, e.captionsVtt);
+        assert.ok(/^https:\/\/media\.bitcoineducation\.quest\/o\/[0-9a-f]{32}\.vtt\?exp=[0-9]+&sig=[0-9a-f]{64}$/.test(track.src), track.src);
         media.emit('loadedmetadata');
         assert.strictEqual(track.track.mode, 'showing');
         media.currentTime = 42;
@@ -476,6 +515,7 @@ test('the channel plays five hosted Originals and never YouTube', function () {
         assert.strictEqual(media.src, undefined);
     }
     assert.strictEqual(played.size, 5);
+    assert.deepStrictEqual(signedCalls.filter(function (c) { return c.name === 'getCh22MediaUrl'; }).length >= 5, true);
     assert.ok(!ch22.includes('videodelivery') && !ch22.includes('youtube.com/embed') && !ch22.includes('youtube-nocookie'));
 
     const locked = channelDom();
@@ -487,7 +527,7 @@ test('the channel plays five hosted Originals and never YouTube', function () {
 
 test('with no hosted entries the channel shows the coming soon card, including for a stale YouTube list', function () {
     const cat = loadCatalog();
-    cat.ENTRIES.forEach(function (e) { e.streamUid = ''; delete e.mediaUrl; });
+    cat.ENTRIES.forEach(function (e) { e.streamUid = ''; delete e.mediaUrl; e.hosted = false; });
     const stale = cat.list().filter(function (e) { return e.youtubeId; }).map(function (e) {
         return { id: e.youtubeId, source: 'youtube', youtubeId: e.youtubeId, streamUid: '' };
     });
@@ -550,5 +590,7 @@ test('an ended YouTube or Stream event is detected so the shuffle can advance', 
     assert.strictEqual(ended(''), false);
 });
 
-console.log('\n' + passed + ' passed, ' + failed + ' failed');
-process.exit(failed > 0 ? 1 : 0);
+Promise.all(pendingTests).then(function () {
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    process.exit(failed > 0 ? 1 : 0);
+});

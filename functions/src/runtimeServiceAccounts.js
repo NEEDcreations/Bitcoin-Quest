@@ -104,6 +104,8 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     syncEmailChange: { id: 'fn-sync-email-change', extra: ['auth'] },
     syncStravaWalks: { id: 'fn-sync-strava-walks', extra: [] },
     tctvDripTick: { id: 'fn-tctv-drip-tick', extra: ['auth'] },
+    // Signs Channel 22 media links with CH22_MEDIA_HMAC_SECRET; Firestore reads only.
+    getCh22MediaUrl: { id: 'fn-get-ch22-media-url', extra: [] },
     totpCheck: { id: 'fn-totp-check', extra: ['auth'] },
     totpDisable: { id: 'fn-totp-disable', extra: ['auth'] },
     totpSetup: { id: 'fn-totp-setup', extra: ['auth'] },
