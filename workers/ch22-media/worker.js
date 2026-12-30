@@ -14,6 +14,7 @@ const ALLOWED_ORIGINS = [
     'https://bitcoineducation.quest',
     'https://www.bitcoineducation.quest',
     'https://bq-staging.pages.dev',
+    'https://dev.bitcoineducation.quest',
 ];
 const TYPES = { mp4: 'video/mp4', vtt: 'text/vtt; charset=utf-8', srt: 'application/x-subrip; charset=utf-8' };
 

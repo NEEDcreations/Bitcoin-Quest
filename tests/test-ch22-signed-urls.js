@@ -322,11 +322,24 @@ test('no public static file contains an Originals media URL or object key', func
     const ignore = fs.readFileSync(path.join(root, 'firebase.json'), 'utf8');
     assert.ok(ignore.includes('"functions/**"'));
     const offenders = [];
-    fs.readdirSync(root).forEach(function (name) {
-        if (!/\.(js|html|json|txt|xml)$/.test(name)) return;
-        const s = fs.readFileSync(path.join(root, name), 'utf8');
-        if (/media\.bitcoineducation\.quest\/originals\//.test(s) || /bitcoin-quest-originals-0[1-5]/.test(s) || /media\.bitcoineducation\.quest\/o\/[0-9a-f]{32}/.test(s)) offenders.push(name);
-    });
+    // Server-only and non-hosted folders (see firebase.json).
+    const privateDirs = ['functions', 'workers', 'tests', 'docs'];
+    function scan(dir) {
+        fs.readdirSync(path.join(root, dir), { withFileTypes: true }).forEach(function (entry) {
+            const name = dir ? dir + '/' + entry.name : entry.name;
+            if (entry.isDirectory()) {
+                if (!dir && privateDirs.indexOf(entry.name) !== -1) return;
+                if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.oss-scanner') return;
+                scan(name);
+                return;
+            }
+            if (!/\.(js|html|json|txt|xml)$/.test(name)) return;
+            if (!fs.statSync(path.join(root, name)).isFile()) return;
+            const s = fs.readFileSync(path.join(root, name), 'utf8');
+            if (/media\.bitcoineducation\.quest\/originals\//.test(s) || /bitcoin-quest-originals-0[1-5]/.test(s) || /media\.bitcoineducation\.quest\/o\/[0-9a-f]{32}/.test(s)) offenders.push(name);
+        });
+    }
+    scan('');
     assert.deepStrictEqual(offenders, []);
     ['tctv-originals.js', 'tctv-ch22-catalog.js', 'tctv-bq-originals-channel.js'].forEach(function (f) {
         const s = fs.readFileSync(path.join(root, f), 'utf8');
@@ -345,6 +358,57 @@ test('rekey script plans 15 copies to distinct random keys and is dry by default
     assert.strictEqual(Object.keys(p.items).length, 5);
     const src = fs.readFileSync(path.join(root, 'functions/scripts/ch22-media-rekey.js'), 'utf8');
     assert.ok(!/object['"\s,]+delete|r2 object delete/.test(src), 'script never deletes');
+});
+
+test('worker: both staging origins are allowed, unknown origins are not', async function () {
+    for (const origin of ['https://bq-staging.pages.dev', 'https://dev.bitcoineducation.quest']) {
+        const r = await wfetch(signedNow('o/' + '3'.repeat(32) + '.vtt'), { headers: { Origin: origin } });
+        assert.strictEqual(r.status, 200);
+        assert.strictEqual(r.headers.get('Access-Control-Allow-Origin'), origin);
+        const pre = await wfetch('https://media.bitcoineducation.quest/' + KEY, { method: 'OPTIONS', headers: { Origin: origin } });
+        assert.strictEqual(pre.status, 204);
+        assert.strictEqual(pre.headers.get('Access-Control-Allow-Origin'), origin);
+    }
+    const bad = await wfetch(signedNow(KEY), { headers: { Origin: 'https://dev.bitcoineducation.quest.example.com' } });
+    assert.strictEqual(bad.headers.get('Access-Control-Allow-Origin'), null);
+});
+
+test('rekey script refuses every map output path inside the repo root', function () {
+    const os = require('os');
+    const rk = require('../functions/scripts/ch22-media-rekey.js');
+    const refused = [
+        root,
+        root + path.sep,
+        path.join(root, 'map.json'),
+        path.join(root, '..map.json'),
+        path.join(root, 'assets', 'nested', 'map.json'),
+        path.join(root, 'functions', 'map.json'),
+        path.join(root, 'functions', '..', 'map.json'),
+        root + '/../' + path.basename(root) + '/map.json'
+    ];
+    refused.forEach(function (p) {
+        assert.throws(function () { rk.checkOutputPath(p); }, /--out must be outside the repo/, p);
+    });
+    assert.throws(function () { rk.checkOutputPath('map.json'); }, /absolute path/);
+    assert.throws(function () { rk.checkOutputPath(''); }, /absolute path/);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch22-outpath-test-'));
+    try {
+        const outside = path.join(tmp, 'map.json');
+        assert.strictEqual(rk.checkOutputPath(outside), outside);
+        assert.strictEqual(rk.checkOutputPath(root + '-private-map.json'), root + '-private-map.json');
+
+        const dirLink = path.join(tmp, 'repo-link');
+        fs.symlinkSync(root, dirLink, 'dir');
+        assert.throws(function () { rk.checkOutputPath(dirLink); }, /--out must be outside the repo/);
+        assert.throws(function () { rk.checkOutputPath(path.join(dirLink, 'assets', 'map.json')); }, /--out must be outside the repo/);
+        const dangling = path.join(tmp, 'dangling-link');
+        fs.symlinkSync(path.join(root, 'ch22-test-nonexistent-map.json'), dangling);
+        assert.throws(function () { rk.checkOutputPath(dangling); }, /--out must be outside the repo/);
+
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 });
 
 Promise.all(pending).then(function () {

@@ -63,6 +63,49 @@ async function uploadMap(map, projectId) {
     console.log('Wrote premium_config/tctv_ch22_media' + (projectId ? ' (' + projectId + ')' : ''));
 }
 
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+function isInside(root, target) {
+    const rel = path.relative(root, target);
+    return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
+}
+
+// Resolve symlinks in existing parts of a path, including a dangling final link.
+function canonicalPath(input, depth) {
+    depth = depth || 0;
+    if (depth > 40) throw new Error('too many symlinks in output path');
+    const abs = path.resolve(input);
+    let current = path.parse(abs).root;
+    const segments = abs.slice(current.length).split(path.sep).filter(Boolean);
+    for (let i = 0; i < segments.length; i++) {
+        const next = path.join(current, segments[i]);
+        let st;
+        try {
+            st = fs.lstatSync(next);
+        } catch (e) {
+            if (e.code === 'ENOENT') return path.join.apply(path, [next].concat(segments.slice(i + 1)));
+            throw e;
+        }
+        if (st.isSymbolicLink()) {
+            const target = path.resolve(current, fs.readlinkSync(next));
+            return canonicalPath(path.join.apply(path, [target].concat(segments.slice(i + 1))), depth + 1);
+        }
+        current = next;
+    }
+    return current;
+}
+
+function checkOutputPath(out) {
+    if (!out || !path.isAbsolute(out)) throw new Error('--apply needs --out <absolute path outside the repo>');
+    const resolved = path.resolve(out);
+    const real = canonicalPath(resolved);
+    const realRoot = canonicalPath(REPO_ROOT);
+    if (isInside(REPO_ROOT, resolved) || isInside(realRoot, real) || isInside(REPO_ROOT, real) || isInside(realRoot, resolved)) {
+        throw new Error('--out must be outside the repo');
+    }
+    return resolved;
+}
+
 async function main() {
     const argv = process.argv.slice(2);
     const apply = argv.indexOf('--apply') !== -1;
@@ -76,8 +119,7 @@ async function main() {
         return;
     }
     if (!out || !path.isAbsolute(out)) throw new Error('--apply needs --out <absolute path outside the repo>');
-    const repo = path.resolve(__dirname, '..');
-    if (path.resolve(out).indexOf(repo + path.sep) === 0) throw new Error('--out must be outside the repo');
+    checkOutputPath(out);
     const p = plan();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch22-rekey-'));
     for (const c of p.copies) {
@@ -98,4 +140,4 @@ if (require.main === module) {
     main().catch(function (e) { console.error(e && e.message || e); process.exit(1); });
 }
 
-module.exports = { plan, SOURCES, PARTS };
+module.exports = { plan, SOURCES, PARTS, checkOutputPath };
