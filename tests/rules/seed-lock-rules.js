@@ -58,9 +58,9 @@ const parts = emu.split(':');
             await setDoc(doc(db, 'users', 'carouid'), { username: 'carol' });
             await setDoc(doc(db, 'dm_conversations', convoId), { participants: ['aliceuid', 'bobuid1'] });
             await setDoc(doc(db, 'dm_conversations', 'aliceuid_daveuid1'), { participants: ['aliceuid', 'daveuid1'], lastMessage: 'yo', lastSenderUid: 'daveuid1' });
-            await setDoc(doc(db, 'global_chat', 'bobmsg01'), { uid: 'bobuid1', name: 'bobby', text: 'hi', ts: 1 });
-            await setDoc(doc(db, 'global_chat', 'alicemsg1'), { uid: 'aliceuid', name: 'alice', text: 'hello', ts: 1 });
-            await setDoc(doc(db, 'global_chat', 'alicemsg2'), { uid: 'aliceuid', name: 'alice', text: '[blocked: possible seed phrase]', ts: 1, seedBlocked: true });
+            await setDoc(doc(db, 'global_chat', 'bobmsg01xxxxxxxxxxxx'), { uid: 'bobuid1', name: 'bobby', text: 'hi', ts: 1 });
+            await setDoc(doc(db, 'global_chat', 'alicemsg1xxxxxxxxxxx'), { uid: 'aliceuid', name: 'alice', text: 'hello', ts: 1 });
+            await setDoc(doc(db, 'global_chat', 'alicemsg2xxxxxxxxxxx'), { uid: 'aliceuid', name: 'alice', text: '[blocked: possible seed phrase]', ts: 1, seedBlocked: true });
             await setDoc(doc(db, 'account_locks', 'bobuid1'), { locked: true, reason: 'seed_phrase', lockedBy: 'system' });
         });
         const alice = env.authenticatedContext('aliceuid', pw).firestore();
@@ -69,16 +69,16 @@ const parts = emu.split(':');
         function chat(db, id, uid, name) {
             return setDoc(doc(db, 'global_chat', id), { uid: uid, name: name, text: 'gm', ts: serverTimestamp(), isNachoAuto: false });
         }
-        await expect('unlocked user posts in global chat', function () { return chat(alice, 'a1', 'aliceuid', 'alice'); }, true);
-        await expect('locked user posts in global chat', function () { return chat(bob, 'b1', 'bobuid1', 'bobby'); }, false);
+        await expect('unlocked user posts in global chat', function () { return chat(alice, 'a1aaaaaaaaaaaaaaaaaa', 'aliceuid', 'alice'); }, true);
+        await expect('locked user posts in global chat', function () { return chat(bob, 'b1bbbbbbbbbbbbbbbbbb', 'bobuid1', 'bobby'); }, false);
         await expect('locked user edits own chat message', function () {
-            return updateDoc(doc(bob, 'global_chat', 'bobmsg01'), { text: 'edited', editCount: 1, edited: true });
+            return updateDoc(doc(bob, 'global_chat', 'bobmsg01xxxxxxxxxxxx'), { text: 'edited', editCount: 1, edited: true });
         }, false);
         await expect('unlocked user edits own chat message', function () {
-            return updateDoc(doc(alice, 'global_chat', 'alicemsg1'), { text: 'edited', editCount: 1, edited: true });
+            return updateDoc(doc(alice, 'global_chat', 'alicemsg1xxxxxxxxxxx'), { text: 'edited', editCount: 1, edited: true });
         }, true);
         await expect('owner cannot edit a message the server hid', function () {
-            return updateDoc(doc(alice, 'global_chat', 'alicemsg2'), { text: 'put it back', editCount: 1, edited: true });
+            return updateDoc(doc(alice, 'global_chat', 'alicemsg2xxxxxxxxxxx'), { text: 'put it back', editCount: 1, edited: true });
         }, false);
         await expect('unlocked user sends a DM', function () {
             return setDoc(doc(alice, 'dm_conversations', convoId, 'messages', 'm1'), { senderUid: 'aliceuid', text: 'hey', createdAt: serverTimestamp() });
@@ -117,13 +117,13 @@ const parts = emu.split(':');
         }, false);
         // #452 e4: a locked account cannot delete its messages; a hidden message stays for admins.
         await expect('locked user deletes own chat message', function () {
-            return deleteDoc(doc(bob, 'global_chat', 'bobmsg01'));
+            return deleteDoc(doc(bob, 'global_chat', 'bobmsg01xxxxxxxxxxxx'));
         }, false);
         await expect('owner deletes a message the server hid', function () {
-            return deleteDoc(doc(alice, 'global_chat', 'alicemsg2'));
+            return deleteDoc(doc(alice, 'global_chat', 'alicemsg2xxxxxxxxxxx'));
         }, false);
         await expect('unlocked user deletes own chat message', function () {
-            return deleteDoc(doc(alice, 'global_chat', 'alicemsg1'));
+            return deleteDoc(doc(alice, 'global_chat', 'alicemsg1xxxxxxxxxxx'));
         }, true);
         await expect('locked user starts a new DM', function () {
             return setDoc(doc(bob, 'dm_conversations', 'bobuid1_carouid'), { participants: ['bobuid1', 'carouid'] });
@@ -156,24 +156,24 @@ const parts = emu.split(':');
             await setDoc(doc(ctx.firestore(), 'account_locks', 'carouid'), { locked: false });
         });
         await expect('a lock doc with locked:false does not block chat (same test as the callable gate)', function () {
-            return chat(carol, 'c1', 'carouid', 'carol');
+            return chat(carol, 'c1cccccccccccccccccc', 'carouid', 'carol');
         }, true);
         await expect('locked user clears the server sats flags', function () {
             return updateDoc(doc(bob, 'users', 'bobuid1'), { satsDisabled: false, withdrawals_disabled: false });
         }, false);
         const forumPost = { title: 'A valid forum title', authorId: 'aliceuid', authorName: 'alice', createdAt: serverTimestamp() };
         await expect('unlocked user creates a forum post', function () {
-            return setDoc(doc(alice, 'forum_posts', 'postalice1'), forumPost);
+            return setDoc(doc(alice, 'forum_posts', 'postalice1xxxxxxxxxx'), forumPost);
         }, true);
         await expect('locked user creates a forum post', function () {
-            return setDoc(doc(bob, 'forum_posts', 'postbob001'), Object.assign({}, forumPost, { authorId: 'bobuid1', authorName: 'bobby' }));
+            return setDoc(doc(bob, 'forum_posts', 'postbob001xxxxxxxxxx'), Object.assign({}, forumPost, { authorId: 'bobuid1', authorName: 'bobby' }));
         }, false);
         const reply = { postId: 'postalice1', body: 'A reply body', authorId: 'aliceuid', authorName: 'alice', createdAt: serverTimestamp() };
         await expect('unlocked user creates a forum reply', function () {
-            return setDoc(doc(alice, 'forum_replies', 'replyalice'), reply);
+            return setDoc(doc(alice, 'forum_replies', 'replyalicexxxxxxxxxx'), reply);
         }, true);
         await expect('locked user creates a forum reply', function () {
-            return setDoc(doc(bob, 'forum_replies', 'replybob01'), Object.assign({}, reply, { authorId: 'bobuid1', authorName: 'bobby' }));
+            return setDoc(doc(bob, 'forum_replies', 'replybob01xxxxxxxxxx'), Object.assign({}, reply, { authorId: 'bobuid1', authorName: 'bobby' }));
         }, false);
         const listingId = 'abcdEFGHijklMNOPqrst';
         function listing(uid, name) {
@@ -223,37 +223,37 @@ const parts = emu.split(':');
             return setDoc(doc(alice, 'marketplace_messages', 'mmlong001'), { buyerUid: 'aliceuid', sellerUid: 'carouid', listingId: carolListing, message: 'x'.repeat(1001) });
         }, false);
         await expect('forum post rejects a client seed flag', function () {
-            return setDoc(doc(alice, 'forum_posts', 'postseed01'), Object.assign({}, forumPost, { seedBlocked: true }));
+            return setDoc(doc(alice, 'forum_posts', 'postseed01xxxxxxxxxx'), Object.assign({}, forumPost, { seedBlocked: true }));
         }, false);
         await expect('forum post rejects an oversized author name', function () {
-            return setDoc(doc(alice, 'forum_posts', 'postname01'), Object.assign({}, forumPost, { authorName: 'a'.repeat(41) }));
+            return setDoc(doc(alice, 'forum_posts', 'postname01xxxxxxxxxx'), Object.assign({}, forumPost, { authorName: 'a'.repeat(41) }));
         }, false);
         await expect('forum reply rejects a client seed flag', function () {
-            return setDoc(doc(alice, 'forum_replies', 'replyseed1'), Object.assign({}, reply, { seedBlocked: true }));
+            return setDoc(doc(alice, 'forum_replies', 'replyseed1xxxxxxxxxx'), Object.assign({}, reply, { seedBlocked: true }));
         }, false);
         await expect('forum author cannot set seedBlocked on update', function () {
-            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), { seedBlocked: true });
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1xxxxxxxxxx'), { seedBlocked: true });
         }, false);
         await expect('forum author edits title and body', function () {
-            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), {
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1xxxxxxxxxx'), {
                 title: 'A revised forum title', body: 'Edited body.', edited: true, editedAt: serverTimestamp(),
             });
         }, true);
         await expect('forum author cannot add an extra key', function () {
-            return updateDoc(doc(alice, 'forum_posts', 'postalice1'), { parentAuthorName: 'not a field' });
+            return updateDoc(doc(alice, 'forum_posts', 'postalice1xxxxxxxxxx'), { parentAuthorName: 'not a field' });
         }, false);
         await expect('forum reply author edits the body', function () {
-            return updateDoc(doc(alice, 'forum_replies', 'replyalice'), { body: 'An edited reply body.', edited: true, editedAt: serverTimestamp() });
+            return updateDoc(doc(alice, 'forum_replies', 'replyalicexxxxxxxxxx'), { body: 'An edited reply body.', edited: true, editedAt: serverTimestamp() });
         }, true);
         await expect('forum reply author cannot add parentAuthorName', function () {
-            return updateDoc(doc(alice, 'forum_replies', 'replyalice'), { parentAuthorName: 'pasted words' });
+            return updateDoc(doc(alice, 'forum_replies', 'replyalicexxxxxxxxxx'), { parentAuthorName: 'pasted words' });
         }, false);
         await expect('someone else can upvote a forum post', function () {
-            return updateDoc(doc(carol, 'forum_posts', 'postalice1'), { upvotes: 1, voters: ['carouid'] });
+            return updateDoc(doc(carol, 'forum_posts', 'postalice1xxxxxxxxxx'), { upvotes: 1, voters: ['carouid'] });
         }, true);
         const admin = env.authenticatedContext('adminuid', { admin: true, firebase: { sign_in_provider: 'password' } }).firestore();
         await expect('admin can hide a forum post', function () {
-            return updateDoc(doc(admin, 'forum_posts', 'postalice1'), { hidden: true });
+            return updateDoc(doc(admin, 'forum_posts', 'postalice1xxxxxxxxxx'), { hidden: true });
         }, true);
         function notice(sender) {
             return {
