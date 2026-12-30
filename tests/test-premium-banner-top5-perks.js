@@ -15,7 +15,7 @@ async function test(name, fn) {
 }
 const pages = ['index.html', '404.html'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]);
 const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics'];
-const CH22 = 'Exclusive Timechain TV channel 22: [REDACTED]';
+const CH22 = 'Exclusive Timechain TV channel 22: BQ Originals';
 
 function bannerBlock(h) {
     const start = h.indexOf('<button type="button" id="citadelTopBanner"');
