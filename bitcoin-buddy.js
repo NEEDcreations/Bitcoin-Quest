@@ -11,10 +11,11 @@ var MATCH_COLLECTION = 'buddy_matches';
 var BUDDY_KIDS_MSG = 'Find a Buddy is not available on Kids accounts.';
 
 function buddyKidsAccount(user) {
+    if (!user) return false;
+    if (user.ageUnder18 === true) return true;
     if (window.bqKidsAccount && typeof window.bqKidsAccount.isKidsAccount === 'function') {
         return !!window.bqKidsAccount.isKidsAccount(user);
     }
-    if (!user) return false;
     if (user.isMinor === true || user.under13 === true) return true;
     if (user.kids === true || user.isKids === true || user.kidsMode === true) return true;
     var band = String(user.ageBand || user.age_band || '').toLowerCase();
@@ -512,40 +513,15 @@ function checkBuddyPoolAlert() {
 
     // Check if user is already in the pool
     var _db = firebase.firestore();
-    _db.collection(COLLECTION).limit(50).get().then(function(snap) {
-        var waiting = [];
-        var userInPool = false;
-        var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-        var now = Date.now();
-        snap.forEach(function(doc) {
-            var d = doc.data();
-            if (d.uid === uid) { userInPool = true; return; }
-            // Skip stale entries older than 7 days
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (now - joinedMs > SEVEN_DAYS) return;
-            }
-            waiting.push(d);
-        });
-
-        // Don't alert if user is already in pool or nobody is waiting
-        if (userInPool || waiting.length === 0) {
+    _db.collection(COLLECTION).doc(uid).get().then(function(own) {
+        var userInPool = !!(own && own.exists);
+        if (userInPool) {
             sessionStorage.setItem(BUDDY_ALERT_KEY, '1');
             localStorage.setItem(BUDDY_ALERT_COUNT_KEY, (count + 1).toString());
             return;
         }
 
-        // Build the alert message
-        var learners = waiting.filter(function(d) { return d.goal === 'learn'; }).length;
-        var teachers = waiting.filter(function(d) { return d.goal === 'teach'; }).length;
-        var msg = '';
-        if (teachers > 0 && learners > 0) {
-            msg = '🤝 ' + teachers + ' experienced ' + (teachers === 1 ? 'teacher' : 'teachers') + ' and ' + learners + ' ' + (learners === 1 ? 'learner' : 'learners') + ' waiting in the Buddy Pool!';
-        } else if (teachers > 0) {
-            msg = '🎓 ' + teachers + ' experienced ' + (teachers === 1 ? 'teacher is' : 'teachers are') + ' waiting to help in the Buddy Pool!';
-        } else {
-            msg = '🌱 ' + learners + ' new ' + (learners === 1 ? 'learner is' : 'learners are') + ' looking for a Bitcoin mentor in the Buddy Pool!';
-        }
+        var msg = '🤝 Find a Bitcoin Buddy from Global Chat when you want a learning partner.';
         msg += '<br><br><span onclick="if(typeof renderChatHub===\'function\'){renderChatHub(\'global\');}if(typeof showToast===\'function\')showToast(\'Look for the 🤝 Find a Buddy button above the chat!\')" style="color:#f7931a;font-weight:700;cursor:pointer;text-decoration:underline;">Open Global Chat to find a buddy →</span>';
 
         // Show via Nacho bubble
@@ -724,23 +700,15 @@ setTimeout(function() {
     if (typeof firebase === 'undefined' || !firebase.firestore) return;
     var _db = firebase.firestore();
     var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-    _db.collection('buddy_pool').get().then(function(snap) {
-        var batch = _db.batch();
-        var count = 0;
-        snap.forEach(function(doc) {
-            var d = doc.data();
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (Date.now() - joinedMs > SEVEN_DAYS) {
-                    batch.delete(doc.ref);
-                    count++;
-                }
-            }
-        });
-        if (count > 0) {
-            batch.commit().then(function() {
-                console.log('[BUDDY] Cleaned up ' + count + ' stale pool entries');
-            }).catch(function() {});
+    var auth = firebase.auth();
+    if (!auth || !auth.currentUser) return;
+    _db.collection('buddy_pool').doc(auth.currentUser.uid).get().then(function(doc) {
+        if (!doc.exists) return;
+        var d = doc.data() || {};
+        if (!d.joinedAt) return;
+        var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
+        if (Date.now() - joinedMs > SEVEN_DAYS) {
+            doc.ref.delete().catch(function() {});
         }
     }).catch(function() {});
 }, 15000); // Run 15s after page load
@@ -833,6 +801,7 @@ function _nbpBlockedReason() {
     if (typeof document === 'undefined') return 'nodoc';
     if (document.visibilityState === 'hidden') return 'hidden-tab';
     if (!_nbpSignedIn()) return 'guest';
+    if (buddyKidsBlocked()) return 'kids';
     if (typeof window.showBuddyFinder !== 'function') return 'no-opener';
     var c = document.getElementById('nacho-container');
     var bubble = document.getElementById('nacho-bubble');

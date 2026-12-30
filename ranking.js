@@ -523,6 +523,7 @@ var APP_CHECK_CALLABLES = {
     gradeQuest: 1,
     gradeScholarExam: 1,
     issueCertificate: 1,
+    joinBuddyPool: 1,
     leaderboardRank: 1,
     linkGuestAccount: 1,
     markIntroSeen: 1,

@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Reproduce Find a Bitcoin Buddy matching against the live Firestore rules.
-// A waiting player owns buddy_pool/{their uid}. The other player then tries
-// the same writes submitBuddyRequest uses today.
+// Buddy pool and match writes now go through the server. Clients may read
+// and leave only their own pool entry.
 'use strict';
 const { spawnSync } = require('child_process');
 const path = require('path');
@@ -57,6 +56,17 @@ function matchId(a, b) {
 
     try {
         await env.clearFirestore();
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            await setDoc(doc(ctx.firestore(), 'buddy_pool', TEACHER), {
+                uid: TEACHER,
+                username: 'TeacherOne',
+                level: 'advanced',
+                goal: 'teach',
+                intro: 'Happy to help',
+                tz: 'UTC',
+                joinedAt: new Date(),
+            });
+        });
 
         const teacherDb = env.authenticatedContext(TEACHER, {
             firebase: { sign_in_provider: 'password' },
@@ -65,7 +75,7 @@ function matchId(a, b) {
             firebase: { sign_in_provider: 'password' },
         }).firestore();
 
-        await expect('teacher can write their own pool entry', function () {
+        await expect('client cannot create a pool entry', function () {
             return setDoc(doc(teacherDb, 'buddy_pool', TEACHER), {
                 uid: TEACHER,
                 username: 'TeacherOne',
@@ -75,43 +85,26 @@ function matchId(a, b) {
                 tz: 'UTC',
                 joinedAt: serverTimestamp(),
             });
+        }, false);
+
+        await expect('owner can read their own pool entry', function () {
+            return getDoc(doc(teacherDb, 'buddy_pool', TEACHER));
         }, true);
 
-        await expect('learner can read the waiting teacher', function () {
+        await expect('another player cannot read that pool entry', function () {
             return getDoc(doc(learnerDb, 'buddy_pool', TEACHER));
-        }, true);
+        }, false);
 
-        // submitBuddyRequest deletes the matched player's pool doc from the browser.
-        await expect('learner cannot delete the waiting teacher pool entry', function () {
+        await expect('another player cannot delete that pool entry', function () {
             return deleteDoc(doc(learnerDb, 'buddy_pool', TEACHER));
         }, false);
 
-        const stillWaiting = await getDoc(doc(learnerDb, 'buddy_pool', TEACHER));
-        if (!stillWaiting.exists()) {
-            failed++;
-            console.log('DENY   waiting teacher pool entry remains after failed delete  ✗');
-        } else {
-            console.log('DENY   waiting teacher pool entry remains after failed delete  ✓');
-        }
-
-        await expect('teacher can delete their own pool entry', function () {
+        await expect('owner can leave the pool', function () {
             return deleteDoc(doc(teacherDb, 'buddy_pool', TEACHER));
         }, true);
 
-        await expect('teacher can join the pool again', function () {
-            return setDoc(doc(teacherDb, 'buddy_pool', TEACHER), {
-                uid: TEACHER,
-                username: 'TeacherOne',
-                level: 'advanced',
-                goal: 'teach',
-                intro: 'Happy to help',
-                tz: 'UTC',
-                joinedAt: serverTimestamp(),
-            });
-        }, true);
-
         const convoId = matchId(LEARNER, TEACHER);
-        await expect('learner can still create the match record after a failed pool delete', function () {
+        await expect('client cannot create a match record', function () {
             return setDoc(doc(learnerDb, 'buddy_matches', convoId), {
                 user1: { uid: LEARNER, username: 'LearnerOne', level: 'beginner', goal: 'learn', intro: '' },
                 user2: { uid: TEACHER, username: 'TeacherOne', level: 'advanced', goal: 'teach', intro: 'Happy to help' },
@@ -119,6 +112,20 @@ function matchId(a, b) {
                 tz1: 'UTC',
                 tz2: 'UTC',
             });
+        }, false);
+
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            await setDoc(doc(ctx.firestore(), 'buddy_matches', convoId), {
+                user1: { uid: LEARNER, username: 'LearnerOne', level: 'beginner', goal: 'learn', intro: '' },
+                user2: { uid: TEACHER, username: 'TeacherOne', level: 'advanced', goal: 'teach', intro: '' },
+                matchedAt: new Date(),
+                tz1: 'UTC',
+                tz2: 'UTC',
+            });
+        });
+
+        await expect('a matched player can end the match', function () {
+            return deleteDoc(doc(learnerDb, 'buddy_matches', convoId));
         }, true);
     } finally {
         await env.cleanup();

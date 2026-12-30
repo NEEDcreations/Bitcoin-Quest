@@ -157,16 +157,19 @@ async function poolIds() {
         await clearAll();
         await putUser('teacherA', { username: 'Tess' });
         await putUser('learnerB', { username: 'Lee' });
-        await waitInPool('teacherA', 'teach');
-        const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
-        assert.strictEqual(res.status, 'matched');
-        assert.strictEqual(res.created, true);
-        assert.strictEqual(res.matchId, buddyMatch.matchId('learnerB', 'teacherA'));
-        assert.strictEqual(res.me.username, 'Lee');
-        assert.strictEqual(res.buddy.username, 'Tess');
-        assert.strictEqual(res.me.uid, 'learnerB');
-        assert.strictEqual(res.buddy.uid, 'teacherA');
-        assert.strictEqual(res.buddy.goal, 'teach');
+    await waitInPool('teacherA', 'teach', { secretNote: 'do-not-return' });
+    const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
+    assert.strictEqual(res.status, 'matched');
+    assert.strictEqual(res.created, true);
+    assert.strictEqual(res.matchId, buddyMatch.matchId('learnerB', 'teacherA'));
+    assert.strictEqual(res.me.username, 'Lee');
+    assert.strictEqual(res.buddy.username, 'Tess');
+    assert.strictEqual(res.me.uid, 'learnerB');
+    assert.strictEqual(res.buddy.uid, 'teacherA');
+    assert.strictEqual(res.buddy.goal, 'teach');
+    assert.deepStrictEqual(Object.keys(res.me).sort(), ['goal', 'intro', 'level', 'uid', 'username']);
+    assert.deepStrictEqual(Object.keys(res.buddy).sort(), ['goal', 'intro', 'level', 'uid', 'username']);
+    assert.strictEqual(res.buddy.secretNote, undefined);
         const stored = (await db.collection('buddy_matches').doc(res.matchId).get()).data();
         assert.strictEqual(stored.user1.uid, 'learnerB');
         assert.strictEqual(stored.user2.uid, 'teacherA');
@@ -325,8 +328,94 @@ async function poolIds() {
         assert.strictEqual(res.created, true);
         assert.strictEqual(res.buddy.uid, 'adultTeach');
         assert.strictEqual(await matchCount(), 1);
-        const pool = await poolIds();
-        assert.deepStrictEqual(pool, ['kidsTeach']);
+        assert.deepStrictEqual(await poolIds(), []);
+    });
+
+    await test('a refused under-18 call still counts toward the rate limit', async function () {
+        await clearAll();
+        await putUser('teenRate', { username: 'Teen', ageUnder18: true });
+        for (let i = 0; i < 20; i++) {
+            await assert.rejects(
+                function () { return fns.requestBuddyMatch.run(req('learn'), ctx('teenRate')); },
+                function (err) {
+                    assert.match(String(err.message || err), /not available/i);
+                    return true;
+                }
+            );
+        }
+        await assert.rejects(
+            function () { return fns.requestBuddyMatch.run(req('learn'), ctx('teenRate')); },
+            function (err) {
+                assert.match(String(err.message || err), /Slow down/i);
+                return true;
+            }
+        );
+    });
+
+    await test('an under-18 caller is refused', async function () {
+        await clearAll();
+        await putUser('teacherA', { username: 'Tess' });
+        await putUser('learnerB', { username: 'Lee', ageUnder18: true });
+        await waitInPool('teacherA', 'teach');
+        await assert.rejects(
+            function () { return fns.requestBuddyMatch.run(req('learn'), ctx('learnerB')); },
+            function (err) {
+                assert.match(String(err.message || err), /not available/i);
+                return true;
+            }
+        );
+        assert.strictEqual(await matchCount(), 0);
+        assert.deepStrictEqual(await poolIds(), ['teacherA']);
+    });
+
+    await test('an under-18 waiting entry is skipped', async function () {
+        await clearAll();
+        await putUser('teenTeach', { username: 'Teen', ageUnder18: true });
+        await putUser('adultTeach', { username: 'Tess' });
+        await putUser('learnerB', { username: 'Lee' });
+        await waitInPool('teenTeach', 'teach', { joinedAt: admin.firestore.Timestamp.fromMillis(Date.now() - 2000) });
+        await waitInPool('adultTeach', 'teach');
+        const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
+        assert.strictEqual(res.status, 'matched');
+        assert.strictEqual(res.buddy.uid, 'adultTeach');
+        assert.deepStrictEqual(await poolIds(), []);
+    });
+
+    await test('more than 40 ineligible waiters do not hide the next adult', async function () {
+        await clearAll();
+        await putUser('learnerB', { username: 'Lee' });
+        await putUser('adultTeach', { username: 'Tess' });
+        const base = Date.now() - 60 * 60 * 1000;
+        for (let i = 0; i < 41; i++) {
+            const id = 'kidWait' + String(i).padStart(2, '0');
+            await putUser(id, { username: id, isMinor: true });
+            await waitInPool(id, 'teach', { joinedAt: admin.firestore.Timestamp.fromMillis(base + i) });
+        }
+        await waitInPool('adultTeach', 'teach', { joinedAt: admin.firestore.Timestamp.fromMillis(base + 1000) });
+        const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
+        assert.strictEqual(res.status, 'matched');
+        assert.strictEqual(res.buddy.uid, 'adultTeach');
+        assert.strictEqual(await matchCount(), 1);
+        assert.deepStrictEqual(await poolIds(), []);
+    });
+
+    await test('joinBuddyPool writes a waiting entry and refuses under-18', async function () {
+        await clearAll();
+        await putUser('learnerB', { username: 'Lee' });
+        const joined = await fns.joinBuddyPool.run(req('learn'), ctx('learnerB'));
+        assert.strictEqual(joined.status, 'waiting');
+        assert.deepStrictEqual(await poolIds(), ['learnerB']);
+
+        await clearAll();
+        await putUser('teenJoin', { username: 'Teen', ageUnder18: true });
+        await assert.rejects(
+            function () { return fns.joinBuddyPool.run(req('learn'), ctx('teenJoin')); },
+            function (err) {
+                assert.match(String(err.message || err), /not available/i);
+                return true;
+            }
+        );
+        assert.deepStrictEqual(await poolIds(), []);
     });
 
     await test('a lone Kids waiting entry is never matched', async function () {
@@ -337,7 +426,7 @@ async function poolIds() {
         const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
         assert.strictEqual(res.status, 'waiting');
         assert.strictEqual(await matchCount(), 0);
-        assert.deepStrictEqual(await poolIds(), ['kidsTeach', 'learnerB']);
+        assert.deepStrictEqual(await poolIds(), ['learnerB']);
     });
 
     await test('buddy XP stays on the live awardPoints path and is offered once', async function () {

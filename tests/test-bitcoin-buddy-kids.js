@@ -100,6 +100,15 @@ test('the chat Find a Buddy button is not added for a Kids account', function ()
     assert.strictEqual(t.win.document.getElementById('buddyBtn'), null);
 });
 
+test('Find a Buddy is refused when ageUnder18 is set', function () {
+    const t = load({ uid: 'teen1', username: 'Tee', ageUnder18: true });
+    t.win.showBuddyFinder();
+    assert.strictEqual(t.appended.length, 0);
+    assert.ok(t.toasts.some(function (msg) { return /Kids accounts/.test(msg); }));
+    t.win.renderChatHub('global');
+    assert.strictEqual(t.win.document.getElementById('buddyBtn'), null);
+});
+
 test('an existing Find a Buddy button is removed for a Kids account', function () {
     const adult = load({ uid: 'adult1', username: 'Ada' });
     adult.win.renderChatHub('global');

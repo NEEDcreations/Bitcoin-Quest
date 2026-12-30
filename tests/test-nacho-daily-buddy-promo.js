@@ -352,6 +352,16 @@ test('page load arms one delayed first check (not immediate)', () => {
     assert.ok(env.docListeners.visibilitychange && env.docListeners.visibilitychange.length === 1);
 });
 
+test('Kids and under-18 accounts do not get the daily Buddy Pool promo', () => {
+    const st = makeStorage();
+    const env = load({ storage: st });
+    env.sandbox.currentUser = { uid: 'u1', ageUnder18: true };
+    const now = local(2026, 12, 27, 10);
+    env.api.tick({ now, rng: rngOf(0), storage: st });
+    assert.strictEqual(env.api.tick({ now: now + env.api.MIN_MS, storage: st }), 'blocked-kids');
+    assert.ok(!env.els['nacho-bubble'].classList.contains('show'));
+});
+
 test('existing buddy code still loads (showBuddyFinder exported)', () => {
     const env = load();
     assert.strictEqual(typeof env.sandbox.showBuddyFinder, 'function');
