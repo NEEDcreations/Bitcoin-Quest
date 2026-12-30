@@ -47,7 +47,7 @@ async function test(name, fn) {
         }
         if (url.endsWith('/getFile')) return new Response(JSON.stringify({ ok: true, result: { file_path: 'photos/a.jpg', file_size: state.fileSize } }));
         if (url.includes('/file/bot')) { state.downloads++; return state.body(); }
-        if (url.includes('storage.googleapis.com')) { state.uploads++; return new Response('{}'); }
+        if (url.includes('storage.googleapis.com')) { state.uploads++; (state.uploadUrls = state.uploadUrls || []).push(url); (state.uploadBodies = state.uploadBodies || []).push(init && init.body); return new Response('{}'); }
         throw new Error('unexpected fetch');
     };
     const worker = loadWorker();
@@ -100,7 +100,13 @@ const broadcast = (id, extra) => ({ channel_post: Object.assign({ message_id: id
         const f = s.docs.get('tg_-1001_4').fields;
         assert.strictEqual(s.uploads, 1);
         assert.strictEqual(f.text.stringValue, 'picture');
-        assert.ok(f.imageUrl.stringValue.startsWith('https://firebasestorage.googleapis.com/'));
+        assert.ok(f.imageUrl.stringValue.startsWith('https://us-central1-demo-test.cloudfunctions.net/') || f.imageUrl.stringValue.startsWith('https://us-central1-bitcoin-education-archive.cloudfunctions.net/'));
+        assert.ok(f.imageUrl.stringValue.includes('/handleTelegramWebhook/media/'));
+        assert.deepStrictEqual(s.uploadUrls, ['https://storage.googleapis.com/upload/storage/v1/b/bitcoin-education-archive-telegram-media/o?uploadType=multipart&ifGenerationMatch=0']);
+        const body = Buffer.from(s.uploadBodies[0]).toString('latin1');
+        assert.ok(body.includes('"telegramDocId":"tg_-1001_4"'));
+        const token = new URL(f.imageUrl.stringValue).searchParams.get('t');
+        assert.ok(token && body.includes('"telegramMediaToken":"' + token + '"'));
     });
     await test('Worker does not download a file declared over 10 MB', async (s, send) => {
         s.fileSize = 11 * 1024 * 1024;
@@ -141,6 +147,16 @@ const broadcast = (id, extra) => ({ channel_post: Object.assign({ message_id: id
         assert.strictEqual((await send(broadcast(9, { text: phrase, photo: [{ file_id: 'p' }], caption: phrase }))).status, 200);
         assert.strictEqual(s.posts.length, 0);
         assert.strictEqual(s.downloads, 0);
+    });
+    await test('Worker uploads to the configured dedicated bucket and refuses the default bucket', async (s, send) => {
+        const ph = { text: undefined, photo: [{ file_id: 'p' }], caption: 'pic' };
+        await send(message(200, ph), { FIREBASE_PROJECT_ID: 'bitcoin-quest-staging' });
+        await send(message(201, ph), { TELEGRAM_MEDIA_BUCKET: 'custom-tg-media' });
+        await send(message(202, ph), { TELEGRAM_MEDIA_BUCKET: 'bitcoin-education-archive.firebasestorage.app' });
+        assert.strictEqual(s.uploads, 2);
+        assert.ok(s.uploadUrls[0].includes('/b/bitcoin-quest-staging-telegram-media/'));
+        assert.ok(s.uploadUrls[1].includes('/b/custom-tg-media/'));
+        assert.ok(!s.docs.get('tg_-1001_202').fields.imageUrl);
     });
     console.log(passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

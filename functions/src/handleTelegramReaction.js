@@ -32,13 +32,13 @@ const seedGuard = require('./seedGuard');
 const killSwitch = require('./killSwitch');
 const { adminToken, adminTokenSecret, tgBotToken, tgBotTokenSecret } = require('./sensitiveSecrets');
 const { runtimeSa } = require('./runtimeServiceAccounts');
+const { projectFromEnv, telegramMediaBucketFromEnv } = require('./telegramMediaBucket');
 
 const CHAT_COLLECTION = 'global_chat';
 const CONFIG_DOC_PATH = 'config/telegram_mirror';
 const DEFAULT_CHAT_ID = '-1003827558565';
 const BROADCAST_CHANNEL_ID = '-1003745860336';
 const GROUP_ANONYMOUS_BOT_ID = '1087968824';
-const DEFAULT_STORAGE_BUCKET = 'bitcoin-education-archive.firebasestorage.app';
 const MAX_TEXT_LEN = 2000;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 // chatTelegramMirror.js MAX_BATCH_ITEMS: most docs one Telegram message can carry.
@@ -74,7 +74,7 @@ class TransientError extends Error {
 function getDb(deps) { return (deps && deps.db) || admin.firestore(); }
 function getStorageBucket(deps) {
     if (deps && deps.bucket) return deps.bucket;
-    return admin.storage().bucket(process.env.FIREBASE_STORAGE_BUCKET || DEFAULT_STORAGE_BUCKET);
+    return admin.storage().bucket(telegramMediaBucketFromEnv());
 }
 function getFetch(deps) {
     if (deps && deps.fetch) return deps.fetch;
@@ -402,20 +402,102 @@ async function uploadTelegramMedia(spec, chatId, messageId, deps) {
     const cleanMsg = String(messageId || '').replace(/[^0-9]/g, '');
     const objectPath = 'chat-images/tg/' + cleanChat + '_' + cleanMsg + '.' + ext;
     const downloadToken = crypto.randomUUID();
+    const docId = deterministicDocId(chatId, messageId);
     try {
         const bucket = getStorageBucket(deps);
-        await bucket.file(objectPath).save(buf, {
-            resumable: false,
-            contentType: contentType,
-            metadata: { metadata: { firebaseStorageDownloadTokens: downloadToken } },
-        });
-        const bucketName = bucket.name || DEFAULT_STORAGE_BUCKET;
+        const file = bucket.file(objectPath);
+        let token = downloadToken;
+        try {
+            // Create only: the runtime account has no delete or overwrite permission.
+            await file.save(buf, {
+                resumable: false,
+                contentType: contentType,
+                preconditionOpts: { ifGenerationMatch: 0 },
+                metadata: { metadata: { telegramMediaToken: downloadToken, telegramDocId: docId } },
+            });
+        } catch (saveErr) {
+            const code = saveErr && Number(saveErr.code);
+            if (![403, 409, 412].includes(code) || typeof file.getMetadata !== 'function') throw saveErr;
+            // A previous delivery may have stored the image before its chat write failed.
+            let existing;
+            try { [existing] = await file.getMetadata(); } catch (_) { throw saveErr; }
+            const meta = (existing && existing.metadata) || {};
+            if (!meta.telegramMediaToken || meta.telegramDocId !== docId) throw saveErr;
+            token = String(meta.telegramMediaToken);
+        }
+        const fileName = objectPath.slice('chat-images/tg/'.length);
         return {
-            url: 'https://firebasestorage.googleapis.com/v0/b/' + bucketName + '/o/' + encodeURIComponent(objectPath) + '?alt=media&token=' + downloadToken,
+            url: mediaUrl(fileName, token),
             detectedKind: ext === 'gif' ? 'gif' : 'image',
         };
     } catch (e) {
         throw new TransientError('storage_write_failed');
+    }
+}
+
+function mediaUrl(fileName, token) {
+    const project = projectFromEnv(process.env);
+    return 'https://us-central1-' + project + '.cloudfunctions.net/handleTelegramWebhook/media/'
+        + encodeURIComponent(fileName) + '?t=' + encodeURIComponent(token);
+}
+
+const SERVED_MEDIA_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'video/mp4', 'video/webm']);
+
+/**
+ * Serve one file from the private Telegram media bucket. The unguessable
+ * link is stored on the Global Chat message; serving stops when that
+ * message is deleted or hidden.
+ */
+async function serveTelegramMedia(req, deps) {
+    const notFound = { status: 404, body: 'Not found' };
+    const rawPath = String((req && (req.path || req.url)) || '').split('?')[0];
+    const m = /(?:^|\/)media\/([A-Za-z0-9_-]{1,180}\.(?:jpg|jpeg|png|gif|webp|mp4|webm))$/.exec(rawPath);
+    if (!m) return null;
+    const fileName = m[1];
+    const token = req.query && req.query.t;
+    if (typeof token !== 'string' || !/^[A-Za-z0-9-]{16,80}$/.test(token)) return notFound;
+    try {
+        const bucket = getStorageBucket(deps);
+        const file = bucket.file('chat-images/tg/' + fileName);
+        let meta;
+        try { [meta] = await file.getMetadata(); }
+        catch (e) { if (e && Number(e.code) === 404) return notFound; throw e; }
+        const custom = (meta && meta.metadata) || {};
+        if (!custom.telegramMediaToken || !safeTimingEqual(token, String(custom.telegramMediaToken))) return notFound;
+        const docId = String(custom.telegramDocId || '');
+        if (!docId.startsWith('tg_') || docId.includes('/')) return notFound;
+
+        const db = getDb(deps);
+        const expected = mediaUrl(fileName, token);
+        let visible = false;
+        for (const id of [docId, docId + ALT_DOC_SUFFIX]) {
+            const snap = await db.collection(CHAT_COLLECTION).doc(id).get();
+            if (!snap || !snap.exists) continue;
+            const d = snap.data() || {};
+            if (d.source !== 'telegram') continue;
+            if (d.deleted === true || d.uid === 'deleted' || d.hidden === true || d.moderated === true
+                || d.moderationRejected === true || d.spam === true || d.seedBlocked === true) continue;
+            if (d.imageUrl === expected || d.gifUrl === expected) { visible = true; break; }
+        }
+        if (!visible) return notFound;
+        const contentType = String((meta && meta.contentType) || '');
+        if (!SERVED_MEDIA_TYPES.has(contentType)) return notFound;
+        if (Number(meta.size || 0) > MAX_IMAGE_BYTES) return notFound;
+        const headers = {
+            'Content-Type': contentType,
+            'Cache-Control': 'private, max-age=60',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+            'Referrer-Policy': 'no-referrer',
+            'Cross-Origin-Resource-Policy': 'cross-origin',
+        };
+        if (req.method === 'HEAD') return { status: 200, body: '', headers };
+        const [data] = await file.download();
+        if (!data || data.length > MAX_IMAGE_BYTES) return notFound;
+        return { status: 200, body: data, headers };
+    } catch (e) {
+        console.error('[TG_WEBHOOK] media read failed');
+        return { status: 503, body: 'Unavailable' };
     }
 }
 
@@ -980,6 +1062,15 @@ exports.handleTelegramReaction = functionsV1.runWith({
     secrets: ['TG_WEBHOOK_SECRET', tgBotTokenSecret],
     serviceAccount: runtimeSa('handleTelegramWebhook'),
 }).https.onRequest(async (req, res) => {
+    if (req && (req.method === 'GET' || req.method === 'HEAD')) {
+        const media = await serveTelegramMedia(req);
+        if (media) {
+            for (const [k, v] of Object.entries(media.headers || { 'Cache-Control': 'no-store' })) res.set(k, v);
+            if (Buffer.isBuffer(media.body)) res.status(media.status).end(media.body);
+            else res.status(media.status).send(media.body);
+            return;
+        }
+    }
     // Transient failures answer 500 so Telegram redelivers (writes are
     // idempotent), until the retry budget is used up; then 200.
     const out = await handleWebhookRequest(req);
@@ -1053,6 +1144,8 @@ exports._internal = {
     processUpdate,
     detectImageType,
     readBodyLimited,
+    serveTelegramMedia,
+    uploadTelegramMedia,
     pickBridgedSlot,
     stillMapped,
     bridgeOffline,

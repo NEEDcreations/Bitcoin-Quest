@@ -22,7 +22,6 @@ var seedGuard = seedGuardMod;
 const TG_API = 'https://api.telegram.org/bot';
 const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const STORAGE_BUCKET = 'bitcoin-education-archive.firebasestorage.app';
 
 // In-memory token cache
 var _accessToken = null;
@@ -60,29 +59,60 @@ async function getAccessToken(env) {
   return null;
 }
 
-// Upload image bytes to Firebase Storage and return a permanent public download URL
-async function uploadImageToStorage(env, imgBuf, mimeType, fileName) {
+// Upload image bytes to the dedicated private Telegram media bucket.
+// The Cloud Function serves the file only while its chat message is visible.
+async function uploadImageToStorage(env, imgBuf, mimeType, fileName, chatId, messageId) {
   var token = await getAccessToken(env);
   if (!token) return null;
-  var objectPath = encodeURIComponent('chat-images/tg/' + fileName);
-  var uploadUrl = 'https://storage.googleapis.com/upload/storage/v1/b/' + STORAGE_BUCKET + '/o?uploadType=media&name=' + encodeURIComponent('chat-images/tg/' + fileName);
+  var projectId = env.FIREBASE_PROJECT_ID || 'bitcoin-education-archive';
+  var mediaBucket = String(env.TELEGRAM_MEDIA_BUCKET || '').trim() || (projectId + '-telegram-media');
+  if (!/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/.test(mediaBucket)
+      || mediaBucket.endsWith('.firebasestorage.app') || mediaBucket.endsWith('.appspot.com')
+      || /-backups(-use1)?$/.test(mediaBucket) || mediaBucket.endsWith('-killswitch-exports')) {
+    console.error('[Storage] Refusing a bucket that is not a dedicated Telegram media bucket');
+    return null;
+  }
+  var allowedExt = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+  var safeExt = allowedExt[mimeType];
+  if (!safeExt) {
+    console.error('[Storage] Unsupported media type');
+    return null;
+  }
+  var safeName = 'w_' + crypto.randomUUID() + '.' + safeExt;
+  var objectPath = 'chat-images/tg/' + safeName;
+  var mediaToken = crypto.randomUUID();
+  var docId = 'tg_' + String(chatId).replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(messageId).replace(/[^0-9]/g, '');
+  var metadata = JSON.stringify({
+    name: objectPath,
+    contentType: mimeType,
+    metadata: { telegramMediaToken: mediaToken, telegramDocId: docId }
+  });
+  var boundary = 'tgmedia' + crypto.randomUUID().replace(/-/g, '');
+  var enc = new TextEncoder();
+  var head = enc.encode('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + metadata
+    + '\r\n--' + boundary + '\r\nContent-Type: ' + mimeType + '\r\n\r\n');
+  var tail = enc.encode('\r\n--' + boundary + '--\r\n');
+  var bytes = new Uint8Array(imgBuf);
+  var body = new Uint8Array(head.length + bytes.length + tail.length);
+  body.set(head, 0);
+  body.set(bytes, head.length);
+  body.set(tail, head.length + bytes.length);
+
+  var uploadUrl = 'https://storage.googleapis.com/upload/storage/v1/b/' + mediaBucket + '/o?uploadType=multipart&ifGenerationMatch=0';
   var resp = await fetch(uploadUrl, {
     method: 'POST',
     headers: {
       'Authorization': 'Bearer ' + token,
-      'Content-Type': mimeType
+      'Content-Type': 'multipart/related; boundary=' + boundary
     },
-    body: imgBuf
+    body: body
   });
   if (!resp.ok) {
-    console.error('[Storage] Upload failed:', resp.status, await resp.text());
+    console.error('[Storage] Upload failed:', resp.status);
     return null;
   }
-  var obj = await resp.json();
-  // Make object publicly readable via IAM uniform access or return token-based URL
-  // Firebase Storage download URL format:
-  var encodedName = encodeURIComponent('chat-images/tg/' + fileName);
-  return 'https://firebasestorage.googleapis.com/v0/b/' + STORAGE_BUCKET + '/o/' + encodedName + '?alt=media';
+  await resp.json();
+  return 'https://us-central1-' + projectId + '.cloudfunctions.net/handleTelegramWebhook/media/' + safeName + '?t=' + mediaToken;
 }
 
 async function signJWT(header, payload, pemKey) {
@@ -504,7 +534,7 @@ async function handleTelegramWebhook(request, env) {
           var ext = (fileInfo.result.file_path || '').split('.').pop().toLowerCase() || 'jpg';
           var mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
           var fileName = Date.now() + '_' + photo.file_id.slice(-8) + '.' + ext;
-          var storageUrl = await uploadImageToStorage(env, imgBuf, mime, fileName);
+          var storageUrl = await uploadImageToStorage(env, imgBuf, mime, fileName, msg.chat && msg.chat.id, msg.message_id);
           if (storageUrl) {
             imageUrl = storageUrl;
           } else {
@@ -534,7 +564,7 @@ async function handleTelegramWebhook(request, env) {
           var gifExt = (fileInfo2.result.file_path || '').split('.').pop().toLowerCase() || 'mp4';
           var gifMime = gifExt === 'gif' ? 'image/gif' : 'video/mp4';
           var gifFileName = Date.now() + '_anim_' + msg.animation.file_id.slice(-8) + '.' + gifExt;
-          var gifStorageUrl = await uploadImageToStorage(env, gifBuf, gifMime, gifFileName);
+          var gifStorageUrl = await uploadImageToStorage(env, gifBuf, gifMime, gifFileName, msg.chat && msg.chat.id, msg.message_id);
           if (gifStorageUrl) gifUrl = gifStorageUrl;
         }
       } catch(e) {
@@ -564,7 +594,7 @@ async function handleTelegramWebhook(request, env) {
             var stickerExt = (fi.result.file_path || '').split('.').pop().toLowerCase() || 'webp';
             var stickerMime = stickerExt === 'png' ? 'image/png' : 'image/webp';
             var stickerName = Date.now() + '_sticker_' + msg.sticker.file_id.slice(-8) + '.' + stickerExt;
-            var stickerStorageUrl = await uploadImageToStorage(env, stickerBuf, stickerMime, stickerName);
+            var stickerStorageUrl = await uploadImageToStorage(env, stickerBuf, stickerMime, stickerName, msg.chat && msg.chat.id, msg.message_id);
             if (stickerStorageUrl) imageUrl = stickerStorageUrl;
           }
         } catch(e) {
@@ -659,7 +689,7 @@ async function handleBroadcastPost(post, env) {
           if (!bcBuf) throw new Error('Media dropped before upload');
           var bcExt = (fileInfo.result.file_path || '').split('.').pop().toLowerCase() || 'jpg';
           var bcName = Date.now() + '_bc_' + photo.file_id.slice(-8) + '.' + bcExt;
-          var bcStorageUrl = await uploadImageToStorage(env, bcBuf, 'image/jpeg', bcName);
+          var bcStorageUrl = await uploadImageToStorage(env, bcBuf, 'image/jpeg', bcName, post.chat && post.chat.id, post.message_id);
           if (bcStorageUrl) imageUrl = bcStorageUrl;
         }
       } catch(e) {

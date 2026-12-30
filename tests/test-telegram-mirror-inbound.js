@@ -222,7 +222,7 @@ test('photo + caption, photo only, image document, album items; stored URL has n
     await I.processUpdate(msg(20014, from(PHIL), { media_group_id: 'mg1', photo: [{ file_id: 'p1' }] }), d);
     const a = db._store.get(gdoc(CHAT, 20010));
     assert.strictEqual(a.text, 'chart');
-    assert.ok(a.imageUrl.startsWith('https://firebasestorage.googleapis.com/'));
+    assert.ok(a.imageUrl.startsWith('https://us-central1-demo-test.cloudfunctions.net/handleTelegramWebhook/media/'));
     assert.ok(!a.imageUrl.includes(TOKEN) && !a.imageUrl.includes('api.telegram.org'));
     assert.ok(db._store.get(gdoc(CHAT, 20011)).imageUrl);
     assert.ok(db._store.get(gdoc(CHAT, 20012)).imageUrl);
