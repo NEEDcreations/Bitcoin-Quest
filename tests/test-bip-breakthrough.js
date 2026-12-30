@@ -36,6 +36,50 @@ function testSameBipPerWeek() {
     assert.ok(c && c.id);
 }
 
+function mondays(from, n) {
+    const out = [];
+    for (let i = 0; i < n; i++) out.push(new Date(Date.parse(from + 'T12:00:00Z') + i * 7 * 86400000).toISOString().slice(0, 10));
+    return out;
+}
+
+function testRotation() {
+    const start = bip.ORDER_START_WEEK;
+    assert.strictEqual(bip.weekKeyAt(Date.parse(start + 'T17:00:00Z')), start, 'the new order starts on a week boundary');
+    assert.ok(start > '2026-12-21', 'the new order starts after the week of Dec 21');
+    // Order: every BIP once.
+    assert.deepStrictEqual(bip.CYCLE_ORDER.slice().sort(), bip.BIP_CATALOG.map((b) => b.id).sort());
+    // What players have really seen since launch. These must never change.
+    const seen = { '2026-11-02': 85, '2026-11-09': 360, '2026-11-16': 119, '2026-11-23': 347, '2026-11-30': 118,
+        '2026-12-07': 324, '2026-12-14': 85, '2026-12-21': 86 };
+    Object.keys(seen).forEach((k) => assert.strictEqual(bip.bipForWeek(k).number, seen[k], k));
+    mondays('2026-11-02', 60).filter((k) => k < start).forEach((k) => {
+        assert.deepStrictEqual(bip.bipForWeek(k), bip.hashBipForWeek(k), k + ' keeps the old pick');
+    });
+    mondays(bip.CYCLE_ANCHOR_WEEK, bip.SHOWN_BEFORE_START).forEach((k, i) => {
+        assert.strictEqual(bip.bipForWeek(k).id, bip.CYCLE_ORDER[i], k);
+    });
+    // The five BIPs nobody has seen yet come first.
+    assert.deepStrictEqual(mondays(start, 5).map((k) => bip.bipForWeek(k).number), [352, 348, 349, 443, 353]);
+    // Any 12 weeks in a row from the start week hold all 12 BIPs.
+    const weeks = mondays(start, 160);
+    for (let i = 0; i + 12 <= weeks.length; i++) {
+        assert.strictEqual(new Set(weeks.slice(i, i + 12).map((k) => bip.bipForWeek(k).id)).size, 12, weeks[i]);
+    }
+    // One BIP for all 7 days of a week, across the start and a clock change.
+    [start, '2027-03-08', '2027-11-01'].forEach((k) => {
+        let user = {};
+        const ids = [];
+        for (let d = 0; d < 7; d++) {
+            const plan = bip.planStreak(user, Date.parse(k + 'T17:00:00Z') + d * 86400000);
+            ids.push(plan.bip.id);
+            user = Object.assign({}, user, plan.update);
+        }
+        assert.strictEqual(new Set(ids).size, 1, k);
+        assert.strictEqual(user.bipBreakthroughStreak, 7, k);
+    });
+    assert.ok(bip.bipForWeek('').id && bip.bipForWeek(null).id && bip.bipForWeek('junk').id, 'a bad key still returns a BIP');
+}
+
 function testNyDateKey() {
     const key = bip.nyDateKey(Date.parse('2026-11-05T18:00:00Z')); // 1pm ET
     assert.strictEqual(key, '2026-11-05');
@@ -106,6 +150,7 @@ function testIndexWiresBreakthrough() {
 
 testCatalog();
 testSameBipPerWeek();
+testRotation();
 testNyDateKey();
 testStreakAndClaim();
 testMissedDayBreaks();
