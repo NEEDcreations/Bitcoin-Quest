@@ -3281,7 +3281,7 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261226_v2892" defer></script>    <!-- Critical: needed for initial page render -->
+    <script src="/ranking.js?v=20261230_v2905" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/tctv-ch22-locked.js?v=20261224_v2889" defer></script>
     <script src="/bundle.min.js?v=20261229_v2894" defer fetchpriority="high"></script>
 
@@ -3290,7 +3290,7 @@
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
-    <script src="/tctv-chrome.js?v=20261220_v2873" defer></script>
+    <script src="/tctv-chrome.js?v=20261230_v2905" defer></script>
     <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
     <script src="/tctv-drip.js?v=20261226_v2892" defer></script>
 
@@ -3308,7 +3308,7 @@
     <script src="/patches.js?v=20261226_v2892" defer></script>
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261226_v2892" defer></script>
-    <script src="/ads.js?v=20261230_v2899" defer></script>
+    <script src="/ads.js?v=20261230_v2905" defer></script>
     <script src="/desktop-rails.js?v=20261226_v2892" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
@@ -3319,7 +3319,7 @@
         // Priority scripts: load immediately for returning users, first in batch for new users
         var _priorityScripts = [
             'beats-censor.js?v=20261022_v2322',
-            'global-chat.js?v=20261226_v2892',
+            'global-chat.js?v=20261230_v2905',
             'satoshi-favor.js?v=20261229_v2894'
         ];
         var _lazyScripts = [
@@ -3333,7 +3333,7 @@
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
             'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261227_v2893',
-            'timechain-tv.js?v=20261224_v2889',
+            'timechain-tv.js?v=20261230_v2905',
             'learning-quests.js?v=20261226_v2892',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
@@ -3621,10 +3621,10 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261226_v2892'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261226_v2892'],
-            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261226_v2892'],
-            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261226_v2892'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261230_v2905'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261230_v2905'],
+            'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261230_v2905'],
+            'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261230_v2905'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261219_v2871'],
             'pvp':           ['pvp.js?v=20261118_v2605'],
@@ -3635,8 +3635,8 @@
             'quests':        ['quests.js?v=20261226_v2892'],
             'questhub':      ['quests.js?v=20261226_v2892'],
             'app':           ['quests.js?v=20261226_v2892'],
-            'timechain-tv':  ['timechain-tv.js?v=20261224_v2889'],
-            'tv':            ['timechain-tv.js?v=20261224_v2889'],
+            'timechain-tv':  ['timechain-tv.js?v=20261230_v2905'],
+            'tv':            ['timechain-tv.js?v=20261230_v2905'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
         };
         var scripts = _hashScripts[hash];
