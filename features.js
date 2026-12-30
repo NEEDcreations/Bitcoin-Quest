@@ -352,7 +352,7 @@ window.showNachoStory = function(chapterOverride) {
     if (typeof awardPoints === 'function' && awardedChapters.indexOf(chIdx) === -1) {
         awardedChapters.push(chIdx);
         localStorage.setItem('btc_nacho_story_awarded', JSON.stringify(awardedChapters));
-        var _chPts = (chIdx === CHAPTERS.length - 1) ? 50 : 15; // Last chapter = 50pts, others = 15pts
+        var _chPts = 15; // The server pays 15 for every chapter, plus 100 once for finishing.
         var _chapterGrant = awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
         if (typeof showToast === 'function') showToast('📖 +' + _chPts + ' XP — Chapter ' + (chIdx + 1) + ' complete!');
 
@@ -362,13 +362,6 @@ window.showNachoStory = function(chapterOverride) {
                 var _finishStory = function() { awardPoints(100, '📖🎉 Completed Nacho\'s Story!'); };
                 if (_chapterGrant && _chapterGrant.then) _chapterGrant.then(_finishStory, _finishStory);
                 else _finishStory();
-                // Award 25 orange tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(25, '📖 Nacho\'s Story Complete!');
-                } else {
-                    var _tix = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_tix + 25).toString());
-                }
                 if (typeof launchConfetti === 'function') launchConfetti();
                 if (typeof playBadgeSound === 'function') playBadgeSound();
                 // Full-screen celebration overlay
@@ -380,8 +373,7 @@ window.showNachoStory = function(chapterOverride) {
                     '<div style="font-size:1.8rem;font-weight:900;color:#f7931a;margin-bottom:8px;text-shadow:0 0 30px rgba(247,147,26,0.5);">STORY COMPLETE!</div>' +
                     '<div style="font-size:1rem;color:#e2e8f0;margin-bottom:20px;line-height:1.6;">You\'ve followed Nacho\'s entire Bitcoin journey from the Genesis Block to his mission of education. You\'re officially a Story Master! 🏆</div>' +
                     '<div style="display:flex;justify-content:center;gap:20px;margin-bottom:24px;">' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS PTS</div></div>' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#f7931a;">+25</div><div style="font-size:0.7rem;color:#94a3b8;">🎫 TICKETS</div></div>' +
+                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS XP</div></div>' +
                     '</div>' +
                     '<button onclick="event.stopPropagation();this.closest(\'div[style*=fixed]\').remove()" style="padding:14px 40px;background:linear-gradient(135deg,#f7931a,#ea580c);color:#fff;border:none;border-radius:14px;font-size:1.1rem;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 8px 30px rgba(247,147,26,0.4);">Amazing! 🎉</button>' +
                     '</div>';
@@ -1300,8 +1292,8 @@ window.showCelebration = function(opts) {
     // Hook into Nacho quiz answers for small celebrations
     var _origNachoQuizAnswer = window.nachoQuizAnswer;
     if (_origNachoQuizAnswer) {
-        window.nachoQuizAnswer = function(btn, correct) {
-            _origNachoQuizAnswer.apply(this, arguments);
+        window.nachoQuizAnswer = function(btn) {
+            var correct = _origNachoQuizAnswer.apply(this, arguments);
             if (correct) {
                 if (typeof haptic === 'function') haptic('success');
             }
@@ -1311,8 +1303,8 @@ window.showCelebration = function(opts) {
     // Hook into conversation quiz answers
     var _origConvoQuizAnswer = window.convoQuizAnswer;
     if (_origConvoQuizAnswer) {
-        window.convoQuizAnswer = function(btn, correct) {
-            _origConvoQuizAnswer.apply(this, arguments);
+        window.convoQuizAnswer = function(btn) {
+            var correct = _origConvoQuizAnswer.apply(this, arguments);
             if (correct && typeof haptic === 'function') haptic('light');
         };
     }

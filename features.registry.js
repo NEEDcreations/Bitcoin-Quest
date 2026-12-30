@@ -80,6 +80,11 @@
                 if (t && t.click) t.click();
             }, 200);
         };
+        if (k === 'mybadges') return function () {
+            // Dec 26, 2026: badges live in the player's own Badges & Progress, not the Leaderboard.
+            if (typeof win.openMyBadges === 'function') win.openMyBadges();
+            else if (typeof win.toggleLeaderboard === 'function') win.toggleLeaderboard();
+        };
         if (k === 'lb') return function () {
             if (typeof win.toggleLeaderboard === 'function') win.toggleLeaderboard();
             else if (typeof win.showLeaderboardAuto === 'function') win.showLeaderboardAuto();
@@ -218,9 +223,9 @@
         { id: 'xp', title: 'XP & Levels', items: [
             { id: 'earn-xp', q: 'How do I earn XP?', a: '', earnXp: true },
             { id: 'xp-cap', q: 'What is the daily XP cap?', a: 'There is one daily cap, from 5:00 UTC: full XP through 500, half through 900, then a quarter until 1,000. Extra XP is not saved. Each tier rounds down. Scholar and Protocol exams are not limited by this cap. Guest XP you already earned, up to 500, does not count against it. The Today card shows the day\'s progress.' },
-            { id: 'ranks', q: 'What are ranks and how do I level up?', a: 'Your rank is a title based on your total XP. It starts at Normie and climbs through Curious, Pleb, Stacker, Maxi, Papa John, Full Node, Whale, Sovereign, Cypherpunk, Satoshi, and Pepe Stack, up to UTXO Hero at 21,000,000 XP. The title and its emoji show on your profile and the leaderboard.' },
+            { id: 'ranks', q: 'What are ranks and how do I level up?', a: 'Your rank is a title based on your total XP. It starts at Normie and climbs through Curious, Pleb, Stacker, Maxi, Papa John, Full Node, Whale, Sovereign, Cypherpunk, Satoshi, and Pepe Stack, up to UTXO Hero at 20,999,999 XP. The title and its emoji show on your profile and the leaderboard.' },
             { id: 'scholar', q: 'What is the Scholar Certification?', a: 'Scholar Certification is a timed exam covering Bitcoin fundamentals such as mining, wallets, Lightning, and security. Pass with 20 of 25 correct to earn your certificate and 2,100 XP, not limited by the daily cap. The Protocol exam pays the same 2,100 XP, once, and is also not limited by the daily cap. Open it from Quest Hub once you have reached a sufficient rank.' },
-            { id: 'badges', q: 'What are badges?', a: 'Badges mark things you have done, from chat and quests to hidden goals. Open the leaderboard to see badge progress, and the Nacho section of Settings for what you have equipped.' }
+            { id: 'badges', q: 'What are badges?', a: 'Badges mark things you have done, from chat and quests to hidden goals. Open Badges & Progress from the Home page, or Settings > Stats, to see your badge progress, and the Nacho section of Settings for what you have equipped.' }
         ]},
         { id: 'sats', title: 'Sats & Rewards', items: [
             { id: 'claim-sats', q: 'How do I claim sats?', a: 'Open Settings → Sats to claim when you are eligible. You need a confirmed I\'m 18 or older answer first. If you have not confirmed yet, you will see the Quick age check on your next claim, with the line Confirm you\'re 18+ to earn sats. Players under 18 can\'t earn sats, even with the parent or guardian checkbox. Kids and Classroom accounts can\'t earn sats either. Your existing balance stays safe. Your account also needs to be at least 7 days old, counted from your account creation or from the first time you add a real email or sign-in, whichever is later. Other checks apply so rewards stay fair for real learners. There is a lifetime cap of 15,000 sats per player. Claims can pause if that month\'s rewards have already been paid out. Try again later if that happens. The claim screen shows the details and any fee before you confirm. This is an app reward, not financial advice.' },
@@ -552,9 +557,9 @@
         R({ id: 'badges', title: 'Badges', group: 'Rewards', term: 'badges', priority: 55,
             kw: 'badges badge achievements',
             desc: 'Badges mark things you have done, from chat to quests to hidden goals.',
-            how: 'Open the leaderboard to see badge progress, and the Nacho section of Settings for what you have equipped.',
+            how: 'Open Badges & Progress from the Home page, or Settings > Stats, to see your badge progress, and the Nacho section of Settings for what you have equipped.',
             follow: 'Want the leaderboard standings too?',
-            hash: 'app/badges', aliases: ['badges'], kind: 'lb', openFns: ['toggleLeaderboard'] }),
+            hash: 'app/badges', aliases: ['badges'], kind: 'mybadges', openFns: ['openMyBadges'] }),
         R({ id: 'referral', title: 'Invite friends', group: 'Rewards', term: 'referral', priority: 78,
             kw: 'referral refer a friend invite friends invite referral link maxi share link late maxi invites card',
             desc: "Share your referral link from the home page. When a friend you refer reaches 2,140 points (Scholar exam points don't count), you both get 50 orange tickets.",
@@ -1153,7 +1158,17 @@
         if (/signal|newsletter/.test(s)) return 'signal';
         if (/nacho'?s story|where is nacho/.test(s) && /story|chapter/.test(s)) return 'story';
         if (/dress|closet|outfit/.test(s)) return 'closet';
-        if (/eli5|explain like i/.test(s)) return 'eli5';
+        if (/\beli5\b|explain like i\s*m\s*(5|five)/.test(s)) {
+            // "ELI5 mining" is a question about mining. The help card is only for the feature itself.
+            var eli5Rest = s
+                .replace(/explain like i\s*m\s*(5|five)/g, ' ')
+                .replace(/\beli5\b/g, ' ')
+                .replace(/\b(mode|feature|setting|button|toggle|prompt|tool|option|works?|mean(s|ing)?|used?|using|on|off|turn|enable|disable|open|close)\b/g, ' ')
+                .replace(/\b(what|whats|how|do|does|can|you|i|me|my|it|to|is|are|the|a|an|about|please|just|tell|for|in|of|and)\b/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            return eli5Rest ? null : 'eli5';
+        }
         if (/nacho mode/.test(s)) return 'nacho-mode';
         if (/how do i ask you|ask nacho|mini nacho|ask you a question/.test(s)) return 'mini-nacho';
         if (/learning quest/.test(s)) return 'learning-quests';

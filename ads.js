@@ -39,7 +39,16 @@
 (function (root) {
     'use strict';
 
-    var HOLDOUT_PCT = 20;
+    // Dec 29, 2026: the 20% ad-free group is over (Phil, Dec 23: "I want all
+    // users seeing ads now"; Dec 29: "they need to work. now" / "for everyone").
+    var HOLDOUT_PCT = 0;
+    // Google has not approved the site for AdSense (checked Dec 29, 2026: no
+    // approval email, units come back unfilled). Until then every spot uses
+    // A-ADS and adsbygoogle.js is not loaded. Flip to true after approval.
+    var ADSENSE_APPROVED = false;
+    var ADSENSE_HOME_SLOT = '4710182334';
+    var ADSENSE_NO_FILL_MS = 6000;
+    var AADS_PROBE = 'https://acceptable.a-ads.com/robots.txt';
     var AADS_UNIT = '2463147';
     var AADS_SRC = 'https://acceptable.a-ads.com/2463147/?size=Adaptive';
     var ADSENSE_CLIENT = 'ca-pub-7244515226002177';
@@ -839,6 +848,10 @@
         if (isTimechainTvSurface(ctx)) return 'timechain-tv';
         if (ctx.surface) return ctx.surface;
         if (ctx.page) return ctx.page;
+        if (typeof document !== 'undefined' && document.body && typeof currentPage !== 'undefined' && currentPage) {
+            if (root && root._popActive === true && document.getElementById('popOverlay')) return 'proof-of-play';
+            if (document.getElementById('lqHub')) return 'learning-quests';
+        }
         if (typeof currentPage !== 'undefined' && currentPage) return currentPage;
         if (root && root._popActive === true) return 'proof-of-play';
         if (typeof document !== 'undefined') {
@@ -1080,8 +1093,13 @@
         } catch (e) {}
     }
 
+    function adsenseApproved() {
+        return ADSENSE_APPROVED === true || !!(root && root.BQ_ADSENSE_APPROVED === true);
+    }
+
     function clearSlot(slot) {
         if (!slot) return;
+        slot._bqFill = null;
         reserveHomeSlot(slot, false);
         slot.hidden = true;
         slot.innerHTML = '';
@@ -1102,6 +1120,92 @@
         reserveHomeSlot(slot, true);
         slot.innerHTML = '<p class="bq-ad-label">Ad</p>' + aadsIframeHtml();
         slot.hidden = false;
+        var f = trackFill(slot, 'aads', 'iframe[data-aa]');
+        // Learn and arcade overlays: a shorter banner that leaves room for content.
+        if (f && !isHomeSlot(slot) && f.el.style) {
+            f.el.style.height = '90px';
+            f.el.style.flex = '0 0 auto';
+            slot.style.flex = '0 0 auto';
+            slot.style.margin = '4px auto 8px';
+        }
+        watchAadsFill(slot);
+    }
+
+    // Remember what a slot holds so a repeat sync() keeps the same ad
+    // instead of reloading it. Only active in a real browser DOM.
+    function trackFill(slot, kind, selector) {
+        var el = null;
+        try { el = slot.querySelector ? slot.querySelector(selector) : null; } catch (e) { el = null; }
+        if (!el || el.parentNode !== slot || typeof el.addEventListener !== 'function') { slot._bqFill = null; return null; }
+        slot._bqFill = { kind: kind, el: el, collapsed: false };
+        return slot._bqFill;
+    }
+
+    function fillStillThere(slot, kind) {
+        var f = slot._bqFill;
+        if (!f || f.kind !== kind) return false;
+        return f.collapsed || f.el.parentNode === slot;
+    }
+
+    // An empty spot takes no space and shows no bare "Ad" label.
+    function collapseSlot(slot) {
+        var f = slot._bqFill;
+        clearSlot(slot);
+        if (f) { f.collapsed = true; slot._bqFill = f; }
+    }
+
+    // A cross-origin iframe fires "load" even when the network or a blocker
+    // refused it, so check once per page that the A-ADS host answers.
+    var aadsReachable = null;
+    function aadsHostReachable() {
+        if (aadsReachable) return aadsReachable;
+        var fetchFn = (root && root.fetch) || (typeof fetch === 'function' ? fetch : null);
+        if (!fetchFn) return Promise.resolve(true);
+        try {
+            aadsReachable = Promise.resolve(fetchFn.call(root, AADS_PROBE, { method: 'HEAD', mode: 'no-cors', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }))
+                .then(function () { return true; }, function () { aadsReachable = null; return false; });
+        } catch (e) {
+            aadsReachable = null;
+            return Promise.resolve(true);
+        }
+        return aadsReachable;
+    }
+
+    function watchAadsFill(slot) {
+        var f = slot._bqFill;
+        if (!f) return;
+        var fail = function () { if (slot._bqFill === f) collapseSlot(slot); };
+        f.el.addEventListener('error', fail);
+        aadsHostReachable().then(function (ok) { if (!ok) fail(); });
+    }
+
+    // AdSense no-fill: use A-ADS instead, or collapse when A-ADS is off
+    // for this viewer (GPC / privacy opt-out).
+    function watchAdsenseFill(slot, input) {
+        var f = slot._bqFill;
+        if (!f || typeof setTimeout !== 'function') return;
+        var done = false, mo = null;
+        var finish = function (filled) {
+            if (done) return;
+            done = true;
+            if (mo) mo.disconnect();
+            if (slot._bqFill !== f) return;
+            if (filled) return;
+            if (!shouldSkipAads(input) && fillAllowed(input)) {
+                fillAads(slot, input);
+                if (slot._bqFill) slot._bqFill.fallback = true;
+            } else collapseSlot(slot);
+        };
+        var check = function () {
+            var st = f.el.getAttribute('data-ad-status');
+            if (st === 'filled') finish(true);
+            else if (st === 'unfilled' || st === 'unfill-optimized') finish(false);
+        };
+        if (typeof MutationObserver === 'function') {
+            mo = new MutationObserver(check);
+            mo.observe(f.el, { attributes: true, attributeFilter: ['data-ad-status'] });
+        }
+        setTimeout(function () { check(); finish(false); }, ADSENSE_NO_FILL_MS);
     }
 
     function adsenseScriptPresent() {
@@ -1181,11 +1285,14 @@
         slot.innerHTML = '<p class="bq-ad-label">Ad</p>' +
             '<ins class="adsbygoogle" style="display:block;position:relative;z-index:0;"' +
             ' data-ad-client="' + ADSENSE_CLIENT + '"' +
+            (slot.id === 'bqAadsHome' ? ' data-ad-slot="' + ADSENSE_HOME_SLOT + '"' : '') +
             ' data-ad-format="horizontal"' +
             ' data-full-width-responsive="true"' +
             (npa ? ' data-npa-on-unknown="1"' : '') +
             '></ins>';
         slot.hidden = false;
+        trackFill(slot, npa ? 'npa' : 'adsense', 'ins.adsbygoogle');
+        watchAdsenseFill(slot, input);
         try {
             applyNonPersonalizedAds(npa);
             root.adsbygoogle = root.adsbygoogle || [];
@@ -1199,14 +1306,16 @@
             clearSlot(slot);
             return;
         }
-        var useAdsense = !!preferAdsense && adsenseAllowed(decision, input);
+        var useAdsense = !!preferAdsense && adsenseApproved() && adsenseAllowed(decision, input);
         if (decision.skipAads) {
-            if (npaFallbackAllowed(decision, input)) fillAdsense(slot, input);
-            else clearSlot(slot);
+            if (!adsenseApproved() || !npaFallbackAllowed(decision, input)) clearSlot(slot);
+            else if (!fillStillThere(slot, 'npa')) fillAdsense(slot, input);
             return;
         }
-        if (useAdsense) fillAdsense(slot, input);
-        else fillAads(slot, input);
+        if (useAdsense) {
+            if (fillStillThere(slot, 'adsense') || (slot._bqFill && slot._bqFill.fallback && fillStillThere(slot, 'aads'))) return;
+            fillAdsense(slot, input);
+        } else if (!fillStillThere(slot, 'aads')) fillAads(slot, input);
     }
 
     function hideAllSlots() {
@@ -1285,7 +1394,30 @@
         return { recorded: recorded, returned: returned, group: group, day: today };
     }
 
+    var lastSyncKey = '';
+    function syncKey() {
+        try {
+            var d = decide();
+            return d.show ? 'show:' + d.surface : 'hide:' + d.reason;
+        } catch (e) { return ''; }
+    }
+
+    // Catch screen changes that bypass the hooked navigation calls (closing
+    // the Learning Quests hub, an iframe removed by another script).
+    function resyncIfStale() {
+        if (typeof document === 'undefined' || document.hidden || pendingPrivacyReload) return;
+        if (fillsBlocked()) return;
+        var key = syncKey();
+        if (key !== lastSyncKey) { sync(); return; }
+        if (key.indexOf('show:') !== 0) return;
+        var id = key === 'show:home' ? 'bqAadsHome' : (key === 'show:learning-quests' ? 'bqAdsenseLearn' : 'bqAdsenseArcade');
+        var slot = document.getElementById(id);
+        var f = slot && slot._bqFill;
+        if (f && !f.collapsed && f.el.parentNode !== slot) sync();
+    }
+
     function sync(input) {
+        lastSyncKey = syncKey();
         if (pendingPrivacyReload) {
             hideAllSlots();
             if (flushDeferredPrivacyReload()) return { show: false, reason: 'privacy-reload' };
@@ -1386,6 +1518,27 @@
         return user.premium !== undefined || user.isMinor !== undefined || user.ageBand !== undefined || user.under13 !== undefined || user.username !== undefined || user.points !== undefined || user.displayName !== undefined;
     }
 
+    // One failed server read used to leave ads off for the whole visit.
+    function refreshUserDoc(tries) {
+        var uid = signedInUid();
+        if (!uid) return;
+        fetchFreshUserDoc(uid).then(function (doc) {
+            if (signedInUid() !== uid) return;
+            if (doc) markUserKnown();
+            else if (tries < 3 && typeof setTimeout === 'function') setTimeout(function () { if (signedInUid() === uid && !freshUserDoc) refreshUserDoc(tries + 1); }, 3000 * (tries + 1));
+        });
+    }
+
+    function retryGeo(tries) {
+        if (geoState.country || tries > 2 || typeof setTimeout !== 'function') return;
+        setTimeout(function () {
+            fetchCountrySignal().then(function (code) {
+                if (code && UNKNOWN_COUNTRY_CODES[code] !== 1) { rememberCountry(code); sync(); }
+                else retryGeo(tries + 1);
+            });
+        }, 4000 * (tries + 1));
+    }
+
     function hookAuth() {
         if (typeof window === 'undefined' || window._bqAdsAuthHooked) return;
         var authObj = null;
@@ -1413,10 +1566,7 @@
                 if (root) root._bqAdsUserUnknown = true;
                 sync({ userUnknown: true });
             }
-            fetchFreshUserDoc(uid).then(function (doc) {
-                if (signedInUid() !== uid) return;
-                if (doc) markUserKnown();
-            });
+            refreshUserDoc(0);
         });
         hookFn(window, 'loadUser', function () {
             var uid = signedInUid();
@@ -1467,6 +1617,13 @@
         hookFn(window, 'leaveTimechainTV', function () { sync(); });
         hookFn(window, 'renderTimechainTV', function () { hideAllSlots(); });
         hookFn(window, 'renderMarketplace', function () { sync({ surface: 'marketplace' }); });
+        hookFn(window, '_popSwitchTab', function () { if (root._popActive === true) sync({ surface: 'proof-of-play' }); });
+        if (!window._bqAdsAgeHook && typeof window.addEventListener === 'function') {
+            window._bqAdsAgeHook = true;
+            // The 18+ answer was just saved on the server: read it again now.
+            window.addEventListener('bq-age-confirmed', function () { refreshUserDoc(0); });
+            window.addEventListener('bq-age-under18', function () { hideAllSlots(); refreshUserDoc(0); });
+        }
         if (!window._bqAdsPopstate) {
             window._bqAdsPopstate = true;
             window.addEventListener('popstate', function () { sync(); });
@@ -1490,11 +1647,11 @@
         // Fail closed until /cdn-cgi/trace returns a country. No worker change.
         // Start the lookup before any fill; sync() itself also refuses fills
         // until the country is known.
-        ensureGeo().then(function () { sync(); });
+        ensureGeo().then(function () { sync(); retryGeo(0); });
         sync();
         try { if (privacyChoicesOpenRequested()) openPrivacyChoices(); } catch (e) {}
         if (typeof setInterval === 'function') {
-            setInterval(function () { hookNavigation(); watchPrivacySignals(); }, 2000);
+            setInterval(function () { hookNavigation(); watchPrivacySignals(); try { resyncIfStale(); } catch (e) {} }, 2000);
         }
         if (typeof document !== 'undefined' && document.addEventListener && !root._bqAdsVisHook) {
             root._bqAdsVisHook = true;
