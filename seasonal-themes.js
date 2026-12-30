@@ -176,6 +176,7 @@
         '@keyframes bq-st-snow{0%{transform:translate3d(0,-10px,0) rotate(0deg);opacity:0}',
         '8%{opacity:.8}92%{opacity:.8}100%{transform:translate3d(var(--bq-st-drift,20px),110vh,0) rotate(360deg);opacity:0}}',
         '#' + SNOW_ID + '.is-paused .bq-st-flake{animation-play-state:paused;}',
+        '#' + SNOW_ID + '[hidden]{display:none!important;}',
         '#' + CONTROLS_ID + '{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:6px;',
         'flex-wrap:wrap;pointer-events:none;}',
         '#' + COUNT_ID + '{',
@@ -445,6 +446,9 @@
         if (snow) {
             if (hidden) snow.classList.add('is-paused');
             else snow.classList.remove('is-paused');
+            // Snow lives on <body> (see applyChristmasTree), so leaving Home no
+            // longer hides it with #home. Hide it while Home is not showing.
+            snow.hidden = !homeIsVisible(doc);
         }
         if (hidden) {
             stopMelody();
@@ -561,8 +565,12 @@
         if (btn.addEventListener) {
             // Stop the document-level first-tap listener so a first press
             // on the bell starts or mutes once, instead of starting then muting.
-            btn.addEventListener('pointerdown', function (ev) {
-                ev.stopPropagation();
+            // Also stop the lift events (pointerup/touchend): on iPhone the
+            // melody starts on those, and the bell's own click decides.
+            ['pointerdown', 'pointerup', 'touchend'].forEach(function (type) {
+                btn.addEventListener(type, function (ev) {
+                    ev.stopPropagation();
+                });
             });
             btn.addEventListener('click', function (ev) {
                 ev.preventDefault();
@@ -741,7 +749,13 @@
         if (typeof document !== 'undefined' && document.hidden) return;
         if (!homeIsVisible(melodyDoc())) return;
         if (!ensureAudio()) return;
-        if (audio.ctx.state === 'suspended' && audio.ctx.resume) audio.ctx.resume();
+        // iOS also uses the non-standard 'interrupted' state.
+        if (audio.ctx.state !== 'running' && audio.ctx.state !== 'closed' && audio.ctx.resume) {
+            try {
+                var rp = audio.ctx.resume();
+                if (rp && rp.catch) rp.catch(function () { /* blocked until a gesture */ });
+            } catch (e) { /* ignore */ }
+        }
         // Already running a single loop — do not start another copy.
         if (audio.playing && audio.timer) return;
         stopMelody();
@@ -755,11 +769,17 @@
         if (homeIsVisible(typeof document !== 'undefined' ? document : null)) startMelody();
     }
 
+    // iOS Safari gives a touch user activation only when the finger lifts
+    // (pointerup / touchend), never on pointerdown / touchstart. A mouse
+    // pointerdown does count, so desktop still starts on press.
+    var GESTURE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'keydown'];
+
     function bindMelodyListeners(doc) {
         if (audio.listenersBound || !doc || !doc.addEventListener) return;
         audio.listenersBound = true;
-        doc.addEventListener('pointerdown', onFirstGesture, { passive: true });
-        doc.addEventListener('keydown', onFirstGesture);
+        for (var gi = 0; gi < GESTURE_EVENTS.length; gi++) {
+            doc.addEventListener(GESTURE_EVENTS[gi], onFirstGesture, { passive: true });
+        }
         if (typeof document !== 'undefined') {
             document.addEventListener('visibilitychange', onVisibility);
             document.addEventListener('play', onMediaPlay, true);
@@ -770,8 +790,9 @@
         if (!audio.listenersBound) return;
         audio.listenersBound = false;
         if (doc) {
-            doc.removeEventListener('pointerdown', onFirstGesture);
-            doc.removeEventListener('keydown', onFirstGesture);
+            for (var gi = 0; gi < GESTURE_EVENTS.length; gi++) {
+                doc.removeEventListener(GESTURE_EVENTS[gi], onFirstGesture);
+            }
         }
         if (typeof document !== 'undefined') {
             document.removeEventListener('visibilitychange', onVisibility);
@@ -1023,7 +1044,13 @@
         var wrap = doc.createElement('div');
         wrap.innerHTML = snowHtml();
         var snow = wrap.firstChild;
-        if (snow && home && home.appendChild) home.appendChild(snow);
+        // Put snow on <body>, not inside #home. On screens up to 900px wide,
+        // index.html sets `main { contain: content }`, which makes <main> the
+        // containing block for position:fixed children and clips them. Snow
+        // inside #home therefore scrolled away with the page on phones and
+        // was cut off once Home scrolled. <body> has no such containment.
+        var snowParent = (doc.body && doc.body.appendChild) ? doc.body : home;
+        if (snow && snowParent && snowParent.appendChild) snowParent.appendChild(snow);
         paintToggle(doc);
         bindMelodyListeners(doc);
         bindHomeObserver(home, doc);
