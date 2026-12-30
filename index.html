@@ -1672,8 +1672,9 @@
     @media (max-width:420px) { #citadelTopBanner.citadel-top-banner { gap:10px; min-height:76px; padding:12px 14px; } #citadelTopBanner .ctb-icon { font-size:2.2rem; } #citadelTopBanner .ctb-title { font-size:1.45rem; } #citadelTopBanner .ctb-sub { font-size:.74rem; } #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; } }
     @media (max-width:360px) { #citadelTopBanner.citadel-top-banner { gap:8px; min-height:56px; margin-bottom:4px; padding:6px 10px; } #citadelTopBanner .ctb-icon { font-size:1.6rem; } #citadelTopBanner .ctb-title { font-size:1.3rem; } #citadelTopBanner .ctb-sub { font-size:.68rem; white-space:nowrap; } #citadelTopBanner .ctb-status { font-size:.62rem; padding:4px 7px; letter-spacing:.08em; } #citadelTopBanner .ctb-go { font-size:1.5rem; } }
     /* Premium perks on the Citadel top banner (Jan 3 Premium launch): top 5 locked Jan 3 Premium perks, ending with AND MORE! */
+    #citadelTopBanner .ctb-includes-foot { display:block; margin:6px 0 0; font-size:.7rem; line-height:1.3; color:#ddd6fe; }
     #citadelTopBanner .ctb-perks { display:flex; flex-wrap:wrap; gap:5px 6px; margin:7px 0 0; padding:0; }
-    #citadelTopBanner .ctb-perks > span { font-size:.76rem; font-weight:700; line-height:1.25; color:#f5f3ff; background:rgba(17,24,39,.55); border:1px solid rgba(216,180,254,.55); border-radius:999px; padding:3px 9px; max-width:100%; white-space:nowrap; }
+    #citadelTopBanner .ctb-perks > span { font-size:.76rem; font-weight:700; line-height:1.25; color:#f5f3ff; background:rgba(17,24,39,.55); border:1px solid rgba(216,180,254,.55); border-radius:999px; padding:3px 9px; max-width:100%; white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; }
     #citadelTopBanner .ctb-perks > span.ctb-perk-lead { color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-color:#fcd34d; font-weight:900; }
     #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; background:transparent; border-style:dashed; border-color:rgba(253,230,138,.7); font-weight:900; letter-spacing:.04em; }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks { gap:4px 5px; margin-top:6px; } #citadelTopBanner .ctb-perks > span { font-size:.7rem; padding:3px 8px; } }
@@ -1684,6 +1685,7 @@
         #citadelTopBanner .ctb-head { flex:1 1 7rem; }
         #citadelTopBanner .ctb-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; margin-left:auto; }
         #citadelTopBanner .ctb-perks { order:10; flex:1 0 100%; }
+        #citadelTopBanner .ctb-includes-foot { order:11; flex:1 0 100%; }
         #citadelTopBanner .ctb-copy { display:contents; }
         #citadelTopBanner .ctb-head { display:flex; flex-direction:column; gap:2px; min-width:min-content; }
         #citadelTopBanner .ctb-icon { font-size:2.2rem; margin-right:2px; }
@@ -2199,17 +2201,19 @@
             </aside>
             <div class="home-inner">
                 <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
-                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel Spark, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, exclusive Timechain TV channel 22, redacted, locked for Premium members, and more. Opens the Citadel">
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel Spark, coming soon. What Premium includes: A higher rewards limit. The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later. 100 Embers every month for Nook cosmetics. 2 streak freezes a month. Premium flair and supporter badges. Private PvP rooms. Paying never changes who wins a battle. Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen. Epoch Passes: seasonal cosmetics and Embers. Go ad-free with Premium.">
                     <span class="ctb-icon" aria-hidden="true">🏰</span>
                     <span class="ctb-copy"><span class="ctb-head"><span class="ctb-title">Citadel Spark</span><span class="ctb-sub" id="citadelTopBannerSub">Coming soon</span></span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
-                        <span role="listitem" class="ctb-perk-lead">No maximum on sats claims</span>
-                        <span role="listitem">No ads anywhere</span>
-                        <span role="listitem">Monthly streak freezes</span>
-                        <span role="listitem">Private PvP rooms</span>
-                        <span role="listitem">Premium flair/<wbr>badges/<wbr>cosmetics</span>
-                        <span role="listitem" class="ctb-perk-ch22"><span aria-hidden="true">🔒</span> Exclusive Timechain TV channel 22: BQ Originals</span>
-                        <span role="listitem" class="ctb-perk-more">AND MORE!</span>
-                    </span></span>
+                        <span role="listitem" class="ctb-perk-lead">A higher rewards limit.</span>
+                        <span role="listitem">The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.</span>
+                        <span role="listitem">100 Embers every month for Nook cosmetics.</span>
+                        <span role="listitem">2 streak freezes a month.</span>
+                        <span role="listitem">Premium flair and supporter badges.</span>
+                        <span role="listitem">Private PvP rooms. Paying never changes who wins a battle.</span>
+                        <span role="listitem">Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.</span>
+                        <span role="listitem">Epoch Passes: seasonal cosmetics and Embers.</span>
+                        <span role="listitem">Go ad-free with Premium.</span>
+                    </span><span class="ctb-includes-foot" id="citadelTopBannerIncludesFoot">Learning, quests, trivia and lesson parts stay free for everyone.</span></span>
                     <span class="ctb-actions"><span class="ctb-status">Coming soon</span><span class="ctb-go" aria-hidden="true">›</span></span>
                 </button>
 

@@ -31,14 +31,36 @@ test('terms box required and acceptTerms sent (Legal D8 text, no final-sale line
     assert.ok(/Embers and Citadel cosmetics start ' \+ etDate\(st\.perksStartAtMs\) \+ ' at 12:00 AM ET\. Your other Premium perks start right away\./.test(js));
     assert.ok(!/free trial|7-day/i.test(js));
 });
-test('No Ads is highlighted first on the buy sheet, before paused/closed/offers (Phil, Nov 27)', function () {
+test('Dec 30: buy sheet lists What Premium includes, rewards limit first, before paused/closed/offers', function () {
     const r = js.slice(js.indexOf('function render('));
-    const i = r.indexOf("'No ads anywhere in Bitcoin Quest, from the moment you buy.'");
+    const i = r.indexOf("includesHead.id = 'bqPremiumIncludesHead'");
     assert.ok(i > 0);
     assert.ok(i < r.indexOf('if (st.checkoutPaused) {'));
     assert.ok(i < r.indexOf('if (!st.checkoutOpen)'));
     assert.ok(i < r.indexOf('st.existingUserOffer'));
-    assert.ok(/noAds\.id = 'bqPremiumNoAds'/.test(r));
+    assert.ok(/bqPremiumNoAds/.test(r));
+    assert.ok(js.indexOf("'Go ad-free with Premium.'") !== -1);
+    const m = js.match(/var PREMIUM_INCLUDES = \[([\s\S]*?)\];/);
+    assert.ok(m, 'includes list present');
+    const got = [];
+    m[1].replace(/'((?:\\'|[^'])*)'/g, function (_, t) { got.push(t.replace(/\\'/g, "'")); return _; });
+    assert.deepStrictEqual(got, [
+    "A higher rewards limit.",
+    "The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.",
+    "100 Embers every month for Nook cosmetics.",
+    "2 streak freezes a month.",
+    "Premium flair and supporter badges.",
+    "Private PvP rooms. Paying never changes who wins a battle.",
+    "Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.",
+    "Epoch Passes: seasonal cosmetics and Embers.",
+    "Go ad-free with Premium."
+]);
+    assert.ok(js.indexOf("'Learning, quests, trivia and lesson parts stay free for everyone.'") !== -1);
+    assert.ok(!/10% off|discount/i.test(m[1]), 'no discount line in the includes list');
+    assert.ok(/if \(st\.lightningOpen && st\.btcpayHost\)/.test(js), 'Lightning pay option stays behind st.lightningOpen');
+    [/pool fee/i, /username change/i, /faction change/i, /Compute Games/i, /Nacho closet/i].forEach(function (re) {
+        assert.ok(!re.test(js), 'unbuilt perk in modal: ' + re);
+    });
     assert.ok(!/referral|free week/i.test(js.replace(/\/\/.*$/gm, '')));
 });
 test('kill switch and other server reasons have friendly messages', function () {

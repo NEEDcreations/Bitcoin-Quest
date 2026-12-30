@@ -34,6 +34,7 @@
   ul.perks li{padding-left:22px;position:relative;color:#d6d9e2}
   ul.perks li:before{content:"\2713";position:absolute;left:0;color:#f7931a;font-weight:700}
   /* Phil, Nov 27: "NO ADS should be highlighted". Always the first perk. */
+  ul.perks li.perk-lead{font-weight:800}
   ul.perks li.perk-noads{background:linear-gradient(90deg,rgba(247,147,26,.18),rgba(247,147,26,.06));border:1px solid #f7931a;border-radius:10px;padding:12px 14px 12px 40px;color:#fff;font-weight:700;font-size:1.05rem}
   ul.perks li.perk-noads:before{left:14px;top:12px}
   ul.perks li.perk-noads small{display:block;font-weight:400;font-size:.85rem;color:#f3d9b5}
@@ -95,20 +96,17 @@
     <section class="card">
       <h2>What Premium includes</h2>
       <ul class="perks">
-        <li class="perk-noads" id="perkNoAds">No ads <small>Every ad disappears across Bitcoin Quest from the moment you buy, for as long as you have Premium.</small></li>
-        <li>No maximum on lifetime sats claims for paid Premium. The usual 15,000 lifetime limit doesn't apply. The limits on each claim and on each day, and the monthly limit, still apply. Free trials and referral weeks don't include this.</li>
-        <li>Buy up to 20 OrangeTix a day with your own XP</li>
-        <li>100 Embers a month to spend on cosmetics in the Nook, starting Jan 3. Unspent Embers roll over up to 300. It's for looks only: it can't become sats and can't buy chances, raffles, packs or battle items.</li>
-        <li>No pool fee when you mine</li>
-        <li>Higher chat limit</li>
-        <li>One username change and one faction change per year</li>
-        <li>Citadel cosmetics from Jan 3. They're for looks only and never speed up collecting Citadel parts. Paying never buys wins or influence.</li>
-        <li>Monthly streak freezes from Jan 3: 2 each month for paid Premium. Each one covers one missed day, so your daily streak keeps going. They reset every month and don't stack.</li>
-        <li>Private PvP rooms from Jan 3. Opening a room needs Premium. Anyone signed in can join with the invite link or code, for free. Battles in private rooms give no XP, badges or other rewards.</li>
-        <li>Premium flair and badges from Jan 3, shown on your profile. Founders' Lifetime members get Founders' flair and a Founders' badge.</li>
-        <li>Exclusive Timechain TV Channel 22: BQ Originals from Jan 3.</li>
-        <li>Compute Games Pass. Watching is free. Paying never buys wins or influence.</li>
+        <li class="perk-lead">A higher rewards limit.</li>
+        <li>The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.</li>
+        <li>100 Embers every month for Nook cosmetics.</li>
+        <li>2 streak freezes a month.</li>
+        <li>Premium flair and supporter badges.</li>
+        <li>Private PvP rooms. Paying never changes who wins a battle.</li>
+        <li>Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.</li>
+        <li>Epoch Passes: seasonal cosmetics and Embers.</li>
+        <li>Go ad-free with Premium.</li>
       </ul>
+      <p class="fine" id="premiumIncludesFooter">Learning, quests, trivia and lesson parts stay free for everyone.</p>
       <p class="fine" id="btcNote" hidden>Paying in bitcoin over Lightning? Take 10% off Yearly and Founders' Lifetime.</p>
     </section>
 

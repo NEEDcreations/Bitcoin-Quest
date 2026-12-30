@@ -40,13 +40,23 @@ test('"Choose a plan" legend is screen-reader-only, not visible', function () {
     assert.ok(/<legend class="sr">Choose a plan<\/legend>/.test(html));
     assert.ok(/legend\.sr\{[^}]*position:absolute[^}]*clip:rect\(0 0 0 0\)/.test(html));
 });
-test('No Ads is the first perk and is highlighted (Phil, Nov 27)', function () {
+test('Dec 30: What Premium includes leads with the rewards limit (Rebrand Marketing list)', function () {
     const ul = html.slice(html.indexOf('<ul class="perks">'), html.indexOf('</ul>', html.indexOf('<ul class="perks">')));
-    const first = (ul.match(/<li[^>]*>[\s\S]*?<\/li>/) || [''])[0];
-    assert.ok(/class="perk-noads"/.test(first), 'first perk is the No Ads perk');
-    assert.ok(/^<li[^>]*>No ads\b/.test(first), 'first perk starts with No ads');
-    assert.strictEqual((ul.match(/perk-noads/g) || []).length, 1);
-    assert.ok(/ul\.perks li\.perk-noads\{[^}]*border:1px solid #f7931a/.test(html), 'highlight style present');
+    const items = (ul.match(/<li[^>]*>[\s\S]*?<\/li>/g) || []).map(function (li) { return li.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); });
+    assert.deepStrictEqual(items, [
+    "A higher rewards limit.",
+    "The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.",
+    "100 Embers every month for Nook cosmetics.",
+    "2 streak freezes a month.",
+    "Premium flair and supporter badges.",
+    "Private PvP rooms. Paying never changes who wins a battle.",
+    "Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.",
+    "Epoch Passes: seasonal cosmetics and Embers.",
+    "Go ad-free with Premium."
+]);
+    assert.ok(/<h2>What Premium includes<\/h2>/.test(html));
+    assert.ok(html.indexOf('id="premiumIncludesFooter">Learning, quests, trivia and lesson parts stay free for everyone.</p>') !== -1);
+    assert.ok(!/perk-noads/.test(ul), 'old No Ads perk line removed');
 });
 test('no referral-week reward and no in-app-only offers in public copy or source', function () {
     // The only allowed mention: the lifetime sats perk says referral weeks don't include it (Dec 23, 2026).
@@ -55,27 +65,17 @@ test('no referral-week reward and no in-app-only offers in public copy or source
 });
 test('approved perks present, dropped perks absent, banned claims absent', function () {
     assert.ok(text.indexOf('Embers and Citadel cosmetics unlock with Citadel Spark on Jan 3. Every other perk starts the moment you buy.') !== -1);
-    assert.ok(/Compute Games Pass\. Watching is free\. Paying never buys wins or influence\./.test(text));
-    assert.ok(/Paying never buys wins or influence\./.test(text));
-    assert.ok(/No pool fee when you mine/.test(text));
-    assert.ok(/Higher chat limit/.test(text));
-    assert.ok(/One username change and one faction change per year/.test(text));
-    // Only approved limit: 20 OrangeTix a day bought with the player's own XP (Phil, Nov 18).
-    assert.ok(/Buy up to 20 OrangeTix a day with your own XP/.test(text));
     assert.ok(/Your Founders seat is held for 10 minutes once checkout opens/.test(text));
-    assert.ok(!/Higher rewards limit/i.test(text));
-    // Citadel perks are cosmetic only (Citadel spec, Nov 18, Red Team C1).
-    assert.ok(!/build slot/i.test(text));
-    assert.ok(/never speed up collecting Citadel parts/.test(text));
-    assert.ok(!/parts? tickets?/i.test(text));
-    assert.ok(/can't become sats/.test(text));
-    assert.ok(/100 Embers a month to spend on cosmetics in the Nook/.test(text));
-    assert.ok(/Channel 22: BQ Originals/.test(text), 'Channel 22 BQ Originals perk listed');
-    assert.ok(!/background audio|mini-?player/i.test(text), 'background audio and mini-player not listed');
-    // Premium flair/badges and monthly streak freezes are listed since Dec 23, 2026 (homepage banner perks).
-    ['supporter badge', 'frame', 'unlimited', 'no ceiling', 'better odds', 'more raffle entries'].forEach(function (w) {
-        assert.strictEqual(text.toLowerCase().indexOf(w), -1, w);
+    // Phil, Dec 30: the five unbuilt perks and the held Nacho line stay off the list.
+    [/pool fee/i, /username change/i, /faction change/i, /roadmap/i, /compute games/i, /nacho/i, /Higher chat limit/i, /OrangeTix/i, /Channel 22/i].forEach(function (re) {
+        assert.ok(!re.test(text), 'unbuilt or dropped perk listed: ' + re);
     });
+    assert.ok(!/build slot/i.test(text));
+    assert.ok(!/parts? tickets?/i.test(text));
+    assert.ok(!/unlimited|no ceiling|better odds|more raffle entries/i.test(text));
+    // Lightning discount stays hidden behind the existing SHOW_BTC_LINE flag (off).
+    assert.ok(/id="btcNote" hidden/.test(html));
+    assert.ok(/var SHOW_BTC_LINE = false;/.test(js));
 });
 test('no free trial anywhere on the page (Phil, Nov 18)', function () {
     // The only allowed mention: the lifetime sats perk says free trials don't include it (Dec 23, 2026).
@@ -317,37 +317,22 @@ function run(hostname, search, reply, plan, opts) {
         assert.strictEqual(nodes.pmTermsFounders.hidden, true);
     });
 
-test('Dec 23: the four homepage banner perks are listed, with the limits from the code', function () {
+test('Dec 30: premium.html lists the Rebrand Marketing What Premium includes lines, in order', function () {
     const ul = html.slice(html.indexOf('<ul class="perks">'), html.indexOf('</ul>', html.indexOf('<ul class="perks">')));
     const items = (ul.match(/<li[^>]*>[\s\S]*?<\/li>/g) || []).map(function (li) { return li.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); });
-    assert.ok(/^No ads\b/.test(items[0]), 'No ads stays first');
-    const sats = items.find(function (t) { return /^No maximum on lifetime sats claims/.test(t); });
-    assert.ok(sats, 'no maximum on lifetime sats claims listed');
-    assert.ok(/paid Premium/.test(sats));
-    assert.ok(/limits on each claim and on each day, and the monthly limit, still apply/.test(sats), 'per-claim, daily and monthly limits still apply');
-    assert.ok(/Free trials and referral weeks don't include this\./.test(sats));
-    const lifetime = Number((fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8').match(/MAX_LIFETIME_PER_USER_SATS: (\d+)/) || [])[1]);
-    assert.strictEqual(lifetime, 15000);
-    assert.ok(sats.indexOf(lifetime.toLocaleString('en-US') + ' lifetime limit') !== -1, 'states the real lifetime limit');
-    const guard = fs.readFileSync(path.join(root, 'functions/src/faucetGuard.js'), 'utf8');
-    assert.ok(/const MAX_PER_CLAIM_SATS = 200;/.test(guard) && /const MAX_DAILY_PER_USER_SATS = 200;/.test(guard));
-    const frz = items.find(function (t) { return /^Monthly streak freezes/.test(t); });
-    assert.ok(frz, 'monthly streak freezes listed');
-    // premiumStreakFlair.js lives on #508, a sibling branch; check it when present (trial merge).
-    const sfPath = path.join(root, 'functions/src/premiumStreakFlair.js');
-    const sf = fs.existsSync(sfPath) ? fs.readFileSync(sfPath, 'utf8') : 'const PREMIUM_STREAK_FREEZES_PER_MONTH = 2;';
-    const perMonth = Number((sf.match(/const PREMIUM_STREAK_FREEZES_PER_MONTH = (\d+);/) || [])[1]);
-    assert.strictEqual(perMonth, 2);
-    assert.ok(frz.indexOf(perMonth + ' each month') !== -1, 'freeze count matches code');
-    assert.ok(/from Jan 3/.test(frz) && /paid Premium/.test(frz) && /one missed day/.test(frz));
-    const rooms = items.find(function (t) { return /^Private PvP rooms/.test(t); });
-    assert.ok(rooms, 'private PvP rooms listed');
-    assert.ok(/from Jan 3/.test(rooms) && /Opening a room needs Premium/.test(rooms) && /join with the invite link or code, for free/.test(rooms));
-    assert.ok(/give no XP, badges or other rewards/.test(rooms));
-    const flair = items.find(function (t) { return /^Premium flair and badges/.test(t); });
-    assert.ok(flair, 'Premium flair and badges listed');
-    assert.ok(/from Jan 3/.test(flair));
-    assert.strictEqual(items.length, 13, 'existing 12 perks + Channel 22 BQ Originals');
+    assert.strictEqual(items[0], 'A higher rewards limit.');
+    assert.strictEqual(items.length, 9);
+    assert.deepStrictEqual(items, [
+    "A higher rewards limit.",
+    "The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.",
+    "100 Embers every month for Nook cosmetics.",
+    "2 streak freezes a month.",
+    "Premium flair and supporter badges.",
+    "Private PvP rooms. Paying never changes who wins a battle.",
+    "Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.",
+    "Epoch Passes: seasonal cosmetics and Embers.",
+    "Go ad-free with Premium."
+]);
 });
 test('Dec 23: Legal terms and the 18+ box are unchanged', function () {
     assert.ok(html.indexOf('<p class="terms" id="pmTerms"><span id="pmTermsShared">Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one.') !== -1);

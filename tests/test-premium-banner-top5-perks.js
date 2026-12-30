@@ -14,8 +14,17 @@ async function test(name, fn) {
     catch (e) { console.log('FAIL ' + name + ': ' + (e && e.message ? e.message : e)); failed++; }
 }
 const pages = ['index.html', '404.html'].map((f) => [f, fs.readFileSync(path.join(root, f), 'utf8')]);
-const PERKS = ['No maximum on sats claims', 'No ads anywhere', 'Monthly streak freezes', 'Private PvP rooms', 'Premium flair/badges/cosmetics'];
-const CH22 = 'Exclusive Timechain TV channel 22: BQ Originals';
+const PERKS = [
+    "A higher rewards limit.",
+    "The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.",
+    "100 Embers every month for Nook cosmetics.",
+    "2 streak freezes a month.",
+    "Premium flair and supporter badges.",
+    "Private PvP rooms. Paying never changes who wins a battle.",
+    "Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.",
+    "Epoch Passes: seasonal cosmetics and Embers.",
+    "Go ad-free with Premium."
+];
 
 function bannerBlock(h) {
     const start = h.indexOf('<button type="button" id="citadelTopBanner"');
@@ -51,21 +60,21 @@ function perkTexts(block) {
             assert.ok(b.indexOf('class="ctb-sub"') < b.indexOf('id="citadelTopBannerPerks"'), 'perks after the Jan 3 cue');
             assert.ok(b.includes('class="ctb-title">Citadel Spark<') && b.includes('class="ctb-status">Coming soon<'), 'Citadel Spark title and Coming soon kept');
         });
-        await test(f + ': leads with no maximum on sats claims', () => {
+        await test(f + ': leads with a higher rewards limit', () => {
             assert.strictEqual(perkTexts(bannerBlock(h))[0], PERKS[0]);
         });
-        await test(f + ': shows all 5 locked Jan 3 perks in order', () => {
-            assert.deepStrictEqual(perkTexts(bannerBlock(h)).slice(0, 5), PERKS);
+        await test(f + ': shows the 9 What Premium includes lines in order', () => {
+            assert.deepStrictEqual(perkTexts(bannerBlock(h)), PERKS);
         });
-        await test(f + ': Channel 22 item follows the 5 perks, then AND MORE! (7 items total)', () => {
+        await test(f + ': 9 items, no Channel 22 line and no AND MORE!, footer under the list', () => {
             const t = perkTexts(bannerBlock(h));
-            assert.strictEqual(t.length, 7, JSON.stringify(t));
-            assert.strictEqual(t[5], CH22);
-            assert.strictEqual(t[6], 'AND MORE!');
+            assert.strictEqual(t.length, 9, JSON.stringify(t));
+            assert.ok(!t.some((x) => /AND MORE|Channel 22/i.test(x)));
+            assert.ok(bannerBlock(h).includes('id="citadelTopBannerIncludesFoot">Learning, quests, trivia and lesson parts stay free for everyone.</span>'));
         });
-        await test(f + ': excludes hidden/unshipped perks (TCTV background audio) and unconfirmed branch perks', () => {
+        await test(f + ': excludes the five unbuilt perks, the Nacho line and unconfirmed branch perks', () => {
             const b = bannerBlock(h);
-            for (const bad of [/background audio/i, /orange\s*tix/i, /pool fee/i, /chat limit/i, /compute games/i, /research page/i]) {
+            for (const bad of [/orange\s*tix/i, /pool fee/i, /chat limit/i, /compute games/i, /research page/i, /username change/i, /faction change/i, /roadmap/i, /nacho/i, /10% off/i]) {
                 assert.ok(!bad.test(b), 'unexpected perk: ' + bad);
             }
         });
@@ -153,8 +162,8 @@ function perkTexts(block) {
                 assert.ok(m.perksScroll <= m.perksClient + 1, 'perks ' + m.perksScroll + ' > ' + m.perksClient);
                 assert.ok(m.rect.x >= 0 && m.rect.x + m.rect.w <= m.vw + 1, 'banner outside viewport ' + JSON.stringify(m.rect));
             });
-            await test(v.name + ' ' + v.width + 'x' + v.height + ': 5 perks + Channel 22 + AND MORE! render, readable, not clipped', () => {
-                assert.deepStrictEqual(m.items.map((i) => i.text.replace(/^\uD83D\uDD12\s*/, '')), PERKS.concat([CH22, 'AND MORE!']));
+            await test(v.name + ' ' + v.width + 'x' + v.height + ': 9 What Premium includes lines render, readable, not clipped', () => {
+                assert.deepStrictEqual(m.items.map((i) => i.text.replace(/^\uD83D\uDD12\s*/, '')), PERKS);
                 for (const i of m.items) {
                     assert.ok(i.visible && i.w > 0 && i.h > 0, i.text + ' not visible');
                     assert.ok(!i.clipped, i.text + ' clipped');
