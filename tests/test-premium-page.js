@@ -70,6 +70,8 @@ test('approved perks present, dropped perks absent, banned claims absent', funct
     assert.ok(!/parts? tickets?/i.test(text));
     assert.ok(/can't become sats/.test(text));
     assert.ok(/100 Embers a month to spend on cosmetics in the Nook/.test(text));
+    assert.ok(/Channel 22: BQ Originals/.test(text), 'Channel 22 BQ Originals perk listed');
+    assert.ok(!/background audio|mini-?player/i.test(text), 'background audio and mini-player not listed');
     // Premium flair/badges and monthly streak freezes are listed since Dec 23, 2026 (homepage banner perks).
     ['supporter badge', 'frame', 'unlimited', 'no ceiling', 'better odds', 'more raffle entries'].forEach(function (w) {
         assert.strictEqual(text.toLowerCase().indexOf(w), -1, w);
@@ -345,7 +347,7 @@ test('Dec 23: the four homepage banner perks are listed, with the limits from th
     const flair = items.find(function (t) { return /^Premium flair and badges/.test(t); });
     assert.ok(flair, 'Premium flair and badges listed');
     assert.ok(/from Jan 3/.test(flair));
-    assert.strictEqual(items.length, 12, 'only the four perks were added');
+    assert.strictEqual(items.length, 13, 'existing 12 perks + Channel 22 BQ Originals');
 });
 test('Dec 23: Legal terms and the 18+ box are unchanged', function () {
     assert.ok(html.indexOf('<p class="terms" id="pmTerms"><span id="pmTermsShared">Refunds for billing errors, such as a double charge or a charge after you canceled, or where the law requires one.') !== -1);
