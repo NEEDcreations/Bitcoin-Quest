@@ -131,7 +131,7 @@ test('anyField checks only the named string fields', function () {
 
 test('scan result never carries the words', function () {
     const r = guard.scan(V12);
-    assert.deepStrictEqual(Object.keys(r).sort(), ['hit', 'wordCount']);
+    assert.deepStrictEqual(Object.keys(r).sort(), ['hit', 'lock', 'wordCount']);
 });
 
 // ---- Red Team #452 follow-up: breaks, lookalikes, letter spacing, base64, window

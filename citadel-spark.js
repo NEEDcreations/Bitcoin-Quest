@@ -84,6 +84,26 @@
             '.cs-gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:640px;margin:18px auto 0}' +
             '.cs-gallery img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:10px;border:1px solid #2c3246;background:#12151d}' +
             '@media (max-width:640px){.cs-gallery{grid-template-columns:1fr}}' +
+            // Tap-to-expand thumbnails + lightbox (RLDA-186).
+            '.cs-gallery .cs-thumb{display:block;position:relative;width:100%;padding:0;margin:0;border:0;background:transparent;border-radius:10px;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .15s ease}' +
+            '.cs-thumb::after{content:"\\2922";position:absolute;right:6px;bottom:6px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.6);color:#fff;font-size:13px;line-height:22px;text-align:center;pointer-events:none;opacity:.85}' +
+            '.cs-thumb:hover{transform:scale(1.03)}' +
+            '.cs-thumb:hover img,.cs-thumb:focus-visible img{border-color:#a855f7;box-shadow:0 0 0 2px rgba(168,85,247,.7),0 0 14px 2px rgba(59,130,246,.45)}' +
+            '.cs-thumb:focus-visible{outline:3px solid #f7931a;outline-offset:3px}' +
+            '.cs-thumb:active{transform:scale(.98)}' +
+            '@media (prefers-reduced-motion:reduce){.cs-thumb{transition:none}.cs-thumb:hover{transform:none}}' +
+            '.cs-lb{position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;background:rgba(4,6,12,.86);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);padding:calc(env(safe-area-inset-top,0px) + 56px) calc(env(safe-area-inset-right,0px) + 52px) calc(env(safe-area-inset-bottom,0px) + 44px) calc(env(safe-area-inset-left,0px) + 52px);box-sizing:border-box;overscroll-behavior:contain;touch-action:manipulation}' +
+            '.cs-lb[hidden]{display:none}' +
+            '.cs-lb-img{display:block;max-width:94vw;max-height:88vh;max-height:88dvh;width:auto;height:auto;object-fit:contain;border-radius:12px;border:1px solid #a855f777;box-shadow:0 12px 48px rgba(0,0,0,.7);background:#12151d;user-select:none;-webkit-user-drag:none}' +
+            '.cs-lb-btn{position:absolute;width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(18,21,29,.85);color:#fff;font-size:26px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}' +
+            '.cs-lb-btn:hover{background:rgba(124,58,237,.85);border-color:#c084fc}' +
+            '.cs-lb-btn:focus-visible{outline:3px solid #f7931a;outline-offset:2px}' +
+            '.cs-lb-close{top:calc(env(safe-area-inset-top,0px) + 10px);right:calc(env(safe-area-inset-right,0px) + 10px);font-size:22px}' +
+            '.cs-lb-prev{left:calc(env(safe-area-inset-left,0px) + 6px);top:50%;transform:translateY(-50%)}' +
+            '.cs-lb-next{right:calc(env(safe-area-inset-right,0px) + 6px);top:50%;transform:translateY(-50%)}' +
+            '.cs-lb-prev:active{transform:translateY(-50%) scale(.96)!important}.cs-lb-next:active{transform:translateY(-50%) scale(.96)!important}' +
+            '.cs-lb-cap{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);text-align:center;color:#e5e7eb;font-size:.85rem;pointer-events:none;padding:0 60px}' +
+            '@media (max-width:640px){.cs-lb{padding-left:calc(env(safe-area-inset-left,0px) + 44px);padding-right:calc(env(safe-area-inset-right,0px) + 44px)}}' +
             '.cs-signup{max-width:420px;margin:20px auto 0;text-align:center}' +
             '.cs-signup h3{font-size:1rem;color:var(--heading);margin:0 0 10px}' +
             '.cs-signup form{display:flex;flex-direction:column;gap:10px}' +
@@ -153,14 +173,155 @@
         return wrap;
     }
 
+    // ── Gallery thumbnails open a full-size lightbox (tap/click, Enter/Space) ──
+    var _lb = null, _lbIdx = 0, _lbReturn = null, _lbScroll = null;
+
+    function lbButton(cls, label, text) {
+        var b = el('button', 'cs-lb-btn ' + cls, text);
+        b.type = 'button';
+        b.setAttribute('aria-label', label);
+        return b;
+    }
+
+    function ensureLightbox() {
+        if (_lb && document.body.contains(_lb)) return _lb;
+        var lb = el('div', 'cs-lb');
+        lb.id = 'csLightbox';
+        lb.hidden = true;
+        lb.setAttribute('role', 'dialog');
+        lb.setAttribute('aria-modal', 'true');
+        // Not a popup-stack sheet: popup-stack pushes a history entry per sheet and
+        // calls history.back() on close, and the quest hub closes itself on popstate.
+        lb.setAttribute('data-btc-sheet', '0');
+        lb.setAttribute('aria-label', 'Citadel Spark image viewer');
+        var img = document.createElement('img');
+        img.className = 'cs-lb-img';
+        img.id = 'csLightboxImg';
+        img.decoding = 'async';
+        var close = lbButton('cs-lb-close', 'Close image viewer', '\u2715');
+        var prev = lbButton('cs-lb-prev', 'Previous image', '\u2039');
+        var next = lbButton('cs-lb-next', 'Next image', '\u203a');
+        var cap = el('div', 'cs-lb-cap');
+        cap.id = 'csLightboxCaption';
+        cap.setAttribute('aria-live', 'polite');
+        lb.appendChild(close); lb.appendChild(prev); lb.appendChild(img); lb.appendChild(next); lb.appendChild(cap);
+        close.addEventListener('click', function (e) { e.stopPropagation(); closeLightbox(); });
+        prev.addEventListener('click', function (e) { e.stopPropagation(); stepLightbox(-1); });
+        next.addEventListener('click', function (e) { e.stopPropagation(); stepLightbox(1); });
+        // Backdrop tap closes; taps on the image or buttons do not.
+        lb.addEventListener('click', function (e) { if (e.target === lb || e.target === cap) closeLightbox(); });
+        // Swipe left/right on touch screens.
+        var sx = null, sy = null;
+        lb.addEventListener('touchstart', function (e) {
+            var t = e.changedTouches && e.changedTouches[0];
+            sx = t ? t.clientX : null; sy = t ? t.clientY : null;
+        }, { passive: true });
+        lb.addEventListener('touchend', function (e) {
+            var t = e.changedTouches && e.changedTouches[0];
+            if (sx == null || !t) return;
+            var dx = t.clientX - sx, dy = t.clientY - sy;
+            sx = null;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) stepLightbox(dx < 0 ? 1 : -1);
+        }, { passive: true });
+        document.body.appendChild(lb);
+        _lb = lb;
+        return lb;
+    }
+
+    function showLightboxImage() {
+        var item = IMAGES[_lbIdx];
+        var img = _lb.querySelector('#csLightboxImg');
+        img.src = item[0];
+        img.alt = item[1];
+        _lb.querySelector('#csLightboxCaption').textContent = item[1] + ' (' + (_lbIdx + 1) + ' of ' + IMAGES.length + ')';
+    }
+
+    function stepLightbox(d) {
+        if (!_lb || _lb.hidden) return;
+        _lbIdx = (_lbIdx + d + IMAGES.length) % IMAGES.length;
+        showLightboxImage();
+    }
+
+    // Window capture runs before popup-stack.js's document-capture Escape handler,
+    // so Escape closes only the lightbox and leaves the Citadel hub open behind it.
+    function onLightboxKey(e) {
+        if (!_lb || _lb.hidden) return;
+        var k = e.key;
+        if (k === 'Escape' || k === 'Esc') { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); closeLightbox(); }
+        else if (k === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); stepLightbox(1); }
+        else if (k === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); stepLightbox(-1); }
+        else if (k === 'Tab') {
+            // Keep focus inside the dialog.
+            var f = _lb.querySelectorAll('button');
+            if (!f.length) return;
+            var first = f[0], last = f[f.length - 1];
+            if (e.shiftKey && (document.activeElement === first || !_lb.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+            else if (!e.shiftKey && (document.activeElement === last || !_lb.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+        }
+    }
+
+    function lockScroll() {
+        var b = document.body, h = document.documentElement;
+        _lbScroll = {
+            x: window.pageXOffset || 0, y: window.pageYOffset || 0,
+            bOver: b.style.overflow, hOver: h.style.overflow, bPad: b.style.paddingRight
+        };
+        var gap = window.innerWidth - h.clientWidth;
+        h.style.overflow = 'hidden';
+        b.style.overflow = 'hidden';
+        if (gap > 0) b.style.paddingRight = gap + 'px';
+    }
+
+    function unlockScroll() {
+        if (!_lbScroll) return;
+        var b = document.body, h = document.documentElement;
+        h.style.overflow = _lbScroll.hOver;
+        b.style.overflow = _lbScroll.bOver;
+        b.style.paddingRight = _lbScroll.bPad;
+        try { window.scrollTo(_lbScroll.x, _lbScroll.y); } catch (_) {}
+        _lbScroll = null;
+    }
+
+    function openLightbox(idx, from) {
+        injectStyles();
+        var lb = ensureLightbox();
+        if (lb.hidden) {
+            _lbReturn = from || document.activeElement;
+            lockScroll();
+            window.addEventListener('keydown', onLightboxKey, true);
+        }
+        _lbIdx = ((idx % IMAGES.length) + IMAGES.length) % IMAGES.length;
+        showLightboxImage();
+        lb.hidden = false;
+        try { lb.querySelector('.cs-lb-close').focus({ preventScroll: true }); } catch (_) { lb.querySelector('.cs-lb-close').focus(); }
+    }
+
+    function closeLightbox() {
+        if (!_lb || _lb.hidden) return;
+        _lb.hidden = true;
+        window.removeEventListener('keydown', onLightboxKey, true);
+        unlockScroll();
+        var back = _lbReturn;
+        _lbReturn = null;
+        if (back && document.body.contains(back) && typeof back.focus === 'function') {
+            try { back.focus({ preventScroll: true }); } catch (_) { back.focus(); }
+        }
+    }
+
     function buildGallery() {
         var g = el('div', 'cs-gallery');
-        IMAGES.forEach(function (img) {
+        IMAGES.forEach(function (img, idx) {
+            var b = el('button', 'cs-thumb');
+            b.type = 'button';
+            b.setAttribute('aria-label', 'Expand image: ' + img[1]);
+            b.setAttribute('aria-haspopup', 'dialog');
             var i = document.createElement('img');
             i.src = img[0]; i.alt = img[1];
             i.width = 1000; i.height = 563;
             i.loading = 'lazy'; i.decoding = 'async';
-            g.appendChild(i);
+            b.appendChild(i);
+            b.addEventListener('click', function () { openLightbox(idx, b); });
+            g.appendChild(b);
         });
         return g;
     }
@@ -314,6 +475,8 @@
         previewAllowed: previewAllowed,
         renderTab: renderTab,
         applyGlow: applyGlow,
+        openLightbox: openLightbox,
+        closeLightbox: closeLightbox,
         creditTeaser: creditTeaser
     };
 

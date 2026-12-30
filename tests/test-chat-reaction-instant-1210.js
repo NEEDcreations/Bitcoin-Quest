@@ -88,6 +88,8 @@ function load(opts) {
     const code = [
         H.sliceFunction(SRC, 'function esc('),
         H.sliceBetween(SRC, 'var GC_ID_RE =', 'window._gcBindActions = gcBindActions;'),
+        // renderChatMessages masks message text through _gcSeedMask (seed phrase guard).
+        H.sliceFunction(SRC, 'function _gcSeedMask('),
         H.sliceFunction(SRC, 'function renderChatMessages('),
         H.sliceBetween(SRC, '// Reaction helpers:', '// ---- GIF Picker ----'),
     ].join('\n');

@@ -22,7 +22,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 
 const fs = require('fs');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, setDoc, updateDoc, deleteField } = require('firebase/firestore');
+const { doc, setDoc, updateDoc, deleteField, serverTimestamp } = require('firebase/firestore');
 
 const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
 const listed = rules.match(/function profileClientFields\(\) \{\s*return \[([\s\S]*?)\];/);
@@ -39,10 +39,10 @@ const emu = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 const parts = emu.split(':');
 
 function valueFor(field) {
+    if (field === 'newsletterOptInDate') return serverTimestamp();
     if (field === 'country') return 'Japan';
     if (field === 'displayBadge' || field === 'equippedBadge') return 'first_channel';
     if (field === 'inviteCard') return 'open';
-    if (field === 'secondQuestNudge') return 'shown';
     if (field === 'beatsShowUncensored' || field === 'ghostMode' || field === 'isOnline' || field === 'newsletterOptIn' || field === 'nachoStoryComplete' || field === 'pvpAlertsMuted' || field === 'pvpPushEnabled') return true;
     if (field === 'experienceMode') return 'beginner';
     if (field === 'btc_lang') return 'es';
@@ -183,18 +183,6 @@ function valueFor(field) {
         await expect('deny pvp shard float', function () {
             return updateDoc(ref, { pvpPushShard: 1.5 });
         }, false);
-        await expect('second quest nudge same value', function () {
-            return updateDoc(ref, { secondQuestNudge: 'shown' });
-        }, true);
-        await expect('deny second quest nudge flip', function () {
-            return updateDoc(ref, { secondQuestNudge: 'hidden' });
-        }, false);
-        await expect('deny second quest nudge other', function () {
-            return updateDoc(ref, { secondQuestNudge: 'yes' });
-        }, false);
-        await expect('second quest nudge hidden on a fresh profile', function () {
-            return updateDoc(fresh, { secondQuestNudge: 'hidden' });
-        }, true);
         await expect('delete pvp shard', function () {
             return updateDoc(ref, { pvpPushShard: deleteField() });
         }, true);
