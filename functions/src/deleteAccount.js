@@ -85,6 +85,8 @@ const CAP_SUBCOLLECTIONS = [
     'daily_points',
     'daily_action_counts',
     'badge_awards',
+    // Proof of Play game-open XP record (once per game per ET day, 25 a day).
+    'game_open_days',
 ];
 
 const USER_SUBCOLLECTIONS = [

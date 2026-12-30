@@ -10170,6 +10170,10 @@ exports.sparkCitizenTeaser = sparkCitizenTeaser;
 const { exploreTopicTimer } = require('./explore-topic-callable');
 exports.exploreTopicTimer = exploreTopicTimer;
 
+// Proof of Play: 5 XP once per game per ET day, max 25 XP a day, even on Double XP days.
+const { awardGameOpenXp } = require('./game-open-xp-callable');
+exports.awardGameOpenXp = awardGameOpenXp;
+
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
 exports.ackBadgeBackfillToast = ackBadgeBackfillToast;

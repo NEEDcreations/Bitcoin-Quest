@@ -25,6 +25,7 @@ const TESTS = [
     { name: 'Chess Flex phone board size', file: 'test-chess-flex-layout.js' },
     { name: 'Spark Citizen badges', file: 'test-spark-citizen.js' },
     { name: 'Explore the channel of the day', file: 'test-explore-topic.js' },
+    { name: 'Proof of Play game-open XP', file: 'test-game-open-xp.js' },
     { name: 'Nov 4 batch', file: 'test-nov4-batch.js' },
     { name: 'Chat easter eggs', file: 'test-chat-easter-eggs.js' },
     { name: 'HTML Integrity', file: 'test-html-integrity.js' },

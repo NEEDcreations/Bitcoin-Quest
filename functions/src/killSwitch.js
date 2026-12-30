@@ -115,6 +115,7 @@ const GATED = Object.freeze({
         'tctvWatchHeartbeat',
         'sparkCitizenTeaser',
         'exploreTopicTimer',
+        'awardGameOpenXp',
         'syncStravaWalks',
         'activateHashBooster',
         'useHintToken',
