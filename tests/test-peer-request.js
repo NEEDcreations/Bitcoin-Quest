@@ -115,6 +115,7 @@ function harness() {
     };
     vm.createContext(sandbox);
     vm.runInContext(extractFunction(read('messaging.js'), 'window._sendPeerRequest = async function'), sandbox);
+    vm.runInContext(extractFunction(read('messaging.js'), 'window._paintPeerKeysBtn = function'), sandbox);
     vm.runInContext(extractFunction(read('ranking.js'), 'window.managePeer = async function'), sandbox);
     return { state: state, sandbox: sandbox };
 }
@@ -381,8 +382,9 @@ queue.push(test('profile send accepts their request when they already sent one (
     await h.sandbox.window._sendPeerRequest(btn, 'peer-1234');
     assert.deepStrictEqual(h.state.calls.map(c => c.data.action), ['send', 'accept']);
     assert.strictEqual(h.state.calls[1].data.targetUid, 'peer-1234');
-    assert.strictEqual(btn.textContent, '🧡 Peers');
-    assert.strictEqual(btn.disabled, true);
+    assert.strictEqual(btn.textContent, '🧡 Peers/Keys');
+    assert.strictEqual(btn.disabled, false);
+    assert.strictEqual(typeof btn.onclick, 'function');
     assert.ok(h.sandbox.window._myPeers.has('peer-1234'));
     assert.ok(h.state.toasts.some(t => /you are peers now/.test(t)));
 }));

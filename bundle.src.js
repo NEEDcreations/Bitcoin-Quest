@@ -17234,7 +17234,7 @@ window.showUserProfile = function(uid) {
         var _profileBond = (_isPeer && typeof window.peerPartnershipText === 'function') ? window.peerPartnershipText(uid) : '';
         var _peerBtnId = 'peerActionBtn_' + uid;
         var _peerBtn = _isPeer
-            ? '<button id="' + _msgAttr(_peerBtnId) + '" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:default;font-family:inherit;opacity:0.8;">🧡 Peers</button>'
+            ? '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" data-bq-name="' + _msgAttr(uName || 'peer') + '" onclick="window._openPeerKeysFromProfile(this.dataset.bqU1,this.dataset.bqName)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;">🧡 Peers/Keys</button>'
             : '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" onclick="window._sendPeerRequest(this,this.dataset.bqU1)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;transition:opacity 0.2s;">🧡 Add Peer</button>';
 
         // Profile frame cosmetic — orange glow border if owned
@@ -17683,7 +17683,7 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
                 await fn({ action: 'accept', targetUid: targetUid });
                 window._myPeers = window._myPeers || new Set();
                 if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
-                btnEl.textContent = '🧡 Peers';
+                window._paintPeerKeysBtn(btnEl, targetUid);
                 if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
                 if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
@@ -17699,6 +17699,48 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
         btnEl.style.background = prev.background || '';
         if (typeof showToast === 'function') showToast(msg);
     }
+};
+
+// Dec 29, 2026 (Phil): once you are peers, the profile Peers button reads
+// "Peers/Keys" and opens the existing send-keys sheet for that peer.
+window._paintPeerKeysBtn = function(btnEl, targetUid) {
+    if (!btnEl) return;
+    btnEl.textContent = '🧡 Peers/Keys';
+    btnEl.disabled = false;
+    btnEl.removeAttribute('data-peer-busy');
+    btnEl.style.cursor = 'pointer';
+    btnEl.style.opacity = '1';
+    btnEl.onclick = function() { window._openPeerKeysFromProfile(targetUid); };
+};
+
+window._openPeerKeysFromProfile = function(uid, name) {
+    if (!uid) return;
+    name = name || (window._peerNames && window._peerNames[uid]) || 'peer';
+    function lift() {
+        // Profiles opened from chat or the leaderboard sit at z-index 530000,
+        // above the default gifting layer, so keep the sheet on top.
+        var picker = document.getElementById('keyPickerOverlay');
+        var profile = document.getElementById('userProfileModal');
+        if (!picker || !profile) return !!picker;
+        var pz = parseInt(profile.style.zIndex, 10) || 400000;
+        var kz = parseInt(picker.style.zIndex, 10) || 0;
+        if (kz <= pz) picker.style.zIndex = String(pz + 2);
+        return true;
+    }
+    function go() {
+        if (typeof window.showKeyPickerForPeer !== 'function') return false;
+        Promise.resolve(window.showKeyPickerForPeer(uid, name)).then(lift, lift);
+        return true;
+    }
+    if (go()) return;
+    if (typeof showToast === 'function') showToast('Loading keys...');
+    var tries = 0;
+    var timer = setInterval(function() {
+        if (go() || ++tries >= 20) {
+            clearInterval(timer);
+            if (tries >= 20 && typeof window.showKeyPickerForPeer !== 'function' && typeof showToast === 'function') showToast('Could not load keys. Try again.');
+        }
+    }, 500);
 };
 
 function profileStat(emoji, value, label) {
@@ -25723,6 +25765,14 @@ document.addEventListener('btcProfileSaved', function() {
         };
     })();
 
+    // True when a stored spin day is today's spin day. The server stamps
+    // lastSpinDate with the UTC date; this device stores the 5 AM UTC day key.
+    function _spinDayMatches(v) {
+        if (!v) return false;
+        v = String(v);
+        return v === new Date().toISOString().split('T')[0] || v === _spinDayKey();
+    }
+
     function _spinDayKey() {
         return (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]);
     }
@@ -25769,15 +25819,14 @@ document.addEventListener('btcProfileSaved', function() {
             var lastSpin = localStorage.getItem('btc_last_spin_date');
             var today = _spinDayKey(); // 5 AM UTC reset — matches getDailyKey
             var serverSpin = (typeof currentUser !== 'undefined' && currentUser && currentUser.lastSpinDate) ? String(currentUser.lastSpinDate) : '';
-            if (lastSpin === today || serverSpin === today) {
-                showToast('🎡 You already spun today! Come back tomorrow!');
-                if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                return;
-            }
+            // Still open the modal for an already-counted spin: it can show
+            // the saved reward instead of treating an interrupted animation as an error.
+            var alreadyCountedLocally = _spinDayMatches(lastSpin) || _spinDayMatches(serverSpin);
         }
         
         var existing = document.getElementById('spinModal');
         if (existing) existing.remove();
+        window._spinStreakFromResponse = false;
         
         var modal = document.createElement('div');
         modal.id = 'spinModal';
@@ -25805,6 +25854,7 @@ document.addEventListener('btcProfileSaved', function() {
                 '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.3rem;margin-bottom:4px;">Daily Spin</div>' +
                 '<p class="spin-gift-note" style="font-size:0.85rem;margin-bottom:8px;line-height:1.4;">Spin for Orange Tickets, XP, Nacho Closet items, and rare Freeze Tickets!</p>' +
                 '<p class="spin-gift-note" id="spinGiftCopy" style="font-size:0.82rem;font-weight:700;margin:0 0 16px;line-height:1.4;">After you spin, prizes arrive as GIFTS you can open.</p>' +
+                '<div id="spinStreakLine" hidden aria-live="polite" style="margin:-12px auto 16px;max-width:300px;padding:6px 10px;border-radius:999px;background:rgba(247,147,26,0.10);border:1px solid rgba(247,147,26,0.30);color:#fbbf24;font-size:0.8rem;font-weight:700;line-height:1.35;"></div>' +
                 '<div id="spinWheelContainer" style="position:relative;width:250px;height:250px;margin:0 auto 20px;">' +
                     '<canvas id="spinCanvas" width="250" height="250" style="border-radius:50%;box-shadow:0 4px 20px rgba(0,0,0,0.4);"></canvas>' +
                     '<div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:20px solid #ef4444;z-index:10;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3));"></div>' +
@@ -25818,6 +25868,74 @@ document.addEventListener('btcProfileSaved', function() {
         var closeBtn = document.getElementById('spinModalClose');
         if (closeBtn) closeBtn.onclick = function() { _closeSpinModal(); };
 
+
+        // Spin streak (BIP Breakthrough gate data). Hidden for guests or when unavailable.
+        function paintSpinStreakLine() {
+            var line = document.getElementById('spinStreakLine');
+            if (!line || !window.BipBreakthrough || typeof window.BipBreakthrough.paintSpinStreak !== 'function') return;
+            try { window.BipBreakthrough.paintSpinStreak(line, (typeof currentUser !== 'undefined') ? currentUser : null); } catch (e) {}
+        }
+        paintSpinStreakLine();
+        // The profile copy can still be loading when the wheel opens. Read the
+        // server copy once so the streak and an already-counted spin are right.
+        try {
+            if (!isBonusSpin && auth && auth.currentUser && typeof db !== 'undefined') {
+                db.collection('users').doc(auth.currentUser.uid).get().then(function(snap) {
+                    if (!snap || !snap.exists || !document.getElementById('spinModal')) return;
+                    var d = snap.data() || {};
+                    var line = document.getElementById('spinStreakLine');
+                    if (line && window.BipBreakthrough && typeof window.BipBreakthrough.paintSpinStreak === 'function' && !window._spinStreakFromResponse) {
+                        window.BipBreakthrough.paintSpinStreak(line, d);
+                    }
+                    var btn = document.getElementById('spinBtn');
+                    var idle = btn && !btn.disabled && btn.style.display !== 'none';
+                    if (idle && _spinDayMatches(d.lastSpinDate) && !document.querySelector('#spinResult [data-spin-counted]')) {
+                        showSpinAlreadyCounted();
+                    }
+                }).catch(function() {});
+            }
+        } catch (eSnap) {}
+
+        // Today's counted spin, read back from the server copy. No reward is
+        // granted or mirrored here; this only shows what already happened.
+        function showSpinAlreadyCounted() {
+            var btn = document.getElementById('spinBtn');
+            var out = document.getElementById('spinResult');
+            if (btn) btn.style.display = 'none';
+            var utcDay = new Date().toISOString().split('T')[0];
+            try { localStorage.setItem('btc_last_spin_date', _spinDayKey()); } catch (e) {}
+            if (typeof currentUser !== 'undefined' && currentUser) currentUser.lastSpinDate = utcDay;
+            if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
+            function render(detail) {
+                if (!out) return;
+                out.innerHTML = '<div data-spin-counted="1" style="animation:fadeSlideIn 0.4s ease-out;">' +
+                    '<div style="font-size:2.2rem;margin-bottom:6px;">\u2705</div>' +
+                    '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.05rem;margin-bottom:4px;">Your spin already counted today</div>' +
+                    '<div id="spinCountedDetail" style="color:var(--text-muted,#aaa);font-size:0.85rem;line-height:1.4;">' + (detail ? escapeHtml(detail) : 'Your reward is already in your account. Come back tomorrow for the next spin.') + '</div>' +
+                    '<button type="button" id="spinCountedClose" style="margin-top:12px;padding:10px 24px;background:var(--accent,#f7931a);border:none;border-radius:8px;color:#fff;font-weight:600;cursor:pointer;font-family:inherit;">Got it</button>' +
+                    '</div>';
+            }
+            render('');
+            var countedClose = document.getElementById('spinCountedClose');
+            if (countedClose) countedClose.onclick = function() { _closeSpinModal(); };
+            try {
+                var uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+                if (!uid || typeof db === 'undefined') return;
+                var nid = 'rn_' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) + '_spin_' + utcDay;
+                db.collection('notifications').doc(nid).get().then(function(snap) {
+                    if (!snap || !snap.exists) return;
+                    var d = snap.data() || {};
+                    var msg = String(d.message || '').replace(/\s+/g, ' ').trim();
+                    if (!msg) return;
+                    var el = document.getElementById('spinCountedDetail');
+                    if (el) el.textContent = 'Today\u2019s reward: ' + msg + '.';
+                }).catch(function() {});
+            } catch (e) {}
+        }
+        if (!isBonusSpin && (alreadyCountedLocally || (typeof currentUser !== 'undefined' && currentUser && _spinDayMatches(currentUser.lastSpinDate)))) {
+            showSpinAlreadyCounted();
+        }
+        
         // Draw the wheel
         var canvas = document.getElementById('spinCanvas');
         var ctx = canvas.getContext('2d');
@@ -25913,11 +26031,9 @@ document.addEventListener('btcProfileSaved', function() {
                 spinBtn.style.opacity = '';
                 spinBtn.textContent = 'SPIN! 🎰';
                 var msg = (err && err.message) ? err.message : '';
-                if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1) {
-                    localStorage.setItem('btc_last_spin_date', _spinDayKey());
-                    _closeSpinModal();
-                    if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                    if (typeof showToast === 'function') showToast('🎡 You already spun today! Come back tomorrow!');
+                var code = (err && err.code) ? String(err.code) : '';
+                if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1 || code.indexOf('already-exists') !== -1) {
+                    showSpinAlreadyCounted();
                 } else if (msg.indexOf('Enter your authenticator code to keep earning rewards') !== -1) {
                     // The shared callable wrapper already showed this.
                 } else if (typeof showToast === 'function') {
@@ -26009,6 +26125,9 @@ document.addEventListener('btcProfileSaved', function() {
                 spinState.serverIndex = idx;
                 clearTimeout(spinTimeout);
                 startDailyGifts();
+                if (!isBonusSpin && reward && window.BipBreakthrough && typeof window.BipBreakthrough.applySpinResponse === 'function' && typeof currentUser !== 'undefined' && currentUser) {
+                    try { window.BipBreakthrough.applySpinResponse(currentUser, reward); window._spinStreakFromResponse = true; } catch (e) {}
+                }
             }).catch(function(err) {
                 clearTimeout(spinTimeout);
                 spinState.error = err || new Error('unknown');
@@ -26074,6 +26193,7 @@ document.addEventListener('btcProfileSaved', function() {
                     rewardText = (reward.label || (landed && landed.label) || 'Spin complete');
                 }
                 mirrorServerSpin(reward);
+                paintSpinStreakLine();
                 if (((reward.tickets || 0) >= 100 || reward.rare) && (typeof window.bqModeAllows !== 'function' || window.bqModeAllows('confetti'))) {
                     if (typeof launchConfetti === 'function') launchConfetti();
                     if (typeof playBadgeSound === 'function') playBadgeSound();
