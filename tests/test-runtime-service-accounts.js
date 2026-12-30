@@ -24,10 +24,15 @@ const names = Object.keys(endpoints);
 const secretBound = names.filter(function (n) { return endpoints[n].secrets.length > 0; }).sort();
 const manifest = Object.keys(RUNTIME_SERVICE_ACCOUNTS).sort();
 
-test('manifest lists exactly the secret-bound exports (70)', function () {
-    assert.deepStrictEqual(manifest, secretBound);
+test('manifest lists exactly the secret-bound exports (plus any feature-flagged optional unexported)', function () {
+    const unexported = manifest.filter(function (n) { return secretBound.indexOf(n) === -1; });
+    unexported.forEach(function (n) {
+        assert.ok(planMod.OPTIONAL_EXPORTS.indexOf(n) !== -1, 'non-optional manifest function missing from exports: ' + n);
+        assert.strictEqual(endpoints[n], undefined, n + ' must not be exported without secrets');
+    });
+    const exportedManifest = manifest.filter(function (n) { return unexported.indexOf(n) === -1; });
+    assert.deepStrictEqual(exportedManifest, secretBound);
     assert.strictEqual(manifest.length, 70);
-    assert.strictEqual(secretBound.length, 70);
 });
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];
@@ -331,6 +336,75 @@ test('runtime-sa-plan refuses BQ_BACKUP_BUCKET when the project is live', functi
     assert.strictEqual(planMod.projectIdFrom(['--project=bitcoin-education-archive'], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-education-archive');
     assert.strictEqual(planMod.projectIdFrom([], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-quest-staging');
     assert.strictEqual(planMod.projectIdFrom([], {}), 'bitcoin-education-archive');
+});
+
+
+test('buildPlan: optional unexported BTCPay fns pass; missing exported fn or wrong SA still throws', function () {
+    // 1. Flag off: both premiumBtcpayWebhook and checkPremiumBitcoinPayment omitted passes.
+    const withoutBtc = Object.assign({}, endpoints);
+    delete withoutBtc.premiumBtcpayWebhook;
+    delete withoutBtc.checkPremiumBitcoinPayment;
+    const p = planMod.buildPlan(withoutBtc);
+    assert.strictEqual(p.functions.premiumBtcpayWebhook, undefined);
+    assert.strictEqual(p.functions.checkPremiumBitcoinPayment, undefined);
+    p.batches.forEach(function (b) {
+        assert.strictEqual(b.fns.indexOf('premiumBtcpayWebhook'), -1);
+        assert.strictEqual(b.fns.indexOf('checkPremiumBitcoinPayment'), -1);
+    });
+
+    // 2. Exported secret-bound function missing from manifest still throws.
+    const withUnknown = Object.assign({}, withoutBtc, {
+        unlistedSecretFn: { gen: 1, trigger: 'callable', secrets: ['STRIPE_SECRET_KEY'], serviceAccount: 'fn-unlisted@bitcoin-education-archive.iam.gserviceaccount.com' },
+    });
+    assert.throws(function () { planMod.buildPlan(withUnknown); }, /missing from runtime SA manifest: unlistedSecretFn/);
+
+    // Non-optional manifest function missing from exports still throws.
+    const missingRequired = Object.assign({}, withoutBtc);
+    delete missingRequired.claimSats;
+    assert.throws(function () { planMod.buildPlan(missingRequired); }, /manifest function is not exported: claimSats/);
+
+    // 3. Exported function with wrong service account still throws.
+    const wrongSa = Object.assign({}, withoutBtc, {
+        claimSats: Object.assign({}, endpoints.claimSats, { serviceAccount: 'wrong-sa@bitcoin-education-archive.iam.gserviceaccount.com' }),
+    });
+    assert.throws(function () { planMod.buildPlan(wrongSa); }, /wrong service account for claimSats/);
+});
+
+test('bitcoin poll and buyer check are planned with their own accounts and BTCPay grants', function () {
+    const on = Object.assign({}, endpoints);
+    const pairs = [['premiumBtcpayPoll', 'fn-premium-btcpay-poll'], ['checkPremiumBitcoinPayment', 'fn-premium-btc-check'], ['premiumBtcpayWebhook', 'fn-premium-btcpay-webhook']];
+    pairs.forEach(function (x) {
+        if (!on[x[0]]) on[x[0]] = {
+            gen: x[0] === 'premiumBtcpayPoll' ? 2 : 1,
+            trigger: x[0] === 'premiumBtcpayPoll' ? 'schedule' : 'https',
+            secrets: ['BTCPAY_API_KEY', 'BTCPAY_STORE_ID', 'BTCPAY_URL'],
+            serviceAccount: runtimeSa(x[0])
+        };
+    });
+    const p = planMod.buildPlan(on);
+    const i = p.batches.findIndex(function (b) { return b.fns.indexOf('premiumBtcpayPoll') !== -1; });
+    assert.ok(i !== -1);
+    const cmd = planMod.gcloudFor(p, i).split(String.fromCharCode(10));
+    const off = Object.assign({}, on);
+    pairs.slice(0, 2).forEach(function (x) {
+        const f = p.functions[x[0]];
+        assert.strictEqual(f.id, x[1]);
+        assert.deepStrictEqual(f.projectRoles, ['roles/datastore.user']);
+        assert.deepStrictEqual(cmd.filter(function (l) {
+            return l.indexOf('gcloud secrets add-iam-policy-binding ') === 0 && l.indexOf('serviceAccount:' + f.email + ' ') !== -1;
+        }).map(function (l) { return l.split(' ')[3]; }).sort(), ['BTCPAY_API_KEY', 'BTCPAY_STORE_ID', 'BTCPAY_URL']);
+        assert.ok(cmd.some(function (l) { return l.indexOf('gcloud iam service-accounts create ' + x[1] + ' ') === 0; }));
+        const wrong = Object.assign({}, on);
+        wrong[x[0]] = Object.assign({}, on[x[0]], { serviceAccount: runtimeSa('createPremiumCheckout') });
+        assert.throws(function () { planMod.buildPlan(wrong); }, /wrong service account/);
+    });
+    pairs.forEach(function (x) { delete off[x[0]]; });
+    const skipped = planMod.buildPlan(off);
+    pairs.forEach(function (x) {
+        assert.strictEqual(skipped.functions[x[0]], undefined);
+        assert.ok(skipped.skippedOptional.indexOf(x[0]) !== -1);
+        skipped.batches.forEach(function (b) { assert.strictEqual(b.fns.indexOf(x[0]), -1); });
+    });
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

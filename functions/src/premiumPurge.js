@@ -41,6 +41,11 @@ function foundersCooldownId(holdKey) {
     return 'fcool_' + String(holdKey || '').replace(/[^A-Za-z0-9_:-]/g, '_').slice(0, 200);
 }
 
+// premium_rate doc id for the buyer's bitcoin payment checks (no plain uid).
+function btcpayCheckRateId(uid) {
+    return 'btccheck_' + crypto.createHash('sha256').update(String(uid)).digest('hex');
+}
+
 // ---- Account deletion (called from deleteAccount.purgeAccount).
 // Financial records stay (orders, events, allowance ledger, review rows,
 // admin audit) but the uid is replaced by a stable masked id and every email
@@ -106,7 +111,7 @@ async function purgePremiumForAccount(db, uid, nowMs) {
         const rows = await db.collection(COL.rate).where('orderId', '==', id).get();
         for (const d of rows.docs) { await d.ref.update({ orderId: null }); out.cooldownsUnlinked = (out.cooldownsUnlinked || 0) + 1; }
     }
-    const drop = [entRef, db.collection(COL.allowance).doc(uid), db.collection(COL.rate).doc(uid)]
+    const drop = [entRef, db.collection(COL.allowance).doc(uid), db.collection(COL.rate).doc(uid), db.collection(COL.rate).doc(btcpayCheckRateId(uid))]
         .concat(holdKeys.map(function (k) { return db.collection(COL.rate).doc(foundersCooldownId(k)); }))
         .concat(claimed.docs.map(function (d) { return d.ref; }));
     for (const r of drop) {
@@ -116,4 +121,4 @@ async function purgePremiumForAccount(db, uid, nowMs) {
     return out;
 }
 
-module.exports = { COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, purgePremiumForAccount };
+module.exports = { btcpayCheckRateId, COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, purgePremiumForAccount };

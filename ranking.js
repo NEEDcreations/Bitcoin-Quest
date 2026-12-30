@@ -523,6 +523,7 @@ var APP_CHECK_CALLABLES = {
     confirmAccountLink: 1,
     confirmAge18: 1,
     confirmAgeUnder18: 1,
+    checkPremiumBitcoinPayment: 1,
     createPremiumCheckout: 1,
     createPremiumPortal: 1,
     deleteAccount: 1,

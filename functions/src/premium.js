@@ -45,7 +45,7 @@
 //   BTCPAY_API_KEY, BTCPAY_WEBHOOK_SECRET, BTCPAY_URL, BTCPAY_STORE_ID
 
 const crypto = require('crypto');
-const { COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, purgePremiumForAccount } = require('./premiumPurge');
+const { COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, btcpayCheckRateId, purgePremiumForAccount } = require('./premiumPurge');
 const pricing = require('./premiumPricing');
 const paidPremiumLifetime = require('./paidPremiumLifetime');
 const age18Sats = require('./age18Sats');
@@ -2460,7 +2460,7 @@ function createPremiumHandlers(deps) {
     // final; an admin decides with adminRevokePremium).
     async function reviewInvalidPaidBtcpay() {
         const since = now() - 7 * 86400000;
-        const q = await db.collection(COL.orders).where('paidAtMs', '>=', since).limit(300).get();
+        const q = await db.collection(COL.orders).where('provider', '==', 'btcpay').where('status', '==', 'paid').where('paidAtMs', '>=', since).limit(300).get();
         let n = 0;
         for (const d of q.docs) {
             const o = d.data();
@@ -2485,8 +2485,17 @@ function createPremiumHandlers(deps) {
         if (btcpayOff(process.env)) return { skipped: 'btcpay_off' };
         try { mode(); btcpayCfg(); } catch (e) { return { skipped: 'btcpay_config' }; }
         const nowMs = now();
-        const q = await db.collection(COL.orders).where('createdAtMs', '>=', nowMs - BTCPAY_POLL_MAX_AGE_MS).limit(500).get();
-        const todo = q.docs.filter(function (d) {
+        // Filter in Firestore, before the caps. Pending orders go first; expired
+        // and invalid ones are still checked for a settled invoice whose webhook
+        // was lost.
+        const openStatuses = ['pending', 'expired', 'invalid'];
+        let openDocs = [];
+        for (const status of openStatuses) {
+            const q = await db.collection(COL.orders).where('provider', '==', 'btcpay').where('status', '==', status)
+                .where('createdAtMs', '>=', nowMs - BTCPAY_POLL_MAX_AGE_MS).limit(500).get();
+            openDocs = openDocs.concat(q.docs);
+        }
+        const todo = openDocs.filter(function (d) {
             const o = d.data();
             return o.provider === 'btcpay' && (o.status === 'pending' || o.status === 'expired' || o.status === 'invalid') && typeof o.providerInvoiceId === 'string';
         }).slice(0, limit || BTCPAY_POLL_LIMIT);
@@ -2509,6 +2518,20 @@ function createPremiumHandlers(deps) {
         if (btcpayOff(process.env)) throw fail('failed-precondition', 'Bitcoin checkout is not open yet.', 'lightning_closed');
         const orderId = data && typeof data.orderId === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(data.orderId) ? data.orderId : null;
         if (!orderId) throw fail('invalid-argument', 'orderId required', 'bad_order');
+        // Per buyer, across all of their orders: 1 check every 10 s, 30 in any hour.
+        const rateRef = ref(COL.rate, btcpayCheckRateId(auth.uid));
+        const checkMs = now();
+        await db.runTransaction(async function (tx) {
+            const rateSnap = await tx.get(rateRef);
+            const d = rateSnap.exists ? (rateSnap.data() || {}) : {};
+            const recent = (Array.isArray(d.checksMs) ? d.checksMs : []).filter(function (t) { return checkMs - t < 3600000; });
+            const last = recent.length ? recent[recent.length - 1] : null;
+            if ((last !== null && checkMs - last < 10000) || recent.length >= 30) {
+                throw fail('resource-exhausted', 'Too many payment checks. Try again shortly.', 'rate_limited');
+            }
+            recent.push(checkMs);
+            tx.set(rateRef, { checksMs: recent, expireAt: new Date(checkMs + 2 * 3600000) });
+        });
         const snap = await ref(COL.orders, orderId).get();
         const o = snap.exists ? snap.data() : null;
         if (!o || o.provider !== 'btcpay' || o.uid !== auth.uid) throw fail('not-found', 'Order not found.', 'no_order');
@@ -2922,9 +2945,12 @@ function envProject(env) {
     try { return (JSON.parse(env.FIREBASE_CONFIG || '{}').projectId) || ''; } catch (e) { return ''; }
 }
 // PREMIUM_BTCPAY=on forces it on, for a project listed above.
+// Unknown or unset projects are always off.
 function btcpayOff(env) {
+    const project = envProject(env);
+    if (project !== LIVE_PROJECT && project !== STAGING_PROJECT) return true;
     if (env.PREMIUM_BTCPAY === 'on') return false;
-    return env.PREMIUM_BTCPAY === 'off' || BTCPAY_OFF_PROJECTS.indexOf(envProject(env)) !== -1;
+    return env.PREMIUM_BTCPAY === 'off' || BTCPAY_OFF_PROJECTS.indexOf(project) !== -1;
 }
 
 function bindPremium(functionsV1, deps) {

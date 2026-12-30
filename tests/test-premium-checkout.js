@@ -13,6 +13,11 @@ const path = require('path');
 const pricing = require('../functions/src/premiumPricing');
 const premium = require('../functions/src/premium');
 
+// Unit tests run as the staging project with bitcoin explicitly enabled.
+// Tests for the off switch change and restore these variables themselves.
+process.env.GCLOUD_PROJECT = 'bitcoin-quest-staging';
+process.env.PREMIUM_BTCPAY = 'on';
+
 let passed = 0;
 let failed = 0;
 const queue = [];
@@ -2134,7 +2139,7 @@ test('No BTCPay on staging or live (card-only launch): secrets unbound and webho
         const on = premium.bindPremium(fv1, { db: {}, admin: {} });
         assert.strictEqual(names(on.createPremiumCheckout).indexOf('BTCPAY_API_KEY'), -1, 'live card-only launch binds no BTCPay secret');
         assert.strictEqual(on.premiumBtcpayWebhook, undefined);
-        delete process.env.GCLOUD_PROJECT;
+        process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
         process.env.PREMIUM_BTCPAY = 'on';
         const onForced = premium.bindPremium(fv1, { db: {}, admin: {} });
         assert.ok(names(onForced.createPremiumCheckout).indexOf('BTCPAY_API_KEY') !== -1);
@@ -2151,7 +2156,7 @@ test('No BTCPay on staging or live (card-only launch): secrets unbound and webho
         assert.strictEqual(premium.btcpayOff({ FIREBASE_CONFIG: JSON.stringify({ projectId: 'bitcoin-quest-staging' }) }), true);
         assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: 'bitcoin-education-archive' }), true);
         assert.strictEqual(premium.btcpayOff({ FIREBASE_CONFIG: JSON.stringify({ projectId: 'bitcoin-education-archive' }) }), true);
-        assert.strictEqual(premium.btcpayOff({}), false);
+        assert.strictEqual(premium.btcpayOff({}), true);
         delete process.env.PREMIUM_BTCPAY;
         process.env.GCLOUD_PROJECT = 'bitcoin-quest-staging';
         const stg = premium.bindPremium(fv1, { db: {}, admin: {} });
@@ -3593,10 +3598,12 @@ test('BTC 1230: buyer check re-reads BTCPay, only for the buyer\'s own bitcoin o
     await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, {}), 'signed_out');
     await rejects(a.h.checkPremiumBitcoinPayment({ orderId: '../x' }, ctx('old')), 'bad_order');
     // Client claiming payment changes nothing.
+    a.clock.now += 10000;
     r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId, paid: true, status: 'Settled' }, ctx('old'));
     assert.strictEqual(r.paid, false);
     assert.ok(!a.db.store.get('premium_entitlements/old'));
     a.btcInvoices[b.inv].status = 'Settled';
+    a.clock.now += 10000;
     r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
     assert.strictEqual(r.paid, true);
     assert.strictEqual(r.status, 'paid');
@@ -3620,6 +3627,151 @@ test('BTC 1230: poll and buyer check stay off while BTCPay is off (card-only lau
     } finally {
         if (prevP === undefined) delete process.env.GCLOUD_PROJECT; else process.env.GCLOUD_PROJECT = prevP;
         if (prevB === undefined) delete process.env.PREMIUM_BTCPAY; else process.env.PREMIUM_BTCPAY = prevB;
+    }
+});
+
+test('L5: buyer check allows 1 call per 10 s per uid, across orders, and fails without calling BTCPay', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    const c = await btcOrder(a, 'new', 'months');
+    await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
+    const calls = a.calls.length;
+    a.btcInvoices[b.inv].status = 'Settled';
+    a.clock.now += 9999;
+    const e = await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old')), 'rate_limited');
+    assert.strictEqual(e.code, 'resource-exhausted');
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: c.orderId }, ctx('old')), 'rate_limited');
+    assert.strictEqual(a.calls.length, calls, 'limited calls do not reach BTCPay');
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'pending');
+    // Another buyer has a separate limit.
+    assert.strictEqual((await a.h.checkPremiumBitcoinPayment({ orderId: c.orderId }, ctx('new'))).outcome, 'waiting');
+    a.clock.now += 1;
+    assert.strictEqual((await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'))).paid, true);
+    const rates = Array.from(a.db.store.entries()).filter(function (x) { return x[0].indexOf('premium_rate/btccheck_') === 0; });
+    assert.strictEqual(rates.length, 2);
+    rates.forEach(function (x) { assert.ok(x[1].expireAt); });
+    await premium.purgePremiumForAccount(a.db, 'old', a.clock.now);
+    assert.strictEqual(Array.from(a.db.store.keys()).filter(function (k) { return k.indexOf('premium_rate/btccheck_') === 0; }).length, 1);
+});
+
+test('L5: buyer check allows 30 calls in any hour; rejected calls do not extend the window', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    for (let i = 0; i < 30; i++) {
+        a.clock.now = T0 + i * 10000;
+        const r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
+        assert.strictEqual(r.outcome, 'waiting');
+    }
+    const calls = a.calls.length;
+    a.clock.now = T0 + 30 * 10000;
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old')), 'rate_limited');
+    a.clock.now = T0 + 3600000 - 1;
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old')), 'rate_limited');
+    assert.strictEqual(a.calls.length, calls);
+    a.clock.now = T0 + 3600000;
+    await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
+});
+
+test('L6: poll queries filter provider and status before the caps and find bitcoin orders behind other orders', async function () {
+    const a = setup();
+    // Insert unrelated orders first, more than both query caps.
+    for (let i = 0; i < 510; i++) {
+        a.db.store.set('premium_orders/card' + String(i).padStart(4, '0'), {
+            provider: 'stripe', status: i % 2 ? 'paid' : 'pending', createdAtMs: T0, paidAtMs: T0, providerInvoiceId: 'CardInv00001'
+        });
+        a.db.store.set('premium_orders/review' + String(i).padStart(4, '0'), {
+            provider: 'btcpay', status: 'review', createdAtMs: T0, paidAtMs: T0, providerInvoiceId: 'ReviewInv001'
+        });
+    }
+    const pending = await btcOrder(a, 'old', 'months');
+    const expired = await btcOrder(a, 'new', 'months');
+    await a.h.releaseOrder(expired.orderId, 'expired', T0);
+    const paid = await btcOrder(a, 'third', 'months');
+    a.btcInvoices[paid.inv].status = 'Settled';
+    assert.strictEqual((await btcPost(a, { type: 'InvoiceSettled', invoiceId: paid.inv, storeId: 'StoreABC12345' })).body.outcome, 'granted');
+    a.btcInvoices[paid.inv].status = 'Invalid';
+    a.btcInvoices[pending.inv].status = 'Settled';
+    a.btcInvoices[expired.inv].status = 'Settled';
+    // Orders outside the time windows are not polled.
+    a.db.store.set('premium_orders/oldpending', { provider: 'btcpay', status: 'pending', createdAtMs: T0 - 49 * 3600000, providerInvoiceId: 'OldPending01' });
+    a.db.store.set('premium_orders/oldpaid', { provider: 'btcpay', status: 'paid', createdAtMs: T0 - 9 * 86400000, paidAtMs: T0 - 8 * 86400000, providerInvoiceId: 'OldPaid00001' });
+
+    const queries = [];
+    const original = a.db.collection;
+    a.db.collection = function (name) {
+        const q = original.call(a.db, name);
+        if (name !== 'premium_orders') return q;
+        const rec = { filters: [], limit: null };
+        const where = q.where, limit = q.limit, get = q.get;
+        q.where = function (f, op, v) { rec.filters.push([f, op, v]); return where(f, op, v); };
+        q.limit = function (n) { rec.limit = n; return limit(n); };
+        q.get = async function () { queries.push(rec); return get(); };
+        return q;
+    };
+    const r = await a.h.reconcileBtcpayOrders();
+    a.db.collection = original;
+    assert.strictEqual(r.checked, 2, JSON.stringify(r));
+    assert.strictEqual(r.outcomes.granted, 2, JSON.stringify(r));
+    assert.strictEqual(r.invalidPaid, 1, JSON.stringify(r));
+    const seen = queries.map(function (q) {
+        assert.deepStrictEqual(q.filters[0], ['provider', '==', 'btcpay']);
+        assert.strictEqual(q.filters[1][0], 'status');
+        assert.strictEqual(q.filters[1][1], '==');
+        return [q.filters[1][2], q.filters[2][0], q.limit].join(':');
+    });
+    assert.deepStrictEqual(seen, ['pending:createdAtMs:500', 'expired:createdAtMs:500', 'invalid:createdAtMs:500', 'paid:paidAtMs:300']);
+    const indexes = JSON.parse(require('fs').readFileSync(path.join(__dirname, '..', 'firestore.indexes.json'), 'utf8')).indexes;
+    ['createdAtMs', 'paidAtMs'].forEach(function (field) {
+        assert.ok(indexes.some(function (x) {
+            return x.collectionGroup === 'premium_orders' && x.queryScope === 'COLLECTION' &&
+                x.fields.map(function (f) { return f.fieldPath + ':' + f.order; }).join(',') ===
+                'provider:ASCENDING,status:ASCENDING,' + field + ':ASCENDING';
+        }), field + ' composite index');
+    });
+});
+
+test('L7: unknown or unset project keeps bitcoin off, including with PREMIUM_BTCPAY=on', async function () {
+    const bad = [
+        {}, { GCLOUD_PROJECT: '' }, { GCLOUD_PROJECT: 'unknown-project' }, { GCLOUD_PROJECT: 'demo-other' },
+        { FIREBASE_CONFIG: '{}' }, { FIREBASE_CONFIG: '{bad' }, { FIREBASE_CONFIG: 'null' },
+        { FIREBASE_CONFIG: JSON.stringify({ projectId: 'unknown-project' }) },
+        { FIREBASE_CONFIG: JSON.stringify({ projectId: 123 }) }
+    ];
+    bad.forEach(function (env) {
+        [undefined, 'on', 'off'].forEach(function (flag) {
+            const e = Object.assign({}, env);
+            if (flag !== undefined) e.PREMIUM_BTCPAY = flag;
+            assert.strictEqual(premium.btcpayOff(e), true, JSON.stringify(e));
+        });
+    });
+    [premium.LIVE_PROJECT, premium.STAGING_PROJECT].forEach(function (project) {
+        assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: project, PREMIUM_BTCPAY: 'on' }), false);
+        assert.strictEqual(premium.btcpayOff({ FIREBASE_CONFIG: JSON.stringify({ projectId: project }), PREMIUM_BTCPAY: 'on' }), false);
+        assert.strictEqual(premium.btcpayOff({ GCLOUD_PROJECT: project }), true);
+    });
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    const prevP = process.env.GCLOUD_PROJECT, prevB = process.env.PREMIUM_BTCPAY, prevF = process.env.FIREBASE_CONFIG;
+    try {
+        delete process.env.FIREBASE_CONFIG;
+        process.env.PREMIUM_BTCPAY = 'on';
+        const fv1 = require(require.resolve('firebase-functions/v1', { paths: [path.join(__dirname, '..', 'functions')] }));
+        for (const project of [null, 'unknown-project']) {
+            if (project === null) delete process.env.GCLOUD_PROJECT; else process.env.GCLOUD_PROJECT = project;
+            const calls = a.calls.length;
+            assert.strictEqual((await a.h.reconcileBtcpayOrders()).skipped, 'btcpay_off');
+            await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old')), 'lightning_closed');
+            assert.strictEqual(a.calls.length, calls);
+        }
+        process.env.GCLOUD_PROJECT = 'unknown-project';
+        const bound = premium.bindPremium(fv1, { db: {}, admin: {} });
+        assert.strictEqual(bound.premiumBtcpayWebhook, undefined);
+        assert.strictEqual(bound.premiumBtcpayPoll, undefined);
+        assert.strictEqual(bound.checkPremiumBitcoinPayment, undefined);
+    } finally {
+        if (prevP === undefined) delete process.env.GCLOUD_PROJECT; else process.env.GCLOUD_PROJECT = prevP;
+        if (prevB === undefined) delete process.env.PREMIUM_BTCPAY; else process.env.PREMIUM_BTCPAY = prevB;
+        if (prevF === undefined) delete process.env.FIREBASE_CONFIG; else process.env.FIREBASE_CONFIG = prevF;
     }
 });
 

@@ -13,7 +13,7 @@
 // Run IAM commands only with Phil's OK, one batch at a time, and only before
 // deploying that same batch by name (never deploy-all).
 const path = require('path');
-const { RUNTIME_SERVICE_ACCOUNTS, EXTRA_ROLES } = require('../src/runtimeServiceAccounts');
+const { RUNTIME_SERVICE_ACCOUNTS, EXTRA_ROLES, DEFAULT_SA_HOLDOVER, COMPUTE_SA_HOLDOVER, runtimeSaOrCompute } = require('../src/runtimeServiceAccounts');
 
 const LIVE_PROJECT = 'bitcoin-education-archive';
 
@@ -50,6 +50,10 @@ const SNAPSHOT_BUCKET = process.env.BQ_KILLSWITCH_EXPORT_BUCKET || 'bitcoin-educ
 // Set BQ_DEPLOYER_SA to the deploy identity's email when printing commands.
 const DEPLOYER = process.env.BQ_DEPLOYER_SA || '<deployer-sa-email>';
 const NEVER_DEPLOY = ['adminApproveFactionPayout'];
+// Feature-flagged functions that may be omitted from exports when their flag is
+// off (e.g. card-only launch with BTCPay/Bitcoin payments off). Skipped cleanly
+// when unexported; validated and included normally when exported.
+const OPTIONAL_EXPORTS = Object.freeze(['premiumBtcpayWebhook', 'premiumBtcpayPoll', 'checkPremiumBitcoinPayment']);
 
 // Lowest risk first. Wallet-paying functions go last.
 const BATCHES = [
@@ -91,12 +95,51 @@ function loadEndpoints() {
     return out;
 }
 
+function expectedServiceAccount(name) {
+    const entry = RUNTIME_SERVICE_ACCOUNTS[name];
+    if (!entry) return null;
+    if (Object.prototype.hasOwnProperty.call(DEFAULT_SA_HOLDOVER, name)
+        && DEFAULT_SA_HOLDOVER[name].indexOf(PROJECT) !== -1) {
+        return PROJECT + '@appspot.gserviceaccount.com';
+    }
+    if (Object.prototype.hasOwnProperty.call(COMPUTE_SA_HOLDOVER, name)
+        && COMPUTE_SA_HOLDOVER[name].indexOf(PROJECT) !== -1) {
+        const saved = process.env.GCLOUD_PROJECT;
+        try {
+            process.env.GCLOUD_PROJECT = PROJECT;
+            return runtimeSaOrCompute(name);
+        } finally {
+            if (saved === undefined) delete process.env.GCLOUD_PROJECT;
+            else process.env.GCLOUD_PROJECT = saved;
+        }
+    }
+    return entry.id + '@' + PROJECT + '.iam.gserviceaccount.com';
+}
+
 function buildPlan(endpoints) {
+    Object.keys(endpoints).sort().forEach(function (name) {
+        const ep = endpoints[name];
+        if (ep && Array.isArray(ep.secrets) && ep.secrets.length > 0
+            && !Object.prototype.hasOwnProperty.call(RUNTIME_SERVICE_ACCOUNTS, name)) {
+            throw new Error('exported secret-bound function is missing from runtime SA manifest: ' + name);
+        }
+    });
     const fns = {};
+    const skippedOptional = [];
     Object.keys(RUNTIME_SERVICE_ACCOUNTS).sort().forEach(function (name) {
         const entry = RUNTIME_SERVICE_ACCOUNTS[name];
         const ep = endpoints[name];
-        if (!ep) throw new Error('manifest function is not exported: ' + name);
+        if (!ep) {
+            if (OPTIONAL_EXPORTS.indexOf(name) !== -1) {
+                skippedOptional.push(name);
+                return;
+            }
+            throw new Error('manifest function is not exported: ' + name);
+        }
+        const wantSa = expectedServiceAccount(name);
+        if (ep.serviceAccount !== wantSa) {
+            throw new Error('wrong service account for ' + name + ': got ' + ep.serviceAccount + ', expected ' + wantSa);
+        }
         const email = entry.id + '@' + PROJECT + '.iam.gserviceaccount.com';
         const projectRoles = ['roles/datastore.user'];
         entry.extra.forEach(function (x) { if (x !== 'storage' && x !== 'backups') projectRoles.push(EXTRA_ROLES[x]); });
@@ -119,7 +162,20 @@ function buildPlan(endpoints) {
             selfInvoker: ep.gen === 2 && (ep.trigger === 'event' || ep.trigger === 'schedule'),
         };
     });
-    return { project: PROJECT, region: REGION, deployer: DEPLOYER, neverDeploy: NEVER_DEPLOY, functions: fns, batches: BATCHES };
+    const batches = BATCHES.map(function (b) {
+        return {
+            name: b.name,
+            fns: b.fns.filter(function (n) { return Object.prototype.hasOwnProperty.call(fns, n); }),
+        };
+    });
+    const batched = new Set();
+    batches.forEach(function (b) { b.fns.forEach(function (n) { batched.add(n); }); });
+    Object.keys(fns).forEach(function (name) {
+        if (!batched.has(name)) {
+            throw new Error('exported manifest function is missing from BATCHES: ' + name);
+        }
+    });
+    return { project: PROJECT, region: REGION, deployer: DEPLOYER, neverDeploy: NEVER_DEPLOY, functions: fns, batches: batches, skippedOptional: skippedOptional };
 }
 
 function gcloudFor(plan, batchIndex) {
@@ -192,7 +248,7 @@ function markdown(plan) {
     return out.join('\n');
 }
 
-module.exports = { BATCHES: BATCHES, NEVER_DEPLOY: NEVER_DEPLOY, LIVE_PROJECT: LIVE_PROJECT, projectIdFrom: projectIdFrom, assertLiveBackupBucketUnset: assertLiveBackupBucketUnset, loadEndpoints: loadEndpoints, buildPlan: buildPlan, gcloudFor: gcloudFor, markdown: markdown };
+module.exports = { BATCHES: BATCHES, NEVER_DEPLOY: NEVER_DEPLOY, OPTIONAL_EXPORTS: OPTIONAL_EXPORTS, LIVE_PROJECT: LIVE_PROJECT, projectIdFrom: projectIdFrom, assertLiveBackupBucketUnset: assertLiveBackupBucketUnset, loadEndpoints: loadEndpoints, buildPlan: buildPlan, gcloudFor: gcloudFor, markdown: markdown };
 
 if (require.main === module) {
     const plan = buildPlan(loadEndpoints());
