@@ -93,6 +93,8 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     setTelegramWebhook: { id: 'fn-set-telegram-webhook', extra: [] },
     setUsername: { id: 'fn-set-username', extra: ['auth'] },
     stravaAuth: { id: 'fn-strava-auth', extra: [] },
+    // submitSurvey reads the Auth record (getUser) and the deleted_accounts tombstone (DELETION_HMAC_SECRET).
+    submitSurvey: { id: 'fn-submit-survey', extra: ['auth'] },
     syncEmailChange: { id: 'fn-sync-email-change', extra: ['auth'] },
     syncStravaWalks: { id: 'fn-sync-strava-walks', extra: [] },
     tctvDripTick: { id: 'fn-tctv-drip-tick', extra: ['auth'] },
