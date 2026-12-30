@@ -30,9 +30,9 @@ const prem = { orangeTickets: 210, created: OLD, premium: { active: true },
     citadel: { stages: { walls: 4, turret: 2, vault: 1 }, weekSpent: 45, lessonParts: ALL_LESSONS } };
 
 test('footer battle line is exact', () => {
-    assert.strictEqual(CS.CONFIG.BATTLE_LINE, 'Paying never changes who wins a battle.');
+    assert.strictEqual(CS.CONFIG.BATTLE_LINE, 'Paying never buys wins or influence.');
     [free, prem].forEach(u => {
-        assert.ok(html(u).includes('<p class="cs-foot" data-cs-battle="1">Paying never changes who wins a battle.</p>'));
+        assert.ok(html(u).includes('<p class="cs-foot" data-cs-battle="1">Paying never buys wins or influence.</p>'));
     });
 });
 
@@ -323,7 +323,10 @@ test('Phil Dec 23 wording: players see parts, not stages; names kept; Wall Banne
     assert.ok(cases[1].includes('4 collected parts waiting to be built'), 'waiting copy uses parts');
     const fresh = JSON.parse(JSON.stringify(prem)); fresh.citadel.ownedStages = {};
     assert.ok(html(fresh).includes('part 1 of 4'), 'card says part N of M');
-    assert.ok(html(prem).includes('A basic Citadel is 15 parts across five buildings.'));
+    assert.ok(html(prem).includes('A full Citadel is 15 bought parts across five buildings, plus 5 from lessons.'));
+    assert.ok(html(prem).includes('Premium doesn\u2019t raise the weekly limit.'));
+    assert.ok(html(free, null, { buildOpen: true }).includes('Get Premium to buy and build the parts marked Premium.'));
+    assert.ok(html(free, null, { buildOpen: false }).includes('Get Premium to buy the parts marked Premium.'), 'no "build" while building is closed');
     assert.ok(html(prem).includes('Node Tower') && html(prem).includes('Lightning Turret'), 'names kept');
     assert.strictEqual((html(prem).match(/data-cs-desc=/g) || []).length, 1, 'only one description line');
     assert.ok(html(prem).includes('data-cs-desc="lesson_walls">A glowing orange banner for players who know why supply matters.</div>'));
@@ -435,6 +438,26 @@ test('Premium badge icons (128) only on Turret, Vault and Keep parts', () => {
 
 test('pace: "One part a week" near the weekly limit', () => {
     assert.ok(html(free).includes('One part a week.'));
+    const capped = JSON.parse(JSON.stringify(free)); capped.citadel.weekSpent = 120;
+    assert.strictEqual(html(capped).split('One part a week.').length - 1, 1, 'said once at the weekly limit');
+});
+
+test('ended Premium is recognised from expiresAtMs, the field Premium saves', () => {
+    const u = JSON.parse(JSON.stringify(free)); u.premium = { active: false, expiresAtMs: NOW - 1000 };
+    assert.ok(html(u).includes('you can still build the parts you already bought'));
+    assert.strictEqual(view(free).lapsed, false, 'never had Premium');
+});
+
+test('signed-out visitor sees the real shop state, and Walls and Node Tower are not Premium', () => {
+    const v = CS.computeView({}, { now: NOW, signedIn: false, open: true, buildOpen: false });
+    v.parts.filter(p => p.id === 'walls' || p.id === 'tower').forEach(p => assert.strictEqual(p.reason, 'signed_out', p.id));
+    v.parts.filter(p => p.access === 'premium').forEach(p => assert.strictEqual(p.action, 'locked', p.id));
+    const h = CS.renderHtml(v);
+    assert.ok(h.includes('Sign in to buy<') && !h.includes('data-cs-buy='));
+    assert.strictEqual((h.match(/data-cs-premium-tag="1"/g) || []).length, 3);
+    const apply = src.slice(src.indexOf('function applyStatus(d)'), src.indexOf('function openPremium()'));
+    assert.ok(apply.indexOf('shopOpen = d.open') < apply.indexOf('if (!u) return;'), 'open state applies before the signed-in check');
+    assert.ok(apply.includes("typeof d.premiumAvailable === 'boolean'"), 'a buy reply does not switch Get Premium off');
 });
 
 test('held shop is shown by the Citadel tab (quests.js), closed-before-date stays the Spark view', () => {
