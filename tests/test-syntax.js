@@ -11,7 +11,10 @@ const JS_FILES = [
     'nacho-closet.js', 'nacho-live.js', 'bitcoin-dashboard.js', 'mobile-ux.js', 'forum.js',
     'marketplace.js', 'messaging.js', 'engagement.js', 'badges.js',
     'tickets.js', 'features.js', 'quests.js', 'scholar.js', 'sw.js',
-    'channel_index.js'
+    'pvp.js', 'pvp-enhance.js', 'pvp-lobby-alert.js',
+    'channel_index.js', 'topic-discussions.js', 'quest-defer.js', 'global-chat.js', 'notifications.js', 'gifting.js',
+    'achievement-share.js', 'bip-breakthrough.js', 'auth-display.js', 'auth-boot.js', 'app-check-boot.js', 'firebase-config.js', 'bundle-ready.js',
+    'seasonal-themes.js', 'referral-tiers.js', 'ads.js', 'popup-stack.js', 'age-confirm.js', 'kids-account.js', 'twa-mode.js', 'guided-tour.js', 'onboarding.js'
 ];
 
 let passed = 0, failed = 0;

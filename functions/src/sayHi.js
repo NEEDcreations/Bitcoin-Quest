@@ -4,26 +4,20 @@
 // message id. The day, the button press, the text, and the reward are all
 // decided here. One claim per uid per server day, inside one transaction.
 
-const { splitDailyXp } = require('./dailyXp');
-const { isSatsBanned } = require('./cipherClaim');
+const { planXpGrant } = require('./grantXp');
+const { rewardBlocked } = require('./cipherClaim');
+const { grantFamily } = require('./grantBadge');
+const dailyFive = require('./dailyFive');
+const { offsetDateKey } = require('./offsetDay');
 
 const SAY_HI_XP = 50;
 const SAY_HI_TICKETS = 1;
-// Same cap awardPoints enforces and the client tells people about (1,000).
-const SAY_HI_DAILY_CAP = 1000;
-// 5 AM UTC. Same boundary as getOffsetDateKey() and the daily spin's getDailyKey().
-const RESET_HOUR_UTC = 5;
 // "hi" is the shortest real greeting this button asks for. One character is not.
 const MIN_SAY_HI_CHARS = 2;
 const MAX_SAY_HI_CHARS = 300;
 // Firestore request.time and the arm timestamp can differ by a little.
 const ARM_SKEW_MS = 15000;
 const SAY_HI_RATE_MS = 3000;
-
-function offsetDateKey(nowMs) {
-    const shifted = new Date(Number(nowMs) - RESET_HOUR_UTC * 3600 * 1000);
-    return shifted.toISOString().slice(0, 10);
-}
 
 function timestampMs(ts) {
     if (!ts) return 0;
@@ -90,25 +84,31 @@ function isSpamRepeat(text) {
 }
 
 function isSayHiBlocked(user, ledger) {
-    if (isSatsBanned(user || {}, ledger || {})) return true;
-    if (user && user.banned === true) return true;
-    return false;
+    return rewardBlocked(user, ledger);
 }
 
-function planSayHiXp(dailyUsed, pendingOverflow, lastOverflowDate, today) {
-    let pending = Number(pendingOverflow) || 0;
-    let redeemed = 0;
-    if (pending > 0 && lastOverflowDate && lastOverflowDate !== today) {
-        redeemed = Math.min(pending, SAY_HI_DAILY_CAP);
-        pending -= redeemed;
-    }
-    const split = splitDailyXp(Number(dailyUsed) || 0, SAY_HI_XP, SAY_HI_DAILY_CAP);
+function planSayHiXp(dailyUsed, pendingOverflow, lastOverflowDate, today, ctx) {
+    void pendingOverflow;
+    void lastOverflowDate;
+    void today;
+    const extra = ctx || {};
+    const split = planXpGrant({
+        base: SAY_HI_XP,
+        user: extra.user,
+        now: extra.now,
+        dailyUsed: Number(dailyUsed) || 0,
+    });
     return {
         awarded: split.awarded,
-        overflowAdded: split.overflowAdded,
-        overflowRedeemed: redeemed,
-        pendingOverflow: pending + split.overflowAdded,
-        touchOverflow: split.overflowAdded > 0 || redeemed > 0,
+        base: split.base,
+        boosted: split.boosted,
+        doubled: split.doubled === true,
+        until: split.until || 0,
+        dailyXp: split.dailyXp,
+        overflowAdded: 0,
+        overflowRedeemed: 0,
+        pendingOverflow: 0,
+        touchOverflow: false,
         tickets: SAY_HI_TICKETS,
     };
 }
@@ -167,7 +167,10 @@ function assessSayHiClaim(input) {
     if (messageMs + ARM_SKEW_MS < src.armedAtMs) return fail('before-press');
     if (nowMs && messageMs > nowMs + ARM_SKEW_MS) return fail('no-time');
 
-    const xp = planSayHiXp(src.dailyUsed, src.pendingOverflow, src.lastOverflowDate, src.today);
+    const xp = planSayHiXp(src.dailyUsed, src.pendingOverflow, src.lastOverflowDate, src.today, {
+        user: src.user,
+        now: src.nowMs,
+    });
     return {
         ok: true,
         code: 'ok',
@@ -340,17 +343,13 @@ function createSayHiHandlers(opts) {
                 sayHiClaimedDay: bag.today,
                 sayHiClaimedMessageId: messageId,
                 sayHiToastSeen: true,
+                sayHiDays: admin.firestore.FieldValue.increment(1),
                 orangeTickets: admin.firestore.FieldValue.increment(xp.tickets),
             };
-            const pointsOut = xp.awarded + xp.overflowRedeemed;
-            if (pointsOut > 0) userUpdate.points = admin.firestore.FieldValue.increment(pointsOut);
             if (xp.awarded > 0) {
+                userUpdate.points = admin.firestore.FieldValue.increment(xp.awarded);
                 userUpdate.weeklyXP = admin.firestore.FieldValue.increment(xp.awarded);
                 userUpdate.monthlyXP = admin.firestore.FieldValue.increment(xp.awarded);
-            }
-            if (xp.touchOverflow) {
-                userUpdate.pendingOverflow = xp.pendingOverflow;
-                userUpdate.lastOverflowDate = bag.today;
             }
             tx.update(bag.userRef, userUpdate);
             if (xp.awarded > 0) {
@@ -365,6 +364,10 @@ function createSayHiHandlers(opts) {
                 textLength: decision.textLength,
                 day: bag.today,
                 at: admin.firestore.FieldValue.serverTimestamp(),
+                base: xp.base || 0,
+                boosted: xp.boosted || 0,
+                doubled: xp.doubled === true,
+                awarded: xp.awarded,
             });
             return {
                 ok: true,
@@ -372,11 +375,35 @@ function createSayHiHandlers(opts) {
                 showToast: decision.showToast === true,
                 day: bag.today,
                 xpAwarded: xp.awarded,
+                doubled: xp.doubled === true,
                 overflowRedeemed: xp.overflowRedeemed,
                 tickets: xp.tickets,
             };
         });
 
+        if (result.code === 'ok') {
+            try {
+                await grantFamily(db, admin, uid, ['say_hi_1', 'say_hi_7', 'say_hi_30', 'say_hi_100']);
+            } catch (grantErr) {
+                console.warn('[sayHi] badge grant skipped', grantErr && grantErr.message);
+            }
+            try {
+                await dailyFive.maybeCompleteDailyFive({ db: db, admin: admin, uid: uid, day: result.day });
+            } catch (fiveErr) {
+                console.warn('[sayHi] daily five skipped', fiveErr && fiveErr.message);
+            }
+            try {
+                await require('./raidBossEngine').noteTrusted(db, admin, {
+                    metric: 'sayHi',
+                    uid: uid,
+                    dedupeKey: 'sayhi-' + uid + '-' + (result.day || ''),
+                    amount: 1,
+                    now: new Date(nowMs),
+                });
+            } catch (raidErr) {
+                console.warn('[sayHi] raid', raidErr && raidErr.message);
+            }
+        }
         if (result.code === 'signed-out') signedOut();
         return {
             success: result.code === 'ok' || result.alreadyClaimed === true,
@@ -385,6 +412,7 @@ function createSayHiHandlers(opts) {
             showToast: result.showToast === true,
             day: result.day || offsetDateKey(nowMs),
             xpAwarded: result.xpAwarded || 0,
+            doubled: result.doubled === true,
             overflowRedeemed: result.overflowRedeemed || 0,
             tickets: result.code === 'ok' ? (result.tickets || 0) : 0,
         };
@@ -410,7 +438,6 @@ function bindSayHi(functionsV1, admin, db) {
 module.exports = {
     SAY_HI_XP: SAY_HI_XP,
     SAY_HI_TICKETS: SAY_HI_TICKETS,
-    SAY_HI_DAILY_CAP: SAY_HI_DAILY_CAP,
     MIN_SAY_HI_CHARS: MIN_SAY_HI_CHARS,
     SAY_HI_RATE_MS: SAY_HI_RATE_MS,
     offsetDateKey: offsetDateKey,

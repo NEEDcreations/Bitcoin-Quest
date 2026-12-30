@@ -56,6 +56,11 @@ function toTelegramText(text) {
     out = out.replace(/@\[([^\]]+)\]\([^)]*\)/g, '@$1');
     // Activity shoutouts deep-link in chat. Telegram needs a tappable URL.
     out = out.replace(/\[([^\]]+)\]\(#((?:forum\/post|marketplace\/listing)\/[A-Za-z0-9_-]+)\)/g, 'https://bitcoineducation.quest/#$2');
+    out = out.replace(/\[([^\]]+)\]\(#topic\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)(?:\/(\d+)\/([a-z0-9]{8}))?\)/g, function(_match, _label, channel, post, index, hash) {
+        let url = 'https://bitcoineducation.quest/#topic=' + channel + '&post=' + post;
+        if (index && hash) url += '&i=' + index + '&h=' + hash;
+        return url;
+    });
     out = out.replace(/\[([^\]]+)\]\(#[^)]*\)/g, '$1');
     out = out.replace(/%%[A-Za-z0-9_]+%%/g, '');
     out = out.replace(/[ \t]{2,}/g, ' ');
@@ -185,6 +190,13 @@ async function mirrorShoutoutOnce(options) {
     const docId = opts.docId || '';
     const collection = opts.collection || 'global_chat';
     const log = opts.log || console;
+    // onCreate mirrors every global_chat and announcements doc. Callers
+    // that already have the chat doc defer so the shoutout is posted once.
+    // Pass force only for a backfill of a doc that will not fire onCreate.
+    // Return before reading BRIDGE_SECRET so those functions do not need it.
+    if (opts.db && opts.force !== true) {
+        return { mirrored: false, reason: 'server_mirror' };
+    }
     const env = opts.env || process.env;
     const secret = opts.secret !== undefined ? opts.secret : env.BRIDGE_SECRET;
 
