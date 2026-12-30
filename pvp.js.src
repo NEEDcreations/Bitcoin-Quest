@@ -12,12 +12,81 @@
     // PVP BADGE DEFINITIONS
     // =============================================
     const PVP_BADGE_DEFS = [
-        { id: 'pvp_1',   name: 'First Blood',      emoji: '⚔️', desc: 'Won your first PVP match',     threshold: 1,   pts: 25 },
-        { id: 'pvp_5',   name: 'Contender',         emoji: '🥊', desc: 'Won 5 PVP matches',            threshold: 5,   pts: 50 },
-        { id: 'pvp_25',  name: 'Gladiator',         emoji: '🏟️', desc: 'Won 25 PVP matches',           threshold: 25,  pts: 100 },
-        { id: 'pvp_50',  name: 'Champion',           emoji: '🏆', desc: 'Won 50 PVP matches',           threshold: 50,  pts: 200 },
-        { id: 'pvp_100', name: 'PVP Legend',         emoji: '👑', desc: 'Won 100 PVP matches',          threshold: 100, pts: 500 },
+        { id: 'pvp_first', name: 'First Blood', emoji: '⚔️', desc: 'Won your first PVP match', threshold: 1,   pts: 25 },
+        { id: 'pvp_5',     name: 'Contender',   emoji: '🥊', desc: 'Won 5 PVP matches',        threshold: 5,   pts: 50 },
+        { id: 'pvp_25',    name: 'Gladiator',   emoji: '🏟️', desc: 'Won 25 PVP matches',       threshold: 25,  pts: 100 },
+        { id: 'pvp_50',    name: 'Champion',    emoji: '🏆', desc: 'Won 50 PVP matches',       threshold: 50,  pts: 200 },
+        { id: 'pvp_100',   name: 'PVP Legend',  emoji: '👑', desc: 'Won 100 PVP matches',      threshold: 100, pts: 1000 },
     ];
+
+    // Same guest rule as the server (functions/src/guestPolicy.js): no session,
+    // or an anonymous session with no real sign-in method linked. Username-only
+    // accounts are guests. Nostr / Lightning (custom token) sessions are not.
+    function isPvpGuest() {
+        if (typeof window !== 'undefined' && window.bqGuest && typeof window.bqGuest.isGuest === 'function') {
+            try { return window.bqGuest.isGuest(); } catch (e) {}
+        }
+        var auth = getAuth();
+        if (!auth || !auth.currentUser) return true;
+        var u = auth.currentUser;
+        if (u.isAnonymous !== true) return false;
+        var ids = u.providerData || [];
+        for (var i = 0; i < ids.length; i++) {
+            var pid = ids[i] && ids[i].providerId;
+            if (pid && pid !== 'anonymous') return false;
+        }
+        return true;
+    }
+
+    function pvpOpenSignIn() {
+        if (typeof window !== 'undefined' && window.bqGuest && typeof window.bqGuest.openSignIn === 'function') { window.bqGuest.openSignIn(); return; }
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+    }
+    if (typeof window !== 'undefined') window.pvpOpenSignIn = pvpOpenSignIn;
+
+    function pvpGuestBanner() {
+        if (!isPvpGuest()) return '';
+        return '<div style="margin:10px 0 0;padding:8px 12px;border:1px solid rgba(247,147,26,0.35);border-radius:8px;color:#fbbf24;font-size:0.8rem;text-align:center;line-height:1.4;">Playing as a guest. Log in to earn XP, badges, OrangeTix and sats, and to chat.</div>';
+    }
+
+    function pvpGuestResultNote(iWon, isDraw, myScore) {
+        // The server stamps guest status when the match starts. Signing in
+        // later does not change what this match earns.
+        var stampedGuest = pvpState.myStampGuest === true;
+        if (!isPvpGuest() && !stampedGuest) {
+            if (pvpState.matchGuest === true) {
+                return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Your opponent played as a guest, so this match earns no XP, badges or stats.</div>';
+            }
+            return '';
+        }
+        if (!isPvpGuest() && stampedGuest) {
+            return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">You played this match as a guest, so it earns nothing. Your next match counts.</div>';
+        }
+        var n = iWon ? 50 : (isDraw ? 5 : ((Number(myScore) || 0) > 0 ? 25 : 0));
+        var label = n > 0
+            ? ('+' + n + ' XP if logged in')
+            : 'Log in to earn XP, badges, OrangeTix and sats';
+        return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">' +
+            label +
+            ' <button type="button" onclick="if(typeof pvpOpenSignIn===\'function\')pvpOpenSignIn();" style="margin-left:8px;padding:4px 10px;border:none;border-radius:6px;background:#f7931a;color:#111;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Log in</button></div>';
+    }
+
+    function serverPvpWins() {
+        if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpWins === 'number') {
+            return currentUser.pvpWins || 0;
+        }
+        return 0;
+    }
+
+    function serverPvpPlayed() {
+        if (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpPlayed === 'number') {
+            return currentUser.pvpPlayed || 0;
+        }
+        var wins = serverPvpWins();
+        var losses = (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.pvpLosses === 'number')
+            ? (currentUser.pvpLosses || 0) : 0;
+        return wins + losses;
+    }
 
     // Register PVP badges into global BADGE_DEFS if available
     if (typeof BADGE_DEFS !== 'undefined') {
@@ -30,10 +99,7 @@
                     emoji: b.emoji,
                     desc: b.desc,
                     pts: b.pts,
-                    check: function() {
-                        var wins = parseInt(localStorage.getItem('btc_pvp_wins') || '0');
-                        return wins >= b.threshold;
-                    }
+                    check: function() { return serverPvpWins() >= b.threshold; }
                 });
             }
         });
@@ -100,13 +166,6 @@
         return pool.slice(0, count);
     }
 
-    function formatQuestionForFirestore(q) {
-        // Build shuffled options array with correct answer index
-        var options = q.wrong.slice();
-        var correctIdx = Math.floor(Math.random() * (options.length + 1));
-        options.splice(correctIdx, 0, q.a);
-        return { q: q.q, options: options, correct: correctIdx };
-    }
 
     // =============================================
     // UTILITY
@@ -135,9 +194,18 @@
         return 'Anonymous Pleb';
     }
 
+    function pvpPicHostOk(url) {
+        var s = String(url || '');
+        if (!s || s.length > 400) return false;
+        return /^https:\/\/firebasestorage\.googleapis\.com\//.test(s)
+            || /^https:\/\/[a-z0-9-]+\.firebasestorage\.app\//.test(s)
+            || /^https:\/\/assets\.bitcoineducation\.quest\//.test(s)
+            || /^https:\/\/lh3\.googleusercontent\.com\//.test(s);
+    }
+
     function getMyProfilePic() {
-        if (typeof currentUser !== 'undefined' && currentUser && currentUser.profilePic) return currentUser.profilePic;
-        return '';
+        var pic = (typeof currentUser !== 'undefined' && currentUser && currentUser.profilePic) ? currentUser.profilePic : '';
+        return pvpPicHostOk(pic) ? pic : '';
     }
 
     // =============================================
@@ -145,41 +213,9 @@
     // Watches for users waiting in PVP lobby
     // =============================================
     function startLobbyTicker() {
-        var db = getDb();
-        if (!db) return;
-
-        // Listen to pvp_lobby for waiting players
-        if (pvpState.tickerUnsub) pvpState.tickerUnsub();
-
-        pvpState.tickerUnsub = db.collection('pvp_lobby')
-            .where('status', '==', 'waiting')
-            .onSnapshot(function(snap) {
-                var myUid = getMyUid();
-                var waitingOthers = [];
-                snap.forEach(function(doc) {
-                    var d = doc.data();
-                    if (d.uid === myUid) return;
-                    // Only count players with a fresh heartbeat
-                    if (!isLobbyEntryAlive(d)) {
-                        // Clean up stale entry silently
-                        doc.ref.delete().catch(function(){});
-                        return;
-                    }
-                    waitingOthers.push(d);
-                });
-
-                if (waitingOthers.length > 0 && !pvpState.active) {
-                    injectTickerPVP(true);
-                    showNachoPVPBubble();
-                } else if (waitingOthers.length > 0 && pvpState.inLobby && pvpState.practicing) {
-                    // Opponent found while user is practicing — interrupt with match prompt
-                    showOpponentFoundDuringPractice();
-                } else {
-                    injectTickerPVP(false);
-                }
-            }, function(err) {
-                console.log('PVP lobby ticker listener error:', err);
-            });
+        // The app-wide alert listens to the single pvp_lobby_live doc.
+        // Do not attach a collection listener here.
+        return;
     }
 
     // Inject/remove the PVP ticker message
@@ -253,9 +289,28 @@
     var PRACTICE_DAILY_MAX = 10;
     var PRACTICE_PTS_PER_CORRECT = 10;
 
+    function nyDateKey(ms) {
+        try {
+            var parts = new Intl.DateTimeFormat('en-US', {
+                timeZone: 'America/New_York',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).formatToParts(new Date(ms || Date.now()));
+            var y = '', m = '', d = '';
+            for (var i = 0; i < parts.length; i++) {
+                if (parts[i].type === 'year') y = parts[i].value;
+                if (parts[i].type === 'month') m = parts[i].value;
+                if (parts[i].type === 'day') d = parts[i].value;
+            }
+            if (y && m && d) return y + '-' + m + '-' + d;
+        } catch (e) {}
+        var dt = new Date(ms || Date.now());
+        return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+    }
+
     function getPracticeDateKey() {
-        var d = new Date();
-        return 'btc_pvp_practice_' + d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+        return 'btc_pvp_practice_' + nyDateKey();
     }
 
     function getDailyPracticeCount() {
@@ -299,7 +354,7 @@
             '<div id="pvpPracticePrompt" style="background:var(--card-bg,#1a1a2e);border:1px solid var(--accent);border-radius:16px;padding:20px;margin-bottom:20px;text-align:center;animation:pvpSlideIn 0.4s ease;">' +
                 '<div style="font-size:1.5rem;margin-bottom:8px;">🧠</div>' +
                 '<div style="color:var(--accent);font-weight:800;font-size:0.9rem;margin-bottom:6px;">Warm Up While You Wait?</div>' +
-                '<div style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;margin-bottom:14px;">Practice Bitcoin trivia and earn ' + PRACTICE_PTS_PER_CORRECT + ' pts per correct answer!<br><span style="color:var(--text-faint);">' + remaining + ' practice question' + (remaining !== 1 ? 's' : '') + ' left today</span></div>' +
+                '<div style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;margin-bottom:14px;">Practice Bitcoin trivia while you wait. Practice does not award XP.<br><span style="color:var(--text-faint);">' + remaining + ' practice question' + (remaining !== 1 ? 's' : '') + ' left today</span></div>' +
                 '<div style="display:flex;gap:10px;justify-content:center;">' +
                     '<button onclick="pvpStartPractice()" class="pvp-btn" style="padding:10px 24px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:10px;color:#fff;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Let\'s Go! 🚀</button>' +
                     '<button onclick="pvpDismissPractice()" class="pvp-btn" style="padding:10px 24px;background:none;border:2px solid var(--border);border-radius:10px;color:var(--text-muted);font-size:0.85rem;font-weight:600;cursor:pointer;font-family:inherit;">No Thanks</button>' +
@@ -415,8 +470,8 @@
 
         if (isCorrect) {
             pvpState.practiceCorrect++;
-            if (typeof awardPoints === 'function') awardPoints(PRACTICE_PTS_PER_CORRECT, '🧠 PVP Practice');
-            if (typeof showToast === 'function') showToast('✅ +' + PRACTICE_PTS_PER_CORRECT + ' pts!');
+            // Practice is local only. XP is not granted from the client.
+            if (typeof showToast === 'function') showToast('✅ Correct!');
         }
         sessionStorage.setItem('_ch_pvp_answer', '1');
 
@@ -424,7 +479,7 @@
         var resultHtml =
             '<div style="text-align:center;margin-top:12px;">' +
                 '<div style="color:' + (isCorrect ? '#22c55e' : '#ef4444') + ';font-weight:700;font-size:0.85rem;margin-bottom:10px;">' +
-                    (isCorrect ? '✅ Correct! +' + PRACTICE_PTS_PER_CORRECT + ' pts' : '❌ Wrong — the answer was ' + String.fromCharCode(65 + q.correct)) +
+                    (isCorrect ? '✅ Correct!' : '❌ Wrong — the answer was ' + String.fromCharCode(65 + q.correct)) +
                 '</div>';
 
         if (dailyTotal >= PRACTICE_DAILY_MAX) {
@@ -546,6 +601,12 @@
     // =============================================
     // Quick PVP name prompt for anonymous users
     window._pvpQuickName = function() {
+        var existing = document.getElementById('pvpNameOverlay');
+        if (existing) {
+            var existingInp = document.getElementById('pvpQuickNameInput');
+            if (existingInp) existingInp.focus();
+            return;
+        }
         var overlay = document.createElement('div');
         overlay.id = 'pvpNameOverlay';
         overlay.style.cssText = 'position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -558,18 +619,27 @@
             window.removeEventListener('popstate', _pvpNamePop);
         }, { once: true });
         overlay.innerHTML =
-            '<div style="background:#1a1a2e;border:2px solid var(--accent);border-radius:20px;padding:28px;max-width:360px;width:100%;text-align:center;animation:fadeSlideIn 0.3s;">' +
+            '<div style="background:#1a1a2e;border:2px solid var(--accent);border-radius:20px;padding:28px;max-width:360px;width:100%;text-align:center;animation:fadeSlideIn 0.3s;position:relative;z-index:1;pointer-events:auto;" onclick="event.stopPropagation();">' +
                 '<div style="font-size:2.5rem;margin-bottom:12px;">⚔️</div>' +
                 '<h3 style="color:var(--heading);font-size:1.2rem;font-weight:800;margin:0 0 6px;">Enter the Arena</h3>' +
                 '<p style="color:var(--text-muted);font-size:0.85rem;margin:0 0 20px;">Choose a battle name to play PVP trivia!</p>' +
+                '<form id="pvpQuickNameForm" action="#" style="margin:0;">' +
                 '<input type="text" id="pvpQuickNameInput" maxlength="20" placeholder="Your battle name" style="width:100%;padding:14px;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:1rem;font-family:inherit;outline:none;box-sizing:border-box;text-align:center;margin-bottom:12px;" autofocus>' +
-                '<button onclick="pvpQuickNameSubmit()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;">⚔️ Enter Battle</button>' +
+                '<button type="submit" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;">⚔️ Enter Battle</button>' +
+                '</form>' +
                 '<div style="margin-top:12px;padding:10px;background:rgba(247,147,26,0.05);border:1px dashed rgba(247,147,26,0.2);border-radius:8px;">' +
                     '<div style="color:var(--text-faint);font-size:0.72rem;line-height:1.4;">Want to save your wins and get on the leaderboard permanently?</div>' +
-                    '<button onclick="document.getElementById(\'pvpNameOverlay\').remove();if(typeof showUsernamePrompt===\'function\')showUsernamePrompt();sessionStorage.setItem(\'btc_pvp_pending\',\'true\')" style="margin-top:6px;padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--accent);font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Create Account Instead →</button>' +
+                    '<button type="button" onclick="document.getElementById(\'pvpNameOverlay\').remove();if(typeof showUsernamePrompt===\'function\')showUsernamePrompt();sessionStorage.setItem(\'btc_pvp_pending\',\'true\')" style="margin-top:6px;padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--accent);font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Create Account Instead →</button>' +
                 '</div>' +
             '</div>';
         document.body.appendChild(overlay);
+        var form = document.getElementById('pvpQuickNameForm');
+        if (form) {
+            form.addEventListener('submit', function(ev) {
+                ev.preventDefault();
+                if (typeof window.pvpQuickNameSubmit === 'function') window.pvpQuickNameSubmit();
+            });
+        }
         setTimeout(function() { var inp = document.getElementById('pvpQuickNameInput'); if (inp) inp.focus(); }, 100);
     };
 
@@ -578,6 +648,12 @@
         var name = inp ? inp.value.trim() : '';
         if (!name || name.length < 2) { if (typeof showToast === 'function') showToast('Name must be at least 2 characters'); return; }
         if (name.length > 20) name = name.substring(0, 20);
+        // Staff and brand names are refused here, before sign-in, with the
+        // same list the lobby rules use.
+        if (pvpNameReserved(pvpCleanName(name).slice(0, 20))) {
+            if (typeof showToast === 'function') showToast('That name is reserved. Please pick another battle name.');
+            return;
+        }
 
         try {
             var auth = getAuth();
@@ -594,28 +670,17 @@
                 }
             }
             if (!auth.currentUser) { throw new Error('Sign-in failed. Please try again.'); }
-            // Set username in Firestore
+            // Keep the battle name on the device only. Anonymous users cannot
+            // write a profile doc, and a failed write must not block the lobby.
             var uid = auth.currentUser.uid;
-            await db.collection('users').doc(uid).set({
-                username: name,
-                points: 0,
-                channelsVisited: 0,
-                totalVisits: 1,
-                streak: 0,
-                pvpWins: 0,
-                pvpLosses: 0,
-                lastVisit: new Date().toISOString().split('T')[0],
-                created: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true });
-
-            // Load user data so currentUser is populated
-            if (typeof loadUser === 'function') {
-                await loadUser(uid);
-            } else {
-                if (typeof currentUser === 'undefined' || !currentUser) window.currentUser = {};
-                currentUser.username = name;
-                currentUser.uid = uid;
-            }
+            name = pvpCleanName(name).slice(0, 20);
+            if (name.length < 2) { if (typeof showToast === 'function') showToast('Name must be at least 2 characters'); return; }
+            if (pvpNameReserved(name)) { if (typeof showToast === 'function') showToast('That name is reserved. Please pick another battle name.'); return; }
+            // The battle name stays a device-only display name. It is not
+            // copied into currentUser.username, which means a server username.
+            try { localStorage.setItem('btc_username', name); } catch (e) {}
+            if (typeof currentUser === 'undefined' || !currentUser) window.currentUser = {};
+            currentUser.uid = uid;
 
             var overlay = document.getElementById('pvpNameOverlay');
             if (overlay) overlay.remove();
@@ -635,16 +700,25 @@
         }
         // If anonymous with no username, show quick name prompt
         if (auth.currentUser.isAnonymous) {
-            var hasName = typeof currentUser !== 'undefined' && currentUser && currentUser.username && currentUser.username !== 'Anon';
+            var storedName = '';
+            try { storedName = localStorage.getItem('btc_username') || ''; } catch (e) { storedName = ''; }
+            var hasName = (typeof currentUser !== 'undefined' && currentUser && currentUser.username && currentUser.username !== 'Anon')
+                || storedName.length >= 2;
             if (!hasName) {
                 _pvpQuickName();
                 return;
+            }
+            if (storedName.length >= 2) {
+                if (typeof currentUser === 'undefined' || !currentUser) window.currentUser = {};
+                if (!currentUser.uid) currentUser.uid = auth.currentUser.uid;
             }
         }
 
         pvpState.active = true;
         pvpState.inLobby = true;
         pvpState.inMatch = false;
+        window._pvpSessionActive = true;
+        if (typeof window._pvpDismissLobbyAlert === 'function') window._pvpDismissLobbyAlert();
 
         // Push hash state for direct linking & back-button
         if (window.location.hash !== '#pvp') {
@@ -667,25 +741,19 @@
         var wasInMatch = pvpState.inMatch;
         var wasInLobby = pvpState.inLobby;
         var matchId = pvpState.matchId;
-        var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
-        var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
+        window._pvpSessionActive = false;
 
-        // FORFEIT LOGIC — only if manually leaving (not after match result or disconnect)
+        // FORFEIT LOGIC — only if manually leaving (not after match result or disconnect).
+        // Wins, losses, and XP are written by settlePvpMatch. The client only marks the forfeit.
         if (wasInMatch && matchId && !skipForfeit) {
             var db = getDb();
             if (db) {
-                // Mark self as forfeited in the match doc
                 var update = {};
                 update['status'] = 'forfeit';
                 update['forfeitedBy'] = getMyUid();
                 update['forfeitReason'] = 'manual_leave';
                 db.collection('pvp_matches').doc(matchId).update(update).catch(function(){});
-
-                // Give leaver a loss
-                var losses = parseInt(localStorage.getItem('btc_pvp_losses') || '0') + 1;
-                localStorage.setItem('btc_pvp_losses', losses.toString());
-                savePVPStats(parseInt(localStorage.getItem('btc_pvp_wins') || '0'), losses);
-                if (typeof showToast === 'function') showToast('💀 You forfeited — counted as a loss');
+                if (typeof showToast === 'function') showToast('You left the match');
             }
         } else if (wasInLobby && !wasInMatch) {
             // Left lobby before match started — no penalty
@@ -716,6 +784,10 @@
         if (pvpState._lobbyHeartbeat) { clearInterval(pvpState._lobbyHeartbeat); pvpState._lobbyHeartbeat = null; }
         if (pvpState._forceResultTimer) { clearTimeout(pvpState._forceResultTimer); pvpState._forceResultTimer = null; }
         if (pvpState._oppTimeoutTimer) { clearTimeout(pvpState._oppTimeoutTimer); pvpState._oppTimeoutTimer = null; }
+        if (pvpState._unsubTimer) { clearTimeout(pvpState._unsubTimer); pvpState._unsubTimer = null; }
+        pvpState._forfeitShown = false;
+        pvpState._statsRefreshed = false;
+        pvpState._creatingMatch = false;
         stopPractice();
         stopFunFactRotation();
         stopPvpTickerUpdates();
@@ -734,6 +806,9 @@
         }
 
         pvpState.matchId = null;
+        pvpState.myName = '';
+        pvpState.matchGuest = false;
+        pvpState.myStampGuest = false;
         pvpState.currentQ = 0;
         pvpState.myScore = 0;
         pvpState.opponentScore = 0;
@@ -841,15 +916,17 @@
         overlay.id = 'pvpOverlay';
         overlay.style.cssText = 'position:fixed;inset:0;z-index:100002;background:var(--bg,#0a0a1a);display:flex;flex-direction:column;overflow-y:auto;';
 
-        var wins = parseInt(localStorage.getItem('btc_pvp_wins') || '0');
-        var losses = parseInt(localStorage.getItem('btc_pvp_losses') || '0');
+        var wins = serverPvpWins();
+        var losses = (typeof currentUser !== 'undefined' && currentUser && currentUser.pvpLosses != null)
+            ? (Number(currentUser.pvpLosses) || 0)
+            : 0;
         var td = buildTickerInfo();
 
         overlay.innerHTML =
             // ---- TOP BAR: Back, Logo, Ticker, Donate ----
             '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:#030712;border-bottom:1px solid rgba(247,147,26,0.3);flex-shrink:0;">' +
                 // Left: Back button
-                '<button onclick="exitPVPMode()" style="background:none;border:none;color:var(--text-muted);font-size:1.4rem;cursor:pointer;padding:4px 8px;display:flex;align-items:center;touch-action:manipulation;" title="Leave Lobby">←</button>' +
+                '<button type="button" onclick="exitPVPMode()" aria-label="Leave lobby" style="background:none;border:none;color:var(--text-muted);font-size:1.4rem;cursor:pointer;padding:4px 8px;display:flex;align-items:center;touch-action:manipulation;" title="Leave Lobby">←</button>' +
                 // Center: Logo + Ticker info
                 '<div style="display:flex;align-items:center;gap:12px;">' +
                     '<img src="images/btc-grad-logo.jpg" alt="Home" style="width:28px;height:28px;border-radius:50%;cursor:pointer;box-shadow:0 0 8px rgba(247,147,26,0.3);" onclick="exitPVPMode();goHome();">' +
@@ -871,7 +948,7 @@
                     '<div style="text-align:center;margin-bottom:20px;">' +
                         '<div style="font-size:2.2rem;margin-bottom:4px;">⚔️</div>' +
                         '<h1 style="color:var(--accent,#f7931a);font-size:1.4rem;margin:0 0 4px;">PVP MODE</h1>' +
-                        '<div style="color:var(--text-muted);font-size:0.75rem;margin-bottom:14px;">Bitcoin Trivia Battles — 1v1</div>' +
+                        '<div style="color:var(--text-muted);font-size:0.75rem;margin-bottom:14px;">Bitcoin Trivia Battles, 1v1</div>' +
                         '<div style="display:flex;justify-content:center;gap:20px;">' +
                             '<div style="text-align:center;">' +
                                 '<div style="font-size:1.5rem;font-weight:800;color:#22c55e;">' + wins + '</div>' +
@@ -882,6 +959,7 @@
                                 '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;">Losses</div>' +
                             '</div>' +
                         '</div>' +
+                        pvpGuestBanner() +
                     '</div>' +
                     // Rules (compact) — shown first
                     '<div style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:16px;padding:14px;margin-bottom:16px;text-align:left;">' +
@@ -903,10 +981,10 @@
                         '<div style="font-size:1.3rem;margin-bottom:6px;">🔗⚔️</div>' +
                         '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;margin-bottom:4px;">Send this link to a friend right now to battle them in PVP Bitcoin trivia!</div>' +
                         '<div style="display:flex;gap:6px;margin-top:10px;">' +
-                            '<div style="flex:1;padding:8px 10px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;font-family:monospace;font-size:0.7rem;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" onclick="navigator.clipboard.writeText(\'https://bitcoineducation.quest/#pvp\');if(typeof showToast===\'function\')showToast(\'📋 Link copied!\')">https://bitcoineducation.quest/#pvp</div>' +
-                            '<button onclick="navigator.clipboard.writeText(\'https://bitcoineducation.quest/#pvp\');if(typeof showToast===\'function\')showToast(\'📋 Link copied! Send it to a friend!\')" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;">📋 Copy</button>' +
+                            '<div style="flex:1;padding:8px 10px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;font-family:monospace;font-size:0.7rem;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" id="pvpShareLink" onclick="pvpCopyShareLink()">' + pvpShareUrl() + '</div>' +
+                            '<button type="button" aria-label="Copy battle link" onclick="pvpCopyShareLink(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;">📋 Copy</button>' +
                         '</div>' +
-                        (navigator.share ? '<button onclick="navigator.share({title:\'PVP Bitcoin Trivia Battle!\',text:\'Challenge me to a Bitcoin trivia battle right now! ⚔️\',url:\'https://bitcoineducation.quest/#pvp\'}).catch(function(){})" style="width:100%;margin-top:8px;padding:10px;background:none;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">📤 Share with a friend</button>' : '') +
+                        '<button type="button" data-mini-share="pvp" aria-label="Share battle link" onclick="if(window.miniAppShare)miniAppShare(\'pvp\')" style="width:100%;margin-top:8px;min-height:44px;padding:10px;background:none;border:1px solid var(--accent);border-radius:8px;color:var(--accent);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">Share</button>' +
                     '</div>' +
                     // Fun Fact card (rotates)
                     '<div style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:16px;text-align:left;">' +
@@ -921,7 +999,7 @@
                         '<div style="font-size:0.65rem;color:var(--accent);font-weight:800;text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">PVP Badges</div>' +
                         '<div style="display:flex;flex-wrap:wrap;gap:6px;">' +
                             PVP_BADGE_DEFS.map(function(b) {
-                                var earned = parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= b.threshold;
+                                var earned = serverPvpWins() >= b.threshold;
                                 return '<div style="padding:5px 9px;border-radius:8px;font-size:0.7rem;border:1px solid ' + (earned ? 'var(--accent)' : 'var(--border)') + ';background:' + (earned ? 'rgba(247,147,26,0.15)' : 'transparent') + ';color:' + (earned ? 'var(--accent)' : 'var(--text-faint)') + ';font-weight:' + (earned ? '700' : '500') + ';">' +
                                     b.emoji + ' ' + b.name + ' (' + b.threshold + 'W)</div>';
                             }).join('') +
@@ -955,7 +1033,7 @@
     // LOBBY — JOIN & MATCHMAKING (real-time)
     // =============================================
     // How long (ms) before a lobby entry without a heartbeat is considered stale
-    var LOBBY_STALE_MS = 30000; // 30 seconds
+    var LOBBY_STALE_MS = 45000; // matches the server lobby summary
 
     function isLobbyEntryAlive(data) {
         if (!data.lastSeen) return false; // legacy entry with no heartbeat — stale
@@ -977,19 +1055,15 @@
                 snap.forEach(function(doc) {
                     if (matched) return;
                     var data = doc.data();
-                    if (data.uid === uid) {
-                        // Clean up our own stale entry from a previous session
-                        doc.ref.delete().catch(function(){});
-                        return;
+                    if (data.uid === uid) return;
+                    // Stale rows are removed by cleanupExpiredLobbies. Clients
+                    // cannot delete another user's lobby doc.
+                    if (!isLobbyEntryAlive(data)) return;
+                    // Only the lower uid creates the match. The other waits.
+                    if (uid < data.uid) {
+                        matched = true;
+                        createMatch(doc.id, data);
                     }
-                    // Only match with players who have a fresh heartbeat
-                    if (!isLobbyEntryAlive(data)) {
-                        // Stale entry — clean it up
-                        doc.ref.delete().catch(function(){});
-                        return;
-                    }
-                    matched = true;
-                    createMatch(doc.id, data);
                 });
 
                 if (!matched) {
@@ -1004,48 +1078,64 @@
             });
     }
 
+    // Same characters the rules and the server (safeDisplayName) refuse.
+    function pvpCleanName(raw) {
+        return String(raw || '').replace(/[\r\n<>\[\]()@#*`_~|\\"']/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    // Same plain list as pvpLobbyNameAllowed in firestore.rules. The server
+    // also folds look-alike letters and replaces any it catches.
+    function pvpNameReserved(name) {
+        var low = String(name || '').toLowerCase();
+        return /(needcreations|bitcoin ?quest|bitcoin ?education|rufus|nacho|admin|moderator|staff|official|support|603 ?btc)/.test(low)
+            || /^(the |real |official )?(phil|mod|mods|bq)$/.test(low);
+    }
+
+    function lobbyDisplayName() {
+        var name = pvpCleanName(getMyDisplayName()).slice(0, 30);
+        if (name.length < 2) name = 'Bitcoiner';
+        // The rules apply the staff and brand list to every lobby name. A
+        // logged-in player's match name comes from their server username, so
+        // the lobby name only matters for guests. Guest status comes from the
+        // session (isPvpGuest), never from currentUser.username.
+        if (pvpNameReserved(name)) name = isPvpGuest() ? 'Guest Bitcoiner' : 'Bitcoiner';
+        return name;
+    }
+
     function addToLobbyAndListen(uid) {
         var db = getDb();
         if (!db) return;
 
-        // Clean up any stale entries for this user first
-        db.collection('pvp_lobby').where('uid', '==', uid).get().then(function(snap) {
-            snap.forEach(function(doc) { doc.ref.delete(); });
-        }).catch(function(){});
-
-        // Add fresh lobby entry with lastSeen for presence detection
-        setTimeout(function() {
-            db.collection('pvp_lobby').doc(uid).set({
+        // set() on an existing doc is an update, and rules only allow lastSeen
+        // on update. Delete our own row first, then create a fresh waiting entry.
+        db.collection('pvp_lobby').doc(uid).delete().catch(function(){}).then(function() {
+            return db.collection('pvp_lobby').doc(uid).set({
                 uid: uid,
-                name: getMyDisplayName(),
+                name: lobbyDisplayName(),
                 profilePic: getMyProfilePic(),
                 status: 'waiting',
                 createdAt: firebase.firestore.FieldValue.serverTimestamp(),
                 lastSeen: Date.now()
-            }).then(function() {
-                pvpState.lobbyDocId = uid;
-                listenForMatch(uid);
-                // Heartbeat: update lastSeen every 5s so others know we're alive
-                if (pvpState._lobbyHeartbeat) clearInterval(pvpState._lobbyHeartbeat);
-                pvpState._lobbyHeartbeat = setInterval(function() {
-                    if (!pvpState.inLobby || pvpState.inMatch || !pvpState.lobbyDocId) {
-                        clearInterval(pvpState._lobbyHeartbeat);
-                        pvpState._lobbyHeartbeat = null;
-                        return;
-                    }
-                    db.collection('pvp_lobby').doc(pvpState.lobbyDocId).update({
-                        lastSeen: Date.now()
-                    }).catch(function(){});
-                }, 5000);
-                // Also start polling for opponents (catches cases where real-time listener misses)
-                startMatchmakingPoll(uid, uid);
-                // Start practice prompt timer (10s wait before offering practice)
-                startPracticePromptTimer();
-            }).catch(function(err) {
-                console.error('PVP lobby join error:', err);
-                if (typeof showToast === 'function') showToast('⚠️ Failed to join PVP lobby');
             });
-        }, 500);
+        }).then(function() {
+            pvpState.lobbyDocId = uid;
+            listenForMatch(uid);
+            if (pvpState._lobbyHeartbeat) clearInterval(pvpState._lobbyHeartbeat);
+            pvpState._lobbyHeartbeat = setInterval(function() {
+                if (!pvpState.inLobby || pvpState.inMatch || !pvpState.lobbyDocId) {
+                    clearInterval(pvpState._lobbyHeartbeat);
+                    pvpState._lobbyHeartbeat = null;
+                    return;
+                }
+                db.collection('pvp_lobby').doc(pvpState.lobbyDocId).update({
+                    lastSeen: Date.now()
+                }).catch(function(){});
+            }, 5000);
+            startMatchmakingPoll(uid, uid);
+            startPracticePromptTimer();
+        }).catch(function(err) {
+            console.error('PVP lobby join error:', err);
+            if (typeof showToast === 'function') showToast('⚠️ Failed to join PVP lobby');
+        });
     }
 
     // Poll for opponents every 3 seconds as a fallback
@@ -1071,10 +1161,7 @@
                         var data = doc.data();
                         if (data.uid === myUid) return;
                         // Only match with alive players
-                        if (!isLobbyEntryAlive(data)) {
-                            doc.ref.delete().catch(function(){}); // clean up stale
-                            return;
-                        }
+                        if (!isLobbyEntryAlive(data)) return;
                         // Found a live opponent — match them!
                         // Race condition prevention: only the player with the smaller UID
                         // creates the match. If our UID is larger, we wait for the opponent
@@ -1112,85 +1199,63 @@
                     pvpState.inMatch = true;
 
                     if (pvpState.lobbyUnsub) { pvpState.lobbyUnsub(); pvpState.lobbyUnsub = null; }
+                    db.collection('pvp_lobby').doc(lobbyDocId).delete().catch(function(){});
+                    pvpState.lobbyDocId = null;
 
-                    // Start listening to the match
                     listenToMatch(data.matchId);
                     showMatchFound();
                 }
+            }, function(err) {
+                console.error('PVP lobby listener error:', err);
             });
+    }
+
+    function callPvp(name, payload) {
+        if (typeof firebase === 'undefined' || !firebase.functions) {
+            return Promise.reject(new Error('functions unavailable'));
+        }
+        return firebase.functions().httpsCallable(name)(payload);
     }
 
     function createMatch(waitingDocId, waitingData) {
         var db = getDb();
         var uid = getMyUid();
-        if (!db || !uid) return;
+        if (!db || !uid || pvpState._creatingMatch) return;
+        pvpState._creatingMatch = true;
 
-        // Pick 5 questions
-        var rawQuestions = pickRandomQuestions(5);
-        var questions = rawQuestions.map(formatQuestionForFirestore);
-
-        // Create match document
-        var matchData = {
-            player1: { uid: waitingData.uid, name: waitingData.name, profilePic: waitingData.profilePic || '', score: 0, correct: 0, answers: [] },
-            player2: { uid: uid, name: getMyDisplayName(), profilePic: getMyProfilePic(), score: 0, correct: 0, answers: [] },
-            questions: questions,
-            currentQ: 0,
-            status: 'countdown',  // countdown -> active -> question_result -> finished
-            questionWinner: null,
-            createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-            questionStartedAt: null,
-        };
-
-        // Atomic transaction: check lobby doc is still 'waiting' before creating the match.
-        // Prevents double-match race condition where both players call createMatch simultaneously.
-        var matchRef = db.collection('pvp_matches').doc();
-        var lobbyRef = db.collection('pvp_lobby').doc(waitingDocId);
-
-        db.runTransaction(function(transaction) {
-            return transaction.get(lobbyRef).then(function(lobbyDoc) {
-                if (!lobbyDoc.exists) {
-                    throw new Error('LOBBY_GONE');
-                }
-                var currentStatus = lobbyDoc.data().status;
-                if (currentStatus !== 'waiting') {
-                    throw new Error('LOBBY_ALREADY_MATCHED');
-                }
-                // Atomic: write match doc + update lobby in one transaction
-                transaction.set(matchRef, matchData);
-                transaction.update(lobbyRef, {
-                    status: 'matched',
-                    matchId: matchRef.id,
-                    opponentName: getMyDisplayName(),
-                    opponentUid: uid,
-                    opponentProfilePic: getMyProfilePic()
-                });
-            });
-        }).then(function() {
-            var matchId = matchRef.id;
-
-            // Remove our own lobby entry if we had one
+        // The server picks questions and keeps the answer key.
+        callPvp('pvpCreateMatch', {
+            lobbyDocId: waitingDocId,
+            player2: { name: lobbyDisplayName(), profilePic: getMyProfilePic() }
+        }).then(function(res) {
+            pvpState._creatingMatch = false;
+            var matchId = res && res.data && res.data.matchId;
+            if (!matchId) throw new Error('NO_MATCH');
             if (pvpState.lobbyDocId) {
                 db.collection('pvp_lobby').doc(pvpState.lobbyDocId).delete().catch(function(){});
+                pvpState.lobbyDocId = null;
             }
-
             pvpState.matchId = matchId;
             pvpState.isPlayer1 = false;
-            pvpState.opponentName = waitingData.name;
-            pvpState.opponentUid = waitingData.uid;
-            pvpState.opponentProfilePic = waitingData.profilePic || '';
+            // The server-checked name, never the raw lobby name.
+            pvpState.opponentName = (res.data && typeof res.data.opponentName === 'string' && res.data.opponentName) || 'Opponent';
+            pvpState.opponentUid = (waitingData && waitingData.uid) || '';
+            pvpState.opponentProfilePic = (waitingData && waitingData.profilePic) || '';
             pvpState.inLobby = false;
             pvpState.inMatch = true;
-
+            window._pvpSessionActive = true;
             listenToMatch(matchId);
             showMatchFound();
         }).catch(function(err) {
-            if (err.message === 'LOBBY_GONE' || err.message === 'LOBBY_ALREADY_MATCHED') {
-                // Opponent was already claimed — rejoin lobby and keep waiting
-                console.log('[PVP Matchmaker] createMatch: lobby already claimed, re-entering lobby.');
+            pvpState._creatingMatch = false;
+            var code = String((err && err.code) || '');
+            var msg = String((err && err.message) || '');
+            if (code.indexOf('already-exists') !== -1 || code.indexOf('not-found') !== -1 || msg.indexOf('already matched') !== -1 || msg.indexOf('not found') !== -1) {
                 addToLobbyAndListen(uid);
             } else {
-                console.error('[PVP Matchmaker] createMatch transaction error:', err);
+                console.error('[PVP Matchmaker] createMatch error:', err);
                 if (typeof showToast === 'function') showToast('⚠️ Failed to create PVP match');
+                addToLobbyAndListen(uid);
             }
         });
     }
@@ -1208,7 +1273,7 @@
                 lvlEmoji = lvl.emoji || '🌱';
                 lvlName = lvl.name || 'Newbie';
             }
-            var w = parseInt(localStorage.getItem('btc_pvp_wins') || '0');
+            var w = serverPvpWins();
             if (w >= 100) pvpBadge = '👑';
             else if (w >= 50) pvpBadge = '🏆';
             else if (w >= 25) pvpBadge = '🏟️';
@@ -1227,7 +1292,7 @@
 
         pvpState._countdownDone = false;
 
-        var myName = getMyDisplayName();
+        var myName = pvpState.myName || getMyDisplayName();
         var oppName = pvpState.opponentName;
         var myInfo = getPlayerBadgeInfo(myName, getMyUid());
         var myPfp = getMyProfilePic();
@@ -1395,6 +1460,12 @@
                 var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
                 var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
 
+                // Names and guest status come from the server-written match doc.
+                if (data[oppKey] && data[oppKey].name) pvpState.opponentName = String(data[oppKey].name);
+                if (data[myKey] && data[myKey].name) pvpState.myName = String(data[myKey].name);
+                pvpState.matchGuest = data.guestMatch === true;
+                pvpState.myStampGuest = !!(data[myKey] && data[myKey].guest === true);
+
                 pvpState.myScore = data[myKey].score;
                 pvpState.opponentScore = data[oppKey].score;
                 pvpState.myCorrect = data[myKey].correct;
@@ -1411,6 +1482,7 @@
                 }
 
                 if (data.status === 'active' && data.currentQ !== undefined) {
+                    clearRoundExplain();
                     if (data.currentQ !== pvpState.currentQ || !document.getElementById('pvpQuestion')) {
                         // Don't render question until countdown animation is done
                         if (!pvpState._countdownDone) {
@@ -1425,63 +1497,17 @@
                         if (pvpState._forceResultTimer) { clearTimeout(pvpState._forceResultTimer); pvpState._forceResultTimer = null; }
                         renderQuestion(data);
                     }
-                    // Safety: if both answered but status is still 'active', force-resolve via transaction
+                    // Scoring is server-side. If the opponent is quiet, ask the callable
+                    // to record a timeout. It refuses until the question has been open 15s.
                     var myAns = data[myKey].answers || [];
                     var oppAns = data[oppKey].answers || [];
-                    console.log('[PVP] Snapshot: status=active, currentQ=' + data.currentQ + ', myAns=' + myAns.length + ', oppAns=' + oppAns.length + ', answered=' + pvpState.answered);
-                    if (myAns.length > data.currentQ && oppAns.length > data.currentQ && pvpState.answered) {
-                        if (!pvpState._forceResultTimer) {
-                            console.log('[PVP] Both answered! Starting force-resolve timer (2s)');
-                            pvpState._forceResultTimer = setTimeout(function() {
-                                pvpState._forceResultTimer = null;
-                                console.log('[PVP] Force-resolve timer fired, running transaction...');
-                                var matchRef = db.collection('pvp_matches').doc(matchId);
-                                db.runTransaction(function(tx) {
-                                    return tx.get(matchRef).then(function(freshDoc) {
-                                        if (!freshDoc.exists) { console.log('[PVP] Force-resolve: doc missing'); return; }
-                                        var fd = freshDoc.data();
-                                        if (fd.status !== 'active') { console.log('[PVP] Force-resolve: status=' + fd.status + ', already resolved'); return; }
-                                        var qIdx = fd.currentQ;
-                                        var fMyAns = fd[myKey].answers || [];
-                                        var fOppAns = fd[oppKey].answers || [];
-                                        if (fMyAns.length <= qIdx || fOppAns.length <= qIdx) { console.log('[PVP] Force-resolve: answers not ready, myAns=' + fMyAns.length + ', oppAns=' + fOppAns.length); return; }
-                                        var update = {};
-                                        resolveRound(update, fd, fMyAns.slice(), fOppAns.slice(), qIdx, myKey, oppKey, fd[myKey], fd[oppKey], fMyAns[qIdx].correct);
-                                        console.log('[PVP] Force-resolve: writing update, new status=' + update.status);
-                                        tx.update(matchRef, update);
-                                    });
-                                }).then(function() {
-                                    console.log('[PVP] Force-resolve transaction committed');
-                                }).catch(function(e) { console.error('[PVP] Force-resolve tx error:', e); });
-                            }, 2000);
-                        }
-                    }
-
-                    // Opponent AFK: if we answered but opponent hasn't after 18s, submit timeout for them
                     if (pvpState.answered && myAns.length > data.currentQ && oppAns.length <= data.currentQ) {
                         if (!pvpState._oppTimeoutTimer) {
                             pvpState._oppTimeoutTimer = setTimeout(function() {
                                 pvpState._oppTimeoutTimer = null;
-                                var matchRef = db.collection('pvp_matches').doc(matchId);
-                                db.runTransaction(function(tx) {
-                                    return tx.get(matchRef).then(function(freshDoc) {
-                                        if (!freshDoc.exists) return;
-                                        var fd = freshDoc.data();
-                                        if (fd.status !== 'active') return;
-                                        var qIdx = fd.currentQ;
-                                        var fOppAns = fd[oppKey].answers || [];
-                                        if (fOppAns.length > qIdx) return; // opponent answered in the meantime
-                                        // Submit a timeout answer for the opponent
-                                        var timeoutAnswer = { selected: -1, correct: false, answeredAt: new Date().toISOString(), won: false };
-                                        var newOppAns = fOppAns.slice();
-                                        newOppAns.push(timeoutAnswer);
-                                        var fMyAns = fd[myKey].answers || [];
-                                        var update = {};
-                                        update[oppKey + '.answers'] = newOppAns;
-                                        resolveRound(update, fd, fMyAns.slice(), newOppAns, qIdx, myKey, oppKey, fd[myKey], fd[oppKey], fMyAns[qIdx].correct);
-                                        tx.update(matchRef, update);
-                                    });
-                                }).catch(function(e) { console.error('Opp timeout tx error:', e); });
+                                callPvp('pvpTimeoutOpponent', { matchId: matchId }).catch(function(e) {
+                                    console.error('Opp timeout error:', e);
+                                });
                             }, 18000);
                         }
                     }
@@ -1500,38 +1526,32 @@
                         pvpState._matchResultShown = true;
                         renderMatchResult(data);
                     }
+                    noteServerRewards(data);
                 }
 
-                // Opponent forfeited
+                // Opponent forfeited. Rewards arrive on a later snapshot.
                 if (data.status === 'forfeit' && data.forfeitedBy !== getMyUid()) {
-                    var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
-                    var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
-                    var myQWins = 0, oppQWins = 0;
-                    var myA = data[myKey].answers || [];
-                    var opA = data[oppKey].answers || [];
-                    for (var fi = 0; fi < 5; fi++) {
-                        if (myA[fi] && myA[fi].won) myQWins++;
-                        if (opA[fi] && opA[fi].won) oppQWins++;
-                    }
-
-                    if (data.forfeitReason === 'manual_leave') {
-                        // Opponent manually left
-                        if (myQWins > oppQWins) {
-                            // I was winning — count as my win
-                            var w = parseInt(localStorage.getItem('btc_pvp_wins') || '0') + 1;
-                            localStorage.setItem('btc_pvp_wins', w.toString());
-                            savePVPStats(w, parseInt(localStorage.getItem('btc_pvp_losses') || '0'));
-                            if (typeof awardPoints === 'function') awardPoints(data[myKey].score || 10, '⚔️ PVP Victory (opponent forfeited)');
-                            renderForfeitScreen(true, 'Your opponent left the match. You win! 🏆');
-                        } else {
-                            // I was losing or tied — no win, no loss
-                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.');
+                    if (!pvpState._forfeitShown) {
+                        pvpState._forfeitShown = true;
+                        var fMyKey = pvpState.isPlayer1 ? 'player1' : 'player2';
+                        var fOppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
+                        var myQWins = 0, oppQWins = 0;
+                        var myA = (data[fMyKey] && data[fMyKey].answers) || [];
+                        var opA = (data[fOppKey] && data[fOppKey].answers) || [];
+                        for (var fi = 0; fi < 5; fi++) {
+                            if (myA[fi] && myA[fi].won) myQWins++;
+                            if (opA[fi] && opA[fi].won) oppQWins++;
                         }
-                    } else {
-                        // Disconnect — no penalty for either
-                        renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.');
+                        if (data.forfeitReason === 'manual_leave' && myQWins > oppQWins) {
+                            renderForfeitScreen(true, 'Your opponent left the match. You win!');
+                        } else if (data.forfeitReason === 'manual_leave') {
+                            renderForfeitScreen(false, 'Your opponent left the match. No win or loss recorded.');
+                        } else {
+                            renderForfeitScreen(false, 'Your opponent disconnected. No win or loss recorded.');
+                        }
+                        scheduleMatchUnsub(12000);
                     }
-                    if (pvpState.listenerUnsub) { pvpState.listenerUnsub(); pvpState.listenerUnsub = null; }
+                    noteServerRewards(data);
                 }
 
             }, function(err) {
@@ -1550,8 +1570,20 @@
             status: 'active',
             currentQ: pvpState.currentQ,
             questionWinner: null,
-            questionStartedAt: firebase.firestore.FieldValue.serverTimestamp()
+            questionStartedAt: firebase.firestore.FieldValue.serverTimestamp(),
+            roundExplain: ''
         });
+    }
+
+    // The round explanation belongs to the result screen of the round it
+    // explains. It is never shown once the next question is live (C8).
+    function roundExplainText(matchData) {
+        if (!matchData || matchData.status !== 'question_result') return '';
+        return (matchData.roundExplain && String(matchData.roundExplain).trim()) || '';
+    }
+    function clearRoundExplain() {
+        var box = document.getElementById('pvpRoundExplain');
+        if (box && box.parentNode) box.parentNode.removeChild(box);
     }
 
     // =============================================
@@ -1560,6 +1592,7 @@
     function renderQuestion(matchData) {
         var overlay = document.getElementById('pvpOverlay');
         if (!overlay) return;
+        clearRoundExplain();
 
         var qIdx = matchData.currentQ;
         var q = matchData.questions[qIdx];
@@ -1596,7 +1629,7 @@
                 // Options
                 '<div id="pvpOptions" style="display:flex;flex-direction:column;gap:8px;">' +
                     q.options.map(function(opt, idx) {
-                        return '<button class="pvp-btn" onclick="pvpAnswer(' + qIdx + ',' + idx + ',this)" style="padding:14px 18px;background:var(--card-bg,#1a1a2e);border:2px solid var(--border);border-radius:12px;color:var(--text);font-size:0.9rem;font-weight:600;cursor:pointer;font-family:inherit;text-align:left;transition:all 0.2s;display:flex;align-items:center;gap:10px;">' +
+                        return '<button type="button" class="pvp-btn" aria-label="Answer ' + String.fromCharCode(65 + idx) + '" onclick="pvpAnswer(' + qIdx + ',' + idx + ',this)" style="padding:14px 18px;background:var(--card-bg,#1a1a2e);border:2px solid var(--border);border-radius:12px;color:var(--text);font-size:0.9rem;font-weight:600;cursor:pointer;font-family:inherit;text-align:left;transition:all 0.2s;display:flex;align-items:center;gap:10px;">' +
                             '<span style="min-width:24px;height:24px;border-radius:50%;border:2px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:0.7rem;font-weight:800;color:var(--text-faint);">' + String.fromCharCode(65 + idx) + '</span>' +
                             escHtml(opt) +
                         '</button>';
@@ -1623,6 +1656,32 @@
         }, 15000);
     }
 
+    function pvpScoreBar(myScore, oppScore, oppName) {
+        var mine = Math.max(0, Number(myScore) || 0);
+        var theirs = Math.max(0, Number(oppScore) || 0);
+        var total = mine + theirs;
+        var myPct = total === 0 ? 50 : Math.round((mine / total) * 100);
+        if (myPct < 0) myPct = 0;
+        if (myPct > 100) myPct = 100;
+        var oppPct = 100 - myPct;
+        return '<div style="margin:8px 0 12px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:6px;gap:12px;">' +
+                '<div style="text-align:left;min-width:0;">' +
+                    '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;">You</div>' +
+                    '<div style="font-size:1.4rem;font-weight:800;color:#22c55e;line-height:1.1;">' + mine + '</div>' +
+                '</div>' +
+                '<div style="text-align:right;min-width:0;">' +
+                    '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw;">' + escHtml(oppName || 'Opponent') + '</div>' +
+                    '<div style="font-size:1.4rem;font-weight:800;color:#6366f1;line-height:1.1;">' + theirs + '</div>' +
+                '</div>' +
+            '</div>' +
+            '<div role="img" aria-label="Score ' + mine + ' to ' + theirs + '" style="display:flex;height:10px;border-radius:6px;overflow:hidden;background:var(--border);">' +
+                '<div style="width:' + myPct + '%;background:#22c55e;"></div>' +
+                '<div style="width:' + oppPct + '%;background:#6366f1;"></div>' +
+            '</div>' +
+        '</div>';
+    }
+
     function buildRoundDots(matchData) {
         var html = '';
         var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
@@ -1647,71 +1706,6 @@
     // RESOLVE ROUND — shared logic for determining winner
     // Used by both the answer transaction and the force-resolve fallback
     // =============================================
-    function resolveRound(update, data, myAnswers, oppAnswers, qIdx, myKey, oppKey, myPlayerData, oppPlayerData, myIsCorrect) {
-        var oppAnswer = oppAnswers[qIdx];
-        var myAnswer = myAnswers[qIdx];
-        var oppIsCorrect = oppAnswer && oppAnswer.correct;
-        var iWon = false;
-        var oppWon = false;
-
-        if (myIsCorrect && !oppIsCorrect) {
-            iWon = true;
-        } else if (!myIsCorrect && oppIsCorrect) {
-            oppWon = true;
-        } else if (myIsCorrect && oppIsCorrect) {
-            // Both correct — first to commit wins (opponent was already in DB)
-            oppWon = true;
-        } else {
-            // Both wrong — REROLL
-            var newQ = pickRandomQuestions(1);
-            if (newQ.length > 0) {
-                var formatted = formatQuestionForFirestore(newQ[0]);
-                var questions = data.questions.slice();
-                questions[qIdx] = formatted;
-                update['questions'] = questions;
-            }
-            // Clear both players' answers for this question
-            update[myKey + '.answers'] = myAnswers.slice(0, qIdx);
-            update[oppKey + '.answers'] = oppAnswers.slice(0, qIdx);
-            update['questionWinner'] = 'reroll';
-            update['status'] = 'question_result';
-            return;
-        }
-
-        // Set won flags
-        if (iWon) {
-            myAnswers[qIdx] = Object.assign({}, myAnswer, { won: true });
-            update[myKey + '.answers'] = myAnswers;
-        }
-        if (oppWon) {
-            var oppFixed = oppAnswers.slice();
-            oppFixed[qIdx] = Object.assign({}, oppAnswer, { won: true });
-            update[oppKey + '.answers'] = oppFixed;
-        }
-
-        // Award points to winner
-        var winnerKey = iWon ? myKey : oppKey;
-        var winnerData = iWon ? myPlayerData : oppPlayerData;
-        var winnerAnswers = iWon ? myAnswers : oppAnswers;
-
-        var winStreak = 0;
-        for (var s = winnerAnswers.length - 1; s >= 0; s--) {
-            if (winnerAnswers[s] && winnerAnswers[s].won) winStreak++;
-            else break;
-        }
-        var pts = 10 + (winStreak > 1 ? (winStreak - 1) * 5 : 0);
-        update[winnerKey + '.score'] = (winnerData.score || 0) + pts;
-        update[winnerKey + '.correct'] = (winnerData.correct || 0) + 1;
-        update['questionWinner'] = winnerKey;
-
-        // Count total decided questions (including this one)
-        var decidedCount = 1;
-        for (var dc = 0; dc < qIdx; dc++) {
-            if ((myAnswers[dc] && myAnswers[dc].won) || (oppAnswers[dc] && oppAnswers[dc].won)) decidedCount++;
-        }
-
-        update['status'] = decidedCount >= 5 ? 'finished' : 'question_result';
-    }
 
     // =============================================
     // ANSWER SUBMISSION
@@ -1722,14 +1716,8 @@
 
         if (pvpState._questionTimeout) { clearTimeout(pvpState._questionTimeout); pvpState._questionTimeout = null; }
 
-        var db = getDb();
-        var uid = getMyUid();
-        if (!db || !uid || !pvpState.matchId) return;
+        if (!pvpState.matchId) { pvpState.answered = false; return; }
 
-        var q = pvpState.questions[qIdx];
-        var isCorrect = selected === q.correct;
-
-        // Disable all buttons
         var opts = document.getElementById('pvpOptions');
         if (opts) {
             var btns = opts.querySelectorAll('button');
@@ -1738,69 +1726,25 @@
                 btns[i].style.cursor = 'default';
                 btns[i].style.opacity = '0.7';
             }
-            // Highlight correct
-            if (btns[q.correct]) {
-                btns[q.correct].style.borderColor = '#22c55e';
-                btns[q.correct].style.background = 'rgba(34,197,94,0.15)';
-                btns[q.correct].style.opacity = '1';
-            }
-            // Highlight wrong selection
-            if (selected >= 0 && selected !== q.correct && btns[selected]) {
-                btns[selected].style.borderColor = '#ef4444';
-                btns[selected].style.background = 'rgba(239,68,68,0.15)';
+            if (selected >= 0 && btns[selected]) {
+                btns[selected].style.borderColor = 'var(--accent)';
+                btns[selected].style.opacity = '1';
             }
         }
-
-        // Show waiting for opponent text
         if (opts) {
-            opts.insertAdjacentHTML('afterend',
-                '<div style="text-align:center;margin-top:12px;color:var(--text-muted);font-size:0.8rem;animation:pvpPulse 2s infinite;">' +
-                    (isCorrect ? '✅ Correct! Waiting for opponent...' : (selected < 0 ? '⏰ Time\'s up!' : '❌ Wrong! Waiting for opponent...')) +
-                '</div>');
+            var wait = document.createElement('div');
+            wait.style.cssText = 'text-align:center;margin-top:12px;color:var(--text-muted);font-size:0.8rem;';
+            wait.textContent = selected < 0 ? 'Time is up. Waiting for opponent...' : 'Answer locked. Waiting for opponent...';
+            opts.insertAdjacentElement('afterend', wait);
         }
 
-        // Submit answer to Firestore
-        var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
-
-        var answerData = {
-            selected: selected,
-            correct: isCorrect,
-            answeredAt: new Date().toISOString(),
-            won: false // will be determined by comparison
-        };
-
-        // Use a transaction to resolve who answered first
-        var matchRef = db.collection('pvp_matches').doc(pvpState.matchId);
-
-        console.log('[PVP] Submitting answer for Q' + qIdx + ', myKey=' + myKey + ', correct=' + isCorrect);
-
-        // Use simple update instead of transaction — snapshot listener handles resolution
-        var update = {};
-        var newAnswers = [];
-
-        // First, read current state
-        matchRef.get().then(function(doc) {
-            if (!doc.exists) { console.error('[PVP] Match doc not found'); return; }
-            var data = doc.data();
-            var myPlayerData = data[myKey];
-            var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
-
-            // Already answered?
-            if (myPlayerData.answers && myPlayerData.answers.length > qIdx) {
-                console.log('[PVP] Already answered Q' + qIdx + ', skipping');
-                return;
-            }
-
-            newAnswers = (myPlayerData.answers || []).slice();
-            newAnswers.push(answerData);
-            update[myKey + '.answers'] = newAnswers;
-
-            console.log('[PVP] Writing my answer, oppAnswers.length=' + (data[oppKey].answers || []).length + ', qIdx=' + qIdx);
-            return matchRef.update(update);
-        }).then(function() {
-            console.log('[PVP] Answer written successfully');
+        callPvp('pvpSubmitAnswer', {
+            matchId: pvpState.matchId,
+            questionIndex: qIdx,
+            answerIndex: selected
         }).catch(function(err) {
-            console.error('[PVP] Answer write FAILED:', err);
+            console.error('[PVP] Answer submit failed:', err);
+            pvpState.answered = false;
             if (typeof showToast === 'function') showToast('⚠️ Failed to submit answer — check connection');
         });
     };
@@ -1826,22 +1770,16 @@
         // Update streak
         if (iWon) { pvpState.streak++; } else { pvpState.streak = 0; }
 
+        var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
+        var explain = roundExplainText(matchData);
         overlay.innerHTML =
-            '<div style="width:92%;max-width:480px;text-align:center;padding:20px;animation:pvpSlideIn 0.4s ease;">' +
-                '<div style="font-size:3rem;margin-bottom:12px;">' + resultEmoji + '</div>' +
-                '<div style="color:' + resultColor + ';font-size:1.2rem;font-weight:800;margin-bottom:8px;">' + resultText + '</div>' +
-                (pvpState.streak > 1 ? '<div style="color:var(--accent);font-size:0.85rem;font-weight:700;margin-bottom:8px;">🔥 ' + pvpState.streak + ' streak! Bonus points!</div>' : '') +
-                // Score update
-                '<div style="display:flex;justify-content:center;gap:40px;margin:24px 0;">' +
-                    '<div style="text-align:center;">' +
-                        '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;">You</div>' +
-                        '<div style="font-size:2rem;font-weight:900;color:#22c55e;">' + matchData[myKey].score + '</div>' +
-                    '</div>' +
-                    '<div style="text-align:center;">' +
-                        '<div style="font-size:0.65rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;">' + escHtml(pvpState.opponentName) + '</div>' +
-                        '<div style="font-size:2rem;font-weight:900;color:#6366f1;">' + matchData[pvpState.isPlayer1 ? 'player2' : 'player1'].score + '</div>' +
-                    '</div>' +
-                '</div>' +
+            '<div style="width:92%;max-width:520px;text-align:center;padding:16px 16px 20px;animation:pvpSlideIn 0.4s ease;">' +
+                '<div style="font-size:3rem;margin-bottom:8px;" aria-hidden="true">' + resultEmoji + '</div>' +
+                '<div role="status" style="color:' + resultColor + ';font-size:1.2rem;font-weight:800;margin-bottom:8px;">' + resultText + '</div>' +
+                (pvpState.streak > 1 ? '<div style="color:var(--accent);font-size:0.85rem;font-weight:700;margin-bottom:8px;">' + pvpState.streak + ' streak! Bonus points!</div>' : '') +
+                pvpScoreBar(matchData[myKey].score, matchData[oppKey].score, pvpState.opponentName) +
+                '<div style="display:flex;gap:6px;justify-content:center;margin:4px 0 12px;">' + buildRoundDots(matchData) + '</div>' +
+                (explain ? '<div id="pvpRoundExplain" style="color:var(--text-muted);font-size:0.85rem;line-height:1.5;margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;text-align:left;">' + escHtml(explain) + '</div>' : '') +
                 '<div style="color:var(--text-faint);font-size:0.8rem;">Next question in <span id="pvpNextTimer">3</span>s...</div>' +
             '</div>';
 
@@ -1879,6 +1817,47 @@
         }, 1000);
     }
 
+    function scheduleMatchUnsub(delay) {
+        if (pvpState._unsubTimer) clearTimeout(pvpState._unsubTimer);
+        pvpState._unsubTimer = setTimeout(function() {
+            pvpState._unsubTimer = null;
+            if (pvpState.listenerUnsub) { pvpState.listenerUnsub(); pvpState.listenerUnsub = null; }
+        }, delay == null ? 12000 : delay);
+    }
+
+    // XP and W/L land on the match doc after settlePvpMatch. Read them from there
+    // and refresh the signed-in user's own stats. Never grant points here.
+    function noteServerRewards(matchData) {
+        if (!matchData) return;
+        var uid = getMyUid();
+        var reward = (matchData.rewards && uid) ? matchData.rewards[uid] : null;
+        var line = document.getElementById('pvpRewardLine');
+        if (line && reward && !line.getAttribute('data-set')) {
+            line.setAttribute('data-set', '1');
+            if (reward.points > 0) line.textContent = '+' + reward.points + ' XP';
+            else if (reward.outcome === 'void') line.textContent = 'No XP for this match';
+            else line.textContent = 'Match recorded';
+        }
+        if (reward && !pvpState._statsRefreshed) {
+            pvpState._statsRefreshed = true;
+            var db = getDb();
+            if (db && uid) {
+                db.collection('users').doc(uid).get().then(function(doc) {
+                    if (!doc.exists) return;
+                    var d = doc.data() || {};
+                    var wins = d.pvpWins || 0;
+                    var losses = d.pvpLosses || 0;
+                    if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid) {
+                        currentUser.pvpWins = wins;
+                        currentUser.pvpLosses = losses;
+                    }
+                    checkPVPBadges();
+                }).catch(function(){});
+            }
+        }
+        if (matchData.rewardsGranted) scheduleMatchUnsub(0);
+    }
+
     // =============================================
     // RENDER MATCH RESULT
     // =============================================
@@ -1905,61 +1884,7 @@
         var totalDecided = myQWins + oppQWins;
 
         var iWon = myQWins > oppQWins;
-        var isDraw = myQWins === oppQWins; // should not happen with rerolls, but just in case
-
-        // Anti-abuse: check if opponent is anonymous, max 1 recorded win vs anon per day
-        var anonWinKey = 'btc_pvp_anon_win_' + new Date().toISOString().split('T')[0];
-        var anonWinsToday = parseInt(localStorage.getItem(anonWinKey) || '0');
-
-        // Also track wins vs new accounts (registered < 10 min ago)
-        var newAcctWinKey = 'btc_pvp_newacct_win_' + new Date().toISOString().split('T')[0];
-        var newAcctWinsToday = parseInt(localStorage.getItem(newAcctWinKey) || '0');
-
-        function _savePvpResult(oppIsAnon, oppIsNewAccount) {
-            var statsBlocked = iWon && ((oppIsAnon && anonWinsToday >= 1) || (oppIsNewAccount && newAcctWinsToday >= 1));
-
-            if (iWon) {
-                if (statsBlocked) {
-                    if (typeof awardPoints === 'function') awardPoints(Math.floor(myData.score / 2), '⚔️ PVP Win (unranked vs guest)');
-                    if (typeof showToast === 'function') showToast('⚔️ Win! Stats not recorded — max 1 ranked win vs guests per day.');
-                } else {
-                    var wins = parseInt(localStorage.getItem('btc_pvp_wins') || '0') + 1;
-                    localStorage.setItem('btc_pvp_wins', wins.toString());
-                    if (typeof awardPoints === 'function') awardPoints(myData.score, '⚔️ PVP Victory!');
-                    checkPVPBadges(wins);
-                    savePVPStats(wins, parseInt(localStorage.getItem('btc_pvp_losses') || '0'));
-                    if (oppIsAnon) localStorage.setItem(anonWinKey, (anonWinsToday + 1).toString());
-                    if (oppIsNewAccount) localStorage.setItem(newAcctWinKey, (newAcctWinsToday + 1).toString());
-                }
-            } else if (!isDraw) {
-                var losses = parseInt(localStorage.getItem('btc_pvp_losses') || '0') + 1;
-                localStorage.setItem('btc_pvp_losses', losses.toString());
-                if (typeof awardPoints === 'function' && myData.score > 0) awardPoints(Math.floor(myData.score / 2), '⚔️ PVP Consolation');
-                savePVPStats(parseInt(localStorage.getItem('btc_pvp_wins') || '0'), losses);
-            } else {
-                if (typeof awardPoints === 'function') awardPoints(5, '⚔️ PVP Draw');
-            }
-        }
-
-        // Check opponent account type then save
-        if (pvpState.opponentUid && db) {
-            db.collection('users').doc(pvpState.opponentUid).get().then(function(oppDoc) {
-                var oppIsAnon = true;
-                var oppIsNew = false;
-                if (oppDoc.exists) {
-                    var od = oppDoc.data();
-                    oppIsAnon = !od.email && !od.authMethod && !od.nostr;
-                    // Check if account was created within the last 10 minutes
-                    if (od.created && od.created.toDate) {
-                        var ageMs = Date.now() - od.created.toDate().getTime();
-                        oppIsNew = ageMs < 10 * 60 * 1000; // 10 minutes
-                    }
-                }
-                _savePvpResult(oppIsAnon, oppIsNew);
-            }).catch(function() { _savePvpResult(false, false); });
-        } else {
-            _savePvpResult(false, false);
-        }
+        var isDraw = myQWins === oppQWins;
 
         var resultEmoji = iWon ? '🏆' : (isDraw ? '🤝' : '💀');
         var resultText = iWon ? 'VICTORY!' : (isDraw ? 'DRAW!' : 'DEFEAT');
@@ -1977,9 +1902,11 @@
             '<div style="width:92%;max-width:480px;text-align:center;padding:20px;animation:pvpSlideIn 0.5s ease;">' +
                 '<div style="font-size:4rem;margin-bottom:12px;">' + resultEmoji + '</div>' +
                 '<h1 style="color:' + resultColor + ';font-size:2.2rem;margin:0 0 4px;letter-spacing:3px;">' + resultText + '</h1>' +
-                '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:24px;">' + resultSubtext + '</div>' +
+                '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:12px;">' + resultSubtext + '</div>' +
+                pvpGuestResultNote(iWon, isDraw, myData.score) +
+                pvpScoreBar(myData.score, oppData.score, pvpState.opponentName) +
                 // Player cards with result labels
-                '<div style="display:flex;justify-content:center;gap:24px;margin-bottom:24px;">' +
+                '<div style="display:flex;justify-content:center;gap:16px;margin-bottom:20px;flex-wrap:wrap;">' +
                     '<div style="text-align:center;padding:16px;background:' + (iWon ? 'rgba(34,197,94,0.1)' : 'var(--card-bg)') + ';border:2px solid ' + (iWon ? '#22c55e' : 'var(--border)') + ';border-radius:16px;flex:1;max-width:160px;">' +
                         '<div style="font-size:0.65rem;color:' + (iWon ? '#22c55e' : 'var(--text-faint)') + ';text-transform:uppercase;font-weight:800;letter-spacing:1px;margin-bottom:8px;">' + (iWon ? '🏆 WINNER' : (isDraw ? '🤝 DRAW' : 'LOST')) + '</div>' +
                         '<div style="font-size:2rem;font-weight:900;color:' + (iWon ? '#22c55e' : 'var(--text)') + ';">' + myData.score + '</div>' +
@@ -1994,19 +1921,21 @@
                     '</div>' +
                 '</div>' +
                 // Round breakdown dots
-                '<div style="display:flex;justify-content:center;gap:8px;margin-bottom:28px;">' +
+                '<div style="display:flex;justify-content:center;gap:8px;margin-bottom:12px;">' +
                     buildFinalRoundDots(myAnswers, oppAnswers) +
                 '</div>' +
+                '<div id="pvpRewardLine" style="color:var(--accent);font-weight:800;margin-bottom:16px;min-height:1.2em;"></div>' +
                 // Buttons
-                '<div style="display:flex;gap:12px;justify-content:center;">' +
-                    '<button onclick="exitPVPMode(true);enterPVPMode();" class="pvp-btn" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;text-transform:uppercase;letter-spacing:1px;">Play Again ⚔️</button>' +
-                    '<button onclick="exitPVPMode(true)" class="pvp-btn" style="padding:14px 28px;background:none;border:2px solid var(--border);border-radius:12px;color:var(--text-muted);font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;">Leave</button>' +
+                '<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">' +
+                    '<button type="button" class="pvp-btn" aria-label="Rematch, return to the lobby" onclick="exitPVPMode(true);enterPVPMode();" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;text-transform:uppercase;letter-spacing:1px;">Rematch</button>' +
+                    '<button type="button" class="pvp-btn" aria-label="Leave battles" onclick="exitPVPMode(true)" style="padding:14px 28px;background:none;border:2px solid var(--border);border-radius:12px;color:var(--text-muted);font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;">Leave</button>' +
                 '</div>' +
             '</div>';
 
-        // Cleanup match listener
-        if (pvpState.listenerUnsub) { pvpState.listenerUnsub(); pvpState.listenerUnsub = null; }
+        // Keep the listener until the server writes rewards (or 12s).
         pvpState.inMatch = false;
+        noteServerRewards(matchData);
+        scheduleMatchUnsub(12000);
 
         // Cleanup lobby doc
         var db = getDb();
@@ -2026,13 +1955,14 @@
             '<div style="width:92%;max-width:480px;text-align:center;padding:20px;animation:pvpSlideIn 0.5s ease;">' +
                 '<div style="font-size:4rem;margin-bottom:16px;">' + emoji + '</div>' +
                 '<h1 style="color:' + color + ';font-size:1.8rem;margin:0 0 12px;letter-spacing:2px;">' + title + '</h1>' +
-                '<div style="color:var(--text-muted);font-size:0.95rem;margin-bottom:32px;line-height:1.6;">' + message + '</div>' +
+                '<div style="color:var(--text-muted);font-size:0.95rem;margin-bottom:12px;line-height:1.6;">' + message + '</div>' +
+                '<div id="pvpRewardLine" style="color:var(--accent);font-weight:800;margin-bottom:20px;min-height:1.2em;"></div>' +
                 '<div style="display:flex;gap:12px;justify-content:center;">' +
-                    '<button onclick="exitPVPMode(true);enterPVPMode();" class="pvp-btn" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;">Play Again ⚔️</button>' +
-                    '<button onclick="exitPVPMode(true)" class="pvp-btn" style="padding:14px 28px;background:none;border:2px solid var(--border);border-radius:12px;color:var(--text-muted);font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;">Leave</button>' +
+                    '<button type="button" class="pvp-btn" aria-label="Rematch, return to the lobby" onclick="exitPVPMode(true);enterPVPMode();" style="padding:14px 28px;background:linear-gradient(135deg,#f7931a,#e8720c);border:none;border-radius:12px;color:#fff;font-size:0.9rem;font-weight:800;cursor:pointer;font-family:inherit;">Rematch</button>' +
+                    '<button type="button" class="pvp-btn" aria-label="Leave battles" onclick="exitPVPMode(true)" style="padding:14px 28px;background:none;border:2px solid var(--border);border-radius:12px;color:var(--text-muted);font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;">Leave</button>' +
                 '</div>' +
             '</div>';
-        if (typeof showToast === 'function') showToast(iWin ? '🏆 You win — opponent forfeited!' : '🚪 Opponent left — match voided');
+        if (typeof showToast === 'function') showToast(iWin ? 'You win! Your opponent forfeited.' : 'Opponent left. Match voided.');
     }
 
     function buildFinalRoundDots(myAnswers, oppAnswers) {
@@ -2053,16 +1983,17 @@
     // =============================================
     // PVP BADGE CHECKING
     // =============================================
-    function checkPVPBadges(wins) {
+    function checkPVPBadges() {
+        var counted = serverPvpWins();
+        if (!counted) return;
         PVP_BADGE_DEFS.forEach(function(b) {
-            if (wins >= b.threshold) {
+            if (counted >= b.threshold) {
                 var earned = typeof earnedBadges !== 'undefined' ? earnedBadges : new Set();
                 if (!earned.has(b.id)) {
                     earned.add(b.id);
                     localStorage.setItem('btc_badges', JSON.stringify([...earned]));
                     // Show toast
-                    if (typeof showToast === 'function') showToast(b.emoji + ' Badge Earned: ' + b.name + '! +' + b.pts + ' pts');
-                    if (typeof awardPoints === 'function') awardPoints(b.pts, b.emoji + ' ' + b.name);
+                    if (typeof showToast === 'function') showToast(b.emoji + ' Badge Earned: ' + b.name + '!');
                     // Show badge celebration if available
                     if (typeof showBadgeToast === 'function') {
                         showBadgeToast(b);
@@ -2074,25 +2005,11 @@
 
     // Save PVP stats to Firebase + update in-memory currentUser for instant display
     function savePVPStats(wins, losses) {
-        // Update in-memory user object so Settings/Profile show immediately
+        // Display only. pvpWins and pvpLosses are server fields.
         if (typeof currentUser !== 'undefined' && currentUser) {
             currentUser.pvpWins = wins;
             currentUser.pvpLosses = losses;
         }
-
-        var db = getDb();
-        var uid = getMyUid();
-        if (!db || !uid) return;
-
-        db.collection('users').doc(uid).update({
-            pvpWins: wins,
-            pvpLosses: losses
-        }).catch(function() {
-            db.collection('users').doc(uid).set({
-                pvpWins: wins,
-                pvpLosses: losses
-            }, { merge: true }).catch(function(){});
-        });
     }
 
     // =============================================
@@ -2125,30 +2042,6 @@
             });
         }
 
-        // Also start lobby ticker after a delay even without auth — covers first-time visitors
-        setTimeout(function() {
-            if (!pvpState.tickerUnsub) {
-                startLobbyTicker();
-            }
-        }, 5000);
-
-        // Clean up stale lobby entries on init — delete any without a fresh heartbeat
-        setTimeout(function() {
-            var db = getDb();
-            if (!db) return;
-            db.collection('pvp_lobby')
-                .where('status', '==', 'waiting')
-                .get()
-                .then(function(snap) {
-                    snap.forEach(function(doc) {
-                        var d = doc.data();
-                        if (!isLobbyEntryAlive(d)) {
-                            doc.ref.delete().catch(function(){});
-                        }
-                    });
-                })
-                .catch(function(){});
-        }, 10000);
     }
 
     // Clean up lobby entry when user closes/navigates away

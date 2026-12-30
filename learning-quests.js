@@ -57,7 +57,7 @@ function lqSaveTopic(slug, data) { var p = lqGetProgress(); p[slug] = Object.ass
 function _lqPlaySlide() {
     if (!window.canPlaySound || !window.canPlaySound()) return;
     try {
-        var ac = new (window.AudioContext || window.webkitAudioContext)();
+        var ac = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ac) return; if (ac.state !== 'running' && typeof ac.resume === 'function') { var _rp = ac.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var v = window.audioVolume || 0.5;
         var o = ac.createOscillator(); var g = ac.createGain();
         o.connect(g); g.connect(ac.destination);
@@ -72,7 +72,7 @@ function _lqPlaySlide() {
 function _lqPlayCorrect() {
     if (!window.canPlaySound || !window.canPlaySound()) return;
     try {
-        var ac = new (window.AudioContext || window.webkitAudioContext)();
+        var ac = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ac) return; if (ac.state !== 'running' && typeof ac.resume === 'function') { var _rp = ac.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var v = window.audioVolume || 0.5;
         [880, 1108].forEach(function(freq, i) {
             var o = ac.createOscillator(); var g = ac.createGain();
@@ -88,7 +88,7 @@ function _lqPlayCorrect() {
 function _lqPlayWrong() {
     if (!window.canPlaySound || !window.canPlaySound()) return;
     try {
-        var ac = new (window.AudioContext || window.webkitAudioContext)();
+        var ac = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ac) return; if (ac.state !== 'running' && typeof ac.resume === 'function') { var _rp = ac.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var v = window.audioVolume || 0.5;
         var o = ac.createOscillator(); var g = ac.createGain();
         o.connect(g); g.connect(ac.destination);
@@ -103,7 +103,7 @@ function _lqPlayWrong() {
 function _lqPlayPass() {
     if (!window.canPlaySound || !window.canPlaySound()) return;
     try {
-        var ac = new (window.AudioContext || window.webkitAudioContext)();
+        var ac = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ac) return; if (ac.state !== 'running' && typeof ac.resume === 'function') { var _rp = ac.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var v = window.audioVolume || 0.5;
         [261, 329, 392, 523].forEach(function(freq, i) {
             var o = ac.createOscillator(); var g = ac.createGain();
@@ -119,7 +119,7 @@ function _lqPlayPass() {
 function _lqPlayFail() {
     if (!window.canPlaySound || !window.canPlaySound()) return;
     try {
-        var ac = new (window.AudioContext || window.webkitAudioContext)();
+        var ac = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ac) return; if (ac.state !== 'running' && typeof ac.resume === 'function') { var _rp = ac.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var v = window.audioVolume || 0.5;
         [500, 350].forEach(function(freq, i) {
             var o = ac.createOscillator(); var g = ac.createGain();
@@ -907,9 +907,6 @@ function _lqShowScore() {
             var _lqBadgeId = topic.badgeId;
             awardPoints(100, 'Badge: ' + _lqBadgeId, null, null, null, _lqBadgeId)
                 .then(function(r) {
-                    var dup = r && r.data && r.data.badgeDuplicate;
-                    if (!dup && typeof window.contributeSatoshiFavor === 'function')
-                        window.contributeSatoshiFavor('badge_earned', _lqBadgeId).catch(function(){});
                 }).catch(function(){});
         }
         if (typeof awardHiddenBadge === 'function') awardHiddenBadge(topic.badgeId, topic.badgeName);
@@ -971,9 +968,7 @@ function _lqShowGraduate() {
     if (typeof awardPoints === 'function') {
         awardPoints(250, 'Badge: lq_graduate', null, null, null, 'lq_graduate')
             .then(function(r) {
-                var dup = r && r.data && r.data.badgeDuplicate;
-                if (!dup && typeof window.contributeSatoshiFavor === 'function')
-                    window.contributeSatoshiFavor('badge_earned', 'lq_graduate').catch(function(){});
+                var data = r && r.data;
             }).catch(function(){});
     }
     if (typeof awardOrangeTickets === 'function') awardOrangeTickets(10, '📖 Graduate');
@@ -1067,7 +1062,7 @@ window._lqLaunchFlashcards = function(topicName) {
             window.startFlashcards(topicName);
         } else {
             var s = document.createElement('script');
-            s.src = 'scholar.js?v=20260724_2136';
+            s.src = window.SCHOLAR_SCRIPT || 'scholar.js';
             s.onload = function() { if (typeof window.startFlashcards === 'function') window.startFlashcards(topicName); };
             document.head.appendChild(s);
         }

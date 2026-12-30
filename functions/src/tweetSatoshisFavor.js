@@ -8,9 +8,17 @@
  */
 
 const functions = require('firebase-functions');
+const { runtimeSa } = require('./runtimeServiceAccounts');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const crypto = require('crypto');
 const fetch = require('node-fetch');
+const {
+    xPostSecrets,
+    xApiKey,
+    xApiSecret,
+    xAccessToken,
+    xAccessSecret,
+} = require('./sensitiveSecrets');
 
 // ── OAuth 1.0a helpers ─────────────────────────────────────────────────────
 
@@ -63,10 +71,10 @@ async function postTweet(text) {
   const url = 'https://api.twitter.com/2/tweets';
   const method = 'POST';
 
-  const consumerKey    = process.env.X_API_KEY;
-  const consumerSecret = process.env.X_API_SECRET;
-  const tokenKey       = process.env.X_ACCESS_TOKEN;
-  const tokenSecret    = process.env.X_ACCESS_SECRET;
+  const consumerKey    = xApiKey();
+  const consumerSecret = xApiSecret();
+  const tokenKey       = xAccessToken();
+  const tokenSecret    = xAccessSecret();
 
   if (!consumerKey || !consumerSecret || !tokenKey || !tokenSecret) {
     throw new Error('Missing X API credentials in environment');
@@ -96,7 +104,12 @@ async function postTweet(text) {
 
 // ── Cloud Function ────────────────────────────────────────────────────────
 
-exports.tweetSatoshisFavor = onDocumentWritten('satoshiFavor/current', async (event) => {
+exports.tweetSatoshisFavor = onDocumentWritten({
+  document: 'satoshiFavor/current',
+  timeoutSeconds: 540,
+  secrets: xPostSecrets,
+  serviceAccount: runtimeSa('tweetSatoshisFavor'),
+}, async (event) => {
     const change = { before: event.data.before, after: event.data.after }; const context = { params: event.params };
     const before = change.before.exists ? change.before.data() : null;
     const after  = change.after.exists  ? change.after.data()  : null;
@@ -116,7 +129,7 @@ exports.tweetSatoshisFavor = onDocumentWritten('satoshiFavor/current', async (ev
     const HASH_MAX = 100000000; // 100 million — matches satoshi-favor.js
     const target = after.difficultyTarget || 10000;
     const odds = Math.round(HASH_MAX / target).toLocaleString();
-    const durationMin = 90; // matches FAVOR_DURATION_MINUTES in satoshiFavor.js
+    const durationMin = 60; // matches FAVOR_DURATION_MINUTES in satoshiFavor.js
 
     const tweetText =
       `⚡ Satoshi's Favor is LIVE on bitcoineducation.quest!\n\n` +
@@ -132,6 +145,20 @@ exports.tweetSatoshisFavor = onDocumentWritten('satoshiFavor/current', async (ev
     } catch (e) {
       console.error(`[TWEET] Failed to post tweet:`, e.message);
       // Don't throw — we don't want a tweet failure to cause Firestore retries
+    }
+
+    try {
+      const { broadcastCategory } = require('./push');
+      const pushed = await broadcastCategory('favor', async function () {
+        return {
+          title: "Satoshi's Favor is open",
+          body: 'A mining window just started. Hash while it is live.',
+          url: 'https://bitcoineducation.quest/#questhub'
+        };
+      });
+      console.log('[TWEET] favor push', JSON.stringify(pushed));
+    } catch (e) {
+      console.error('[TWEET] favor push failed:', e.message);
     }
 
     return null;

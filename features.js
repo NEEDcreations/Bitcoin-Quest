@@ -8,9 +8,9 @@ const HIDDEN_BADGES = [
     { id: 'ticket_gold', name: 'Ticket Whale', emoji: '🐋', pts: 1000, desc: 'Earn 100 Orange Tickets', hint: 'The ultimate ticket badge!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && (currentUser.orangeTickets || 0) >= 100; }, progress: function() { return typeof currentUser !== 'undefined' && currentUser ? Math.min(currentUser.orangeTickets || 0, 100) + '/100' : '0/100'; } },
     { id: 'nacho_10q', name: 'Inquisitive Buck', emoji: '🔍', pts: 200, desc: 'Ask Nacho 10 questions', hint: 'Keep asking Nacho!', hidden: false, check: function() { return parseInt(localStorage.getItem('btc_nacho_questions') || '0') >= 10; }, progress: function() { return Math.min(parseInt(localStorage.getItem('btc_nacho_questions') || '0'), 10) + '/10'; } },
     { id: 'collector', name: 'Collector', emoji: '💎', pts: 150, desc: 'Save 10+ topics to favorites', hint: 'Star your favorite topics', hidden: false, check: function() { return safeJSON('btc_favs', []).length >= 10; }, progress: function() { return Math.min(safeJSON('btc_favs', []).length, 10) + '/10'; } },
-    { id: 'first_post', name: 'Town Crier', emoji: '📣', pts: 100, desc: 'Make your first Pleb Talk post', hint: 'Post in PlebTalk!', hidden: false, check: function() { return parseInt(localStorage.getItem('btc_forum_post_count') || '0') >= 1 || (typeof currentUser !== 'undefined' && currentUser && currentUser.forumPosts >= 1); } },
+    { id: 'first_post', name: 'PlebTalk Voice', emoji: '📣', pts: 100, desc: 'Make your first Pleb Talk post', hint: 'Post in PlebTalk!', hidden: false, check: function() { return parseInt(localStorage.getItem('btc_forum_post_count') || '0') >= 1 || (typeof currentUser !== 'undefined' && currentUser && currentUser.forumPosts >= 1); } },
     { id: 'first_reply', name: 'Conversationalist', emoji: '💬', pts: 75, desc: 'Reply to a forum post', hint: 'Join a discussion!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && currentUser.forumReplies >= 1; } },
-    { id: 'market_seller', name: 'Merchant', emoji: '🏪', pts: 150, desc: 'List an item on Lightning Mart', hint: 'Sell something for sats on Lightning Mart!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && currentUser.marketListings >= 1; } },
+    { id: 'market_seller', name: 'Shopkeeper', emoji: '🏪', pts: 150, desc: 'List an item on Lightning Mart', hint: 'Sell something for sats on Lightning Mart!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && currentUser.marketListings >= 1; } },
     { id: 'market_buyer', name: 'Shopper', emoji: '🛍️', pts: 150, desc: 'Contact a seller on the marketplace', hint: 'Find something to buy!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && currentUser.marketMessages >= 1; } },
     // === CHARITY DONATION BADGES ===
     { id: 'donor_100', name: 'Giving Pleb', emoji: '🫷', pts: 50, desc: 'Donate 100 XP for charity', hint: 'Donate 100 XP in the Charity tab!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && (currentUser.pointsDonated || 0) >= 100; }, progress: function() { return Math.min((typeof currentUser !== 'undefined' && currentUser ? currentUser.pointsDonated || 0 : 0), 100) + '/100'; } },
@@ -22,16 +22,9 @@ const HIDDEN_BADGES = [
     { id: 'donor_50000', name: "Satoshi's Steward", emoji: '🏆', pts: 7500, desc: 'Donate 50,000 XP for charity', hint: "Satoshi's Steward — incredible!", hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && (currentUser.pointsDonated || 0) >= 50000; }, progress: function() { return Math.min((typeof currentUser !== 'undefined' && currentUser ? currentUser.pointsDonated || 0 : 0), 50000) + '/50,000'; } },
     { id: 'donor_100000', name: 'Legend of the Archive', emoji: '👑', pts: 15000, desc: 'Donate 100,000 XP for charity', hint: 'A true legend of the archive!', hidden: false, check: function() { return typeof currentUser !== 'undefined' && currentUser && (currentUser.pointsDonated || 0) >= 100000; }, progress: function() { return Math.min((typeof currentUser !== 'undefined' && currentUser ? currentUser.pointsDonated || 0 : 0), 100000) + '/100,000'; } },
     // === TRUE HIDDEN (surprise discoveries) ===
-    { id: 'night_owl', name: 'Night Owl', emoji: '🦉', pts: 50, desc: 'Visit the archive after midnight', hidden: true, check: function() { return new Date().getHours() >= 0 && new Date().getHours() < 5; } },
     { id: 'speed_runner', name: 'Speed Runner', emoji: '⚡', pts: 100, desc: 'Visit 15+ channels in one session', hidden: true, check: function() { return typeof sessionChannels !== 'undefined' && sessionChannels.size >= 15; } },
     { id: 'scholar', name: 'Bitcoin Scholar', emoji: '🎓', pts: 300, desc: 'Pass the Scholar Certification', hidden: true, check: function() { return localStorage.getItem('btc_scholar_passed') === 'true'; } },
     { id: 'nacho_20q', name: '20 Questions', emoji: '🏅', pts: 500, desc: 'Ask Nacho 20 questions', hidden: true, check: function() { return parseInt(localStorage.getItem('btc_nacho_questions') || '0') >= 20; } },
-    // === CHANNEL EXPLORATION MILESTONES ===
-    { id: 'explorer_10', name: 'Curious Pleb', emoji: '🗺️', pts: 100, desc: 'Explore 10 topics', hint: 'Keep exploring!', hidden: false, check: function() { return safeJSON('btc_visited_channels', []).length >= 10; }, progress: function() { return Math.min(safeJSON('btc_visited_channels', []).length, 10) + '/10'; } },
-    { id: 'explorer_25', name: 'Rabbit Holer', emoji: '🐇', pts: 250, desc: 'Explore 25 topics', hint: 'Dive deeper!', hidden: false, check: function() { return safeJSON('btc_visited_channels', []).length >= 25; }, progress: function() { return Math.min(safeJSON('btc_visited_channels', []).length, 25) + '/25'; } },
-    { id: 'explorer_50', name: 'Half Stack', emoji: '📚', pts: 500, desc: 'Explore 50 topics', hint: 'Halfway there!', hidden: false, check: function() { return safeJSON('btc_visited_channels', []).length >= 50; }, progress: function() { return Math.min(safeJSON('btc_visited_channels', []).length, 50) + '/50'; } },
-    { id: 'explorer_100', name: 'Century Club', emoji: '💯', pts: 1000, desc: 'Explore 100 topics', hint: 'Almost all of them!', hidden: false, check: function() { return safeJSON('btc_visited_channels', []).length >= 100; }, progress: function() { return Math.min(safeJSON('btc_visited_channels', []).length, 100) + '/100'; } },
-    { id: 'explorer_all', name: 'Archive Master', emoji: '👑', pts: 2000, desc: 'Explore every single topic', hint: 'Visit them all!', hidden: true, check: function() { return typeof CHANNELS !== 'undefined' && safeJSON('btc_visited_channels', []).length >= Object.keys(CHANNELS).length; } },
     // === MORE SECRET BADGES ===
     { id: 'marathon', name: 'Marathon Reader', emoji: '🏃', pts: 150, desc: 'Spent 30+ minutes reading in one session', hidden: true, check: function() { return (Date.now() - (window._sessionStart || Date.now())) > 1800000; } },
     { id: 'early_adopter', name: 'Early Adopter', emoji: '🌅', pts: 200, desc: 'Browsing between 5am and 7am', hidden: true, check: function() { var h = new Date().getHours(); return h >= 5 && h < 7; } },
@@ -69,7 +62,7 @@ const HIDDEN_BADGES = [
         "⚡ A pleb just completed a Lightning Network quest — 50 XP earned!",
         "🗺️ Someone just finished all 10 steps of the Bitcoin Journey!",
         "🎮 A Bitcoiner just aced a quiz in Nacho Mode — 10/10!",
-        "📚 A new user just explored their first 3 topics — features unlocking!",
+        "📚 A new user just explored their first 3 topics!",
         "🧠 Someone just asked Nacho 100 questions — Bitcoin Scholar status!",
         "🎯 A pleb just scored 5/5 on a Conversation Quest!",
         "📖 Someone just read through the entire Timechain channel!",
@@ -150,17 +143,27 @@ const HIDDEN_BADGES = [
                 });
             } catch(e) {}
 
-            // Recent top leaderboard movers
-            try {
-                var lbSnap = await db.collection('public_profiles').orderBy('points', 'desc').limit(10).get();
-                var topUsers = [];
-                lbSnap.forEach(function(doc) { var d = doc.data(); if (d.username) topUsers.push(d.username); });
-                if (topUsers.length >= 3) {
-                    pool.push('👑 ' + topUsers[0] + ' is holding #1 on the Leaderboard! Can you catch them?');
-                    var rand = topUsers[Math.floor(Math.random() * Math.min(5, topUsers.length))];
-                    pool.push('📈 ' + rand + ' just climbed the Leaderboard — competition is heating up!');
+            // Top-player lines come from the XP snapshot already saved on this device.
+            // Opening the leaderboard fills them in. This does not query profiles at login.
+            window._lbFeedTicker = function (rows) {
+                if (window._lbTickerFed) return;
+                var names = [];
+                var list = rows || [];
+                for (var ni = 0; ni < list.length && names.length < 10; ni++) {
+                    var nm = list[ni] && list[ni].username;
+                    if (nm && nm !== 'Anon') names.push(nm);
                 }
-            } catch(e) {}
+                if (names.length < 3) return;
+                window._lbTickerFed = true;
+                pool.push('👑 ' + names[0] + ' is holding #1 on the Leaderboard! Can you catch them?');
+                var randName = names[Math.floor(Math.random() * Math.min(5, names.length))];
+                pool.push('📈 ' + randName + ' just climbed the Leaderboard — competition is heating up!');
+            };
+            try {
+                var savedLb = localStorage.getItem('btc_lb_snap_lb_xp_alltime');
+                var parsedLb = savedLb ? JSON.parse(savedLb) : null;
+                if (parsedLb && parsedLb.rows) window._lbFeedTicker(parsedLb.rows);
+            } catch (e) {}
 
             // IRL events
             try {
@@ -222,7 +225,7 @@ const HIDDEN_BADGES = [
 
         try {
             const db = firebase.firestore();
-            await db.collection('channel_feedback').add({
+            const feedbackRef = await db.collection('channel_feedback').add({
                 channelId: channelId,
                 rating: rating,
                 uid: (firebase.auth().currentUser ? firebase.auth().currentUser.uid : 'anon'),
@@ -230,7 +233,7 @@ const HIDDEN_BADGES = [
             });
             
             // Give a small point bonus for feedback
-            if (typeof awardPoints === 'function') awardPoints(5, 'Feedback bonus');
+            if (typeof awardPoints === 'function') awardPoints(5, 'Feedback bonus', null, null, null, null, { feedbackId: feedbackRef && feedbackRef.id });
         } catch(e) { console.log("Feedback save skipped:", e); }
     };
 
@@ -349,22 +352,16 @@ window.showNachoStory = function(chapterOverride) {
     if (typeof awardPoints === 'function' && awardedChapters.indexOf(chIdx) === -1) {
         awardedChapters.push(chIdx);
         localStorage.setItem('btc_nacho_story_awarded', JSON.stringify(awardedChapters));
-        var _chPts = (chIdx === CHAPTERS.length - 1) ? 50 : 15; // Last chapter = 50pts, others = 15pts
-        awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
+        var _chPts = 15; // The server pays 15 for every chapter, plus 100 once for finishing.
+        var _chapterGrant = awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
         if (typeof showToast === 'function') showToast('📖 +' + _chPts + ' XP — Chapter ' + (chIdx + 1) + ' complete!');
 
         // Check if ALL 7 chapters are now completed
         if (awardedChapters.length === CHAPTERS.length) {
             setTimeout(function() {
-                // Big completion bonus
-                awardPoints(100, '📖🎉 Completed Nacho\'s Story!');
-                // Award 25 orange tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(25, '📖 Nacho\'s Story Complete!');
-                } else {
-                    var _tix = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_tix + 25).toString());
-                }
+                var _finishStory = function() { awardPoints(100, '📖🎉 Completed Nacho\'s Story!'); };
+                if (_chapterGrant && _chapterGrant.then) _chapterGrant.then(_finishStory, _finishStory);
+                else _finishStory();
                 if (typeof launchConfetti === 'function') launchConfetti();
                 if (typeof playBadgeSound === 'function') playBadgeSound();
                 // Full-screen celebration overlay
@@ -376,8 +373,7 @@ window.showNachoStory = function(chapterOverride) {
                     '<div style="font-size:1.8rem;font-weight:900;color:#f7931a;margin-bottom:8px;text-shadow:0 0 30px rgba(247,147,26,0.5);">STORY COMPLETE!</div>' +
                     '<div style="font-size:1rem;color:#e2e8f0;margin-bottom:20px;line-height:1.6;">You\'ve followed Nacho\'s entire Bitcoin journey from the Genesis Block to his mission of education. You\'re officially a Story Master! 🏆</div>' +
                     '<div style="display:flex;justify-content:center;gap:20px;margin-bottom:24px;">' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS PTS</div></div>' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#f7931a;">+25</div><div style="font-size:0.7rem;color:#94a3b8;">🎫 TICKETS</div></div>' +
+                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS XP</div></div>' +
                     '</div>' +
                     '<button onclick="event.stopPropagation();this.closest(\'div[style*=fixed]\').remove()" style="padding:14px 40px;background:linear-gradient(135deg,#f7931a,#ea580c);color:#fff;border:none;border-radius:14px;font-size:1.1rem;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 8px 30px rgba(247,147,26,0.4);">Amazing! 🎉</button>' +
                     '</div>';
@@ -458,10 +454,14 @@ function _dirHtml(direction) {
     return '<b style="color:' + (up ? '#22c55e' : '#ef4444') + '">' + (up ? '📈 UP' : '📉 DOWN') + '</b>';
 }
 
+var PRED_STALE_MS = 36 * 3600000;
+
 function _localPredModel(saved, currentPrice) {
     var pending = null;
     var mode = 'form';
-    if (saved && saved.time && !saved.resolved && !saved.serverScored) {
+    // A local pick older than 36h is stale: the server scores within 24h + one 6h resolver run.
+    // Usually it means the Firestore write was rejected, so it must not lock the vote buttons.
+    if (saved && saved.time && !saved.resolved && !saved.serverScored && (Date.now() - saved.time) < PRED_STALE_MS) {
         var elapsed = Date.now() - saved.time;
         var awaiting = elapsed >= 86400000;
         var hoursLeft = awaiting ? 0 : Math.max(1, Math.ceil((86400000 - elapsed) / 3600000));
@@ -476,6 +476,7 @@ function _mergePredModel(saved, currentPrice, stats) {
     var lastRaw = stats && stats.predLastResult;
     var last = lastRaw && (lastRaw.outcome === 'void' || lastRaw.resolvedPrice != null) ? lastRaw : null;
     var serverPending = stats && stats.predPending && stats.predPending.time ? stats.predPending : null;
+    if (serverPending && (Date.now() - Number(serverPending.time)) >= PRED_STALE_MS) serverPending = null;
     if (serverPending && !model.pending) {
         var elapsed = Date.now() - serverPending.time;
         var awaiting = elapsed >= 86400000;
@@ -594,10 +595,14 @@ window._savePrediction = function(direction) {
     var prediction = { direction: direction, price: price, time: Date.now(), resolved: false };
     localStorage.setItem('btc_price_prediction', JSON.stringify(prediction));
     if (typeof showToast === 'function') showToast('🎯 Prediction saved! Check back tomorrow to see if you were right.');
-    if (typeof awardPoints === 'function') awardPoints(5, '📈 Price prediction made');
     if (typeof window._trackCombo === 'function') window._trackCombo('prediction');
     (function(){ var d=new Date(); var dk=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); localStorage.setItem('btc_pred_made_'+dk,'1'); })();
-    _syncPredictionToFirestore(prediction);
+    var _predSaved = _syncPredictionToFirestore(prediction);
+    if (_predSaved && _predSaved.then) {
+        _predSaved.then(function(saved) {
+            if (saved && typeof awardPoints === 'function') awardPoints(5, '📈 Price prediction made');
+        });
+    }
     _myPredStatsCache = null;
 };
 
@@ -622,14 +627,17 @@ function _syncPredictionToFirestore(prediction) {
         if (typeof auth === 'undefined' || !auth.currentUser || auth.currentUser.isAnonymous) return;
         if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
         var uid = auth.currentUser.uid;
-        db.collection('active_predictions').doc(uid).set({
+        return db.collection('active_predictions').doc(uid).set({
             uid: uid,
             direction: prediction.direction,
             price: prediction.price,
             time: firebase.firestore.FieldValue.serverTimestamp(),
             resolved: false
-        }).catch(function() {
+        }).then(function() { return true; }).catch(function() {
+            // Drop the local copy so a rejected write does not leave the card stuck on Pending.
+            try { localStorage.removeItem('btc_price_prediction'); } catch (e) {}
             if (typeof showToast === 'function') showToast('Could not save that prediction. If one is still open, wait for the server to score it.');
+            return false;
         });
     } catch (e) {}
 }
@@ -710,29 +718,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {
@@ -836,6 +852,8 @@ window.updatePredictionLabel = function() {
 
 // ---- EXPLORATION MAP ----
 function renderExplorationMap() {
+    var more = document.getElementById('homeMore');
+    if (more && more.hidden) return;
     var el = document.getElementById('explorationMap');
     if (!el) return;
     if (typeof CHANNELS === 'undefined') return;
@@ -878,140 +896,118 @@ function renderExplorationMap() {
 window.renderExplorationMap = renderExplorationMap;
 
 // ---- DAILY BITCOIN QUOTE ----
-var BITCOIN_QUOTES = [
-    { text: "If you don't believe it or don't get it, I don't have the time to try to convince you, sorry.", author: "Satoshi Nakamoto", channel: 'satoshi-nakamoto' },
-    { text: "The root problem with conventional currency is all the trust that's required to make it work.", author: "Satoshi Nakamoto", channel: 'satoshi-nakamoto' },
-    { text: "It might make sense just to get some in case it catches on.", author: "Satoshi Nakamoto", channel: 'satoshi-nakamoto' },
-    { text: "Running bitcoin.", author: "Hal Finney", channel: 'history' },
-    { text: "Bitcoin is a remarkable cryptographic achievement and the ability to create something that is not duplicable in the digital world has enormous value.", author: "Eric Schmidt", channel: 'dominant' },
-    { text: "Bitcoin is a technological tour de force.", author: "Bill Gates", channel: 'one-stop-shop' },
-    { text: "I think the internet is going to be one of the major forces for reducing the role of government. The one thing that's missing, but that will soon be developed, is a reliable e-cash.", author: "Milton Friedman (1999)", channel: 'videos' },
-    { text: "The Times 03/Jan/2009 Chancellor on brink of second bailout for banks.", author: "Bitcoin Genesis Block", channel: 'history' },
-    { text: "Not your keys, not your coins.", author: "Bitcoin Proverb", channel: 'self-custody' },
-    { text: "Stay humble, stack sats.", author: "Bitcoin Community", channel: 'investment-strategy' },
-    { text: "In the long run, hard money is superior to soft money.", author: "Gigi, 21 Lessons", channel: 'articles-threads' },
-    { text: "Bitcoin is the first truly digital solution to the problem of money.", author: "Saifedean Ammous", channel: 'books' },
-    { text: "Fix the money, fix the world.", author: "Bitcoin Mantra", channel: 'problems-of-money' },
-    { text: "The supply of Bitcoin is limited. Period. No central bank is going to come along and print more.", author: "Andreas Antonopoulos", channel: 'scarce' },
-    { text: "Everyone is a scammer until proven otherwise. Don't trust, verify.", author: "Bitcoin Culture", channel: 'secure' },
-    { text: "Bitcoin makes money great again. It lets you transact freely, save freely, and live freely.", author: "Michael Saylor", channel: 'giga-chad' },
-    { text: "There is no second best.", author: "Michael Saylor", channel: 'maximalism' },
-    { text: "I don't think there's anything more important in my lifetime to work on.", author: "Jack Dorsey", channel: 'giga-chad' },
-    { text: "Bitcoin is the most important invention in the history of the world since the internet.", author: "Roger Ver (before he fell off)", channel: 'history' },
-    { text: "The computer can be used as a tool to liberate and protect people, rather than to control them.", author: "Hal Finney", channel: 'cryptography' },
-    { text: "One of the greatest things that Satoshi did was disappear.", author: "Gigi, 21 Lessons", channel: 'satoshi-nakamoto' },
-    { text: "Bitcoin has no CEO, no marketing department, no headquarters. It has math.", author: "Bitcoin Education Archive", channel: 'decentralized' },
-    { text: "We are all Satoshi.", author: "Bitcoin Community", channel: 'satoshi-nakamoto' },
-    { text: "Cypherpunks write code.", author: "Eric Hughes", channel: 'cryptography' },
-    { text: "Privacy is necessary for an open society in the electronic age.", author: "Eric Hughes, A Cypherpunk's Manifesto", channel: 'privacy-nonkyc' },
-    { text: "Money is a tool for trading human time.", author: "Robert Breedlove", channel: 'articles-threads' },
-    { text: "Bitcoin is Time.", author: "Gigi", channel: 'time' },
-    { text: "The root cause of the housing crisis, student debt crisis, and healthcare crisis is the money crisis.", author: "Saifedean Ammous", channel: 'problems-of-money' },
-    { text: "Tick tock, next block.", author: "Bitcoin Community", channel: 'blockchain-timechain' },
-    { text: "The difficulty adjustment is the most elegant feature of Bitcoin.", author: "Bitcoin Educators", channel: 'difficulty-adjustment' },
-    { text: "Every informed person needs to know about Bitcoin because it might be one of the world's most important developments.", author: "Leon Luow", channel: 'one-stop-shop' },
-    { text: "Bitcoin is the only commodity in the world that the more demand there is, the more supply does NOT increase.", author: "Parker Lewis", channel: 'scarce' },
-    { text: "Gradually, then suddenly.", author: "Parker Lewis / Ernest Hemingway", channel: 'articles-threads' },
-    { text: "You can't stop an idea whose time has come.", author: "Victor Hugo (on Bitcoin)", channel: 'organic' },
-    { text: "Bitcoin is a hedge against the entire system.", author: "Lyn Alden", channel: 'investment-strategy' },
-    { text: "The question isn't what Bitcoin's price will be. The question is what the dollar's price will be.", author: "Bitcoiners", channel: 'problems-of-money' },
-    { text: "I was once told that nobody ever lost money saving in Bitcoin for 4+ years. I checked. It's true.", author: "Anonymous Bitcoiner", channel: 'investment-strategy' },
-    { text: "Bitcoin is the exit.", author: "Bitcoin Maximalists", channel: 'maximalism' },
-    { text: "Don't trust, verify.", author: "Bitcoin Ethos", channel: 'nodes' },
-    { text: "Number go up technology.", author: "Bitcoin Twitter", channel: 'fun-facts' },
-    { text: "Energy is the universal currency. Bitcoin makes that literal.", author: "Bitcoin Mining Community", channel: 'energy' },
-    { text: "Bitcoin is not an investment — it is a savings technology.", author: "Bitcoin Educators", channel: 'money' },
-    { text: "Fiat currency always returns to its intrinsic value — zero.", author: "Voltaire", channel: 'problems-of-money' },
-    { text: "Give me control of a nation's money supply, and I care not who makes its laws.", author: "Mayer Amschel Rothschild", channel: 'problems-of-money' },
-    { text: "Inflation is taxation without legislation.", author: "Milton Friedman", channel: 'problems-of-money' },
-    { text: "Bitcoin is for enemies. That's the whole point.", author: "Bitcoin Community", channel: 'game_theory' },
-    { text: "When you understand Bitcoin, you understand everything else differently.", author: "Many Bitcoiners", channel: 'philosophy' },
-    { text: "Bitcoin doesn't care about your feelings.", author: "Bitcoin Proverb", channel: 'fun-facts' },
-    { text: "Stack sats and stay humble.", author: "Matt Odell", channel: 'investment-strategy' },
-    { text: "Number go up because money printer go brr.", author: "Bitcoin Memes", channel: 'memes-funny' },
-
-    // Freedom & Sovereignty
-    { text: "Those who would give up essential liberty, to purchase a little temporary safety, deserve neither liberty nor safety.", author: "Benjamin Franklin", channel: 'human_rights__social_justice_and_freedo' },
-    { text: "Freedom is never more than one generation away from extinction.", author: "Ronald Reagan", channel: 'human_rights__social_justice_and_freedo' },
-    { text: "The only way to deal with an unfree world is to become so absolutely free that your very existence is an act of rebellion.", author: "Albert Camus", channel: 'philosophy' },
-    { text: "If the American people ever allow private banks to control the issue of their currency, first by inflation, then by deflation, the banks and corporations that will grow up around them will deprive the people of all property.", author: "Thomas Jefferson", channel: 'problems-of-money' },
-    { text: "It is well enough that people of the nation do not understand our banking and monetary system, for if they did, I believe there would be a revolution before tomorrow morning.", author: "Henry Ford", channel: 'problems-of-money' },
-    { text: "The most dangerous man to any government is the man who is able to think things out for himself.", author: "H.L. Mencken", channel: 'philosophy' },
-    { text: "In a time of deceit, telling the truth is a revolutionary act.", author: "George Orwell", channel: 'philosophy' },
-    { text: "The urge to save humanity is almost always a false front for the urge to rule it.", author: "H.L. Mencken", channel: 'philosophy' },
-    { text: "A society that puts equality before freedom will get neither. A society that puts freedom before equality will get a high degree of both.", author: "Milton Friedman", channel: 'philosophy' },
-    { text: "The state is that great fiction by which everyone tries to live at the expense of everyone else.", author: "Frédéric Bastiat", channel: 'austrian_school_of_economics' },
-
-    // Austrian Economics & Sound Money
-    { text: "There is no means of avoiding the final collapse of a boom brought about by credit expansion.", author: "Ludwig von Mises", channel: 'austrian_school_of_economics' },
-    { text: "The first panacea for a mismanaged nation is inflation of the currency; the second is war. Both bring a temporary prosperity; both bring a permanent ruin.", author: "Ernest Hemingway", channel: 'problems-of-money' },
-    { text: "Gold is money. Everything else is credit.", author: "J.P. Morgan", channel: 'money' },
-    { text: "We don't have a trillion-dollar debt because we haven't taxed enough; we have a trillion-dollar debt because we spend too much.", author: "Ronald Reagan", channel: 'problems-of-money' },
-    { text: "Government is the only institution that can take a valuable commodity like paper, and make it worthless by applying ink.", author: "Ludwig von Mises", channel: 'problems-of-money' },
-    { text: "Whenever destroyers appear among men, they start by destroying money.", author: "Ayn Rand", channel: 'problems-of-money' },
-    { text: "The way to crush the bourgeoisie is to grind them between the millstones of taxation and inflation.", author: "Vladimir Lenin", channel: 'problems-of-money' },
-    { text: "Savings represent goods produced but not yet consumed. That's what real wealth is — not digits in a bank database.", author: "Saifedean Ammous", channel: 'money' },
-    { text: "Civilization is in a race between education and catastrophe. Let us learn the truth and spread it as far and wide as our circumstances allow.", author: "H.G. Wells", channel: 'one-stop-shop' },
-    { text: "Paper money eventually returns to its intrinsic value — zero.", author: "Voltaire", channel: 'problems-of-money' },
-
-    // Bitcoin Wisdom
-    { text: "Bitcoin is the separation of money and state.", author: "Bitcoin Community", channel: 'maximalism' },
-    { text: "Bitcoin is the first money in the history of the world where the supply is entirely unaffected by an increase in demand.", author: "Jeff Booth", channel: 'scarce' },
-    { text: "In a world where everything is printed, scarcity is the ultimate feature.", author: "Bitcoin Educators", channel: 'scarce' },
-    { text: "Bitcoin is hope for humanity.", author: "Jack Mallers", channel: 'one-stop-shop' },
-    { text: "The cost of Bitcoin is measured in electricity. The cost of fiat is measured in human freedom.", author: "Bitcoin Community", channel: 'energy' },
-    { text: "Your savings should not be someone else's liability.", author: "Bitcoin Educators", channel: 'self-custody' },
-    { text: "Bitcoin is the peaceful protest that cannot be silenced.", author: "Alex Gladstein", channel: 'human_rights__social_justice_and_freedo' },
-    { text: "Bitcoin gives us the ability to opt out of a system that was designed to extract value from us.", author: "Many Bitcoiners", channel: 'problems-of-money' },
-    { text: "Proof of work means proof of energy. Energy is the one thing that cannot be faked.", author: "Bitcoin Mining Community", channel: 'mining' },
-    { text: "The Bitcoin network processes more value per year than Visa. Without a CEO.", author: "Bitcoin Stats", channel: 'decentralized' },
-    { text: "If Bitcoin is a bubble, it's the only bubble that reflated itself five times in a row.", author: "Bitcoin Community", channel: 'fun-facts' },
-    { text: "Bitcoin has died 474 times according to the media. It's still here.", author: "Bitcoin Obituaries", channel: 'misconceptions-fud' },
-    { text: "Your grandchildren will ask you why you didn't buy Bitcoin when it was under six figures.", author: "Bitcoin Twitter", channel: 'predictions' },
-    { text: "The next 4 years are going to be very exciting for Bitcoin.", author: "Every Bitcoiner, Every Year", channel: 'fun-facts' },
-    { text: "Bitcoin isn't getting more expensive. Your dollars are getting cheaper.", author: "Bitcoin Community", channel: 'problems-of-money' },
-    { text: "If you can't hold it, you don't own it. If you didn't earn it, you'll lose it.", author: "Bitcoin Wisdom", channel: 'self-custody' },
-    { text: "Think in sats, not dollars.", author: "Bitcoin Community", channel: 'sats__or__bits' },
-    { text: "The best time to buy Bitcoin was 10 years ago. The second best time is now.", author: "Bitcoin Proverb", channel: 'investment-strategy' },
-    { text: "Work is the transfer of energy over time. Money should measure exactly that.", author: "Jason Lowery", channel: 'energy' },
-    { text: "Bitcoin is not anti-government. Bitcoin is anti-fraud.", author: "Bitcoin Educators", channel: 'regulation' },
-
-    // Technology & Cypherpunk
-    { text: "We must defend our own privacy if we expect to have any.", author: "Eric Hughes, A Cypherpunk's Manifesto", channel: 'privacy-nonkyc' },
-    { text: "Cryptography is the ultimate form of non-violent direct action.", author: "Julian Assange", channel: 'cryptography' },
-    { text: "Strong cryptography can resist an unlimited application of violence.", author: "Jacob Appelbaum", channel: 'cryptography' },
-    { text: "The Net interprets censorship as damage and routes around it.", author: "John Gilmore", channel: 'privacy-nonkyc' },
-    { text: "Bitcoin is a weapon of peace.", author: "Jason Lowery, Softwar", channel: 'geopolitics___macroeconomics' },
-    { text: "Running a node means nobody can change the rules on you.", author: "Bitcoin Node Runners", channel: 'nodes' },
-    { text: "Hashrate is the heartbeat of Bitcoin. As long as miners mine, Bitcoin lives.", author: "Bitcoin Mining Community", channel: 'mining' },
-    { text: "Lightning is what makes Bitcoin usable for 8 billion people.", author: "Lightning Network Community", channel: 'layer-2-lightning' },
-    { text: "2,099,999,997,690,000 satoshis. That's all there will ever be.", author: "The Bitcoin Protocol", channel: 'scarce' },
-    { text: "Code is speech. Math is law. Cryptography is defense.", author: "Cypherpunks", channel: 'cryptography' },
-
-    // Historical Perspective
-    { text: "I predict the Internet will go spectacularly supernova and in 1996 catastrophically collapse.", author: "Robert Metcalfe (1995) — They said this about Bitcoin too", channel: 'misconceptions-fud' },
-    { text: "Every generation needs a new revolution.", author: "Thomas Jefferson", channel: 'philosophy' },
-    { text: "First they ignore you, then they laugh at you, then they fight you, then you win.", author: "Often attributed to Gandhi", channel: 'organic' },
-    { text: "I do not think there is any other quality so essential to success of any kind as the quality of perseverance.", author: "John D. Rockefeller", channel: 'philosophy' },
-    { text: "The world is a dangerous place, not because of those who do evil, but because of those who look on and do nothing.", author: "Albert Einstein", channel: 'philosophy' },
-    { text: "Hard times create strong men. Strong men create good times. Good times create weak men. Weak men create hard times.", author: "G. Michael Hopf", channel: 'time_preference' },
-    { text: "An investment in knowledge pays the best interest.", author: "Benjamin Franklin", channel: 'one-stop-shop' },
+// Full list lives in data/quotes.json so the main bundle stays small.
+// These three are a subset of that file, used only if the fetch fails.
+var QOTD_FALLBACK = [
+    {
+        "text": "The root problem with conventional currency is all the trust that's required to make it work.",
+        "author": "Satoshi Nakamoto",
+        "year": 2009,
+        "source": "Bitcoin open source implementation of P2P currency",
+        "url": "https://satoshi.nakamotoinstitute.org/posts/p2pfoundation/1/",
+        "channel": "satoshi-nakamoto"
+    },
+    {
+        "text": "Running bitcoin",
+        "author": "Hal Finney",
+        "year": 2009,
+        "source": "Twitter @halfin, 10 Jan 2009",
+        "url": "https://web.archive.org/web/20170328054440/https://twitter.com/halfin/status/1110302988",
+        "channel": "history"
+    },
+    {
+        "text": "Cypherpunks write code.",
+        "author": "Eric Hughes",
+        "year": 1993,
+        "source": "A Cypherpunk's Manifesto",
+        "url": "https://nakamotoinstitute.org/library/cypherpunk-manifesto/",
+        "channel": "cryptography"
+    }
 ];
 
+// QOTD-PURE-START
+function qotdMulberry32(seed) {
+    return function() {
+        seed |= 0;
+        seed = seed + 0x6D2B79F5 | 0;
+        var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+        t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+        return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+}
+function qotdOrder(length) {
+    var order = [];
+    var i;
+    for (i = 0; i < length; i++) order.push(i);
+    var rand = qotdMulberry32(0x51544F44);
+    for (i = length - 1; i > 0; i--) {
+        var j = Math.floor(rand() * (i + 1));
+        var tmp = order[i];
+        order[i] = order[j];
+        order[j] = tmp;
+    }
+    return order;
+}
+function qotdDayNumber(date) {
+    var d = date || new Date();
+    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+}
+function qotdIndex(length, date) {
+    if (!length || length < 1) return 0;
+    var order = qotdOrder(length);
+    var day = qotdDayNumber(date);
+    var n = ((day % length) + length) % length;
+    return order[n];
+}
+// QOTD-PURE-END
+
+function qotdHttps(url) {
+    if (!url || typeof url !== 'string') return '';
+    var t = url.trim();
+    if (!/^https:\/\/[^\s<>"']+$/i.test(t)) return '';
+    return t;
+}
+
+function qotdPaint(el, list) {
+    if (!el || !list || !list.length) return;
+    var quote = list[qotdIndex(list.length)];
+    if (!quote || !quote.text) return;
+    var channel = (quote.channel && /^[a-z0-9_-]+$/.test(quote.channel)) ? quote.channel : 'one-stop-shop';
+    var href = qotdHttps(quote.url);
+    var sourceLine = '';
+    if (href && quote.source) {
+        var label = String(quote.source);
+        if (quote.year) label += ' \u00b7 ' + quote.year;
+        sourceLine = '<div style="margin-top:6px;font-size:0.68rem;line-height:1.35;font-weight:400;">' +
+            '<a href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" style="color:var(--text-dim);text-decoration:none;border-bottom:1px solid rgba(148,163,184,0.45);">' +
+            escapeHtml(label) + '</a></div>';
+    }
+    el.innerHTML = '<div onclick="if(typeof go===\'function\')go(\'' + channel + '\')" style="padding:16px 20px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;cursor:pointer;transition:border-color 0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
+        '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">\uD83D\uDCAC Quote of the Day</div>' +
+        '<div style="color:var(--text);font-size:0.95rem;font-style:italic;line-height:1.6;margin-bottom:8px;">"' + escapeHtml(quote.text) + '"</div>' +
+        '<div style="color:var(--accent);font-size:0.8rem;font-weight:600;">\u2014 ' + escapeHtml(quote.author || '') + '</div>' +
+        sourceLine +
+    '</div>';
+}
+
+var qotdCache = null;
 window.renderDailyQuote = function() {
     var el = document.getElementById('quoteOfDay');
     if (!el) return;
-    // Pick quote based on day of year
-    var now = new Date();
-    var dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-    var quote = BITCOIN_QUOTES[dayOfYear % BITCOIN_QUOTES.length];
-    if (!quote) return;
-
-    el.innerHTML = '<div onclick="if(typeof go===\'function\')go(\'' + (quote.channel || 'one-stop-shop') + '\')" style="padding:16px 20px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;cursor:pointer;transition:border-color 0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
-        '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">💬 Quote of the Day</div>' +
-        '<div style="color:var(--text);font-size:0.95rem;font-style:italic;line-height:1.6;margin-bottom:8px;">"' + quote.text + '"</div>' +
-        '<div style="color:var(--accent);font-size:0.8rem;font-weight:600;">— ' + quote.author + '</div>' +
-    '</div>';
+    if (qotdCache) { qotdPaint(el, qotdCache); return; }
+    fetch('data/quotes.json?v=20261022_v2322', { credentials: 'same-origin' })
+        .then(function(r) {
+            if (!r.ok) throw new Error('quotes');
+            return r.json();
+        })
+        .then(function(data) {
+            if (!data || !data.length) throw new Error('quotes');
+            qotdCache = data;
+            qotdPaint(el, data);
+        })
+        .catch(function() {
+            qotdPaint(el, QOTD_FALLBACK);
+        });
 };
 
 // ---- RESTORED MISSING FUNCTIONS ----
@@ -1058,12 +1054,13 @@ window.checkHiddenBadges = function() {
             if (badge.check && badge.check()) {
                 earned.push(badge.id);
                 changed = true;
-                if (typeof showToast === 'function') showToast(badge.emoji + ' Secret Badge: ' + (badge.revealName || badge.name) + '! +' + badge.pts + ' XP');
-                if (typeof awardPoints === 'function') awardPoints(badge.pts, 'Hidden Badge: ' + (badge.revealName || badge.name));
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    try { db.collection('users').doc(auth.currentUser.uid).update({ hiddenBadges: earned }); } catch(e) {}
+                var secretName = badge.revealName || badge.name;
+                var badgesOn = typeof window.bqModeAllows !== 'function' || window.bqModeAllows('badges');
+                if (typeof showToast === 'function') {
+                    if (!badgesOn) showToast('+' + badge.pts + ' XP · ' + secretName);
+                    else showToast(badge.emoji + ' Secret Badge: ' + secretName + '! +' + badge.pts + ' XP');
                 }
+                if (typeof awardPoints === 'function') awardPoints(badge.pts, 'Badge: ' + secretName, null, null, null, badge.id);
             }
         } catch(e) {}
     });
@@ -1085,7 +1082,6 @@ window.awardHiddenBadge = function(badgeId, toastMsg, pts) {
     if (typeof notifySelfBadge === 'function') notifySelfBadge(toastMsg || badgeId, '🏅');
     // Sync to Firebase
     if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-        try { db.collection('users').doc(auth.currentUser.uid).update({ hiddenBadges: earned }); } catch(e) {}
         // Award XP + write badge_awards proof + fire SF (when pts provided)
         // Passing badgeId routes via badge_earned in CF which writes badge_awards
         // atomically — required for SF's ownership verification check.
@@ -1093,70 +1089,49 @@ window.awardHiddenBadge = function(badgeId, toastMsg, pts) {
             var _hidBadgeId = badgeId;
             awardPoints(pts, 'Badge: ' + badgeId, null, null, null, badgeId)
                 .then(function(result) {
-                    var _alreadyAwarded = result && result.data && result.data.badgeDuplicate === true;
-                    var serverRejected = result && result.data && result.data.success === false && !_alreadyAwarded;
-                    if (!serverRejected && typeof window.contributeSatoshiFavor === 'function') {
-                        window.contributeSatoshiFavor('badge_earned', _hidBadgeId).catch(function() {});
-                    }
                 })
                 .catch(function() {});
-            // GG chat for significant hidden badge milestones
-            var _gcMajorHidden = ['trail_meadow', 'trail_mountain', 'trail_summit', 'lq_graduate'];
-            if (_gcMajorHidden.indexOf(badgeId) !== -1 && typeof window.nachoGlobalAnnounce === 'function') {
-                var _gcUser = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : null;
-                if (_gcUser) {
-                    var _gcBadgeEmoji = badgeId === 'trail_meadow' ? '🌿' : badgeId === 'trail_mountain' ? '⛰️' : badgeId === 'trail_summit' ? '🏔️' : '📖';
-                    window.nachoGlobalAnnounce('🏅 @' + _gcUser + ' just completed ' + (toastMsg || badgeId) + '! ' + _gcBadgeEmoji + '🎉');
-                }
-            }
         }
     }
 };
 
 // awardOrangeTickets
-window.awardOrangeTickets = function(amount, reason) {
-    if (typeof currentUser !== 'undefined' && currentUser) {
-        currentUser.orangeTickets = (currentUser.orangeTickets || 0) + amount;
-        // Award tickets through server-side Cloud Function (orangeTickets blocked in Firestore rules)
-        if (!currentUser._isLocal && typeof awardPoints === 'function') {
-            awardPoints(0, '🎫 ' + (reason || 'Orange Tickets'), null, amount);
-        }
-    }
-    var local = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-    localStorage.setItem('btc_orange_tickets', (local + amount).toString());
-    if (typeof showToast === 'function') showToast('🎫 +' + amount + ' Orange Ticket' + (amount > 1 ? 's' : '') + (reason ? ' — ' + reason : ''));
+window.awardOrangeTickets = function() {
+    return { success: false, awarded: 0, tickets: 0 };
 };
 
-// setFloatingElementsVisible — show/hide floating buttons when sidebar opens
-// Respects fabMinimized state: FAB group buttons stay hidden if user minimized them
+// setFloatingElementsVisible — show/hide floating buttons when the sidebar opens.
+// The More tools toggle hides wherever chat hides. AI Tools, Metrics, and
+// Leaderboard stay collapsed unless that toggle is open. Experience-mode
+// hides (data-em-hidden) are left alone.
 window.setFloatingElementsVisible = function(visible) {
-    var fabMinimized = localStorage.getItem('fabMinimized') === '1';
-    // FAB group — respect user's minimize preference
-    var fabGroupIds = ['chatOverlayBtn','aiToolsBtn','dashboardFloatBtn','lbFloatBtn','fabMinimizeBtn'];
-    // Regular floating elements — always follow sidebar show/hide
-    var regularIds = ['floatingRandomBtn','mobileSearchBtn','backToTop','scrollToBottom'];
-    regularIds.concat(fabGroupIds).forEach(function(id) {
-        var el = document.getElementById(id);
-        if (!el) return;
-        if (!visible) {
-            el.style.display = 'none';
-        } else if (fabGroupIds.indexOf(id) !== -1) {
-            // Only show FAB group buttons if not minimized
-            el.style.display = fabMinimized ? 'none' : '';
-        } else {
-            el.style.display = '';
-        }
-    });
-    // Keep expand button in sync
-    if (visible) {
+    var showIds = ['floatingRandomBtn','mobileSearchBtn','backToTop','scrollToBottom','chatOverlayBtn','fabExpandBtn'];
+    var toolIds = ['aiToolsBtn','dashboardFloatBtn','lbFloatBtn'];
+    var minBtn = document.getElementById('fabMinimizeBtn');
+    if (minBtn) minBtn.style.setProperty('display', 'none', 'important');
+    if (!visible) {
+        document.body.classList.remove('fab-tools-open');
         var exp = document.getElementById('fabExpandBtn');
-        if (exp) exp.style.display = fabMinimized ? 'flex' : 'none';
+        if (exp) exp.setAttribute('aria-expanded', 'false');
     }
+    showIds.concat(toolIds).forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el || el.hasAttribute('data-em-hidden')) return;
+        if (!visible) el.style.setProperty('display', 'none', 'important');
+        else el.style.removeProperty('display');
+    });
+    if (typeof window.syncFabToolsToggle === 'function') window.syncFabToolsToggle();
 };
 
 // ========== CELEBRATION SYSTEM ==========
 // Reusable celebration overlay for big achievements
 window.showCelebration = function(opts) {
+    opts = opts || {};
+    if (typeof window.bqModeAllows === 'function' && !window.bqModeAllows('confetti')) {
+        var quietTitle = opts.title || opts.message || 'Achievement unlocked';
+        if (typeof showToast === 'function') showToast(quietTitle);
+        return;
+    }
     var emoji = opts.emoji || '🎉';
     var title = opts.title || 'Achievement Unlocked!';
     var message = opts.message || '';
@@ -1225,43 +1200,66 @@ window.showCelebration = function(opts) {
         { pct: 100, key: 'explore_100', emoji: '🗺️👑🏆', title: 'ARCHIVE COMPLETE!', msg: 'You\'ve explored EVERY SINGLE channel in the archive. You are a true Bitcoin scholar. Satoshi would be proud! 🧡', pts: 500, tickets: 100 }
     ];
 
+    // Show once per account, and only the highest newly reached milestone.
+    // users.explorationMilestone_{pct} is the source of truth (a new browser or cleared site data
+    // must not replay it); localStorage is only a display cache. XP comes from the server
+    // awardPoints callable, which pays each threshold once (scope 'once', evidence-checked), so
+    // calling it for every newly reached threshold keeps the amounts and a repeat pays 0.
     window._checkExplorationMilestones = function() {
         if (typeof CHANNELS === 'undefined') return;
         var visited = safeJSON('btc_visited_channels', []);
         var total = Object.keys(CHANNELS).length;
         var pct = Math.round((visited.length / total) * 100);
+        var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var fresh = [];
 
         MILESTONES.forEach(function(m) {
-            if (pct >= m.pct && localStorage.getItem('btc_' + m.key + '_celebrated') !== 'true') {
-                localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
-                // Award points
-                if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
-                // Award tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
-                } else {
-                    var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
-                }
-                // Show celebration
-                setTimeout(function() {
-                    showCelebration({
-                        emoji: m.emoji,
-                        title: m.title,
-                        message: m.msg,
-                        rewards: [
-                            { label: m.pts.toString(), sub: 'PTS', color: '#22c55e' },
-                            { label: m.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
-                        ]
-                    });
-                }, 800);
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    var upd = {}; upd['explorationMilestone_' + m.pct] = true;
-                    try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
-                }
+            if (pct < m.pct) return;
+            var cacheKey = 'btc_' + m.key + '_celebrated';
+            if (user && user['explorationMilestone_' + m.pct] === true) {
+                try { localStorage.setItem(cacheKey, 'true'); } catch (e) {}
+                return;
             }
+            if (localStorage.getItem(cacheKey) === 'true') return;
+            fresh.push(m);
         });
+        if (!fresh.length) return;
+
+        var signedIn = typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+        var upd = {};
+        fresh.forEach(function(m) {
+            localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
+            // Award points
+            if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
+            // Award tickets
+            if (typeof awardOrangeTickets === 'function') {
+                awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
+            } else {
+                var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
+                localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
+            }
+            upd['explorationMilestone_' + m.pct] = true;
+            if (user) user['explorationMilestone_' + m.pct] = true;
+        });
+
+        // One celebration: the highest milestone reached in this pass.
+        var top = fresh[fresh.length - 1];
+        setTimeout(function() {
+            showCelebration({
+                emoji: top.emoji,
+                title: top.title,
+                message: top.msg,
+                rewards: [
+                    { label: top.pts.toString(), sub: 'PTS', color: '#22c55e' },
+                    { label: top.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
+                ]
+            });
+        }, 800);
+
+        // Sync to Firebase (rules allow only these four boolean flags on the owner's doc)
+        if (signedIn) {
+            try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
+        }
     };
 
     // Check milestones when exploration map renders
@@ -1294,8 +1292,8 @@ window.showCelebration = function(opts) {
     // Hook into Nacho quiz answers for small celebrations
     var _origNachoQuizAnswer = window.nachoQuizAnswer;
     if (_origNachoQuizAnswer) {
-        window.nachoQuizAnswer = function(btn, correct) {
-            _origNachoQuizAnswer.apply(this, arguments);
+        window.nachoQuizAnswer = function(btn) {
+            var correct = _origNachoQuizAnswer.apply(this, arguments);
             if (correct) {
                 if (typeof haptic === 'function') haptic('success');
             }
@@ -1305,8 +1303,8 @@ window.showCelebration = function(opts) {
     // Hook into conversation quiz answers
     var _origConvoQuizAnswer = window.convoQuizAnswer;
     if (_origConvoQuizAnswer) {
-        window.convoQuizAnswer = function(btn, correct) {
-            _origConvoQuizAnswer.apply(this, arguments);
+        window.convoQuizAnswer = function(btn) {
+            var correct = _origConvoQuizAnswer.apply(this, arguments);
             if (correct && typeof haptic === 'function') haptic('light');
         };
     }

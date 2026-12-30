@@ -289,6 +289,38 @@ test('slurs, spam, and scam titles are not announced', function() {
     assert.strictEqual(ok.post, true);
 });
 
+test('N22: a seed phrase or a locked author is not shouted out', function() {
+    const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+    const seeded = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem({ title: phrase }), user: user(),
+    });
+    assert.strictEqual(seeded.post, false);
+    assert.strictEqual(seeded.reason, 'seed');
+    assert.ok(!seeded.text || String(seeded.text).indexOf('abandon') === -1);
+    const flagged = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem({ seedBlocked: true, title: 'A normal title' }), user: user(),
+    });
+    assert.strictEqual(flagged.reason, 'seed');
+    const locked = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem(), user: user(), accountLocked: true,
+    });
+    assert.strictEqual(locked.reason, 'locked');
+    const listing = planActivityShoutout({
+        kind: 'marketplace', id: 'list1', uid: 'uid_phil',
+        item: listingItem({ title: phrase }), user: user(),
+    });
+    assert.strictEqual(listing.post, false);
+    assert.strictEqual(listing.reason, 'seed');
+    const listingLock = planActivityShoutout({
+        kind: 'marketplace', id: 'list1', uid: 'uid_phil',
+        item: listingItem({ seedBlocked: true }), user: user(),
+    });
+    assert.strictEqual(listingLock.reason, 'seed');
+});
+
 test('replies, hidden listings, and banned accounts are skipped', function() {
     assert.strictEqual(planActivityShoutout({
         kind: 'forum', id: 'post1', uid: 'uid_phil',
@@ -581,11 +613,12 @@ test('triggers reuse the shoutout writer and clients cannot post as Nacho', func
     assert.ok(chat.indexOf('marketplace/listing/') !== -1);
     assert.ok(chat.indexOf('window.formatChatText = formatChatText') !== -1);
     const notes = fs.readFileSync(path.join(root, 'patch-notes.html'), 'utf8');
-    const latestAt = notes.indexOf('Latest updates');
-    const previousAt = notes.indexOf('PREVIOUS PATCH');
-    assert.ok(latestAt !== -1 && previousAt > latestAt);
-    const latest = notes.slice(latestAt, previousAt);
-    assert.ok(latest.indexOf('Nacho now gives a shout in Global Chat when someone starts a new PlebTalk thread or posts a Marketplace listing.') !== -1);
+    const oct22At = notes.indexOf('id="week-2026-10-22"');
+    const nextCard = notes.indexOf('<details class="patch"', oct22At + 1);
+    assert.ok(oct22At !== -1 && nextCard > oct22At);
+    const oct22 = notes.slice(oct22At, nextCard);
+    assert.ok(oct22.indexOf('October 22–25, 2026') !== -1);
+    assert.ok(oct22.indexOf('PlebTalk thread or a Marketplace listing') !== -1);
 });
 
 queue.push(later('a guest account is skipped after the cheap checks, without sleeping when rate limited', async function() {

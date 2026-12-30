@@ -12,15 +12,20 @@
   .hero { background: linear-gradient(135deg, rgba(247,147,26,0.12), rgba(99,102,241,0.08)); border-bottom: 1px solid var(--border); padding: 48px 24px 40px; text-align: center; }
   .hero-icon { font-size: 3rem; margin-bottom: 12px; }
   .hero h1 { font-size: 2rem; font-weight: 900; color: var(--text); margin-bottom: 6px; }
+  .hero-version { color: var(--accent); font-size: 0.85rem; font-weight: 700; margin: 8px 0 0; letter-spacing: 0.02em; }
   .hero .sub { color: var(--muted); font-size: 0.9rem; }
   .hero .site-link { display: inline-block; margin-top: 16px; padding: 8px 20px; background: var(--accent); color: #fff; border-radius: 8px; text-decoration: none; font-weight: 700; font-size: 0.85rem; }
   .container { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  .intro { color: var(--muted); font-size: 0.88rem; line-height: 1.5; text-align: center; margin: -8px auto 22px; max-width: 36rem; }
   .patch { background: var(--card); border: 1px solid var(--border); border-radius: 16px; margin-bottom: 28px; overflow: hidden; }
   .patch-header { padding: 20px 24px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-  .patch-badge { background: linear-gradient(135deg, #f7931a, #e8720c); color: #fff; font-size: 0.7rem; font-weight: 800; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; align-self: center; }
+  .patch-badge { background: linear-gradient(135deg, #f7931a, #e8720c); color: #fff; font-size: 0.7rem; font-weight: 800; padding: 4px 10px; border-radius: 20px; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; align-self: center; flex-shrink: 0; }
   .patch-badge.prev { background: linear-gradient(135deg, #475569, #334155); }
   .patch-title { font-size: 1.2rem; font-weight: 800; color: var(--text); }
   .patch-date { color: var(--faint); font-size: 0.78rem; margin-top: 2px; }
+  .patch-version { color: var(--muted); font-size: 0.75rem; font-weight: 700; margin-top: 2px; }
+  .patch-badge.coming { background: linear-gradient(135deg, #6366f1, #4338ca); }
+  .coming-soon-title { font-size: 1.2rem; font-weight: 800; color: var(--text); margin: 0; }
   .patch-body { padding: 20px 24px; }
   .section-label { font-size: 0.65rem; font-weight: 800; color: var(--faint); text-transform: uppercase; letter-spacing: 1px; margin: 16px 0 8px; }
   .section-label:first-child { margin-top: 0; }
@@ -36,307 +41,663 @@
   .commit { display: inline-block; font-family: monospace; font-size: 0.7rem; background: rgba(255,255,255,0.05); padding: 1px 6px; border-radius: 4px; color: var(--faint); margin-left: 6px; }
   footer { text-align: center; padding: 32px 20px; color: var(--faint); font-size: 0.75rem; }
   footer a { color: var(--accent); text-decoration: none; }
+  details.patch > summary { cursor: pointer; list-style: none; }
+  details.patch > summary::-webkit-details-marker { display: none; }
+  details.patch > summary::marker { content: ""; }
+  details.patch > summary::after { content: "▸"; color: var(--muted); align-self: center; flex-shrink: 0; line-height: 1; transition: transform .15s; }
+  details.patch[open] > summary::after { transform: rotate(90deg); }
+  details.patch:not([open]) > summary { border-bottom: none; }
+  details.patch > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 16px; }
+  details.patch > summary > div:first-child { flex: 1; min-width: 0; }
+  h2.patch-title { margin: 0; }
+  @media (max-width: 420px) {
+    .container { padding-left: 12px; padding-right: 12px; }
+    .patch-header { padding: 16px 14px 14px; gap: 10px; }
+  }
+  @media print { details.patch > summary::after { display: none; } }
+
+  .pn-back-bar { position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--border); }
+  .pn-back-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; padding: 0 16px; background: var(--accent); color: #fff; border-radius: 8px; text-decoration: none; font-weight: 700; font-size: 0.9rem; line-height: 1; box-sizing: border-box; }
+  .pn-back-btn:hover, .pn-back-btn:focus-visible { filter: brightness(1.08); }
+  .pn-back-btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  details.patch, .patch { scroll-margin-top: 68px; }
 </style>
 </head>
 <body>
+<div class="pn-back-bar">
+  <a href="/" id="pnBackToApp" class="pn-back-btn">← Back to app</a>
+</div>
+<script>
+(function () {
+  var a = document.getElementById('pnBackToApp');
+  if (!a) return;
+  a.addEventListener('click', function (e) {
+    var ref = document.referrer;
+    if (!ref) return;
+    try {
+      if (new URL(ref).origin === location.origin) {
+        e.preventDefault();
+        history.back();
+      }
+    } catch (err) {}
+  });
+})();
+</script>
 <div class="hero">
   <div class="hero-icon">🦌⚡</div>
   <h1>Patch Notes</h1>
-  <p class="sub">Bitcoin Education Archive — release history &amp; changelog</p>
-  <a href="/" class="site-link">← Back to App</a>
+  <p class="hero-version" id="pnAppVersion" data-sw-cache="v2892">App version <span id="pnAppVersionNum">v2892</span></p>
+  <p class="sub">What changed, one week at a time</p>
 </div>
 
 <div class="container">
+  <p class="intro">Newest week first. Each week is named for its biggest change. Open one for the highlights.</p>
 
-  <!-- CURRENT PATCH -->
-  <div class="patch" style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
-    <div class="patch-header" style="background:linear-gradient(135deg,rgba(247,147,26,0.08),transparent);">
+  <details class="patch" id="week-2026-12-26" open style="border-color:rgba(247,147,26,0.4);box-shadow:0 0 32px rgba(247,147,26,0.08);">
+    <summary class="patch-header" style="background:linear-gradient(135deg,rgba(247,147,26,0.08),transparent);">
       <div style="flex:1;">
-        <div class="patch-title" style="font-size:1.35rem;">⚡ Latest updates</div>
-        <div class="patch-date">October 22, 2026 · v2253</div>
+        <h2 class="patch-title" style="font-size:1.35rem;">Hash Booster, Sound, Badges and Daily Spin</h2>
+        <div class="patch-date">December 26, 2026</div>
       </div>
       <div class="patch-badge">Latest</div>
-    </div>
+    </summary>
     <div class="patch-body">
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Notifications now show when you've already accepted a request or opened a gift.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Ciphers links now always open the right tab.</strong></div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho now gives a shout in Global Chat when someone starts a new PlebTalk thread or posts a Marketplace listing.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text">New daily: Say hi to the community. Send your first Global Chat message of the day for +50 XP and an orange ticket.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Nacho fixes:</strong> Cleaner replies when you need support, fixed small typos, the Nacho flying animation works again, Ciphers opens reliably from links, and search finds results right away (even with a trailing space) without buttons covering it.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Nacho shoutouts now tag you once instead of twice.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Ciphers and keys:</strong> Locked ciphers now show clearly in your inventory and Account settings. To find out if someone has the key to yours, ask in Chat.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Send keys to peers:</strong> Each peer now has a clearly labeled &quot;Send keys&quot; button.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Gifts:</strong> Opening gifts now comes with new sounds and animations.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Lightning payouts:</strong> Sats now go straight to your lightning address.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Inventory:</strong> You can now rearrange the items in your inventory.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Smarter Nacho:</strong> Nacho knows every part of the app now. Ask where something is and he&#39;ll link you to it. He&#39;s also better at Bitcoin questions and everyday chat.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Better search:</strong> The home page search now finds every feature and takes you right to it.</div></div>
-      <div class="item"><span class="tag feat">NEW</span><div class="item-text"><strong style="color:var(--text);">Faucet:</strong> We&#39;ve made changes to keep the faucet fair for everyone.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Hash Booster is clearer: activating one loads 100 cooldown-free hashes, and Satoshi's Favor shows how many booster hashes you have left while you tap Hash with no rate limit.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">App sound effects play again, including wheel spins, ciphers and gifts, even after the app was in the background or the sound was turned down to zero and back up.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Badges &amp; Progress, with your badge progress, Badge Collections and Community Badge Distribution, now lives in Settings &gt; Stats and opens from the new Badges button on Home. Badge progress is private: other players' profiles no longer show it, and your own profile still does. The Leaderboard no longer lists badges.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Badge Collections opens on the first tap.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Fixed deleting comments on articles so they are removed and update the comment count.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Entering your authenticator code now shows a spinner and &quot;Verifying your code...&quot; right away, plus &quot;Still working&quot; if the check takes longer. A wrong or expired code, or a check that timed out, now says exactly what to do next.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Daily Spin shows your spin streak and how many more days you need for BIP Breakthrough. If today's spin already counted, the wheel now says &quot;Your spin already counted today&quot; and shows today's reward instead of an error.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The pot of sats info tip on Timechain TV explains that more people watching means a faster sats rate, and has an Invite friends button to share Timechain TV.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark with basic parts open to everyone, Bitcoin Quest Premium and Guilds in Factions. Also on the way: a Satoshi's Favor list of who hashed in the last window.</div></div>
     </div>
-  </div>
+  </details>
 
-  <!-- PREVIOUS PATCH -->
-  <div class="patch">
+  <!-- Coming soon sits under the Latest entry. Fill #pnUpcomingList with a JSON
+       array of strings (or { "text": "..." } objects) to publish items. Leave
+       the array empty to keep this section hidden. When adding a new Latest
+       week, keep this block directly under that entry, or the page script will
+       move it there. Set data-version="vNNNN" on a details.patch when that
+       week's service worker pin is recorded; omit it when the pin is unknown. -->
+  <script type="application/json" id="pnUpcomingList">["Locked ciphers add two bigger sats prizes, 1,000,000 and 10,000,000 sats. The prizes and odds already there stay the same.", "Citadel Spark arrives January 3, 2027. Anyone can start collecting the basic Citadel parts that day, and Premium unlocks the bigger ones. Building opens later.", "Bitcoin Quest Premium opens January 3, 2027, with Premium checkout, Premium perks, Epoch Passes (cosmetics and Embers) and a public Roadmap.", "Guilds come to Factions on January 3, 2027: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.", "Satoshi's Favor adds a list of who hashed in the last window.", "A Genesis Day whitepaper theme for January 3, if it passes its final preview.", "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.", "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."]</script>
+  <section class="patch coming-soon" id="comingSoonPatch" hidden>
     <div class="patch-header">
+      <div>
+        <h2 class="coming-soon-title">Coming soon</h2>
+      </div>
+      <div class="patch-badge coming">Coming soon</div>
+    </div>
+    <div class="patch-body" id="comingSoonBody"></div>
+  </section>
+
+  <details class="patch" id="week-2026-12-24">
+    <summary class="patch-header">
       <div style="flex:1;">
-        <div class="patch-title">⚡ Peers, Partnerships &amp; Gifting</div>
-        <div class="patch-date">October 13, 2026 · v2082</div>
+        <h2 class="patch-title" style="font-size:1.35rem;">Holiday Cards and Profile Upgrades</h2>
+        <div class="patch-date">December 23–24, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <!-- HERO CALLOUT -->
-      <div style="background:linear-gradient(135deg,rgba(247,147,26,0.12),rgba(247,147,26,0.04));border:1px solid rgba(247,147,26,0.35);border-radius:14px;padding:20px 22px;margin-bottom:20px;">
-        <div style="font-size:0.65rem;font-weight:800;color:#f7931a;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px;">🟠 Big Update</div>
-        <div style="font-size:1.1rem;font-weight:800;color:var(--text);margin-bottom:8px;">The Peer &amp; Partnership System is live.</div>
-        <div style="font-size:0.86rem;color:var(--muted);line-height:1.6;margin-bottom:14px;">Bitcoin Quest is no longer just a solo journey. Connect with other learners, send each other gifts, and build lasting partnerships that level up the more you interact. Think Pokémon Go friendship levels — but Bitcoin-native.</div>
-        <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(247,147,26,0.2);border-radius:10px;padding:12px 16px;display:inline-block;">
-          <span style="color:#f7931a;font-weight:700;font-size:0.9rem;">👉 Add your friends as peers inside the app!</span>
-        </div>
-      </div>
-
-      <div class="section-label">🤝 Partnership Levels — New Feature</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">6 Bitcoin-themed partnership levels.</strong> As you and a peer exchange gifts, your partnership grows. Each level has a Lightning Network-inspired name and unlocks a big XP bonus for both of you:<br><br>
-        <span style="display:block;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:8px;font-size:0.82rem;line-height:2;">
-          ⬜ <strong>Unconfirmed</strong> — just connected<br>
-          🟨 <strong>Opening Channel</strong> — 1 gift exchanged · +3,000 XP each<br>
-          ⚡ <strong>Routing Nodes</strong> — 21 gifts · +21,000 XP each<br>
-          ⚙️ <strong>Adjusted Fees</strong> — 44 gifts · +44,000 XP each<br>
-          🔗 <strong>Balanced Liquidity</strong> — 144 gifts · +50,000 XP each<br>
-          🟠 <strong>Wumbo Channel</strong> — 210 gifts · +100,000 XP each
-        </span>
-      </div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Live level-up popup.</strong> The moment you and a peer reach a new level, both of you get a full-screen celebration card — with the level name, your partner's username, a flavour description, the XP reward, and a progress indicator across all 6 levels. Auto-dismisses after 12 seconds.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Peer level badge in notifications.</strong> Partnership level-ups appear in your notification feed with a ⚡ icon so you can catch up if you missed the popup.</div></div>
-      <div class="item"><span class="tag sec">SEC</span><div class="item-text">All partnership data — levels, XP awards, gift counts — is written exclusively by server-side Cloud Functions. Clients can read their own partnership data but can never write it. Fully protected against replay and self-award attacks.</div></div>
-
-      <div class="section-label">🎁 Peer-to-Peer Gifting</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Send gifts to your peers.</strong> Earn gift boxes from daily spins and streaks, then send them to any peer. They open the gift and reveal Orange Tickets inside. Sending a gift earns the sender +25 XP instantly.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">One-pending-per-pair rule.</strong> You can only have one open gift waiting for a given peer at a time. They need to open it before you can send another — keeps things intentional.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Gift notification with a tap-to-open button delivered directly to the recipient.</div></div>
-      <div class="item"><span class="tag sec">SEC</span><div class="item-text">Gift opens are rate-limited to 21/day. Ticket counts are stored server-side and revealed only at open time — the client never knows the value before opening.</div></div>
-
-      <div class="section-label">🔐 Two-Factor Authentication — Safari Fixes</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Phone 2FA now works on Safari &amp; iOS.</strong> Apple's ITP (Intelligent Tracking Prevention) was silently blocking the reCAPTCHA iframe used for SMS verification. Fixed with multiple targeted patches: same-origin authDomain proxy, visible reCAPTCHA on tap, and App Check disabled to eliminate Enterprise 401 errors. All sign-in methods now complete 2FA on Safari without hanging.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Double 2FA overlay prevented — a race condition caused the SMS challenge modal to appear twice on some mobile redirects. Guard added so it only fires once.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">After 2FA success, the sign-in modal now closes and the user lands on home instead of seeing a stale form.</div></div>
-
-      <div class="section-label">🔑 Sign-In — New Recovery Flow</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">"Trouble signing in?" link added to sign-in screen.</strong> Can't find your link? Tap it, enter your email, get a fresh one. No password needed — never was. The Bitcoin-native answer to "forgot password."</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Sign-in button copy updated from "Send Magic Link" → "Send Sign-In Link" for clarity. Supporting text updated throughout to make the passwordless flow obvious to new users.</div></div>
-
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Holiday week cards on Home: a small card on your first visit from December 24 to 26 and December 28 to 31 says, &quot;Busy week? One short lesson keeps you moving. Your progress is saved.&quot; On January 1, a card says, &quot;New year, first quest. Pick up where you left off.&quot; Each card shows once, and Not now closes it.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Citadel Spark has a new banner, and Timechain TV's guide now shows a locked Channel 22 called [REDACTED].</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Raid damage from activities like trivia, quests, chat, referrals and Timechain TV now also counts toward your all-time raid total.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">On desktop, the bottom of the right-hand side column is no longer cut off while the price ticker is showing.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Profiles get more useful: tap a profile picture to see it full size, edit your own profile right from your profile, and see a Badge progress section with Nearly Completed, showing how much more you need for the next tier of each badge.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Three lessons are corrected: the self-custody lesson now warns about the Coldcard seed flaw, and the nodes and scarcity lessons are updated.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV adds new videos, including kids and family videos, and skips videos that no longer play. The Orange Pill channel's Coldcard guides are removed.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Keys and ciphers: sending a key, or opening a cipher from Inventory, no longer leaves the app stuck until you refresh. When you have several ciphers to open, the Next button stays after the second one.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Chat stays open when you close a profile, Rules or a DM you opened from it, including after viewing a profile picture. The back arrow in a DM takes you back to the DMs tab.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho can go anywhere on your screen again. If you like him along the bottom, turn on Keep Nacho at the bottom in Settings, and his question box stays visible there.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The partnership level-up pop-up shows once for each new level, instead of every time the app opens, and stays until you close it.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The community stats on Home are no longer counted twice.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Smaller fixes: the Home leaderboard card now reads Leaderboard/Badges, the Bitcoin Beats artist window keeps the App Profile inside its card, the badge and chat flair pickers open above Settings, and a peer request you sent stays marked Sent.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">BIP Breakthrough now follows a set order. BIP 352, Silent Payments, is up the week of December 28, and every BIP gets its week before any of them repeats. This week's BIP stays the same.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">UTXO Hero now starts at 20,999,999 XP, one short of 21 million. Reaching Pepe Stack or UTXO Hero now counts toward Satoshi's Favor too.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Timechain TV's channel guide now scrolls cleanly all the way to the last channel on desktop and short windows, and &quot;See the Citadel&quot; from Channel 22 opens in front of the video and returns to Timechain TV when closed.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Raid recaps now show the player who landed the final blow with an @ before their name, and only say a boss &quot;never saw it coming&quot; when it fell within a day.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Settings: the Subscribe button for The Signal newsletter saves your choice again, and a Turn off button lets you stop it.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark with basic parts open to everyone, Bitcoin Quest Premium and Guilds in Factions. Also on the way: a Satoshi's Favor list of who hashed in the last window.</div></div>
     </div>
-  </div>
+  </details>
 
-  <!-- PREVIOUS (was CURRENT) PATCH -->
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">Performance &amp; Embed Reliability</div>
-        <div class="patch-date">October 7, 2026 · v2081</div>
+  <details class="patch" id="week-2026-12-20">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Pepe Stack and UTXO Hero</h2>
+        <div class="patch-date">December 20, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <div class="section-label">⚡ Speed &amp; Responsiveness</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">The app is faster and more responsive.</strong> Navigating around the app feels snappier — things load quicker and switching between sections no longer makes you wait.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Timechain TV channel switching is now instant.</strong> Flipping between channels used to make you sit through a reload every time. Now it's immediate — tap a channel, video plays.</div></div>
-
-      <div class="section-label">🛍️ Fixes</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Pleb Shop is back.</strong> The merchant page was showing a blank screen for some users. Fixed.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Several storefronts and players weren't loading.</strong> Wavlake, LNbeats, Twitch streams, Plebeian Market, Scarce City, Proof of Ink, and Conduit Market were all silently broken. All fixed.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">This type of breakage won't sneak through again.</strong> We added an automated check that catches broken embeds before any update ships to you.</div></div>
-
-      <div class="section-label">⚔️ PVP</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">PVP is fixed!</strong> Jump in the lobby and battle another Scholar at Bitcoin Trivia. First one to prove they know more sats than the other wins. 🏆</div></div>
-
-      <div class="section-label">🎟️ Orange Tickets</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Orange tickets are now orange!</strong> Have fun! 🟠</div></div>
-
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Two new top XP ranks sit above Satoshi: Pepe Stack at 2,100,000 XP, and UTXO Hero at 21,000,000 XP as the new highest rank.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">A big Citadel banner at the top of Home shows the January 3, 2027 launch and the top Premium perks, ending with AND MORE! On the Citadel tab, tap any of the three preview images to see it full size.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV now shows view counts for each channel, plus an all-time TCTV Minutes Viewed leaderboard on the Leaderboard and a top 5 inside TCTV. The block time shows next to Blocksurf, and the sats pot starts minimized in the lower right.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Pages switch more smoothly, without the loading flash coming back on the Lightning Mart, Forum and article votes, Notifications, Beats, DM images, Raid tabs and Keys &amp; Ciphers. TOP X rank badges next to faction names in chat are crisp and easy to read.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">After a quest, Show What You've Earned! also appears at the bottom under question 5. Waiting peer requests stay pinned at the top of Notifications, and if you both send a peer request you become peers right away. A Google sign-in is no longer lost when a guest session finishes late.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark, Premium checkout and perks, Guilds in Factions, and a Genesis Day theme if it passes its final preview.</div></div>
     </div>
-  </div>
+  </details>
 
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">Two-Factor Authentication &amp; Raid Intelligence</div>
-        <div class="patch-date">October 4, 2026 · v2080</div>
+  <details class="patch" id="week-2026-12-18">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Double XP Counts Twice</h2>
+        <div class="patch-date">December 18, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <div class="section-label">🔐 Security</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Phone 2FA is live.</strong> Users can now enroll a phone number under Settings → Security. Firebase sends a real SMS verification code — enter it to enable two-factor auth on your account. Supported on all sign-in methods (email, Google, Twitter, GitHub, Facebook). Accounts with phone 2FA get a challenge prompt automatically on every sign-in.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Authenticator app 2FA is live.</strong> Scan the QR code in Settings → Security with Google Authenticator, Authy, or any TOTP app. Disable any time by entering your current 6-digit code. TOTP is fully server-side — secrets never leave Firebase Cloud Functions.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">TOTP Cloud Functions were deployed as 2nd Gen, which the Firebase compat SDK (v9) doesn't pass auth tokens to — every call returned <code>functions/unauthenticated</code>. Redeployed as 1st Gen. Also fixed a key mismatch where the frontend expected <code>result.data.qrUrl</code> but the function returned <code>result.data.qr</code>.</div></div>
-
-      <div class="section-label">⚔️ Raid Boss</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Damage rate displayed on boss card.</strong> Every boss now shows exactly how much damage your actions deal — e.g. "⚔️ 1 quiz completed = 5 dmg" — so you always know the most effective way to contribute.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Boss preloader.</strong> The active raid boss is now silently loaded on sign-in, before you ever open the Raid tab. Previously, poll voters and other users who never visited the Raid tab had their contributions silently dropped. Fixed.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">More damage metrics.</strong> Bosses can now use any of 16 action types to deal damage: quiz completions, flashcard sets, Timechain TV watch time, Bitcoin Beats listen time, poll votes, forum posts, trivia correct answers, topic reads, new topics visited, badges earned, 7-day streaks, Lightning tips sent, chat messages, and total XP earned.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">XP-based bosses now accumulate damage in a 100 XP buffer before firing a contribution call. Prevents fractional damage values and reduces Firestore writes during rapid XP gains.</div></div>
-
-      <div class="section-label">🔧 Dashboard Fixes</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Lightning Network capacity showed NaN — caused by calling <code>fmtNum()</code> on a value already converted to a formatted string. Fixed the calculation chain; capacity now shows correctly (e.g. "5,342 BTC").</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Dashboard cache bumped to v2 — clears stale null values that were persisting from a prior bad fetch and showing blank tiles on return visits.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Indicator count corrected to 32 — the count previously excluded indicators with no flash logic, making the displayed total inconsistent.</div></div>
-
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Double XP now doubles every XP award it should, including chat streaks, Beats uploads and 30-day streaks, while Double XP is on.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Daily Spin works from your Inventory again, with one Daily Spin button. After a spin, Awesome opens your gifts right away, and the wheel ticks as it spins.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Ciphers can now find peers who hold a key you need, or need a key you have. A Peer matches list shows them with one tap to send a key or ask for one.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Ciphers no longer get stuck on loading, and Open Global Chat now opens chat from Send keys, Inventory and locked ciphers. The notification bell on your user card opens Notifications instead of Settings, and it is easier to tap.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Signing in with Facebook works again. Donate XP updates your available XP right after each donation, and pressing the muted Christmas music bell plays the melody even when app sound is off.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Meetup-in-a-Box has a one-hour agenda for first-time hosts leading a group that is new to Bitcoin, with one activity marked to skip if you run late. Satoshi's Favor Difficulty History shows your overall luck % on the TOTAL row.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timelines &amp; Odds is now linked under Patch Notes on Home, with a Randomness section explaining how Daily Spin uses Node.js crypto.randomInt (CSPRNG) for server-side draws.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Badge Community Percentile Rank now shows how your badge count compares across qualified players, and TOP 10 name tags use higher-contrast gold in dark mode.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Global Chat polishes @mentions, adds admin chat tools, and prompts players without a Lightning address to set up a tip wallet. BitDude was also added to Informational Sites under Topics.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The Home Channel of the Day card now follows the server day, Timechain TV daily watch credit is limited to catalog YouTube videos and Originals, and profile language selection and seed-phrase guard retries were tightened up.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Nacho's Quick Trivia now shows all four answer choices (A–D) up front in the scrollable bubble, with no Show all answers button, and pressing LEADERBOARD at the top of the Home leaderboard card opens the full Leaderboard.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: two bigger locked-cipher prizes of 1,000,000 and 10,000,000 sats. On January 3, 2027: Citadel Spark, Premium checkout and perks, Guilds in Factions, and a Genesis Day theme if it passes its final preview.</div></div>
     </div>
-  </div>
+  </details>
 
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">Bitcoin Dashboard Overhaul</div>
-        <div class="patch-date">October 2, 2026 · v2079</div>
+  <details class="patch" id="week-2026-12-17">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Seed Phrase Guard Tune-Up</h2>
+        <div class="patch-date">December 17, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <div class="section-label">🆕 New</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Live candlestick chart</strong> — 5-minute OHLCV, 20 bars, on the Bitcoin Network dashboard. Last candle updates every second with live trade price.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text"><strong style="color:var(--text);">Real-time price WebSocket</strong> — Coinbase Exchange aggTrade stream fires on every individual trade (multiple times/second). Price tile, candle, and 24h High/Low all update live.</div></div>
-
-      <div class="section-label">⚡ Performance</div>
-      <div class="item"><span class="tag perf">PERF</span><div class="item-text"><strong style="color:var(--text);">Dashboard API proxied through Cloudflare Worker.</strong> <span>1,000 users opening the dashboard simultaneously = 1 upstream API call, not 1,000. All data (price, hashrate, fees, mempool, candles) fetched server-side and edge-cached for 90 seconds. Rate limiting from CoinGecko, Binance, and other external APIs is eliminated entirely.</span></div></div>
-
-      <div class="section-label">🔧 Fixes</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Dashboard crashed on second open — <code>halvingEta</code> was stored as a Date object but JSON-serialized to a string in localStorage. Calling <code>.toLocaleDateString()</code> on a string threw, breaking the entire render for returning users.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Supply, Market Cap, ATH, and ATH drawdown no longer show — — CoinGecko rate-limits Cloudflare IPs. Supply now computed directly from block height (exact formula). Market cap derived from price × supply. ATH uses a hardcoded fallback (08,135, Jan 2025) if CoinGecko fails.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">4 Top Indicators (Fear &amp; Greed, ATH Drawdown, NVT Ratio, BTC Dominance) were silently skipped when their data wasn't available on first load — all now always render with "Loading..." placeholders. Indicator count is stable at 31.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Candlestick chart axis labels increased to 12px — previous sizes (8.5px Y-axis, 7.5px X-axis) were unreadable on most screens.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Timechain Calendar iframe restored — <code>timechaincalendar.com</code> was dropped from <code>frame-src</code> when the SEO router CSP was rewritten.</div></div>
-
-      <div class="section-label">🧠 Quest Hub</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Trivia vote totals update immediately after answering.</strong> Previously showed "1 answer today" (just your own vote) until you switched tabs and came back. Now chains a real Firestore read after the write and patches the DOM directly.</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text"><strong style="color:var(--text);">Poll vote results show correct community counts instantly after voting.</strong> Was using <code>get({ source: 'server' })</code> which raced against the just-committed transaction. Removed the server-source override — Firestore's local cache already had the committed data.</div></div>
-
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The seed phrase guard is smarter about numbered lists. A leaderboard or list of amounts is no longer treated as a seed phrase just because it is numbered, while real seed phrases are still caught and removed.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">On big screens, the Chat card on Home now updates without a reload when you sign in, switch accounts, finish two-factor sign-in, or resize the window between phone and desktop widths.</div></div>
     </div>
-  </div>
+  </details>
 
-  <!-- PREVIOUS PATCH (October Calibration) -->
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">October Calibration</div>
-        <div class="patch-date">October 1, 2026 · v2078</div>
+  <details class="patch" id="week-2026-12-10">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Three Columns and a Crucible</h2>
+        <div class="patch-date">December 10, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <div class="section-label">⚡ Performance</div>
-      <div class="item" style="background:rgba(247,147,26,0.06);border:1px solid rgba(247,147,26,0.2);border-radius:10px;padding:10px 12px;">
-        <span class="tag perf">PERF</span>
-        <div class="item-text">
-          <strong style="color:var(--text);">Chat &amp; Satoshi's Favor now load instantly for returning users.</strong>
-          <span> Previously these loaded last — buried in batch 7 of a staggered queue that didn’t even start for up to 5 seconds. Now: if you’ve logged in before, both scripts inject the moment the page loads, before anything else. Cold-start wait also reduced from 5s → 3s for everyone.</span>
-        </div>
-      </div>
-
-      <div class="section-label">⛏️ Satoshi's Favor</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Difficulty lowered to 20,000 — odds now 1:5,000 (~0.02% per hash). Easier to find a block. 🎰</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Difficulty History table: frozen hashes (16,200) and luck (61.7%) for the 2026-08-20 era — previously showed "--" after the era ended since live data no longer loads for past rows.</div></div>
-
-      <div class="section-label">📊 Data</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Gold market cap updated to 222,600 tonnes — sourced from World Gold Council Q2 2026 data.</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">SatoABC Bitcoin wallet safety guide added to the Self-Custody learning channel.</div></div>
-
-      <div class="section-label">📊 Quest Hub — Poll</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Poll vote count now updates immediately after voting — previously showed "1 answered today" until you switched tabs and came back. Fixed by forcing a server-side Firestore read instead of hitting the local cache.</div></div>
-
-      <div class="section-label">🔔 Notifications</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">XP notification now reflects the actual amount awarded by Cloudflare (post daily cap), not the eager pre-cap estimate. No more misleading +XP toasts.</div></div>
-
-      <div class="section-label">🐐 Nacho</div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Nacho's body color restored to his signature brown (#d4956a) — briefly went off-model, now correct.</div></div>
-
-      <div class="section-label">🧭 Navigation</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Patch notes link added to homepage footer — now permanently accessible from the main app.</div></div>
-
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Big screens get the full board: Home opens in three columns right away, signed in or not. Go to, your streak and Chat sit on the left, and the Leaderboard, AI Tools, Bitcoin Metrics and the live price and block are on the right, with the 603BTC deer under Today.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">On phones, Chat has its own spot in the bottom bar and the tools moved into Explore Apps. Chat reactions show up the moment you tap, there's an orange GM emoji, and name tags, faction colors and Top 10 tags are easier to read and update live.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Raids hit harder: a new attack clip plays and Nacho bursts when the boss takes damage. As Featured On now includes The Crucible.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Chat, DMs, the forum, the marketplace and bios now stop a message that looks like a wallet recovery phrase before it's sent. Never share your seed words with anyone.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Choosing a language in Settings now translates the app reliably, Arabic reads right to left, and chat stays in the words people actually wrote.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Smoother everywhere: spin and gift buttons fit on phones, the bonus wheel faces front, menus stop flickering, chess pieces follow your finger, unopened gifts show on any device, milestone pop-ups show once, and Favor's Difficulty History loads faster.</div></div>
     </div>
-  </div>
+  </details>
 
-  <!-- PREVIOUS PATCH -->
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">Operation Nacho Unleashed</div>
-        <div class="patch-date">September 30, 2026 · v2076–2077</div>
+  <details class="patch" id="week-2026-12-09">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title" style="font-size:1.35rem;">Cash Out All Your XP + Guided Tour</h2>
+        <div class="patch-date">December 9, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-
-      <div class="section-label">⚡ Performance</div>
-      <div class="item"><span class="tag perf">PERF</span><div class="item-text">Instant login — returning users now render from a local profile cache in under 100ms. Chat, leaderboard, and all user features are available immediately without waiting for Firestore.</div></div>
-
-      <div class="section-label">💬 Global Chat</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Message editing — tap ✏️ on any of your messages to edit it. Posts show <em>(edited)</em> label. Each message allows up to 2 edits.</div></div>
-
-      <div class="section-label">🎟️ Monthly Raffle</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Bulk raffle entries — use the quantity input to buy multiple entries at once. Enter 10 to spend 100 🎟️ and get 10 chances in one click.</div></div>
-
-      <div class="section-label">🏪 Lightning Mart</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">CLCT Auctions tab — Bitcoin collectibles &amp; auctions shop added between Conduit Market and Scarce City. Opens at clctibles.com.</div></div>
-
-      <div class="section-label">🤖 Nacho AI</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Upgraded to Meta Llama 4 Scout 17B — smarter, faster responses from Nacho's AI.</div></div>
-
-      <div class="section-label">📺 Timechain TV</div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">+751 videos added across 11 stations — library now at 7,689 videos. All durations verified via YouTube API.</div></div>
-
-      <div class="section-label">🔒 Security</div>
-      <div class="item"><span class="tag sec">SEC</span><div class="item-text">Firestore rules updated — chat edits locked to message owner only, max 2 edits enforced server-side.</div></div>
-
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">You can now cash out the XP you earn for sats, including Flex cards, Chess Flex and Beats listens. If you had Flex or Beats XP that couldn't be claimed before, it's unlocked now. Monthly sats payouts have a hard 100,000-sat limit to keep rewards sustainable.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">New players get a short guided tour after signing up. It walks you through earning XP, the Learn tab and the mini apps, and ends with a quick way to start earning toward your first bitcoin. Skip it anytime, and tap Show me around again in Settings.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Chess Flex got an overhaul. Any checkmate counts, the board is easier to use on phones, and the Checkmate badge now levels up at 1, 5, 20, 60 and 250 days.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV: the daily 10-minute Watch TV task counts YouTube videos again, as well as Bitcoin Quest Originals. Rewards stay 100 XP and 1 OrangeTix once per Eastern day.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The Quick trivia pop-up lets you tap an answer, and you can expand it to see every option.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Tags next to names: ADMIN, ARTIST, SUPPORT and Core Contributor in chat and on profiles, plus Top 10, Top 25 and Top 50 for the all-time XP leaderboard. Pick which tag shows in Settings &gt; Account &gt; Name Tag, or hide it.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The shop and cosmetics are in A to Z order, with the XP/Ticket exchange at the top and the monthly raffle at the bottom.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Invite links stay on one steady link, and the share post now says: Come play Bitcoin Quest with me. Free quests, a few minutes a day.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">After you choose notifications, the banner shrinks to a small button. The wallet row on Home is now Sats, Withdraw, Invites.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Signing in can no longer be overwritten by a guest session starting at the same moment.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Sign out is faster. You see the signed-out screen right away.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Tip Magnet and the other badges for received tips now count only tips that were confirmed as paid. The daily XP bar no longer drops near the 1,000 XP cap, and Home and Settings now show the same XP as your Profile.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The raffle Official Rules show the right contact email, info.603btc@gmail.com.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Chat stays smoother as it loads, the leaderboard draws faster, and the badge tier sheet no longer sits under the leaderboard card.</div></div>
     </div>
-  </div>
+  </details>
 
-  <!-- PREVIOUS PATCHES (summarized) -->
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">The Signal Update</div>
-        <div class="patch-date">August – September 2026 · v2070–2075</div>
+  <details class="patch" id="week-2026-11-28">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">18+ Check + Faster Loads</h2>
+        <div class="patch-date">November 28, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Peers section consolidated into Account tab as collapsible panel</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">YouTube embeds restored, forum upvote counter, threaded replies to article comments</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">24h high/low price now always fetches fresh data on dashboard open</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">ppq.ai AI Tools embed restored and whitelisted in CSP</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Faction badge now displays dynamically from your profile</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Proof of Walk temporarily disabled with informational toast</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">New and returning players get a Quick age check. Tap I'm 18 or older and the answer is saved, so you won't be asked again. You can keep playing and learning either way. If you skip it, it can come back on a later visit.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Earning sats now requires confirming you're 18 or older. If you haven't confirmed yet, you'll see the prompt on your next claim. Your existing balance stays safe. Players under 18 can't earn sats. If you say you're under 18, the parent or guardian checkbox can't be skipped.</div></div>
+      <div class="item"><span class="tag perf">PERF</span><div class="item-text">The app should feel seconds faster on phones, especially on a first visit. New visitors no longer load the app twice, and more of the home screen holds its space so the page jumps less while it loads.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The Citadels tab now says Launching January 3, 2027, with a teaser, photos, and a waitlist signup. The waitlist page is updated too. Signed-in players may also see a short Citadel Spark survey on Home. Eligible accounts get 25 OrangeTix, once, for sending it.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Only Bitcoin Quest Originals count toward the daily Timechain TV watch task, lifetime watch badges, and the pot. Other videos stay playable but don't count. You can share a Timechain TV channel, and a live block height sits next to Blocksurf.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">If rewards are busy, a Busy right now card asks you to try again later. You can still play and learn in the meantime.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">You can start a DM by searching a username and go back to the list. Beats Discover adds filters, tags, and upload dates. The Quests, PvP, and Predictions leaderboards have sort options. Usernames, including GGs handles, are tappable profile tags. Late Maxi referrals show on the Invites card. Nacho Favor announcements get a Start hashing button. The emoji picker has waving-hand search and a Recent tab. Search all topics sits just above the topics list, and the desktop chat panel is taller. If you sign up with an email link and don't have a name yet, you'll be asked to pick a username. In-app search, Nacho, and the FAQ were refreshed, with a clearer FAQ layout.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Tipping uses your Settings wallet and asks before it pays. The friends in distress warning now opens in front of DMs, Global Chat, and the forum. The Beats App Profile tab was fixed. Opening gifts and checking keys should feel quicker.</div></div>
     </div>
-  </div>
+  </details>
 
-  <div class="patch">
-    <div class="patch-header">
-      <div>
-        <div class="patch-title">The Marketplace Rebuild</div>
-        <div class="patch-date">August 2026 · v2060–2069</div>
+  <details class="patch" id="week-2026-11-20">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Faster Loads + Timelines</h2>
+        <div class="patch-date">November 20, 2026</div>
       </div>
       <div class="patch-badge prev">Previous</div>
-    </div>
+    </summary>
     <div class="patch-body">
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">Lightning Mart tabs restructured and renamed for clarity</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Tipping fallback — failed LNURL fetch now shows correct "Copy Lightning Address" UI</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Raffle winner announcement now shows @username mention in Global Chat</div></div>
-      <div class="item"><span class="tag feat">FEAT</span><div class="item-text">New Nacho SVGs, quiet mode, squash-and-stretch animations, donate modal fade</div></div>
-      <div class="item"><span class="tag sec">SEC</span><div class="item-text">18 ring accounts had withdrawals disabled</div></div>
-      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Visits counter Firestore rules fixed for fingerprint-based writes</div></div>
+      <div class="item"><span class="tag perf">PERF</span><div class="item-text">Rolling out soon after November 25: the app should feel seconds faster on phones, especially on a first visit. New visitors will no longer load the app twice, images will be much smaller, features will load only when you open them, and pages will stop jumping while they load. Return visits after an update should stay quick, the app code will be smaller, and the app will do less background work.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Resets, Timelines &amp; Odds now lists the full odds for the daily spin, gifts, locked ciphers, Satoshi's Favor and the raffle, plus the weekly BIP Breakthrough schedule. Open it from the home link, or at <a href="/resets.html">resets.html</a>.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The raffle now has an Official Rules page, and the Terms are updated to match. They spell out the rules, the odds, and how prizes are paid. Read them at <a href="/raffle-rules.html">raffle-rules.html</a> and <a href="/terms.html">terms.html</a>.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">New players, including guests, now answer a few questions first and get a recommended way to play. If you start as a guest, your profile is kept if the app updates mid-signup, and Member since shows the right date.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain Arcade adds 10 new games, for 21 in all, including HODL Cycle, Lightning Pinball, RoboBTC 2140, Fiat Fighters and Consensus Clash. A New badge marks the newest ones. A few game names, images and links were fixed, and Sat Arcade starts when you tap Play.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Official chat buttons such as Open PlebTalk are tappable again. Accept stays on screen for the PlebTalk and Lightning Mart rules on phones. The Satoshi's Favor info tip stays on screen.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Coming soon: the partnership popup will show only once, Daily Spin will show your current streak, a spin you leave mid-turn can be resumed, and the sats pot tip will explain that more watchers raise the rate, with a link to share.</div></div>
     </div>
-  </div>
+  </details>
+
+  <details class="patch" id="week-2026-11-19">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Hot Streaks Are Back</h2>
+        <div class="patch-date">November 19, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Trivia battles now show a score bar and round dots after each question, and the end screen lists both scores with Rematch and Leave. Rematch takes you both back to the lobby. Buttons have labels, with a little more room on phones, and the countdown uses your opponent's checked name. You can earn the Hot Streak and Unstoppable badges again from your real win streak. The battle name screen is simpler: one field, Enter starts the fight, and the card no longer blocks taps.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Battles no longer stall if the question list has not loaded on your device. A round you both miss draws a new question instead of repeating, and questions do not repeat in the same match. They mix topics when they can, and 25 trivia answers were corrected. Practice limits reset at midnight Eastern, not on your device's date. Win and played badges follow finished matches counted by the server. If you leave a tied match, your win streak resets. You can only have one battle going at a time with the same person. Playing as a guest does not award streaks, badges, or XP, and guests do not see claimable sats. A reserved guest battle name is turned down with a clear message. If you later create an account, guest progress from before 7:30 AM Eastern on November 19 still counts the usual way on the weekly and monthly boards; progress after that stays off those boards and is not claimable. Your all-time score is your earned XP again. Cosmetic badges no longer add Satoshi's Favor.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-11-15">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">The Family Channel Grows</h2>
+        <div class="patch-date">November 15–18, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The family channel on Timechain TV has more kids videos now, and videos that no longer played have been replaced. Playback and channel switching feel smoother.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Blocksurf shows the current block height and the time in Eastern. The pot of sats starts minimized in the lower right, you can resize it by dragging any edge or corner, and autoplay stays muted for everyone. The Info tip shows the active sats rate, and Your Share shows how many minutes you have left to qualify.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The Citadel Wire panel under Hot Topics is labeled Citadel Wire: More high-signal News, and Bitcoin Today appears on As Featured On.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Chat flair in Settings is a dropdown, like titles. On desktop, the sidebar header is two rows, the notification bell sits in the profile card, and the graduate-cap logo has smoother edges.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">A partnership level-up stays on screen until you dismiss it, and achievement notices you already saw don't come back when you sign in. Nacho can explain a topic as ELI5, a story is worth 15 XP, and Quiz Me scores your answers correctly.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Forum and article posts are safer, and deleting a comment on an article works the way it should. Direct messages open on your newest 30 and load older ones as you scroll. Two-factor setup shows when it's verifying and explains errors more clearly. Still watching? taps count again, and new accounts start earning watch time after three days. The pot stays on screen when the count grows, and the count stays inside the card on phones. Difficulty History groups rows by target. Satoshi's Favor claims go through when your wallet is connected, even if it hides some details, and if a claim is released for you the Claim button shows up again.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-11-06">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Citadel Wire Comes Home</h2>
+        <div class="patch-date">November 6–14, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The three Signal headlines at the top of home stay current now, with Bitcoin-only sources including Citadel Wire. A Citadel Wire panel also sits under Hot Topics, and you can collapse it when you want the space.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Home leads with BITCOIN QUEST and the graduate-cap logo, plus the line Play, Learn, and Earn real bitcoin! The Experience picker sits under the title, and it starts folded for first-time guests.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Start Here is the homepage guide, with a video when you tap play. Your Topics, Streak, XP, Nacho, and Hashes circles grow with how you rank among other players. Lite and Guided hide the extra home blocks so the path stays simple, and today's XP shows up right away.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Leaderboards show the top 50, you can search from the first letters of a name, and PvP rows list wins, losses, and win percent. Share my rank opens right away. A shared mini-app link unfurls as that card, not the generic home image.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Satoshi's Favor got a little easier, and difficulty now adjusts when an epoch fills, the way Bitcoin retargets. You can browse reset timelines and turn on a reminder for the ones you care about.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Badges on the leaderboard are grouped by rarity, search is quicker, and picking a title is a compact list. Bitcoin metrics use fresher, corrected figures. On the pot of sats, Your Share updates live, and the fill rate steps up as more people watch.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-11-02">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Nacho's Sorting Ceremony</h2>
+        <div class="patch-date">November 2–5, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">New players answer three quick questions and get a suggested way to play: Lite, Guided, Balanced, or Everything. Switch anytime from the bar at the top of home. Your XP and badges count in every mode, and Learn and Explore only show what that mode includes. After you pick, the Experience section folds down and opens again.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Badges are grouped into 11 collections. Finish one for bonus XP, Satoshi's Favor points, and a title you can wear. Each badge also climbs Bronze, Silver, Gold, Platinum, and Diamond. Higher tiers pay Orange Tickets, and tiers you already earned are credited.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV Watch Party adds sats to a shared pot for every minute you watch. The pot sits up high, larger, and you can drag it. When the pot fills, viewers who watched at least 30 minutes split it. Tap Still watching? so your time counts. New accounts say hi in chat and watch Timechain TV before they can claim sats.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Keep a 7-day spin streak for a Bit Devs Breakthrough, and share it when it hits. Star up to two favorite apps. A bell on home lets you choose push alerts, which stay off until you turn them on. Tap your XP to open the leaderboard.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Browse past Satoshi's Favor epochs. Nacho answers Bitcoin easter eggs in chat and leaves your message up. When a faction wins the race, home hangs a champion banner. The Nook shop's bundles and prices got a refresh. Lightning claims show a flat 10 sat fee before you confirm, so a 100 sat claim arrives as 90.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">If you don't have a username, the app asks you to pick one. A pinned chat banner scrolls to that message. Accept on the terms popup works, favorite buttons on home open again, and DMs open without crashing. Your rank share card and the Difficulty History table fit on a phone.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-10-26">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Double XP, No Asterisk</h2>
+        <div class="patch-date">October 26 – November 1, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Double XP now applies to every way you earn XP. The daily bar labels the full, half, and quarter sections so you can see what each stretch pays.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Search any player on the XP, Daily Streaks, Quests, and Top Predictors boards and see their real rank, even outside the top 25. The top 10 on XP, Quests, and Price Prediction win Orange Tickets every week and every month. The quest card has a Go to task button for your next step.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Cipher sats wins land in their own balance, with a bigger prize ladder including a 5 sat tier. Claim that balance from Inventory or Settings, on its own timer. Matching keys and ciphers stack into one row with a count, like 7F ×3. The terms page lists the odds.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Boss History sits at the bottom of the Raid screen and shows when each fight ended. Bosses arrive at 1 PM Eastern on the first of the month, the card shows HP left, and chat messages count toward Chat-Charger. Global Chat gives you a heads-up before Satoshi's Favor ends.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Friends who reach Maxi move your meetup tier, and the Invites card shows that progress plus the XP you earn per invite. Share a rank, a milestone, or a streak. A share post carries one link, your referral link, and the tagline no longer repeats the site name. Articles pay XP, and passing Scholar or Protocol Expert pays a big bonus with a certificate link. Nacho can summarize a Bitcoin book and point you to a legal copy. A batch of history documentaries joined Timechain TV.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Trivia shows the explanation after you answer, and a guest answer does not earn XP. Quiz Me in Nacho Mode asks a question again. The daily wheel shows only the prize you actually won. GGs posts have a celebrate button, and a badge name there opens what it means and how to earn it. Your profile shows your real join date, invites count when someone signs up, usernames use an underscore instead of a space, and home, DMs, and leaderboards open faster.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-10-22">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">The Today Card Takes the Throne</h2>
+        <div class="patch-date">October 22–25, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Home opens on a Today card with Satoshi's Favor, your daily checklist, and the rest of your quests. Say hi in Global Chat for XP and an Orange Ticket. The card still says Say hi! after you've said hi, and Flex counts as done after 5 in a day. Watch 10 minutes of Timechain TV. Replying to someone in Global Chat can now earn you bonus XP. Daily XP is full through 500, half through 900, then a quarter until 1,000.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho answers live Bitcoin questions with the number, the source, and a topic link, and he can point you to the right place in the app. He follows you on every page. Drag him anywhere, or tuck him into the deer button. Quote of the Day rotates through sourced quotes.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Start a conversation on a topic page. You earn XP, Nacho can answer in the thread, and Global Chat links the new post. A link back opens the paragraph you started from. On a computer, Browse topics opens a full-screen list with search. A More tools button beside chat opens AI Tools, Metrics, and Leaderboard.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Push notifications now work, with per-category controls in Settings. They stay off until you turn them on. Devices that were already registered stay on unless you had turned them off. Add an authenticator and you can remember this device for 30 days. Delete your account from Settings, or add an email to a guest or Lightning sign-in. Invite a friend from the home page. When they reach Maxi, you both get 50 orange tickets. Double XP starts when you buy it and doubles daily activity for an hour. Buying again adds another hour. On a tip day, I sent the tip counts once the tip is confirmed.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Send a key to a peer. If they open a matching cipher with it, you both win the same prize. Locked ciphers are easy to spot, gifts have new sounds, and you can rearrange inventory. Sats go to Wallet of Satoshi, Blink, ZBD, Speed, and other Lightning addresses. Unclaimed faction points show again, and you can pick a faction. That choice sticks. Your all-time Satoshi's Favor total shows on that panel. Nacho announces when Favor goes live, shouts when someone starts a PlebTalk thread or a Marketplace listing, and badge earns show up in GGs.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Jump into PvP when someone is waiting in the lobby. Marketplace listings can be posted, edited, and removed again. Beats hides strong language unless you choose to show it, and a track that's been taken down stays hidden. Timechain TV Music keeps Bitcoin and freedom songs on the right stations. Quiz and trivia rewards are checked before they pay out. Education topics were refreshed with current facts. Nacho is back to his classic look. Google sign-in works if you were browsing as a guest. The share card says Let me teach you about Bitcoin.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-10-11">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Lightning Friendship Levels</h2>
+        <div class="patch-date">October 11–13, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Add friends as peers and trade gifts. Your partnership climbs six levels, from Unconfirmed to Wumbo Channel, and each level pays a big XP bonus to both of you, with a celebration card when you level up.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Gift boxes come from spins and streaks. Your peer opens one for Orange Tickets. One gift can be waiting between the two of you, you can open up to 21 a day, and sending a gift pays a little XP right away.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Phone sign-in codes work on iPhone and Safari. Trouble signing in? Request a fresh email link. There is still no password. After the code, you land on home.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Home shows where Bitcoin Quest has been featured, and patch notes stay linked under the title.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The raid boss health bar updates when you chip in from any tab, and the raid leaderboard lists the top 25. A bonus spin no longer uses up your daily spin.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-10-05">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">The Fast-Forward Update</h2>
+        <div class="patch-date">October 5–7, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag perf">PERF</span><div class="item-text">Moving around the app feels snappier, and Timechain TV changes channels right away.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Pleb Shop is back, along with Wavlake, LNbeats, Twitch, Plebeian Market, Scarce City, Proof of Ink, and Conduit Market. PVP trivia battles work again.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Orange Tickets are actually orange. The home title wears a Beta tag.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Proof of Walk is paused, with a short note instead of a blank page. You can tip a player from their profile when they have a Lightning address.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-09-28">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Light the Candles</h2>
+        <div class="patch-date">September 28 – October 4, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The Bitcoin dashboard has a live candlestick chart, and the price moves as trades happen. The indicator tiles stay put while the numbers load.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Add a phone number or an authenticator app under Settings. The next sign-in asks for that code.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Edit your own Global Chat messages, up to twice. Buy several raffle entries at once. Lightning Mart adds a CLCT collectibles tab. Timechain TV picked up a big batch of videos, and Nacho's answers got sharper.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Raid bosses tell you how much damage an action deals. Quizzes, chat, tips, watch time, and streaks can all count toward the fight. An admin can pin one chat message for everyone.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Satoshi's Favor got easier, about 1 in 5,000 per hash. Coming back brings up chat and Satoshi's Favor sooner. Patch notes are linked from home, and Nacho is his usual brown again. Self-Custody includes a wallet safety guide.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Trivia and poll totals update as soon as you vote. The XP toast matches what you actually received.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-08-31">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Pleb Shop Moves In</h2>
+        <div class="patch-date">August 31 – September 1, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Lightning Mart leads with Pleb Shop and gives Plebeian Market, Scarce City, and Proof of Ink their own tabs, next to the stalls that were already there.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Reply under an article comment. Your real faction shows on your profile, and peers sit in a panel on the Account tab.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">YouTube videos in topics play again, and forum upvotes count. If a tip can't open a wallet, you can copy the Lightning address. Raffle winners get an @mention in chat.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho has new art, a quiet mode, and bouncier animations.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-08-17">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">The First Peer Request</h2>
+        <div class="patch-date">August 17–23, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Send a peer request, then accept, decline, or remove one. Peers show a mark on the leaderboard, get an easier path into DMs, and unlock peer badges as you add more friends.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Lightning Mart opens a Conduit Market tab. Beats search covers the whole catalog, including the artist name.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Satoshi's Favor odds moved to about 1 in 10,000 per hash. The all-time hash list shows when someone found their first hash, and Difficulty History is easier to read.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The peer button changes from Sending to Sent, and a tall profile card scrolls.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-08-03">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">A Thousand XP a Day</h2>
+        <div class="patch-date">August 3–9, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The daily XP cap is 1,000. Timechain TV and Beats comments have their own smaller daily caps, so one activity can't take the whole day.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Passing an exam and other big badges get a louder shout in GGs. Badge names in chat explain what you earned. When a Satoshi's Favor epoch ends, chat names the winners.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">You can remove a Lightning address from Sats settings. If an AI tool won't open inside the app, it opens in a new tab instead. The August raffle is ready in the Nook.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">Google sign-in sticks on iPhone. Spin, Predict, and Explore are still there when you head home.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-07-27">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Enter the Hash God</h2>
+        <div class="patch-date">July 27 – August 2, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The hasher leaderboard shows your best hash, blocks found, and when you started. Open it past the top 10. Hash God is the badge for 100,000 hashes during Satoshi's Favor.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Proof of Play adds a Sat Arcade tab, and RyRacer can launch from its own button. A country flag wears a New mark for its first days on the map.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Timechain TV picked up fresh videos from the channels it follows. The emoji picker has a Symbols tab. The current Satoshi's Favor difficulty row is marked so you can see which one you're in.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Learning Quest slides are bigger, and you can tap a picture to see it full screen. You can unblock someone from a DM.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-07-20">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Your Best Hash Lights Up</h2>
+        <div class="patch-date">July 20–26, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The floating miner shows each hash as it lands and highlights your best. A supercharged window wears a gold look while one tap counts as ten hashes.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Ask Nacho about the experience modes, Difficulty History, RyRacer, or a lesson. Quiz answers grade right away.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">A badge toast waits until the award actually sticks, so you don't celebrate one that didn't land.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-07-13">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Class Is in Session</h2>
+        <div class="patch-date">July 13–19, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Learning Quests are here: short Bitcoin lessons with pictures, a quiz, and sounds. Open them from Learn on your phone or a computer. The home intro video can tuck away.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Onboarding asks you to pick a pace: beginner, intermediate, or advanced. Home, the floating buttons, and Nacho's first tips follow that choice, and you can change it later in Settings.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Proof of Play adds RyRacer, a Bitcoin racing game. Learn and Explore buttons include a short description of what they open.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Tap a badge name in GGs to read what it means. Leaderboard prizes greet you with a toast and a notification when you sign in.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">The chat button opens reliably on a phone. Profile pictures show on the leaderboard and on profile cards.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-07-06">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">The Supercharged Window</h2>
+        <div class="patch-date">July 6–12, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Mine three Satoshi's Favor windows in a row and the next one is supercharged: one tap counts as ten hashes. Names on the Favor panels open that player's profile.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Add your country and browse a world map of the community. Nacho has a profile card with his story. A Profile Set of badges sits with the other collections.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Home has an FAQ. Chat tags like #sats, #quests, and #scholar jump you there. Proof of Play games can open full screen inside the app. Leaderboard search finds your real rank even when you're far down the list.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">The emoji picker is sorted into tabs, and badge collections can fold closed.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">GIF search works again in chat and DMs. The tip window stays above chat.</div></div>
+    </div>
+  </details>
+
+  <details class="patch" id="week-2026-06-28">
+    <summary class="patch-header">
+      <div style="flex:1;">
+        <h2 class="patch-title">Pick a Title</h2>
+        <div class="patch-date">June 28 – July 5, 2026</div>
+      </div>
+      <div class="patch-badge prev">Previous</div>
+    </summary>
+    <div class="patch-body">
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Earn titles from your biggest badges and equip one on your profile. Badge sets picked up new themes, earned badges glow, and Lucky and Unlucky miner badges track how your hashes go.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Hot Topics in the sidebar is a weekly Bitcoin reading list, credited to Nacho. A floating miner lets you hash for Satoshi's Favor without leaving what you're watching, including Timechain TV.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">More of what you already do pays an Orange Ticket, and the full list lives under Stats. Your first Nacho message of the day pays one too. The daily spin starts turning right away and stops on the prize you actually won. Charity totals update while you watch.</div></div>
+      <div class="item"><span class="tag feat">NEW</span><div class="item-text">Nacho's answers got a smarter brain, and the privacy notes say what that AI sees. The Streak-Sage raid boss takes a hit every time you reach another 7-day streak.</div></div>
+      <div class="item"><span class="tag fix">FIX</span><div class="item-text">@mentions point at the right person, including names with a space. Badge tooltips stay readable. Quest Hub fits above the bottom navigation on a phone.</div></div>
+    </div>
+  </details>
 
 </div>
 
 <footer>
-  Bitcoin Education Archive · <a href="https://bitcoineducation.quest">bitcoineducation.quest</a> · Built by Bitcoiners, for Bitcoiners 🟠
+  Bitcoin Education Archive · <a href="https://bitcoineducation.quest">bitcoineducation.quest</a> · <a href="/#privacy-choices">Your Privacy Choices</a> · Built by Bitcoiners, for Bitcoiners 🟠
 </footer>
+<script>
+(function(){
+  var VERSION_RE = /CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/;
+
+  function applyCurrentVersion(version) {
+    var el = document.getElementById('pnAppVersion');
+    var num = document.getElementById('pnAppVersionNum');
+    var v = String(version || '').trim();
+    if (!el || !num || !/^v\d+$/.test(v)) return;
+    num.textContent = v;
+    el.setAttribute('data-sw-cache', v);
+    el.hidden = false;
+  }
+
+  function applyEntryVersions() {
+    var patches = document.querySelectorAll('details.patch');
+    for (var i = 0; i < patches.length; i++) {
+      var d = patches[i];
+      var v = String(d.getAttribute('data-version') || '').trim();
+      var slot = d.querySelector('.patch-version');
+      if (!/^v\d+$/.test(v)) {
+        if (slot) { slot.textContent = ''; slot.hidden = true; }
+        continue;
+      }
+      if (!slot) {
+        var date = d.querySelector('.patch-date');
+        if (!date || !date.parentNode) continue;
+        slot = document.createElement('div');
+        slot.className = 'patch-version';
+        date.parentNode.insertBefore(slot, date.nextSibling);
+      }
+      slot.textContent = v;
+      slot.hidden = false;
+    }
+  }
+
+  function readUpcoming() {
+    if (Array.isArray(window.PN_UPCOMING)) return window.PN_UPCOMING;
+    var hook = document.getElementById('pnUpcomingList');
+    if (!hook) return [];
+    try {
+      var data = JSON.parse(hook.textContent || '[]');
+      return Array.isArray(data) ? data : [];
+    } catch (err) { return []; }
+  }
+
+  function itemText(item) {
+    if (typeof item === 'string') return item.trim();
+    if (item && typeof item.text === 'string') return item.text.trim();
+    return '';
+  }
+
+  function renderComingSoon() {
+    var box = document.getElementById('comingSoonPatch');
+    var body = document.getElementById('comingSoonBody');
+    var latest = document.querySelector('details.patch');
+    if (!box || !body) return;
+    if (latest && box.previousElementSibling !== latest) latest.after(box);
+    var items = readUpcoming().map(itemText).filter(Boolean);
+    body.textContent = '';
+    if (!items.length) { box.hidden = true; return; }
+    for (var i = 0; i < items.length; i++) {
+      var row = document.createElement('div');
+      row.className = 'item';
+      var tag = document.createElement('span');
+      tag.className = 'tag feat';
+      tag.textContent = 'SOON';
+      var text = document.createElement('div');
+      text.className = 'item-text';
+      text.textContent = items[i];
+      row.appendChild(tag);
+      row.appendChild(text);
+      body.appendChild(row);
+    }
+    box.hidden = false;
+  }
+
+  window._pnPatchNotes = {
+    applyCurrentVersion: applyCurrentVersion,
+    applyEntryVersions: applyEntryVersions,
+    renderComingSoon: renderComingSoon,
+    readUpcoming: readUpcoming
+  };
+
+  var hero = document.getElementById('pnAppVersion');
+  if (hero) applyCurrentVersion(hero.getAttribute('data-sw-cache') || '');
+  applyEntryVersions();
+  renderComingSoon();
+
+  if (typeof fetch === 'function') {
+    fetch('/sw.js', { cache: 'no-cache' }).then(function (res) {
+      return res && res.ok ? res.text() : '';
+    }).then(function (text) {
+      var match = String(text || '').match(VERSION_RE);
+      if (match) applyCurrentVersion(match[1]);
+    }).catch(function () {});
+  }
+})();
+</script>
+<script>
+(function(){
+  function openHash(){var id=decodeURIComponent(location.hash.slice(1));if(!id)return;var el=document.getElementById(id);var d=el&&el.closest('details');if(d){d.open=true;el.scrollIntoView();}}
+  openHash();window.addEventListener('hashchange',openHash);
+  var closed=[];
+  window.addEventListener('beforeprint',function(){closed=[].filter.call(document.querySelectorAll('details.patch:not([open])'),function(d){d.open=true;return true;});});
+  window.addEventListener('afterprint',function(){closed.forEach(function(d){d.open=false;});closed=[];});
+})();
+</script>
 </body>
 </html>
