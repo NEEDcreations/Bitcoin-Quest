@@ -194,6 +194,121 @@ const TYPES = {
         assert.ok(alerts.snippet('won 21 sats in 2026').indexOf('21 sats') !== -1);
     });
 
+
+    async function heldWorld(failDigest) {
+        const m = memDb();
+        const w = { m: m, sent: [], clock: Date.UTC(2027, 0, 4, 12, 10, 0) };
+        w.h = alerts.createReportAlerts({ db: m.db, nowMs: function () { return w.clock; }, sendMail: async function (msg) {
+            if (failDigest && msg.subject.indexOf('Report digest') === 0) { w.sent.push(msg); throw new Error('smtp down'); }
+            w.sent.push(msg);
+        } });
+        for (let i = 0; i < 8; i++) await w.h.onReportCreated(event('held_' + i, TYPES.profile));
+        return w;
+    }
+
+    await test('scheduled flush sends exactly one digest for a finished hour with no later report', async function () {
+        const empty = memDb();
+        const none = alerts.createReportAlerts({ db: empty.db, sendMail: async function () { throw new Error('unexpected mail'); } });
+        assert.deepStrictEqual(await none.flushDigest(), { sent: false, reason: 'none' });
+        assert.deepStrictEqual(empty.store, {});
+
+        const w = await heldWorld(false);
+        const before = Object.assign({}, w.m.store['report_alert_state/_global']);
+        assert.strictEqual((await w.h.flushDigest()).sent, false, 'current hour is not flushed');
+        assert.deepStrictEqual(w.m.store['report_alert_state/_global'], before);
+        assert.strictEqual(digests(w.sent).length, 0);
+
+        w.clock = Date.UTC(2027, 0, 4, 13, 0, 0);
+        assert.strictEqual((await w.h.flushDigest()).sent, true);
+        const d = digests(w.sent);
+        assert.strictEqual(d.length, 1);
+        assert.deepStrictEqual(d[0], alerts.buildDigestEmail(3, before.digestHour));
+        assert.strictEqual(d[0].to, 'info.603btc@gmail.com');
+        assert.strictEqual(d[0].subject, 'Report digest: 3 more reports');
+        assert.deepStrictEqual(w.m.store['report_alert_state/_global'], Object.assign({}, before, { digestSent: true }));
+        await w.h.flushDigest();
+        await w.h.onReportCreated(event('after_flush', TYPES.profile));
+        assert.strictEqual(digests(w.sent).length, 1);
+        assert.strictEqual(w.m.store['report_alert_state/_global'].digestCount, 1);
+
+        // The next hour's held report gets its own digest.
+        w.clock += 3 * 60 * 60 * 1000;
+        await w.h.flushDigest();
+        await w.h.flushDigest();
+        assert.strictEqual(digests(w.sent).length, 2);
+        assert.strictEqual(digests(w.sent)[1].subject, 'Report digest: 1 more report');
+    });
+
+    // Optimistic transactions: concurrent readers retry if any document changed.
+    function optimistic(m) {
+        const db = m.db;
+        return {
+            collection: db.collection,
+            runTransaction: async function (fn) {
+                for (let attempt = 0; attempt < 10; attempt++) {
+                    const reads = new Map();
+                    const writes = [];
+                    const get = function (p) { return m.store[p] === undefined ? undefined : JSON.stringify(m.store[p]); };
+                    await fn({
+                        get: async function (ref) {
+                            const d = m.store[ref.path];
+                            reads.set(ref.path, get(ref.path));
+                            const copy = d === undefined ? undefined : Object.assign({}, d);
+                            await new Promise(function (r) { setImmediate(r); });
+                            return { exists: copy !== undefined, data: function () { return copy; } };
+                        },
+                        set: function (ref, d) { writes.push([ref.path, d]); },
+                    });
+                    let conflict = false;
+                    reads.forEach(function (v, p) { if (get(p) !== v) conflict = true; });
+                    if (conflict) continue;
+                    writes.forEach(function (w) { m.store[w[0]] = Object.assign({}, w[1]); });
+                    return;
+                }
+                throw new Error('transaction conflicts');
+            },
+        };
+    }
+
+    await test('trigger and scheduled flush racing still send one digest', async function () {
+        for (const order of ['trigger first', 'schedule first']) {
+            const w = await heldWorld(false);
+            w.clock += 60 * 60 * 1000;
+            const db = optimistic(w.m);
+            const deps = { db: db, nowMs: function () { return w.clock; }, sendMail: async function (msg) { w.sent.push(msg); } };
+            const trigger = alerts.createReportAlerts(deps);
+            const schedule = alerts.createReportAlerts(deps);
+            const a = function () { return trigger.onReportCreated(event('race_report', TYPES.profile)); };
+            const b = function () { return schedule.flushDigest(); };
+            await Promise.all(order === 'trigger first' ? [a(), b()] : [b(), a()]);
+            assert.strictEqual(digests(w.sent).length, 1, order);
+            assert.strictEqual(digests(w.sent)[0].subject, 'Report digest: 3 more reports', order);
+        }
+    });
+
+    await test('a failed scheduled digest is not retried by either sender', async function () {
+        const w = await heldWorld(true);
+        w.clock += 60 * 60 * 1000;
+        assert.deepStrictEqual(await w.h.flushDigest(), { sent: false, reason: 'send_failed' });
+        await w.h.flushDigest();
+        await w.h.onReportCreated(event('after_failed_flush', TYPES.profile));
+        assert.strictEqual(digests(w.sent).length, 1);
+    });
+
+    await test('scheduled digest is exported with the same secrets and no retries', function () {
+        const fs = require('fs');
+        const path = require('path');
+        const idx = fs.readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');
+        const start = idx.indexOf('exports.flushReportDigest = onSchedule({');
+        assert.ok(start !== -1);
+        const block = idx.slice(start, idx.indexOf('\n});', start));
+        assert.ok(block.includes("schedule: '0 * * * *'"));
+        assert.ok(block.includes('secrets: [reportMailUser, reportMailPass]'));
+        assert.ok(block.includes('retryCount: 0'));
+        assert.ok(block.includes('reportAlerts.flushDigest()'));
+        assert.ok(!block.includes('onCall'));
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     if (failed) process.exit(1);
 })().catch(function (e) { console.error(e); process.exit(1); });
