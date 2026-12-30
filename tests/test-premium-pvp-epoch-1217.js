@@ -685,15 +685,46 @@ test('epoch: non-Premium cannot claim the Premium track; admins can', async func
     assert.strictEqual(out.embers, 20);
     assert.strictEqual(e.db.store.get('epoch_pass_claims/s1_2027_a1_1_premium').premiumVia, 'admin');
 });
-test('epoch: trial Premium gets Premium cosmetics but no Embers', async function () {
+test('epoch: trial Premium gets no Premium cosmetics (paid Premium only, Phil Dec 30) and no Embers', async function () {
     const trial = Object.assign({}, PREMIUM_ENT, { trialUntilMs: NOW + 86400000 });
     const db = makeDb(Object.assign(points('t1', 800, 4), { 'premium_entitlements/t1': trial }));
     const h = epoch.makeEpochPassHandlers({ db: db, admin: fakeAdmin, HttpsError: HttpsError, now: function () { return NOW; }, seasons: realSeasons() });
-    await rejects(h.claimEpochPassReward({ seasonId: 's1_2027', tier: 1, track: 'premium' }, ctx('t1')), 'failed-precondition', 'embers_unavailable');
-    const c = await h.claimEpochPassReward({ seasonId: 's1_2027', tier: 2, track: 'premium' }, ctx('t1'));
-    assert.strictEqual(c.reward.type, 'cosmetic');
-    assert.deepStrictEqual(db.store.get('users/t1').ownedCosmetics, ['epoch_s1_flair_genesis']);
+    await rejects(h.claimEpochPassReward({ seasonId: 's1_2027', tier: 1, track: 'premium' }, ctx('t1')), 'permission-denied', 'not_premium');
+    await rejects(h.claimEpochPassReward({ seasonId: 's1_2027', tier: 2, track: 'premium' }, ctx('t1')), 'permission-denied', 'not_premium');
+    assert.strictEqual((db.store.get('users/t1') || {}).ownedCosmetics, undefined);
+    const v = await h.getEpochPass({}, ctx('t1'));
+    assert.strictEqual(v.premium, false, 'trial: Premium track shown as locked');
 });
+
+test('Phil Dec 30 (A): trial and referral-week Premium cannot open private PvP rooms or claim Epoch Premium cosmetics; paid Premium can', async function () {
+    const trial = Object.assign({}, PREMIUM_ENT, { trialUntilMs: NOW + 86400000 });
+    const refWeek = Object.assign({}, PREMIUM_ENT, { referralWeekUntilMs: NOW + 86400000 });
+    const seed = Object.assign(points('tr', 800, 4), points('rw', 800, 4), points('pd', 800, 4), {
+        'premium_entitlements/tr': trial, 'premium_entitlements/rw': refWeek, 'premium_entitlements/pd': PREMIUM_ENT,
+    });
+    const e = roomEnv(seed);
+    await rejects(e.h.pvpRoomCreate({}, ctx('tr')), 'permission-denied', 'not_premium');
+    await rejects(e.h.pvpRoomCreate({}, ctx('rw')), 'permission-denied', 'not_premium');
+    assert.ok((await e.h.pvpRoomCreate({}, ctx('pd'))).roomId, 'paid Premium opens a room');
+    const peDb = makeDb(seed);
+    const pe = { db: peDb, h: epoch.makeEpochPassHandlers({ db: peDb, admin: fakeAdmin, HttpsError: HttpsError, now: function () { return NOW; }, seasons: realSeasons() }) };
+    await rejects(pe.h.claimEpochPassReward({ seasonId: 's1_2027', tier: 2, track: 'premium' }, ctx('tr')), 'permission-denied', 'not_premium');
+    await rejects(pe.h.claimEpochPassReward({ seasonId: 's1_2027', tier: 2, track: 'premium' }, ctx('rw')), 'permission-denied', 'not_premium');
+    assert.strictEqual((await pe.h.getEpochPass({}, ctx('rw'))).premium, false, 'referral week: Premium track locked');
+    const c = await pe.h.claimEpochPassReward({ seasonId: 's1_2027', tier: 2, track: 'premium' }, ctx('pd'));
+    assert.strictEqual(c.reward.type, 'cosmetic');
+    assert.strictEqual((await pe.h.getEpochPass({}, ctx('pd'))).premium, true);
+    // Trial and referral players can still claim the free track.
+    await pe.h.claimEpochPassReward({ seasonId: 's1_2027', tier: 1, track: 'free' }, ctx('tr'));
+});
+
+test('Phil Dec 30 (A): client disables Open a private room for trial / referral Premium and locks the Epoch Premium track from the server flag', function () {
+    const rooms = fs.readFileSync(path.join(root, 'pvp-private-rooms.js'), 'utf8');
+    assert.ok(rooms.includes("call('getPremiumStatus', {})"), 'rooms UI asks the server for perk eligibility');
+    assert.ok(/premiumPerks[^\n]*eligible/.test(rooms), 'rooms UI uses premiumPerks.eligible (paid-only perk check)');
+    assert.ok(rooms.includes('create.disabled = true'), 'create button disabled');
+});
+
 test('epoch: free track cosmetic for everyone; once only', async function () {
     const db = makeDb(points('f1', 800, 1));
     const h = epoch.makeEpochPassHandlers({ db: db, admin: fakeAdmin, HttpsError: HttpsError, now: function () { return NOW; }, seasons: realSeasons() });

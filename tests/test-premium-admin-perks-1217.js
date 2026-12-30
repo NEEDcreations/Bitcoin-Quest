@@ -570,7 +570,10 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
     const ACCESS = 'functions/src/premiumAccess.js';
     const ACCESS_USERS = ['functions/src/pvpPrivateRooms.js', 'functions/src/epochPass.js'];
     const STREAK_FLAIR = 'functions/src/premiumStreakFlair.js';
-    const STREAK_FLAIR_USERS = ['functions/src/streakBoard.js', 'functions/src/premium.js'];
+    // premiumAccess.js (Dec 30): private PvP rooms and Epoch Pass Premium rewards
+    // reuse perkStatus for the paid-only rule. Allowed only when premiumAccess.js
+    // itself is reached solely from pvpPrivateRooms.js / epochPass.js.
+    const STREAK_FLAIR_USERS = ['functions/src/streakBoard.js', 'functions/src/premium.js', 'functions/src/premiumAccess.js'];
     function streakFlairOnlyViaBoard(trail) {
         const from = via[STREAK_FLAIR] || [];
         if (!from.length) return false;
@@ -579,6 +582,10 @@ test('sats claims: payout and sats code never reads the admin perk helper or get
         return from.every(function (p) {
             if (STREAK_FLAIR_USERS.indexOf(p) === -1) return false;
             if (p === 'functions/src/premium.js') return true;
+            if (p === 'functions/src/premiumAccess.js') {
+                const paFrom = via[p] || [];
+                return paFrom.length > 0 && paFrom.every(function (ap) { return ACCESS_USERS.indexOf(ap) !== -1; });
+            }
             // streakBoard.js itself must have no sats writes and only be reached from onboardingApi.js
             const sbFrom = via[p] || [];
             return sbFrom.length > 0 && sbFrom.every(function (sp) {
