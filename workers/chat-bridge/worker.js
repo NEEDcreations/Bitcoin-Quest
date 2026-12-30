@@ -17,6 +17,7 @@ import beatsCensorMod from '../../beats-censor.js';
 var beatsCensor = (beatsCensorMod && beatsCensorMod.beatsCensor) || beatsCensorMod;
 // Same seed phrase detector as the app and Cloud Functions (CommonJS, bundled).
 import seedGuardMod from '../../seed-guard.js';
+import { handleAgentPost, makeFirestoreStore } from './agent-chat.js';
 var seedGuard = seedGuardMod;
 
 const TG_API = 'https://api.telegram.org/bot';
@@ -316,6 +317,10 @@ export default {
         }
         var result = await nachoDJCheck(env);
         return corsResponse(result);
+      }
+      // Approved AI agents post here (off unless AGENT_CHAT_ENABLED is "true").
+      if (url.pathname === '/webhook/agent') {
+        return handleAgentPost(request, env, { store: makeFirestoreStore(env, getAccessToken) });
       }
       if (url.pathname === '/health') {
         return corsResponse({ ok: true, ts: Date.now() });

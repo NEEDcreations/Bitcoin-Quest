@@ -152,6 +152,7 @@ function chatQualifies(msg) {
     if (msg.shadowbanned === true || msg.shadowBan === true || msg.isShadowbanned === true || msg.shadowBanned === true) return false;
     if (msg.uid === 'deleted') return false;
     if (msg.isNachoAuto === true || msg.isSystemPost === true || msg.source === 'telegram') return false;
+    if (msg.source === 'agent' || msg.isAgent === true) return false;
     if (isBotUid(msg.uid)) return false;
     const text = withoutRemovedLinks(extractSayHiText(msg));
     if (!text || !/\S/.test(text)) return false;

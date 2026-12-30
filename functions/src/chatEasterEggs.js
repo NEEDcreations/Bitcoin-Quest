@@ -61,6 +61,7 @@ function isEligibleMessage(data) {
     if (!data || typeof data.uid !== 'string' || !data.uid) return false;
     if (data.uid === 'nacho-bot' || data.uid === 'system' || data.uid === 'deleted') return false;
     if (data.source === 'telegram' || data.isNachoAuto === true || data.isGif === true) return false;
+    if (data.source === 'agent' || data.isAgent === true) return false;
     return true;
 }
 

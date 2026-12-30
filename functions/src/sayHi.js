@@ -147,7 +147,7 @@ function assessSayHiClaim(input) {
     const msg = src.message;
     if (!msg) return fail('no-message');
     if (!src.uid || msg.uid !== src.uid) return fail('not-owner');
-    if (msg.isNachoAuto === true || msg.isSystemPost === true || msg.uid === 'nacho-bot' || msg.uid === 'system' || msg.source === 'telegram') {
+    if (msg.isNachoAuto === true || msg.isSystemPost === true || msg.uid === 'nacho-bot' || msg.uid === 'system' || msg.source === 'telegram' || msg.source === 'agent' || msg.isAgent === true) {
         return fail('not-real');
     }
     if (src.claimedMessageId && src.messageId && src.claimedMessageId === src.messageId) {

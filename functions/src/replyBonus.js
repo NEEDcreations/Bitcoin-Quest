@@ -44,6 +44,7 @@ function isMirrorOrBot(msg) {
     if (!msg || typeof msg !== 'object') return true;
     if (msg.isNachoAuto === true || msg.isSystemPost === true) return true;
     if (msg.source === 'telegram') return true;
+    if (msg.source === 'agent' || msg.isAgent === true) return true;
     const id = msg.uid;
     if (!validUid(id)) return true;
     if (id === 'nacho' || id === 'nacho-bot' || id === 'nacho-dj' || id === 'system' || id === 'telegram' || id === 'bot') {
