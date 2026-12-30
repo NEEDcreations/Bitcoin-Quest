@@ -1,7 +1,7 @@
 // CIPHER sound toggle scope (Dec 30, 2026): the sound button on the Ciphers & Keys
-// tab (nookSoundToggle) must only mute CIPHER's own unlock sound. It must not flip
-// the app-wide btc_audio switch, which the Christmas music follows.
-// The gift modal's sound button keeps its app-wide behaviour.
+// tab (nookSoundToggle) and in the gift popup (giftSoundToggle) share one setting
+// that mutes only the gift chime and unlock sound. They must not flip the app-wide
+// btc_audio switch, which the Christmas music follows.
 // Run: node tests/test-cipher-sound-toggle-1230.js
 const assert = require('assert');
 const fs = require('fs');
@@ -30,7 +30,7 @@ function MockGain() {
 }
 MockGain.prototype.connect = function () {};
 MockGain.prototype.disconnect = function () {};
-function MockOsc(ctx) { this.ctx = ctx; this.frequency = { value: 0 }; this._bqStopped = false; }
+function MockOsc(ctx) { this.ctx = ctx; this.frequency = new MockParam(); this._bqStopped = false; }
 MockOsc.prototype.connect = function () {};
 MockOsc.prototype.start = function () { this.ctx.started++; };
 MockOsc.prototype.stop = function () { this._bqStopped = true; };
@@ -136,13 +136,13 @@ test('CIPHER toggle off does not write the app-wide sound setting', function () 
     assert.strictEqual(env.seasonal.melodyMuted(), false, 'Christmas music stays unmuted');
 });
 
-test('CIPHER toggle off mutes the CIPHER unlock sound only', function () {
+test('CIPHER toggle off mutes the shared gift and CIPHER sounds', function () {
     const env = makeEnv();
     const nook = button(env, 'nookSoundToggle');
     assert.ok(unlockOscillators(env) > 0, 'unlock sound plays before');
     env.t.toggle(nook);
     assert.strictEqual(unlockOscillators(env), 0, 'unlock sound muted after CIPHER toggle off');
-    assert.ok(giftOscillators(env) > 0, 'gift chime still plays');
+    assert.strictEqual(giftOscillators(env), 0, 'gift chime muted by the shared setting');
     env.t.toggle(nook);
     assert.ok(/Sound on/.test(nook.textContent), 'CIPHER button reads on again');
     assert.ok(unlockOscillators(env) > 0, 'unlock sound plays again');
@@ -177,25 +177,90 @@ test('app-wide sound off still mutes CIPHER sounds (site-wide mute intact)', fun
     assert.ok(/Sound off/.test(button(env, 'nookSoundToggle').textContent));
 });
 
-test('gift modal sound button still toggles app-wide sound', function () {
-    const env = makeEnv();
+test('gift modal sound button mutes gift sounds without muting Christmas music', function () {
+    const env = makeEnv({ btc_audio: 'true' });
     const gift = button(env, 'giftSoundToggle');
+    const writes = [];
+    const setItem = env.sandbox.localStorage.setItem;
+    const removeItem = env.sandbox.localStorage.removeItem;
+    env.sandbox.localStorage.setItem = function (k, v) { writes.push(k); return setItem(k, v); };
+    env.sandbox.localStorage.removeItem = function (k) { writes.push(k); return removeItem(k); };
+    assert.strictEqual(giftOscillators(env), 3, 'gift chime plays before');
+    assert.strictEqual(unlockOscillators(env), 2, 'unlock sound plays before');
+
     env.t.toggle(gift);
-    assert.strictEqual(env.sandbox.toggleCalls, 1, 'gift button still calls toggleAudio');
-    assert.strictEqual(env.store.btc_audio, 'false');
+    assert.deepStrictEqual(writes, ['bq_cipher_sound'], 'only the shared gift and CIPHER setting is written');
+    assert.strictEqual(env.sandbox.toggleCalls, 0, 'toggleAudio not called');
+    assert.strictEqual(env.store.btc_audio, 'true', 'btc_audio untouched');
+    assert.strictEqual(env.sandbox.audioEnabled, true, 'window.audioEnabled untouched');
+    assert.strictEqual(env.store.bq_cipher_sound, 'false');
+    assert.strictEqual(env.seasonal.appAudioOff(), false);
+    assert.strictEqual(env.seasonal.melodyMuted(), false, 'Christmas music stays unmuted');
+    assert.strictEqual(giftOscillators(env), 0, 'gift chime muted');
+    assert.strictEqual(unlockOscillators(env), 0, 'unlock sound muted');
     assert.ok(/Sound off/.test(gift.textContent));
+    assert.strictEqual(gift.attrs['aria-pressed'], 'false');
+
+    env.t.toggle(gift);
+    assert.deepStrictEqual(writes, ['bq_cipher_sound', 'bq_cipher_sound']);
+    assert.strictEqual(env.store.btc_audio, 'true');
+    assert.strictEqual(env.sandbox.toggleCalls, 0);
+    assert.strictEqual(env.seasonal.melodyMuted(), false);
+    assert.strictEqual(giftOscillators(env), 3, 'gift chime plays again');
+    assert.strictEqual(unlockOscillators(env), 2, 'unlock sound plays again');
+    assert.ok(/Sound on/.test(gift.textContent));
+    assert.strictEqual(gift.attrs['aria-pressed'], 'true');
 });
 
-test('gift modal toggle repaints the CIPHER button with the CIPHER setting', function () {
+test('gift and CIPHER buttons keep their displayed state in sync', function () {
     const env = makeEnv();
     const nook = button(env, 'nookSoundToggle');
-    env.t.toggle(nook);
-    env.store.btc_audio = 'false';
-    env.sandbox.audioEnabled = false;
     const gift = button(env, 'giftSoundToggle');
-    env.t.toggle(gift); // app sound back on
-    assert.strictEqual(env.store.btc_audio, 'true');
-    assert.ok(/Sound off/.test(nook.textContent), 'CIPHER button keeps its own off setting');
+    function check(on) {
+        assert.strictEqual(gift.textContent, nook.textContent);
+        assert.strictEqual(gift.attrs['aria-pressed'], String(on));
+        assert.strictEqual(nook.attrs['aria-pressed'], String(on));
+        assert.ok((on ? /Sound on/ : /Sound off/).test(gift.textContent));
+    }
+    check(true);
+    env.t.toggle(gift);
+    check(false);
+    env.t.toggle(nook);
+    check(true);
+    env.t.toggle(nook);
+    check(false);
+    assert.ok(/Sound off/.test(button(makeEnv(env.store), 'giftSoundToggle').textContent), 'persists after reload');
+    env.t.toggle(gift);
+    check(true);
+    assert.strictEqual(env.store.btc_audio, undefined, 'default btc_audio stays unset');
+});
+
+test('app-wide sound off silences gift and CIPHER sounds in both directions', function () {
+    const env = makeEnv({ btc_audio: 'false' });
+    const gift = button(env, 'giftSoundToggle');
+    const nook = button(env, 'nookSoundToggle');
+    for (let i = 0; i < 3; i++) {
+        assert.strictEqual(giftOscillators(env), 0);
+        assert.strictEqual(unlockOscillators(env), 0);
+        assert.ok(/Sound off/.test(gift.textContent));
+        assert.strictEqual(gift.textContent, nook.textContent);
+        env.t.toggle(gift);
+        assert.strictEqual(env.store.btc_audio, 'false');
+        assert.strictEqual(env.sandbox.audioEnabled, false);
+        assert.strictEqual(env.sandbox.toggleCalls, 0);
+        assert.strictEqual(env.seasonal.melodyMuted(), true);
+    }
+});
+
+test('gift button never changes app-wide sound when its toggle function is unavailable', function () {
+    const env = makeEnv();
+    delete env.sandbox.toggleAudio;
+    const gift = button(env, 'giftSoundToggle');
+    env.t.toggle(gift);
+    assert.strictEqual(env.store.btc_audio, undefined);
+    assert.strictEqual(env.sandbox.audioEnabled, true);
+    assert.strictEqual(env.seasonal.melodyMuted(), false);
+    assert.strictEqual(giftOscillators(env), 0);
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
