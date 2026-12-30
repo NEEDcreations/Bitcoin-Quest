@@ -501,13 +501,13 @@
       "text": "Bitcoin data toolkit\nsuite: \napp: \napi:",
       "link": "http://bitcoinresearchkit.org",
       "imgs": [
-        "images/discord-may2026/discord_019_0.jpg"
+        "images/discord-may2026/1493980066017972224_0.png"
       ]
     },
     {
       "text": "Tools\n\n• StackFreedom.io → find out how much Bitcoin you need to escape the rat race\n\n• SatChek.com → see if what you are buying today is worth the sats you are giving up tomorrow\n\n• StackSim.vercel.app → estimate future supply shock from global DCA stackers",
       "imgs": [
-        "images/discord-may2026/discord_022_0.jpg"
+        "images/discord-may2026/1494195770239352904_0.png"
       ]
     },
     {
@@ -520,7 +520,10 @@
     },
     {
       "text": "Self hosted VPN (tools)",
-      "link": "https://mynymbox.io/"
+      "link": "https://mynymbox.io/",
+      "imgs": [
+        "images/discord-aug2026/discord_002_0.png"
+      ]
     },
     {
       "text": "dashboard of network stats, hardware (mining) stats, simulations and stock data https://elektronics.dev/\nmade by https://x.com/alphazeta",
@@ -536,7 +539,10 @@
     },
     {
       "text": "Rizful bitcoin and lightning service",
-      "link": "https://rizful.com/"
+      "link": "https://rizful.com/",
+      "imgs": [
+        "images/discord-aug2026/discord_020_0.png"
+      ]
     },
     {
       "text": "URL scanner to see where a URL ends up (tool) https://urlscan.io",
@@ -544,7 +550,10 @@
     },
     {
       "text": "Bitcoin collection /collectors website",
-      "link": "https://www.bitcoinforcollectors.com/homepage"
+      "link": "https://www.bitcoinforcollectors.com/homepage",
+      "imgs": [
+        "images/discord-aug2026/discord_037_0.png"
+      ]
     },
     {
       "text": "Bitcoin Price war simulations \nhttps://bitcoin-battlefield.pages.dev/\nhttps://bitcoin-warfront.vercel.app/\nhttps://btcbattle.netlify.app/\n\nSource of people creating them \nhttps://x.com/i/status/2075399122316558693",

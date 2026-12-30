@@ -188,7 +188,8 @@ function decideBirthdayAward(input) {
     const authCreated = toMillis(src.authCreatedMs);
     if (!authCreated && !(tomb && Number(tomb.ageDays) > 0)) return none('age-unknown');
     const authAgeDays = authCreated ? Math.floor((src.nowMs - authCreated) / DAY_MS) : 0;
-    const ageDays = accountTombstone.effectiveAgeDays(authAgeDays, tomb);
+    // accountTombstone.effectiveAgeDays was removed as unused (e95ba843d); same rule inline.
+    const ageDays = Math.max(Number(authAgeDays) || 0, tomb ? (Number(tomb.ageDays) || 0) : 0);
     if (ageDays < 30) return none('account-too-new');
     if (setAt > nyMidnightMs(ny) - MIN_ON_FILE_MS) return none('on-file-too-short');
     if (src.tombstoneUnknown === true) return none('tombstone-unknown');

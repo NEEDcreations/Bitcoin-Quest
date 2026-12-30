@@ -418,7 +418,7 @@ queue.push(test('qualified players are non-anon, non-banned accounts with 2140+ 
     assert.ok(payload.counts.quest_1 > payload.qualifiedUsers);
     assert.ok((payload.qualifiedCounts.quest_1 / payload.qualifiedUsers) <= 1);
     assert.deepStrictEqual(Object.keys(payload).sort(), [
-        'activeUsers30d', 'catalogVersion', 'counts', 'qualifiedCounts', 'qualifiedUsers', 'totalUsers', 'updatedAt',
+        'activeUsers30d', 'catalogVersion', 'counts', 'qualifiedBadgeCountHist', 'qualifiedCounts', 'qualifiedUsers', 'totalUsers', 'updatedAt',
     ]);
     const packed = JSON.stringify(payload);
     assert.ok(packed.indexOf('members_') === -1);

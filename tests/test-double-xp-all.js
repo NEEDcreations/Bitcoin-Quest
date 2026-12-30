@@ -172,15 +172,16 @@ test('a legacy doubled client integer resolves to the base and is doubled once',
     assert.strictEqual(streak.ok, true);
     assert.strictEqual(streak.xp, 25);
     assert.strictEqual(streak.requiresDoubleXp, true);
-    const on = awardActions.applyAward({ users: {} }, 'u', { action: '🔥 7-day chat streak!', pts: 50 }, { doubleXpActive: true, now: NOW });
+    const streakMem = () => ({ users: { u: { chatXpStreak: 7 }, u2: { chatXpStreak: 7 }, u3: { chatXpStreak: 7 }, u4: { chatXpStreak: 7 } } });
+    const on = awardActions.applyAward(streakMem(), 'u', { action: '🔥 7-day chat streak!', pts: 50 }, { doubleXpActive: true, now: NOW });
     assert.strictEqual(on.success, true);
     assert.strictEqual(on.awarded, 50);
-    const off = awardActions.applyAward({ users: {} }, 'u2', { action: '🔥 7-day chat streak!', pts: 50 }, { now: NOW });
+    const off = awardActions.applyAward(streakMem(), 'u2', { action: '🔥 7-day chat streak!', pts: 50 }, { now: NOW });
     assert.strictEqual(off.success, false);
     assert.strictEqual(off.awarded, 0);
-    const baseOn = awardActions.applyAward({ users: {} }, 'u3', { action: '🔥 7-day chat streak!', pts: 25 }, { doubleXpActive: true, now: NOW });
+    const baseOn = awardActions.applyAward(streakMem(), 'u3', { action: '🔥 7-day chat streak!', pts: 25 }, { doubleXpActive: true, now: NOW });
     assert.strictEqual(baseOn.awarded, 50);
-    const baseOff = awardActions.applyAward({ users: {} }, 'u4', { action: '🔥 7-day chat streak!', pts: 25 }, { now: NOW });
+    const baseOff = awardActions.applyAward(streakMem(), 'u4', { action: '🔥 7-day chat streak!', pts: 25 }, { now: NOW });
     assert.strictEqual(baseOff.awarded, 25);
 });
 
@@ -202,8 +203,9 @@ test('hostile pts are rejected with Double XP on and off', () => {
         assert.strictEqual(streak.success, false);
         assert.strictEqual(streak.awarded, 0);
     });
-    const beatsOff = awardActions.applyAward({ users: {} }, 'b', { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 1e3 }, { now: NOW });
-    const beatsOn = awardActions.applyAward({ users: {} }, 'b2', { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 1e3 }, { doubleXpActive: true, now: NOW });
+    const beatsProof = (uid) => ({ now: NOW, proof: { docOwner: uid, createdAt: NOW } });
+    const beatsOff = awardActions.applyAward({ users: {} }, 'b', { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 1e3, trackId: 'tb' }, beatsProof('b'));
+    const beatsOn = awardActions.applyAward({ users: {} }, 'b2', { action: 'Uploaded a track to Bitcoin Beats! 🎵', pts: 1e3, trackId: 'tb2' }, Object.assign({ doubleXpActive: true }, beatsProof('b2')));
     assert.strictEqual(beatsOff.awarded, 50);
     assert.strictEqual(beatsOn.awarded, 100);
 });
