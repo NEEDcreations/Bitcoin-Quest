@@ -123,6 +123,7 @@ const TESTS = [
     { name: 'Daily streak leaderboard', file: 'test-streak-board.js' },
     { name: 'Outage streak restore', file: 'test-outage-streak-restore.js' },
     { name: 'Quest leaderboard', file: 'test-quest-leaderboard.js' },
+    { name: 'XP failure text', file: 'test-xp-failure-text.js' },
     { name: 'Timechain TV Presence', file: 'test-tctv-presence.js' },
     { name: 'Scaling counters', file: 'test-scaling-counters.js' },
     { name: 'Timechain TV Leave', file: 'test-tctv-leave.js' },

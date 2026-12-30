@@ -39,7 +39,9 @@
     function noteScriptFailure(err) {
         if (window._btcRecaptchaFailed) return;
         var blob = String((err && err.code) || '') + ' ' + String((err && err.message) || '');
-        if (blob.indexOf('recaptcha') !== -1) window._btcRecaptchaFailed = true;
+        // Sticky only when the script never loaded. A loaded script that times
+        // out once is tried again on the next protected call.
+        if (blob.indexOf('recaptcha') !== -1 && typeof window.grecaptcha === 'undefined') window._btcRecaptchaFailed = true;
     }
 
     function ensureInner() {
