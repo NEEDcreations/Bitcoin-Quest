@@ -13,7 +13,7 @@
     window._bqPvpRooms = true;
 
     // Must match the pvp.js pin in index.html (tests/test-premium-perks.js).
-    var PVP_SRC = 'pvp.js?v=20261230_v2898';
+    var PVP_SRC = 'pvp.js?v=20261230_v2902';
     var REASONS = [['spam', 'Spam'], ['scam', 'Scam'], ['harassment', 'Harassment'], ['inappropriate', 'Inappropriate'], ['impersonation', 'Impersonation'], ['cheating', 'Cheating'], ['other', 'Other']];
     var state = { roomId: null, room: null, unsubRoom: null, unsubMsgs: null };
 
