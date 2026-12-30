@@ -384,7 +384,7 @@ test('browser: host picks Ranked/Unranked (default Unranked), room shows the bad
         await page.evaluate(function () { Array.from(document.querySelectorAll('button')).find(function (b) { return b.textContent === 'Open a private room'; }).click(); });
         await page.waitForSelector('.bqRoomModeBadge');
         let calls = await page.evaluate('window.__calls');
-        assert.deepStrictEqual(calls[0], { name: 'pvpRoomCreate', data: { ranked: true } });
+        assert.deepStrictEqual(calls.find(function (c) { return c.name === 'pvpRoomCreate'; }), { name: 'pvpRoomCreate', data: { ranked: true } });
         assert.strictEqual(await page.$eval('.bqRoomModeBadge', function (n) { return n.getAttribute('data-mode'); }), 'ranked');
         assert.ok(await page.$('.bqRoomModeSwitch'), 'host sees the switch');
         assert.ok(await page.$('.bqRoomAgreeBtn'), 'ranked room asks the player to agree');
