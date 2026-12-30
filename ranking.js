@@ -6247,7 +6247,7 @@ async function awardPoints(pts, reason, channelId, tickets, streakFreezes, badge
         }
         var _ptsMsg = String((e && e.message) || '');
         if (typeof showToast === 'function' && !e.mfaCancelled && _ptsMsg.indexOf(MFA_EARN_CANCEL_MSG) === -1) {
-            showToast('⏳ XP will sync when connection restores');
+            showToast(awardFailureText(e), 6000);
         }
         // Re-throw so callers (.then/.catch in badges.js) can roll back on network failure.
         throw e;
@@ -6258,6 +6258,17 @@ async function awardPoints(pts, reason, channelId, tickets, streakFreezes, badge
     refreshLeaderboardIfOpen();
     if (typeof nachoOnPoints === 'function') nachoOnPoints(pts);
     return result; // Return CF result so callers can check success/failure
+}
+
+// Toast for a failed awardPoints. Nothing is queued on the device, so it never
+// promises a later sync. When the server refused the call, the XP was not
+// saved. When no answer came back, the server may still have saved it.
+function awardFailureText(err) {
+    var refused = ['unauthenticated', 'permission-denied', 'failed-precondition', 'invalid-argument', 'resource-exhausted', 'not-found', 'mfa-required', 'app-check-unavailable'];
+    if (refused.indexOf(mfaErrorCode(err)) !== -1 || mfaIsAppCheckError(err)) {
+        return 'That XP was not saved. Refresh the page and try again.';
+    }
+    return 'We could not confirm that XP was saved. Check your connection, then refresh to see your total.';
 }
 
 // Helper: smart toast throttling for point awards
