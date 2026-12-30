@@ -64,6 +64,7 @@ const SCAN_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    faction_chat: ['text', 'replyToText'],
 });
 // The cross-message window reads the sender's own words only (a reply quote is
 // someone else's text and is checked on its own by scanFields).
@@ -78,10 +79,13 @@ const WINDOW_FIELDS = Object.freeze({
     notification: ['message'],
     bio: ['bio'],
     artist_bio: ['bio'],
+    faction_chat: ['text'],
 });
 // One split window per sender across these channels: a phrase started in
 // global chat and finished in a GGs post is one run.
-const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat' });
+// Faction chat shares the global chat window too, so a phrase split between
+// global chat and a faction chat is one run.
+const WINDOW_GROUP = Object.freeze({ announcements: 'global_chat', faction_chat: 'global_chat' });
 // DM uses LOCK_DM_RECIPIENT. Marketplace seller lock is LOCK_MARKET_SELLER.
 const PAIR_CHANNELS = Object.freeze({ dm: true });
 const SURFACE_LABEL = Object.freeze({
@@ -95,6 +99,7 @@ const SURFACE_LABEL = Object.freeze({
     notification: 'a notification',
     bio: 'a profile bio',
     artist_bio: 'an artist bio',
+    faction_chat: 'faction chat',
 });
 const UID_RE = /^[A-Za-z0-9:_-]{4,128}$/;
 const DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
@@ -407,11 +412,14 @@ function makeSeedGuardServer(deps) {
     // original no longer has its words, and the client quotes a hidden message
     // as the blocked placeholder, so seed words quoted "from" a hidden message
     // are the sender's own text.
-    async function quoteIsGenuine(data) {
+    // quoteParent: the collection the reply points into (faction chats pass
+    // their own messages collection; everything else is global chat).
+    async function quoteIsGenuine(data, quoteParent) {
         const replyTo = data && typeof data.replyTo === 'string' ? data.replyTo : '';
         if (!/^[A-Za-z0-9_-]{8,128}$/.test(replyTo)) return false;
         try {
-            const snap = await db.collection('global_chat').doc(replyTo).get();
+            const parent = quoteParent || db.collection('global_chat');
+            const snap = await parent.doc(replyTo).get();
             if (!snap.exists) return false;
             const orig = snap.data() || {};
             if (orig.seedBlocked === true) return false;
@@ -520,6 +528,7 @@ function makeSeedGuardServer(deps) {
     const DELETE_POST = Object.freeze({
         global_chat: true, announcements: true, dm: true, forum_post: true, forum_reply: true,
         marketplace: true, marketplace_message: true, notification: true,
+        faction_chat: true,
     });
 
     function isMissingDoc(e) {
@@ -530,7 +539,38 @@ function makeSeedGuardServer(deps) {
     // Last-resort hide when a delete cannot finish yet (a preview cleanup
     // still needs the document, or the delete itself failed). The words are
     // replaced so a retry can see seedBlocked and finish the real delete.
+    // Faction chat: the admin copy (no text) and the delete go in one batch.
+    // Returns true when it handled the path.
+    async function seedCopyBeforeHide(path) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
+        const fc = require('./factionChats');
+        if (typeof fc.recordSeedHidden === 'function') await fc.recordSeedHidden(db, path, now());
+    }
+
+    async function seedCopyInstead(path) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return false;
+        const fc = require('./factionChats');
+        if (typeof fc.recordSeedRemoval !== 'function') return false;
+        return fc.recordSeedRemoval(db, path, now());
+    }
+
+    // Adds the no-text admin copy of a faction chat message to the batch that
+    // deletes it, so the copy and the delete commit together.
+    async function addSeedCopy(batch, path, fallback) {
+        if (!/^faction_chats\/[^/]+\/messages\/[^/]+$/.test(String(path || ''))) return;
+        const fc = require('./factionChats');
+        if (typeof fc.buildSeedCopy !== 'function') return;
+        let m = fallback || {};
+        try {
+            const snap = await db.doc(path).get();
+            if (snap && snap.exists) m = snap.data() || {};
+        } catch (e) { /* use the event data */ }
+        const c = fc.buildSeedCopy(path, m, now());
+        if (c) batch.set(db.collection(fc.DELETED_COPIES).doc(c.id), c.doc);
+    }
+
     async function hideDoc(channel, ctx, path, docData) {
+        try { await seedCopyBeforeHide(path); } catch (e) { return e; }
         const fields = SCAN_FIELDS[channel] || ['text'];
         const d = docData || {};
         const patch = {};
@@ -557,6 +597,7 @@ function makeSeedGuardServer(deps) {
     async function dropOne(channel, ctx, path) {
         try {
             if (DELETE_POST[channel]) {
+                if (await seedCopyInstead(path)) return null;
                 await db.doc(path).delete();
                 return null;
             }
@@ -638,7 +679,7 @@ function makeSeedGuardServer(deps) {
             const p = list[i];
             try {
                 if (DELETE_POST[channel]) {
-                    await db.doc(p).delete();
+                    if (!(await seedCopyInstead(p))) await db.doc(p).delete();
                 } else if (channel === 'bio' || channel === 'artist_bio') {
                     await db.doc(p).update({ [writeFieldName(ctx, 'bio')]: '' });
                 }
@@ -649,6 +690,17 @@ function makeSeedGuardServer(deps) {
             }
         }
         return firstError;
+    }
+
+    // A removed or hidden faction chat message must not stay visible through
+    // its pin copy or the quotes on replies. Runs after every drop, including
+    // repeats, and is safe to run twice. A failure is thrown so the retry
+    // finishes it. Only faction chat message paths are touched.
+    async function scrubFactionCopies(channel, paths) {
+        if (channel !== 'faction_chat' && channel !== 'global_chat' && channel !== 'announcements') return;
+        const list = (paths || []).filter(function (p) { return typeof p === 'string' && p; });
+        if (!list.length) return;
+        await require('./factionChats').scrubRemovedPaths(db, list);
     }
 
     // ctx: { channel: 'global_chat'|'dm'|'dm_preview', ref, data, senderUid,
@@ -692,7 +744,7 @@ function makeSeedGuardServer(deps) {
         }
 
         const quotedOnly = scan.hits.length > 0 && scan.hits.every(function (f) { return f === 'replyToText'; })
-            && await quoteIsGenuine(data);
+            && await quoteIsGenuine(data, ctx.quoteParent);
 
         // Delete as soon as the phrase is detected, before the lock and the
         // admin alert. Single message: the incident row and the delete (or
@@ -720,7 +772,10 @@ function makeSeedGuardServer(deps) {
                 createdAtMs: now(),
             };
             const batch = db.batch();
-            if (DELETE_POST[channel]) batch.delete(ctx.ref);
+            if (DELETE_POST[channel]) {
+                await addSeedCopy(batch, ctx.ref.path, data);
+                batch.delete(ctx.ref);
+            }
             else if (channel === 'bio' || channel === 'artist_bio') {
                 batch.update(ctx.ref, { [writeFieldName(ctx, 'bio')]: '' });
             }
@@ -760,6 +815,7 @@ function makeSeedGuardServer(deps) {
         if (inc.locksDone && inc.alerted) {
             const removeError = await removePosted(channel, ctx, postedPaths(inc, ctx, windowInfo));
             if (removeError || dropError) throw removeError || dropError;
+            await scrubFactionCopies(channel, postedPaths(inc, ctx, windowInfo));
             return { hit: true, redacted: true, removed: true, repeat: true };
         }
         // The event no longer carries the phrase (already deleted, or hidden
@@ -771,6 +827,9 @@ function makeSeedGuardServer(deps) {
         // A post still stored, or a preview that must be cleaned before that
         // post can be deleted: retry before locking or alerting.
         if (dropHeld) throw dropError || new Error('seed phrase post still stored');
+        if (scan.hits.length || windowInfo) {
+            await scrubFactionCopies(channel, windowInfo ? windowInfo.refs : postedPaths(inc, ctx, null));
+        }
 
         const senderUid = inc.senderUid;
         const recipientUid = inc.recipientUid;

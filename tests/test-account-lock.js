@@ -86,6 +86,12 @@ function makeDb(seed, dbOpts) {
     function coll(name) {
         return {
             doc: function (id) { return ref(name + '/' + (id || ('auto' + (++auto)))); },
+            get: async function () {
+                const docs = Object.keys(store).filter(function (p) {
+                    return p.indexOf(name + '/') === 0 && p.split('/').length === name.split('/').length + 1;
+                }).map(snap);
+                return { size: docs.length, docs: docs, forEach: function (fn) { docs.forEach(fn); } };
+            },
             add: async function (data) { const r = ref(name + '/auto' + (++auto)); write(r.path, data, false); return r; },
             where: function (f, op, val) {
                 return { limit: function () { return { get: async function () {
@@ -404,6 +410,115 @@ function noSeedAnywhere(store) {
         assert.ok(w.db.store['account_locks/bobUid0002']);
         assert.ok(!w.db.store['seed_guard_windows/announcements_bobUid0002']);
         noSeedAnywhere(w.db.store);
+    });
+
+    await test('faction chat seed: message removed, sender locked, incident filed', async function () {
+        const w = world({ seed: { 'faction_chats/cyber_hornets/messages/f1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 } } });
+        const ref = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages').doc('f1');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: ref, data: w.db.store['faction_chats/cyber_hornets/messages/f1'], senderUid: 'bobUid0002', ids: ['cyber_hornets', 'f1'] });
+        assert.ok(!w.db.store['faction_chats/cyber_hornets/messages/f1'], 'deleted');
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        const inc = w.db.store['security_incidents/seed_faction_chat_cyber_hornets_f1'];
+        assert.ok(inc, 'incident row');
+        assert.strictEqual(inc.wordCount, 24);
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('faction chat seed removal clears the pin and labels reply quotes on the removed message', async function () {
+        const HBp = 'faction_chats/cyber_hornets';
+        const w = world({ seed: {
+            'faction_chats/cyber_hornets/messages/f1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 },
+            'faction_chats/cyber_hornets/messages/r1': { uid: 'aliceUid01', name: 'alice_wonder', text: 'wow', replyTo: 'f1', replyToName: 'crewman_stencil', replyToText: 'quoted words' },
+            'faction_chats/cyber_hornets/messages/r2': { uid: 'aliceUid01', name: 'alice_wonder', text: 'other', replyTo: 'zz', replyToName: 'someone', replyToText: 'keep me' },
+            'faction_chats/cyber_hornets': { pin: { msgId: 'f1', uid: 'bobUid0002', name: 'crewman_stencil', text: 'pinned words' } },
+        } });
+        const ref = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages').doc('f1');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: ref, data: w.db.store[HBp + '/messages/f1'], senderUid: 'bobUid0002', ids: ['cyber_hornets', 'f1'] });
+        assert.ok(!w.db.store[HBp + '/messages/f1'], 'deleted');
+        assert.ok(!w.db.store[HBp].pin, 'pin cleared');
+        assert.strictEqual(w.db.store[HBp + '/messages/r1'].replyToText, '[removed]');
+        assert.strictEqual(w.db.store[HBp + '/messages/r1'].replyToName, '[removed]');
+        assert.strictEqual(w.db.store[HBp + '/messages/r2'].replyToText, 'keep me', 'reply to another message kept');
+        assert.strictEqual(JSON.stringify(w.db.store[HBp]).indexOf('pinned words'), -1, 'pin copy gone');
+    });
+
+    await test('faction chat seed removal leaves a pin of a different message alone', async function () {
+        const HBp = 'faction_chats/cyber_hornets';
+        const w = world({ seed: {
+            'faction_chats/cyber_hornets/messages/f1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 },
+            'faction_chats/cyber_hornets': { pin: { msgId: 'other1', name: 'alice_wonder', text: 'keep pin' } },
+        } });
+        const ref = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages').doc('f1');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: ref, data: w.db.store[HBp + '/messages/f1'], senderUid: 'bobUid0002', ids: ['cyber_hornets', 'f1'] });
+        assert.strictEqual(w.db.store[HBp].pin.msgId, 'other1');
+    });
+
+    await test('split phrase across global chat and a faction chat: the faction pin and quotes are cleaned too', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2027, 0, 4, 21, 50);
+        const BGp = 'faction_chats/honey_badgers';
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'faction_chats/honey_badgers/messages/f2': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: w12.slice(6).join(' ') },
+            'faction_chats/honey_badgers/messages/r9': { uid: 'aliceUid01', name: 'alice_wonder', text: 'reply', replyTo: 'f2', replyToName: 'crewman_stencil', replyToText: 'quoted half' },
+            'faction_chats/honey_badgers': { pin: { msgId: 'f2', name: 'crewman_stencil', text: 'pinned half' } },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        const fref = w.db.collection('faction_chats').doc('honey_badgers').collection('messages').doc('f2');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: fref, data: w.db.store[BGp + '/messages/f2'], senderUid: 'bobUid0002', ids: ['honey_badgers', 'f2'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store[BGp + '/messages/f2']);
+        assert.ok(!w.db.store[BGp].pin, 'pin cleared');
+        assert.strictEqual(w.db.store[BGp + '/messages/r9'].replyToText, '[removed]');
+    });
+
+    await test('split phrase that ends in global chat still cleans the faction chat pin and quotes', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2027, 0, 4, 21, 50);
+        const BGp = 'faction_chats/honey_badgers';
+        const w = world({ seed: {
+            'faction_chats/honey_badgers/messages/f2': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: w12.slice(0, 6).join(' '), atMs: t0 },
+            'global_chat/c2': { uid: 'bobUid0002', text: w12.slice(6).join(' '), ts: t0 + 30000 },
+            'faction_chats/honey_badgers/messages/r9': { uid: 'aliceUid01', name: 'alice_wonder', text: 'reply', replyTo: 'f2', replyToName: 'crewman_stencil', replyToText: 'quoted half' },
+            'faction_chats/honey_badgers': { pin: { msgId: 'f2', name: 'crewman_stencil', text: 'pinned half' } },
+        } });
+        const fref = w.db.collection('faction_chats').doc('honey_badgers').collection('messages').doc('f2');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: fref, data: w.db.store[BGp + '/messages/f2'], senderUid: 'bobUid0002', ids: ['honey_badgers', 'f2'], atMs: t0 });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c2'), data: w.db.store['global_chat/c2'], senderUid: 'bobUid0002', ids: ['c2'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store[BGp + '/messages/f2'], 'faction half removed');
+        assert.ok(!w.db.store[BGp].pin, 'pin cleared');
+        assert.strictEqual(w.db.store[BGp + '/messages/r9'].replyToText, '[removed]');
+    });
+
+    await test('split phrase across global chat and a faction chat: one window, both removed, sender locked', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2027, 0, 4, 21, 50);
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'faction_chats/honey_badgers/messages/f2': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: w12.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        const fref = w.db.collection('faction_chats').doc('honey_badgers').collection('messages').doc('f2');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: fref, data: w.db.store['faction_chats/honey_badgers/messages/f2'], senderUid: 'bobUid0002', ids: ['honey_badgers', 'f2'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store['global_chat/c1']);
+        assert.ok(!w.db.store['faction_chats/honey_badgers/messages/f2']);
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        assert.ok(!w.db.store['seed_guard_windows/faction_chat_bobUid0002'], 'shares the global chat window');
+        noSeedAnywhere(w.db.store);
+    });
+
+    await test('faction chat reply quoting a real faction message locks the replier only (quote checked in the same faction chat)', async function () {
+        const w = world({ seed: {
+            'faction_chats/cyber_hornets/messages/orig0002': { uid: 'bobUid0002', text: V12 },
+            'faction_chats/cyber_hornets/messages/f3': { uid: 'aliceUid01', name: 'alice_wonder', text: 'what is this?', replyTo: 'orig0002', replyToText: V12 },
+        } });
+        const parent = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages');
+        const out = await w.server.handleMessage({ channel: 'faction_chat', ref: parent.doc('f3'), data: w.db.store['faction_chats/cyber_hornets/messages/f3'], senderUid: 'aliceUid01', ids: ['cyber_hornets', 'f3'], quoteParent: parent });
+        assert.ok(!w.db.store['faction_chats/cyber_hornets/messages/f3'], 'reply removed');
+        assert.ok(w.db.store['account_locks/aliceUid01'], 'replier locked');
+        assert.ok(!w.db.store['account_locks/bobUid0002'], 'original author not locked by the quote');
+        const inc = w.db.store['security_incidents/seed_faction_chat_cyber_hornets_f3'];
+        assert.ok(inc && inc.quotedOnly === true, 'quote recognised as genuine in the faction chat');
+        void out;
     });
 
     await test('every GGs hit alerts admins; a refused GGs post alerts without a lock', async function () {
@@ -1258,7 +1373,10 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 15);
+        // 16 with the faction chat guard (onFactionChatSeedGuard, faction_chats/{faction}/messages/{msgId}).
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 16);
+        assert.ok(/exports\.onFactionChatSeedGuard = onDocumentCreated\(\{ document: 'faction_chats\/\{faction\}\/messages\/\{msgId\}', retry: true \}/.test(src));
+        assert.ok(/quoteParent: event\.data\.ref\.parent/.test(src));
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
@@ -1697,6 +1815,53 @@ function noSeedAnywhere(store) {
         assert.ok(notes.some(function (n) { return n.incidentId && /summary/.test(n.incidentId); }), 'summary note present');
         const again = await w.server.alertHeld('global_chat', { senderUid: 'heldUid099', ref: w.db.collection('global_chat').doc('h99') }, { wordCount: 12 });
         assert.strictEqual(again.capped, true, 'nothing more after the summary');
+    });
+
+    await test('faction chat seed removal saves an admin copy without the text or quote, and no log line has the phrase', async function () {
+        const HBp = 'faction_chats/cyber_hornets';
+        const w = world({ seed: {
+            'faction_chats/cyber_hornets/messages/f1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 },
+        } });
+        const logs = [];
+        const orig = { log: console.log, warn: console.warn, error: console.error };
+        console.log = function () { logs.push(Array.from(arguments).join(' ')); };
+        console.warn = console.log; console.error = console.log;
+        try {
+            const ref = w.db.collection('faction_chats').doc('cyber_hornets').collection('messages').doc('f1');
+            await w.server.handleMessage({ channel: 'faction_chat', ref: ref, data: w.db.store[HBp + '/messages/f1'], senderUid: 'bobUid0002', ids: ['cyber_hornets', 'f1'] });
+        } finally { console.log = orig.log; console.warn = orig.warn; console.error = orig.error; }
+        assert.ok(!w.db.store[HBp + '/messages/f1'], 'deleted');
+        const c = w.db.store['faction_chat_deleted/cyber_hornets__f1'];
+        assert.ok(c, 'copy saved');
+        assert.strictEqual(c.seedRemoved, true);
+        assert.strictEqual(c.removedByRole, 'seed_guard');
+        assert.strictEqual(c.authorUid, 'bobUid0002');
+        ['text', 'replyToText', 'replyToName', 'reason'].forEach(function (f) { assert.ok(!(f in c), f + ' saved'); });
+        assert.ok(c.expireAt, 'expiry set');
+        const dump = JSON.stringify(w.db.store);
+        assert.strictEqual(dump.indexOf('void come effort'), -1, 'phrase left in Firestore');
+        assert.strictEqual(logs.join(' ').indexOf('void come effort'), -1, 'phrase logged');
+    });
+
+    await test('split phrase across global chat and a faction chat: the faction copy has no text', async function () {
+        const w12 = V12.split(' ');
+        const t0 = Date.UTC(2027, 0, 4, 21, 50);
+        const BGp = 'faction_chats/honey_badgers';
+        const w = world({ seed: {
+            'global_chat/c1': { uid: 'bobUid0002', text: w12.slice(0, 6).join(' '), ts: t0 },
+            'faction_chats/honey_badgers/messages/f2': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: w12.slice(6).join(' ') },
+        } });
+        await w.server.handleMessage({ channel: 'global_chat', ref: w.db.collection('global_chat').doc('c1'), data: w.db.store['global_chat/c1'], senderUid: 'bobUid0002', ids: ['c1'], atMs: t0 });
+        const fref = w.db.collection('faction_chats').doc('honey_badgers').collection('messages').doc('f2');
+        await w.server.handleMessage({ channel: 'faction_chat', ref: fref, data: w.db.store[BGp + '/messages/f2'], senderUid: 'bobUid0002', ids: ['honey_badgers', 'f2'], atMs: t0 + 30000 });
+        assert.ok(!w.db.store[BGp + '/messages/f2']);
+        const c = w.db.store['faction_chat_deleted/honey_badgers__f2'];
+        assert.ok(c, 'copy saved');
+        assert.strictEqual(c.seedRemoved, true);
+        assert.ok(!('text' in c));
+        assert.ok(!w.db.store['faction_chat_deleted/global_chat__c1'], 'no copy for global chat');
+        const dump = JSON.stringify(Object.keys(w.db.store).filter(function (k) { return k.indexOf('faction_chat_deleted/') === 0; }).map(function (k) { return w.db.store[k]; }));
+        assert.strictEqual(dump.indexOf(w12[7]), -1);
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
