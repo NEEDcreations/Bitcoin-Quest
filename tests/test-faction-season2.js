@@ -204,14 +204,16 @@ test('Cyber Hornets get no head start in race2', () => {
 });
 test('head start stops after 1,000 base points; partial slice splits', () => {
     const done = B.racePoints(10, 'honey_badgers', Object.assign({}, RACE2, { headStartUsed_race2: 1000 }), { faction: 'honey_badgers' }, Date.now());
-    assert.strictEqual(done.points, 10);
+    // From race2 the #431 rule applies: Badgers trail 100 to 90 (gap 10), so 1 + 10/1000 = 1.01x.
+    assert.strictEqual(done.points, 10.1);
     const part = B.racePoints(10, 'honey_badgers', Object.assign({}, RACE2, { headStartUsed_race2: 995 }), { faction: 'honey_badgers' }, Date.now());
-    assert.strictEqual(part.points, 10.5); // 5 x 1.1 + 5 x 1
+    assert.strictEqual(part.points, 10.55); // 5 x 1.1 (head start beats 1.01) + 5 x 1.01
 });
-test('head start and underdog boost take the max (1.2x), not 1.32x', () => {
+test('head start and underdog boost take the max, not the product (race2: 2.5x, not 2.75x)', () => {
+    // From race2 the #431 rule applies: gap 1,500 gives 1 + 1500/1000 = 2.5x, above the 1.1x head start.
     const t = Object.assign({}, RACE2, { cyber_hornets: 2000, honey_badgers: 500 });
     const r = B.racePoints(10, 'honey_badgers', t, { faction: 'honey_badgers' }, Date.now());
-    assert.strictEqual(r.points, 12);
+    assert.strictEqual(r.points, 25);
 });
 
 // ── Season declaration ──
