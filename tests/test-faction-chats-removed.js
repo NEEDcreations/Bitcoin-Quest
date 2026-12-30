@@ -179,6 +179,7 @@ function world(opts) {
     });
     return {
         store: mem.store,
+        db: mem.db,
         act: function (c, data) { return h.factionChatAction(data, c); },
         setNow: function (ms) { clock = ms; },
         setOffline: function (v) { offline = v; },
@@ -266,6 +267,68 @@ function officersOf(w) {
         const pin = w.store['faction_chats/' + HB].pin;
         assert.strictEqual(pin.uid, 'memHornet1');
         assert.strictEqual(pin.byUid, 'leadHornet');
+    });
+
+    async function replyWithChangeAfterSave(w, orig, change) {
+        const run = w.db.runTransaction;
+        let changed = false;
+        let replyId = '';
+        w.db.runTransaction = async function (fn) {
+            let created = '';
+            const out = await run.call(w.db, function (t) {
+                created = '';
+                return fn(Object.assign({}, t, {
+                    create: function (ref, data) {
+                        if (data && data.replyTo === orig) created = ref.id;
+                        return t.create(ref, data);
+                    },
+                }));
+            });
+            if (created && !changed) {
+                changed = true;
+                replyId = created;
+                change(replyId);
+            }
+            return out;
+        };
+        try {
+            const out = await w.act(ctx('off1Hornet'), { action: 'send', faction: HB, text: 'my reply', replyTo: orig });
+            assert.ok(changed, 'reply saved');
+            return out.id;
+        } finally {
+            w.db.runTransaction = run;
+        }
+    }
+
+    for (const state of ['deleted', 'blocked']) {
+        await test('reply quote is labelled when the original is ' + state + ' right after the reply saves', async function () {
+            const w = world();
+            const orig = await post(w, 'memHornet1', HB, 'original words');
+            const key = 'faction_chats/' + HB + '/messages/' + orig;
+            const id = await replyWithChangeAfterSave(w, orig, function () {
+                if (state === 'deleted') delete w.store[key];
+                else w.store[key].seedBlocked = true;
+            });
+            const q = w.store['faction_chats/' + HB + '/messages/' + id];
+            assert.strictEqual(q.text, 'my reply');
+            assert.strictEqual(q.replyTo, orig);
+            assert.strictEqual(q.replyToText, '[removed]');
+            assert.strictEqual(q.replyToName, '[removed]');
+        });
+    }
+
+    await test('reply keeps its quote while the original exists, and a removed reply is not recreated', async function () {
+        const w = world();
+        const orig = await post(w, 'memHornet1', HB, 'original words');
+        const kept = await replyWithChangeAfterSave(w, orig, function () {});
+        const q = w.store['faction_chats/' + HB + '/messages/' + kept];
+        assert.strictEqual(q.replyToText, 'original words');
+        assert.strictEqual(q.replyToName, 'MemberHornet');
+        const gone = await replyWithChangeAfterSave(w, orig, function (id) {
+            delete w.store['faction_chats/' + HB + '/messages/' + orig];
+            delete w.store['faction_chats/' + HB + '/messages/' + id];
+        });
+        assert.strictEqual(w.store['faction_chats/' + HB + '/messages/' + gone], undefined);
     });
 
     await test('level numbering: Normie is 1, level 9 is Maxi (2140), level 10 is Maxi II (6102)', async function () {

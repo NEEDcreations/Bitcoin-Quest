@@ -560,6 +560,19 @@ function createFactionChatHandlers(deps) {
             }
             t.create(ref, doc);
         });
+        // After saving a reply, check the quoted message again and label the
+        // quote if that message is no longer available.
+        if (replyTo) {
+            await db.runTransaction(async function (t) {
+                const orig = snapData(await t.get(msgs(faction).doc(replyTo)));
+                if (orig && orig.seedBlocked !== true) return;
+                const saved = snapData(await t.get(ref));
+                if (!saved || saved.replyTo !== replyTo) return;
+                if (saved.replyToName === saved.replyToText &&
+                    (saved.replyToText === REMOVED_LABEL || saved.replyToText === '[deleted]')) return;
+                t.update(ref, { replyToName: REMOVED_LABEL, replyToText: REMOVED_LABEL });
+            });
+        }
         return { ok: true, id: ref.id };
     }
 
