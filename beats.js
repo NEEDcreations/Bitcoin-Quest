@@ -263,7 +263,7 @@ function _beatsTrackFromDoc(doc) {
     if (doc.exists === false) return null;
     var data = doc.data() || {};
     if (_beatsIsHidden(data)) return null;
-    return Object.assign({ id: doc.id }, data);
+    return Object.assign({}, data, { id: doc.id });
 }
 function _beatsPushDocs(list, snap) {
     if (!snap || typeof snap.forEach !== 'function') return;
@@ -542,7 +542,7 @@ window.beatsGetCatalog = function(force) {
         var artists = [];
         if (results[1] && typeof results[1].forEach === 'function') {
             results[1].forEach(function(doc) {
-                artists.push(Object.assign({ id: doc.id }, doc.data() || {}));
+                artists.push(Object.assign({}, doc.data() || {}, { id: doc.id }));
             });
         }
         c.tracks = tracks;
@@ -2120,7 +2120,7 @@ window.beatsCreateAlbumFromSingles = function() {
 
         singles.forEach(function(t, i) {
             html += '<label style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;margin-bottom:4px;background:var(--card-bg);border:1px solid var(--border);cursor:pointer;" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
-                '<input type="checkbox" value="' + t.id + '" class="beatsGroupCheck" style="width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;">' +
+                '<input type="checkbox" value="' + _beatsIdAttr(t.id) + '" class="beatsGroupCheck" style="width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;">' +
                 '<div style="flex:1;min-width:0;">' +
                     '<div style="color:var(--heading);font-weight:600;font-size:0.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + beatsSlot(t.title || 'Untitled') + '</div>' +
                     '<div style="color:var(--text-faint);font-size:0.6rem;">' + escapeHtml(t.genre || '') + (t.duration ? ' · ' + beatsFormatTime(t.duration) : '') + '</div>' +
@@ -3334,7 +3334,7 @@ window.beatsSetGenre = function(genre) {
                     if (!genreData[g]) return;
                     var active = window._beatsGenreFilter === g;
                     var label = GENRE_META[g] || g;
-                    chipHtml += '<button class="beats-genre-btn" data-genre="' + escapeHtml(g) + '" onclick="beatsSetGenre(\'' + g + '\')" style="' + chipStyle + (active ? 'border-color:var(--accent);background:var(--accent);color:#fff;' : '') + '">' + label + ' <span style="font-size:0.6rem;opacity:0.65;">(' + genreData[g] + ')</span></button>';
+                    chipHtml += '<button class="beats-genre-btn" data-genre="' + escapeHtml(g) + '" data-bq-t1="' + _beatsIdAttr(g) + '" onclick="beatsSetGenre(this.dataset.bqT1)" style="' + chipStyle + (active ? 'border-color:var(--accent);background:var(--accent);color:#fff;' : '') + '">' + label + ' <span style="font-size:0.6rem;opacity:0.65;">(' + genreData[g] + ')</span></button>';
                 });
                 genreChips.innerHTML = chipHtml;
             }
@@ -3954,7 +3954,7 @@ window.beatsLoadPlaylists = function() {
 
     db.collection('users').doc(auth.currentUser.uid).collection('playlists').orderBy('createdAt', 'desc').limit(20).get().then(function(snap) {
         var playlists = [];
-        snap.forEach(function(doc) { playlists.push({ id: doc.id, ...doc.data() }); });
+        snap.forEach(function(doc) { playlists.push({ ...doc.data(), id: doc.id }); });
 
         var html = '<button onclick="beatsCreatePlaylist()" style="width:100%;padding:14px;background:var(--accent-bg);border:2px dashed var(--accent);border-radius:12px;color:var(--accent);font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:16px;transition:0.2s;" onmouseover="this.style.background=\'var(--accent)\';this.style.color=\'#fff\'" onmouseout="this.style.background=\'var(--accent-bg)\';this.style.color=\'var(--accent)\'">➕ Create New Playlist</button>';
 
@@ -3963,13 +3963,13 @@ window.beatsLoadPlaylists = function() {
         } else {
             playlists.forEach(function(p) {
                 var count = p.trackIds ? p.trackIds.length : 0;
-                html += '<div onclick="beatsOpenPlaylist(\'' + p.id + '\')" style="display:flex;align-items:center;gap:12px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;cursor:pointer;margin-bottom:8px;transition:0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
+                html += '<div data-bq-t1="' + _beatsIdAttr(p.id) + '" onclick="beatsOpenPlaylist(this.dataset.bqT1)" style="display:flex;align-items:center;gap:12px;padding:12px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;cursor:pointer;margin-bottom:8px;transition:0.2s;" onmouseover="this.style.borderColor=\'var(--accent)\'" onmouseout="this.style.borderColor=\'var(--border)\'">' +
                     '<div style="width:48px;height:48px;border-radius:10px;background:linear-gradient(135deg,#1e293b,#2d1f4e);display:flex;align-items:center;justify-content:center;font-size:1.4rem;flex-shrink:0;">📋</div>' +
                     '<div style="flex:1;min-width:0;">' +
                         '<div style="color:var(--heading);font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(p.name || 'Untitled Playlist') + '</div>' +
                         '<div style="color:var(--text-faint);font-size:0.72rem;">' + count + ' track' + (count !== 1 ? 's' : '') + '</div>' +
                     '</div>' +
-                    '<button onclick="event.stopPropagation();beatsDeletePlaylist(\'' + p.id + '\',\'' + escapeHtml(p.name || '').replace(/[\\'"]/g, "") + '\')" style="background:none;border:none;color:var(--text-faint);font-size:0.8rem;cursor:pointer;padding:4px;" title="Delete">🗑️</button>' +
+                    '<button data-bq-t1="' + _beatsIdAttr(p.id) + '" onclick="event.stopPropagation();beatsDeletePlaylist(this.dataset.bqT1,\'' + escapeHtml(p.name || '').replace(/[\\'"]/g, "") + '\')" style="background:none;border:none;color:var(--text-faint);font-size:0.8rem;cursor:pointer;padding:4px;" title="Delete">🗑️</button>' +
                 '</div>';
             });
         }
@@ -4014,9 +4014,9 @@ window.beatsOpenPlaylist = function(playlistId) {
         var header = '<div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">' +
             '<button onclick="beatsRenderLibrary()" style="background:none;border:none;color:var(--text-muted);font-size:1.2rem;cursor:pointer;padding:4px;">←</button>' +
             '<div style="flex:1;"><div style="color:var(--heading);font-weight:800;font-size:1.1rem;">' + escapeHtml(pl.name || 'Playlist') + '</div><div style="color:var(--text-faint);font-size:0.75rem;">' + ids.length + ' tracks</div></div>' +
-            '<button onclick="beatsPlayPlaylist(\'' + playlistId + '\')" style="padding:8px 16px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;">▶ Play All</button>' +
-            '<button onclick="beatsShufflePlaylist(\'' + playlistId + '\')" style="padding:8px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;font-size:0.82rem;cursor:pointer;font-family:inherit;color:var(--text-muted);">🎲</button>' +
-            '<button onclick="beatsSharePlaylistLink(\'' + playlistId + '\',\'' + escapeHtml(pl.name || 'Playlist').replace(/[\\'"]/g, "") + '\')" style="background:none;border:none;color:var(--text-faint);font-size:0.9rem;cursor:pointer;" title="Share">🔗</button>' +
+            '<button data-bq-t1="' + _beatsIdAttr(playlistId) + '" onclick="beatsPlayPlaylist(this.dataset.bqT1)" style="padding:8px 16px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;">▶ Play All</button>' +
+            '<button data-bq-t1="' + _beatsIdAttr(playlistId) + '" onclick="beatsShufflePlaylist(this.dataset.bqT1)" style="padding:8px 12px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;font-size:0.82rem;cursor:pointer;font-family:inherit;color:var(--text-muted);">🎲</button>' +
+            '<button data-bq-t1="' + _beatsIdAttr(playlistId) + '" onclick="beatsSharePlaylistLink(this.dataset.bqT1,\'' + escapeHtml(pl.name || 'Playlist').replace(/[\\'"]/g, "") + '\')" style="background:none;border:none;color:var(--text-faint);font-size:0.9rem;cursor:pointer;" title="Share">🔗</button>' +
         '</div>';
 
         if (ids.length === 0) {
@@ -4176,7 +4176,7 @@ window.beatsAddToPlaylistPicker = function(trackId) {
             var p = doc.data();
             var count = p.trackIds ? p.trackIds.length : 0;
             var already = p.trackIds && p.trackIds.indexOf(trackId) !== -1;
-            html += '<button onclick="beatsAddTrackToPlaylist(\'' + doc.id + '\',\'' + trackId + '\')" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px;background:' + (already ? 'rgba(34,197,94,0.1)' : 'var(--card-bg)') + ';border:1px solid ' + (already ? '#22c55e' : 'var(--border)') + ';border-radius:10px;cursor:pointer;font-family:inherit;margin-bottom:6px;text-align:left;transition:0.2s;">' +
+            html += '<button data-bq-t1="' + _beatsIdAttr(doc.id) + '" data-bq-t2="' + _beatsIdAttr(trackId) + '" onclick="beatsAddTrackToPlaylist(this.dataset.bqT1,this.dataset.bqT2)" style="display:flex;align-items:center;gap:10px;width:100%;padding:10px;background:' + (already ? 'rgba(34,197,94,0.1)' : 'var(--card-bg)') + ';border:1px solid ' + (already ? '#22c55e' : 'var(--border)') + ';border-radius:10px;cursor:pointer;font-family:inherit;margin-bottom:6px;text-align:left;transition:0.2s;">' +
                 '<span style="font-size:1.2rem;">📋</span>' +
                 '<div style="flex:1;min-width:0;"><div style="color:var(--heading);font-weight:600;font-size:0.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(p.name || 'Untitled') + '</div><div style="color:var(--text-faint);font-size:0.68rem;">' + count + ' tracks' + (already ? ' · ✅ Added' : '') + '</div></div>' +
             '</button>';

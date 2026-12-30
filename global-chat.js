@@ -356,6 +356,13 @@ function isSpammy(text) {
 
 // Escape HTML
 function esc(s) { return s ? s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;') : ''; }
+// Attribute escape for ids and names placed in data-* attributes.
+// esc() leaves the single quote alone, so it is not safe inside attributes.
+function _gcAnnAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
 
 // Delegated click actions for chat rows, DM list and the DJ bar.
 var GC_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -415,6 +422,58 @@ function gcBindActions(container) {
     container.addEventListener('click', gcOnAction);
 }
 window._gcBindActions = gcBindActions;
+
+// Announcement reactions, the GG party button, the announcement emoji picker
+// and name-only @mentions keep their ids and names in data attributes.
+// One document listener reads them back, so nothing is spliced into inline JS.
+function gcAnnEmojiOk(e) {
+    return typeof e === 'string' && e.length > 0 && e.length <= 32 && !/[<>"'\\&;(){}]/.test(e);
+}
+function gcOnAnnAction(ev) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    var mention = t.closest('[data-gc-mention]');
+    if (mention) {
+        var name = mention.getAttribute('data-gc-mention') || '';
+        if (!name) return;
+        if (typeof lookupUserByName === 'function') lookupUserByName(name);
+        return;
+    }
+    var el = t.closest('[data-ann-action]');
+    if (!el) return;
+    var act = el.getAttribute('data-ann-action') || '';
+    if (act === 'gg-party' || act === 'react' || act === 'pick' || act === 'pick-react') {
+        ev.stopPropagation();
+    } else {
+        return;
+    }
+    if (act === 'gg-party') {
+        var partyId = el.getAttribute('data-ann-doc') || '';
+        if (partyId && typeof window._toggleGgParty === 'function') window._toggleGgParty(partyId);
+        return;
+    }
+    if (act === 'pick') {
+        var pickId = el.getAttribute('data-ann-doc') || '';
+        if (pickId && typeof window._showAnnReactPicker === 'function') window._showAnnReactPicker(el, pickId);
+        return;
+    }
+    var docId = '';
+    var emoji = el.getAttribute('data-emoji') || '';
+    if (act === 'react') {
+        docId = el.getAttribute('data-ann-doc') || '';
+    } else {
+        var picker = document.getElementById('annReactPicker');
+        docId = picker && picker.dataset ? (picker.dataset.annDoc || '') : '';
+        if (picker) picker.remove();
+    }
+    if (!docId || !gcAnnEmojiOk(emoji)) return;
+    if (typeof window._toggleAnnouncementReaction === 'function') window._toggleAnnouncementReaction(docId, emoji);
+}
+window._gcOnAnnAction = gcOnAnnAction;
+if (typeof document !== 'undefined' && document.addEventListener && !window._gcAnnActionsBound) {
+    window._gcAnnActionsBound = true;
+    document.addEventListener('click', gcOnAnnAction, true);
+}
 
 // Time format
 function timeAgo(ts) {
@@ -1317,7 +1376,7 @@ function formatChatText(text, mentionUid) {
             safeName = known.name;
         }
         var placeholder = '%%SAFEMENTION_' + _safeMentions.length + '%%';
-        _safeMentions.push('<span style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;" onclick="if(typeof lookupUserByName===\'function\')lookupUserByName(\'' + safeName + '\')" title="View profile">@' + safeName + '</span>');
+        _safeMentions.push('<span style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;" data-gc-mention="' + _gcAnnAttr(safeName) + '" title="View profile">@' + safeName + '</span>');
         return placeholder + rest;
     });
     // Fallback: single-word @mentions (user-typed, no space in name)
@@ -1325,7 +1384,7 @@ function formatChatText(text, mentionUid) {
         var safeName = name.replace(/['"]/g, '').trim();
         if (!safeName) return match;
         var placeholder = '%%SAFEMENTION_' + _safeMentions.length + '%%';
-        _safeMentions.push('<span style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;" onclick="if(typeof lookupUserByName===\'function\')lookupUserByName(\'' + safeName + '\')" title="View profile">@' + safeName + '</span>');
+        _safeMentions.push('<span style="color:#6366f1;font-weight:700;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;" data-gc-mention="' + _gcAnnAttr(safeName) + '" title="View profile">@' + safeName + '</span>');
         return placeholder;
     });
     // H1: Post-transform sanitization
@@ -5619,9 +5678,8 @@ function _buildGgPartyBar(docId, count, reacted) {
     var border = on ? 'var(--accent)' : 'var(--border)';
     var bg = on ? 'rgba(247,147,26,0.22)' : 'var(--card-bg)';
     var label = (on ? 'Remove celebration, ' : 'Celebrate, ') + n;
-    var id = esc(docId);
     return '<div data-react-bar data-gg-party="1" data-party-count="' + n + '" data-party-on="' + (on ? '1' : '0') + '" style="display:flex;margin-top:8px;">' +
-        '<button type="button" data-gg-party-btn="1" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '" onclick="event.stopPropagation();window._toggleGgParty(\'' + id + '\')" style="min-width:44px;min-height:44px;padding:6px 12px;border-radius:999px;border:2px solid ' + border + ';background:' + bg + ';font-size:1rem;cursor:pointer;color:var(--text);display:inline-flex;align-items:center;justify-content:center;gap:6px;touch-action:manipulation;">' +
+        '<button type="button" data-gg-party-btn="1" aria-pressed="' + (on ? 'true' : 'false') + '" aria-label="' + esc(label) + '" data-ann-action="gg-party" data-ann-doc="' + _gcAnnAttr(docId) + '" style="min-width:44px;min-height:44px;padding:6px 12px;border-radius:999px;border:2px solid ' + border + ';background:' + bg + ';font-size:1rem;cursor:pointer;color:var(--text);display:inline-flex;align-items:center;justify-content:center;gap:6px;touch-action:manipulation;">' +
         '<span aria-hidden="true">🎉</span><span data-gg-party-count style="font-size:0.78rem;font-weight:800;color:var(--text);">' + n + '</span></button></div>';
 }
 
@@ -5715,9 +5773,9 @@ function _buildAnnReactBar(docId, reactions, myUid, esc) {
         if (!uids.length) return;
         var reacted = myUid && uids.indexOf(myUid) !== -1;
         var _aUidsJson = JSON.stringify(uids);
-        html += '<button onclick="event.stopPropagation();_toggleAnnouncementReaction(\''+esc(docId)+'\',\''+emoji+'\')" onmouseenter="_showReactTipFromBtn(this)" onmouseleave="_hideReactTip()" ontouchstart="_reactTouchStart(this)" ontouchend="_reactTouchEnd()" data-uids="'+_aUidsJson.replace(/"/g,'&quot;')+'" style="padding:3px 8px;border-radius:20px;border:1px solid '+(reacted?'var(--accent)':'var(--border)')+';background:'+(reacted?'rgba(247,147,26,0.12)':'var(--card-bg)')+';font-size:0.75rem;cursor:pointer;color:var(--text);display:flex;align-items:center;gap:3px;">'+emoji+'<span style="font-size:0.65rem;color:var(--text-muted);">'+uids.length+'</span></button>';
+        html += '<button data-ann-action="react" data-ann-doc="'+_gcAnnAttr(docId)+'" data-emoji="'+_gcAnnAttr(emoji)+'" onmouseenter="_showReactTipFromBtn(this)" onmouseleave="_hideReactTip()" ontouchstart="_reactTouchStart(this)" ontouchend="_reactTouchEnd()" data-uids="'+_aUidsJson.replace(/"/g,'&quot;')+'" style="padding:3px 8px;border-radius:20px;border:1px solid '+(reacted?'var(--accent)':'var(--border)')+';background:'+(reacted?'rgba(247,147,26,0.12)':'var(--card-bg)')+';font-size:0.75rem;cursor:pointer;color:var(--text);display:flex;align-items:center;gap:3px;">'+emoji+'<span style="font-size:0.65rem;color:var(--text-muted);">'+uids.length+'</span></button>';
     });
-    html += '<button onclick="event.stopPropagation();_showAnnReactPicker(this,\''+esc(docId)+'\')" style="padding:3px 7px;border-radius:20px;border:1px solid var(--border);background:var(--card-bg);font-size:0.75rem;cursor:pointer;color:var(--text-faint);">➕</button>';
+    html += '<button data-ann-action="pick" data-ann-doc="'+_gcAnnAttr(docId)+'" style="padding:3px 7px;border-radius:20px;border:1px solid var(--border);background:var(--card-bg);font-size:0.75rem;cursor:pointer;color:var(--text-faint);">➕</button>';
     html += '</div>';
     return html;
 }
@@ -5906,6 +5964,7 @@ window._showAnnReactPicker = function(btnEl, docId) {
     if (old) { old.remove(); return; }
     var picker = document.createElement('div');
     picker.id = 'annReactPicker';
+    picker.dataset.annDoc = docId == null ? '' : String(docId);
     var _isDark = document.body.getAttribute('data-theme') !== 'light';
     // Solid background — never transparent
     var bg = _isDark ? '#1a1a2e' : '#f0f0f5';
@@ -5934,7 +5993,7 @@ window._showAnnReactPicker = function(btnEl, docId) {
         var emojis = EMOJI_CATEGORIES[cat] || [];
         var html = '';
         emojis.forEach(function(e) {
-            html += '<button onclick="document.getElementById(\'annReactPicker\').remove();_toggleAnnouncementReaction(\''+docId+'\',\''+e+'\')" style="padding:5px;font-size:1.2rem;cursor:pointer;background:none;border:none;border-radius:6px;touch-action:manipulation;line-height:1;" onmouseover="this.style.background=\'rgba(255,255,255,0.12)\'" onmouseout="this.style.background=\'none\'">'+e+'</button>';
+            html += '<button data-ann-action="pick-react" data-emoji="'+_gcAnnAttr(e)+'" style="padding:5px;font-size:1.2rem;cursor:pointer;background:none;border:none;border-radius:6px;touch-action:manipulation;line-height:1;" onmouseover="this.style.background=\'rgba(255,255,255,0.12)\'" onmouseout="this.style.background=\'none\'">'+e+'</button>';
         });
         grid.innerHTML = html;
         var catKeys = Object.keys(EMOJI_CATEGORIES);

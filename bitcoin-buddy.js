@@ -161,11 +161,17 @@ function _showWaitingInPool(poolDoc) {
 
     html += '<div style="font-size:0.8rem;color:var(--text-muted);text-align:center;margin-bottom:16px;line-height:1.5;">We\'ll pair you with a ' + (d.goal === 'learn' ? 'teacher' : 'learner') + ' when one joins.<br>You\'ll get a DM when matched! 🧡</div>';
 
-    html += '<button onclick="_leavePool(\'' + poolDoc.id + '\')" style="width:100%;padding:12px;background:none;border:1px solid rgba(239,68,68,0.3);border-radius:12px;color:#ef4444;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:8px;">🚪 Leave Pool</button>';
+    html += '<button data-buddy-leave-pool="' + String(poolDoc.id == null ? '' : poolDoc.id).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }) + '" style="width:100%;padding:12px;background:none;border:1px solid rgba(239,68,68,0.3);border-radius:12px;color:#ef4444;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:8px;">🚪 Leave Pool</button>';
     html += '<button onclick="document.getElementById(\'buddyFinderOverlay\').remove()" style="width:100%;padding:8px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-faint);font-size:0.8rem;cursor:pointer;font-family:inherit;">Close</button>';
     html += '</div>';
 
     overlay.innerHTML = html;
+    overlay.addEventListener('click', function(e) {
+        var t = e.target;
+        var btn = t && t.closest ? t.closest('[data-buddy-leave-pool]') : null;
+        if (!btn || !overlay.contains(btn)) return;
+        window._leavePool(btn.getAttribute('data-buddy-leave-pool'));
+    });
     document.body.appendChild(overlay);
 }
 

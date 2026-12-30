@@ -171,7 +171,7 @@ function loadMeetupBuilderPosts() {
         snap.forEach(function(doc) {
             var d = doc.data();
             var esc = typeof escapeHtml === 'function' ? escapeHtml : function(s) { return s; };
-            html += '<div onclick="viewMeetupBuilderPost(\'' + doc.id + '\')" style="background:var(--card-bg);border:1px solid var(--border);border-radius:16px;padding:20px;cursor:pointer;transition:0.3s;" ' +
+            html += '<div data-meetup-builder-post="' + String(doc.id == null ? '' : doc.id).replace(/[&<>"']/g, function(c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }) + '" style="background:var(--card-bg);border:1px solid var(--border);border-radius:16px;padding:20px;cursor:pointer;transition:0.3s;" ' +
                 'onmouseover="this.style.borderColor=\'var(--accent)\';this.style.transform=\'translateY(-3px)\'" ' +
                 'onmouseout="this.style.borderColor=\'var(--border)\';this.style.transform=\'none\'">' +
                 '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">' +
@@ -193,6 +193,15 @@ function loadMeetupBuilderPosts() {
             '</div>';
         });
         grid.innerHTML = html;
+        if (!grid._mbPostClicksBound) {
+            grid._mbPostClicksBound = true;
+            grid.addEventListener('click', function(e) {
+                var t = e.target;
+                var card = t && t.closest ? t.closest('[data-meetup-builder-post]') : null;
+                if (!card || !grid.contains(card)) return;
+                window.viewMeetupBuilderPost(card.getAttribute('data-meetup-builder-post'));
+            });
+        }
     }).catch(function() {
         grid.innerHTML = '';
     });
