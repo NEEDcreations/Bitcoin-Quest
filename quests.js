@@ -1,3 +1,10 @@
+// Attribute escape for ids placed in data-* attributes (handlers read
+// them back from this.dataset, never from inline JS strings).
+function _questsAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
 // Difficulty History compact formatters (mobile fit): 44486 -> "44.5k", "2026-06-02" -> "6/2/26"
 function _sfCompactNum(n) {
     n = Number(n) || 0;
@@ -1713,7 +1720,7 @@ function playWarriorDrum() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -2033,10 +2040,8 @@ async function submitQuest() {
             await db.collection('users').doc(auth.currentUser.uid).update({
                 completedQuests: firebase.firestore.FieldValue.arrayUnion(currentQuest.id)
             });
-            // Increment global quest completion counter
-            db.collection('stats').doc('global').set({
-                questsCompleted: firebase.firestore.FieldValue.increment(1)
-            }, { merge: true }).catch(function() {});
+            // Community stats (#6): the server trigger onUserQuestCompleted counts each
+            // completion, so the browser no longer adds its own +1 to questsCompleted.
         }
     } catch(e) { console.error('Quest completion sync failed:', e); }
 
@@ -2066,6 +2071,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2074,7 +2094,7 @@ function playHooraySound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -2162,6 +2182,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
@@ -2663,7 +2688,7 @@ function _renderFavorTab(body) {
                 '<td style=""></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalBlocks">…</span></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalHashes">…</span></td>' +
-                '<td style=""></td>' +
+                '<td style="text-align:right;font-weight:700;color:var(--text-muted);white-space:nowrap;"><span id="sfTotalLuck">…</span></td>' +
             '</tr>';
         var _nextEpoch = (typeof window !== 'undefined' && Math.floor(Number(window.SF_DIFFICULTY_NEXT_RETARGET_EPOCH))) || 0;
         var _nextTxt = '<div style="margin-top:6px;font-size:0.68rem;color:var(--text-faint);">Next difficulty adjustment: ' +
@@ -3113,7 +3138,97 @@ function _renderPBHTML(val) {
 // Live listener on satoshiFavor/current — updates current-period hashes + luck in real time
 var _difficultyCurrentUnsub = null;
 
-function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockCounts) {
+// Block counts per period (from the winner query, or the saved copy until it returns) and a
+// repaint hook. The hashes listener starts at once; luck fills in when the counts land.
+var _sfDhCounts = null;
+var _sfDhRepaint = null;
+var SF_DH_CACHE_KEY = 'bq_sf_dh_cache_v1';
+var _sfDhCacheAt = 0;
+
+function _sfDhTargetStats(data) {
+    var out = {};
+    Object.keys(data || {}).forEach(function(k) {
+        var v = Number(data[k]);
+        if (/^target_[0-9.]+$/.test(k) && v >= 0 && isFinite(v)) out[k] = v;
+    });
+    return out;
+}
+// Last known values from the previous visit, so a returning player never waits on "...".
+function _sfDhCacheRead(rows) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) return null;
+        var counts = null;
+        if (Array.isArray(o.counts) && o.counts.length === rows) {
+            counts = o.counts.map(function(n) { n = Number(n); return n > 0 && isFinite(n) ? Math.floor(n) : 0; });
+        }
+        return { counts: counts, stats: (o.stats && typeof o.stats === 'object') ? _sfDhTargetStats(o.stats) : null };
+    } catch (e) { return null; }
+}
+function _sfDhCacheWrite(rows, patch) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) o = { rows: rows };
+        Object.keys(patch).forEach(function(k) { o[k] = patch[k]; });
+        localStorage.setItem(SF_DH_CACHE_KEY, JSON.stringify(o));
+    } catch (e) {}
+}
+// Blocks cells for every row plus the running total.
+function _sfDhPaintBlocks(dh, counts) {
+    var totalBlocks = 0;
+    dh.forEach(function(row, i) {
+        var el = document.getElementById('sfBlocksRow' + i);
+        var n = counts[i] || 0;
+        if (el) el.textContent = n.toString();
+        totalBlocks += n;
+    });
+    var totalBlocksEl = document.getElementById('sfTotalBlocks');
+    if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
+}
+
+// Overall luck for the Total row: the same formula as each row,
+// (expected hashes for the blocks found) / (actual hashes) * 100, summed over every
+// period whose hashes are known. Returns null when there is nothing to divide.
+function _sfDhOverallLuck(parts) {
+    var hashes = 0;
+    var expected = 0;
+    (parts || []).forEach(function(p) {
+        var h = Number(p && p.hashes);
+        var e = Number(p && p.expected);
+        if (!(h > 0) || !isFinite(h)) return;
+        hashes += h;
+        if (e > 0 && isFinite(e)) expected += e;
+    });
+    if (!(hashes > 0) || !(expected > 0)) return null;
+    return expected / hashes * 100;
+}
+// Expected hashes for one row: a frozen luck value wins (it is what the row shows),
+// otherwise blocks x (100,000,000 / target), the formula the live rows use.
+function _sfDhExpectedHashes(row, hashes, blocks) {
+    var h = Number(hashes) || 0;
+    if (row && row.luck != null && isFinite(parseFloat(row.luck))) return parseFloat(row.luck) / 100 * h;
+    var t = Number(row && row.target);
+    var b = Number(blocks) || 0;
+    if (!(t > 0) || !(b > 0)) return 0;
+    return b * (100000000 / t);
+}
+function _sfDhPaintTotalLuck(lv) {
+    var el = document.getElementById('sfTotalLuck');
+    if (!el) return;
+    if (lv == null || !isFinite(lv)) {
+        el.textContent = '\u2014';
+        el.style.color = 'var(--text-faint)';
+        return;
+    }
+    el.textContent = lv.toFixed(1) + '%';
+    el.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+}
+if (typeof window !== 'undefined') {
+    window._sfDhOverallLuck = _sfDhOverallLuck;
+    window._sfDhExpectedHashes = _sfDhExpectedHashes;
+}
+
+function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
     var _dh = (typeof window !== 'undefined' && window.SF_DIFFICULTY_HISTORY) || [];
@@ -3124,63 +3239,96 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
     // statsTarget overrides target for difficultyStats key lookup
     // (used when deployed function lags behind a difficulty change and writes to old key)
     var curTarget = curRow.statsTarget || curRow.target;
+    var lastDoc = null;
+
+    function paint(doc) {
+        if (!document.getElementById('sfDifficultyHistoryBody')) {
+            // Table gone, clean up
+            if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
+            _sfDhRepaint = null;
+            return;
+        }
+        var data = doc.exists ? doc.data() : {};
+        var counts = _sfDhCounts;
+        var haveCounts = Array.isArray(counts);
+        var blocksFoundForCurrentPeriod = haveCounts ? (counts[currentIdx] || 0) : 0;
+        // Read cumulative hashes for current difficulty target from the dedicated stats doc.
+        // Subtract eraHashOffset if set, which handles cases where the same target value existed
+        // in a prior period (e.g. 10,000 in July AND August).
+        var rawEraHashes = data['target_' + curTarget] || 0;
+        var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
+        var eraHashes = Math.max(0, rawEraHashes - offset);
+        var hashEl = document.getElementById('sfHashesRow' + currentIdx);
+        if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
+
+        // Past rows without frozen hashes (liveStats) read the per-target counter,
+        // when that target value appears only once in the history.
+        var _tCount = {};
+        _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
+        var pastHashSum = 0;
+        var luckParts = [];
+        for (var _pi = 0; _pi < currentIdx; _pi++) {
+            var _row = _dh[_pi];
+            if (_row.hashes != null) {
+                pastHashSum += _row.hashes;
+                luckParts.push({ hashes: _row.hashes, expected: _sfDhExpectedHashes(_row, _row.hashes, haveCounts ? counts[_pi] : 0) });
+                continue;
+            }
+            if (!_row.liveStats) continue;
+            var _hEl = document.getElementById('sfHashesRow' + _pi);
+            var _lEl = document.getElementById('sfLuckRow' + _pi);
+            var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
+            if (_raw == null) { if (_hEl) _hEl.textContent = '\u2014'; if (_lEl) _lEl.textContent = '\u2014'; continue; }
+            var _h = Math.max(0, Number(_raw) || 0);
+            pastHashSum += _h;
+            if (_hEl) _hEl.textContent = _sfCompactNum(_h);
+            var _b = (haveCounts && counts[_pi]) || 0;
+            luckParts.push({ hashes: _h, expected: _sfDhExpectedHashes({ target: _row.target }, _h, _b) });
+            if (_lEl && haveCounts) {
+                if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
+                else {
+                    var _lv = _b * (100000000 / _row.target) / _h * 100;
+                    _lEl.textContent = _lv.toFixed(1) + '%';
+                    _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
+                }
+            }
+        }
+        var totalHashEl = document.getElementById('sfTotalHashes');
+        if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+        if (haveCounts) {
+            luckParts.push({ hashes: eraHashes, expected: _sfDhExpectedHashes({ target: curRow.target }, eraHashes, blocksFoundForCurrentPeriod) });
+            _sfDhPaintTotalLuck(_sfDhOverallLuck(luckParts));
+        }
+
+        var luckEl = document.getElementById('sfLuckRow' + currentIdx);
+        if (!luckEl || !haveCounts) return;
+        if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
+            luckEl.textContent = '\u2014';
+            luckEl.style.color = 'var(--text-faint)';
+        } else {
+            var expectedPerBlock = 100000000 / curRow.target;
+            var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
+            luckEl.textContent = lv.toFixed(1) + '%';
+            luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+        }
+    }
+    _sfDhRepaint = function() { if (lastDoc) paint(lastDoc); };
+
+    // Saved values from the last visit paint first; the live snapshot replaces them.
+    if (seedStats) {
+        lastDoc = { exists: true, data: function() { return seedStats; } };
+        paint(lastDoc);
+    }
+
     // Listen to difficultyStats (separate doc that only ever receives merge+increment, never overwritten)
     _difficultyCurrentUnsub = db.collection('satoshiFavor').doc('difficultyStats')
         .onSnapshot(function(doc) {
-            if (!document.getElementById('sfDifficultyHistoryBody')) {
-                // Table gone — clean up
-                if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
-                return;
-            }
-            var data = doc.exists ? doc.data() : {};
-            // Read cumulative hashes for current difficulty target from the dedicated stats doc.
-            // Subtract eraHashOffset if set — handles cases where the same target value existed
-            // in a prior period (e.g. 10,000 in July AND August).
-            var rawEraHashes = data['target_' + curTarget] || 0;
-            var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
-            var eraHashes = Math.max(0, rawEraHashes - offset);
-            var hashEl = document.getElementById('sfHashesRow' + currentIdx);
-            if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
-
-            // Past rows without frozen hashes (liveStats) read the per-target counter,
-            // when that target value appears only once in the history.
-            var _tCount = {};
-            _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
-            var pastHashSum = 0;
-            for (var _pi = 0; _pi < currentIdx; _pi++) {
-                var _row = _dh[_pi];
-                if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
-                if (!_row.liveStats) continue;
-                var _hEl = document.getElementById('sfHashesRow' + _pi);
-                var _lEl = document.getElementById('sfLuckRow' + _pi);
-                var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
-                if (_raw == null) { if (_hEl) _hEl.textContent = '—'; if (_lEl) _lEl.textContent = '—'; continue; }
-                var _h = Math.max(0, Number(_raw) || 0);
-                pastHashSum += _h;
-                if (_hEl) _hEl.textContent = _sfCompactNum(_h);
-                var _b = (pastBlockCounts && pastBlockCounts[_pi]) || 0;
-                if (_lEl) {
-                    if (!_h || !_b) { _lEl.textContent = '—'; _lEl.style.color = 'var(--text-faint)'; }
-                    else {
-                        var _lv = _b * (100000000 / _row.target) / _h * 100;
-                        _lEl.textContent = _lv.toFixed(1) + '%';
-                        _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
-                    }
-                }
-            }
-            var totalHashEl = document.getElementById('sfTotalHashes');
-            if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
-
-            var luckEl = document.getElementById('sfLuckRow' + currentIdx);
-            if (!luckEl) return;
-            if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
-                luckEl.textContent = '—';
-                luckEl.style.color = 'var(--text-faint)';
-            } else {
-                var expectedPerBlock = 100000000 / curRow.target;
-                var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
-                luckEl.textContent = lv.toFixed(1) + '%';
-                luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+            lastDoc = doc;
+            paint(doc);
+            var now = Date.now();
+            if (doc.exists && now - _sfDhCacheAt > 5000) {
+                _sfDhCacheAt = now;
+                _sfDhCacheWrite(_dh.length, { stats: _sfDhTargetStats(doc.data()) });
             }
         }, function() {
             var hashEl = document.getElementById('sfHashesRow' + currentIdx);
@@ -3266,6 +3414,13 @@ function _loadDifficultyHistoryBlocks() {
         return result;
     }
 
+    // Paint the last known counts and hashes first, then start the live hashes + luck
+    // listener right away. It no longer waits for the winner query below.
+    var cached = _sfDhCacheRead(_dh.length);
+    _sfDhCounts = (cached && cached.counts) ? cached.counts : null;
+    if (_sfDhCounts) _sfDhPaintBlocks(_dh, _sfDhCounts);
+    _startDifficultyCurrentListener(cached && cached.stats);
+
     // Query all winner hashes to get block counts per difficulty period
     // Use timestamp ranges so repeated targets (e.g. 10,000 in July and August) are counted separately
     db.collection('satoshiFavor').doc('current').collection('hashes')
@@ -3278,27 +3433,103 @@ function _loadDifficultyHistoryBlocks() {
                 counts[_sfAssignDifficultyPeriod(_dh, doc.data())]++;
             });
 
-            // Update Blocks cells for all rows + running total
-            var totalBlocks = 0;
-            _dh.forEach(function(row, i) {
-                var el = document.getElementById('sfBlocksRow' + i);
-                var n = counts[i] || 0;
-                if (el) el.textContent = n.toString();
-                totalBlocks += n;
-            });
-            var totalBlocksEl = document.getElementById('sfTotalBlocks');
-            if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
-
-            // Start live listener on current doc for hashes + luck (uses eraHashes field)
-            var curBlocksFound = currentIdx >= 0 ? (counts[currentIdx] || 0) : 0;
-            _startDifficultyCurrentListener(curBlocksFound, counts);
+            // Update Blocks cells for all rows + running total, save them for the next visit,
+            // then let the already running listener refresh luck with the real counts.
+            _sfDhCounts = counts;
+            _sfDhCacheWrite(_dh.length, { counts: counts });
+            _sfDhPaintBlocks(_dh, counts);
+            if (typeof _sfDhRepaint === 'function') _sfDhRepaint();
         })
         .catch(function() {
+            if (_sfDhCounts) return; // keep the saved counts on screen
             _dh.forEach(function(_, i) {
                 var el = document.getElementById('sfBlocksRow' + i);
                 if (el) el.textContent = '?';
             });
         });
+}
+
+// ---- Last SF Window hashers list (Dec 20, 2026) ----
+// Phil: show who hashed in the last SF window and their total hashes, most to least.
+// Display only: reads satoshiFavor/lastWindow.hashers (written by the server after
+// the window closes). Shows no list until the server has written one.
+function _sfHasherNameMissing(name) {
+    if (typeof _sfStoredNameMissing === 'function') return _sfStoredNameMissing(name);
+    var t = String(name == null ? '' : name).trim();
+    return !/^[A-Za-z0-9_\-.]{3,20}$/.test(t) || /^(anon|anonymous)$/i.test(t);
+}
+function _sfSortLastWindowHashers(list) {
+    var rows = [];
+    (Array.isArray(list) ? list : []).forEach(function(h) {
+        if (!h || typeof h !== 'object') return;
+        var n = Number(h.hashes);
+        if (!isFinite(n) || n <= 0) return;
+        var name = _sfHasherNameMissing(h.username) ? null : String(h.username).trim();
+        rows.push({ uid: typeof h.uid === 'string' ? h.uid : '', username: name, hashes: Math.floor(n) });
+    });
+    rows.sort(function(a, b) {
+        if (b.hashes !== a.hashes) return b.hashes - a.hashes;
+        var an = (a.username || '').toLowerCase(), bn = (b.username || '').toLowerCase();
+        if (!an !== !bn) return an ? -1 : 1;
+        if (an !== bn) return an < bn ? -1 : 1;
+        return a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0;
+    });
+    return rows;
+}
+function _sfEscHtml(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// Returns '' when there is nothing to show (no usable rows).
+function _sfRenderLastWindowHashers(list, opts) {
+    opts = opts || {};
+    var rows = _sfSortLastWindowHashers(list);
+    if (!rows.length) {
+        if (opts.emptyWindow) {
+            return '<div data-sf-hashers="empty" style="margin-top:8px;padding:6px 10px;background:var(--bg-side);border-radius:8px;font-size:0.72rem;color:var(--text-faint);text-align:center;">No one hashed in this window.</div>';
+        }
+        return '';
+    }
+    var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+    var total = Number(opts.hasherCount) > rows.length ? Number(opts.hasherCount) : rows.length;
+    var html = '<div data-sf-hashers style="margin-top:8px;background:var(--bg-side);border-radius:8px;padding:8px 10px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">' +
+            '<span style="font-size:0.65rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;">\u26CF\uFE0F Hashers this window</span>' +
+            '<span style="font-size:0.65rem;color:var(--text-faint);">' + total.toLocaleString() + (total === 1 ? ' hasher' : ' hashers') + '</span>' +
+        '</div>' +
+        '<div data-sf-hashers-list role="list" style="max-height:220px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">';
+    rows.forEach(function(h, i) {
+        var rank = i + 1;
+        var medal = rank === 1 ? '\uD83E\uDD47' : rank === 2 ? '\uD83E\uDD48' : rank === 3 ? '\uD83E\uDD49' : '#' + rank;
+        var isMe = !!(myUid && h.uid && h.uid === myUid);
+        var safeUid = String(h.uid || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var display = h.username ? '@' + _sfEscHtml(h.username) : 'Anon';
+        var nameStyle = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.76rem;font-weight:700;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';';
+        var click = '';
+        if (safeUid) {
+            click = ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + safeUid + '\')" data-profile-uid="' + safeUid + '"' + (h.username ? '' : ' data-blank-name="1"');
+            nameStyle += 'cursor:pointer;';
+        }
+        html += '<div role="listitem" data-sf-hasher-row style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;' + (isMe ? 'background:rgba(247,147,26,0.12);' : '') + '">' +
+            '<span style="font-size:0.74rem;min-width:24px;text-align:center;color:var(--text-muted);">' + medal + '</span>' +
+            '<span' + click + ' style="' + nameStyle + '">' + display + '</span>' +
+            '<span style="font-size:0.74rem;font-family:monospace;font-weight:700;white-space:nowrap;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';">' + h.hashes.toLocaleString() + (h.hashes === 1 ? ' hash' : ' hashes') + '</span>' +
+        '</div>';
+    });
+    html += '</div>';
+    if (total > rows.length) {
+        html += '<div style="margin-top:4px;font-size:0.65rem;color:var(--text-faint);text-align:center;">Showing top ' + rows.length.toLocaleString() + ' of ' + total.toLocaleString() + '</div>';
+    }
+    html += '</div>';
+    return html;
+}
+function _sfFillLastWindowHashers(slot, d) {
+    if (!slot) return;
+    // The server adds hashers[] shortly after each window closes. Until then show no
+    // list; never count hash records here (every open card would re-read the window).
+    if (!Array.isArray(d.hashers)) return;
+    slot.innerHTML = _sfRenderLastWindowHashers(d.hashers, { hasherCount: d.hasherCount, emptyWindow: Number(d.totalHashes || 0) === 0 });
+    if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
 }
 
 var _lastWindowUnsub = null;
@@ -3345,7 +3576,7 @@ function _loadLastSFWindow() {
                 lookupAttr = ' data-profile-uid="' + escapeHtml(w.uid) + '" data-blank-name="1"';
             }
             if (w.uid) {
-                clickHandler = 'onclick="if(typeof showUserProfile===\'function\')showUserProfile(\''+escapeHtml(w.uid)+'\')"';
+                clickHandler = 'data-bq-a1="' + _questsAttr(w.uid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)"';
                 baseStyle += 'cursor:pointer;text-decoration:underline;text-decoration-style:dotted;';
             } else if (w.username) {
                 var _safeName = escapeHtml(w.username).replace(/\\/g, '').replace(/['"<>]/g, '');
@@ -3377,10 +3608,12 @@ function _loadLastSFWindow() {
                 '</div>' +
             '</div>' +
             winnerBanner +
+            '<div id="lastSFWindowHashers"></div>' +
             '<div style="margin-top:8px;font-size:0.7rem;color:var(--text-faint);">' +
                 '\u23F1\uFE0F ' + durMin + ' min window \u00b7 ended ' + dateStr + ' ' + timeStr +
             '</div>';
         if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el);
+        try { _sfFillLastWindowHashers(document.getElementById('lastSFWindowHashers'), d); } catch (e) {}
         // Legacy: if any winner has no username, try topHashes lookup
         if (hadWinner && allWinners.some(function(w) { return !w.username; }) && typeof db !== 'undefined') {
             db.collection('satoshiFavor').doc('topHashes').get().then(function(thDoc) {
@@ -3891,8 +4124,10 @@ function _closeQuestScreen() {
         window._qhPopHandler = null;
     }
     if (window.location.hash === '#questhub') {
-        try { history.replaceState({ home: true }, '', (window._qhReturnPath || '/')); } catch (e) {}
-        if (typeof goHome === 'function') goHome(true);
+        var ret = window._qhReturnPath || '/';
+        var stayOnTctv = !!(document.body && document.body.classList.contains('tctv-active')) || window._tctvActive === true || /#(?:timechain-tv|tv)(?:\/|$|\?)/i.test(ret);
+        try { history.replaceState(stayOnTctv ? { page: 'timechain-tv' } : { home: true }, '', ret); } catch (e) {}
+        if (!stayOnTctv && typeof goHome === 'function') goHome(true);
     }
 }
 
@@ -3906,7 +4141,7 @@ function _ensureQuestScreen() {
     var narrow = window.innerWidth <= 430;
     var align = window.innerWidth <= 900 ? 'flex-start' : 'center';
     var pad = narrow ? '56px 12px 140px' : (window.innerWidth <= 900 ? '12px 12px 140px' : '20px');
-    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:300000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
     overlay.onclick = function(e) {
         if (e.target === overlay && !window._flexJustCompleted) _closeQuestScreen();
     };
@@ -4348,7 +4583,7 @@ function _renderNookShop() {
 
     addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
     addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
-    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 cooldown-free hashes (tap Hash in Satoshi\'s Favor with no rate limit). Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
     addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
     addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
     addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
@@ -4579,7 +4814,7 @@ function _renderNookInventoryContent(el) {
     // Hash Boosters
     html += invRow('⚡', 'Hash Boosters', hashBoosters,
         '<button onclick="_nookActivateHashBooster(this)" style="margin-top:4px;padding:5px 12px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:8px;color:#fff;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Activate</button>',
-        'Tap Activate during an open SF window. Grants 100 hashes with NO cooldown — hammer away! Normal rate limit resumes after.');
+        'Tap Activate during an open SF window to load 100 cooldown-free hashes — tap Hash with no rate limit until they\'re used.');
 
     // Hint Tokens
     html += invRow('🧠', 'Hint Tokens', hintTokens,
@@ -4686,7 +4921,8 @@ window._nookActivateHashBooster = function(btnEl) {
                 currentUser.hashBoosters = d.hashBoosters;
                 currentUser.hashBoosterHashes = d.hashBoosterHashes;
             }
-            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! 100 instant hashes ready — no cooldown until they\'re gone!');
+            if (typeof window._sfUpdateBoosterUI === 'function') window._sfUpdateBoosterUI();
+            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! ' + (d.hashBoosterHashes || 100) + ' cooldown-free hashes ready — tap Hash in Satoshi\'s Favor with no rate limit!');
             _renderNookSubTabs();
         }
     }).catch(function(err) {
@@ -4747,6 +4983,22 @@ window._nookActivateDoubleXP = function(btnEl) {
     });
 };
 
+// Use can be tapped in Inventory or the Quest Hub, which may sit far above the
+// wheel's 110000 (450000 from Settings, 480000+ over a gift screen). Lift the
+// wheel over whichever is open; the screen under it is still there on close.
+function _raiseSpinOverOpenLayers() {
+    var modal = document.getElementById('spinModal');
+    if (!modal) return;
+    var top = 110000;
+    ['questHubOverlay', 'inventorySheetOverlay', 'postSpinGiftOverlay'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        if (z >= top) top = z + 2;
+    });
+    modal.style.zIndex = String(top);
+}
+
 window._nookUseBonusSpin = function(btnEl) {
     if (!btnEl) return;
     btnEl.disabled = true;
@@ -4765,6 +5017,7 @@ window._nookUseBonusSpin = function(btnEl) {
                 if (typeof showSpinWheel === 'function') {
                     window._bonusSpinActive = true;
                     showSpinWheel();
+                    _raiseSpinOverOpenLayers();
                 }
             }, 400);
         }
@@ -4934,7 +5187,7 @@ function _patchCharityRecent() {
         }
         var nameHtml = isAnon
             ? '<span style="' + nameStyle + '">' + esc(d.username || 'Anonymous') + '</span>'
-            : '<span style="' + nameStyle + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + esc(d.uid) + '\')" title="View profile">' + esc(d.username || 'Anonymous') + '</span>';
+            : '<span style="' + nameStyle + '" data-bq-a1="' + _questsAttr(d.uid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" title="View profile">' + esc(d.username || 'Anonymous') + '</span>';
         html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:0.82rem;">' +
             '<span style="display:flex;align-items:center;gap:5px;">' + factionLabel + ' ' + nameHtml + '</span>' +
             '<span style="color:#ef4444;font-weight:700;">+' + (d.amount || 0).toLocaleString() + ' XP</span>' +
@@ -5655,11 +5908,11 @@ function _renderTriviaTab(body, optimisticVote) {
             var bg = isCorrect ? 'rgba(34,197,94,0.15)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.15)' : 'var(--card-bg,#1a1a2e)');
             var border = isCorrect ? '#22c55e' : (wasChosen && !isCorrect ? '#ef4444' : 'var(--border)');
             var icon = isCorrect ? '✅' : (wasChosen && !isCorrect ? '❌' : '');
-            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;opacity:' + (isCorrect || wasChosen ? '1' : '0.5') + ';position:relative;overflow:hidden;">' +
+            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;position:relative;overflow:hidden;">' +
                 '<div id="triviaBar_' + i + '" style="position:absolute;left:0;top:0;bottom:0;width:0;background:' + (isCorrect ? 'rgba(34,197,94,0.1)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.03)')) + ';transition:width 0.6s ease-out;border-radius:10px;"></div>' +
                 '<span style="min-width:22px;height:22px;border-radius:50%;border:2px solid ' + border + ';display:flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:800;color:var(--text-faint);position:relative;z-index:1;">' + String.fromCharCode(65 + i) + '</span>' +
-                '<span style="position:relative;z-index:1;flex:1;">' + optText + '</span>' +
-                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text-muted);font-weight:700;min-width:36px;text-align:right;"></span>' +
+                '<span style="position:relative;z-index:1;flex:1;min-width:0;overflow-wrap:anywhere;' + (isCorrect || wasChosen ? '' : 'opacity:0.75;') + '">' + optText + '</span>' +
+                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text);font-weight:700;min-width:36px;white-space:nowrap;text-align:right;"></span>' +
                 (icon ? '<span style="position:relative;z-index:1;">' + icon + '</span>' : '') +
             '</div>';
         } else {
@@ -6151,6 +6404,19 @@ function _drawPollResults(body, htmlPrefix, poll, votes, total, chosen) {
 window._pollVoteReady = false;
 window._pollVoteReadyTimer = null;
 
+// Display only. The vote, the count, and any XP still come from the server.
+function _markPollSaving(btn) {
+    if (!btn) return null;
+    btn.style.opacity = '1';
+    btn.style.borderColor = '#f7931a';
+    var note = document.createElement('span');
+    note.id = 'pollSaving';
+    note.textContent = 'saving\u2026';
+    note.style.cssText = 'margin-left:auto;font-size:0.75rem;font-weight:800;color:var(--text);white-space:nowrap;';
+    btn.appendChild(note);
+    return note;
+}
+
 window.pollVote = function(chosenIdx) {
     // Reject calls that arrive before the delayed button render has settled
     if (!window._pollVoteReady || window._pollSubmitting) return;
@@ -6167,6 +6433,8 @@ window.pollVote = function(chosenIdx) {
     // Disable buttons immediately to prevent double-tap
     var pollBtns = document.querySelectorAll('#pollOptions button');
     pollBtns.forEach(function(b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'default'; });
+    // Show which answer was tapped while the server records the vote.
+    var savingNote = _markPollSaving(pollBtns[chosenIdx]);
 
     var pollId = (p.id ? p.id + '_' + todayKey : 'poll_day_' + todayKey);
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
@@ -6211,7 +6479,8 @@ window.pollVote = function(chosenIdx) {
                 window._pollAwaitingWrite = false;
                 console.error('[POLL] Vote failed:', e);
                 if (typeof showToast === 'function') showToast('⚠️ Vote failed - try again', 3000);
-                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; });
+                if (savingNote && savingNote.parentNode) savingNote.parentNode.removeChild(savingNote);
+                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; b.style.borderColor = 'var(--border)'; });
                 window._pollVoteReady = true;
             });
         } else {
@@ -6245,10 +6514,35 @@ window._cleanupRaidBoss = function() {
     window._raidHistoryLoading = false;
 };
 
+// The attack clip and Nacho pop-up live in raid-presentation.js.
+// Fetch it when the Raid tab opens or when a hit lands, not on first paint.
+window._ensureRaidPresentation = function (done) {
+    if (typeof done !== 'function') done = function () {};
+    if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+    var src = '/raid-presentation.js?v=20261210_v2860';
+    var existing = document.querySelector('script[data-raid-presentation="1"]');
+    if (existing) {
+        if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+        existing.addEventListener('load', done);
+        existing.addEventListener('error', done);
+        return;
+    }
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-raid-presentation', '1');
+    s.onload = done;
+    s.onerror = done;
+    (document.head || document.documentElement).appendChild(s);
+};
+
 function _renderRaidTab(body) {
     body.innerHTML = '<div id="raidBossContent" style="text-align:center;color:var(--text-muted);padding:20px;">' +
         '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Loading Raid Boss...</div>';
-    window._loadRaidBoss();
+    window._ensureRaidPresentation(function () {
+        if (!document.getElementById('raidBossContent')) return;
+        window._loadRaidBoss();
+    });
 }
 
 window._loadRaidBoss = function() {
@@ -6381,7 +6675,7 @@ var RAID_BOSS_IMAGES = {
 };
 
 function _getRaidBossImage(boss) {
-    return (boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '';
+    return _smallRaidBossImage((boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '');
 }
 
 function _raidEsc(value) {
@@ -6390,6 +6684,18 @@ function _raidEsc(value) {
     return text.replace(/[&<>"']/g, function (ch) {
         return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
     });
+}
+
+// The original boss pictures are 1024px PNGs of 0.5 to 2 MB each, shown at 72
+// to 260px. Known bosses use the 560px WebP copies in /raid-bosses/ (36 to 68
+// KB). Any other picture is used as given.
+function _smallRaidBossImage(url) {
+    for (var name in RAID_BOSS_IMAGES) {
+        if (RAID_BOSS_IMAGES[name] === url) {
+            return '/raid-bosses/' + url.slice(url.lastIndexOf('/') + 1).replace(/\.png$/, '.webp');
+        }
+    }
+    return url;
 }
 
 function _raidAttr(value) {
@@ -6433,6 +6739,7 @@ function _raidHistoryImageHtml(row) {
     var name = _raidEsc(row.name || 'Boss');
     var emoji = (row.emoji && String(row.emoji).length <= 8 && !/[<>&]/.test(row.emoji)) ? row.emoji : '👾';
     var url = (row.image && /^https:\/\//.test(row.image)) ? row.image : (RAID_BOSS_IMAGES[row.name] || '');
+    url = _smallRaidBossImage(url);
     var frame = '<div style="width:72px;height:72px;border-radius:14px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(139,92,246,0.12);border:2px solid rgba(139,92,246,0.35);font-size:1.8rem;position:relative;overflow:hidden;">' + emoji;
     if (url) {
         frame += '<img src="' + _raidEsc(url) + '" alt="' + name + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\'">';
@@ -6710,7 +7017,20 @@ function _renderRaidBossCard(container, boss) {
     var target = stats.maxHp;
     var bossName = typeof escapeHtml === 'function' ? escapeHtml(boss.name || 'Raid Boss') : (boss.name || 'Raid Boss');
     var bossDesc = typeof escapeHtml === 'function' ? escapeHtml(boss.description || '') : (boss.description || '');
-    var activeImgHtml = bossImage ? '<img src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    // Video src stays empty until raidMountAttackClips runs below, and only
+    // for a boss that has a clip. Reduced motion and everyone else keep the still.
+    var activeImgHtml = '';
+    if (window.raidBossAttackHtml) {
+        activeImgHtml = window.raidBossAttackHtml(boss, {
+            poster: bossImage,
+            alt: boss.name || 'Raid Boss',
+            reducedMotion: window.raidPrefersReducedMotion ? window.raidPrefersReducedMotion() : false,
+            mount: false
+        });
+    }
+    if (!activeImgHtml) {
+        activeImgHtml = bossImage ? '<img class="raid-boss-still" src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    }
     var hpMeter = '';
     if (stats.hasMax) {
         hpMeter = '<div style="display:flex;justify-content:space-between;margin-bottom:6px;">' +
@@ -6758,6 +7078,9 @@ function _renderRaidBossCard(container, boss) {
             '<div id="raidParticipants" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">Loading...</div>' +
         '</div>' +
     '</div>';
+
+    // The raid tab is open. Attach the clip now; the home card never reaches this.
+    if (window.raidMountAttackClips) window.raidMountAttackClips(container);
 
     // Add shimmer animation
     if (!document.getElementById('raidShimmerStyle')) {
@@ -6811,6 +7134,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -6829,7 +7154,7 @@ function _listenRaidParticipants(bossId) {
                 pieces.push('<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:' + (isMe ? 'rgba(139,92,246,0.1)' : 'var(--card-bg,#1a1a2e)') + ';border:1px solid ' + (isMe ? 'rgba(139,92,246,0.3)' : 'var(--border)') + ';border-radius:10px;">' +
                     '<div style="display:flex;align-items:center;gap:8px;">' +
                         '<span style="font-size:0.8rem;min-width:24px;">' + rankIcon + '</span>' +
-                        '<span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + _pUid + '\')" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
+                        '<span data-bq-a1="' + _questsAttr(_pUid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
                     '</div>' +
                     '<span style="font-size:0.78rem;font-weight:800;color:#8b5cf6;font-variant-numeric:tabular-nums;">' + contributed.toLocaleString() + ' dmg</span>' +
                 '</div>');
@@ -6895,7 +7220,7 @@ window._toggleRaidDamageDealers = function() {
                 pieces.push('<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:' + (isMe ? 'rgba(139,92,246,0.1)' : 'var(--card-bg,#1a1a2e)') + ';border:1px solid ' + (isMe ? 'rgba(139,92,246,0.3)' : 'var(--border)') + ';border-radius:10px;margin-bottom:4px;">' +
                     '<div style="display:flex;align-items:center;gap:8px;">' +
                         '<span style="font-size:0.8rem;min-width:24px;">' + rankIcon + '</span>' +
-                        '<span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + pUid + '\')" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
+                        '<span data-bq-a1="' + _questsAttr(pUid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
                     '</div>' +
                     '<span style="font-size:0.78rem;font-weight:800;color:#8b5cf6;font-variant-numeric:tabular-nums;">' + contributed.toLocaleString() + ' dmg</span>' +
                 '</div>');
@@ -6912,8 +7237,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -6926,7 +7263,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -6987,7 +7333,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -6998,6 +7348,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
@@ -7028,7 +7380,7 @@ var RAID_GUIDANCE = {
     'tctvWatchDays':      { action: 'Finish the daily Timechain TV watch.', nav: 'tctv', unitLabel: 'Timechain TV watch day (1/day)', unitAmt: 1 },
     'referralsPaid':      { action: 'Invite a friend who earns 2,140 points outside the Scholar exam. Self-invites do not count.', nav: 'home', unitLabel: 'qualified referral', unitAmt: 1 },
     'articlesPublished':  { action: 'Publish a substantial, original article. The server counts it after 24 hours if it is still up. Posts and articles share a cap of 2 a day.', nav: 'forum', unitLabel: 'article published (max 2/day)', unitAmt: 1 },
-    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in the Leaderboard 🏆', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
+    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in Badges & Progress 🏅', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
     'streakUsers':        { action: 'Hit a 7-day daily visit streak to deal damage!',         nav: 'home',            unitLabel: '7-day streak milestone',     unitAmt: 1   },
     'uniqueTopicsVisited':{ action: "Visit learning topics you haven't read yet (up to 3/day count)!", nav: 'home',  unitLabel: 'new topic visited (max 3/day)', unitAmt: 1 },
     'tipsSent':           { action: 'Send Lightning tips to deal damage!',                    nav: 'home',            unitLabel: 'Lightning tip sent',         unitAmt: 1   },
@@ -7098,37 +7450,10 @@ window._contributeRaidNav = function() {
     if (overlay) overlay.remove();
 
     if (guidance.nav === 'badges') {
-        // Open leaderboard and scroll to badges section
-        if (typeof toggleLeaderboard === 'function') {
-            var lb = document.getElementById('leaderboard');
-            // If leaderboard is already open, close it first so toggleLeaderboard reopens fresh
-            if (lb && lb.classList.contains('open')) {
-                lb.classList.remove('open');
-                var _fab = document.getElementById('lbFloatBtn');
-                if (_fab) _fab.style.display = 'flex';
-            }
-            toggleLeaderboard();
-            // Scroll to badges section after leaderboard loads
-            setTimeout(function() {
-                var lb2 = document.getElementById('leaderboard');
-                if (!lb2) return;
-                // Find the "Your Badges" heading
-                var headings = lb2.querySelectorAll('h4');
-                for (var i = 0; i < headings.length; i++) {
-                    if (headings[i].textContent.indexOf('Badge') !== -1) {
-                        headings[i].scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        // Flash highlight
-                        var parent = headings[i].parentElement;
-                        if (parent) {
-                            parent.style.transition = 'box-shadow 0.3s';
-                            parent.style.boxShadow = '0 0 20px rgba(247,147,26,0.5)';
-                            setTimeout(function() { parent.style.boxShadow = ''; }, 2000);
-                        }
-                        break;
-                    }
-                }
-            }, 800);
-        }
+        // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+        var overlayB = document.getElementById('questHubOverlay');
+        if (overlayB) overlayB.remove();
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
     } else if (guidance.nav === 'chat') {
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
     } else if (guidance.nav === 'tctv') {
@@ -7275,6 +7600,16 @@ window._raidContribute = function(metric, amount, detail) {
                 }
                 // Patch HP bar in real-time from response — works from any tab
                 if (r.data.success && r.data.damage > 0) {
+                    var _hitBoss = window._currentRaidBoss;
+                    var _hitResult = { current: r.data.current, target: r.data.target, damage: r.data.damage, success: true };
+                    var _hitPoster = (typeof _getRaidBossImage === 'function') ? _getRaidBossImage(_hitBoss) : (_hitBoss && _hitBoss.image);
+                    if (window._ensureRaidPresentation) {
+                        window._ensureRaidPresentation(function () {
+                            if (window.raidNachoOnDamage) {
+                                window.raidNachoOnDamage({ boss: _hitBoss, result: _hitResult, poster: _hitPoster });
+                            }
+                        });
+                    }
                     var _cur = r.data.current || 0;
                     var _tgt = r.data.target || (window._currentRaidBoss && (window._currentRaidBoss.target || window._currentRaidBoss.targetHP)) || 0;
                     var _stats = window.raidBossStats({ current: _cur, target: _tgt });
@@ -9349,6 +9684,8 @@ function _chessCss() {
         '.cf-dest::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:rgba(22,101,52,.5);pointer-events:none;}' +
         '.cf-cap::after{content:"";position:absolute;inset:4%;border-radius:50%;border:4px solid rgba(22,101,52,.55);box-sizing:border-box;pointer-events:none;}' +
         '.cf-hint{box-shadow:inset 0 0 0 4px #22c55e;}' +
+        '.cf-own{touch-action:none;}' +
+        '.cf-pc.cf-drag{position:relative;z-index:5;transition:none;}' +
         '.cf-pc{font-size:min(8vw,36px);pointer-events:none;font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Noto Sans Symbols","DejaVu Sans","Arial Unicode MS",serif;font-variant-emoji:text;}' +
         '.cf-w{color:#fff;-webkit-text-stroke:1px #222;text-shadow:0 1px 2px rgba(0,0,0,.6);}' +
         '.cf-b{color:#151515;}' +
@@ -9440,6 +9777,7 @@ function _chessRender(id) {
             if (st.hint === sq) cls += ' cf-hint';
             if (checkSq === sq) cls += ' cf-check';
             if (dests[sq]) cls += piece ? ' cf-cap' : ' cf-dest';
+            if (piece && piece[0] === turn && !st.solved) cls += ' cf-own';
             html += '<button type="button" class="' + cls + '" data-sq="' + sq + '" aria-label="' + _chessSqLabel(sq, piece) + '"' + (st.solved ? ' disabled' : '') + '>';
             if (c === 0) html += '<span class="cf-co cf-rk">' + (y + 1) + '</span>';
             if (r === 7) html += '<span class="cf-co cf-fl">' + 'abcdefgh'[x] + '</span>';
@@ -9508,27 +9846,69 @@ function _chessWireBoard(id) {
         if (board._chessDragged) { board._chessDragged = false; return; }
         _chessSelect(id, sqAt(e.target));
     });
-    // Drag: press on your piece, release on a target square. Taps still work,
-    // and the page can still scroll (touch-action: manipulation; touches are never cancelled).
-    var downSq = null;
+    // Drag: the piece follows the pointer (mouse or touch), snaps to a legal
+    // square on release and slides back otherwise. Taps still work. Only your
+    // own pieces take the touch (touch-action:none), so the page still scrolls
+    // from empty squares and the other side's pieces.
+    var drag = null;
+    function pieceEl(sq) {
+        return board.querySelector('[data-sq="' + sq + '"] .cf-pc');
+    }
+    function dropDrag() {
+        if (drag && drag.el) { drag.el.classList.remove('cf-drag'); drag.el.style.transform = ''; }
+        drag = null;
+    }
     board.addEventListener('pointerdown', function (e) {
         var st = _chessState(id);
         var sq = sqAt(e.target);
-        downSq = (st && sq && st.pieces[sq] && st.pieces[sq][0] === st.puzzle.turn) ? sq : null;
+        drag = null;
+        if (!st || st.solved || st.busy || !sq || !st.pieces[sq] || st.pieces[sq][0] !== st.puzzle.turn) return;
+        drag = { sq: sq, x: e.clientX, y: e.clientY, el: null };
+        try { board.setPointerCapture(e.pointerId); } catch (err) {}
     });
-    board.addEventListener('pointercancel', function () { downSq = null; });
+    board.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.el) {
+            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            var st = _chessState(id);
+            if (st && st.selected !== drag.sq) _chessSelect(id, drag.sq);
+            drag.el = pieceEl(drag.sq);
+            if (!drag.el) { drag = null; return; }
+            drag.el.classList.add('cf-drag');
+        }
+        drag.el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    board.addEventListener('pointercancel', dropDrag);
     board.addEventListener('pointerup', function (e) {
-        if (!downSq) return;
-        var el = document.elementFromPoint(e.clientX, e.clientY);
-        var upSq = el && board.contains(el) ? sqAt(el) : null;
-        var from = downSq;
-        downSq = null;
-        if (!upSq || upSq === from) return;
+        if (!drag) return;
+        var from = drag.sq, moved = !!drag.el, el = drag.el;
+        drag = null;
+        var hit = document.elementFromPoint(e.clientX, e.clientY);
+        var upSq = hit && board.contains(hit) ? sqAt(hit) : null;
+        if (!upSq || upSq === from) {
+            if (moved) {
+                board._chessDragged = true;
+                setTimeout(function () { board._chessDragged = false; }, 0);
+                el.classList.remove('cf-drag');
+                el.style.transition = 'transform .15s ease';
+                el.style.transform = '';
+            }
+            return;
+        }
         var st = _chessState(id);
         if (!st) return;
         board._chessDragged = true;
         setTimeout(function () { board._chessDragged = false; }, 0);
         if (st.selected !== from) _chessSelect(id, from);
+        var legal = st.legal.some(function (mv) { return mv.to === upSq; });
+        if (!legal && el && el.isConnected) {
+            // Illegal square: slide back and keep the piece selected.
+            el.classList.remove('cf-drag');
+            el.style.transition = 'transform .15s ease';
+            el.style.transform = '';
+            return;
+        }
         _chessSelect(id, upSq);
     });
     if (promo) {
@@ -10227,7 +10607,9 @@ window._showPinnedBadgeSelector = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'pinnedBadgeSelectorOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var currentPinned = typeof currentUser !== 'undefined' && currentUser ? (currentUser.pinnedBadgeId || '') : '';
@@ -10284,7 +10666,9 @@ window._showChatFlairPicker = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'chatFlairPickerOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var gridHtml = '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:16px 0;">';

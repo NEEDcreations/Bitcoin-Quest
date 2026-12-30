@@ -539,7 +539,7 @@ test('show/open/enter navigation openers are in the registry', function () {
         src.replace(/function ((?:show|open|enter)[A-Z][A-Za-z0-9_]*)\s*\(/g, function (_, name) { names.add(name); return _; });
     });
     const helpers = new Set([
-        'openGiftModal', 'openImg', 'showACResults', 'showAccountInfo', 'showArtistProfileModal',
+        'openGiftModal', 'openUnopenedGifts', 'openImg', 'showACResults', 'showAccountInfo', 'showArtistProfileModal',
         'showBeginnerGuide', 'showBubble', 'showCelebration', 'showChatRules', 'showCipherClaim',
         'showContinueReading', 'showConvoQuizQuestion', 'showDJBar', 'showDJControlPanel',
         'showDMGifPicker', 'showDMImagePreview', 'showDMWindow', 'showDeleteAccountConfirm', 'showReauthStep', 'showChangeEmailModal',
@@ -547,7 +547,7 @@ test('show/open/enter navigation openers are in the registry', function () {
         'showGuideBanner', 'showGuideReturnBtn', 'showImagePreview', 'showLevelUpCelebration',
         'showMinerModal', 'showOverlayBtn', 'showPWAAuthFallback', 'showPartnershipLevelUpPopup', 'showOptInCard', 'openNotificationSettings',
         'showCipherShareReveal', 'showPostSpinGiftModal', 'showQuestFinalResults', 'showReactPicker', 'showSignInOnly',
-        'showSignInPrompt', 'showSkeletonLoader', 'showSpinReward', 'showToast', 'showTrendingTopics',
+        'showSignInPrompt', 'showSkeletonLoader', 'showSpinReward', 'showSpinAlreadyCounted', 'showToast', 'showTrendingTopics',
         'showTroubleSigningIn', 'showUserProfile', 'showUserProfileByUsername',
         'openCertification',
         'openNow',
@@ -587,6 +587,17 @@ test('every surface declares modes', function () {
     assert.ok(liteTitles.indexOf('Scholar Certification') !== -1);
     assert.ok(liteTitles.indexOf('Proof of Walk') === -1);
     assert.ok(liteTitles.indexOf('Set Up Your Wallet') !== -1);
+});
+
+test('ELI5 alone opens the help card, ELI5 plus a topic does not', function () {
+    ['eli5', 'ELI5', 'what is eli5', 'what is ELI5 mode', 'can you explain like I\'m 5', 'explain like im 5', 'turn on eli5'].forEach(function (q) {
+        const hit = reg.resolveNachoFeature(q);
+        assert.ok(hit && hit.featureId === 'eli5', q + ' got ' + (hit && hit.featureId));
+    });
+    ['ELI5 Bitcoin', 'eli5 mining', 'eli5 wallets', 'explain like I\'m 5 how mining works', 'ELI5 what is a UTXO', 'explain like im 5 bitcoin'].forEach(function (q) {
+        const hit = reg.resolveNachoFeature(q);
+        assert.ok(!hit || hit.featureId !== 'eli5', q + ' opened the help card');
+    });
 });
 
 test('changed files parse', function () {

@@ -116,13 +116,16 @@ test('the chat trigger records the day without changing the ticket grant', funct
     const body = index.slice(start, index.indexOf('function _pushUidOk'));
     const grantAt = body.indexOf("grantServerTickets(data.uid, 'daily_chat_ticket')");
     const stampAt = body.indexOf('stampChatPostedDay(db, data)');
-    const statsAt = body.indexOf("chatMessages: admin.firestore.FieldValue.increment(1)");
+    const statsAt = body.indexOf("counter_shards').doc('chat_'");
     const bothAt = body.indexOf('await Promise.all([chatDay, chatStats])');
     assert.ok(grantAt > 0);
     assert.ok(stampAt > grantAt);
     assert.ok(statsAt > stampAt);
     assert.ok(bothAt > statsAt);
     assert.ok(body.includes('Display only'));
+    assert.ok(!body.includes("doc('global').set"));
+    const fold = fs.readFileSync(path.join(root, 'functions/src/scalingCounters.js'), 'utf8');
+    assert.ok(fold.includes('chatMessages: admin.firestore.FieldValue.increment(plan.delta)'));
     const rules = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
     const keys = rules.slice(rules.indexOf('function userProfileServerOnlyKeys()'), rules.indexOf('match /users/{userId}'));
     assert.ok(keys.includes("'chatPostedDay'"));

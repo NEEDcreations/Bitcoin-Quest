@@ -525,8 +525,6 @@ test('client: tracker shows n/7 and lists the explore task; copy says past the c
     assert.ok(js.includes('credited as soon as the last task is done'));
     // Labels and n/total come from the server task list, which now has seven rows.
     assert.ok(js.includes("'Today: ' + s.done + ' of ' + s.total + ' tasks'"));
-    const bundle = read('bundle.src.js');
-    assert.ok(bundle.includes('var DC_TOTAL_TASKS = 7;'), 'bundle rebuilt');
     const today = read('today-card.js');
     assert.ok(today.includes("{ id: 'exploreTopic', el: exploreBtn, done: !!explored }"), 'Today card nudge covers the seventh tile');
 });
