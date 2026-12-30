@@ -6051,6 +6051,7 @@ const PUBLIC_PROFILE_FIELDS = [
     'predictions', 'plebNumber',
     'lastSeen', 'isOnline', 'ghostMode',
     'lightningAddress',   // display-only; tip button uses this
+    // Birthday is users/{uid}/birthday_private/profile. Never copy it onto this mirror.
     'lightning',           // alias saved by older clients; tip lookup checks both
     'created', 'createdAt',
     'earnedHidden',
@@ -6086,6 +6087,14 @@ async function stampLeaderboardDirty(before, after) {
 exports.syncPublicProfile = onDocumentWritten('users/{uid}', async (event) => {
     const change = { before: event.data.before, after: event.data.after }; const context = { params: event.params };
         const uid = context.params.uid;
+        // Legal option A: remove a saved birthday if the account answers under 18,
+        // is flagged kids, or is reported under 13.
+        if (change.after.exists) {
+            try {
+                const birthdayReward = require('./src/birthdayReward');
+                await birthdayReward.deleteBirthdayIfIneligible(db, uid, change.after.data() || {});
+            } catch (e) { console.error('[birthday] cleanup failed:', e && e.message); }
+        }
         const pubRef = db.collection('public_profiles').doc(uid);
         // Deleted user → remove public profile
         if (!change.after.exists) {
@@ -7486,6 +7495,67 @@ exports.favorDifficultyRetarget = onSchedule({ schedule: '*/30 * * * *', timeZon
     console.log('[SF-RETARGET]', JSON.stringify(result));
 });
 
+// Birthday OrangeTix. 12:15am America/New_York. One 25-ticket grant per user
+// per Eastern calendar year, marker users/{uid}/birthday_awards/{year}.
+// Reads users/{uid}/birthday_private/profile only. Does not write public_profiles.
+exports.awardBirthdayOrangeTix = onSchedule({
+    schedule: '15 0 * * *',
+    timeZone: 'America/New_York',
+    timeoutSeconds: 540,
+    retryCount: 0,
+    // Identity markers and tombstone checks are HMACs keyed by DELETION_HMAC_SECRET.
+    // Without this binding hmacHex() returns '' and every candidate is skipped as no-identity.
+    secrets: [deletionHmacSecret],
+    serviceAccount: runtimeSa('awardBirthdayOrangeTix'),
+}, async () => {
+    const birthdayReward = require('./src/birthdayReward');
+    const accountTombstone = require('./src/accountTombstone');
+    const crypto = require('crypto');
+    const result = await birthdayReward.runBirthdayAwards(db, {
+        increment: admin.firestore.FieldValue.increment,
+        serverTimestamp: admin.firestore.FieldValue.serverTimestamp,
+        // Public profiles show orangeTickets, so the grant waits 0-23 hours
+        // and does not land on the same clock minute as the birthday scan.
+        randomDelayMs: function () { return crypto.randomInt(0, 24) * 60 * 60 * 1000; },
+        notify: function (writer, database, spec) {
+            rewardNotify.apply(writer, database, admin.firestore.FieldValue.serverTimestamp(), rewardNotify.plan(spec));
+        },
+        getAuthUser: function (uid) { return admin.auth().getUser(uid); },
+        tombstoneSummary: async function (uid, authUser) {
+            if (!accountTombstone.secretReady()) return null;
+            try {
+                const looked = await accountTombstone.lookupByMaterials(db, accountTombstone.identityFrom({
+                    uid: uid,
+                    authUser: authUser || null,
+                }));
+                return looked && looked.summary ? looked.summary : null;
+            } catch (e) {
+                return { lookupFailed: true };
+            }
+        },
+    }, Date.now());
+    console.log('[birthday]', JSON.stringify(result));
+});
+
+// Applies birthday ticket grants whose random delay has elapsed.
+// Public profile ticket totals are what other people can see, so this is
+// not tied to 12:15am. awardBirthdayOrangeTix only queues the grant.
+exports.applyBirthdayOrangeTix = onSchedule({
+    schedule: '15 * * * *',
+    timeZone: 'America/New_York',
+    timeoutSeconds: 540,
+    retryCount: 0,
+}, async () => {
+    const birthdayReward = require('./src/birthdayReward');
+    const applied = await birthdayReward.applyDueGrants(db, {
+        increment: admin.firestore.FieldValue.increment,
+        serverTimestamp: admin.firestore.FieldValue.serverTimestamp,
+        notify: function (writer, database, spec) {
+            rewardNotify.apply(writer, database, admin.firestore.FieldValue.serverTimestamp(), rewardNotify.plan(spec));
+        },
+    }, Date.now());
+    console.log('[birthday apply]', applied);
+});
 // Favor per-block self-claim (Phil, Nov 14 2026): no admin approve step.
 // Winners claim each archived block themselves; see src/favorBlockClaims.js.
 const favorBlockClaimFns = require('./src/favorBlockClaimsFns').factory(functionsV1, { db: db, admin: admin });
