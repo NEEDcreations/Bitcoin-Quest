@@ -56,6 +56,8 @@ test('Explore Apps sheet opens with a TOOLS row that calls the old floating butt
     assert.ok(block.includes("'exploreToolAi', 'AI Tools'"));
     assert.ok(block.includes("'exploreToolMetrics', 'Metrics'"));
     assert.ok(block.includes("'exploreToolLb', 'Leaderboard'"));
+    assert.ok(block.includes("'exploreToolBadges', 'Badges'"));
+    assert.ok(block.includes('window.openMyBadges'));
     assert.ok(block.includes('window.toggleAITools'));
     assert.ok(block.includes('window.toggleDashboard'));
     assert.ok(block.includes('window.toggleLeaderboard'));
@@ -63,7 +65,7 @@ test('Explore Apps sheet opens with a TOOLS row that calls the old floating butt
     assert.ok(ux.includes("appsKicker.textContent = 'APPS'"));
     assert.ok(ux.includes('body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}'));
     assert.ok(ux.includes('body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi'));
-    assert.ok(ux.includes('.explore-tools-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))'));
+    assert.ok(ux.includes('.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))'));
     const desk = ux.indexOf('window.renderDesktopAppsMenu');
     const deskEnd = ux.indexOf('window.renderDesktopHomeMenus', desk);
     assert.ok(ux.slice(desk, deskEnd).indexOf('appendExploreTools') === -1);
@@ -100,12 +102,12 @@ test('chat availability ignores a stylesheet hide and still sees experience mode
     assert.ok(chat.includes('Sign in to chat'));
 });
 
-test('index.html and 404.html stay identical and the cache is v2858', function () {
+test('index.html and 404.html stay identical and the cache is v2892', function () {
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2873'"));
-    assert.ok(html.includes('bundle.min.js?v=20261220_v2872'));
-    assert.ok(html.includes('global-chat.js?v=20261219_v2871'));
-    assert.ok(html.includes('gifting.js?v=20261218_v2868'));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2899'"));
+    assert.ok(html.includes('bundle.min.js?v=20261226_v2892'));
+    assert.ok(html.includes('global-chat.js?v=20261226_v2892'));
+    assert.ok(html.includes('gifting.js?v=20261226_v2892'));
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

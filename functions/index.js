@@ -1191,6 +1191,15 @@ exports.onArticleReplyCount = onDocumentCreated({
     return null;
 });
 
+exports.onArticleReplyCountDeleted = onDocumentDeleted({
+    document: 'article_replies/{replyId}',
+    maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
+}, async (event) => {
+    try { await replyCounts.onArticleReplyDeleted(db, event.data && event.data.data(), event.id); }
+    catch (e) { console.warn('[onArticleReplyCountDeleted]', e && e.message); }
+    return null;
+});
+
 exports.onBeatsUploadBadgeCount = onDocumentCreated({
     document: 'beats_tracks/{trackId}',
     maxInstances: ACTIVITY_SHOUTOUT_OPTS.maxInstances,
@@ -7513,7 +7522,7 @@ exports.reconcilePayouts = payoutReconcileFns.reconcilePayouts;
 // Scheduled job: auto-reset expired Satoshi's Favor every minute (even with 0 users online).
 // The same private minute job posts the one ending heads-up. No public invoker.
 const { announceFavorEnding } = require('./src/favorEndingAnnounce');
-exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC' }, async (event) => {
+exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'UTC', memory: '512MiB' }, async (event) => {
     try {
         await require('./src/scalingCounters').foldFavorCounters(db, admin);
     } catch (e) {
@@ -7526,6 +7535,14 @@ exports.satoshiFavorAutoReset = onSchedule({ schedule: '* * * * *', timeZone: 'U
         }
     } catch (e) {
         console.warn('[SF-CRON] reset failed:', e.message);
+    }
+    // Last SF Window hashers list (recording only; runs after the reset and
+    // never changes it). Adds hashers[] to satoshiFavor/lastWindow.
+    try {
+        const hw = await require('./src/sfLastWindowHashers').recordLastWindowHashers(db, Date.now());
+        if (hw && hw.wrote) console.log('[SF-CRON] lastWindow hashers recorded:', hw.hasherCount);
+    } catch (e) {
+        console.warn('[SF-CRON] lastWindow hashers failed:', e && e.message);
     }
     try {
         await announceFavorEnding(db, admin, Date.now());
@@ -8060,7 +8077,7 @@ exports.resetWeeklyXP = onSchedule({ schedule: '0 5 * * 1', timeZone: 'UTC', tim
     return null;
 });
 
-exports.resetMonthlyXP = onSchedule({ schedule: '0 0 1 * *', timeZone: 'UTC', timeoutSeconds: 540 }, async () => {
+exports.resetMonthlyXP = onSchedule({ schedule: '0 0 1 * *', timeZone: 'UTC', timeoutSeconds: 540, memory: '512MiB' }, async () => {
     const now = new Date();
     const prevMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
     const tickets = prevMonth < REWARDS_START_DATE ? 0 : 100;

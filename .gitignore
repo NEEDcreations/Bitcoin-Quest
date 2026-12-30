@@ -14,6 +14,7 @@ scripts/*
 !scripts/update-ticker.sh
 !scripts/migrate-push-optin.js
 !scripts/backfill-badge-favor.js
+!scripts/build-topic-search-index.js
 !scripts/raid-boss-activity.js
 !scripts/raid-boss-inspect.js
 !scripts/backfill-leaderboard-snapshots.js
