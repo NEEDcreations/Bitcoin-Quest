@@ -108,46 +108,30 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
 
 const DEFAULT_PROJECT = 'bitcoin-education-archive';
 
-// Holdover: these four TOTP callables still run as the project's default
-// App Engine account (<project>@appspot.gserviceaccount.com) on the listed
-// projects, because their own fn-totp-* accounts were never created there and
-// a deploy that names a missing account fails. Their manifest entries above
-// stay, so runtime-sa-plan.js still plans the accounts for the follow-up move.
-// The holdover keys ONLY on the project id (GCLOUD_PROJECT), which the
-// Firebase CLI sets during function discovery; .env values are not visible
-// there. Staging keeps its own accounts; a like-live QA deploy adds
-// 'bitcoin-quest-staging' to these lists in an uncommitted scratch edit.
-// Secrets are unaffected: each function still binds TOTP_ENCRYPTION_KEY.
-const DEFAULT_SA_HOLDOVER = Object.freeze({
-    totpStepUp: Object.freeze(['bitcoin-education-archive']),
-    totpCheck: Object.freeze(['bitcoin-education-archive']),
-    totpSetup: Object.freeze(['bitcoin-education-archive']),
-    regenerateRecoveryCodes: Object.freeze(['bitcoin-education-archive']),
-});
+// Holdover (ended Dec 17, 2026): the four TOTP callables used to run as the
+// project's default App Engine account (<project>@appspot.gserviceaccount.com)
+// on the listed projects, because their own fn-totp-* accounts did not exist
+// there and a deploy that names a missing account fails. Those accounts now
+// exist on live, so this list is empty and all four run as their own accounts.
+// The mechanism is kept for any future hold. It keys ONLY on the project id
+// (GCLOUD_PROJECT), which the Firebase CLI sets during function discovery;
+// .env values are not visible there. Staging keeps its own accounts; a
+// like-live QA deploy adds 'bitcoin-quest-staging' to this list in an
+// uncommitted scratch edit. Secrets are unaffected: each function still binds
+// TOTP_ENCRYPTION_KEY.
+const DEFAULT_SA_HOLDOVER = Object.freeze({});
 
-// Holdover 2 (Dec 10, 2026, Phil's call): these 13 Telegram-mirror, shoutout
-// retractor and raid-boss schedule functions keep running as the live
-// project's default compute account (<number>-compute@developer...), the
-// account they already run as, because their own fn-* accounts were never
-// created on live. Same rules as the TOTP holdover: keyed only on the project
-// id, manifest entries stay so runtime-sa-plan.js still plans the accounts,
-// secrets are unchanged (each still binds TG_BOT_TOKEN), staging keeps its own.
+// Holdover 2 (Dec 10, 2026, Phil's call; ended Dec 17, 2026): the 13
+// Telegram-mirror, shoutout retractor and raid-boss schedule functions used to
+// keep running as the live project's default compute account
+// (<number>-compute@developer...), the account they already ran as, because
+// their own fn-* accounts were never created on live. Those accounts now exist
+// on live, so this list is empty and all 13 run as their own accounts. Same
+// rules as the TOTP holdover: keyed only on the project id, manifest entries
+// stay so runtime-sa-plan.js still plans the accounts, secrets are unchanged
+// (each still binds TG_BOT_TOKEN), staging keeps its own.
 const LIVE_PROJECT_NUMBERS = Object.freeze({ 'bitcoin-education-archive': '1055248200518' });
-const COMPUTE_SA_HOLDOVER = Object.freeze({
-    flushTelegramMirror: Object.freeze(['bitcoin-education-archive']),
-    onAnnouncementsTelegram: Object.freeze(['bitcoin-education-archive']),
-    onAnnouncementsTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
-    onAnnouncementsTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
-    onForumShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
-    onForumShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
-    onGlobalChatTelegram: Object.freeze(['bitcoin-education-archive']),
-    onGlobalChatTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
-    onGlobalChatTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
-    onMarketplaceShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
-    onMarketplaceShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
-    scheduleRaidBoss: Object.freeze(['bitcoin-education-archive']),
-    scheduleRaidBossCatchup: Object.freeze(['bitcoin-education-archive']),
-});
+const COMPUTE_SA_HOLDOVER = Object.freeze({});
 
 const EXTRA_ROLES = Object.freeze({
     auth: 'roles/firebaseauth.admin',
