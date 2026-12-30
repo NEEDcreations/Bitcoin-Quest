@@ -370,7 +370,7 @@ function _tone(ctx, when, dur, freq, gainVal, type) {
 }
 
 function _playGiftChime() {
-    if (!_soundOn()) return;
+    if (!_soundOn() || !_cipherSoundPrefOn()) return;
     _withGiftAudio(function(ctx) {
         var t = ctx.currentTime + 0.02;
         var g = _soundGain();
@@ -382,7 +382,7 @@ function _playGiftChime() {
 }
 
 function _playUnlockSound() {
-    if (!_soundOn()) return;
+    if (!_soundOn() || !_cipherSoundPrefOn()) return;
     _withGiftAudio(function(ctx) {
         var t = ctx.currentTime + 0.02;
         var g = _soundGain();
@@ -408,28 +408,30 @@ function _playUnlockSound() {
     });
 }
 
+// The Ciphers & Keys and gift popup sound buttons share their own setting,
+// so they no longer flip the app-wide btc_audio switch (which also mutes the Christmas music).
+var CIPHER_SOUND_KEY = 'bq_cipher_sound';
+
+function _cipherSoundPrefOn() {
+    try { return localStorage.getItem(CIPHER_SOUND_KEY) !== 'false'; } catch (e) { return true; }
+}
+
 function _paintSoundBtn(btn) {
     if (!btn) return;
-    var on = _soundOn();
+    var on = _soundOn() && _cipherSoundPrefOn();
     btn.textContent = on ? '🔊 Sound on' : '🔇 Sound off';
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
 }
 
 function _toggleAppSound(btn) {
     _unlockAudio();
-    if (typeof toggleAudio === 'function') toggleAudio();
-    else {
-        var on = !_soundOn();
-        window.audioEnabled = on;
-        if (on && !(typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0)) {
-            window.audioVolume = 0.5;
-            try { localStorage.setItem('btc_volume', '0.5'); } catch (e) { /* private mode */ }
-        }
-        try { localStorage.setItem('btc_audio', on ? 'true' : 'false'); } catch (e) { /* private mode */ }
-    }
-    _paintSoundBtn(btn);
-    var other = document.getElementById(btn && btn.id === 'giftSoundToggle' ? 'nookSoundToggle' : 'giftSoundToggle');
-    if (other) _paintSoundBtn(other);
+    // Flip what the button shows. If app sound is off the button reads off,
+    // so a press turns the gift and CIPHER setting on and still leaves app sound alone.
+    var turnOn = !(_soundOn() && _cipherSoundPrefOn());
+    try { localStorage.setItem(CIPHER_SOUND_KEY, turnOn ? 'true' : 'false'); } catch (e) { /* private mode */ }
+    _paintSoundBtn(document.getElementById('nookSoundToggle'));
+    _paintSoundBtn(document.getElementById('giftSoundToggle'));
+    if (btn) _paintSoundBtn(btn);
 }
 
 function _soundButton(id) {
