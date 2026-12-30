@@ -8,6 +8,34 @@
 var COLLECTION = 'buddy_pool';
 var MATCH_COLLECTION = 'buddy_matches';
 
+var BUDDY_KIDS_MSG = 'Find a Buddy is not available on Kids accounts.';
+
+function buddyKidsAccount(user) {
+    if (!user) return false;
+    if (user.ageUnder18 === true) return true;
+    if (window.bqKidsAccount && typeof window.bqKidsAccount.isKidsAccount === 'function') {
+        return !!window.bqKidsAccount.isKidsAccount(user);
+    }
+    if (user.isMinor === true || user.under13 === true) return true;
+    if (user.kids === true || user.isKids === true || user.kidsMode === true) return true;
+    var band = String(user.ageBand || user.age_band || '').toLowerCase();
+    if (band === 'under13' || band === 'minor' || band === 'child' || band === 'kids' || band === 'kid') return true;
+    var label = String(user.accountType || user.planType || user.plan || user.role || user.mode || '').toLowerCase();
+    return label === 'kids' || label === 'kid' || label === 'child' || label === 'family-child' || label === 'minor';
+}
+
+function buddyCurrentUser() {
+    return (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+}
+
+function buddyKidsBlocked() {
+    return buddyKidsAccount(buddyCurrentUser());
+}
+
+function buddyKidsRefuse() {
+    if (typeof showToast === 'function') showToast(BUDDY_KIDS_MSG);
+}
+
 window.showBuddyFinder = function() {
     var auth = typeof firebase !== 'undefined' ? firebase.auth() : null;
     if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
@@ -15,10 +43,10 @@ window.showBuddyFinder = function() {
         else if (typeof showToast === 'function') showToast('🔒 Sign in to find a Bitcoin Buddy');
         return;
     }
-
     var uid = auth.currentUser.uid;
     var _db = firebase.firestore();
 
+    function continueBuddyFinder() {
     // Check for existing match first
     _db.collection(MATCH_COLLECTION).where('user1.uid', '==', uid).limit(1).get().then(function(snap1) {
         if (!snap1.empty) { _showExistingMatch(snap1.docs[0], uid); return; }
@@ -31,6 +59,26 @@ window.showBuddyFinder = function() {
             }).catch(function() { _showFreshBuddyForm(); });
         }).catch(function() { _showFreshBuddyForm(); });
     }).catch(function() { _showFreshBuddyForm(); });
+    }
+
+    if (buddyKidsBlocked()) {
+        buddyKidsRefuse();
+        return;
+    }
+    _db.collection('users').doc(uid).get().then(function(doc) {
+        var profile = doc && doc.exists ? doc.data() : buddyCurrentUser();
+        if (buddyKidsAccount(profile)) {
+            buddyKidsRefuse();
+            return;
+        }
+        continueBuddyFinder();
+    }).catch(function() {
+        if (buddyKidsBlocked()) {
+            buddyKidsRefuse();
+            return;
+        }
+        continueBuddyFinder();
+    });
 };
 
 var BUDDY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -280,6 +328,13 @@ window.submitBuddyRequest = async function() {
     btn.disabled = true;
     btn.textContent = '🔍 Searching for a match...';
 
+    if (buddyKidsBlocked()) {
+        btn.disabled = false;
+        btn.textContent = '🤝 Find My Buddy';
+        buddyKidsRefuse();
+        return;
+    }
+
     var uid = _auth.currentUser.uid;
     var username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Bitcoiner';
     var level = window._buddyLevel || 'beginner';
@@ -288,50 +343,35 @@ window.submitBuddyRequest = async function() {
     var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
 
     try {
-        // Remove any existing pool entry (simple get-all then filter client-side)
-        var allPool = await _db.collection(COLLECTION).limit(50).get();
-        allPool.forEach(function(doc) {
-            if (doc.data().uid === uid) doc.ref.delete();
+        if (!firebase.functions) {
+            throw new Error('functions unavailable');
+        }
+        var requestBuddyMatch = firebase.functions().httpsCallable('requestBuddyMatch');
+        var matchResult = await requestBuddyMatch({
+            level: level,
+            goal: goal,
+            intro: intro,
+            tz: tz
         });
-
-        // Try to find a complementary match (learner↔teacher only)
-        var match = null;
-        var complementaryGoal = goal === 'learn' ? 'teach' : 'learn';
-        var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-        var now = Date.now();
-
-        var candidates = [];
-        allPool.forEach(function(doc) {
-            var d = doc.data();
-            if (d.uid === uid) return;
-            // Skip stale entries older than 7 days
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (now - joinedMs > SEVEN_DAYS) return;
-            }
-            if (d.goal === complementaryGoal) candidates.push({ id: doc.id, data: d });
-        });
-        if (candidates.length > 0) match = candidates[0];
+        var payload = matchResult && matchResult.data ? matchResult.data : {};
+        var match = payload.status === 'matched' && payload.buddy ? { data: payload.buddy } : null;
+        if (match && payload.me) {
+            username = payload.me.username || username;
+            level = payload.me.level || level;
+            goal = payload.me.goal || goal;
+            intro = payload.me.intro || intro;
+        }
 
         if (match) {
-            // Match found! Remove both from pool and create match record
-            await _db.collection(COLLECTION).doc(match.id).delete();
-
-            // 🔒 SECURITY (L-NEW-10): Use deterministic ID for match document
-            var convoId = _getBuddyConvoId(uid, match.data.uid);
-            await _db.collection(MATCH_COLLECTION).doc(convoId).set({
-                user1: { uid: uid, username: username, level: level, goal: goal, intro: intro },
-                user2: { uid: match.data.uid, username: match.data.username, level: match.data.level, goal: match.data.goal, intro: match.data.intro || '' },
-                matchedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                tz1: tz,
-                tz2: match.data.tz || 'Unknown'
-            });
-
             // Open DM with the matched user
             document.getElementById('buddyFinderOverlay').remove();
 
             if (typeof showToast === 'function') showToast('🤝 Bitcoin Buddy found! Opening conversation...');
-            if (typeof awardPoints === 'function') awardPoints(20, '🤝 Bitcoin Buddy match!');
+            if (payload.created && typeof awardPoints === 'function') awardPoints(20, '🤝 Bitcoin Buddy match!');
+            if (!payload.created) {
+                if (typeof openDM === 'function') openDM(match.data.uid, match.data.username);
+                return;
+            }
 
             // Build Nacho's welcome message for the DM
             var learnerName = goal === 'learn' ? username : match.data.username;
@@ -371,18 +411,7 @@ window.submitBuddyRequest = async function() {
                 }, 500);
             }, 300);
 
-        } else {
-            // No match available — add to pool
-            await _db.collection(COLLECTION).doc(uid).set({
-                uid: uid,
-                username: username,
-                level: level,
-                goal: goal,
-                intro: intro,
-                tz: tz,
-                joinedAt: firebase.firestore.FieldValue.serverTimestamp()
-            });
-
+        } else if (payload.status === 'waiting') {
             // Show confirmation in the overlay itself
             var overlay = document.getElementById('buddyFinderOverlay');
             if (overlay) {
@@ -405,6 +434,8 @@ window.submitBuddyRequest = async function() {
                         '</div>';
                 }
             }
+        } else {
+            throw new Error('buddy match unavailable');
         }
     } catch(e) {
         console.error('[BUDDY]', e);
@@ -416,10 +447,15 @@ window.submitBuddyRequest = async function() {
 
 // Inject Buddy button into Global Chat header
 function injectBuddyButton() {
+    var existing = document.getElementById('buddyBtn');
+    if (buddyKidsBlocked()) {
+        if (existing && existing.remove) existing.remove();
+        return;
+    }
     var chatHub = document.querySelector('#globalChatMessages');
     if (!chatHub) return;
     var parent = chatHub.parentElement;
-    if (!parent || document.getElementById('buddyBtn')) return;
+    if (!parent || existing) return;
 
     // Find the chat header area
     var header = parent.querySelector('div[style*="border-bottom"]') || parent.firstElementChild;
@@ -432,6 +468,60 @@ function injectBuddyButton() {
     btn.onclick = function() { showBuddyFinder(); };
 
     header.appendChild(btn);
+    placeBuddyButton(btn);
+}
+
+// Desktop: the pinned message banner is a one-line flex row, so a button in that
+// row sits on the pinned text. On wide screens keep the button inside the sticky
+// banner but wrap it onto its own row under the text. Phones keep the button in
+// the banner row, unchanged.
+function placeBuddyButton(btn) {
+    btn = btn || document.getElementById('buddyBtn');
+    if (!btn) return;
+    var banner = document.getElementById('chatPinnedBanner');
+    if (banner && btn.parentNode !== banner) banner.appendChild(btn);
+    var wide = (window.innerWidth || 0) > 900;
+    if (wide && banner) {
+        banner.style.flexWrap = 'wrap';
+        btn.style.flex = '0 0 auto';
+        btn.style.order = '6';
+        btn.style.marginLeft = 'auto';
+        btn.style.marginTop = '4px';
+        var br = document.getElementById('buddyBtnBreak');
+        if (!br) {
+            br = document.createElement('span');
+            br.id = 'buddyBtnBreak';
+            br.setAttribute('aria-hidden', 'true');
+        }
+        br.style.cssText = 'flex-basis:100%;width:0;height:0;order:5;';
+        if (br.parentNode !== banner || br.nextElementSibling !== btn) banner.insertBefore(br, btn);
+        return;
+    }
+    if (banner) banner.style.flexWrap = '';
+    btn.style.flex = '';
+    btn.style.marginLeft = '';
+    btn.style.order = '';
+    btn.style.marginTop = '';
+    var oldBr = document.getElementById('buddyBtnBreak');
+    if (oldBr && oldBr.remove) oldBr.remove();
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', function() { placeBuddyButton(); });
+}
+if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    var _buddyBtnPlaceQueued = false;
+    var _buddyBtnObserver = new MutationObserver(function() {
+        if (_buddyBtnPlaceQueued || !document.getElementById('buddyBtn')) return;
+        _buddyBtnPlaceQueued = true;
+        setTimeout(function() { _buddyBtnPlaceQueued = false; placeBuddyButton(); }, 0);
+    });
+    var _buddyBtnObserve = function() {
+        var host = document.getElementById('globalChatMessages');
+        if (host) _buddyBtnObserver.observe(host, { childList: true });
+    };
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _buddyBtnObserve);
+    else _buddyBtnObserve();
 }
 
 // Also add to settings/profile
@@ -446,7 +536,7 @@ if (_origRenderChat2) {
 // MutationObserver for dynamic injection
 if (typeof MutationObserver !== 'undefined') {
     var buddyObs = new MutationObserver(function() {
-        if (document.getElementById('globalChatMessages') && !document.getElementById('buddyBtn')) {
+        if (document.getElementById('globalChatMessages')) {
             injectBuddyButton();
         }
     });
@@ -462,6 +552,7 @@ var BUDDY_ALERT_COUNT_KEY = 'btc_buddy_alert_count';
 function checkBuddyPoolAlert() {
     // Don't alert if user isn't signed in
     if (typeof firebase === 'undefined' || !firebase.auth || !firebase.auth().currentUser) return;
+    if (buddyKidsBlocked()) return;
     var uid = firebase.auth().currentUser.uid;
 
     // Rate limit: only show every 3 sessions
@@ -476,40 +567,15 @@ function checkBuddyPoolAlert() {
 
     // Check if user is already in the pool
     var _db = firebase.firestore();
-    _db.collection(COLLECTION).limit(50).get().then(function(snap) {
-        var waiting = [];
-        var userInPool = false;
-        var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-        var now = Date.now();
-        snap.forEach(function(doc) {
-            var d = doc.data();
-            if (d.uid === uid) { userInPool = true; return; }
-            // Skip stale entries older than 7 days
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (now - joinedMs > SEVEN_DAYS) return;
-            }
-            waiting.push(d);
-        });
-
-        // Don't alert if user is already in pool or nobody is waiting
-        if (userInPool || waiting.length === 0) {
+    _db.collection(COLLECTION).doc(uid).get().then(function(own) {
+        var userInPool = !!(own && own.exists);
+        if (userInPool) {
             sessionStorage.setItem(BUDDY_ALERT_KEY, '1');
             localStorage.setItem(BUDDY_ALERT_COUNT_KEY, (count + 1).toString());
             return;
         }
 
-        // Build the alert message
-        var learners = waiting.filter(function(d) { return d.goal === 'learn'; }).length;
-        var teachers = waiting.filter(function(d) { return d.goal === 'teach'; }).length;
-        var msg = '';
-        if (teachers > 0 && learners > 0) {
-            msg = '🤝 ' + teachers + ' experienced ' + (teachers === 1 ? 'teacher' : 'teachers') + ' and ' + learners + ' ' + (learners === 1 ? 'learner' : 'learners') + ' waiting in the Buddy Pool!';
-        } else if (teachers > 0) {
-            msg = '🎓 ' + teachers + ' experienced ' + (teachers === 1 ? 'teacher is' : 'teachers are') + ' waiting to help in the Buddy Pool!';
-        } else {
-            msg = '🌱 ' + learners + ' new ' + (learners === 1 ? 'learner is' : 'learners are') + ' looking for a Bitcoin mentor in the Buddy Pool!';
-        }
+        var msg = '🤝 Find a Bitcoin Buddy from Global Chat when you want a learning partner.';
         msg += '<br><br><span onclick="if(typeof renderChatHub===\'function\'){renderChatHub(\'global\');}if(typeof showToast===\'function\')showToast(\'Look for the 🤝 Find a Buddy button above the chat!\')" style="color:#f7931a;font-weight:700;cursor:pointer;text-decoration:underline;">Open Global Chat to find a buddy →</span>';
 
         // Show via Nacho bubble
@@ -688,23 +754,15 @@ setTimeout(function() {
     if (typeof firebase === 'undefined' || !firebase.firestore) return;
     var _db = firebase.firestore();
     var SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-    _db.collection('buddy_pool').get().then(function(snap) {
-        var batch = _db.batch();
-        var count = 0;
-        snap.forEach(function(doc) {
-            var d = doc.data();
-            if (d.joinedAt) {
-                var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
-                if (Date.now() - joinedMs > SEVEN_DAYS) {
-                    batch.delete(doc.ref);
-                    count++;
-                }
-            }
-        });
-        if (count > 0) {
-            batch.commit().then(function() {
-                console.log('[BUDDY] Cleaned up ' + count + ' stale pool entries');
-            }).catch(function() {});
+    var auth = firebase.auth();
+    if (!auth || !auth.currentUser) return;
+    _db.collection('buddy_pool').doc(auth.currentUser.uid).get().then(function(doc) {
+        if (!doc.exists) return;
+        var d = doc.data() || {};
+        if (!d.joinedAt) return;
+        var joinedMs = d.joinedAt.toDate ? d.joinedAt.toDate().getTime() : d.joinedAt;
+        if (Date.now() - joinedMs > SEVEN_DAYS) {
+            doc.ref.delete().catch(function() {});
         }
     }).catch(function() {});
 }, 15000); // Run 15s after page load
@@ -797,6 +855,7 @@ function _nbpBlockedReason() {
     if (typeof document === 'undefined') return 'nodoc';
     if (document.visibilityState === 'hidden') return 'hidden-tab';
     if (!_nbpSignedIn()) return 'guest';
+    if (buddyKidsBlocked()) return 'kids';
     if (typeof window.showBuddyFinder !== 'function') return 'no-opener';
     var c = document.getElementById('nacho-container');
     var bubble = document.getElementById('nacho-bubble');

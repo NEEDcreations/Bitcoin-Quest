@@ -550,6 +550,7 @@ var APP_CHECK_CALLABLES = {
     recordKnownPhoneFactor: 1,
     recordNachoAnalytics: 1,
     reportTopicComment: 1,
+    requestBuddyMatch: 1,
     resetLightningAddressOnce: 1,
     setPrivacyShareOptOut: 1,
     sparkCitizenTeaser: 1,
@@ -4087,7 +4088,7 @@ function syncAdsAfterAdminClaim(wasAdmin) {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261220_v2882';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261230_v2906';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;

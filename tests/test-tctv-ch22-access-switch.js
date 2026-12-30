@@ -24,14 +24,36 @@ const PAID = { subscriptionUntilMs: AFTER + 86400000, subscriptionPlan: 'monthly
 const YT = gate.CH22_STANDIN_YT_IDS[0];
 const base = { station: gate.CH22_STATION, nowMs: AFTER, projectId: 'bitcoin-education-archive' };
 
-test('switch: no doc is open; open and premium are read; anything else is unreadable', function () {
-    assert.strictEqual(gate.ch22AccessFromSnap({ exists: false }), 'open');
-    assert.strictEqual(gate.ch22AccessFromSnap(null), 'open');
+test('switch: no doc is premium; open and premium are read; anything else is unreadable', function () {
+    assert.strictEqual(gate.ch22AccessFromSnap({ exists: false }), 'premium');
+    assert.strictEqual(gate.ch22AccessFromSnap(null), 'premium');
     assert.strictEqual(gate.ch22AccessFromSnap({ exists: true, data: () => ({ access: 'open' }) }), 'open');
     assert.strictEqual(gate.ch22AccessFromSnap({ exists: true, data: () => ({ access: 'premium' }) }), 'premium');
     assert.strictEqual(gate.ch22AccessFromSnap({ exists: true, data: () => ({ access: 'OPEN' }) }), 'unreadable');
     assert.strictEqual(gate.ch22AccessFromSnap({ exists: true, data: () => ({}) }), 'unreadable');
     assert.strictEqual(gate.ch22AccessFromReadError(), 'unreadable');
+});
+
+test('missing doc defaults to premium-only with Kids exclusion still applied', function () {
+    const originals = require(path.join(root, 'functions/src/tctvOriginals.js'));
+    const origId = originals.list()[0].id;
+    const missingAccess = gate.ch22AccessFromSnap({ exists: false });
+    assert.strictEqual(missingAccess, 'premium');
+    assert.strictEqual(gate.ch22PublicAccess(missingAccess), 'premium');
+
+    const prem = gate.ch22CreditCheck(Object.assign({}, base, { access: missingAccess, videoId: origId, entitlement: PAID, user: {} }));
+    assert.strictEqual(prem.allowed, true, 'premium allowed when doc missing');
+    assert.strictEqual(prem.premiumOk, true);
+
+    const free = gate.ch22CreditCheck(Object.assign({}, base, { access: missingAccess, videoId: origId, entitlement: null, user: {} }));
+    assert.strictEqual(free.allowed, false, 'non-premium denied when doc missing');
+    assert.strictEqual(free.premiumOk, false);
+    assert.strictEqual(free.reason, 'ch22-premium-required');
+
+    const kid = gate.ch22CreditCheck(Object.assign({}, base, { access: missingAccess, videoId: origId, entitlement: PAID, user: { isKidsAccount: true, kids: true } }));
+    assert.strictEqual(kid.allowed, false, 'kids denied when doc missing');
+    assert.strictEqual(kid.restricted, true);
+    assert.strictEqual(kid.reason, 'ch22-restricted-account');
 });
 
 test('switch: clients are told only open or premium; unreadable is reported as premium', function () {

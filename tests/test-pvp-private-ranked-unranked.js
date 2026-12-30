@@ -318,8 +318,8 @@ test('client: source and built pvp.js carry the post-match Ranked/Unranked note;
         assert.ok(roomsUi.indexOf(s) !== -1, s);
     });
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').indexOf('pvp.js?v=20261230_v2898') !== -1, 'pvp.js pin unchanged');
-    assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261217_ppvp') !== -1, 'rooms pin unchanged');
+    assert.ok(read('index.html').indexOf('pvp.js?v=20261230_v2902') !== -1, 'pvp.js pin unchanged');
+    assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261230_v2906') !== -1, 'rooms pin unchanged');
 });
 
 test('copy: results, forfeits and rooms promise no XP or badges in private rooms; pair-cap note', function () {
@@ -384,7 +384,7 @@ test('browser: host picks Ranked/Unranked (default Unranked), room shows the bad
         await page.evaluate(function () { Array.from(document.querySelectorAll('button')).find(function (b) { return b.textContent === 'Open a private room'; }).click(); });
         await page.waitForSelector('.bqRoomModeBadge');
         let calls = await page.evaluate('window.__calls');
-        assert.deepStrictEqual(calls[0], { name: 'pvpRoomCreate', data: { ranked: true } });
+        assert.deepStrictEqual(calls.find(function (c) { return c.name === 'pvpRoomCreate'; }), { name: 'pvpRoomCreate', data: { ranked: true } });
         assert.strictEqual(await page.$eval('.bqRoomModeBadge', function (n) { return n.getAttribute('data-mode'); }), 'ranked');
         assert.ok(await page.$('.bqRoomModeSwitch'), 'host sees the switch');
         assert.ok(await page.$('.bqRoomAgreeBtn'), 'ranked room asks the player to agree');

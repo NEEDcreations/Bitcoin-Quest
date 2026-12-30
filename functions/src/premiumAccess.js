@@ -40,6 +40,16 @@ function entitlementRef(db, uid) {
 }
 
 function perkAccess(auth, ent, nowMs, perk) {
+    // Phil, Dec 30 (option A): private PvP rooms and Epoch Pass Premium
+    // rewards are paid Premium only, not free trials or referral weeks, the
+    // same rule as streak freezes, flair and badges. Reuses that check
+    // (premiumStreakFlair.perkStatus: paid Premium, not trial or referral week,
+    // or admin). perksStartAtMs 1 = ignore the Jan 3 date here; the rooms and
+    // Epoch Pass handlers keep their own start checks.
+    const pn = normPerk(perk);
+    if (pn === 'pvprooms' || pn === 'epochpass') {
+        return require('./premiumStreakFlair').perkStatus(ent || null, (auth && auth.token) || null, nowMs, 1).eligible === true;
+    }
     if (shared) return shared.hasPremiumPerkAccess({ ent: ent || null, nowMs: nowMs, auth: auth, perk: perk }) === true;
     const paid = premium.isPremiumActive(ent || null, nowMs) === true;
     const admin = isAdminAuth(auth);

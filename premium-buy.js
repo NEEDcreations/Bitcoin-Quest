@@ -5,6 +5,19 @@
 // only shows what getPremiumStatus returns. All text goes in via textContent.
 // Charging: everyone is charged at purchase (trials are off server-side). All sales final.
 (function () {
+    // Rebrand Marketing "What Premium includes", Dec 30, 2026. Copy kept as written.
+    var PREMIUM_INCLUDES = [
+        'A higher rewards limit.',
+        'The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.',
+        '100 Embers every month for Nook cosmetics.',
+        '2 streak freezes a month.',
+        'Premium flair and supporter badges.',
+        'Private PvP rooms. Paying never changes who wins a battle.',
+        'Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.',
+        'Epoch Passes: seasonal cosmetics and Embers.',
+        'Go ad-free with Premium.',
+    ];
+
     'use strict';
     if (window._bqPremiumBuy) return;
     window._bqPremiumBuy = true;
@@ -328,10 +341,28 @@
             adminNote.id = 'bqPremiumAdminNote';
             body.appendChild(adminNote);
         }
-        var noAds = el('p', 'margin:6px 0 10px;padding:10px 12px;border-radius:10px;background:rgba(247,147,26,.14);border:1px solid #f7931a;color:#fff;font-weight:700',
-            'No ads anywhere in Bitcoin Quest, from the moment you buy.');
-        noAds.id = 'bqPremiumNoAds';
-        body.appendChild(noAds);
+        // Rebrand Marketing, Dec 30: "What Premium includes" (rewards limit first).
+        // The five unbuilt perks and the Nacho line stay out. No bitcoin/Lightning
+        // discount line here.
+        var includesHead = el('p', 'margin:6px 0 4px;font-weight:700;color:#fff', 'What Premium includes');
+        includesHead.id = 'bqPremiumIncludesHead';
+        body.appendChild(includesHead);
+        var includes = el('ul', 'margin:0 0 10px;padding-left:20px;color:#f3d9b5;font-size:.92rem');
+        includes.id = 'bqPremiumIncludes';
+        PREMIUM_INCLUDES.forEach(function (t, i) {
+            var li = el('li', 'margin:2px 0', t);
+            if (i === 0) li.id = 'bqPremiumIncludesLead';
+            // Phil, Nov 27: "NO ADS should be highlighted".
+            if (t === 'Go ad-free with Premium.') {
+                li.id = 'bqPremiumNoAds';
+                li.style.cssText = 'margin:2px 0;padding:4px 8px;border-radius:8px;background:rgba(247,147,26,.14);border:1px solid #f7931a;color:#fff;font-weight:700';
+            }
+            includes.appendChild(li);
+        });
+        body.appendChild(includes);
+        var includesFoot = el('p', 'margin:0 0 10px;color:#d1d5db;font-size:.85rem', 'Learning, quests, trivia and lesson parts stay free for everyone.');
+        includesFoot.id = 'bqPremiumIncludesFooter';
+        body.appendChild(includesFoot);
         if (st.checkoutPaused) {
             body.appendChild(pausedNote());
             return;

@@ -13,7 +13,7 @@
     window._bqPvpRooms = true;
 
     // Must match the pvp.js pin in index.html (tests/test-premium-perks.js).
-    var PVP_SRC = 'pvp.js?v=20261230_v2898';
+    var PVP_SRC = 'pvp.js?v=20261230_v2902';
     var REASONS = [['spam', 'Spam'], ['scam', 'Scam'], ['harassment', 'Harassment'], ['inappropriate', 'Inappropriate'], ['impersonation', 'Impersonation'], ['cheating', 'Cheating'], ['other', 'Other']];
     var state = { roomId: null, room: null, unsubRoom: null, unsubMsgs: null };
 
@@ -146,6 +146,20 @@
         create.style.width = '100%';
         create.style.marginBottom = '16px';
         box.appendChild(create);
+        // Phil, Dec 30 (option A): opening a room is paid Premium only (not a
+        // free trial or referral week). The server decides with the same
+        // paid-only perk check as streak freezes and flair, reported as
+        // getPremiumStatus().premiumPerks.eligible. Disable the button when the
+        // server says not eligible; if the status can't be read, leave it and
+        // let the server refuse.
+        call('getPremiumStatus', {}).then(function (st) {
+            if (st && st.deferredPerksOpen === true && st.premiumPerks && st.premiumPerks.eligible !== true) {
+                create.disabled = true;
+                create.textContent = '🔒 Paid Premium opens private rooms';
+                create.setAttribute('aria-disabled', 'true');
+            }
+        }).catch(function () {});
+
         var row = el('div', 'display:flex;gap:8px;');
         var input = el('input', 'flex:1;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--border,#333);background:var(--input-bg,#111);color:var(--text,#eee);font-family:monospace;font-size:1rem;text-transform:uppercase;');
         input.placeholder = 'Room code';

@@ -111,7 +111,8 @@ async function main() {
      'pvpRoomSendMessage', 'pvpRoomReport', 'getEpochPass', 'claimEpochPassReward', 'pvpRoomListBans', 'pvpRoomUnban'].forEach(function (name) {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
-    assert.strictEqual(scanned.length, 95, 'protected callable count');
+    assert.ok(scanned.indexOf('requestBuddyMatch') !== -1, 'requestBuddyMatch enforces App Check');
+    assert.strictEqual(scanned.length, 96, 'protected callable count');
     ['setUsername', 'nostrAuth', 'lnAuthChallenge', 'lnAuthVerify', 'totpCheck', 'totpStatus', 'totpSetup', 'totpVerify', 'issueRecoveryCodes', 'recordDailyVisit', 'dailySpin', 'contributeRaid', 'contributeFavor', 'hashForFavor', 'searchUsers', 'pollVote'].forEach(function (name) {
         assert.strictEqual(scanned.indexOf(name), -1, name + ' is not an App Check callable');
     });

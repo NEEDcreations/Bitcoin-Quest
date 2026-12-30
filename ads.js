@@ -3,11 +3,11 @@
  *
  * Homepage: A-ADS unit 2463147 (https iframe, in-flow, no z-index 99998).
  * Learn + arcade: AdSense script (ca-pub-7244515226002177) in reserved slots.
- * Every ad, including A-ADS, requires a signed-in user with a known adult
- * age (Phil, Nov 25, 9:15-9:16 PM ET: "let's require the 18+ check for
- * all ads including A-ADS" and "A. Guests see no ads until they sign up
- * and confirm 18+"). Guests, signed-out users, and accounts with no
- * known adult age get no ads at all: no script or iframe is loaded.
+ * Every ad, including A-ADS, requires a known adult age.
+ * Phil, Dec 30, 2026: guests (signed out or anonymous) see the same display
+ * ads after tapping "I'm 18+", which is remembered on their device.
+ * Before that confirmation, and for accounts with no known adult age,
+ * no ad script or iframe is loaded.
  * Hard rule (Phil, Nov 25): no ads of any kind on Timechain TV screens —
  * no paid ads, no ad breaks, nothing overlaying or pausing the player.
  *
@@ -175,6 +175,10 @@
         if (localOptedOut()) return true;
         var user = null;
         try { user = userForAge(input); } catch (e) { user = freshUserDoc; }
+        if (typeof document !== 'undefined' && guestAnon && guestAnon.loaded) {
+            var ga = guestCurrentAuth();
+            if (ga.ok && ga.user && ga.user.isAnonymous === true && String(ga.user.uid) === guestAnon.uid && accountOptedOut(guestAnon.doc)) return true;
+        }
         if (accountOptedOut(user) || accountOptedOut(input.user)) return true;
         return false;
     }
@@ -880,6 +884,198 @@
         return !!ALLOWED_SURFACES[surface];
     }
 
+    // Phil, Dec 30, 2026: signed-out visitors and anonymous guest sessions
+    // may see the same display ads after an 18+ confirmation saved on this
+    // device. This choice never unlocks sats or changes a signed-in account.
+    var GUEST_CHOICE_KEY = 'bq_ads_guest_choice';
+    var guestMemoryChoice = null;
+    var guestAnon = null;
+
+    function guestCurrentAuth() {
+        try {
+            var fb = adsFirebase();
+            if (fb && fb.auth) return { ok: true, user: fb.auth().currentUser || null };
+            if (typeof auth !== 'undefined' && auth) return { ok: true, user: auth.currentUser || null };
+        } catch (e) {}
+        return { ok: false, user: null };
+    }
+
+    function guestChoice() {
+        var saved = storageGet(GUEST_CHOICE_KEY);
+        return guestMemoryChoice || saved;
+    }
+
+    function loadGuestAnon(force) {
+        if (typeof document === 'undefined') return;
+        var a = guestCurrentAuth();
+        if (!a.ok || !a.user || a.user.isAnonymous !== true || !a.user.uid) {
+            guestAnon = null;
+            return;
+        }
+        var uid = String(a.user.uid);
+        if (!force && guestAnon && guestAnon.uid === uid) return;
+        var entry = { uid: uid, loaded: false, doc: null };
+        guestAnon = entry;
+        try {
+            var db = adsFirestore(null);
+            if (!db) return;
+            Promise.resolve(db.collection('users').doc(uid).get({ source: 'server' })).then(function (snap) {
+                if (guestAnon !== entry || !snap || (snap.metadata && snap.metadata.fromCache === true)) return;
+                entry.doc = snap.exists ? (snap.data() || {}) : {};
+                entry.loaded = true;
+                sync();
+            }).catch(function () {
+                // Fail closed: no guest prompt or ads until restrictions are known.
+            });
+        } catch (e) {}
+    }
+
+    function refreshGuestAnon() {
+        var entry = guestAnon;
+        if (!entry) return;
+        try {
+            var db = adsFirestore(null);
+            if (!db) throw new Error('no firestore');
+            Promise.resolve(db.collection('users').doc(entry.uid).get({ source: 'server' })).then(function (snap) {
+                if (guestAnon !== entry) return;
+                if (!snap || (snap.metadata && snap.metadata.fromCache === true)) {
+                    entry.loaded = false;
+                } else {
+                    entry.doc = snap.exists ? (snap.data() || {}) : {};
+                    entry.loaded = true;
+                }
+                sync();
+            }).catch(function () {
+                if (guestAnon === entry) { entry.loaded = false; sync(); }
+            });
+        } catch (e) {
+            entry.loaded = false;
+        }
+    }
+
+    function guestDocRestricted(doc) {
+        if (!doc) return null;
+        if (isKidsAccount(doc) || doc.familySeat === true || doc.minorSeat === true) return 'kids';
+        if (isClassroomAccount(doc) || doc.classroomSeat === true) return 'classroom';
+        if (isPremiumAccount(doc)) return 'premium';
+        if (doc.ageUnder18 === true || doc.ageConfirmBlocked === true) return 'age';
+        return null;
+    }
+
+    function guestClassroomSurface(input) {
+        input = input || {};
+        var vals = [input.surface, input.page, input.category, input.channel, input.topic, input.section, pathOf(input)];
+        if (typeof currentPage !== 'undefined') vals.push(currentPage);
+        if (typeof location !== 'undefined') vals.push(location.hash, location.search);
+        if (typeof document !== 'undefined' && document.body && document.body.classList) {
+            if (document.body.classList.contains('classroom-mode') || document.body.classList.contains('kids-mode')) return true;
+        }
+        for (var i = 0; i < vals.length; i++) {
+            if (/(^|[\/?#&=_-])classroom([\/?#&=_.-]|$)/i.test(String(vals[i] || ''))) return true;
+        }
+        return false;
+    }
+
+    // null = not a guest session (a signed-in account always uses its server doc).
+    function guestState(input) {
+        input = input || {};
+        if (typeof document === 'undefined') return null;
+        if (isUserUnknown(input)) return null;
+        var a = guestCurrentAuth();
+        if (!a.ok) return null;
+        if (a.user && a.user.isAnonymous !== true) return null;
+        var doc = {};
+        if (a.user) {
+            if (!guestAnon || guestAnon.uid !== String(a.user.uid) || !guestAnon.loaded) return { state: 'pending' };
+            doc = guestAnon.doc || {};
+        }
+        var restricted = guestDocRestricted(doc) || guestDocRestricted(freshUserDoc);
+        if (!restricted && isKidsSurface(input)) restricted = 'kids-surface';
+        if (!restricted && guestClassroomSurface(input)) restricted = 'classroom';
+        if (!restricted) {
+            var geo = readCountry(input);
+            if (!geo.known || isRestrictedCountry(geo.value)) restricted = 'geo';
+        }
+        if (restricted) return { state: 'blocked', reason: restricted, doc: doc };
+        var choice = guestChoice();
+        return { state: choice === 'adult' ? 'adult' : (choice ? 'declined' : 'ask'), doc: doc };
+    }
+
+    function signedOutBrowser() {
+        if (typeof document === 'undefined') return false;
+        var a = guestCurrentAuth();
+        return a.ok && (!a.user || a.user.isAnonymous === true);
+    }
+
+    function guestAdult(input) {
+        var g = guestState(input);
+        return !!(g && g.state === 'adult');
+    }
+
+    function guestPromptSlot(surface) {
+        if (surface === 'home') {
+            // Keep the age question in the main column; the desktop ad rail
+            // can be too narrow for two readable choices.
+            var existing = document.getElementById('bqGuestAdHomeSlot');
+            if (existing) return existing;
+            var hero = document.getElementById('homeHero');
+            if (!hero || !hero.parentNode) return ensureHomeSlot();
+            var promptSlot = document.createElement('div');
+            promptSlot.id = 'bqGuestAdHomeSlot';
+            promptSlot.className = 'bq-ad-slot';
+            promptSlot.hidden = true;
+            hero.parentNode.insertBefore(promptSlot, hero.nextSibling);
+            return promptSlot;
+        }
+        if (surface === 'learning-quests') {
+            var hub = document.getElementById('lqHub');
+            return ensureSurfaceSlot('bqAdsenseLearn', hub && (hub.querySelector('div') || hub));
+        }
+        if (surface === 'proof-of-play' || surface === 'arcade') {
+            var overlay = document.getElementById('popOverlay');
+            var body = overlay && (overlay.querySelector('#popBody') || overlay);
+            return ensureSurfaceSlot('bqAdsenseArcade', body ? (body.parentNode || overlay) : null);
+        }
+        return null;
+    }
+
+    function renderGuestPrompt(decision, input) {
+        if (typeof document === 'undefined' || decision.reason !== 'guest-ask') return false;
+        if (sensitiveUiOpen() || !isAllowedSurface(decision.surface) || fillsBlocked(input)) return false;
+        var slot = guestPromptSlot(decision.surface);
+        if (!slot || typeof document.createElement !== 'function') return false;
+        var slots = ['bqAadsHome', 'bqAdsenseLearn', 'bqAdsenseArcade', 'bqGuestAdHomeSlot'];
+        slots.forEach(function (id) {
+            var other = document.getElementById(id);
+            if (other && other !== slot && (other.innerHTML || !other.hidden)) clearSlot(other);
+        });
+        if (typeof slot.querySelector === 'function' && slot.querySelector('#bqGuestAdPrompt')) {
+            slot.hidden = false;
+            return true;
+        }
+        clearSlot(slot);
+        slot.innerHTML = '<div id="bqGuestAdPrompt" role="group" aria-label="Age confirmation for ads" style="box-sizing:border-box;width:100%;padding:12px 14px;border:1px solid var(--border,#475569);border-radius:12px;background:#111827;color:#f1f5f9;font-size:14px;line-height:1.45;">' +
+            '<p style="margin:0 0 10px;"><strong>Are you 18 or older?</strong> Ads help support Bitcoin Quest. Your answer is saved on this device. <a href="/privacy.html#advertising" style="color:inherit;text-decoration:underline;">Privacy Policy</a></p>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
+            '<button type="button" data-guest-ad="adult" style="min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid #64748b;background:#334155;color:#fff;font:inherit;font-weight:700;cursor:pointer;">I\'m 18+</button>' +
+            '<button type="button" data-guest-ad="declined" style="min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid #64748b;background:transparent;color:inherit;font:inherit;cursor:pointer;">No, thanks</button>' +
+            '</div></div>';
+        slot.hidden = false;
+        var buttons = slot.querySelectorAll('[data-guest-ad]');
+        for (var i = 0; i < buttons.length; i++) {
+            buttons[i].addEventListener('click', function (ev) {
+                var answer = ev.currentTarget.getAttribute('data-guest-ad');
+                var current = guestState();
+                if (!current || current.state !== 'ask') { sync(); return; }
+                guestMemoryChoice = answer === 'adult' ? 'adult' : 'declined';
+                storageSet(GUEST_CHOICE_KEY, guestMemoryChoice);
+                if (storageGet(GUEST_CHOICE_KEY) === guestMemoryChoice) guestMemoryChoice = null;
+                sync();
+            });
+        }
+        return true;
+    }
+
     /**
      * Decide whether ads may show, and which experiment group (if any)
      * this daily-active belongs to. Guests, users without a known adult
@@ -899,6 +1095,8 @@
         var unknown = isUserUnknown(input);
         var guest = isGuestUser(user);
         var adult = hasKnownAdultAge(user);
+        var visitor = guest && !unknown ? guestState(input) : null;
+        var visitorAdult = !!(visitor && visitor.state === 'adult');
         var id = unknown ? null : assignmentId(user);
         var admin = isAdminAccount();
         var holdout = !unknown && !guest && adult && !admin && inHoldout(id, pct);
@@ -918,9 +1116,12 @@
             reason = 'classroom';
         } else if (premiumNoAdsApplies(user)) {
             reason = 'premium';
-        } else if (guest) {
-            reason = 'guest';
-        } else if (!adult) {
+        } else if (guest && visitor && visitor.state === 'blocked') {
+            reason = visitor.reason === 'geo' || visitor.reason === 'kids-surface' ? 'guest' : visitor.reason;
+        } else if (guest && !visitorAdult) {
+            if (visitor && visitor.state === 'ask' && !kidsSurface && !sensitive && isAllowedSurface(surface)) reason = 'guest-ask';
+            else reason = 'guest';
+        } else if (!adult && !visitorAdult) {
             reason = 'age';
         } else if (geoBlocked) {
             reason = 'geo';
@@ -935,7 +1136,7 @@
             reason = 'surface';
         } else {
             show = true;
-            experimentGroup = 'ads';
+            experimentGroup = visitorAdult ? null : 'ads';
         }
 
         // Eligible (signed-in, known adult age, not kids/classroom/premium,
@@ -985,7 +1186,7 @@
         if (isSensitiveSurface(input) || sensitiveUiOpen()) return false;
         input = input || {};
         var user = userForAge(input);
-        if (!hasKnownAdultAge(user)) return false;
+        if (!hasKnownAdultAge(user) && !guestAdult(input)) return false;
         return true;
     }
 
@@ -997,7 +1198,7 @@
         if (isSensitiveSurface(input) || sensitiveUiOpen()) return false;
         input = input || {};
         var user = userForAge(input);
-        if (!hasKnownAdultAge(user)) return false;
+        if (!hasKnownAdultAge(user) && !guestAdult(input)) return false;
         if (ADSENSE_SURFACES[decision.surface]) return true;
         return decision.surface === 'home';
     }
@@ -1117,7 +1318,7 @@
     }
 
     function fillAllowed(input) {
-        if (!hasKnownAdultAge(userForAge(input))) return false;
+        if (!hasKnownAdultAge(userForAge(input)) && !guestAdult(input)) return false;
         if (fillsBlocked(input)) return false;
         return true;
     }
@@ -1409,6 +1610,7 @@
     function syncKey() {
         try {
             var d = decide();
+            if (d.reason === 'guest-ask') return 'ask:' + d.surface + ':' + (sensitiveUiOpen() ? 'hidden' : 'shown');
             return d.show ? 'show:' + d.surface : 'hide:' + d.reason;
         } catch (e) { return ''; }
     }
@@ -1420,6 +1622,12 @@
         if (fillsBlocked()) return;
         var key = syncKey();
         if (key !== lastSyncKey) { sync(); return; }
+        if (key.indexOf('ask:') === 0 && key.slice(-6) === ':shown') {
+            var askId = key.indexOf('ask:home:') === 0 ? (document.getElementById('bqGuestAdHomeSlot') ? 'bqGuestAdHomeSlot' : 'bqAadsHome') : (key.indexOf('ask:learning-quests:') === 0 ? 'bqAdsenseLearn' : 'bqAdsenseArcade');
+            var askSlot = document.getElementById(askId);
+            if (!askSlot || askSlot.hidden || !document.getElementById('bqGuestAdPrompt')) sync();
+            return;
+        }
         if (key.indexOf('show:') !== 0) return;
         var id = key === 'show:home' ? 'bqAadsHome' : (key === 'show:learning-quests' ? 'bqAdsenseLearn' : 'bqAdsenseArcade');
         var slot = document.getElementById(id);
@@ -1428,6 +1636,7 @@
     }
 
     function sync(input) {
+        if (typeof document !== 'undefined' && !fillsBlocked(input) && !isUserUnknown(input)) loadGuestAnon(false);
         lastSyncKey = syncKey();
         if (pendingPrivacyReload) {
             hideAllSlots();
@@ -1457,7 +1666,15 @@
         }
         var decision = decide(input);
         recordDailyAggregate(decision, input && input.now, input && input.firestore);
+        if (decision.show && typeof document !== 'undefined') {
+            var oldPrompt = document.getElementById('bqGuestAdHomeSlot');
+            if (oldPrompt && !oldPrompt.hidden) clearSlot(oldPrompt);
+        }
         if (!decision.show) {
+            if (renderGuestPrompt(decision, input)) {
+                removeAdsenseArtifacts();
+                return decision;
+            }
             hideAllSlots();
             return decision;
         }
@@ -1563,6 +1780,7 @@
         authObj.onAuthStateChanged(function (signed) {
             if (!signed || signed.isAnonymous === true) {
                 freshUserDoc = null;
+                if (!signed || !guestAnon || guestAnon.uid !== String(signed.uid)) guestAnon = null;
                 markUserKnown();
                 return;
             }
@@ -1583,6 +1801,7 @@
             var uid = signedInUid();
             if (!uid) {
                 freshUserDoc = null;
+                if (guestAnon && guestAnon.loaded) refreshGuestAnon();
                 markUserKnown();
                 return;
             }
@@ -1633,7 +1852,17 @@
             window._bqAdsAgeHook = true;
             // The 18+ answer was just saved on the server: read it again now.
             window.addEventListener('bq-age-confirmed', function () { refreshUserDoc(0); });
-            window.addEventListener('bq-age-under18', function () { hideAllSlots(); refreshUserDoc(0); });
+            window.addEventListener('bq-age-under18', function () { hideAllSlots(); refreshUserDoc(0); if (guestAnon) loadGuestAnon(true); });
+            window.addEventListener('storage', function (ev) {
+                if (!ev || (ev.key !== GUEST_CHOICE_KEY && ev.key !== null)) return;
+                guestMemoryChoice = null;
+                if (signedOutBrowser() && guestChoice() !== 'adult') {
+                    var reload = personalizedArtifactsLive();
+                    hideAllSlots();
+                    if (reload) { requestPrivacyReload(); return; }
+                }
+                sync();
+            });
         }
         if (!window._bqAdsPopstate) {
             window._bqAdsPopstate = true;
