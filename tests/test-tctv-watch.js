@@ -419,7 +419,7 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
     assert.ok(html.includes('tctv-chrome.js?v=20261220_v2873'));
-    assert.ok(html.includes('tctv-drip.js?v=20261220_v2878'));
+    assert.ok(html.includes('tctv-drip.js?v=20261226_v2892'));
     assert.ok(!html.includes('tctv-watch.js?v=20261102_v2464'));
     assert.ok(!html.includes('tctv-watch.js?v=20261023_v2338'));
     assert.ok(!html.includes('tctv-watch.js?v=20261022_v2301'));

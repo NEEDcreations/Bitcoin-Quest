@@ -3497,8 +3497,8 @@ function matchSiteNavigation(input) {
           answer: "The Leaderboard shows the top Bitcoiners ranked by points! 🏆",
           action: "toggleLeaderboard()", label: "🏆 Open Leaderboard" },
         { patterns: /where.*(badge|achievement|trophy|goal)|my badge|how.*earn.*badge|badge.*progress/,
-          answer: "Your badges and goals are in the Leaderboard panel — check your progress! 🏅",
-          action: "toggleLeaderboard()", label: "🏆 View Badges" },
+          answer: "Your badges and goals are in Badges & Progress. Tap the Badges button on Home, or open Settings → Stats. 🏅",
+          action: "(window.openMyBadges?window.openMyBadges():toggleLeaderboard())", label: "🏅 View Badges" },
         { patterns: /where.*(closet|outfit|dress|costume|customize)|nacho.*closet|dress.*nacho|customize.*nacho/,
           answer: "Nacho's Closet is where you dress up your favorite deer with items you unlock! 👔🦌",
           action: "showSettings();setTimeout(function(){var t=document.querySelector('[onclick*=nacho]');if(t)t.click()},300)", label: "🎽 Open Closet" },
@@ -5261,8 +5261,13 @@ function nachoMathAnswer(q) {
 // callback(result) where result = { type, answer, channel, channelName, disclaimer }
 // type: 'safety'|'crisis'|'harm'|'financial'|'profanity'|'offtopic'|'kb'|'ai'|'deepsearch'|'websearch'|'fallback'
 // ELI5 post-processor: simplify complex answers for 5-year-olds
-function _eli5Simplify(text) {
-    if (!text || !window._nachoEli5) return text;
+function eli5Topic(text) {
+    var m = /^(?:please\s+)?(?:can you\s+)?(?:eli5|explain like i\s*['’]?\s*a?m\s+(?:5|five))\s*[:,\-]?\s+(.+)$/i.exec(String(text || '').trim());
+    return m ? m[1].trim() : '';
+}
+
+function _eli5Simplify(text, once) {
+    if (!text || !(window._nachoEli5 || once)) return text;
     // Strip HTML to work with plain text, then re-wrap
     var plain = text.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
 
@@ -5386,11 +5391,15 @@ window.nachoUnifiedAnswer = function(question, callback) {
 
     var pq = typeof personalize === 'function' ? function(t) { return personalize(t); } : function(t) { return t; };
 
+    // "ELI5 mining" asks for one simple answer without turning ELI5 mode on.
+    var _eli5Ask = eli5Topic(originalQ);
+    var _eli5Once = !!_eli5Ask;
+
     // Wrap callback to apply ELI5 simplification
     var _origCallback = callback;
     callback = function(result) {
-        if (result && result.answer && window._nachoEli5 && result.type !== 'crisis' && result.type !== 'harm' && result.type !== 'profanity') {
-            result.answer = _eli5Simplify(result.answer);
+        if (result && result.answer && (window._nachoEli5 || _eli5Once) && result.type !== 'crisis' && result.type !== 'harm' && result.type !== 'profanity') {
+            result.answer = _eli5Simplify(result.answer, _eli5Once);
         }
         _origCallback(result);
     };
@@ -5453,6 +5462,14 @@ window.nachoUnifiedAnswer = function(question, callback) {
     var kbMatch = null;
     var liveMatch = typeof nachoLiveAnswer === 'function' ? nachoLiveAnswer(q) : null;
     kbMatch = liveMatch || findAnswer(q);
+    if (_eli5Ask && !liveMatch) {
+        // The bare "eli5" entry explains Bitcoin itself, so it must not answer other topics.
+        if (kbMatch && kbMatch.keys && kbMatch.keys.indexOf('eli5') !== -1 && !/^(what is |what's )?bitcoin\??$/i.test(_eli5Ask)) {
+            kbMatch = findAnswer(_eli5Ask) || findAnswer('what is ' + _eli5Ask);
+        }
+        // Entries written as ELI5 answers are already simple.
+        if (kbMatch && kbMatch.keys && kbMatch.keys.some(function(k) { return k.indexOf('eli5') === 0; })) _eli5Once = false;
+    }
 
     // Resolve function-based answers (for dynamic content like Bitcoin's age)
     if (kbMatch && typeof kbMatch.answer === 'function') {
