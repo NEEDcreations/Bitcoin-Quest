@@ -319,7 +319,7 @@ test('client: source and built pvp.js carry the post-match Ranked/Unranked note;
     });
     assert.strictEqual(read('index.html'), read('404.html'));
     assert.ok(read('index.html').indexOf('pvp.js?v=20261230_v2902') !== -1, 'pvp.js pin unchanged');
-    assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261217_ppvp') !== -1, 'rooms pin unchanged');
+    assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261230_v2906') !== -1, 'rooms pin unchanged');
 });
 
 test('copy: results, forfeits and rooms promise no XP or badges in private rooms; pair-cap note', function () {
