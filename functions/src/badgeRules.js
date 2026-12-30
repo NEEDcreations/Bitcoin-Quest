@@ -7,6 +7,7 @@
 
 const catalog = require('./badges.catalog.json');
 const badgeXp = require('./badgeXpTable');
+const badgeTiers = require('./badgeTiers');
 
 const XP_CAP = 5000;
 const SF_MIN_XP = 50;
@@ -105,7 +106,7 @@ const SETS = {
     set_trader: ['market_listed_1', 'market_listed_5', 'market_message', 'market_sold_1', 'first_purchase'],
     set_codebreaker: ['cipher_1', 'cipher_10', 'cipher_50', 'cipher_peer_key_1', 'cipher_full_ring', 'cipher_sats_1'],
     set_generous: ['gift_sent_1', 'gift_sent_10', 'tip_first', 'donor_1000', 'gift_open_1', 'gift_sent_200', 'key_peers_5'],
-    set_network: ['peer_1', 'peer_3', 'peer_10', 'referral_1', 'referral_5', 'key_peers_5', 'key_peers_21', 'peer_level_2', 'peer_level_3', 'peer_level_5', 'peer_hub_5'],
+    set_network: ['peer_1', 'peer_3', 'peer_10', 'referral_1', 'referral_10', 'key_peers_5', 'key_peers_21', 'peer_level_2', 'peer_level_3', 'peer_level_5', 'peer_hub_5'],
     set_gladiator: ['pvp_first', 'pvp_25', 'pvp_win_streak_5', 'pvp_played_50'],
     set_scholar_daily: ['trivia_correct_30', 'quest_days_30', 'poll_days_30'],
     set_newcomer: ['onboarding_complete', 'push_enabled', 'profile_complete', 'first_channel'],
@@ -137,7 +138,7 @@ const PURPLE_CHANNELS = ['maximalism', 'problems-of-money', 'self-custody', 'pri
 const BLUE_CHANNELS = ['one-stop-shop', 'faq-glossary', 'nostr', 'misconceptions-fud', 'books', 'videos', 'podcasts', 'articles-threads', 'informational-sites', 'curriculum', 'research-theses', 'games', 'music', 'movies-tv', 'hardware', 'poems-stories', 'apps-tools', 'projects-diy', 'art-inspiration', 'graphics', 'charts', 'swag-merch', 'jobs-earn', 'social-media', 'fun-facts', 'news-adoption', 'history', 'international', 'satoshi-nakamoto', 'giga-chad', 'health', 'web5', 'memes-funny'];
 
 const COSMETIC_PREFIXES = [
-    'lb_lurker_', 'chat_lurker_', 'fun_', 'chat_streak_', 'pvp_win_streak_',
+    'lb_lurker_', 'chat_lurker_', 'fun_', 'chat_streak_',
     'trail_', 'story_', 'nacho_', 'dj_', 'react_', 'irl_', 'pow_',
     'cert_', 'beats_', 'tctv_tuned', 'tctv_couch', 'tctv_binge', 'tctv_channel',
     'tctv_remote', 'tctv_dial', 'tctv_signal', 'tctv_antenna', 'tctv_timechain',
@@ -241,6 +242,8 @@ function isCosmeticId(id) {
     for (let i = 0; i < COSMETIC_PREFIXES.length; i++) {
         if (id.indexOf(COSMETIC_PREFIXES[i]) === 0) return true;
     }
+    // Server-tracked 5-tier families (badgeTiers) always pay.
+    if (badgeTiers.isTierId(id) || badgeTiers.isCollectionId(id)) return false;
     // Old Timechain TV minute badges are device-local. The new tctv_daily_* family is not.
     if (id.indexOf('tctv_') === 0 && id.indexOf('tctv_daily_') !== 0) return true;
     return false;
@@ -277,6 +280,16 @@ function flexSource(id) {
     const one = /^flex_([a-z0-9]+)_(\d+)$/.exec(id);
     if (!one || FLEX_ALL_IDS.indexOf(one[1]) === -1) return null;
     return { type: 'flex', action: one[1], gte: Number(one[2]) };
+}
+
+function bipSource(id) {
+    if (id === 'race_10k_finisher' || id === 'race_still_buzzing' || id === 'race_badger_dont_quit' || id === 'race_champion_hornets' || id === 'race_champion_badgers') {
+        return { type: 'includes', field: 'factionRaceBadges', ids: [id] };
+    }
+    if (/^bip_\d+$/.test(id)) {
+        return { type: 'includes', field: 'bipBadges', ids: [id] };
+    }
+    return null;
 }
 
 function spinSource(id) {
@@ -336,6 +349,9 @@ function lqSource(id) {
 }
 
 function sourceFor(id) {
+    const tier = badgeTiers.tierInfo(id);
+    if (tier) return counter(tier.field, tier.gte);
+    if (badgeTiers.isCollectionId(id)) return { type: 'tierSet', members: badgeTiers.collectionMembers(id) };
     if (NEW_SOURCES[id]) return NEW_SOURCES[id];
     if (WAITING_COUNTERS[id]) return WAITING_COUNTERS[id];
     if (MILESTONES[id]) return { type: 'awards', gte: MILESTONES[id] };
@@ -360,7 +376,11 @@ function sourceFor(id) {
     if (id === 'market_message') return counter('marketMessages', 1);
     if (id.indexOf('market_sold_') === 0) return counter('marketSold', numFromId(id));
     if (id.indexOf('peer_') === 0) return counter('peerCount', numFromId(id));
-    if (id.indexOf('referral_') === 0) return counter('referralCount', numFromId(id));
+    if (id.indexOf('referral_') === 0) {
+        const referralTier = require('../referral-tiers').badgeById(id);
+        if (!referralTier) return null;
+        return counter('referralMaxiCount', referralTier.min);
+    }
     if (id === 'referred') return { type: 'truthy', field: 'referredBy' };
     if (id.indexOf('daily_triple_') === 0) return counter('trifectaDays', numFromId(id));
     if (id.indexOf('sf_trifecta_') === 0) return counter('trifectaDays', numFromId(id));
@@ -383,6 +403,8 @@ function sourceFor(id) {
     if (id.indexOf('article_') === 0) return counter('articlesPublished', numFromId(id));
     if (id === 'pvp_first') return counter('pvpWins', 1);
     if (id.indexOf('pvp_played_') === 0) return counter('pvpPlayed', numFromId(id));
+    if (id === 'pvp_win_streak_3') return counter('pvpBestStreak', 3);
+    if (id === 'pvp_win_streak_5') return counter('pvpBestStreak', 5);
     if (id.indexOf('pvp_') === 0) return counter('pvpWins', numFromId(id));
     if (id.indexOf('cipher_') === 0) return counter('ciphersSolved', numFromId(id));
     if (id === 'sf_first_hash') return counter('sfHashes', 1);
@@ -416,6 +438,8 @@ function sourceFor(id) {
     if (id === 'ghost_reader') return { type: 'ghostReader' };
     const flex = flexSource(id);
     if (flex) return flex;
+    const bip = bipSource(id);
+    if (bip) return bip;
     const spin = spinSource(id);
     if (spin) return spin;
     const raid = raidSource(id);
@@ -457,15 +481,17 @@ function ruleFor(id) {
     const cosmetic = isCosmeticId(id);
     const source = cosmetic ? { type: 'cosmetic' } : sourceFor(id);
     const pays = !cosmetic && !!source;
-    const xp = pays ? fairXp(id, row.xp, false) : 0;
+    const referralTier = require('../referral-tiers').badgeById(id);
+    const xp = referralTier ? referralTier.xp : (pays ? fairXp(id, row.xp, false) : 0);
     return {
         id: id,
-        name: NAME_OVERRIDE[id] || row.name || id,
-        emoji: row.emoji || '🏅',
+        name: referralTier ? referralTier.name : (NAME_OVERRIDE[id] || row.name || id),
+        emoji: referralTier ? referralTier.emoji : (row.emoji || '🏅'),
         desc: row.desc || '',
         category: row.category || '',
         hidden: row.hidden === true,
         xp: xp,
+        tickets: referralTier ? referralTier.tickets : (pays && badgeTiers.isTierId(id) ? badgeTiers.tierInfo(id).tickets : (pays && badgeTiers.isCollectionId(id) ? badgeTiers.collectionInfo(id).tickets : 0)),
         displayXp: badgeXp.has(id) ? badgeXp.xpOf(id) : (Number(row.displayXp != null ? row.displayXp : row.xp) || 0),
         cosmetic: !pays,
         source: source,
@@ -507,7 +533,7 @@ function meets(rule, user, ctx) {
     const data = user || {};
     const bag = ctx || {};
     if (src.type === 'counter') {
-        let value = Number(data[src.field] || 0);
+        let value = Number(badgeTiers.fieldValue(data, src.field) || 0);
         if (src.field === 'channelsVisited' && Array.isArray(data.visitedChannelsList)) {
             value = Math.max(value, data.visitedChannelsList.length);
         }
@@ -552,6 +578,11 @@ function meets(rule, user, ctx) {
         return src.ids.every(function (channel) { return list.indexOf(channel) !== -1; });
     }
     if (src.type === 'awards') return (bag.payingCount || 0) >= src.gte;
+    if (src.type === 'tierSet') {
+        const held = bag.awardSet;
+        if (!held || !src.members.length) return false;
+        return src.members.every(function (member) { return held.has(member); });
+    }
     if (src.type === 'set') {
         const held = bag.awardSet;
         if (!held) return false;

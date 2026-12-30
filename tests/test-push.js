@@ -120,16 +120,24 @@ test('client and workers share the safe push path', function() {
     assert.ok(sw.includes('clients.matchAll'));
     assert.ok(sw.includes('navigate'));
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2407'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2873'"));
+    assert.ok(!sw.includes('btc-archive-v2438'));
+    assert.ok(!sw.includes('btc-archive-v2437'));
+    assert.ok(!sw.includes('btc-archive-v2436'));
+    assert.ok(!sw.includes('btc-archive-v2435'));
+    assert.ok(!sw.includes('btc-archive-v2434'));
+    assert.ok(!sw.includes('btc-archive-v2433'));
+    assert.ok(!sw.includes('btc-archive-v2432'));
+    assert.ok(!sw.includes('btc-archive-v2431'));
+    assert.ok(!sw.includes('btc-archive-v2430'));
+    assert.ok(!sw.includes('btc-archive-v2422'));
     assert.ok(!sw.includes('btc-archive-v2391'));
     assert.ok(!sw.includes('btc-archive-v2386'));
-    assert.ok(!sw.includes('btc-archive-v2410'));
+    assert.ok(!sw.includes('btc-archive-v2407'));
     assert.ok(!sw.includes('btc-archive-v2385'));
-    assert.ok(!sw.includes('btc-archive-v2425'));
     assert.ok(!sw.includes('btc-archive-v2384'));
     assert.ok(!sw.includes('btc-archive-v2412'));
     assert.ok(!sw.includes('btc-archive-v2383'));
-    assert.ok(!sw.includes('btc-archive-v2420'));
     assert.ok(!sw.includes('btc-archive-v2382'));
     assert.ok(!sw.includes('btc-archive-v2381'));
     assert.ok(!sw.includes('btc-archive-v2380'));
@@ -436,7 +444,11 @@ function withPushAdmin(seed, fn) {
         return original.apply(this, arguments);
     };
     const pushPath = require.resolve('../functions/src/push');
+    // push.js reads admin through the firebaseAdmin shim, which captured
+    // firebase-admin when it first loaded. Drop it so the mock applies.
+    const shimPath = require.resolve('../functions/src/firebaseAdmin');
     delete require.cache[pushPath];
+    delete require.cache[shimPath];
     return Promise.resolve().then(function() {
         const push = require('../functions/src/push');
         const pvpFlow = require('../functions/src/pvpFlow');
@@ -449,6 +461,7 @@ function withPushAdmin(seed, fn) {
     }).finally(function() {
         Module._load = original;
         delete require.cache[pushPath];
+        delete require.cache[shimPath];
     });
 }
 
@@ -515,4 +528,24 @@ testAsync('pvpPushEnabled on with master off gets nothing', function() {
 }).catch(function(err) {
     console.error(err);
     process.exit(1);
+});
+
+test('homepage push bell: tooltips for every category, no token logging, prefs via whitelisted keys', function() {
+    const js = read('notifications.js');
+    assert.ok(js.includes('window.renderHomePush = function'));
+    assert.ok(js.includes("root.id = 'homePush'"));
+    assert.ok(js.includes("getElementById('homeHero')"));
+    assert.ok(js.includes("getElementById('homeWalletStrip')"));
+    prefs.CATEGORIES.forEach(function(cat) {
+        assert.ok(new RegExp('\\n\\s+' + cat + ": ['\"]").test(js.split('var TIPS = {')[1].split('};')[0]), 'tip ' + cat);
+    });
+    assert.ok(js.includes("console.warn('[push] register failed', (err && (err.code || err.name)) || 'error')"));
+    assert.ok(!/console\.\w+\([^)]*token\b[^)]*\)/.test(js.split('// ---- Homepage bell')[1] || ''));
+    assert.ok(js.includes('Add to Home Screen'));
+    assert.ok(js.includes('Notifications are blocked'));
+    assert.ok(js.includes("if (typeof window.renderHomePush === 'function') window.renderHomePush();"));
+    const rules = read('firestore.rules');
+    prefs.CATEGORIES.concat(['master']).forEach(function(cat) {
+        assert.ok(rules.includes("request.resource.data.notificationPrefs." + cat + " is bool"), 'rule ' + cat);
+    });
 });

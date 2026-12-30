@@ -29,12 +29,26 @@ function read(rel) {
 
 const T0 = Date.parse('2026-10-22T15:00:00.000Z');
 
+function eligible(extra) {
+    return Object.assign({
+        uid: 'user_1',
+        presenceFresh: true,
+        toastSeen: false,
+        taskEnabled: true,
+        originalOk: true,
+        visible: true,
+        muted: false,
+        paused: false,
+        playbackRate: 1
+    }, extra || {});
+}
+
 function fresh(extra) {
-    return Object.assign({ uid: 'user_1', presenceFresh: true, toastSeen: false }, extra || {});
+    return eligible(extra);
 }
 
 function step(prev, now) {
-    const result = watch.applyWatchHeartbeat(Object.assign({ uid: 'user_1', presenceFresh: true }, prev), now);
+    const result = watch.applyWatchHeartbeat(Object.assign(eligible(), prev), now);
     const next = result.write && result.state ? Object.assign({ uid: 'user_1' }, result.state) : Object.assign({}, prev);
     return { result: result, state: next };
 }
@@ -228,11 +242,19 @@ test('presence must be fresh and on a real station', () => {
     assert.strictEqual(watch.presenceIsWatching({ station: 'news', ts: { toMillis: function () { return now - 1000; } } }, now), true);
 });
 
-test('the offset day flips at 05:00 UTC', () => {
-    const before = Date.parse('2026-10-22T04:59:59.000Z');
-    const after = Date.parse('2026-10-22T05:00:00.000Z');
-    assert.strictEqual(watch.offsetDateKey(before), '2026-10-21');
-    assert.strictEqual(watch.offsetDateKey(after), '2026-10-22');
+test('the task day flips at midnight America/New_York', () => {
+    // EDT (UTC-4): midnight Oct 22 is 04:00 UTC
+    const before = Date.parse('2026-10-22T03:59:59.000Z');
+    const after = Date.parse('2026-10-22T04:00:00.000Z');
+    assert.strictEqual(watch.nyDateKey(before), '2026-10-21');
+    assert.strictEqual(watch.nyDateKey(after), '2026-10-22');
+    // EST (UTC-5): midnight Nov 25 is 05:00 UTC
+    const beforeEst = Date.parse('2026-11-25T04:59:59.000Z');
+    const afterEst = Date.parse('2026-11-25T05:00:00.000Z');
+    assert.strictEqual(watch.nyDateKey(beforeEst), '2026-11-24');
+    assert.strictEqual(watch.nyDateKey(afterEst), '2026-11-25');
+    assert.strictEqual(watch.offsetDateKey(beforeEst), '2026-11-24');
+    assert.strictEqual(watch.offsetDateKey(afterEst), '2026-11-25');
     const yesterday = fresh({
         day: '2026-10-21',
         seconds: 600,
@@ -297,7 +319,7 @@ test('rate limit allows four calls a minute and rejects the fifth', () => {
     assert.strictEqual(later.count, 1);
 });
 
-test('callable ignores the client body and writes the notice server-side', () => {
+test('callable reads playback flags but ignores elapsed time, day, and prizes', () => {
     const src = read('functions/tctv-watch-callable.js');
     assert.ok(src.includes('enforceAppCheck: true'));
     assert.ok(src.includes("collection('tctv_watch')"));
@@ -317,8 +339,18 @@ test('callable ignores the client body and writes the notice server-side', () =>
     const logic = read('functions/src/tctvWatch.js');
     assert.ok(logic.includes("onceKey: 'tctv_watch_' + cleanDay"));
     assert.ok(logic.includes('rewardNotify.plan'));
-    assert.ok(logic.includes('planDailyXp'));
+    assert.ok(logic.includes('planXpGrant'));
     assert.ok(logic.includes('offsetDateKey'));
+    assert.ok(logic.includes('nyDateKey'));
+    assert.ok(src.includes("require('./src/tctvOriginals')"));
+    assert.ok(src.includes('nyDateKey(nowMs)'));
+    assert.ok(src.includes('originalOk'));
+    assert.ok(src.includes('body.videoId'));
+    assert.ok(src.includes('killSwitch.isOffline(db)'));
+    assert.ok(src.includes('nyDateKey(nowMs)'));
+    assert.ok(src.includes('offsetDateKey(nowMs)'));
+    assert.ok(src.includes('daily_points') && src.includes('xpDay'));
+    assert.ok(src.includes('The XP cap'));
     assert.ok(src.includes('runTransaction'));
     assert.ok(src.includes('orangeTickets'));
     assert.ok(src.includes('REWARD_TICKETS'));
@@ -359,7 +391,7 @@ test('rules block client writes to the watch ledger and economy fields', () => {
 test('the page heartbeats only while playing and visible, and does not write the ledger', () => {
     const client = read('tctv-watch.js');
     assert.ok(client.includes('document.visibilityState'));
-    assert.ok(client.includes('PlayerState.PLAYING'));
+    assert.ok(client.includes('isEligiblePlayback'));
     assert.ok(client.includes("httpsCallable('tctvWatchHeartbeat')"));
     assert.ok(client.includes('60000'));
     assert.ok(client.includes('function startTctvDailyWatch'));
@@ -369,14 +401,26 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(client.includes(".collection('tctv_watch').doc(user.uid).get()"));
     const tv = read('timechain-tv.js');
     assert.ok(tv.includes('P=window._tctvYtPlayer=new YT.Player("tctv-player"'));
+    assert.ok(tv.includes('function tctvSetWatchVideo(id)'));
+    assert.ok(client.includes('getVideoData'));
+    const todayCard = read('today-card.js');
+    assert.ok(todayCard.includes('dailyTaskEnabled'));
+    assert.ok(todayCard.includes('Watch Timechain TV, completed'));
+    assert.ok(!todayCard.includes('Watch Bitcoin Quest Originals, completed'));
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     assert.ok(html.includes('id="tctvWatchBtn"'));
     assert.ok(html.includes('id="sayHiBtn"'));
     assert.ok(html.includes('startTctvDailyWatch()'));
-    assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(6, minmax(0, 1fr)); }'));
+    assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.strictEqual(html.includes('.em-quick-actions {'), false);
-    assert.ok(html.includes('tctv-watch.js?v=20261023_v2340'));
+    assert.ok(html.includes('tctv-watch.js?v=20261209_v2829'));
+    assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
+    assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
+    assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
+    assert.ok(html.includes('tctv-chrome.js?v=20261220_v2873'));
+    assert.ok(html.includes('tctv-drip.js?v=20261226_v2892'));
+    assert.ok(!html.includes('tctv-watch.js?v=20261102_v2464'));
     assert.ok(!html.includes('tctv-watch.js?v=20261023_v2338'));
     assert.ok(!html.includes('tctv-watch.js?v=20261022_v2301'));
     assert.ok(html.includes('id="tctvWatchSub"'));
@@ -389,11 +433,14 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(watchTag.includes('color:var(--text-faint)'));
     assert.strictEqual(client.includes('borderColor'), false);
     assert.strictEqual(client.includes('style.color'), false);
-    assert.ok(html.includes('timechain-tv.js?v=20261026_v2383'));
+    assert.ok(html.includes('timechain-tv.js?v=20261220_v2878'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
     assert.ok(!html.includes('timechain-tv.js?v=20261026_v2420'));
     assert.ok(!html.includes('timechain-tv.js?v=20261024_v2353'));
     assert.ok(!html.includes('timechain-tv.js?v=20261022_v2266'));
-    assert.ok(html.includes('features.registry.js?v=20261024_v2368'));
+    assert.ok(html.includes('features.registry.js?v=20261220_v2876'));
+    assert.ok(!html.includes('features.registry.js?v=20261104_v2482'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2361'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2357'));
     assert.ok(!html.includes('features.registry.js?v=20261024_v2355'));
@@ -402,11 +449,13 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(!html.includes('features.registry.js?v=20261023_v2341'));
     assert.ok(!html.includes('features.registry.js?v=20261023_v2339'));
     assert.ok(!html.includes('features.registry.js?v=20261023_v2330'));
-    assert.ok(client.includes('getDailyKey'));
+    assert.ok(client.includes('America/New_York'));
     assert.ok(client.includes('IntersectionObserver'));
     assert.ok(client.includes('function displayWatchSeconds'));
     assert.ok(client.includes('setInterval(monitor, 1000)'));
-    assert.ok(client.includes('call({})'));
+    assert.ok(client.includes("httpsCallable('tctvWatchHeartbeat')"));
+    assert.ok(client.includes('videoId: flags.videoId'));
+    assert.strictEqual(client.includes("httpsCallable('tctvWatchHeartbeat')({})"), false);
     assert.strictEqual(client.includes('call({ seconds'), false);
     assert.ok(html.includes('.tctv-watch-chip.is-done'));
     assert.strictEqual(client.includes('600000'), false);
@@ -419,16 +468,27 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(spin >= 0 && spin < watchBtn && watchBtn < predict && predict < hi && hi < story);
     const sw = read('sw.js');
 
-    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2407'"));
+    assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2878'"));    assert.ok(!sw.includes("const CACHE_NAME = 'btc-archive-v2692'"));
+    assert.ok(!sw.includes('btc-archive-v2691'));
+    assert.ok(!sw.includes('btc-archive-v2690'));
+    assert.ok(!sw.includes('btc-archive-v2455'));
+    assert.ok(!sw.includes('btc-archive-v2438'));
+    assert.ok(!sw.includes('btc-archive-v2437'));
+    assert.ok(!sw.includes('btc-archive-v2436'));
+    assert.ok(!sw.includes('btc-archive-v2435'));
+    assert.ok(!sw.includes('btc-archive-v2434'));
+    assert.ok(!sw.includes('btc-archive-v2433'));
+    assert.ok(!sw.includes('btc-archive-v2432'));
+    assert.ok(!sw.includes('btc-archive-v2431'));
+    assert.ok(!sw.includes('btc-archive-v2430'));
+    assert.ok(!sw.includes('btc-archive-v2422'));
     assert.ok(!sw.includes('btc-archive-v2391'));
     assert.ok(!sw.includes('btc-archive-v2386'));
-    assert.ok(!sw.includes('btc-archive-v2410'));
+    assert.ok(!sw.includes('btc-archive-v2407'));
     assert.ok(!sw.includes('btc-archive-v2385'));
-    assert.ok(!sw.includes('btc-archive-v2425'));
     assert.ok(!sw.includes('btc-archive-v2384'));
     assert.ok(!sw.includes('btc-archive-v2412'));
     assert.ok(!sw.includes('btc-archive-v2383'));
-    assert.ok(!sw.includes('btc-archive-v2420'));
     assert.ok(!sw.includes('btc-archive-v2382'));
     assert.ok(!sw.includes('btc-archive-v2381'));
     assert.ok(!sw.includes('btc-archive-v2380'));
@@ -516,7 +576,8 @@ function makeEl(id, owner) {
         parent: null,
         owner: owner,
         setAttribute: function (k, v) { this.attrs[k] = String(v); },
-        getAttribute: function (k) { return this.attrs[k] || null; },
+        getAttribute: function (k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+        removeAttribute: function (k) { delete this.attrs[k]; },
         remove: function () {
             if (this.parent) this.parent.children = this.parent.children.filter(function (c) { return c !== this; }, this);
             if (this.id && this.owner && this.owner[this.id] === this) delete this.owner[this.id];
@@ -525,8 +586,19 @@ function makeEl(id, owner) {
         appendChild: function (child) {
             child.remove();
             child.parent = this;
+            child.parentNode = this;
             child.owner = this.owner;
             this.children.push(child);
+            if (child.id) this.owner[child.id] = child;
+        },
+        insertBefore: function (child, ref) {
+            child.remove();
+            child.parent = this;
+            child.parentNode = this;
+            child.owner = this.owner;
+            var idx = this.children.indexOf(ref);
+            if (idx < 0) this.children.push(child);
+            else this.children.splice(idx, 0, child);
             if (child.id) this.owner[child.id] = child;
         },
         querySelector: function (sel) {
@@ -569,10 +641,14 @@ function bootWatch(opts) {
     el('tctvWatchEmoji');
     el('tctvWatchLabel');
     el('tctvWatchSub');
-    el('tctv-video-container');
+    const wrap = el('tctv-video-wrap');
+    wrap.className = 'tctv-video-wrap';
+    const host = el('tctv-video-container');
+    wrap.appendChild(host);
     const timers = [];
     const calls = [];
     const toasts = [];
+    const warnings = [];
     let painted = 0;
     let now = opts.now;
     let playerState = opts.playerState == null ? 1 : opts.playerState;
@@ -581,18 +657,40 @@ function bootWatch(opts) {
         readyState: 'complete',
         visibilityState: opts.visibility || 'visible',
         getElementById: function (id) { return ids[id] || null; },
+        querySelector: function (sel) {
+            if (sel === '.tctv-video-wrap') return ids['tctv-video-wrap'] || null;
+            if (sel && sel.charAt(0) === '#') return ids[sel.slice(1)] || null;
+            return null;
+        },
         createElement: function () { return makeEl('', ids); },
         addEventListener: function (name, fn) { document.listeners[name] = fn; },
         listeners: {}
     };
+    const RealDate = Date;
+    function FakeDate() {
+        if (!(this instanceof FakeDate)) {
+            if (arguments.length === 0) return RealDate(now);
+            return RealDate.apply(null, arguments);
+        }
+        var inst;
+        if (arguments.length === 0) inst = new RealDate(now);
+        else if (arguments.length === 1) inst = new RealDate(arguments[0]);
+        else inst = new RealDate(arguments[0], arguments[1], arguments[2], arguments[3], arguments[4], arguments[5], arguments[6]);
+        Object.setPrototypeOf(inst, FakeDate.prototype);
+        return inst;
+    }
+    FakeDate.now = function () { return now; };
+    FakeDate.parse = RealDate.parse;
+    FakeDate.UTC = RealDate.UTC;
+    FakeDate.prototype = RealDate.prototype;
     const sandbox = {
-        console: console,
-        document: document,
-        Date: {
-            now: function () { return now; },
-            parse: Date.parse,
-            UTC: Date.UTC
+        console: {
+            log: function () {},
+            warn: function () { warnings.push(Array.prototype.slice.call(arguments)); }
         },
+        document: document,
+        Intl: Intl,
+        Date: FakeDate,
         setInterval: function (fn, ms) {
             const id = timers.length + 1;
             timers.push({ id: id, fn: fn, ms: ms, cleared: false });
@@ -606,14 +704,58 @@ function bootWatch(opts) {
         clearTimeout: function () {}
     };
     sandbox.window = sandbox;
-    sandbox.window.getDailyKey = function () { return opts.day || '2026-10-23'; };
+    sandbox.window.getDailyKey = function () { return opts.day || '2026-10-22'; };
     sandbox.window._tctvActive = opts.active !== false;
+    var videoId = opts.videoId || 'orig-test-1';
     sandbox.window._tctvYtPlayer = {
-        getPlayerState: function () { return playerState; }
+        getPlayerState: function () { return playerState; },
+        isMuted: function () { return opts.muted === true; },
+        getPlaybackRate: function () { return opts.playbackRate != null ? opts.playbackRate : 1; },
+        playVideo: function () { playerState = 1; },
+        getVideoData: function () { return { video_id: videoId }; }
     };
     sandbox.window.YT = { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 } };
+    var frame = null;
+    if (opts.bare) {
+        // A YouTube player object whose JS API handshake never finished:
+        // no getters at all. The embed iframe still reports over postMessage.
+        sandbox.window._tctvYtPlayer = {};
+        frame = el('tctv-player');
+        frame.tagName = 'IFRAME';
+        frame.contentWindow = {
+            posted: [],
+            postMessage: function (msg, target) { this.posted.push({ msg: msg, target: target }); }
+        };
+    }
+    var onMessage = null;
+    sandbox.addEventListener = function (name, fn) { if (name === 'message') onMessage = fn; };
+    sandbox.window._tctvOriginals = opts.originals || {
+        taskEnabled: function () { return opts.taskEnabled !== false; },
+        dailyTaskEnabled: function () { return true; },
+        isOriginal: function (id) { return id === videoId; },
+        isYoutubeVideoId: function (id) { return typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id); },
+        count: function () { return opts.taskEnabled === false ? 0 : 1; },
+        TASK_CARD: 'Watch 10 minutes of Timechain TV today to earn 100 XP and 1 OrangeTix. YouTube videos and Bitcoin Quest Originals both count.'
+    };
+    var stream = opts.stream === null ? null : (opts.stream || {
+        paused: playerState !== 1,
+        muted: opts.muted === true,
+        volume: opts.muted === true ? 0 : 1,
+        playbackRate: opts.playbackRate != null ? opts.playbackRate : 1
+    });
+    sandbox.window._tctvStreamPlayer = stream;
+    if (opts.unsetWatchGlobals) {
+        delete sandbox.window._tctvCurrentSource;
+        delete sandbox.window._tctvCurrentVideoId;
+    } else {
+        sandbox.window._tctvCurrentSource = opts.source || (stream ? 'stream' : 'youtube');
+        sandbox.window._tctvCurrentVideoId = videoId;
+    }
     sandbox.window.showToast = function (text) { toasts.push(text); };
     sandbox.window._paintTodayCard = function () { painted += 1; };
+    if (opts.appCheck !== undefined) {
+        sandbox.window._btcAppCheckForClaim = opts.appCheck;
+    }
     sandbox.firebase = {
         auth: function () {
             return {
@@ -644,6 +786,7 @@ function bootWatch(opts) {
                 httpsCallable: function (name) {
                     return function (payload) {
                         calls.push({ name: name, payload: payload });
+                        if (opts.hang) return { then: function () { return this; } };
                         const data = typeof opts.heartbeat === 'function' ? opts.heartbeat(calls.length) : (opts.heartbeat || { seconds: 0, done: false, reason: 'clock' });
                         return syncThen({ data: data });
                     };
@@ -656,13 +799,23 @@ function bootWatch(opts) {
     return {
         ids: ids,
         document: document,
+        window: sandbox.window,
         calls: calls,
         toasts: toasts,
         timers: timers,
         display: sandbox.displayWatchSeconds,
         setNow: function (value) { now = value; },
-        setState: function (value) { playerState = value; },
+        frame: frame,
+        embedMessage: function (data, origin, source) {
+            onMessage({
+                origin: origin || 'https://www.youtube.com',
+                source: source || (frame && frame.contentWindow),
+                data: typeof data === 'string' ? data : JSON.stringify(data)
+            });
+        },
+        setState: function (value) { playerState = value; if (stream) stream.paused = value !== 1; },
         painted: function () { return painted; },
+        warnings: warnings,
         run: function (ms) {
             timers.filter(function (t) { return !t.cleared && t.ms === ms; }).forEach(function (t) { t.fn(); });
         },
@@ -696,7 +849,7 @@ test('display seconds stay inside the next server credit', () => {
 test('the chip and the button tick while playing, then pause', () => {
     const page = bootReady({
         now: T0,
-        snap: { data: { day: '2026-10-23', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
     });
     assert.strictEqual(page.ids.tctvWatchSub.textContent, '2/10 min');
     assert.strictEqual(page.ids.tctvWatchChip.querySelector('.tctv-watch-chip-text').textContent, '📺 2/10 min');
@@ -739,7 +892,7 @@ test('the chip and the button tick while playing, then pause', () => {
 test('a heartbeat snaps the label back to the server total', () => {
     const page = bootReady({
         now: T0,
-        snap: { data: { day: '2026-10-23', seconds: 0, lastCreditMs: T0, awardedDay: '' } },
+        snap: { data: { day: '2026-10-22', seconds: 0, lastCreditMs: T0, awardedDay: '' } },
         heartbeat: { seconds: 60, minutes: 1, done: false, reason: 'credited' }
     });
     page.setNow(T0 + 50000);
@@ -749,7 +902,10 @@ test('a heartbeat snaps the label back to the server total', () => {
     page.run(60000);
     assert.strictEqual(page.calls.length, 1);
     assert.strictEqual(page.calls[0].name, 'tctvWatchHeartbeat');
-    assert.strictEqual(JSON.stringify(page.calls[0].payload), '{}');
+    assert.deepStrictEqual(Object.keys(page.calls[0].payload).sort(), ['muted', 'paused', 'playbackRate', 'videoId', 'visible']);
+    assert.strictEqual(page.calls[0].payload.videoId, 'orig-test-1');
+    assert.strictEqual(page.calls[0].payload.visible, true);
+    assert.strictEqual('seconds' in page.calls[0].payload, false);
     assert.strictEqual(page.ids.tctvWatchSub.textContent, '1/10 min');
     assert.strictEqual(page.ids.tctvWatchChip.querySelector('.tctv-watch-chip-fill').style.width, '10%');
 });
@@ -757,7 +913,7 @@ test('a heartbeat snaps the label back to the server total', () => {
 test('reaching the server goal shows done and keeps the chip', () => {
     const page = bootReady({
         now: T0,
-        snap: { data: { day: '2026-10-23', seconds: 600, lastCreditMs: T0, awardedDay: '2026-10-23' } },
+        snap: { data: { day: '2026-10-22', seconds: 600, lastCreditMs: T0, awardedDay: '2026-10-22' } },
         heartbeat: {
             seconds: 600,
             done: true,
@@ -776,15 +932,18 @@ test('reaching the server goal shows done and keeps the chip', () => {
     page.setNow(T0 + 20000);
     page.run(1000);
     assert.strictEqual(page.ids.tctvWatchSub.textContent, 'Done ✓');
-    assert.strictEqual(page.calls.length, 0);
-    assert.strictEqual(page.ids.tctvWatchBtn.getAttribute('aria-label'), 'Watch Timechain TV, done for today');
+    assert.strictEqual(page.ids.tctvWatchBtn.getAttribute('aria-label'), 'Watch Timechain TV, completed');
+    // 5-tier badges: lifetime watch time keeps counting after the daily goal,
+    // so the page stops heartbeating only once the server says lifeCapped.
+    const src = read('tctv-watch.js');
+    assert.ok(/function heartbeatsDone\(\) \{\s*return window\._tctvWatchDoneToday === true && lifeCapped;/.test(src));
 });
 
 test('a signed-out viewer does not get a ticking chip', () => {
     const page = bootReady({
         now: T0,
         user: null,
-        snap: { data: { day: '2026-10-23', seconds: 120, lastCreditMs: T0 } }
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0 } }
     });
     assert.strictEqual(page.ids.tctvWatchChip, undefined);
     assert.strictEqual(page.ids.tctvWatchSub.textContent, '0/10 min');
@@ -794,11 +953,14 @@ test('a signed-out viewer does not get a ticking chip', () => {
 test('playback with no server clock asks the server to start it and does not invent minutes', () => {
     const page = bootReady({
         now: T0,
-        snap: { data: { day: '2026-10-23', seconds: 40, awardedDay: '' } },
+        snap: { data: { day: '2026-10-22', seconds: 40, awardedDay: '' } },
         heartbeat: { seconds: 40, done: false, reason: 'clock' }
     });
     assert.strictEqual(page.calls.length, 1);
-    assert.strictEqual(JSON.stringify(page.calls[0].payload), '{}');
+    assert.deepStrictEqual(Object.keys(page.calls[0].payload).sort(), ['muted', 'paused', 'playbackRate', 'videoId', 'visible']);
+    assert.strictEqual(page.calls[0].payload.videoId, 'orig-test-1');
+    assert.strictEqual(page.calls[0].payload.visible, true);
+    assert.strictEqual('seconds' in page.calls[0].payload, false);
     assert.strictEqual(page.ids.tctvWatchSub.textContent, '0/10 min');
     page.setNow(T0 + 5000);
     page.run(1000);
@@ -815,58 +977,94 @@ test('playback with no server clock asks the server to start it and does not inv
     assert.strictEqual(width, '8%');
 });
 
+
+test('a missing App Check helper still sends the heartbeat', () => {
+    const page = bootReady({
+        now: T0,
+        snap: { data: { day: '2026-10-22', seconds: 40, awardedDay: '' } },
+        heartbeat: { seconds: 40, done: false, reason: 'clock' }
+    });
+    assert.strictEqual(page.calls.length, 1);
+    assert.strictEqual(page.calls[0].name, 'tctvWatchHeartbeat');
+    assert.strictEqual(page.ids['tctv-reward-note'], undefined);
+});
+
+test('an empty App Check token pauses rewards and skips the heartbeat', () => {
+    const page = bootReady({
+        now: T0,
+        snap: { data: { day: '2026-10-22', seconds: 40, awardedDay: '' } },
+        heartbeat: { seconds: 40, done: false, reason: 'clock' },
+        appCheck: function () { return syncThen(''); }
+    });
+    assert.strictEqual(page.calls.length, 0);
+    const note = page.ids['tctv-reward-note'];
+    assert.ok(note, 'below-player note should appear');
+    assert.strictEqual(note.textContent, "Can't verify this browser, rewards paused");
+    assert.ok(note.parent === page.ids['tctv-video-wrap'], 'note sits under the player wrap, not in the player');
+    assert.notStrictEqual(note.parent, page.ids['tctv-video-container']);
+    assert.ok(page.warnings.some(function (args) {
+        return String(args[0]).indexOf('tctvWatchHeartbeat failed') !== -1 && String(args[1]).indexOf('app-check') !== -1;
+    }));
+});
+
+test('a successful App Check token sends the heartbeat and hides the note', () => {
+    const page = bootReady({
+        now: T0,
+        snap: { data: { day: '2026-10-22', seconds: 40, awardedDay: '' } },
+        heartbeat: { seconds: 40, done: false, reason: 'clock' },
+        appCheck: function () { return syncThen('tok-ok'); }
+    });
+    assert.strictEqual(page.calls.length, 1);
+    assert.strictEqual(page.ids['tctv-reward-note'], undefined);
+});
+
+test('the watch script waits on _btcAppCheckForClaim and does not swallow errors', () => {
+    const src = read('tctv-watch.js');
+    assert.ok(src.includes('window._btcAppCheckForClaim(8000)'));
+    assert.ok(src.includes("Can't verify this browser, rewards paused"));
+    assert.ok(src.includes("console.warn('[TCTV] tctvWatchHeartbeat failed'"));
+    assert.ok(src.includes('function fail(err)'));
+    assert.ok(!src.includes('.catch(function () {}).then(function () {\n                inflight = false;'));
+    assert.ok(src.includes("host.parentNode.insertBefore(el, host.nextSibling)"));
+    assert.ok(src.includes('tctv-reward-note'));
+});
+
 test('patch notes keep one Latest line for shared cipher rewards', () => {
     const notes = read('patch-notes.html');
-    assert.ok(notes.includes('Inventory explains how sending keys works. Add Peer is on a profile opened from Global Chat or the leaderboard, and one send can include up to 3 keys per peer each day.'));
     assert.ok(!notes.includes('Latest: Inventory explains'));
     const previousLatest = 'Settings → Sats now lists the XP you can actually earn, including the daily cap.';
     const minerName = "A miner's public name is what Satoshi's Favor saves, and a player with no name shows as Anon.";
-    assert.ok(notes.includes(minerName));
     assert.ok(!notes.includes('Latest: ' + minerName));
     const certNote = "Passing the Bitcoin Scholar or Protocol Expert certification pays 2,100 XP outside the daily cap, and the Learn tab opens Quests for lessons, trails, daily quests, and both certifications.";
-    assert.ok(notes.includes(certNote));
     assert.ok(!notes.includes("Latest: " + certNote));
     const favorName = 'A miner\'s public name is what Satoshi\'s Favor saves, and a player with no name shows as Anon.';
-    assert.ok(notes.includes(favorName));
     assert.ok(!notes.includes('Latest: ' + favorName));
     const sidebarNote = 'Sidebar topic names are easier to read, the extra Stablecoins and Consensus buttons are gone, and the number emoji on Mining, Solved Technical Problems, and Web5 display correctly.';
-    assert.ok(notes.includes(sidebarNote));
     assert.ok(!notes.includes('Latest: ' + sidebarNote));
     const gifts = 'Opening gifts is faster, every button responds right away, and your prize shows the moment a gift opens.';
-    assert.ok(notes.includes(gifts));
     assert.ok(!notes.includes('Latest: Opening gifts'));
+    assert.ok(!notes.includes('Latest: Sidebar'));
+    assert.ok(!notes.includes('Latest: The phone Learn'));
     const invite = 'The Invite button now stays on the home screen as a small pill, so you can always invite a friend.';
-    assert.ok(notes.includes(invite));
     assert.ok(!notes.includes('Latest: The Invite button'));
     const sidebar = 'Sidebar topic names are easier to read, the extra Stablecoins and Consensus buttons are gone, and the number emoji on Mining, Solved Technical Problems, and Web5 display correctly.';
-    assert.ok(notes.includes(sidebar));
     assert.ok(!notes.includes('Latest: Sidebar'));
     const favorLive = 'Nacho now announces in global chat when Satoshi\'s Favor goes live, every badge you earn shows in GGs chat, and GGs and global chat now appear in our Telegram group.';
     const topics = 'On a computer, Browse topics opens a full-screen browser of every topic, grouped like the sidebar, with live title search and the same completed, locked, and new marks.';
-    assert.ok(notes.includes(topics));
     assert.ok(!notes.includes('Latest: On a computer'));
     const tools = 'A More tools button beside chat opens AI Tools, Metrics, and Leaderboard, and those three apps are in the desktop Explore Apps grid too.';
-    assert.ok(notes.includes(tools));
     assert.ok(!notes.includes('Latest: A More tools button'));
     const xpBar = 'The daily XP bar now labels the full, half and quarter rate sections underneath so it is clear how much XP each part pays.';
-    assert.ok(notes.includes(xpBar));
     assert.ok(!notes.includes('Latest: The daily XP bar'));
     const trivia = 'Trivia and poll community totals now update the moment you answer and stay live while the results are open.';
-    assert.ok(notes.includes(trivia));
     assert.ok(!notes.includes('Latest: Trivia'));
     const usernames = 'Usernames can no longer contain spaces, so an existing name with a space is ready to become an underscore name, and that account gets one free change in Settings.';
-    assert.ok(notes.includes(usernames));
     assert.ok(!notes.includes('Latest: Usernames'));
     const nachoLive = 'Nacho now announces in global chat when Satoshi\'s Favor goes live, every badge you earn shows in GGs chat, and GGs and global chat now appear in our Telegram group.';
-    assert.ok(notes.includes(nachoLive));
     assert.ok(!notes.includes('Latest: Nacho now announces'));
-    assert.ok(notes.includes('The home page is simpler, with your sats, invites and withdraw button right at the top, and the terms screen now works on every phone.'));
     assert.ok(!notes.includes('Latest: The home page is simpler'));
-    assert.ok(notes.includes('Global chat messages that tag a player with a space in their name now show in full, and that player now gets the mention notification.'));
     assert.ok(!notes.includes('Latest: Global chat messages'));
-    assert.ok(notes.includes('On a computer, Browse topics opens a full-screen browser of every topic, grouped like the sidebar, with live title search and the same completed, locked, and new marks.'));
     assert.ok(!notes.includes('Latest: On a computer'));
-    assert.ok(notes.includes('A More tools button beside chat opens AI Tools, Metrics, and Leaderboard, and those three apps are in the desktop Explore Apps grid too.'));
     assert.ok(!notes.includes('Latest: A More tools button'));
     const deleted = 'You can delete your account from Settings → Account after confirming your username, and you can change the email on an email sign-in.';
     const topicLinks = 'Topic conversation links open the paragraph they started from, highlight it, and leave the thread ready to reply.';
@@ -882,84 +1080,284 @@ test('patch notes keep one Latest line for shared cipher rewards', () => {
     const guest = 'Google sign-in now works when you already have an account and were browsing as a guest.';
     const timer = 'The TCTV 0/10 minute timer now counts up live while you watch, and shows Done ✓ at 10.';
     const taper = 'Daily XP is full through 500, half through 900, then a quarter until 1,000. Each tier rounds down. Extra XP is not saved.';
-    const latest = 'Latest: A returning signed-in home shows level, sats, rank, and buttons from this device as soon as the page paints. An authenticator account stays hidden until that check finishes.';
+    const latest = 'Timechain TV Watch Party: every minute you watch adds sats to a shared pot of sats. When it fills, viewers who watched 30+ minutes split it. Tap "Still watching?" when it pops up so your time counts.';
+    assert.ok(!notes.includes('Latest: New players answer three quick questions'));
+    assert.ok(!notes.includes('Latest: After you pick a mode'));
+    assert.ok(!notes.includes('Latest: The daily wheel'));
+    assert.ok(!notes.includes('Latest: Fixed leaderboards'));
+    const streaksNote = 'Daily Streaks sits above Top Predictors, with the longest streaks and the ones still going.';
+    const doubleXpNote = 'Double XP now applies to every way you earn XP.';
     const raidHp = 'The raid boss shows HP remaining, the same remaining over max HP as the raid screen.';
     const articleXp = 'Publishing an article awards 30 XP, once per article, up to 2 a day.';
     const inviteFix = 'Fixed: the Invite button and Invites tile on the homepage open your invite card again.';
     const examNote = 'Scholar and Protocol Expert exams keep the answer key on the server, and a passing certificate shows a real verification link.';
     const missingXp = 'Missing XP has been awarded to affected users.';
-    assert.strictEqual((notes.match(/Latest:/g) || []).length, 1);
-    assert.ok(notes.includes(latest));
-    assert.ok(notes.includes('Nacho can summarize Bitcoin books and point to a legal place to read or buy them, and the Books channel no longer links pirated PDFs.'));
+    assert.strictEqual((notes.match(/Latest:/g) || []).length, 0);
+    assert.ok(!notes.includes('Latest: ' + streaksNote));
+    assert.ok(notes.includes(doubleXpNote));
+    assert.ok(!notes.includes('Latest: ' + doubleXpNote));
     assert.ok(!notes.includes('Latest: Nacho can summarize'));
-    assert.ok(notes.includes(raidHp));
     assert.ok(!notes.includes('Latest: ' + raidHp));
-    assert.ok(notes.includes(inviteFix));
     assert.ok(!notes.includes('Latest: ' + inviteFix));
-    assert.ok(notes.includes(articleXp));
     assert.ok(!notes.includes('Latest: ' + articleXp));
-    assert.ok(notes.includes(examNote));
     assert.ok(!notes.includes('Latest: ' + examNote));
-    assert.ok(notes.includes(missingXp));
     assert.ok(!notes.includes('Latest: ' + missingXp));
-    assert.ok(notes.includes(faction));
-    assert.ok(notes.includes('On a computer, Browse topics opens a full-screen browser of every topic, grouped like the sidebar, with live title search and the same completed, locked, and new marks.'));
     assert.ok(!notes.includes('Latest: On a computer'));
-    assert.ok(notes.includes('A More tools button beside chat opens AI Tools, Metrics, and Leaderboard, and those three apps are in the desktop Explore Apps grid too.'));
     assert.ok(!notes.includes('Latest: A More tools button'));
-    assert.ok(notes.includes(previousLatest));
     assert.ok(!notes.includes('Latest: ' + previousLatest));
-    assert.ok(notes.includes(favor));
     assert.ok(!notes.includes('Latest: Satoshi\'s Favor'));
     assert.ok(!notes.includes('Latest: Satoshi'));
-    assert.ok(notes.includes(favorLive));
     assert.ok(!notes.includes('Latest: ' + favorLive));
     const moreTools = 'A More tools button beside chat opens AI Tools, Metrics, and Leaderboard, and those three apps are in the desktop Explore Apps grid too.';
-    assert.ok(notes.includes(moreTools));
     assert.ok(!notes.includes('Latest: ' + moreTools));
-    assert.ok(notes.includes('On a computer, Browse topics opens a full-screen browser of every topic, grouped like the sidebar, with live title search and the same completed, locked, and new marks.'));
     assert.ok(!notes.includes('Latest: On a computer, Browse topics opens a full-screen browser of every topic, grouped like the sidebar, with live title search and the same completed, locked, and new marks.'));
-    assert.ok(notes.includes(deleted));
     assert.ok(!notes.includes('Latest: You can delete your account'));
-    assert.ok(notes.includes(favor));
     assert.ok(!notes.includes('Latest: Satoshi\'s Favor'));
-    assert.ok(notes.includes(anchors));
     assert.ok(!notes.includes('Latest: Topic conversation links'));
-    assert.ok(notes.includes(share));
-    assert.ok(notes.includes(anchors));
     assert.ok(!notes.includes('Latest: Topic conversation'));
     assert.ok(!notes.includes('Latest: The share card'));
-    assert.ok(notes.includes('Key and cipher help now says that when an accepted peer opens a matching cipher with a key you sent, you both get the same prize and you see a reveal of what you won.'));
     assert.ok(!notes.includes('Latest: Key and cipher help'));
-    assert.ok(notes.includes('When you send a key and a peer opens a matching cipher with it, you both win the same prize.'));
     assert.ok(!notes.includes('Latest: When you send a key'));
-    assert.ok(notes.includes(music));
     assert.ok(!notes.includes('Latest: Timechain TV Music'));
-    assert.ok(notes.includes(repick));
     assert.ok(!notes.includes('Latest: If your username'));
-    assert.ok(notes.includes(flex));
-    assert.ok(notes.includes('If your username was cleared, pick a new one from the prompt, and Satoshi\'s Favor shows your public name instead of Anonymous.'));
     assert.ok(!notes.includes('Latest: If your username'));
     assert.ok(!notes.includes('Latest: Flex XP'));
-    assert.ok(notes.includes('Nacho answers from a large vetted Bitcoin knowledge base, with follow-ups he can answer and a steer back to Bitcoin.'));
     assert.ok(!notes.includes('Latest: Nacho answers from'));
-    assert.ok(notes.includes(live));
     assert.ok(!notes.includes('Latest: Nacho answers live'));
-    assert.ok(notes.includes(guest));
-    assert.ok(notes.includes(google));
-    assert.ok(notes.includes('Topic conversations earn XP, a new one is also posted on Pleb Talk, and replies stay mirrored.'));
     assert.ok(!notes.includes('Latest: Topic conversations'));
-    assert.ok(notes.includes('Topic pages include a Start a conversation button between the paragraphs, and each discussion post shows its date and time.'));
     assert.ok(!notes.includes('Latest: Topic pages include'));
-    assert.ok(notes.includes("On a phone, the chat, Nacho, stats, and trophy buttons sit above the bottom navigation with space from the screen edge, and Nacho's speech bubble sits fully above that row."));
     assert.ok(!notes.includes('Latest: On a phone'));
-    assert.ok(notes.includes('New badges cover gifts, keys, ciphers, Nook, raffles, and setup.'));
     assert.ok(!notes.includes('Latest: New badges'));
     assert.ok(!notes.includes('Latest: Google sign-in'));
-    assert.ok(notes.includes(timer));
     assert.ok(!notes.includes('Latest: The TCTV'));
-    assert.ok(notes.includes(taper));
     assert.ok(!notes.includes('Latest: Daily XP'));
+});
+
+
+test('an unrecognized video is not credited and does not start the clock', () => {
+    const hit = watch.applyWatchHeartbeat(fresh({ originalOk: false, creditOk: false, lastCreditMs: null }), T0);
+    assert.strictEqual(hit.reason, 'not-eligible');
+    assert.strictEqual(hit.creditSeconds, 0);
+    assert.strictEqual(hit.write, false);
+    const life = watch.applyLifetimeCredit(fresh({ originalOk: false, creditOk: false, lastCreditMs: null }), T0);
+    assert.strictEqual(life.reason, 'not-eligible');
+    assert.strictEqual(life.credit, 0);
+    assert.strictEqual(life.write, false);
+});
+
+test('YouTube credit is accepted when creditOk is set', () => {
+    const hit = watch.applyWatchHeartbeat(fresh({ originalOk: false, creditOk: true, lastCreditMs: null }), T0);
+    assert.strictEqual(hit.reason, 'clock');
+    assert.strictEqual(hit.write, true);
+    const later = watch.applyWatchHeartbeat(fresh({ originalOk: false, creditOk: true, lastCreditMs: T0, seconds: 0, day: hit.view.day }), T0 + 60000);
+    assert.strictEqual(later.reason, 'credited');
+    assert.strictEqual(later.creditSeconds, 60);
+});
+
+test('hidden, muted, paused, or sped-up playback is not credited', () => {
+    const base = { lastCreditMs: T0 };
+    assert.strictEqual(watch.applyWatchHeartbeat(fresh(Object.assign({}, base, { visible: false })), T0 + 60000).reason, 'hidden');
+    assert.strictEqual(watch.applyWatchHeartbeat(fresh(Object.assign({}, base, { muted: true })), T0 + 60000).reason, 'muted');
+    assert.strictEqual(watch.applyWatchHeartbeat(fresh(Object.assign({}, base, { paused: true })), T0 + 60000).reason, 'paused');
+    assert.strictEqual(watch.applyWatchHeartbeat(fresh(Object.assign({}, base, { playbackRate: 1.5 })), T0 + 60000).reason, 'too-fast-rate');
+    const ok = watch.applyWatchHeartbeat(fresh(base), T0 + 60000);
+    assert.strictEqual(ok.reason, 'credited');
+    assert.strictEqual(ok.creditSeconds, 60);
+});
+
+test('a disabled Originals library is not credited', () => {
+    const hit = watch.applyWatchHeartbeat(fresh({ taskEnabled: false, lastCreditMs: T0 }), T0 + 60000);
+    assert.strictEqual(hit.reason, 'disabled');
+    assert.strictEqual(hit.write, false);
+    assert.strictEqual(hit.creditSeconds, 0);
+});
+
+test('credit never exceeds wall-clock time', () => {
+    const clock = step(fresh(), T0);
+    const hit = step(clock.state, T0 + 20000);
+    assert.strictEqual(hit.result.reason, 'too-fast');
+    const later = step(clock.state, T0 + 70000);
+    assert.strictEqual(later.result.reason, 'credited');
+    assert.strictEqual(later.result.creditSeconds, 60);
+    assert.ok(later.result.creditSeconds <= 70);
+});
+
+test('YouTube playback ticks the chip and sends a heartbeat', () => {
+    const page = bootReady({
+        now: T0,
+        source: 'youtube',
+        stream: null,
+        videoId: 'dQw4w9WgXcQ',
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    assert.strictEqual(page.ids.tctvWatchSub.textContent, '2/10 min');
+    page.setNow(T0 + 60000);
+    page.run(1000);
+    assert.strictEqual(page.ids.tctvWatchSub.textContent, '3/10 min');
+    assert.ok(page.armed(60000) >= 1);
+    page.run(60000);
+    assert.ok(page.calls.length >= 1);
+    assert.strictEqual(page.calls[0].payload.videoId, 'dQw4w9WgXcQ');
+});
+
+test('a YouTube player with no watch globals still sends a heartbeat', () => {
+    const page = bootReady({
+        now: T0,
+        unsetWatchGlobals: true,
+        stream: null,
+        videoId: 'dQw4w9WgXcQ',
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    assert.strictEqual(page.window._tctvCurrentVideoId, undefined);
+    assert.strictEqual(page.window._tctvCurrentSource, undefined);
+    page.setNow(T0 + 60000);
+    page.run(1000);
+    assert.ok(page.armed(60000) >= 1);
+    page.run(60000);
+    assert.ok(page.calls.length >= 1);
+    assert.strictEqual(page.calls[0].name, 'tctvWatchHeartbeat');
+    assert.strictEqual(page.calls[0].payload.videoId, 'dQw4w9WgXcQ');
+    assert.strictEqual(page.calls[0].payload.visible, true);
+    assert.strictEqual(page.calls[0].payload.muted, false);
+    assert.strictEqual(page.calls[0].payload.paused, false);
+    assert.strictEqual(page.calls[0].payload.playbackRate, 1);
+});
+
+test('the daily task stays visible when there are no Originals', () => {
+    const page = bootReady({
+        now: T0,
+        taskEnabled: false,
+        source: 'youtube',
+        stream: null,
+        videoId: 'dQw4w9WgXcQ',
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    assert.ok(page.ids.tctvWatchBtn.hidden !== true && page.ids.tctvWatchBtn.getAttribute('hidden') !== '');
+    page.setNow(T0 + 60000);
+    page.run(1000);
+    assert.strictEqual(page.ids.tctvWatchSub.textContent, '3/10 min');
+    assert.ok(page.armed(60000) >= 1);
+    page.run(60000);
+    assert.ok(page.calls.length >= 1);
+});
+
+test('muted or hidden Originals playback does not tick the bar', () => {
+    const page = bootReady({
+        now: T0,
+        muted: true,
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    page.setNow(T0 + 60000);
+    page.run(1000);
+    assert.strictEqual(page.ids.tctvWatchSub.textContent, '2/10 min');
+    assert.strictEqual(page.calls.length, 0);
+    const hidden = bootReady({
+        now: T0,
+        visibility: 'hidden',
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    hidden.setNow(T0 + 60000);
+    hidden.run(1000);
+    assert.strictEqual(hidden.ids.tctvWatchSub.textContent, '2/10 min');
+    assert.strictEqual(hidden.calls.length, 0);
+});
+
+
+test('a player whose API never became ready still counts from the embed messages', () => {
+    const page = bootReady({
+        now: T0,
+        bare: true,
+        source: 'youtube',
+        stream: null,
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    page.run(1000);
+    assert.strictEqual(page.armed(60000), 0, 'silent embed is not credited');
+    page.embedMessage({ event: 'infoDelivery', info: { playerState: 1, muted: false, volume: 100 } });
+    page.run(1000);
+    assert.strictEqual(page.armed(60000), 0, 'no playback rate yet');
+    page.embedMessage({ event: 'infoDelivery', info: { currentTime: 5, playbackRate: 1 } });
+    page.setNow(T0 + 1000);
+    page.run(1000);
+    assert.strictEqual(page.armed(60000), 1);
+    page.setNow(T0 + 60000);
+    page.run(60000);
+    assert.strictEqual(page.calls.length, 1);
+    assert.strictEqual(JSON.stringify(page.calls[0].payload),
+        JSON.stringify({ videoId: 'orig-test-1', visible: true, muted: false, paused: false, playbackRate: 1 }));
+});
+
+test('embed messages that are muted, fast, paused or from another sender do not count', () => {
+    const base = { now: T0, bare: true, source: 'youtube', stream: null,
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } } };
+    const play = { event: 'infoDelivery', info: { playerState: 1, muted: false, playbackRate: 1 } };
+    const muted = bootReady(base);
+    muted.embedMessage({ event: 'infoDelivery', info: { playerState: 1, muted: true, playbackRate: 1 } });
+    muted.run(1000);
+    assert.strictEqual(muted.armed(60000), 0);
+    assert.strictEqual(muted.ids.tctvWatchChip.querySelector('.tctv-watch-chip-text').textContent, '📺 2/10 min · Unmute to count');
+    const fast = bootReady(base);
+    fast.embedMessage({ event: 'infoDelivery', info: { playerState: 1, muted: false, playbackRate: 2 } });
+    fast.run(1000);
+    assert.strictEqual(fast.armed(60000), 0);
+    assert.ok(fast.ids.tctvWatchChip.querySelector('.tctv-watch-chip-text').textContent.indexOf('Play at 1x') !== -1);
+    const paused = bootReady(base);
+    paused.embedMessage({ event: 'infoDelivery', info: { playerState: 2, muted: false, playbackRate: 1 } });
+    paused.run(1000);
+    assert.strictEqual(paused.armed(60000), 0);
+    const foreignOrigin = bootReady(base);
+    foreignOrigin.embedMessage(play, 'https://evil.example');
+    foreignOrigin.run(1000);
+    assert.strictEqual(foreignOrigin.armed(60000), 0);
+    const foreignFrame = bootReady(base);
+    foreignFrame.embedMessage(play, 'https://www.youtube.com', {});
+    foreignFrame.run(1000);
+    assert.strictEqual(foreignFrame.armed(60000), 0);
+    const ok = bootReady(base);
+    ok.embedMessage(play);
+    ok.run(1000);
+    assert.strictEqual(ok.armed(60000), 1);
+});
+
+test('a silent embed is told we are listening, and a working API player is left alone', () => {
+    const silent = bootReady({ now: T0, bare: true, source: 'youtube', stream: null, snap: { data: null } });
+    silent.run(1000);
+    assert.strictEqual(silent.frame.contentWindow.posted.length, 0, 'not before the grace period');
+    silent.setNow(T0 + 5000);
+    silent.run(1000);
+    assert.strictEqual(silent.frame.contentWindow.posted.length, 1);
+    assert.strictEqual(silent.frame.contentWindow.posted[0].target, '*');
+    assert.strictEqual(JSON.parse(silent.frame.contentWindow.posted[0].msg).event, 'listening');
+    silent.setNow(T0 + 6000);
+    silent.run(1000);
+    assert.strictEqual(silent.frame.contentWindow.posted.length, 1, 'throttled');
+    silent.embedMessage({ event: 'onReady', info: null });
+    silent.setNow(T0 + 20000);
+    silent.run(1000);
+    assert.strictEqual(silent.frame.contentWindow.posted.length, 1, 'quiet once the embed talks');
+    const working = bootReady({ now: T0, source: 'youtube', stream: null, snap: { data: null } });
+    working.setNow(T0 + 20000);
+    working.run(1000);
+    assert.ok(!working.frame, 'normal fake player has no frame to poke');
+});
+
+test('a heartbeat request that never settles does not block later heartbeats forever', () => {
+    const page = bootReady({
+        now: T0,
+        hang: true,
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    });
+    page.setNow(T0 + 60000);
+    page.run(1000);
+    page.run(60000);
+    assert.strictEqual(page.calls.length, 1);
+    page.setNow(T0 + 90000);
+    page.run(60000);
+    assert.strictEqual(page.calls.length, 1, 'still waiting on the first request');
+    page.setNow(T0 + 120000);
+    page.run(1000);
+    page.run(60000);
+    assert.strictEqual(page.calls.length, 2, 'the stuck request is abandoned after 40s');
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

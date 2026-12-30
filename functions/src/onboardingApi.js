@@ -1,12 +1,17 @@
 'use strict';
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 const crypto = require('crypto');
 const quest = require('./onboardingQuest');
+const { planXpGrant } = require('./grantXp');
 const names = require('./usernamePolicy');
 const faucetGuard = require('./faucetGuard');
 const rateSalt = require('./rateLimitSalt');
 const { isSatsBanned } = require('./cipherClaim');
 const accountTombstone = require('./accountTombstone');
+const streakBoard = require('./streakBoard');
+const joinDate = require('./joinDate');
+const guestGate = require('./guestGate');
 
 const QUIZ_DOC = /_(quest|trivia|poll_vote)$/;
 const USERNAME_HOUR_MS = 60 * 60 * 1000;
@@ -29,6 +34,49 @@ function requireUser(context, functionsV1) {
 function isAnon(context) {
     return !!(context.auth && context.auth.token && context.auth.token.firebase
         && context.auth.token.firebase.sign_in_provider === 'anonymous');
+}
+
+// Guest XP cutoff (Phil, Nov 18 2026). Set to the hotfix deploy time.
+// Guest sessions created before it keep today's behavior: moved XP is
+// claimable and counts toward weekly/monthly totals. Guests created at or
+// after it move XP as unclaimable and off the leaderboards, because earning
+// on a guest session is closed from the deploy on.
+//
+// Live deploy minute: Nov 19 2026, 7:30 AM ET (12:30 UTC). Tests inject an
+// override and must not depend on the wall clock against this constant.
+const GUEST_XP_CUTOFF_MS = Date.parse('2026-11-19T07:30:00-05:00');
+
+let guestXpCutoffOverrideMs = null;
+
+function setGuestXpCutoffMs(ms) {
+    guestXpCutoffOverrideMs = (typeof ms === 'number' && Number.isFinite(ms)) ? ms : null;
+}
+
+function resolveGuestXpCutoffMs(explicitMs) {
+    if (typeof explicitMs === 'number' && Number.isFinite(explicitMs)) return explicitMs;
+    if (typeof guestXpCutoffOverrideMs === 'number' && Number.isFinite(guestXpCutoffOverrideMs)) return guestXpCutoffOverrideMs;
+    return GUEST_XP_CUTOFF_MS;
+}
+
+// What a guest link adds to the signed-in account, beyond points and tickets.
+// leaderboardXp is what goes into weeklyXP and monthlyXP. guestMovedXp and
+// guestMovedTickets record the amounts so a later policy can treat them
+// separately.
+function guestMovePatch(points, tickets, guestCreatedMs, cutoffMs) {
+    const xp = Math.max(0, Math.floor(Number(points) || 0));
+    const t = Math.max(0, Math.floor(Number(tickets) || 0));
+    const cutoff = resolveGuestXpCutoffMs(cutoffMs);
+    // Unknown guest age fails closed (unclaimable).
+    const beforeCutoff = typeof guestCreatedMs === 'number' && Number.isFinite(guestCreatedMs) && guestCreatedMs < cutoff;
+    return {
+        unclaimableXp: beforeCutoff ? 0 : xp,
+        // Same amount, guest-only. The all-time board subtracts this field
+        // and not unclaimableXp, which also holds unverified-action XP.
+        guestUnclaimableXp: beforeCutoff ? 0 : xp,
+        leaderboardXp: beforeCutoff ? xp : 0,
+        guestMovedXp: xp,
+        guestMovedTickets: t,
+    };
 }
 
 function quizDocId(id) {
@@ -62,11 +110,9 @@ function accountBlocked(user, ledger) {
     return isSatsBanned(user, ledger || {});
 }
 
-function roleMayUseReserved(user) {
-    if (!user) return false;
-    if (user.isAdmin === true || user.admin === true) return true;
-    const role = String(user.role || '');
-    return role === 'admin' || role === 'moderator';
+function roleMayUseReserved(context) {
+    // Firebase custom claim only. Firestore role/email fields are not trusted here.
+    return !!(context && context.auth && context.auth.token && context.auth.token.admin === true);
 }
 
 function reservationView(data) {
@@ -144,6 +190,9 @@ function registerOnboarding(deps) {
     const db = deps.db;
     const admin = deps.admin;
     const functionsV1 = deps.functionsV1;
+    // Tests pass deps.guestXpCutoffMs or call setGuestXpCutoffMs. Production
+    // reads GUEST_XP_CUTOFF_MS at call time so a test override is visible to
+    // already-registered callables.
     const onCall = function () {
         return functionsV1.runWith({ enforceAppCheck: true }).https.onCall;
     };
@@ -198,6 +247,8 @@ function registerOnboarding(deps) {
                 pendingOverflow: user.pendingOverflow || 0,
                 lastOverflowDate: user.lastOverflowDate || '',
                 today: today,
+                user: user,
+                now: Date.now(),
             });
             grant.today = today;
             const prev = (user.onboardingQuest && user.onboardingQuest.steps) || {};
@@ -225,6 +276,7 @@ function registerOnboarding(deps) {
                 already: false,
                 mode: mode,
                 awarded: grant.pointsOut,
+                doubled: grant.doubled === true,
                 tickets: again.tickets,
                 complete: complete,
             };
@@ -239,6 +291,7 @@ function registerOnboarding(deps) {
             already: !!written.already,
             error: written.error || '',
             awarded: written.awarded || 0,
+            doubled: written.doubled === true,
             tickets: written.tickets || 0,
             complete: !!written.complete,
             totalPts: totals.pts,
@@ -279,16 +332,18 @@ function registerOnboarding(deps) {
         const user = userSnap.exists ? (userSnap.data() || {}) : {};
         const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : {};
         if (accountBlocked(user, ledger)) return { ok: false, error: 'unavailable' };
-        await db.collection('users').doc(uid).set({
+        const introPatch = {
             introSeen: true,
             introSeenAt: admin.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
+        };
+        await joinDate.applyMissingJoin(admin, uid, introPatch, userSnap);
+        await db.collection('users').doc(uid).set(introPatch, { merge: true });
         return { ok: true, stored: 'server' };
     }
 
     async function prepareGuestLink(data, context) {
         const uid = requireUser(context, functionsV1);
-        if (!isAnon(context)) {
+        if (!(await guestGate.isGuestCaller(admin, context))) {
             throw httpsError(functionsV1, 'failed-precondition', 'Guest link is only for a guest session.');
         }
         const ref = db.collection('users').doc(uid);
@@ -299,10 +354,14 @@ function registerOnboarding(deps) {
         if (accountBlocked(prev, ledger)) return { ok: false, error: 'unavailable' };
         if (prev.mergedInto) return { ok: false, error: 'already_linked' };
         const nonce = crypto.randomBytes(24).toString('hex');
-        await ref.set({
+        const guestPatch = {
             guestLinkNonce: nonce,
             guestLinkNonceAt: admin.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
+        };
+        // Guest age is read from created. A doc born here without it fails
+        // the later merge as guest_too_old. Auth creationTime is that age.
+        await joinDate.applyMissingJoin(admin, uid, guestPatch, snap);
+        await ref.set(guestPatch, { merge: true });
         return { ok: true, nonce: nonce };
     }
 
@@ -310,7 +369,7 @@ function registerOnboarding(deps) {
         const secondFactor = require('./secondFactor');
         await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
         const uid = requireUser(context, functionsV1);
-        if (isAnon(context)) throw httpsError(functionsV1, 'permission-denied', 'Sign in before linking a guest.');
+        if (await guestGate.isGuestCaller(admin, context)) throw httpsError(functionsV1, 'permission-denied', 'Sign in before linking a guest.');
         const anonUid = String((data && data.anonUid) || '');
         const nonce = String((data && data.nonce) || '');
         if (!/^[A-Za-z0-9]{10,128}$/.test(anonUid) || anonUid === uid) {
@@ -326,6 +385,7 @@ function registerOnboarding(deps) {
         const anonRef = db.collection('users').doc(anonUid);
         const destRef = db.collection('users').doc(uid);
         const nowMs = Date.now();
+        const destJoinStamp = await joinDate.authJoinTimestamp(admin, uid, nowMs);
         let guestHadQuiz = false;
         try {
             const counts = await anonRef.collection('daily_action_counts').limit(30).get();
@@ -385,8 +445,18 @@ function registerOnboarding(deps) {
                 if (nonceMatches) clearGuestNonce(tx, admin, anonRef);
                 return { ok: true, already: true, points: 0, tickets: 0 };
             }
-            // Guest points were already earned. Moving them is not a new daily grant.
-            const movedPoints = Math.max(0, Math.floor(Number(again.points) || 0));
+            // Guest points were already earned. Moving them is not a new grant
+            // and is not doubled.
+            const movedGrant = planXpGrant({
+                base: Math.max(0, Math.floor(Number(again.points) || 0)),
+                boost: false,
+                capExempt: true,
+                now: nowMs,
+            });
+            const movedPoints = movedGrant.awarded;
+            // Moved guest progress stays on the account but is not claimable
+            // and is not new leaderboard activity. See guestMovePatch.
+            const movePatch = guestMovePatch(movedPoints, again.tickets, createdAt, deps.guestXpCutoffMs);
             let movedName = '';
             if (nameRef) {
                 const reserved = nameSnap && nameSnap.exists ? reservationView(nameSnap.data()) : null;
@@ -395,17 +465,20 @@ function registerOnboarding(deps) {
                 if (free && names.assessUsername(guestName, { allowReserved: true }).ok) movedName = guestName;
             }
             if (!freshDest.exists) {
-                const created = {
+                const created = Object.assign({
                     points: movedPoints,
-                    weeklyXP: movedPoints,
-                    monthlyXP: movedPoints,
+                    weeklyXP: movePatch.leaderboardXp,
+                    monthlyXP: movePatch.leaderboardXp,
+                    unclaimableXp: movePatch.unclaimableXp,
+                    guestUnclaimableXp: movePatch.guestUnclaimableXp,
+                    guestMovedXp: movePatch.guestMovedXp,
+                    guestMovedTickets: movePatch.guestMovedTickets,
                     orangeTickets: again.tickets,
                     channelsVisited: again.channelsVisited,
                     totalVisits: 1,
-                    streak: 1,
                     mergedFromGuest: true,
-                    created: admin.firestore.FieldValue.serverTimestamp(),
-                };
+                    created: destJoinStamp || admin.firestore.FieldValue.serverTimestamp(),
+                }, streakBoard.applyStreakUpdate({}, 1, nowMs, null));
                 if (movedName) {
                     created.username = movedName;
                     created.username_lower = guestLower;
@@ -413,12 +486,21 @@ function registerOnboarding(deps) {
                 tx.set(destRef, created);
             } else {
                 const update = { mergedFromGuest: true };
+                if (!joinDate.hasJoin(dest, nowMs) && destJoinStamp) update.created = destJoinStamp;
                 if (movedPoints > 0) {
                     update.points = admin.firestore.FieldValue.increment(movedPoints);
-                    update.weeklyXP = admin.firestore.FieldValue.increment(movedPoints);
-                    update.monthlyXP = admin.firestore.FieldValue.increment(movedPoints);
+                    if (movePatch.leaderboardXp > 0) {
+                        update.weeklyXP = admin.firestore.FieldValue.increment(movePatch.leaderboardXp);
+                        update.monthlyXP = admin.firestore.FieldValue.increment(movePatch.leaderboardXp);
+                    }
+                    if (movePatch.unclaimableXp > 0) update.unclaimableXp = admin.firestore.FieldValue.increment(movePatch.unclaimableXp);
+                    if (movePatch.guestUnclaimableXp > 0) update.guestUnclaimableXp = admin.firestore.FieldValue.increment(movePatch.guestUnclaimableXp);
+                    update.guestMovedXp = admin.firestore.FieldValue.increment(movePatch.guestMovedXp);
                 }
-                if (again.tickets > 0) update.orangeTickets = admin.firestore.FieldValue.increment(again.tickets);
+                if (again.tickets > 0) {
+                    update.orangeTickets = admin.firestore.FieldValue.increment(again.tickets);
+                    update.guestMovedTickets = admin.firestore.FieldValue.increment(movePatch.guestMovedTickets);
+                }
                 const channels = Math.max(dest.channelsVisited || 0, again.channelsVisited || 0);
                 if (channels > (dest.channelsVisited || 0)) update.channelsVisited = channels;
                 if (movedName) {
@@ -461,6 +543,13 @@ function registerOnboarding(deps) {
             }
             return { ok: true, already: false, points: movedPoints, tickets: again.tickets };
         });
+        if (written && written.ok) {
+            try {
+                await require('./referralService').adoptGuestArrival(anonUid, uid);
+            } catch (arrivalErr) {
+                console.warn('[guest-link] arrival', arrivalErr && arrivalErr.message ? arrivalErr.message : arrivalErr);
+            }
+        }
         return {
             ok: !!written.ok,
             already: !!written.already,
@@ -557,7 +646,7 @@ function registerOnboarding(deps) {
             const decision = names.assessUsername(rawName, {
                 taken: reservedByOther,
                 selfHasSame: selfHasSame,
-                allowReserved: roleMayUseReserved(current),
+                allowReserved: roleMayUseReserved(context),
                 renameTooSoon: renameTooSoon,
             });
             if (!decision.ok) return decision;
@@ -589,14 +678,21 @@ function registerOnboarding(deps) {
                 patch.usernameMigratedAt = admin.firestore.FieldValue.delete();
             }
             if (!userSnap.exists) {
+                // A plain set() rejects FieldValue.delete(). A new doc has nothing to clear.
+                const createPatch = Object.assign({}, patch);
+                delete createPatch.usernameNeedsRepick;
                 tx.set(userRef, Object.assign({
                     points: 0,
                     channelsVisited: 0,
                     totalVisits: 1,
-                    streak: 1,
-                    created: admin.firestore.FieldValue.serverTimestamp(),
-                }, patch));
+                    created: joinDate.timestampFromUserRecord(admin, authUser, nowMs)
+                        || admin.firestore.FieldValue.serverTimestamp(),
+                }, streakBoard.applyStreakUpdate({}, 1, nowMs, null), createPatch));
             } else {
+                if (!joinDate.hasJoin(current, nowMs)) {
+                    const born = joinDate.timestampFromUserRecord(admin, authUser, nowMs);
+                    if (born) patch.created = born;
+                }
                 tx.update(userRef, patch);
             }
             if (profileSnap.exists) {
@@ -631,6 +727,7 @@ function registerOnboarding(deps) {
         setUsername: functionsV1.runWith({
             enforceAppCheck: false,
             secrets: deps.secrets || [],
+            serviceAccount: runtimeSa('setUsername'),
         }).https.onCall(setUsername),
     };
 }
@@ -639,5 +736,9 @@ module.exports = {
     registerOnboarding: registerOnboarding,
     gatherEvidence: gatherEvidence,
     quizDocId: quizDocId,
+    guestMovePatch: guestMovePatch,
+    GUEST_XP_CUTOFF_MS: GUEST_XP_CUTOFF_MS,
+    setGuestXpCutoffMs: setGuestXpCutoffMs,
+    resolveGuestXpCutoffMs: resolveGuestXpCutoffMs,
     offsetDateKey: offsetDateKey,
 };

@@ -1,7 +1,7 @@
 'use strict';
 
 const badgeRules = require('./badgeRules');
-const { profileHoldsBadge } = require('./badgeProfile');
+const { serverHoldsBadge, progressAwardIds } = require('./badgeProfile');
 
 function offsetDateKey(nowMs) {
     const shifted = new Date(Number(nowMs || Date.now()) - 5 * 3600 * 1000);
@@ -17,6 +17,22 @@ function idsFromSnap(snap) {
     }
     (snap.docs || []).forEach(function (doc) { if (doc && doc.id) ids.push(doc.id); });
     return ids;
+}
+
+function awardRowsFromSnap(snap) {
+    const rows = [];
+    const visit = function (doc) {
+        if (!doc || !doc.id) return;
+        const data = typeof doc.data === 'function' ? (doc.data() || {}) : {};
+        rows.push({ id: doc.id, source: data.source || '' });
+    };
+    if (!snap) return rows;
+    if (typeof snap.forEach === 'function') {
+        snap.forEach(visit);
+        return rows;
+    }
+    (snap.docs || []).forEach(visit);
+    return rows;
 }
 
 function denial(badgeId, reason, extra) {
@@ -45,7 +61,7 @@ function canPrecheck(rule) {
     const type = rule.source.type;
     return type === 'counter' || type === 'arrayLength' || type === 'flex' || type === 'flexSum'
         || type === 'flexAll' || type === 'truthy' || type === 'either' || type === 'text'
-        || type === 'includes' || type === 'awards' || type === 'set' || type === 'accuracy'
+        || type === 'includes' || type === 'awards' || type === 'set' || type === 'tierSet' || type === 'accuracy'
         || type === 'ghostReader' || type === 'silentDonor' || type === 'profile' || type === 'signed-in';
 }
 
@@ -64,7 +80,10 @@ async function grantFamily(db, adminSdk, uid, ids, opts) {
 
     const userRef = db.collection('users').doc(uid);
     const awardSnap = await userRef.collection('badge_awards').get();
-    const earned = new Set(idsFromSnap(awardSnap));
+    const awardRows = awardRowsFromSnap(awardSnap);
+    // earned is every award id, including an unbacked legacy row.
+    const earned = new Set();
+    awardRows.forEach(function (row) { earned.add(row.id); });
     const out = new Array(list.length);
     const pending = [];
     for (let i = 0; i < list.length; i++) {
@@ -84,7 +103,6 @@ async function grantFamily(db, adminSdk, uid, ids, opts) {
     const userSnap = await userRef.get();
     const userExists = !!(userSnap && userSnap.exists);
     const user = userExists ? (userSnap.data() || {}) : {};
-
     let needFlex = false;
     for (let i = 0; i < pending.length; i++) {
         const rule = badgeRules.ruleFor(pending[i].badgeId);
@@ -97,6 +115,12 @@ async function grantFamily(db, adminSdk, uid, ids, opts) {
         const countsSnap = await userRef.collection('daily_action_counts').get();
         options.flexClaims = badgeRules.tallyFlexClaims(idsFromSnap(countsSnap));
     }
+    const countable = progressAwardIds(user, awardRows.map(function (row) {
+        return { id: row.id, award: { source: row.source } };
+    }), {
+        signedIn: options.signedIn !== false,
+        flexClaims: options.flexClaims || null,
+    });
 
     for (let i = 0; i < pending.length; i++) {
         const badgeId = pending[i].badgeId;
@@ -113,10 +137,10 @@ async function grantFamily(db, adminSdk, uid, ids, opts) {
             out[pending[i].index] = denial(badgeId, 'no_user');
             continue;
         }
-        const held = profileHoldsBadge(user, badgeId);
+        const held = serverHoldsBadge(user, badgeId);
         const ctx = {
-            awardSet: earned,
-            payingCount: badgeRules.countPaying(earned),
+            awardSet: countable,
+            payingCount: badgeRules.countPaying(countable),
             signedIn: options.signedIn !== false,
             flexClaims: options.flexClaims || null,
         };
@@ -130,6 +154,9 @@ async function grantFamily(db, adminSdk, uid, ids, opts) {
         if (result && (result.granted || result.reason === 'already' || result.reason === 'legacy')) {
             earned.add(badgeId);
         }
+        if (result && (result.granted || (result.reason === 'legacy' && serverHoldsBadge(user, badgeId)))) {
+            countable.add(badgeId);
+        }
     }
     return out;
 }
@@ -141,7 +168,8 @@ const FAMILY = {
     dailyFiveDays: ['daily_five_1', 'daily_five_7', 'daily_five_30', 'daily_five_100'],
     dailyFiveStreak: ['daily_five_streak_7'],
     pollDays: ['poll_first', 'poll_10', 'poll_50', 'poll_100', 'poll_days_7', 'poll_days_30', 'poll_days_100'],
-    referralCount: ['referral_1', 'referral_5', 'referral_10', 'referral_25', 'referral_50', 'referral_100'],
+    referralCount: require('../referral-tiers').badgeIds(),
+    referralMaxiCount: require('../referral-tiers').badgeIds(),
     chatCount: ['chat_first', 'chat_10', 'chat_25', 'chat_50', 'chat_100', 'chat_200', 'chat_500', 'chat_1000'],
     dmCount: ['dm_first', 'dm_buddy', 'dm_10', 'dm_25', 'dm_100'],
     beatsUploads: ['producer_1', 'producer_10'],
@@ -150,6 +178,8 @@ const FAMILY = {
     replyBonusCount: ['reply_bonus_1', 'reply_bonus_25', 'reply_bonus_100', 'reply_bonus_500'],
     pvpWins: ['pvp_first', 'pvp_5', 'pvp_25', 'pvp_50', 'pvp_100'],
     pvpPlayed: ['pvp_played_1', 'pvp_played_10', 'pvp_played_50'],
+    // Server streak (users.pvpBestStreak, written only in the settle transaction).
+    pvpBestStreak: ['pvp_win_streak_3', 'pvp_win_streak_5'],
     ciphersSolved: ['cipher_1', 'cipher_10', 'cipher_50', 'cipher_200'],
     sfHashes: ['sf_first_hash', 'sf_10_hashes', 'sf_50_hashes', 'sf_100_hashes', 'sf_500_hashes', 'sf_1000_hashes', 'sf_10000_hashes', 'sf_100000_hashes', 'hash_obsessed'],
     pointsDonated: ['donor_100', 'donor_500', 'donor_1000', 'donor_5000', 'donor_10000', 'donor_25000', 'donor_50000', 'donor_100000', 'silent_donor'],
@@ -193,6 +223,9 @@ const FAMILY = {
     predTopWeeks: ['predict_top_week', 'predict_top_week_5'],
     predTopMonths: ['predict_top_month'],
     questDays: ['quest_days_7', 'quest_days_30', 'quest_days_100'],
+    tctvLifetimeSeconds: require('./badgeTiers').familyForField('tctvLifetimeSeconds').concat(Object.keys(require('./badgeTiers').COLLECTIONS)),
+    sparkCitizenCount: require('./badgeTiers').familyForField('sparkCitizenCount').concat(Object.keys(require('./badgeTiers').COLLECTIONS)),
+    'badgeCounters.chessMates': require('./badgeTiers').familyForField('badgeCounters.chessMates').concat(Object.keys(require('./badgeTiers').COLLECTIONS)),
     tctvWatchDays: ['tctv_daily_1', 'tctv_daily_7', 'tctv_daily_30', 'tctv_daily_100'],
     onboardingComplete: ['onboarding_complete'],
     pushEnabled: ['push_enabled'],

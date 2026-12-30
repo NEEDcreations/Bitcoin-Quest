@@ -5,6 +5,8 @@
     var MAX_NAME = 32;
     var MAX_URL = 400;
     var LEVELS = [
+        ['UTXO Hero', 20999999, '🦸'],
+        ['Pepe Stack', 2100000, '🐸'],
         ['Satoshi', 210000, '👑'],
         ['Cypherpunk', 133337, '🔒'],
         ['Sovereign', 100000, '🏴'],
@@ -125,7 +127,12 @@
         var fromFb = firebaseLocalUid(storage);
         var fromApp = appCachedUid(storage);
         if (fromFb && fromApp && fromFb !== fromApp) return '';
-        return fromFb || fromApp || '';
+        if (fromFb || fromApp) return fromFb || fromApp;
+        // The display snapshot is display-only, but its uid is enough to paint
+        // before IndexedDB opens. A later auth event still clears a mismatch.
+        var snap = read(storage);
+        if (snap && !snap.needs2fa && validUid(snap.uid)) return String(snap.uid);
+        return '';
     }
 
     function profileView(cache) {
@@ -152,7 +159,11 @@
         if (cache.twoFa === true || (cache.data && cache.data.totpEnabled === true)) {
             return { action: 'hold', reason: 'needs2fa', view: null };
         }
-        if (cache.twoFa !== false) return { action: 'hold', reason: 'unknown-2fa', view: null };
+        // A saved totpEnabled:false is a known non-2FA profile even when the
+        // older cache row never got the twoFa stamp. Unknown still holds.
+        if (cache.twoFa !== false && !(cache.data && cache.data.totpEnabled === false)) {
+            return { action: 'hold', reason: 'unknown-2fa', view: null };
+        }
         var view = profileView(cache);
         if (!view) return { action: 'skip', reason: 'incomplete', view: null };
         return { action: 'paint', reason: 'cache', view: view };
@@ -292,7 +303,27 @@
             img.src = snap.avatar;
             chip.appendChild(img);
         }
-        chip.appendChild(doc.createTextNode(labelFor(snap)));
+        var btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bq-xp-lb-btn';
+        btn.setAttribute('aria-label', 'Open leaderboard');
+        btn.title = 'Open leaderboard';
+        btn.textContent = labelFor(snap);
+        btn.onclick = openLeaderboardFromHome;
+        chip.appendChild(btn);
+    }
+
+    // Same path as the app's other leaderboard entry points: open the
+    // existing #leaderboard panel via toggleLeaderboard (never close it).
+    function openLeaderboardFromHome(ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        var w = typeof window !== 'undefined' ? window : null;
+        if (!w) return;
+        var panel = w.document.getElementById('leaderboard');
+        var showing = panel && panel.classList.contains('open') && !panel.classList.contains('minimized');
+        if (showing) return;
+        if (typeof w.toggleLeaderboard === 'function') w.toggleLeaderboard();
+        else if (typeof w.showLeaderboardAuto === 'function') w.showLeaderboardAuto();
     }
 
     // Only the name/level/XP label. Never replace the rich mobile bar
@@ -436,6 +467,27 @@
         } catch (e) {}
     }
 
+    function signingFlag(storage) {
+        try { return storageOf(storage).getItem('btc_last_signed_in') === '1'; }
+        catch (e) { return false; }
+    }
+
+    function showSigningShell() {
+        var doc = root.document;
+        if (!doc || !doc.documentElement) return;
+        doc.documentElement.classList.add('btc-signing-in');
+        var shell = doc.getElementById('btcSigningShell');
+        if (shell) shell.hidden = false;
+    }
+
+    function hideSigningShell() {
+        var doc = root.document;
+        if (!doc || !doc.documentElement) return;
+        doc.documentElement.classList.remove('btc-signing-in');
+        var shell = doc.getElementById('btcSigningShell');
+        if (shell) shell.hidden = true;
+    }
+
     function paint(snap) {
         if (!root.document) return;
         var doc = root.document;
@@ -454,8 +506,11 @@
                 btn.textContent = 'Create Free Account / Sign In';
                 btn.removeAttribute('data-auth-display');
             }
+            if (signingFlag() && typeof root._btcEarlyAuthUser === 'undefined') showSigningShell();
+            else hideSigningShell();
             return;
         }
+        hideSigningShell();
         if (rootEl) {
             rootEl.classList.add('home-signed-in');
             rootEl.setAttribute('data-auth-display', '1');
@@ -544,9 +599,13 @@
         var openReq;
         try { openReq = root.indexedDB.open('firebaseLocalStorageDb'); }
         catch (e) { return; }
-        openReq.onerror = function () {};
+        var gaveUp = false;
+        var timer = setTimeout(function () { gaveUp = true; }, 800);
+        openReq.onerror = function () { clearTimeout(timer); };
         openReq.onsuccess = function () {
+            clearTimeout(timer);
             var db = openReq.result;
+            if (gaveUp) { try { db.close(); } catch (e) {} return; }
             var uid = '';
             try {
                 if (!db.objectStoreNames.contains('firebaseLocalStorage')) { db.close(); return; }
@@ -657,6 +716,9 @@
         safeAvatar: safeAvatar,
         showsLevelChip: showsLevelChip,
         paint: paint,
+        showSigningShell: showSigningShell,
+        hideSigningShell: hideSigningShell,
+        signingFlag: signingFlag,
         paintCachedProfile: paintCachedProfile,
         clearProfilePaint: clearProfilePaint,
         forceClearProfile: forceClearProfile,

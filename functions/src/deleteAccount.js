@@ -40,6 +40,7 @@ const {
     loadRateLimitSecret,
 } = require('./rateLimitSalt');
 const accountTombstone = require('./accountTombstone');
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 const BATCH_LIMIT = 400;
 const QUERY_PAGE = 200;
@@ -108,6 +109,7 @@ const DEFERRED_USER_SUBCOLLECTIONS = [
     'proof_of_walk_stats',
     'quest_completions',
     'quest_passes',
+    'quest_attempts',
     'lifetime_awards',
     'onboarding_evidence',
 ];
@@ -128,6 +130,9 @@ const RETAINED_COLLECTIONS = [
     'faucet_stats',
     'faucet_config',
     'admin_audit_log',
+    // TODO: After deletion, mask the uid on age18_<kind>_<uid>_<ms>
+    // admin_audit_log rows (same treatment as Citadel purchases). Ride
+    // with the HMAC-uid deletion log due before Jan 3.
     'charity_donations',
     'charity_stats',
     'cipher_wins',
@@ -136,6 +141,8 @@ const RETAINED_COLLECTIONS = [
     'reports',
     'prediction_payouts',
     'prediction_records',
+    // Deleting the prize marker would let a later retry pay that period again.
+    'lb_prize_markers',
     'deleted_accounts',
 ];
 
@@ -193,6 +200,8 @@ const DEFERRED_QUERIES = [
     ['scholar_exam_keys', 'uid', '==', []],
     ['shoutout_claims', 'authorUid', '==', []],
     ['raid_deck_completions', 'uid', '==', []],
+    ['raid_damage_events', 'uid', '==', []],
+    ['raid_forum_pending', 'uid', '==', []],
     ['reply_bonus_pairs', 'replierUid', '==', []],
     ['reply_bonus_pairs', 'targetUid', '==', []],
     ['reply_bonus_claims', 'uid', '==', []],
@@ -219,6 +228,7 @@ const ID_RANGE_QUERIES = [
     { collection: 'reply_bonus_pairs', prefix: 'p_{uid}__' },
     { collection: 'weekly_challenges/{week}/user_contribs', prefix: 'uid_' },
     { collection: 'stats', prefix: 'raffle_' },
+    { collection: 'beats_play_marks', prefix: '{uid}__' },
 ];
 
 // Reads that are not one account's rows. Each one is capped or is the
@@ -906,6 +916,46 @@ async function deleteIdPrefix(db, batcher, collectionName, uid, documentIdField)
     for (let i = 0; i < docs.length; i++) await batcher.remove(docs[i].ref);
 }
 
+async function deleteResetReminders(db, batcher, uid, documentIdField) {
+    await deleteExactIfPresent(db, batcher, 'reset_reminder_subs', uid);
+    const claims = await collectIdPrefix(db.collection('reset_reminder_claims'), 'rr_' + uid + '_', documentIdField);
+    for (let i = 0; i < claims.length; i++) await batcher.remove(claims[i].ref);
+}
+
+async function deletePlayMarks(db, batcher, uid, documentIdField) {
+    const marks = await collectIdPrefix(db.collection('beats_play_marks'), uid + '__', documentIdField);
+    for (let i = 0; i < marks.length; i++) await batcher.remove(marks[i].ref);
+    await deleteExactIfPresent(db, batcher, 'beats_play_user', uid);
+}
+
+
+// Audit rows stay (permanent), but the uid is masked the same way
+// survey_audit is handled: keep the row, drop the raw uid.
+async function maskTctvDripBackfillAudit(db, batcher, uid, documentIdField) {
+    const docs = await collectDocs(
+        db.collection('tctv_drip_backfill_audit').where('uid', '==', uid),
+        documentIdField
+    );
+    for (let i = 0; i < docs.length; i++) {
+        const data = docs[i].data() || {};
+        if (data.kind === 'summary') continue;
+        if (data.uid === DELETED_UID) continue;
+        await batcher.update(docs[i].ref, { uid: DELETED_UID, uidMasked: DELETED_LABEL });
+    }
+}
+
+async function clearAwardClaimUids(db, batcher, uid, documentIdField) {
+    const docs = await collectDocs(
+        db.collection('award_doc_claims').where('uid', '==', uid),
+        documentIdField
+    );
+    for (let i = 0; i < docs.length; i++) {
+        const data = docs[i].data() || {};
+        if (data.uid === DELETED_UID) continue;
+        await batcher.update(docs[i].ref, { uid: DELETED_UID });
+    }
+}
+
 async function removeBeatsLikes(db, batcher, uid, documentIdField) {
     const docs = await collectDocs(
         db.collection('beats_tracks').where('likedBy', 'array-contains', uid),
@@ -1099,7 +1149,9 @@ function satsBalanceOf(user) {
     const claimed = Number(src.pointsClaimed) || 0;
     const donated = Number(src.pointsDonated) || 0;
     const exchanged = Number(src.pointsExchanged) || 0;
-    return Math.floor((points - claimed - donated - exchanged) / 10);
+    let unclaimable = Number(src.unclaimableXp) || 0;
+    if (unclaimable < 0) unclaimable = 0;
+    return Math.floor(Math.max(0, points - claimed - donated - exchanged - unclaimable) / 10);
 }
 
 function forfeitRequired(user, withdrawals) {
@@ -1213,6 +1265,8 @@ async function wipeCapsAndUserLimits(db, batcher, uid, documentIdField, opts) {
     await deleteReplyBonus(db, batcher, uid, documentIdField);
     await stripPollVoters(db, batcher, uid, documentIdField);
     await deleteExactIfPresent(db, batcher, 'tctv_watch', uid);
+    await deleteExactIfPresent(db, batcher, 'spark_citizen', uid);
+    await deleteExactIfPresent(db, batcher, 'rate_limits', 'sparkcitizen_' + uid);
     if (!options.light) await deleteWeeklyContribs(db, batcher, uid, documentIdField, options.weeks);
 }
 
@@ -1260,6 +1314,9 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
     await anonymizeFavorNames(db, batcher, uid, documentIdField);
     await deleteUsernameReservations(db, batcher, uid, userData, documentIdField);
     await removeBeatsLikes(db, batcher, uid, documentIdField);
+    await deletePlayMarks(db, batcher, uid, documentIdField);
+    await clearAwardClaimUids(db, batcher, uid, documentIdField);
+    await maskTctvDripBackfillAudit(db, batcher, uid, documentIdField);
     await deleteTopicPosts(db, batcher, uid, documentIdField);
     await anonymizeOrDeleteAuthored(db, batcher, uid, documentIdField);
     await clearArticleXpUid(db, batcher, uid, documentIdField);
@@ -1309,6 +1366,7 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         ['giveaway_entries', uid, []],
         ['active_predictions', uid, []],
         ['prediction_stats', uid, []],
+        ['quest_lb_stats', uid, []],
         ['tctv_presence', uid, []],
         ['buddy_pool', uid, []],
         ['pvp_lobby', uid, []],
@@ -1316,15 +1374,22 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         ['totp_pending', uid, []],
         ['totp_sessions', uid, []],
         ['recovery_codes', uid, []],
+        ['mfa_known_factors', uid, []],
         ['suggestions', uid, []],
         ['referral_signals', uid, []],
         ['email_change_pending', uid, []],
         ['email_history', uid, []],
+        ['age_confirm_throttle', uid, []],
+        // Survey answers include free text about the player. The grant
+        // marker (survey_responses/{uid}) is deleted along with the profile.
+        // The masked survey_audit row is kept so the reward stays one-time.
+        ['survey_responses', uid, []],
     ];
     for (let i = 0; i < direct.length; i++) {
         await deleteDocTree(batcher, db.collection(direct[i][0]).doc(direct[i][1]), direct[i][2], documentIdField, false);
         deletedDocs++;
     }
+    await deleteResetReminders(db, batcher, uid, documentIdField);
     // Session ids are uid + '_' + sessionId, so the single doc above is only
     // the legacy row. Every live session is stored under its own id.
     await deleteWhere(db, batcher, 'totp_sessions', 'uid', '==', uid, [], documentIdField);
@@ -1506,7 +1571,8 @@ function bindDeleteAccount(functionsV1, admin, db, secrets) {
             timeoutSeconds: 540,
             memory: '1GB',
             enforceAppCheck: true,
-            secrets: secrets || [],
+            secrets: (secrets || []).concat(['TOTP_ENCRYPTION_KEY']),
+            serviceAccount: runtimeSa('deleteAccount'),
         }).https.onCall(handlers.deleteAccount),
     };
 }

@@ -100,6 +100,8 @@
     var _topicsOpener = null;
     var _topicsScrollLock = null;
     var _topicsBrowserCache = null;
+    var _topicSearchPromise = null;
+    var TOPIC_SEARCH_VERSION = '20261026_v2406';
     var _topicsInerted = [];
     var _topicsPushed = false;
     var _topicsSwallowPop = false;
@@ -267,15 +269,166 @@
         return node;
     }
 
-    function renderTopicsBrowser(filter) {
-        var body = document.getElementById('topicsBrowserBody');
-        var live = document.getElementById('topicsBrowserLive');
-        if (!body) return;
-        _topicsMuting = true;
-        var q = String(filter || '').trim().toLowerCase();
-        body.textContent = '';
-        if (!_topicsBrowserCache) _topicsBrowserCache = readSidebarTopicGroups();
-        var groups = _topicsBrowserCache;
+    function topicSearchReady() {
+        return !!(window.TopicSearch && window.TOPIC_SEARCH_INDEX);
+    }
+
+    // The keyword index stays off the first load. One fetch when Browse Topics opens.
+    function ensureTopicSearchAssets() {
+        if (topicSearchReady()) return Promise.resolve(true);
+        if (_topicSearchPromise) return _topicSearchPromise;
+        _topicSearchPromise = new Promise(function (resolve) {
+            var left = 2;
+            function finish() {
+                left--;
+                if (left > 0) return;
+                var ok = topicSearchReady();
+                if (!ok) _topicSearchPromise = null;
+                resolve(ok);
+                if (ok && topicsBrowserIsOpen()) {
+                    var search = document.getElementById('topicsBrowserSearch');
+                    renderTopicsBrowser(search ? search.value : '');
+                }
+            }
+            function load(file) {
+                var elId = 'topic-search-src-' + file;
+                var existing = document.getElementById(elId);
+                if (existing) { finish(); return; }
+                var s = document.createElement('script');
+                s.id = elId;
+                s.src = file + '?v=' + TOPIC_SEARCH_VERSION;
+                s.async = true;
+                s.onload = finish;
+                s.onerror = function () {
+                    if (s.parentNode) s.parentNode.removeChild(s);
+                    finish();
+                };
+                document.head.appendChild(s);
+            }
+            load('topic-search.js');
+            load('topic-search-index.js');
+        });
+        return _topicSearchPromise;
+    }
+
+    function flattenTopicGroups(groups) {
+        var out = [];
+        var seen = {};
+        var g, t;
+        for (g = 0; g < groups.length; g++) {
+            var topics = groups[g].topics || [];
+            for (t = 0; t < topics.length; t++) {
+                if (!topics[t] || seen[topics[t].id]) continue;
+                seen[topics[t].id] = 1;
+                out.push(topics[t]);
+            }
+        }
+        return out;
+    }
+
+    function topicFromExtra(id, index) {
+        var extra = index && index.extras && index.extras[id];
+        if (!extra) return null;
+        return {
+            id: id,
+            emoji: extra.emoji || '',
+            title: extra.title || id,
+            desc: extra.desc || '',
+            visited: false,
+            locked: false,
+            isNew: false
+        };
+    }
+
+    function appendTopicCard(grid, topic) {
+        var card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'topic-card';
+        if (topic.visited) card.classList.add('is-visited');
+        if (topic.locked) card.classList.add('is-locked');
+        if (topic.isNew) card.classList.add('is-new');
+        card.setAttribute('data-topic-id', topic.id);
+        var top = document.createElement('span');
+        top.className = 'topic-card-top';
+        if (topic.emoji) {
+            var emoji = document.createElement('span');
+            emoji.className = 'topic-card-emoji';
+            emoji.setAttribute('aria-hidden', 'true');
+            emoji.textContent = presentKeycap(topic.emoji);
+            top.appendChild(emoji);
+        }
+        top.appendChild(topicCardStatus(topic));
+        card.appendChild(top);
+        var title = document.createElement('span');
+        title.className = 'topic-card-title';
+        title.textContent = topic.title;
+        card.appendChild(title);
+        if (topic.desc) {
+            var desc = document.createElement('span');
+            desc.className = 'topic-card-desc';
+            desc.textContent = topic.desc;
+            card.appendChild(desc);
+        }
+        card.addEventListener('click', (function (id) {
+            return function () {
+                closeTopicsBrowser({ fromHistory: true });
+                if (typeof window.go === 'function') window.go(id);
+            };
+        })(topic.id));
+        grid.appendChild(card);
+    }
+
+    function askNachoAboutTopicSearch(query) {
+        var text = String(query || '').trim();
+        closeTopicsBrowser();
+        setTimeout(function () {
+            if (typeof window.bqAskNacho === 'function') {
+                window.bqAskNacho(text);
+                return;
+            }
+            if (typeof window.showNachoInput === 'function') window.showNachoInput();
+            setTimeout(function () {
+                var inp = document.getElementById('nachoInput');
+                if (!inp) return;
+                inp.value = text;
+                if (text && typeof window.nachoAnswer === 'function') window.nachoAnswer();
+            }, 80);
+        }, 40);
+    }
+
+    function renderTopicSearchEmpty(body, q, groups) {
+        var empty = document.createElement('p');
+        empty.className = 'topics-browser-empty';
+        empty.textContent = 'No topics match that search.';
+        body.appendChild(empty);
+        var label = document.createElement('p');
+        label.className = 'topics-browser-suggest';
+        label.textContent = 'A few places to start';
+        body.appendChild(label);
+        var flat = flattenTopicGroups(groups);
+        var byId = {};
+        var i;
+        for (i = 0; i < flat.length; i++) byId[flat[i].id] = flat[i];
+        var popular = (window.TOPIC_SEARCH_INDEX && window.TOPIC_SEARCH_INDEX.popular) || ['one-stop-shop', 'money', 'faq-glossary', 'self-custody', 'mining', 'layer-2-lightning', 'whitepaper'];
+        var grid = document.createElement('div');
+        grid.className = 'topics-browser-grid';
+        for (i = 0; i < popular.length; i++) {
+            if (byId[popular[i]]) appendTopicCard(grid, byId[popular[i]]);
+        }
+        body.appendChild(grid);
+        var ask = document.createElement('button');
+        ask.type = 'button';
+        ask.className = 'topics-browser-ask';
+        ask.textContent = 'Ask Nacho';
+        ask.addEventListener('click', function () { askNachoAboutTopicSearch(q); });
+        body.appendChild(ask);
+        var note = document.createElement('p');
+        note.className = 'topics-browser-ask-note';
+        note.textContent = q ? ('Ask Nacho about “' + q + '”.') : 'Ask Nacho a Bitcoin question.';
+        body.appendChild(note);
+    }
+
+    function renderTopicGroupCards(body, groups, q) {
         var shown = 0;
         var g;
         for (g = 0; g < groups.length; g++) {
@@ -291,55 +444,77 @@
                 var topic = group.topics[t];
                 if (q && topic.find.indexOf(q) === -1) continue;
                 shown++;
-                var card = document.createElement('button');
-                card.type = 'button';
-                card.className = 'topic-card';
-                if (topic.visited) card.classList.add('is-visited');
-                if (topic.locked) card.classList.add('is-locked');
-                if (topic.isNew) card.classList.add('is-new');
-                card.setAttribute('data-topic-id', topic.id);
-                var top = document.createElement('span');
-                top.className = 'topic-card-top';
-                if (topic.emoji) {
-                    var emoji = document.createElement('span');
-                    emoji.className = 'topic-card-emoji';
-                    emoji.setAttribute('aria-hidden', 'true');
-                    emoji.textContent = presentKeycap(topic.emoji);
-                    top.appendChild(emoji);
-                }
-                top.appendChild(topicCardStatus(topic));
-                card.appendChild(top);
-                var title = document.createElement('span');
-                title.className = 'topic-card-title';
-                title.textContent = topic.title;
-                card.appendChild(title);
-                if (topic.desc) {
-                    var desc = document.createElement('span');
-                    desc.className = 'topic-card-desc';
-                    desc.textContent = topic.desc;
-                    card.appendChild(desc);
-                }
-                card.addEventListener('click', (function(id) {
-                    return function() {
-                        closeTopicsBrowser({ fromHistory: true });
-                        if (typeof window.go === 'function') window.go(id);
-                    };
-                })(topic.id));
-                grid.appendChild(card);
+                appendTopicCard(grid, topic);
             }
             if (!grid.childNodes.length) continue;
             section.appendChild(heading);
             section.appendChild(grid);
             body.appendChild(section);
         }
-        if (!shown) {
-            var empty = document.createElement('p');
-            empty.className = 'topics-browser-empty';
-            empty.textContent = 'No topics match that search.';
-            body.appendChild(empty);
+        return shown;
+    }
+
+    function renderTopicSearchResults(body, q, groups) {
+        var flat = flattenTopicGroups(groups);
+        var result = window.TopicSearch.search(q, flat, window.TOPIC_SEARCH_INDEX);
+        if (!result.matches.length) {
+            renderTopicSearchEmpty(body, q, groups);
+            return 0;
+        }
+        var byId = {};
+        var i;
+        for (i = 0; i < flat.length; i++) byId[flat[i].id] = flat[i];
+        var section = document.createElement('section');
+        section.className = 'topics-browser-section';
+        var heading = document.createElement('h3');
+        heading.textContent = 'Matches';
+        var grid = document.createElement('div');
+        grid.className = 'topics-browser-grid';
+        for (i = 0; i < result.matches.length; i++) {
+            var topic = byId[result.matches[i].id] || topicFromExtra(result.matches[i].id, window.TOPIC_SEARCH_INDEX);
+            if (!topic) continue;
+            appendTopicCard(grid, topic);
+        }
+        section.appendChild(heading);
+        section.appendChild(grid);
+        body.appendChild(section);
+        return grid.childNodes.length;
+    }
+
+    function renderTopicsBrowser(filter) {
+        var body = document.getElementById('topicsBrowserBody');
+        var live = document.getElementById('topicsBrowserLive');
+        if (!body) return;
+        _topicsMuting = true;
+        var q = String(filter || '').trim();
+        body.textContent = '';
+        if (!_topicsBrowserCache) _topicsBrowserCache = readSidebarTopicGroups();
+        var groups = _topicsBrowserCache;
+        var shown = 0;
+        var searching = false;
+        if (!q) {
+            shown = renderTopicGroupCards(body, groups, '');
+        } else if (topicSearchReady()) {
+            shown = renderTopicSearchResults(body, q, groups);
+        } else {
+            shown = renderTopicGroupCards(body, groups, q.toLowerCase());
+            if (!shown) {
+                searching = !!_topicSearchPromise;
+                if (searching) {
+                    var pending = document.createElement('p');
+                    pending.className = 'topics-browser-empty';
+                    pending.textContent = 'Searching topics…';
+                    body.appendChild(pending);
+                } else {
+                    renderTopicSearchEmpty(body, q, groups);
+                }
+            }
         }
         if (live) {
-            live.textContent = shown ? (shown + (shown === 1 ? ' topic' : ' topics')) : 'No topics match that search.';
+            if (shown) live.textContent = shown + (shown === 1 ? ' topic' : ' topics');
+            else if (searching) live.textContent = 'Searching topics…';
+            else if (q) live.textContent = 'No topics match that search.';
+            else live.textContent = '0 topics';
         }
         _topicsMuting = false;
     }
@@ -449,8 +624,8 @@
         search.type = 'search';
         search.id = 'topicsBrowserSearch';
         search.className = 'topics-browser-search';
-        search.placeholder = 'Filter topics';
-        search.setAttribute('aria-label', 'Filter topics by title, description, or id');
+        search.placeholder = 'Search topics';
+        search.setAttribute('aria-label', 'Search topics by name, idea, or synonym');
         search.setAttribute('aria-controls', 'topicsBrowserBody');
         search.autocomplete = 'off';
         search.autocorrect = 'off';
@@ -539,7 +714,6 @@
     }
 
     function openTopicsBrowser() {
-        if (isMobile()) return;
         var home = document.getElementById('home');
         _topicsHomeWasHidden = !!(home && home.classList.contains('hidden'));
         var dlg = ensureTopicsBrowser();
@@ -549,6 +723,7 @@
         _topicsBrowserCache = null;
         var search = document.getElementById('topicsBrowserSearch');
         if (search) search.value = '';
+        ensureTopicSearchAssets();
         renderTopicsBrowser('');
         dlg.hidden = false;
         setTopicsBackgroundInert(true);
@@ -585,16 +760,15 @@
         }
     }
 
-    window.addEventListener('resize', function() {
-        if (!isMobile()) return;
-        if (topicsBrowserIsOpen()) closeTopicsBrowser();
-    });
-
     window.addEventListener('hashchange', function() {
         if (topicsBrowserIsOpen()) closeTopicsBrowser({ fromHistory: true });
     });
 
     window.addEventListener('popstate', function(e) {
+        // A popstate from gifting closing its own layer is not the topics
+        // browser's Back. Let it through so gifting, popup-stack and app.js
+        // can clear their markers.
+        if (window._btcAppIgnoreGiftingPopUntil && Date.now() <= window._btcAppIgnoreGiftingPopUntil) return;
         if (!_topicsPushed && !_topicsSwallowPop) return;
         var open = topicsBrowserIsOpen();
         _topicsSwallowPop = false;
@@ -1127,7 +1301,210 @@
         window.open('https://primal.net/home', '_blank', 'noopener,noreferrer');
     }
 
+    // Daily spin clock. Phase 1 is a short free spin in parallel with dailySpin.
+    // After PHASE1_CAP_MS the wheel eases into a light settle until the server
+    // answers. Phase 2 is an 800ms landing on the server reward index only.
+    // The previous build spun phase 1 until the callable returned, then
+    // decelerated for 1500ms, so click-to-result was server RTT + 1500ms.
+    window._dailySpinClock = (function() {
+        var PHASE1_CAP_MS = 600;
+        var PHASE2_MS = 800;
+        var PHASE1_SPEED = 0.18;
+        var SETTLE_SPEED = 0.04;
+        var MIN_LAND_TURNS = 0.75;
+        var FRAME_MS = 1000 / 60;
+
+        function mod2pi(angle) {
+            var turn = Math.PI * 2;
+            return ((angle % turn) + turn) % turn;
+        }
+
+        function easeOutQuart(t) {
+            return 1 - Math.pow(1 - t, 4);
+        }
+
+        function segmentIndex(angle, count) {
+            var n = count || 10;
+            var seg = (Math.PI * 2) / n;
+            var verify = mod2pi((3 * Math.PI / 2) - angle);
+            var idx = Math.floor(verify / seg) % n;
+            if (idx < 0) idx += n;
+            return idx;
+        }
+
+        function landingRotation(angleNow, selIdx, count, randUnit) {
+            var n = count || 10;
+            var seg = (Math.PI * 2) / n;
+            var unit = (typeof randUnit === 'number' && isFinite(randUnit)) ? randUnit : 0.5;
+            if (unit < 0) unit = 0;
+            if (unit > 1) unit = 1;
+            var offset = (0.15 + unit * 0.7) * seg;
+            var target = mod2pi((3 * Math.PI / 2) - (selIdx * seg) - offset);
+            var deficit = target - mod2pi(angleNow);
+            if (deficit < 0) deficit += Math.PI * 2;
+            var minExtra = MIN_LAND_TURNS * Math.PI * 2;
+            var extra = Math.ceil((minExtra - deficit) / (Math.PI * 2));
+            if (extra < 0) extra = 0;
+            var total = extra * Math.PI * 2 + deficit;
+            var verify = mod2pi((3 * Math.PI / 2) - (angleNow + total));
+            var idx = Math.floor(verify / seg) % n;
+            if (idx < 0) idx += n;
+            if (idx !== selIdx) {
+                var want = mod2pi(selIdx * seg + offset);
+                var fix = mod2pi(verify - want);
+                if (fix === 0) fix = Math.PI * 2;
+                total += fix;
+            }
+            return total;
+        }
+
+        function createState() {
+            return {
+                phase: 'free',
+                angle: 0,
+                started: 0,
+                phase2Start: 0,
+                phase2From: 0,
+                totalRot: 0,
+                serverIndex: -1,
+                randUnit: 0.5,
+                error: null,
+                segments: 10
+            };
+        }
+
+        function step(state, now) {
+            if (!state || state.phase === 'done' || state.phase === 'error') return state;
+            if (state.phase === 'free' || state.phase === 'settle') {
+                state.angle += state.phase === 'free' ? PHASE1_SPEED : SETTLE_SPEED;
+                if (state.phase === 'free' && (now - state.started) >= PHASE1_CAP_MS) state.phase = 'settle';
+                if (state.error) {
+                    state.phase = 'error';
+                    return state;
+                }
+                if (typeof state.serverIndex === 'number' && state.serverIndex >= 0) {
+                    state.phase = 'land';
+                    state.phase2Start = now;
+                    state.phase2From = state.angle;
+                    state.totalRot = landingRotation(state.angle, state.serverIndex, state.segments, state.randUnit);
+                }
+                return state;
+            }
+            var elapsed = now - state.phase2Start;
+            var progress = elapsed / PHASE2_MS;
+            if (progress < 0) progress = 0;
+            if (progress > 1) progress = 1;
+            state.angle = state.phase2From + (state.totalRot * easeOutQuart(progress));
+            if (progress >= 1) state.phase = 'done';
+            return state;
+        }
+
+        function simulate(serverMs, opts) {
+            opts = opts || {};
+            var state = createState();
+            state.started = 0;
+            state.segments = opts.segments || 10;
+            state.randUnit = (typeof opts.rand === 'number') ? opts.rand : 0.42;
+            var index = (typeof opts.index === 'number') ? opts.index : 0;
+            var now = 0;
+            var sawSettle = false;
+            var guard = 0;
+            while (guard++ < 40000 && state.phase !== 'done' && state.phase !== 'error') {
+                if (state.serverIndex < 0 && now >= serverMs) state.serverIndex = index;
+                step(state, now);
+                if (state.phase === 'settle') sawSettle = true;
+                if (state.phase === 'done' || state.phase === 'error') break;
+                now += FRAME_MS;
+            }
+            return {
+                ms: now,
+                settled: sawSettle,
+                phase: state.phase,
+                landed: segmentIndex(state.angle, state.segments),
+                index: index
+            };
+        }
+
+        // Previous clock: free spin until the callable returns, then 1500ms.
+        function simulateLegacy(serverMs) {
+            var phase2 = 1500;
+            var now = 0;
+            var phase = 1;
+            var phase2Start = 0;
+            var guard = 0;
+            while (guard++ < 40000) {
+                if (phase === 1) {
+                    if (now >= serverMs) {
+                        phase = 2;
+                        phase2Start = now;
+                    }
+                } else if ((now - phase2Start) >= phase2) {
+                    return { ms: now, serverMs: serverMs };
+                }
+                now += FRAME_MS;
+            }
+            return { ms: now, serverMs: serverMs, timedOut: true };
+        }
+
+        return {
+            PHASE1_CAP_MS: PHASE1_CAP_MS,
+            PHASE2_MS: PHASE2_MS,
+            PHASE1_SPEED: PHASE1_SPEED,
+            SETTLE_SPEED: SETTLE_SPEED,
+            MIN_LAND_TURNS: MIN_LAND_TURNS,
+            FRAME_MS: FRAME_MS,
+            mod2pi: mod2pi,
+            easeOutQuart: easeOutQuart,
+            segmentIndex: segmentIndex,
+            landingRotation: landingRotation,
+            createState: createState,
+            step: step,
+            simulate: simulate,
+            simulateLegacy: simulateLegacy
+        };
+    })();
+
+    // True when a stored spin day is today's spin day. The server stamps
+    // lastSpinDate with the UTC date; this device stores the 5 AM UTC day key.
+    function _spinDayMatches(v) {
+        if (!v) return false;
+        v = String(v);
+        return v === new Date().toISOString().split('T')[0] || v === _spinDayKey();
+    }
+
+    function _spinDayKey() {
+        return (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]);
+    }
+
+    function _injectSpinGiftCSS() {
+        if (document.getElementById('spinGiftCSS')) return;
+        var s = document.createElement('style');
+        s.id = 'spinGiftCSS';
+        s.textContent =
+            '#spinModal .spin-gift-note,#spinModal .spin-gift-ready{color:#d6dce6;}' +
+            '[data-theme="light"] #spinModal .spin-gift-note,[data-theme="light"] #spinModal .spin-gift-ready{color:#1e3a5f;}' +
+            '.oled-theme #spinModal .spin-gift-note,.oled-theme #spinModal .spin-gift-ready,' +
+            '[data-theme="oled"] #spinModal .spin-gift-note,[data-theme="oled"] #spinModal .spin-gift-ready{color:#d6dce6;}' +
+            '#spinModal .spin-open-gift-btn{background:linear-gradient(135deg,#f7931a,#ea580c);color:#1a1208;border:none;border-radius:8px;padding:10px 24px;font-weight:800;cursor:pointer;font-family:inherit;min-height:44px;}' +
+            '#spinModal .spin-open-gift-btn:disabled{opacity:0.7;cursor:progress;}';
+        document.head.appendChild(s);
+    }
+
+    function _closeSpinModal() {
+        var openModal = document.getElementById('spinModal');
+        if (openModal) openModal.remove();
+        var deferred = window._deferredSpinGifts;
+        if (deferred && deferred.length && typeof window.showPostSpinGiftModal === 'function') {
+            window._deferredSpinGifts = null;
+            window.showPostSpinGiftModal(deferred);
+        }
+    }
+
     window.showSpinWheel = function() {
+        if (typeof window.bqModeAllows === 'function' && !window.bqModeAllows('spin')) {
+            if (typeof showToast === 'function') showToast('Daily Spin is in Settings → Experience Mode (Balanced or Everything).');
+            return;
+        }
         // Auth gate — must be signed in to spin
         if (!auth || !auth.currentUser || auth.currentUser.isAnonymous) {
             if (typeof showSignInPrompt === 'function') showSignInPrompt();
@@ -1139,16 +1516,16 @@
         window._bonusSpinActive = false; // consume the flag
         if (!isBonusSpin) {
             var lastSpin = localStorage.getItem('btc_last_spin_date');
-            var today = (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]); // 5 AM UTC reset — matches getDailyKey
-            if (lastSpin === today) {
-                showToast('🎡 You already spun today! Come back tomorrow!');
-                if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                return;
-            }
+            var today = _spinDayKey(); // 5 AM UTC reset — matches getDailyKey
+            var serverSpin = (typeof currentUser !== 'undefined' && currentUser && currentUser.lastSpinDate) ? String(currentUser.lastSpinDate) : '';
+            // Still open the modal for an already-counted spin: it can show
+            // the saved reward instead of treating an interrupted animation as an error.
+            var alreadyCountedLocally = _spinDayMatches(lastSpin) || _spinDayMatches(serverSpin);
         }
         
         var existing = document.getElementById('spinModal');
         if (existing) existing.remove();
+        window._spinStreakFromResponse = false;
         
         var modal = document.createElement('div');
         modal.id = 'spinModal';
@@ -1159,35 +1536,24 @@
         var segments = [
             { label: '🎫 1 Ticket', value: 'ticket_1', weight: 25, color: '#f7931a' },
             { label: '🎫 2 Tickets', value: 'ticket_2', weight: 22, color: '#ea580c' },
-            { label: '⭐ 25 XP', value: 'points_25', weight: 18, color: '#22c55e' },
+            { label: '⭐ 10 XP', value: 'points_10', weight: 18, color: '#22c55e' },
             { label: '🎫 3 Tickets', value: 'ticket_3', weight: 12, color: '#fbbf24' },
-            { label: '⭐ 50 XP', value: 'points_50', weight: 8, color: '#3b82f6' },
+            { label: '⭐ 25 XP', value: 'points_25', weight: 8, color: '#3b82f6' },
             { label: '👔 Closet!', value: 'closet_item', weight: 5, color: '#ec4899' },
             { label: '🧊 Freeze!', value: 'freeze', weight: 4, color: '#06b6d4' },
-            { label: '⭐ 100 XP', value: 'points_100', weight: 3, color: '#8b5cf6' },
+            { label: '⭐ 50 XP', value: 'points_50', weight: 3, color: '#8b5cf6' },
             { label: '🎫 5 Tickets', value: 'ticket_5', weight: 1.5, color: '#a855f7' },
             { label: '💎 RARE!', value: 'rare_drop', weight: 1.5, color: '#ef4444' }
         ];
 
-        // Hidden ultra-rare jackpots (resolved AFTER the wheel lands on 💎 RARE!)
-        var RARE_TABLE = [
-            { label: '🎫 10 Tickets', value: 'ticket_10', weight: 1000 },
-            { label: '🎫 25 Tickets', value: 'ticket_25', weight: 500 },
-            { label: '🎫 50 Tickets', value: 'ticket_50', weight: 100 },
-            { label: '🎫 100 Tickets!', value: 'ticket_100', weight: 50 },
-            { label: '🎫 500 Tickets!!', value: 'ticket_500', weight: 10 },
-            { label: '💎 1,000 Tickets!!!', value: 'ticket_1000', weight: 3 },
-            { label: '👑 10,000 TICKETS!!!!', value: 'ticket_10000', weight: 1 },
-            // 10,000 tickets: ~1.5% base × 1/1664 rare table = ~1 in 110,000 spins
-            // To hit 1 in 10 million, we add a second roll:
-        ];
-        
         modal.innerHTML =
             '<div style="background:var(--bg-side,#1a1a2e);border:2px solid var(--accent,#f7931a);border-radius:20px;padding:28px 24px;max-width:360px;width:100%;text-align:center;position:relative;box-shadow:0 8px 40px rgba(0,0,0,0.5);margin:auto;">' +
-                '<button onclick="document.getElementById(\'spinModal\').remove()" style="position:absolute;top:10px;right:12px;background:none;border:1px solid var(--border,#333);color:var(--text-muted,#888);width:32px;height:32px;border-radius:8px;font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;">✕</button>' +
+                '<button type="button" id="spinModalClose" aria-label="Close" style="position:absolute;top:10px;right:12px;background:none;border:1px solid var(--border,#333);color:var(--text-muted,#888);width:32px;height:32px;border-radius:8px;font-size:1rem;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation;">✕</button>' +
                 '<div style="font-size:2.5rem;margin-bottom:8px;">🎡</div>' +
                 '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.3rem;margin-bottom:4px;">Daily Spin</div>' +
-                '<p style="color:var(--text-muted,#aaa);font-size:0.85rem;margin-bottom:20px;">Spin for Orange Tickets, XP, Nacho Closet items, and rare Freeze Tickets!</p>' +
+                '<p class="spin-gift-note" style="font-size:0.85rem;margin-bottom:8px;line-height:1.4;">Spin for Orange Tickets, XP, Nacho Closet items, and rare Freeze Tickets!</p>' +
+                '<p class="spin-gift-note" id="spinGiftCopy" style="font-size:0.82rem;font-weight:700;margin:0 0 16px;line-height:1.4;">After you spin, prizes arrive as GIFTS you can open.</p>' +
+                '<div id="spinStreakLine" hidden aria-live="polite" style="margin:-12px auto 16px;max-width:300px;padding:6px 10px;border-radius:999px;background:rgba(247,147,26,0.10);border:1px solid rgba(247,147,26,0.30);color:#fbbf24;font-size:0.8rem;font-weight:700;line-height:1.35;"></div>' +
                 '<div id="spinWheelContainer" style="position:relative;width:250px;height:250px;margin:0 auto 20px;">' +
                     '<canvas id="spinCanvas" width="250" height="250" style="border-radius:50%;box-shadow:0 4px 20px rgba(0,0,0,0.4);"></canvas>' +
                     '<div style="position:absolute;top:-10px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:12px solid transparent;border-right:12px solid transparent;border-top:20px solid #ef4444;z-index:10;filter:drop-shadow(0 2px 4px rgba(0,0,0,0.3));"></div>' +
@@ -1197,6 +1563,77 @@
             '</div>';
         
         document.body.appendChild(modal);
+        _injectSpinGiftCSS();
+        var closeBtn = document.getElementById('spinModalClose');
+        if (closeBtn) closeBtn.onclick = function() { _closeSpinModal(); };
+
+
+        // Spin streak (BIP Breakthrough gate data). Hidden for guests or when unavailable.
+        function paintSpinStreakLine() {
+            var line = document.getElementById('spinStreakLine');
+            if (!line || !window.BipBreakthrough || typeof window.BipBreakthrough.paintSpinStreak !== 'function') return;
+            try { window.BipBreakthrough.paintSpinStreak(line, (typeof currentUser !== 'undefined') ? currentUser : null); } catch (e) {}
+        }
+        paintSpinStreakLine();
+        // The profile copy can still be loading when the wheel opens. Read the
+        // server copy once so the streak and an already-counted spin are right.
+        try {
+            if (!isBonusSpin && auth && auth.currentUser && typeof db !== 'undefined') {
+                db.collection('users').doc(auth.currentUser.uid).get().then(function(snap) {
+                    if (!snap || !snap.exists || !document.getElementById('spinModal')) return;
+                    var d = snap.data() || {};
+                    var line = document.getElementById('spinStreakLine');
+                    if (line && window.BipBreakthrough && typeof window.BipBreakthrough.paintSpinStreak === 'function' && !window._spinStreakFromResponse) {
+                        window.BipBreakthrough.paintSpinStreak(line, d);
+                    }
+                    var btn = document.getElementById('spinBtn');
+                    var idle = btn && !btn.disabled && btn.style.display !== 'none';
+                    if (idle && _spinDayMatches(d.lastSpinDate) && !document.querySelector('#spinResult [data-spin-counted]')) {
+                        showSpinAlreadyCounted();
+                    }
+                }).catch(function() {});
+            }
+        } catch (eSnap) {}
+
+        // Today's counted spin, read back from the server copy. No reward is
+        // granted or mirrored here; this only shows what already happened.
+        function showSpinAlreadyCounted() {
+            var btn = document.getElementById('spinBtn');
+            var out = document.getElementById('spinResult');
+            if (btn) btn.style.display = 'none';
+            var utcDay = new Date().toISOString().split('T')[0];
+            try { localStorage.setItem('btc_last_spin_date', _spinDayKey()); } catch (e) {}
+            if (typeof currentUser !== 'undefined' && currentUser) currentUser.lastSpinDate = utcDay;
+            if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
+            function render(detail) {
+                if (!out) return;
+                out.innerHTML = '<div data-spin-counted="1" style="animation:fadeSlideIn 0.4s ease-out;">' +
+                    '<div style="font-size:2.2rem;margin-bottom:6px;">\u2705</div>' +
+                    '<div style="color:var(--heading,#fff);font-weight:800;font-size:1.05rem;margin-bottom:4px;">Your spin already counted today</div>' +
+                    '<div id="spinCountedDetail" style="color:var(--text-muted,#aaa);font-size:0.85rem;line-height:1.4;">' + (detail ? escapeHtml(detail) : 'Your reward is already in your account. Come back tomorrow for the next spin.') + '</div>' +
+                    '<button type="button" id="spinCountedClose" style="margin-top:12px;padding:10px 24px;background:var(--accent,#f7931a);border:none;border-radius:8px;color:#fff;font-weight:600;cursor:pointer;font-family:inherit;">Got it</button>' +
+                    '</div>';
+            }
+            render('');
+            var countedClose = document.getElementById('spinCountedClose');
+            if (countedClose) countedClose.onclick = function() { _closeSpinModal(); };
+            try {
+                var uid = auth && auth.currentUser ? auth.currentUser.uid : '';
+                if (!uid || typeof db === 'undefined') return;
+                var nid = 'rn_' + String(uid).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) + '_spin_' + utcDay;
+                db.collection('notifications').doc(nid).get().then(function(snap) {
+                    if (!snap || !snap.exists) return;
+                    var d = snap.data() || {};
+                    var msg = String(d.message || '').replace(/\s+/g, ' ').trim();
+                    if (!msg) return;
+                    var el = document.getElementById('spinCountedDetail');
+                    if (el) el.textContent = 'Today\u2019s reward: ' + msg + '.';
+                }).catch(function() {});
+            } catch (e) {}
+        }
+        if (!isBonusSpin && (alreadyCountedLocally || (typeof currentUser !== 'undefined' && currentUser && _spinDayMatches(currentUser.lastSpinDate)))) {
+            showSpinAlreadyCounted();
+        }
         
         // Draw the wheel
         var canvas = document.getElementById('spinCanvas');
@@ -1232,27 +1669,32 @@
         
         spinBtn.addEventListener('click', function() {
             if (isSpinning) return;
+            // The tick sound is drawn from requestAnimationFrame, which is not a
+            // user gesture. Create or resume the audio context here, inside the tap.
+            if (typeof window.unlockSpinAudio === 'function') window.unlockSpinAudio();
             isSpinning = true;
             spinBtn.disabled = true;
             spinBtn.style.opacity = '0.6';
             spinBtn.textContent = '🎰 Spinning...';
 
-            // Fire server call immediately in parallel — don't wait before animating
+            // Fire the callable on click. The wheel never picks a prize itself.
             var spinFn = (typeof firebase !== 'undefined' && firebase.functions) ? firebase.functions().httpsCallable('dailySpin') : null;
             var serverSpinPromise = spinFn ? spinFn({}) : Promise.resolve({ data: null });
-
-            // ---- Phase 1: Free spin ---- starts right now, no destination yet
-            var PHASE1_SPEED   = 0.18;   // radians per frame at 60fps (≈ 1.7 full rotations/sec)
-            var currentAngle   = 0;
-            var phase          = 1;      // 1 = free-spin, 2 = decelerate to target
-            var totalRotP2     = 0;      // phase-2 total rotation (set when server resolves)
-            var phase2Start    = 0;      // Date.now() when phase 2 begins
-            var phase2Duration = 1500;   // ms to decelerate once we have the result (half the old 3s)
-            var phase2AngleAt0 = 0;      // wheel angle at the moment phase 2 starts
-            var serverError    = null;   // set if server call failed
-            var serverData     = null;
-            var selectedFinal  = null;   // set when server resolves
-            var selectedIndexFinal = -1;
+            var clock = window._dailySpinClock;
+            if (!clock || typeof clock.createState !== 'function' || !canvas || !ctx) {
+                isSpinning = false;
+                spinBtn.disabled = false;
+                spinBtn.style.opacity = '';
+                spinBtn.textContent = 'SPIN! 🎰';
+                if (typeof showToast === 'function') showToast('❌ Spin failed — try again.');
+                return;
+            }
+            var spinState = clock.createState();
+            spinState.started = Date.now();
+            spinState.segments = segments.length;
+            spinState.randUnit = Math.random();
+            var serverReward = null;
+            var lastTick = null;
 
             function drawWheel(angle) {
                 if (!canvas || !ctx) return;
@@ -1282,278 +1724,301 @@
                 ctx.restore();
             }
 
-            function easeOutQuart(t) { return 1 - Math.pow(1 - t, 4); }
-
-            function animate() {
-                if (phase === 1) {
-                    // ---- Free spin: constant velocity ----
-                    currentAngle += PHASE1_SPEED;
-
-                    // Tick sound
-                    var _tickFrame = Math.floor(currentAngle / segmentAngle);
-                    if (typeof animate._lastTick === 'undefined') animate._lastTick = 0;
-                    if (_tickFrame !== animate._lastTick) {
-                        animate._lastTick = _tickFrame;
-                        if (typeof playSpinTick === 'function') playSpinTick();
-                    }
-
-                    drawWheel(currentAngle);
-
-                    if (serverError !== null) {
-                        // Server came back with an error — stop and display it
-                        isSpinning = false;
-                        spinBtn.disabled = false;
-                        spinBtn.style.opacity = '';
-                        spinBtn.textContent = 'SPIN! 🎰';
-                        var msg = (serverError && serverError.message) ? serverError.message : '';
-                        if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1) {
-                            localStorage.setItem('btc_last_spin_date', new Date().toISOString().split('T')[0]);
-                            var modal = document.getElementById('spinModal');
-                            if (modal) modal.remove();
-                            if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
-                            if (typeof showToast === 'function') showToast('🎡 You already spun today! Come back tomorrow!');
-                        } else {
-                            if (typeof showToast === 'function') showToast('❌ Spin failed — try again.');
-                        }
-                        return;
-                    }
-
-                    if (selectedIndexFinal !== -1 && typeof totalRotP2 === 'number' && totalRotP2 > 0) {
-                        // Server has resolved — transition to phase 2
-                        phase = 2;
-                        phase2AngleAt0 = currentAngle;
-                        phase2Start    = Date.now();
-                        requestAnimationFrame(animate);
-                    } else {
-                        requestAnimationFrame(animate);
-                    }
-
-                } else {
-                    // ---- Phase 2: decelerate to target ----
-                    var elapsed  = Date.now() - phase2Start;
-                    var progress = Math.min(elapsed / phase2Duration, 1);
-                    var eased    = easeOutQuart(progress);
-                    currentAngle = phase2AngleAt0 + (totalRotP2 * eased);
-
-                    // Tick sounds, slowing down
-                    var _tickFrame2 = Math.floor(currentAngle / segmentAngle);
-                    if (typeof animate._lastTick === 'undefined') animate._lastTick = 0;
-                    if (_tickFrame2 !== animate._lastTick) {
-                        animate._lastTick = _tickFrame2;
-                        if (typeof playSpinTick === 'function') playSpinTick();
-                    }
-
-                    drawWheel(currentAngle);
-
-                    if (progress < 1) {
-                        requestAnimationFrame(animate);
-                    } else {
-                        // Win!
-                        if (typeof playSpinWin === 'function') playSpinWin();
-                        spinBtn.textContent = 'SPIN! 🎰';
-                        showSpinReward(selectedFinal, selectedIndexFinal, serverData);
-                    }
+            function failSpin(err) {
+                isSpinning = false;
+                spinBtn.disabled = false;
+                spinBtn.style.opacity = '';
+                spinBtn.textContent = 'SPIN! 🎰';
+                var msg = (err && err.message) ? err.message : '';
+                var code = (err && err.code) ? String(err.code) : '';
+                if (msg.indexOf('Already spun') !== -1 || msg.indexOf('already-exists') !== -1 || msg.indexOf('already spun') !== -1 || code.indexOf('already-exists') !== -1) {
+                    showSpinAlreadyCounted();
+                } else if (msg.indexOf('Enter your authenticator code to keep earning rewards') !== -1) {
+                    // The shared callable wrapper already showed this.
+                } else if (typeof showToast === 'function') {
+                    showToast((msg === 'timeout') ? '⏳ The wheel took too long — try again.' : '❌ Spin failed — try again.');
                 }
             }
 
-            // Kick off Phase 1 immediately
+            function animate() {
+                if (!document.getElementById('spinModal')) return;
+                var now = Date.now();
+                clock.step(spinState, now);
+                var tickFrame = Math.floor(spinState.angle / segmentAngle);
+                if (lastTick === null) lastTick = tickFrame;
+                if (tickFrame !== lastTick) {
+                    lastTick = tickFrame;
+                    if (typeof playSpinTick === 'function') playSpinTick();
+                }
+                drawWheel(spinState.angle);
+                if (spinState.phase === 'error') {
+                    failSpin(spinState.error);
+                    return;
+                }
+                if (spinState.phase === 'done') {
+                    if (typeof playSpinWin === 'function') playSpinWin();
+                    spinBtn.textContent = 'SPIN! 🎰';
+                    showSpinReward(serverReward, spinState.serverIndex);
+                    return;
+                }
+                requestAnimationFrame(animate);
+            }
+
             requestAnimationFrame(animate);
 
-            // Server resolves → compute Phase 2 destination
-            serverSpinPromise.then(function(result) {
-                var sData = result && result.data;
-                serverData = sData;
-                var selIdx;
-                if (sData && typeof sData.rewardIndex === 'number') {
-                    selIdx = sData.rewardIndex % segments.length;
-                } else {
-                    // Anonymous / offline fallback
-                    var totalWeight = segments.reduce(function(sum, s) { return sum + s.weight; }, 0);
-                    var random = Math.random() * totalWeight;
-                    selIdx = 0;
-                    var cw = 0;
-                    for (var i = 0; i < segments.length; i++) {
-                        cw += segments[i].weight;
-                        if (random <= cw) { selIdx = i; break; }
+            var SPIN_SERVER_TIMEOUT_MS = 15000;
+            var spinTimeout = null;
+            function armSpinServerTimeout() {
+                spinTimeout = setTimeout(function () {
+                    if (window._mfaPromptOpen) {
+                        armSpinServerTimeout();
+                        return;
                     }
+                    if (spinState.serverIndex < 0 && !spinState.error) {
+                        spinState.error = new Error('timeout');
+                    }
+                }, SPIN_SERVER_TIMEOUT_MS);
+            }
+            armSpinServerTimeout();
+
+            var giftsPromise = null;
+            function startDailyGifts() {
+                if (isBonusSpin || giftsPromise) return giftsPromise;
+                giftsPromise = Promise.resolve().then(function() {
+                    if (typeof window.awardDailyGifts === 'function') {
+                        return window.awardDailyGifts({ deferModal: true });
+                    }
+                    return new Promise(function(resolve) {
+                        var retries = 0;
+                        var timer = setInterval(function() {
+                            if (typeof window.awardDailyGifts === 'function') {
+                                clearInterval(timer);
+                                resolve(window.awardDailyGifts({ deferModal: true }));
+                            } else if (++retries >= 20) {
+                                clearInterval(timer);
+                                console.warn('[spin] gifting.js never loaded — gifts not awarded');
+                                resolve(null);
+                            }
+                        }, 250);
+                    });
+                }).catch(function(err) {
+                    console.warn('[spin] awardDailyGifts failed:', err && err.message);
+                    return null;
+                });
+                return giftsPromise;
+            }
+
+            serverSpinPromise.then(function(result) {
+                var data = result && result.data;
+                var reward = data && data.reward;
+                var idx = null;
+                if (reward && typeof reward.rewardIndex === 'number' && isFinite(reward.rewardIndex)) idx = reward.rewardIndex;
+                else if (data && typeof data.rewardIndex === 'number' && isFinite(data.rewardIndex)) idx = data.rewardIndex;
+                if (idx == null) {
+                    spinState.error = new Error('Spin failed');
+                    return;
                 }
-
-                // Calculate how far phase 2 must rotate from current angle to land on selIdx
-                // We pick the nearest whole-rotation multiple ≥ 1.5 full rotations for natural feel
-                var offsetInSeg = (0.15 + Math.random() * 0.7) * segmentAngle;
-                var targetR = (3 * Math.PI / 2) - (selIdx * segmentAngle) - offsetInSeg;
-                targetR = ((targetR % (Math.PI * 2)) + (Math.PI * 2)) % (Math.PI * 2);
-
-                // We want currentAngle (at transition moment, ≈ phase2AngleAt0 once set) + totalRotP2 = targetR + N*2π
-                // Compute using currentAngle as approximation (exact value set in phase2AngleAt0)
-                var baseAngle  = currentAngle;
-                var deficit    = targetR - (baseAngle % (Math.PI * 2));
-                if (deficit < 0) deficit += Math.PI * 2;
-                var minExtraRot = 1.5 * Math.PI * 2; // at least 1.5 more full spins in phase 2
-                var extraSpins  = Math.ceil((minExtraRot - deficit) / (Math.PI * 2));
-                if (extraSpins < 0) extraSpins = 0;
-                totalRotP2 = extraSpins * Math.PI * 2 + deficit;
-
-                // Verify
-                var verifyAngle = ((3 * Math.PI / 2) - (baseAngle + totalRotP2)) % (Math.PI * 2);
-                if (verifyAngle < 0) verifyAngle += Math.PI * 2;
-                var verifyIdx = Math.floor(verifyAngle / segmentAngle) % segments.length;
-                if (verifyIdx !== selIdx) {
-                    console.warn('[Spin] Mismatch — adjusting to visual result', verifyIdx);
-                    selIdx = verifyIdx;
+                var n = segments.length;
+                idx = ((idx % n) + n) % n;
+                serverReward = reward || { rewardIndex: idx };
+                spinState.serverIndex = idx;
+                clearTimeout(spinTimeout);
+                startDailyGifts();
+                if (!isBonusSpin && reward && window.BipBreakthrough && typeof window.BipBreakthrough.applySpinResponse === 'function' && typeof currentUser !== 'undefined' && currentUser) {
+                    try { window.BipBreakthrough.applySpinResponse(currentUser, reward); window._spinStreakFromResponse = true; } catch (e) {}
                 }
-
-                selectedFinal      = segments[selIdx];
-                selectedIndexFinal = selIdx;
-
             }).catch(function(err) {
-                serverError = err || new Error('unknown');
+                clearTimeout(spinTimeout);
+                spinState.error = err || new Error('unknown');
             });
 
-            function showSpinReward(selected, selectedIndex, serverData) {
-            // (reward logic extracted from old doSpin)
-            var rewardText = '';
-            var rewardType = selected.value.split('_')[0];
-            var rewardAmount = parseInt(selected.value.split('_')[1]) || 1;
-            var today = new Date().toISOString().split('T')[0];
+            function mirrorServerSpin(reward) {
+                if (!reward) return;
+                if (typeof currentUser !== 'undefined' && currentUser) {
+                    if (reward.pts > 0) currentUser.points = (currentUser.points || 0) + reward.pts;
+                    if (reward.tickets > 0) currentUser.orangeTickets = (currentUser.orangeTickets || 0) + reward.tickets;
+                    if (reward.freezes > 0) currentUser.streakFreezes = (currentUser.streakFreezes || 0) + reward.freezes;
+                    if (reward.doubleXpUntil) {
+                        currentUser.doubleXpUntil = reward.doubleXpUntil;
+                        currentUser.doubleXPExpiry = reward.doubleXpUntil;
+                    }
+                }
+                if (reward.freezes > 0) {
+                    var freezes = parseInt(localStorage.getItem('btc_streak_freezes') || '0', 10);
+                    if (isNaN(freezes)) freezes = 0;
+                    localStorage.setItem('btc_streak_freezes', String(freezes + reward.freezes));
+                }
+                if (typeof updateRankUI === 'function') updateRankUI();
+            }
 
-            if (selected.value === 'rare_drop') {
-                var rareTotalWeight = RARE_TABLE.reduce(function(s, r) { return s + r.weight; }, 0);
-                var rareRandom = Math.random() * rareTotalWeight;
-                var rareSelected = RARE_TABLE[0];
-                var rareCurrentWeight = 0;
-                for (var ri = 0; ri < RARE_TABLE.length; ri++) {
-                    rareCurrentWeight += RARE_TABLE[ri].weight;
-                    if (rareRandom <= rareCurrentWeight) { rareSelected = RARE_TABLE[ri]; break; }
+            function closetLine(reward) {
+                var ownedItems = (typeof safeJSON === 'function') ? safeJSON('btc_spin_closet_items', []) : [];
+                var allClosetItems = ['orange_scarf','sunglasses','bowtie','mining_helmet','lightning_chain','party_hat','hodl_hoodie','crown','steak','diamond_hooves'];
+                var available = allClosetItems.filter(function(id) { return ownedItems.indexOf(id) === -1; });
+                var itemNames = { orange_scarf:'Bitcoin Scarf 🧣', sunglasses:'Cool Shades 🕶️', bowtie:'Fancy Bowtie 🎀', mining_helmet:'Mining Helmet ⛑️', lightning_chain:'Lightning Chain ⚡', party_hat:'Party Hat 🎉', hodl_hoodie:'HODL Hoodie 🧥', crown:'Royal Crown 👑', steak:'Proof of Steak 🥩', diamond_hooves:'Diamond Hooves 💎' };
+                var ptsBit = (reward.pts > 0) ? (' +' + reward.pts + ' XP') : '';
+                if (!available.length) {
+                    return '👔 You already own the spin closet items.' + (ptsBit ? (' ' + ptsBit.trim() + ' from this spin.') : '');
                 }
-                var rareAmount = parseInt(rareSelected.value.split('_')[1]) || 10;
-                if (rareAmount === 10000 && Math.random() > 0.01) {
-                    rareAmount = 100;
-                    rareSelected = { label: '🎫 100 Tickets!', value: 'ticket_100' };
-                }
-                rewardText = '💎 RARE DROP! ' + rareSelected.label;
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(rareAmount, 'Rare Spin Drop');
+                var wonItem = available[Math.floor(spinState.randUnit * available.length) % available.length];
+                ownedItems.push(wonItem);
+                try { localStorage.setItem('btc_spin_closet_items', JSON.stringify(ownedItems)); } catch (e) {}
+                return '👔 Closet item: ' + (itemNames[wonItem] || wonItem) + '.' + ptsBit;
+            }
+
+            function showSpinReward(reward, selectedIndex) {
+                reward = reward || {};
+                var rewardText = '';
+                var emoji = '🎡';
+                if (reward.rare) {
+                    emoji = '💎';
+                    rewardText = '💎 RARE DROP! ' + (reward.rareLabel || 'Rare drop');
+                } else if (reward.closet) {
+                    emoji = '👔';
+                    rewardText = closetLine(reward);
+                } else if (reward.freezes > 0) {
+                    emoji = '🧊';
+                    rewardText = '🧊 STREAK FREEZE! Your streak is protected for ' + reward.freezes + ' missed day' + (reward.freezes > 1 ? 's' : '') + '.';
+                } else if (reward.tickets > 0 && !(reward.pts > 0)) {
+                    emoji = '🎫';
+                    rewardText = '🎫 You won ' + reward.tickets + ' Orange Ticket' + (reward.tickets > 1 ? 's' : '') + '!';
+                } else if (reward.pts > 0) {
+                    emoji = '⭐';
+                    rewardText = '⭐ You won ' + reward.pts + ' XP' + (reward.doubled ? ' (2×)' : '') + '!';
+                    if (reward.tickets > 0) rewardText += ' +' + reward.tickets + ' ticket' + (reward.tickets > 1 ? 's' : '');
                 } else {
-                    var rt = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', rt + rareAmount);
+                    var landed = segments[selectedIndex] || segments[0];
+                    emoji = (landed && landed.label) ? landed.label.split(' ')[0] : '🎡';
+                    rewardText = (reward.label || (landed && landed.label) || 'Spin complete');
                 }
-                if (rareAmount >= 100) {
+                mirrorServerSpin(reward);
+                paintSpinStreakLine();
+                if (((reward.tickets || 0) >= 100 || reward.rare) && (typeof window.bqModeAllows !== 'function' || window.bqModeAllows('confetti'))) {
                     if (typeof launchConfetti === 'function') launchConfetti();
                     if (typeof playBadgeSound === 'function') playBadgeSound();
                 }
-            } else if (rewardType === 'closet') {
-                var ownedItems = safeJSON('btc_spin_closet_items', []);
-                var allClosetItems = ['orange_scarf','sunglasses','bowtie','mining_helmet','lightning_chain','party_hat','hodl_hoodie','crown','steak','diamond_hooves'];
-                var available = allClosetItems.filter(function(id) { return ownedItems.indexOf(id) === -1; });
-                if (available.length > 0) {
-                    var wonItem = available[Math.floor(Math.random() * available.length)];
-                    ownedItems.push(wonItem);
-                    localStorage.setItem('btc_spin_closet_items', JSON.stringify(ownedItems));
-                    if (typeof currentUser !== 'undefined' && currentUser && !currentUser._isLocal) {
-                        try { db.collection('users').doc(auth.currentUser.uid).update({ spinClosetItems: firebase.firestore.FieldValue.arrayUnion(wonItem) }).catch(function(){}); } catch(e) {}
+
+                resultDiv.innerHTML = '';
+                var wrap = document.createElement('div');
+                wrap.style.animation = 'fadeSlideIn 0.5s ease-out';
+                var big = document.createElement('div');
+                big.style.cssText = 'font-size:3rem;margin-bottom:8px;';
+                big.textContent = emoji;
+                var line = document.createElement('div');
+                line.style.cssText = 'color:var(--heading);font-weight:700;font-size:1.1rem;';
+                line.textContent = rewardText;
+                var giftReady = document.createElement('div');
+                giftReady.id = 'spinGiftReady';
+                giftReady.className = 'spin-gift-ready';
+                giftReady.style.cssText = 'margin-top:12px;font-size:0.88rem;font-weight:700;line-height:1.4;min-height:24px;';
+                if (!isBonusSpin) giftReady.textContent = 'Preparing your GIFTS…';
+                var openGiftBtn = document.createElement('button');
+                openGiftBtn.type = 'button';
+                openGiftBtn.id = 'spinOpenGiftBtn';
+                openGiftBtn.className = 'spin-open-gift-btn';
+                openGiftBtn.style.display = 'none';
+                openGiftBtn.style.marginTop = '10px';
+                openGiftBtn.textContent = 'Open gift';
+                var doneBtn = document.createElement('button');
+                doneBtn.type = 'button';
+                doneBtn.style.cssText = 'margin-top:12px;padding:10px 24px;background:var(--accent);border:none;border-radius:8px;color:#1a1208;font-weight:700;cursor:pointer;font-family:inherit;min-height:44px;';
+                doneBtn.textContent = 'Awesome! 🎉';
+                doneBtn.id = 'spinDoneBtn';
+                // Gifts are awarded by a second callable after the spin. Tapping
+                // Awesome before it answered used to close the wheel with nothing
+                // deferred, so Gifts only came up later from the pending-gift
+                // recheck. Close now and open Gifts the moment they arrive.
+                var giftsSettled = isBonusSpin;
+                var openGiftsWhenReady = false;
+                doneBtn.onclick = function() {
+                    if (!giftsSettled && !(window._deferredSpinGifts && window._deferredSpinGifts.length)) {
+                        openGiftsWhenReady = true;
+                        var pendingModal = document.getElementById('spinModal');
+                        if (pendingModal) pendingModal.remove();
+                        if (typeof showToast === 'function') showToast('🎁 Opening your gifts…', 2500);
+                        return;
                     }
-                    var itemNames = { orange_scarf:'Bitcoin Scarf 🧣', sunglasses:'Cool Shades 🕶️', bowtie:'Fancy Bowtie 🎀', mining_helmet:'Mining Helmet ⛑️', lightning_chain:'Lightning Chain ⚡', party_hat:'Party Hat 🎉', hodl_hoodie:'HODL Hoodie 🧥', crown:'Royal Crown 👑', steak:'Proof of Steak 🥩', diamond_hooves:'Diamond Hooves 💎' };
-                    rewardText = '👔 CLOSET ITEM! You unlocked: ' + (itemNames[wonItem] || wonItem) + '! Equip it in Nacho\'s Closet!';
-                } else {
-                    var closetPts = (serverData && serverData.reward && typeof serverData.reward.pts === 'number') ? serverData.reward.pts : 25;
-                    rewardText = '👔 You already own all spin closet items! +' + closetPts + ' bonus XP instead!';
-                    if (!(serverData && serverData.reward && typeof serverData.reward.pts === 'number') && typeof awardPoints === 'function') awardPoints(25, 'Closet bonus');
+                    _closeSpinModal();
+                };
+                wrap.appendChild(big);
+                wrap.appendChild(line);
+                wrap.appendChild(giftReady);
+                wrap.appendChild(openGiftBtn);
+                wrap.appendChild(doneBtn);
+                resultDiv.appendChild(wrap);
+
+                if (typeof notifySelfSpin === 'function') notifySelfSpin(rewardText);
+
+                if (reward && reward.breakthrough && reward.breakthrough.unlocked && window.BipBreakthrough && typeof window.BipBreakthrough.handleSpinReward === 'function') {
+                    window.BipBreakthrough.handleSpinReward(reward);
                 }
-            } else if (rewardType === 'freeze') {
-                rewardText = '🧊 STREAK FREEZE TICKET! Your streak is protected for 1 missed day!';
-                var freezes = parseInt(localStorage.getItem('btc_streak_freezes') || '0');
-                localStorage.setItem('btc_streak_freezes', freezes + 1);
-                if (typeof awardPoints === 'function') awardPoints(0, '🧊 Streak Freeze', null, 0, 1);
-                if (typeof currentUser !== 'undefined' && currentUser) {
-                    currentUser.streakFreezes = (currentUser.streakFreezes || 0) + 1;
-                }
-            } else if (rewardType === 'ticket') {
-                rewardText = '🎫 You won ' + rewardAmount + ' Orange Ticket' + (rewardAmount > 1 ? 's' : '') + '!';
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(rewardAmount, 'Daily Spin');
-                } else {
-                    var tickets = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', tickets + rewardAmount);
-                }
-            } else if (rewardType === 'points') {
-                var wonPts = (serverData && serverData.reward && typeof serverData.reward.pts === 'number') ? serverData.reward.pts : rewardAmount;
-                rewardText = '⭐ You won ' + wonPts + ' XP!' + (serverData && serverData.reward && serverData.reward.doubled ? ' (2×)' : '');
-                if (serverData && serverData.reward && typeof serverData.reward.pts === 'number') {
-                    if (typeof currentUser !== 'undefined' && currentUser) {
-                        currentUser.points = (currentUser.points || 0) + wonPts;
-                        if (serverData.reward.doubleXpUntil) {
-                            currentUser.doubleXpUntil = serverData.reward.doubleXpUntil;
-                            currentUser.doubleXPExpiry = serverData.reward.doubleXpUntil;
+
+                function paintSpinGifts(data) {
+                    giftsSettled = true;
+                    var gifts = data && Array.isArray(data.gifts) ? data.gifts : [];
+                    if (openGiftsWhenReady) {
+                        openGiftsWhenReady = false;
+                        window._deferredSpinGifts = null;
+                        if (data && data.giftsAdded > 0 && gifts.length && typeof window.showPostSpinGiftModal === 'function') {
+                            window.showPostSpinGiftModal(gifts);
                         }
+                        return;
                     }
-                    if (typeof updateRankUI === 'function') updateRankUI();
-                } else if (typeof awardPoints === 'function') {
-                    awardPoints(rewardAmount, 'Daily Spin');
-                } else {
-                    var pts = parseInt(localStorage.getItem('btc_points') || '0');
-                    localStorage.setItem('btc_points', pts + rewardAmount);
-                }
-            }
-
-            resultDiv.innerHTML = '<div style="animation:fadeSlideIn 0.5s ease-out;">' +
-                '<div style="font-size:3rem;margin-bottom:8px;">' + selected.label.split(' ')[0] + '</div>' +
-                '<div style="color:var(--heading);font-weight:700;font-size:1.1rem;">' + rewardText + '</div>' +
-                '<button onclick="document.getElementById(\'spinModal\').remove()" style="margin-top:12px;padding:10px 24px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-weight:600;cursor:pointer;font-family:inherit;">Awesome! 🎉</button>' +
-            '</div>';
-
-            if (typeof notifySelfSpin === 'function') notifySelfSpin(rewardText);
-
-            // Award daily gifts after successful spin
-            // gifting.js is lazy-loaded — retry until it's available (up to 10s)
-            if (!isBonusSpin) {
-                setTimeout(function() {
-                    if (typeof window.awardDailyGifts === 'function') {
-                        window.awardDailyGifts();
+                    if (!giftReady.parentNode) return;
+                    if (data && data.giftsAdded > 0 && gifts.length) {
+                        window._deferredSpinGifts = gifts.slice();
+                        giftReady.textContent = (gifts.length === 1)
+                            ? 'Your gift is ready to open'
+                            : ('Your ' + gifts.length + ' gifts are ready to open');
+                        openGiftBtn.style.display = 'inline-flex';
+                        openGiftBtn.disabled = false;
+                        openGiftBtn.textContent = gifts.length === 1 ? 'Open gift' : 'Open gifts';
+                        openGiftBtn.onclick = function() {
+                            if (openGiftBtn.disabled) return;
+                            openGiftBtn.disabled = true;
+                            window._deferredSpinGifts = null;
+                            var openModal = document.getElementById('spinModal');
+                            if (openModal) openModal.remove();
+                            if (typeof window.showPostSpinGiftModal === 'function') window.showPostSpinGiftModal(gifts);
+                        };
                     } else {
-                        var _giftRetries = 0;
-                        var _giftRetryTimer = setInterval(function() {
-                            if (typeof window.awardDailyGifts === 'function') {
-                                clearInterval(_giftRetryTimer);
-                                window.awardDailyGifts();
-                            } else if (++_giftRetries >= 20) {
-                                clearInterval(_giftRetryTimer);
-                                console.warn('[spin] gifting.js never loaded — gifts not awarded');
-                            }
-                        }, 500);
+                        window._deferredSpinGifts = null;
+                        giftReady.textContent = '';
+                        openGiftBtn.style.display = 'none';
                     }
-                }, 800);
-            }
-
-            var _sc = parseInt(localStorage.getItem('btc_spin_count') || '0') + 1; localStorage.setItem('btc_spin_count', String(_sc));
-            // Persist spinCount to Firestore so badge dedup survives cache clears / new devices
-            if (typeof firebase !== 'undefined' && firebase.firestore && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                try { firebase.firestore().collection('users').doc(auth.currentUser.uid).update({ spinCount: _sc }).catch(function(){}); } catch(e) {}
-            }
-            var _lastSpinDay = localStorage.getItem('btc_spin_last_day') || '';
-            var _dk = (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]);
-            var _yesterday = new Date(Date.now() - (5 + 24) * 3600000).toISOString().split('T')[0]; // yesterday in offset-day space
-            if (_lastSpinDay === _yesterday) {
-                var _ss = parseInt(localStorage.getItem('btc_spin_streak') || '0'); localStorage.setItem('btc_spin_streak', String(_ss + 1));
-            } else if (_lastSpinDay !== _dk) {
-                localStorage.setItem('btc_spin_streak', '1');
-            }
-            localStorage.setItem('btc_spin_last_day', _dk);
-            if (selected.value === 'rare_drop') { localStorage.setItem('btc_spin_hit_rare', 'true'); }
-
-            // Only mark the daily spin as used for non-bonus spins.
-            // Bonus spins must not consume the user's regular daily spin slot.
-            if (!isBonusSpin) {
-                localStorage.setItem('btc_last_spin_date', _dk);
-                if (typeof currentUser !== 'undefined' && currentUser) {
-                    currentUser.lastSpinDate = _dk;
                 }
-                if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
+                if (!isBonusSpin) {
+                    Promise.resolve(startDailyGifts()).then(function(data) {
+                        paintSpinGifts(data || {});
+                    });
+                }
+
+                var _sc = parseInt(localStorage.getItem('btc_spin_count') || '0') + 1; localStorage.setItem('btc_spin_count', String(_sc));
+                if (typeof firebase !== 'undefined' && firebase.firestore && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
+                    try { firebase.firestore().collection('users').doc(auth.currentUser.uid).update({ spinCount: _sc }).catch(function(){}); } catch(e) {}
+                }
+                var _lastSpinDay = localStorage.getItem('btc_spin_last_day') || '';
+                var _dk = (typeof getDailyKey === 'function' ? getDailyKey() : new Date().toISOString().split('T')[0]);
+                var _yesterday = new Date(Date.now() - (5 + 24) * 3600000).toISOString().split('T')[0];
+                if (_lastSpinDay === _yesterday) {
+                    var _ss = parseInt(localStorage.getItem('btc_spin_streak') || '0'); localStorage.setItem('btc_spin_streak', String(_ss + 1));
+                } else if (_lastSpinDay !== _dk) {
+                    localStorage.setItem('btc_spin_streak', '1');
+                }
+                localStorage.setItem('btc_spin_last_day', _dk);
+                if (reward.rare) localStorage.setItem('btc_spin_hit_rare', 'true');
+
+                if (!isBonusSpin) {
+                    localStorage.setItem('btc_last_spin_date', _dk);
+                    if (typeof currentUser !== 'undefined' && currentUser) {
+                        currentUser.lastSpinDate = _dk;
+                    }
+                    if (typeof window._dismissSpinReminder === 'function') window._dismissSpinReminder();
+                }
             }
-            } // end doSpin
         });
-        
-        modal.addEventListener('click', function(e) { if (e.target === modal) modal.remove(); });
+
+        modal.addEventListener('click', function(e) { if (e.target === modal) _closeSpinModal(); });
     };
 
     function _hasSpunToday() {
@@ -1763,7 +2228,7 @@
         var hero = document.getElementById('hero');
         var h1 = hero ? hero.querySelector('h1') : null;
         var title = (h1 && h1.textContent) ? h1.textContent : String(id || '');
-        var text = title + ' — Bitcoin Education Archive';
+        var text = title + ' — Bitcoin Quest';
         var base = 'https://bitcoineducation.quest/#' + id;
         var url = (typeof shareDeepUrl === 'function') ? shareDeepUrl(base) : base;
         return { text: text, url: url };
@@ -1937,6 +2402,7 @@
                         '<button id="nachoEli5Btn" onclick="showEli5Prompt()" style="background:none;border:none;cursor:pointer;padding:2px;width:24px;height:24px;opacity:' + (window._nachoEli5 ? '1' : '0.5') + ';touch-action:manipulation;font-size:0.95rem;" title="ELI5 Mode">🧒</button>' +
                         '<button onclick="nachoChatExport()" style="background:none;border:none;cursor:pointer;padding:2px;width:24px;height:24px;touch-action:manipulation;font-size:0.95rem;" title="Save chat">💾</button>' +
                         '<button onclick="nachoChatClear()" style="background:none;border:none;cursor:pointer;padding:2px;width:24px;height:24px;touch-action:manipulation;font-size:0.95rem;" title="Clear chat">🗑️</button>' +
+                        '<button type="button" id="nachoShareBtn" data-mini-share="nacho" onclick="if(window.miniAppShare)miniAppShare(\'nacho\')" style="min-width:44px;min-height:44px;padding:6px 10px;border-radius:10px;border:1px solid rgba(247,147,26,0.55);background:#1a120b;color:#fff;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.75rem;">Share</button>' +
                         '<img src="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" alt="Home" style="width:24px;height:24px;border-radius:50%;cursor:pointer;box-shadow:0 0 6px rgba(247,147,26,0.3);object-fit:cover;" onclick="exitNachoMode()" title="Go to Home">' +
                     '</div>' +
                 '</div>' +
@@ -2734,12 +3200,7 @@
 
     window.nachoLearningPath = function() {
         var progress = parseInt(localStorage.getItem('btc_nacho_path_step') || '0');
-        var exploredCount = getExploredCount(); // Firestore-backed; max(visitedChannelsList, localStorage)
-        var visits = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.totalVisits || 0 : 0;
         var _a = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
-        var isFull = true;
-        var isCommunity = true;
-        var isExplorer = true;
 
         var chat = document.getElementById('nachoModeChat');
         if (!chat) return;
@@ -2747,17 +3208,11 @@
         var html = '<div style="font-weight:700;color:var(--heading);margin-bottom:6px;">🗺️ Your Bitcoin Journey</div>' +
             '<div style="color:var(--text-muted);font-size:0.8rem;margin-bottom:12px;">' + Math.round(progress / NACHO_LEARNING_PATH.length * 100) + '% concepts mastered</div>';
 
-        // All apps unlocked info
-        html += '<div style="background:var(--accent-bg);border:1px dashed var(--accent);border-radius:12px;padding:12px;margin-bottom:16px;font-size:0.8rem;line-height:1.4;">' +
-            '<div style="font-weight:800;color:var(--accent);margin-bottom:4px;text-transform:uppercase;letter-spacing:1px;">✅ All Features Unlocked</div>' +
-            '<p style="margin:0;color:var(--text);">Every app and feature is available to you. Explore freely! 🦌</p>' +
-            '<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">' +
-                '<div style="display:flex;justify-content:space-between;opacity:0.5"><span>✅</span> <strong>🗣️ Pleb Talk</strong></div>' +
-                '<div style="display:flex;justify-content:space-between;opacity:0.5"><span>✅</span> <strong>🤝 IRL Sync</strong></div>' +
-                '<div style="display:flex;justify-content:space-between;opacity:0.5"><span>✅</span> <strong>⚡ Lightning Mart</strong></div>' +
-                '<div style="display:flex;justify-content:space-between;opacity:' + (_a && !_a.isAnonymous ? '0.5' : '1') + '"><span>🔹 Sign Up:</span> <strong>🏁 Profile & Persistence</strong></div>' +
-            '</div>' +
-        '</div>';
+        if (!_a || _a.isAnonymous) {
+            html += '<div style="background:var(--accent-bg);border:1px dashed var(--accent);border-radius:12px;padding:12px;margin-bottom:16px;font-size:0.8rem;line-height:1.4;">' +
+                '<div style="font-weight:800;color:var(--accent);">Sign in to keep your profile and progress.</div>' +
+            '</div>';
+        }
 
         // Progress bar
         html += '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:8px;height:8px;margin-bottom:12px;overflow:hidden;">' +
@@ -2810,6 +3265,24 @@ const GENERIC_NACHO_QUIZ = [
   { q: "What is the primary function of the Lightning Network?", a: "To enable instant, near-free Bitcoin payments by moving them off-chain.", w: ["To increase the total number of Bitcoins that will ever exist to 42 million.", "To allow Bitcoin to be mined using only mobile phones and tablets.", "To encrypt the entire blockchain so it cannot be read by anyone.", "To create a secondary blockchain that is faster but less secure than Bitcoin."] }
 ];
 
+// Local shuffle. scholar.js no longer defines the shared fisherYates helper.
+function _nqShuffle(list) {
+    var copy = list.slice();
+    for (var i = copy.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1));
+        var tmp = copy[i];
+        copy[i] = copy[j];
+        copy[j] = tmp;
+    }
+    return copy;
+}
+
+// Answers stay out of the page's buttons. The server still grades every XP claim.
+var _nqAnswers = {};
+function _nqChoice(btn, attr) {
+    try { return decodeURIComponent(btn.getAttribute(attr) || ''); } catch (e) { return ''; }
+}
+
 window.nachoQuizMe = function(topic) {
     // If not in Nacho Mode, enter it first then quiz
     if (!window._nachoMode) {
@@ -2829,7 +3302,7 @@ window.nachoQuizMe = function(topic) {
             catQuestions.forEach(q => {
                 pool.push({
                     question: q.q,
-                    options: fisherYates([q.a, ...(q.wrong || q.w || [])]),
+                    options: _nqShuffle([q.a, ...(q.wrong || q.w || [])]),
                     answer: q.a,
                     category: cat
                 });
@@ -2841,7 +3314,7 @@ window.nachoQuizMe = function(topic) {
     GENERIC_NACHO_QUIZ.forEach(q => {
         pool.push({
             question: q.q,
-            options: fisherYates([q.a, ...q.w]),
+            options: _nqShuffle([q.a, ...q.w]),
             answer: q.a,
             category: 'generic'
         });
@@ -2860,9 +3333,9 @@ window.nachoQuizMe = function(topic) {
         '<div style="color:var(--text);font-size:0.9rem;margin-bottom:12px;">' + escapeHtml(q.question) + '</div>';
     
     var opts = q.options || [];
+    _nqAnswers[q.question] = q.answer;
     for (var i = 0; i < opts.length; i++) {
-        var isCorrect = opts[i] === q.answer;
-        html += '<button ' + (isCorrect ? 'data-correct="1" ' : '') + 'onclick="nachoQuizAnswer(this,' + (isCorrect ? 'true' : 'false') + ')" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
+        html += '<button data-q="' + encodeURIComponent(q.question) + '" data-a="' + encodeURIComponent(opts[i]) + '" onclick="nachoQuizAnswer(this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
     }
     html += '</div>';
     
@@ -2876,7 +3349,11 @@ window.nachoQuizMe = function(topic) {
     nachoChatAppend('nacho', '', html);
 };
 
-window.nachoQuizAnswer = function(btn, correct) {
+window.nachoQuizAnswer = function(btn) {
+    var _nqQ = _nqChoice(btn, 'data-q');
+    var _nqA = _nqChoice(btn, 'data-a');
+    var _nqRight = _nqAnswers[_nqQ];
+    var correct = !!_nqA && _nqA === _nqRight;
     try { var _t = new Date().toISOString().split('T')[0]; localStorage.setItem('btc_quiz_done_' + _t, 'true'); } catch(e) {}
     var parent = btn.parentElement;
     var buttons = parent.querySelectorAll('button');
@@ -2892,10 +3369,10 @@ window.nachoQuizAnswer = function(btn, correct) {
         btn.style.opacity = '1';
         // awardPoints() fires its own toast on CF success — don't double-toast here.
         // If CF fails (network/cap), awardPoints() surfaces that too.
-        if (typeof awardPoints === 'function') awardPoints(10, '🎮 Quiz correct!');
+        if (typeof awardPoints === 'function') awardPoints(10, '🎮 Quiz correct!', null, null, null, null, { quizQuestion: _nqQ, quizChoice: _nqA });
         var resultDiv = document.createElement('div');
         resultDiv.style.cssText = 'margin-top:8px;padding:8px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;color:#22c55e;font-size:0.85rem;font-weight:700;text-align:center;';
-        resultDiv.textContent = '✅ Correct! +10 XP';
+        resultDiv.textContent = '✅ Correct!';
         btn.parentElement.appendChild(resultDiv);
     } else {
         btn.style.background = '#ef4444';
@@ -2903,7 +3380,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         btn.style.borderColor = '#ef4444';
         btn.style.opacity = '1';
         buttons.forEach(function(b) {
-            if (b !== btn && b.getAttribute('data-correct') === '1') {
+            if (b !== btn && _nqChoice(b, 'data-a') === _nqRight) {
                 b.style.borderColor = '#22c55e';
                 b.style.color = '#22c55e';
                 b.style.opacity = '1';
@@ -2914,6 +3391,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         resultDiv.textContent = '❌ Incorrect. Try another!';
         btn.parentElement.appendChild(resultDiv);
     }
+    return correct;
 };
 
     // Render full chat from history
@@ -3033,7 +3511,7 @@ window.nachoQuizAnswer = function(btn, correct) {
                 var catQ = _qBank[cat];
                 if (!Array.isArray(catQ)) return;
                 catQ.forEach(function(q) {
-                    flatQQ.push({ question: q.q, options: [q.a].concat(q.wrong || []), answer: q.a, category: cat });
+                    flatQQ.push({ question: q.q, options: _nqShuffle([q.a].concat(q.wrong || [])), answer: q.a, category: cat });
                 });
             });
         }
@@ -3099,14 +3577,16 @@ window.nachoQuizAnswer = function(btn, correct) {
             '<div style="color:var(--text);font-size:0.85rem;margin-bottom:10px;font-weight:600;">' + escapeHtml(q.question) + '</div>';
         var opts = q.options || [];
         for (var i = 0; i < opts.length; i++) {
-            var isCorrect = opts[i] === q.answer;
-            html += '<button ' + (isCorrect ? 'data-correct="1" ' : '') + 'onclick="convoQuizAnswer(this,' + isCorrect + ')" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
+            html += '<button data-a="' + encodeURIComponent(opts[i]) + '" onclick="convoQuizAnswer(this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.2s;touch-action:manipulation;">' + escapeHtml(opts[i]) + '</button>';
         }
         html += '</div>';
         nachoChatAppend('nacho', '', html);
     }
 
-    window.convoQuizAnswer = function(btn, correct) {
+    window.convoQuizAnswer = function(btn) {
+        var _cq = (window._convoQuizQuestions || [])[window._convoQuizIdx || 0] || {};
+        var picked = _nqChoice(btn, 'data-a');
+        var correct = !!picked && picked === _cq.answer;
         var parent = btn.parentElement;
         var buttons = parent.querySelectorAll('button');
         buttons.forEach(function(b) {
@@ -3131,7 +3611,7 @@ window.nachoQuizAnswer = function(btn, correct) {
             btn.style.borderColor = '#ef4444';
             btn.style.opacity = '1';
             buttons.forEach(function(b) {
-                if (b !== btn && b.getAttribute('data-correct') === '1') {
+                if (b !== btn && _nqChoice(b, 'data-a') === _cq.answer) {
                     b.style.background = '#22c55e'; b.style.color = '#fff'; b.style.borderColor = '#22c55e'; b.style.opacity = '1';
                 }
             });
@@ -3144,13 +3624,13 @@ window.nachoQuizAnswer = function(btn, correct) {
         // Next question after delay
         window._convoQuizIdx = (window._convoQuizIdx || 0) + 1;
         setTimeout(showConvoQuizQuestion, 1500);
+        return correct;
     };
 
     function finishConvoQuiz() {
         var score = window._convoQuizScore || 0;
         var total = window._convoQuizTotal || 3;
         var pct = Math.round((score / total) * 100);
-        var pts = score * 5; // 5 pts per correct answer
 
         var emoji = pct >= 80 ? '🏆' : pct >= 60 ? '⭐' : pct >= 40 ? '💪' : '📚';
         var msg = pct >= 80 ? 'Outstanding! You really paid attention!' :
@@ -3163,14 +3643,8 @@ window.nachoQuizAnswer = function(btn, correct) {
             '<div style="font-weight:800;color:var(--heading);font-size:1rem;margin-bottom:4px;">Conversation Quest Complete!</div>' +
             '<div style="font-size:1.2rem;font-weight:900;color:var(--accent);margin-bottom:4px;">' + score + '/' + total + ' correct</div>' +
             '<div style="color:var(--text-muted);font-size:0.85rem;margin-bottom:8px;">' + msg + '</div>' +
-            (pts > 0 ? '<div style="color:#22c55e;font-weight:700;font-size:0.9rem;">+' + pts + ' XP earned! 🎉</div>' : '') +
         '</div>';
         nachoChatAppend('nacho', '', html);
-
-        if (pts > 0) {
-            if (typeof awardPoints === 'function') awardPoints(pts, '🎯 Conversation Quest!');
-            if (typeof showToast === 'function') showToast('🎯 +' + pts + ' XP — Conversation Quest!');
-        }
     }
 
     function nachoChatThinking() {
@@ -3643,7 +4117,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (_bnav) _bnav.classList.remove('nav-hidden');
 
         // Update SEO metrics
-        if (typeof _updateSEO === 'function') _updateSEO('home', 'Learn Bitcoin', 'A curated Bitcoin education archive with 145 topics, 8800+ messages, and community tools.');
+        if (typeof _updateSEO === 'function') _updateSEO('home');
         var fb = document.getElementById('floatingRandomBtn');
         if (fb) fb.style.display = 'none';
         // Reset leaderboard button position (may have been shifted up for chat)
@@ -3658,13 +4132,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         var hero = document.getElementById('hero');
         if (hero) hero.style.display = 'none';
 
-        // --- NEW: Beginner Focus Mode (Progressive Disclosure) ---
-        var isAdmin = window._isAdminClaim === true;
-        var visits = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.totalVisits || 0 : 0;
-        var exploredCount = getExploredCount(); // Firestore-backed; max(visitedChannelsList, localStorage)
-        var isNewUser = !isAdmin && (visits < 2 && exploredCount < 3);
-        
-        // Hide distracting gamification for absolute beginners to focus on core education
+        // Show the home actions. Visited-topic counts do not hide apps.
         var spinBtn = document.querySelector('[onclick*="showSpinWheel"]');
         var predictBtn = document.querySelector('[onclick*="showPricePrediction"]');
         var storyBtn = document.querySelector('[onclick*="showNachoStory"]');
@@ -3794,25 +4262,67 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (typeof toggleMobileLearnMenu === 'function') toggleMobileLearnMenu();
         else if (typeof toggleMenu === 'function') toggleMenu();
     };
+    // Start Here guide. The homepage embed reads this id and no other copy.
+    window.START_HERE_YT_ID = 'zOQetZgXz48';
+
+    function startHereEmbedSrc(id, autoplay) {
+        var url = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(id) + '?rel=0';
+        if (autoplay) url += '&autoplay=1';
+        return url;
+    }
+
     window.ensureIntroVideo = function(play) {
-        var video = document.getElementById('introVideo');
-        if (!video) return;
-        if (!video.querySelector('source')) {
-            var src = video.getAttribute('data-src');
-            if (src) {
-                var source = document.createElement('source');
-                source.src = src;
-                source.type = 'video/mp4';
-                video.appendChild(source);
-                video.load();
-            }
+        var slot = document.getElementById('introVideo');
+        if (!slot) return;
+        var id = String(window.START_HERE_YT_ID || '').replace(/[^A-Za-z0-9_-]/g, '');
+        if (!id) return;
+        if (!slot.getAttribute('data-poster')) {
+            slot.style.backgroundImage = 'url(https://i.ytimg.com/vi/' + id + '/hqdefault.jpg)';
+            slot.style.backgroundSize = 'cover';
+            slot.style.backgroundPosition = 'center';
+            slot.setAttribute('data-poster', '1');
         }
-        if (play && video.play) video.play().catch(function() {});
+        if (!play) return;
+        var frame = slot.querySelector ? slot.querySelector('iframe') : null;
+        if (!frame) {
+            frame = document.createElement('iframe');
+            frame.title = 'Start Here';
+            frame.setAttribute('frameborder', '0');
+            frame.setAttribute('allowfullscreen', '');
+            frame.setAttribute('allow', 'autoplay; encrypted-media');
+            frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            frame.setAttribute('loading', 'lazy');
+            frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;';
+            slot.appendChild(frame);
+        }
+        var src = startHereEmbedSrc(id, true);
+        if (!frame.getAttribute('src') || frame.getAttribute('src').indexOf(id) === -1) frame.src = src;
+        var overlay = document.getElementById('introVideoOverlay');
+        if (overlay) {
+            overlay.style.opacity = '0';
+            overlay.style.pointerEvents = 'none';
+        }
+    };
+
+    window.pauseIntroVideo = function() {
+        var slot = document.getElementById('introVideo');
+        if (!slot || !slot.querySelector) return;
+        var frame = slot.querySelector('iframe');
+        if (frame && frame.parentNode) frame.parentNode.removeChild(frame);
+        var overlay = document.getElementById('introVideoOverlay');
+        if (overlay) {
+            overlay.style.opacity = '';
+            overlay.style.pointerEvents = '';
+        }
     };
     window.toggleHomeMore = function() {
         var more = document.getElementById('homeMore');
         var btn = document.getElementById('homeMoreToggle');
         if (!more) return;
+        if (more.getAttribute('data-home-more-quiet')) {
+            more.hidden = true;
+            return;
+        }
         var open = !!more.hidden;
         more.hidden = !open;
         window._homeMoreOpen = open;
@@ -3832,16 +4342,27 @@ window.nachoQuizAnswer = function(btn, correct) {
     window.watchIntroVideo = function() {
         window._forceIntroVideo = true;
         var section = document.getElementById('introVideoSection');
+        var more = document.getElementById('homeMore');
+        var quiet = more && more.getAttribute('data-home-more-quiet');
         if (section) {
+            if (section.style && section.style.removeProperty) section.style.removeProperty('display');
             section.style.display = '';
             section.removeAttribute('data-simplified-hidden');
+            section.removeAttribute('data-em-hidden');
+            if (quiet && more && section.parentNode === more) {
+                if (!section._bqMoreMarked) {
+                    section._bqMoreNext = section.nextSibling;
+                    section._bqMoreMarked = true;
+                }
+                var anchor = document.getElementById('todayCard') || document.getElementById('homeMoreToggle');
+                if (anchor && anchor.parentNode) anchor.parentNode.insertBefore(section, anchor);
+            }
             var full = document.getElementById('introVideoFull');
             var mini = document.getElementById('introVideoMini');
             if (full) full.style.display = '';
             if (mini) mini.style.display = 'none';
         }
-        var more = document.getElementById('homeMore');
-        if (more && more.hidden) window.toggleHomeMore();
+        if (!quiet && more && more.hidden) window.toggleHomeMore();
         else window.ensureIntroVideo(true);
         if (section && section.scrollIntoView) {
             try { section.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { section.scrollIntoView(true); }
@@ -3849,6 +4370,19 @@ window.nachoQuizAnswer = function(btn, correct) {
     };
 
     // Keyboard shortcuts (desktop) — MMORPG style!
+    // I opens Inventory. Comma opens Settings. Easy to revert: swap these two returns.
+    window.bqShortcutAction = function(e) {
+        if (!e) return null;
+        var target = e.target || null;
+        var tag = target && target.tagName ? String(target.tagName).toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return null;
+        if (e.ctrlKey || e.metaKey || e.altKey) return null;
+        var key = e.key;
+        if (key === 'i' || key === 'I') return 'inventory';
+        if (key === ',') return 'settings';
+        return null;
+    };
+    // END bqShortcutAction
     document.addEventListener('keydown', function(e) {
         // Don't fire in inputs
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable) return;
@@ -3912,8 +4446,21 @@ window.nachoQuizAnswer = function(btn, correct) {
         // === Info ===
         // ? = show keyboard shortcuts help
         if (key === '?' || (e.shiftKey && key === '/')) { showKeyboardHelp(); return; }
-        // I = open settings
-        if (key === 'i') { if (typeof showSettingsPage === 'function') showSettingsPage('account'); return; }
+        // I opens Inventory. Comma opens Settings. Phil has not confirmed this remap.
+        var shortcut = window.bqShortcutAction(e);
+        if (shortcut === 'inventory') {
+            e.preventDefault();
+            if (typeof window.openNookInventory === 'function') window.openNookInventory();
+            else {
+                window._pendingInventoryOpen = true;
+                if (typeof window._loadDeferred === 'function') window._loadDeferred();
+            }
+            return;
+        }
+        if (shortcut === 'settings') {
+            if (typeof showSettingsPage === 'function') showSettingsPage('account');
+            return;
+        }
         // B = back to previous channel
         if (key === 'b') { var lc = localStorage.getItem('btc_last_channel'); if (lc) go(lc); return; }
 
@@ -3952,7 +4499,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (window._konamiBuffer.join(',') === _konamiSeq.join(',') && localStorage.getItem('btc_block42_found') !== 'true') {
             window._konamiBuffer = [];
             localStorage.setItem('btc_block42_found', 'true');
-            if (typeof launchConfetti === 'function') launchConfetti();
+            if ((typeof window.bqModeAllows !== 'function' || window.bqModeAllows('confetti')) && typeof launchConfetti === 'function') launchConfetti();
             if (typeof haptic === 'function') haptic('success');
             if (typeof showToast === 'function') showToast('🎱 Block 42 unlocked! Secret badge discovered...');
             setTimeout(function() {
@@ -3966,6 +4513,10 @@ window.nachoQuizAnswer = function(btn, correct) {
         // === Escape = close modals ===
         if (key === 'escape') {
             e.preventDefault();
+            if (typeof window.bqHandleInventoryEscape === 'function' && window.bqHandleInventoryEscape()) {
+                if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+                return;
+            }
             // Close lightbox
             var lb = document.getElementById('lb');
             if (lb && lb.classList.contains('open')) { lb.classList.remove('open'); return; }
@@ -4007,6 +4558,10 @@ window.nachoQuizAnswer = function(btn, correct) {
             // Close PVP overlay
             var pvp = document.getElementById('pvpOverlay');
             if (pvp) { if (typeof exitPVPMode === 'function') exitPVPMode(); return; }
+            // Close a tip or Nacho before any menu under them.
+            var tip = document.getElementById('tipOverlay');
+            if (tip) { tip.remove(); return; }
+            if (document.getElementById('nachoModeScreen') && window._nachoMode && typeof exitNachoMode === 'function') { exitNachoMode(); return; }
             // Close apps menu
             var am = document.getElementById('appsMenu');
             if (am && am.style.display === 'block') { am.style.display = 'none'; return; }
@@ -4068,7 +4623,7 @@ window.nachoQuizAnswer = function(btn, correct) {
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Actions</div>' +
                 kbRow('F','Favorite channel') + kbRow('A','Ask Nacho') + kbRow('N','Nacho Mode') +
                 kbRow('D','Dark / Light mode') + kbRow('L','Leaderboard') + kbRow('Q','Start quest') +
-                kbRow('V','Gallery view') + kbRow('X','PVP Battle') + kbRow('P','Donate') + kbRow('I','Settings') +
+                kbRow('V','Gallery view') + kbRow('X','PVP Battle') + kbRow('P','Donate') + kbRow('I','Inventory') + kbRow(',','Settings') +
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Scrolling</div>' +
                 kbRow('J','Scroll down') + kbRow('K','Scroll up') + kbRow('Space','Page down') + kbRow('Esc','Close modals') +
                 '<div style="color:var(--accent);font-weight:700;grid-column:1/-1;margin-top:12px;border-bottom:1px solid var(--border);padding-bottom:4px;">Mobile Gestures</div>' +
@@ -4227,30 +4782,12 @@ window.nachoQuizAnswer = function(btn, correct) {
     // Cache loaded channel data
     const channelCache = {};
 
-    // PROGRESSIVE SIDEBAR UPDATE
+    // Keep sidebar categories expanded or collapsed from their own toggle.
+    // Visited-topic counts do not lock Pleb Talk, IRL Sync, or Lightning Mart.
     function updateSidebarTiers() {
-        const exploredCount = getExploredCount(); // Firestore-backed; max(visitedChannelsList, localStorage)
-        const visits = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.totalVisits || 0 : 0;
-        
-        // Admin Bypass Logic — safely handle auth not being ready yet
-        var _auth = (typeof auth !== 'undefined') ? auth : null;
-        var _cu = _auth && _auth.currentUser;
-        const isAdmin = window._isAdminClaim === true;
-
-        // Experienced onboarding users bypass all gating
-        var _obProfile = (typeof getOnboardingProfile === 'function') ? getOnboardingProfile() : null;
-        var _isAdvanced = _obProfile && (_obProfile.level === 'advanced' || _obProfile.level === 'full');
-
-        // Tier Logic — all apps unlocked for everyone (progressive unlock removed)
-        const isFull = true;
-        const isCommunity = true;
-        const isExplorer = true;
-
         const toggleLabels = document.querySelectorAll('.cat-label.cat-toggle');
         const sidebarButtons = document.querySelectorAll('.quest-start-btn, .home-cta, #beatsBtnHome, [onclick*="go(\'forum\'"], [onclick*="go(\'marketplace\'"]');
 
-        // All categories always visible — no tier gating on channel access
-        // Users can explore everything; the "Next Goal" banner encourages progression
         toggleLabels.forEach(function(label) {
             var group = label.nextElementSibling;
             if (!group || !group.classList.contains('cat-group')) return;
@@ -4284,7 +4821,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         // Sidebar Action Buttons (exclude buttons inside appsMenu — those have their own formatting)
         sidebarButtons.forEach(btn => {
             if (btn.closest('#appsMenu') || btn.closest('#homeAppsMenu') || btn.closest('#guideOverlay') || btn.closest('#questHubOverlay')) return;
-            const txt = btn.getAttribute('data-name') || btn.textContent.replace('🔒 ', '').trim();
+            const txt = btn.getAttribute('data-name') || btn.textContent.trim();
             if (!btn.getAttribute('data-name')) btn.setAttribute('data-name', txt);
             
             const origOnclick = btn.getAttribute('data-onclick') || btn.getAttribute('onclick');
@@ -4301,79 +4838,6 @@ window.nachoQuizAnswer = function(btn, correct) {
             }
         });
 
-        // Gate tiered app buttons on home page
-        // Pure CSS-class approach — never mutate innerHTML so span styles stay intact
-        const tieredBtns = document.querySelectorAll('[data-tier]');
-        tieredBtns.forEach(btn => {
-            const tier = btn.getAttribute('data-tier');
-            const name = btn.getAttribute('data-unlock-name') || (btn.querySelector('.app-title') || btn).textContent.trim();
-            // Save original onclick string once
-            if (!btn.getAttribute('data-onclick')) {
-                var _oc = btn.getAttribute('onclick');
-                if (_oc) btn.setAttribute('data-onclick', _oc);
-            }
-            // Save original title-span text once (so we can restore 🔒 prefix removal)
-            var _titleSpan = btn.querySelector('.app-title');
-            if (_titleSpan && !btn.getAttribute('data-orig-title')) {
-                btn.setAttribute('data-orig-title', _titleSpan.textContent);
-            }
-
-            let unlocked = false;
-            let reqMsg = '';
-            if (tier === 'explorer') {
-                unlocked = isExplorer;
-                reqMsg = '🔒 Visit ' + Math.max(0, 3 - exploredCount) + ' more channel' + (3 - exploredCount === 1 ? '' : 's') + ' to unlock ' + name + '!';
-            } else if (tier === 'community') {
-                unlocked = isCommunity;
-                reqMsg = '🔒 Explore ' + Math.max(0, 5 - exploredCount) + ' more channel' + (5 - exploredCount === 1 ? '' : 's') + ' to unlock ' + name + '!';
-            } else if (tier === 'full') {
-                unlocked = isFull;
-                reqMsg = '🔒 Explore ' + Math.max(0, 10 - exploredCount) + ' more channel' + (10 - exploredCount === 1 ? '' : 's') + ' or sign in to unlock ' + name + '!';
-            }
-
-            if (!unlocked) {
-                btn.classList.add('tier-locked');
-                btn.title = reqMsg;
-                btn.setAttribute('data-tooltip', reqMsg);
-                // Prefix title span with lock icon (text only, no HTML change)
-                if (_titleSpan) {
-                    var _orig = btn.getAttribute('data-orig-title') || _titleSpan.textContent;
-                    _titleSpan.textContent = '🔒 ' + _orig.replace(/^🔒\s*/, '');
-                }
-                btn.onclick = function(e) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (typeof showToast === 'function') showToast(reqMsg);
-                };
-            } else {
-                btn.classList.remove('tier-locked');
-                btn.title = '';
-                btn.style.opacity = '';
-                btn.style.filter = '';
-                btn.style.cursor = '';
-                // Restore original title text (remove lock prefix)
-                if (_titleSpan && btn.getAttribute('data-orig-title')) {
-                    _titleSpan.textContent = btn.getAttribute('data-orig-title');
-                }
-                var action = btn.getAttribute('data-onclick');
-                if (action) btn.onclick = _safeAction(action);
-            }
-        });
-
-        // Unlock celebrations — fire once per tier
-        var prevTier = localStorage.getItem('btc_unlocked_tier') || 'none';
-        var tiers = ['none', 'explorer', 'community', 'full'];
-        var curTier = isFull ? 'full' : isCommunity ? 'community' : isExplorer ? 'explorer' : 'none';
-        var prevIdx = tiers.indexOf(prevTier);
-        var curIdx = tiers.indexOf(curTier);
-        if (curIdx > prevIdx) {
-            localStorage.setItem('btc_unlocked_tier', curTier);
-            // Close any stale apps menu so next open reflects new tier
-            var _staleMenu = document.getElementById('appsMenu');
-            if (_staleMenu) _staleMenu.remove();
-            // Tier unlock toasts removed — all apps are open to all users
-        }
-        
         // Remove any leftover milestone banner
         var milestoneEl = document.getElementById('sidebarMilestone');
         if (milestoneEl) milestoneEl.remove();
@@ -4387,19 +4851,82 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (!document.hidden) updateSidebarTiers();
     }, 10000);
 
-    // Audio system
+    // Audio system — single shared AudioContext, gesture unlock, and safe volume recovery
     window.audioEnabled = localStorage.getItem('btc_audio') !== 'false';
-    window.audioVolume = parseFloat(localStorage.getItem('btc_volume') || '0.5');
+    var _rawAudioVol = parseFloat(localStorage.getItem('btc_volume'));
+    window.audioVolume = (isFinite(_rawAudioVol) && _rawAudioVol >= 0 && _rawAudioVol <= 1) ? _rawAudioVol : 0.5;
+    window._lastNonZeroAudioVolume = window.audioVolume > 0 ? window.audioVolume : 0.5;
 
     window.canPlaySound = function() {
-        return window.audioEnabled && window.audioVolume > 0 && document.visibilityState === 'visible';
+        return !!(window.audioEnabled && typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0 && document.visibilityState === 'visible');
     };
+
+    window.getSharedAudioContext = function() {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        var ctx = window._sharedAudioCtx || window._spinSoundCtx || null;
+        if (!ctx || ctx.state === 'closed') {
+            try { ctx = new AC(); } catch (e) { return null; }
+        }
+        window._sharedAudioCtx = ctx;
+        if (!window._spinSoundCtx || window._spinSoundCtx.state === 'closed') window._spinSoundCtx = ctx;
+        if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+            try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+        }
+        return ctx;
+    };
+
+    window.withSharedAudioContext = function(fn, maxWaitMs) {
+        if (typeof fn !== 'function') return;
+        var ctx = window.getSharedAudioContext();
+        if (!ctx) return;
+        var startedAt = Date.now();
+        function run() {
+            if (!ctx || ctx.state === 'closed') return;
+            if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+            try { fn(ctx); } catch (e) {}
+        }
+        if (ctx.state === 'running') {
+            run();
+            return;
+        }
+        if (typeof ctx.resume === 'function') {
+            try {
+                var p = ctx.resume();
+                if (ctx.state === 'running') { run(); return; }
+                if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+            } catch (e) {}
+        }
+        run();
+    };
+
+    // Global first-gesture & wake-up unlocker so AudioContext is running before SFX fire
+    (function _bindAudioUnlock() {
+        var _silentUnlocked = false;
+        function onGesture() {
+            if (!window.canPlaySound()) return;
+            var ctx = window.getSharedAudioContext();
+            if (!ctx) return;
+            if (!_silentUnlocked) {
+                _silentUnlocked = true;
+                try {
+                    var buf = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+                    var src = ctx.createBufferSource();
+                    src.buffer = buf;
+                    src.connect(ctx.destination);
+                    src.start(0);
+                } catch (e) {}
+            }
+        }
+        ['pointerdown', 'touchend', 'keydown', 'click'].forEach(function(ev) {
+            document.addEventListener(ev, onGesture, { capture: true, passive: true });
+        });
+    })();
 
     // Option A — Coin pickup: two quick ascending dings (used for Lightning tip sent/received)
     window.playCoinSound = function() {
         if (!window.canPlaySound()) return;
-        try {
-            var _ac = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(_ac) {
             var _v = window.audioVolume;
             [[1046.50, 0], [1318.51, 0.09]].forEach(function(pair) {
                 var o = _ac.createOscillator(), g = _ac.createGain();
@@ -4410,15 +4937,14 @@ window.nachoQuizAnswer = function(btn, correct) {
                 o.start(_ac.currentTime + pair[1]);
                 o.stop(_ac.currentTime + pair[1] + 0.18);
             });
-        } catch(e) {}
+        }, 500);
     };
 
     function getVolume() { return window.audioEnabled ? window.audioVolume : 0; }
 
     function playChannelSound() {
         if (!window.canPlaySound()) return;
-        try {
-            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        window.withSharedAudioContext(function(ctx) {
             const vol = window.audioVolume;
             const osc = ctx.createOscillator();
             const gain = ctx.createGain();
@@ -4440,16 +4966,26 @@ window.nachoQuizAnswer = function(btn, correct) {
             gain2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
             osc2.start(ctx.currentTime + 0.05);
             osc2.stop(ctx.currentTime + 0.25);
-        } catch(e) {}
+        }, 400);
     }
+    window.playChannelSound = playChannelSound;
     function toggleAudio() {
         window.audioEnabled = !window.audioEnabled;
+        if (window.audioEnabled && !(typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume > 0)) {
+            window.audioVolume = (typeof window._lastNonZeroAudioVolume === 'number' && isFinite(window._lastNonZeroAudioVolume) && window._lastNonZeroAudioVolume > 0)
+                ? window._lastNonZeroAudioVolume : 0.5;
+            localStorage.setItem('btc_volume', window.audioVolume.toString());
+        }
         localStorage.setItem('btc_audio', window.audioEnabled.toString());
+        if (window.audioEnabled && typeof window.getSharedAudioContext === 'function') window.getSharedAudioContext();
         updateAudioUI();
         if (typeof showToast === 'function') showToast(window.audioEnabled ? '🔊 Sound on' : '🔇 Sound off');
     }
     function setVolume(val) {
-        window.audioVolume = parseFloat(val);
+        var parsed = parseFloat(val);
+        if (!isFinite(parsed)) return;
+        window.audioVolume = Math.max(0, Math.min(1, parsed));
+        if (window.audioVolume > 0) window._lastNonZeroAudioVolume = window.audioVolume;
         localStorage.setItem('btc_volume', window.audioVolume.toString());
         if (window.audioVolume <= 0) {
             window.audioEnabled = false;
@@ -4502,6 +5038,191 @@ window.nachoQuizAnswer = function(btn, correct) {
         go(prevId);
     };
 
+    var CERT_VERIFY_URL = 'https://us-central1-bitcoin-education-archive.cloudfunctions.net/verifyCertificate';
+    var CERT_ID_RE = /^(?:CERT-)?[A-Za-z0-9-]{8,80}$/;
+    var CERT_TIMEOUT_MS = 10000;
+
+    function _certEl(tag, css, text) {
+        var node = document.createElement(tag);
+        if (css) node.style.cssText = css;
+        if (text != null) node.textContent = text;
+        return node;
+    }
+    function _certClear(node) {
+        while (node && node.firstChild) node.removeChild(node.firstChild);
+    }
+    function _certOpenQuest() {
+        var home = document.getElementById('home');
+        if (home) {
+            home.classList.remove('hidden');
+            home.style.visibility = '';
+        }
+        var fc = document.getElementById('forumContainer');
+        if (fc) fc.style.display = 'none';
+        window._certPainted = '';
+        if (typeof window.goHome === 'function') {
+            try { window.goHome(); return; } catch (e) {}
+        }
+        try { history.pushState({ home: true }, '', window.location.pathname + window.location.search); } catch (e2) {}
+    }
+    function _certActions(parent, certId, withRetry) {
+        var row = _certEl('div', 'display:flex;flex-direction:column;gap:8px;align-items:center;margin-top:16px;');
+        if (withRetry) {
+            var retry = _certEl('button', 'width:100%;max-width:280px;padding:12px 22px;background:var(--accent,#f7931a);color:#fff;border:none;border-radius:12px;font-weight:800;cursor:pointer;font-family:inherit;font-size:0.95rem;', 'Retry');
+            retry.type = 'button';
+            retry.addEventListener('click', function () {
+                window._certPainted = '';
+                if (typeof window.renderCertVerification === 'function') window.renderCertVerification(certId, true);
+                else _paintBundleCert(certId, true);
+            });
+            row.appendChild(retry);
+        }
+        var open = _certEl('button', 'width:100%;max-width:280px;padding:12px 22px;background:transparent;color:var(--text,#e2e8f0);border:1px solid var(--border,#333);border-radius:12px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;', 'Open Bitcoin Quest');
+        open.type = 'button';
+        open.addEventListener('click', _certOpenQuest);
+        row.appendChild(open);
+        parent.appendChild(row);
+    }
+    function _certMount(fc) {
+        _certClear(fc);
+        var wrap = _certEl('div', 'max-width:500px;margin:0 auto;padding:30px 16px 120px;text-align:center;');
+        fc.appendChild(wrap);
+        return wrap;
+    }
+    function _certPlaceholder(fc) {
+        var wrap = _certMount(fc);
+        wrap.appendChild(_certEl('div', 'font-size:2rem;margin-bottom:12px;', '⏳'));
+        wrap.appendChild(_certEl('div', 'color:var(--text-muted,#94a3b8);font-size:0.95rem;', 'Verifying certificate…'));
+    }
+    function _certNotFound(fc) {
+        var wrap = _certMount(fc);
+        wrap.appendChild(_certEl('div', 'font-size:3rem;margin-bottom:12px;', '❌'));
+        wrap.appendChild(_certEl('h2', 'color:var(--heading,#e2e8f0);margin:0 0 8px;font-size:1.3rem;', 'Certificate Not Found'));
+        wrap.appendChild(_certEl('p', 'color:var(--text-muted,#94a3b8);font-size:0.85rem;line-height:1.5;margin:0;', 'This certificate ID does not exist or has been revoked.'));
+        _certActions(wrap, '', false);
+    }
+    function _certFailed(fc, certId, message) {
+        var wrap = _certMount(fc);
+        wrap.appendChild(_certEl('div', 'font-size:2rem;margin-bottom:12px;', '⚠️'));
+        wrap.appendChild(_certEl('h2', 'color:var(--heading,#e2e8f0);margin:0 0 8px;font-size:1.2rem;', 'Could not verify this certificate'));
+        wrap.appendChild(_certEl('p', 'color:var(--text-muted,#94a3b8);font-size:0.9rem;line-height:1.5;margin:0;', message));
+        _certActions(wrap, certId, true);
+    }
+    function _certTitle(quest) {
+        quest = String(quest || '');
+        if (quest === 'protocol-expert') return 'Bitcoin Protocol Expert';
+        if (quest.indexOf('trail_') === 0) return 'Nacho Trail Complete';
+        return 'Bitcoin Scholar';
+    }
+    function _certValid(fc, certId, payload) {
+        var quest = String(payload.quest || '');
+        var title = _certTitle(quest);
+        var technical = quest === 'protocol-expert';
+        var emoji = technical ? '🛠️' : (quest.indexOf('trail_') === 0 ? '🏔️' : '🎓');
+        var color = technical ? '#3b82f6' : '#f7931a';
+        var wrap = _certMount(fc);
+        wrap.appendChild(_certEl('div', 'display:inline-flex;align-items:center;gap:8px;padding:8px 20px;background:rgba(34,197,94,0.1);border:1px solid rgba(34,197,94,0.3);border-radius:20px;color:#22c55e;font-size:0.8rem;font-weight:700;margin-bottom:16px;', '✅ VERIFIED CERTIFICATE'));
+        wrap.appendChild(_certEl('div', 'font-size:4rem;margin:8px 0 12px;', emoji));
+        wrap.appendChild(_certEl('h2', 'color:var(--heading,#e2e8f0);font-size:1.4rem;font-weight:900;margin:0 0 4px;', title));
+        wrap.appendChild(_certEl('p', 'color:var(--text-muted,#94a3b8);font-size:0.85rem;margin:0 0 20px;', 'Bitcoin Education Archive Certification'));
+        var card = _certEl('div', 'background:var(--card-bg,#141425);border:2px solid ' + color + ';border-radius:20px;padding:24px;margin:0 auto 20px;text-align:center;max-width:440px;');
+        card.appendChild(_certEl('div', 'color:var(--text-faint,#64748b);font-size:0.7rem;text-transform:uppercase;letter-spacing:1.5px;font-weight:700;margin-bottom:8px;', 'AWARDED TO'));
+        card.appendChild(_certEl('div', 'color:var(--heading,#e2e8f0);font-size:1.5rem;font-weight:900;margin-bottom:16px;word-break:break-word;', String(payload.name || '')));
+        var line = _certEl('div', 'color:var(--text-muted,#94a3b8);font-size:0.85rem;line-height:1.6;margin-bottom:16px;');
+        line.appendChild(document.createTextNode('has successfully passed the'));
+        line.appendChild(_certEl('br'));
+        line.appendChild(_certEl('strong', 'color:' + color + ';', title));
+        line.appendChild(_certEl('br'));
+        line.appendChild(document.createTextNode('certification examination.'));
+        card.appendChild(line);
+        if (payload.score) card.appendChild(_certEl('div', 'color:var(--text-faint,#64748b);font-size:0.78rem;margin-bottom:12px;', 'Score: ' + String(payload.score)));
+        card.appendChild(_certEl('div', 'color:var(--text-faint,#64748b);font-size:0.78rem;', 'Date: ' + String(payload.date || '')));
+        var idRow = _certEl('div', 'margin-top:12px;padding-top:12px;border-top:1px solid var(--border,#333);');
+        idRow.appendChild(_certEl('div', 'color:var(--text-faint,#64748b);font-size:0.65rem;font-family:monospace;word-break:break-all;', 'Certificate ID: ' + String(certId)));
+        card.appendChild(idRow);
+        wrap.appendChild(card);
+        wrap.appendChild(_certEl('p', 'color:var(--text-muted,#94a3b8);font-size:0.82rem;margin:0 0 16px;', 'Want to earn your own Bitcoin certification?'));
+        var learn = _certEl('button', 'width:100%;max-width:320px;padding:14px 28px;background:var(--accent,#f7931a);color:#fff;border:none;border-radius:12px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.95rem;', 'Open Bitcoin Quest');
+        learn.type = 'button';
+        learn.addEventListener('click', _certOpenQuest);
+        wrap.appendChild(learn);
+        window._certPainted = certId;
+        try { fc.scrollTop = 0; } catch (e) {}
+    }
+    function _certTimedOut(err) {
+        if (!err) return false;
+        if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+        var msg = String(err.message || '');
+        return msg.indexOf('abort') !== -1 || msg.indexOf('Abort') !== -1 || msg.indexOf('timed out') !== -1;
+    }
+    function _bundleBeginCertVerify(certId, force) {
+        if (!force && window._certVerify && window._certVerifyId === certId) return window._certVerify;
+        window._certVerifyId = certId;
+        window._certVerifyGen = (window._certVerifyGen || 0) + 1;
+        var gen = window._certVerifyGen;
+        var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, CERT_TIMEOUT_MS);
+        var promise = fetch(CERT_VERIFY_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ data: { certId: certId } }),
+            signal: ctrl ? ctrl.signal : undefined
+        }).then(function (res) {
+            return res.json().then(function (body) {
+                if (!res.ok || (body && body.error)) {
+                    var err = new Error((body && body.error && body.error.message) || 'Certificate check failed');
+                    throw err;
+                }
+                return (body && body.result) ? body.result : {};
+            });
+        });
+        var settled = promise.then(function (result) {
+            clearTimeout(timer);
+            return result;
+        }, function (err) {
+            clearTimeout(timer);
+            throw err;
+        });
+        settled._gen = gen;
+        window._certVerify = settled;
+        return settled;
+    }
+    function _paintBundleCert(certId, force) {
+        var fc = document.getElementById('forumContainer');
+        if (!fc) return;
+        if (!CERT_ID_RE.test(certId)) {
+            _certNotFound(fc);
+            return;
+        }
+        if (!force && window._certPainted === certId) return;
+        if (!force && window._bundleCertPainting === certId) return;
+        if (!force && window._certVerifyId === certId) {
+            var already = fc.textContent || '';
+            if (already.indexOf('Verifying certificate') !== -1 || already.indexOf('VERIFIED CERTIFICATE') !== -1 || already.indexOf('Could not verify') !== -1) return;
+        }
+        window._bundleCertPainting = certId;
+        window._certPainted = '';
+        fc.style.display = 'block';
+        _certPlaceholder(fc);
+        var promise = _bundleBeginCertVerify(certId, !!force);
+        var gen = promise._gen;
+        promise.then(function (payload) {
+            if (window._certVerifyGen !== gen) return;
+            window._bundleCertPainting = '';
+            if (!payload || payload.valid !== true) {
+                _certNotFound(fc);
+                return;
+            }
+            _certValid(fc, certId, payload);
+        }, function (err) {
+            if (window._certVerifyGen !== gen) return;
+            window._bundleCertPainting = '';
+            _certFailed(fc, certId, _certTimedOut(err)
+                ? 'Verification timed out. The certificate check took longer than 10 seconds.'
+                : 'Something went wrong verifying this certificate. Check your connection and try again.');
+        });
+    }
+
     window.go = async function go(id, btn, fromPopState) {
         if (topicsBrowserIsOpen()) closeTopicsBrowser({ fromHistory: true });
         if (id === 'questhub' || id === 'raid' || id === 'raid-hub') {
@@ -4535,49 +5256,56 @@ window.nachoQuizAnswer = function(btn, correct) {
 
         if (typeof id === 'string' && id.indexOf('cert/') === 0) {
             var _certRaw = id.slice('cert/'.length).split(/[?#]/)[0];
-            var _certOk = /^(?:CERT-)?[A-Za-z0-9-]{8,80}$/.test(_certRaw);
+            var _certOk = CERT_ID_RE.test(_certRaw);
             if (window._nachoMode && typeof exitNachoMode === 'function') exitNachoMode(true);
             var _homeEl = document.getElementById('home');
             if (_homeEl) _homeEl.classList.add('hidden');
             var _heroEl = document.getElementById('hero');
-            if (_heroEl) { _heroEl.innerHTML = ''; _heroEl.style.display = 'none'; }
+            if (_heroEl) { _heroEl.textContent = ''; _heroEl.style.display = 'none'; }
             var _msgsEl = document.getElementById('msgs');
-            if (_msgsEl) { _msgsEl.innerHTML = ''; _msgsEl.style.display = 'none'; }
+            if (_msgsEl) { _msgsEl.textContent = ''; _msgsEl.style.display = 'none'; }
             var _fc = document.getElementById('forumContainer');
-            if (_fc) {
-                _fc.style.display = 'block';
-                _fc.innerHTML = '<div style="max-width:500px;margin:0 auto;padding:40px 16px;text-align:center;">' +
-                    '<div style="font-size:2rem;margin-bottom:12px;">⏳</div>' +
-                    '<div style="color:var(--text-muted);">Verifying certificate...</div></div>';
-            }
+            if (_fc) _fc.style.display = 'block';
+            // Fragment-only push keeps ?ref= until captureReferralCode stores it.
             try { history.pushState({ channel: id }, '', '#' + id); } catch (e) {}
             if (!_certOk) {
-                if (_fc) {
-                    _fc.innerHTML = '<div style="max-width:500px;margin:0 auto;padding:40px 16px;text-align:center;">' +
-                        '<h2 style="color:var(--heading);">Certificate Not Found</h2></div>';
-                }
+                if (_fc) _certNotFound(_fc);
                 return;
             }
+            // Start the callable over fetch even when an earlier script already did.
+            // Reuses window._certVerify for this id, so App Check cannot block it.
+            _bundleBeginCertVerify(_certRaw, false);
+            // Paint immediately. The old 4s poll called a helper that returned
+            // without drawing anything when renderCertVerification was still missing.
             function _showCertPage() {
-                if (typeof window.renderCertVerification === 'function') window.renderCertVerification(_certRaw);
+                if (typeof window.renderCertVerification === 'function') {
+                    window.renderCertVerification(_certRaw);
+                    return;
+                }
+                _paintBundleCert(_certRaw, false);
             }
-            if (typeof window.renderCertVerification === 'function') {
-                _showCertPage();
-            } else {
-                var _certSrc = 'shareable-certs.js?v=20261026_v2391';
+            _showCertPage();
+            if (typeof window.renderCertVerification !== 'function') {
+                var _certSrc = 'shareable-certs.js?v=20261028_v2410';
                 var _existingCertScript = document.querySelector('script[src="' + _certSrc + '"]');
                 if (!_existingCertScript) {
                     var _certScript = document.createElement('script');
                     _certScript.src = _certSrc;
-                    _certScript.onload = _showCertPage;
+                    _certScript.onload = function () {
+                        if (window._certPainted === _certRaw) return;
+                        _showCertPage();
+                    };
                     document.head.appendChild(_certScript);
                 } else {
                     var _certWait = 0;
                     var _certTimer = setInterval(function () {
                         _certWait += 50;
-                        if (typeof window.renderCertVerification === 'function' || _certWait > 4000) {
+                        if (typeof window.renderCertVerification === 'function') {
                             clearInterval(_certTimer);
-                            _showCertPage();
+                            if (window._certPainted !== _certRaw) window.renderCertVerification(_certRaw);
+                        } else if (_certWait > 4000) {
+                            clearInterval(_certTimer);
+                            if (window._certPainted !== _certRaw) _paintBundleCert(_certRaw, false);
                         }
                     }, 50);
                 }
@@ -4631,19 +5359,6 @@ window.nachoQuizAnswer = function(btn, correct) {
         if (isMobile()) {
             document.getElementById('sidebar').classList.remove('open');
         }
-
-        // PROGRESSIVE DISCLOSURE TIER SYSTEM
-        var exploredCount = getExploredCount(); // Firestore-backed; max(visitedChannelsList, localStorage)
-        var visits = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.totalVisits || 0 : 0;
-        
-        // Admin Bypass Logic
-        var isAdmin = window._isAdminClaim === true;
-
-        var isFull = true;
-        var isExplorer = true;
-
-        // Forum and Marketplace are ALWAYS viewable — actions (post, list) require sign-in
-        // No more page-level lockdown
 
         // Learning Quests: fixed overlay — render on top of current page, don't wipe home
         if (id === 'learning-quests') {
@@ -4947,9 +5662,22 @@ window.nachoQuizAnswer = function(btn, correct) {
             if (typeof updateSidebarTiers === 'function') updateSidebarTiers();
         }
 
-        // Increment global channel visit counter
+        // Increment global channel visit counter.
+        // Community stats (#6): a player's first-ever open of a channel is already
+        // counted by the server trigger onUserChannelVisit, so the browser adds +1
+        // only for repeat opens. "First" is decided here, before onChannelOpen()
+        // adds this channel to the player's list. If we cannot tell (profile not
+        // loaded yet), skip the +1: a missed count is fine, a double count is not.
         try {
-            if (typeof db !== 'undefined' && typeof firebase !== 'undefined') {
+            var _csUser = (typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) ? auth.currentUser : null;
+            var _csProfile = (typeof currentUser !== 'undefined' && currentUser && !currentUser._isLocal) ? currentUser : null;
+            var _csRepeat = false;
+            if (_csUser && _csProfile && (!_csProfile.uid || _csProfile.uid === _csUser.uid)) {
+                var _csSeen = [];
+                if (Array.isArray(_csProfile.visitedChannelsList)) _csSeen = _csSeen.concat(_csProfile.visitedChannelsList);
+                _csRepeat = _csSeen.indexOf(id) !== -1;
+            }
+            if (_csRepeat && typeof db !== 'undefined' && typeof firebase !== 'undefined') {
                 db.collection('stats').doc('global').set({
                     channelVisits: firebase.firestore.FieldValue.increment(1)
                 }, { merge: true }).catch(function() {});
@@ -5074,8 +5802,8 @@ window.nachoQuizAnswer = function(btn, correct) {
         { id: '_monthlylb', title: '📆 Monthly Leaderboard', desc: 'Monthly XP rankings — top players this month', keywords: 'monthly leaderboard rank compete xp monthly top players month mXP', action: 'toggleLeaderboard();setTimeout(function(){var btns=document.querySelectorAll(\'.lb-period-btn\');if(btns[1])btns[1].click();},300)' },
         { id: '_community', title: '🌍 Community Challenge', desc: 'Weekly community-wide challenge — complete goals together to unlock SF speed boost for everyone', keywords: 'community challenge weekly goal progress collective team together quiz completions unlock boost satoshi favor speed', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'community\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},100)' },
         { id: '_gifts', title: '🎁 Gifts', desc: 'Spin the daily wheel for gifts, then open them for keys, locked ciphers, tickets, or XP', keywords: 'gift gifts send receive earn inventory spin wheel peer partnership reward open gifting daily award gift bag give present surprise box orange tickets cipher ciphers key keys decrypt decryption label puzzle unlock', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
-        { id: '_ciphers', title: '🔒 Locked ciphers', desc: 'Open a locked cipher with a key that has the same label. If an accepted peer sent the key, you both get the same prize and they see a reveal of what you won.', keywords: 'cipher ciphers decrypt decryption key label unlock B2 3A 7F puzzle peer send receive daily locked open inventory animation signature hex', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)' },
-        { id: '_keys', title: '🔑 Keys', desc: 'Send up to 3 labeled keys a day to each accepted peer. If a peer opens a cipher with your key, you both win the same prize and you see a reveal of what you won.', keywords: 'key keys send peer label cipher unlock daily bundle inventory spin wheel gift B2 3A 7F matching label hex', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)' },
+        { id: '_ciphers', title: '🔒 Locked ciphers', desc: 'Open a locked cipher with a key that has the same label. If an accepted peer sent the key, you both get the same prize and they see a reveal of what you won. Smaller sats wins are added to your cipher sats balance. Claim that balance from Inventory or Settings.', keywords: 'cipher ciphers decrypt decryption key label unlock B2 3A 7F puzzle peer send receive daily locked open inventory animation signature hex sats balance claim', action: 'if(window.openNookInventory){window.openNookInventory();}else{showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)}' },
+        { id: '_keys', title: '🔑 Keys', desc: 'Send up to 3 labeled keys a day to each accepted peer. If a peer opens a cipher with your key, you both win the same prize and you see a reveal of what you won.', keywords: 'key keys send peer label cipher unlock daily bundle inventory spin wheel gift B2 3A 7F matching label hex', action: 'if(window.openNookInventory){window.openNookInventory();}else{showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';window._nookSubTab=\'inventory\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},150)}' },
         { id: '_peers', title: '🧡 Peers', desc: 'Connect with other Bitcoiners, send them keys, and grow a partnership', keywords: 'peers peer connect partner partnership add friend request accept decline remove network community relationship channel open wumbo liquidity routing gifting exchange', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
         { id: '_partnership', title: '⚡ Partnership Levels', desc: 'Partnerships grow when you open a cipher with a key a peer sent you, from Opening Channel to Wumbo Channel', keywords: 'partnership level channel opening routing wumbo balanced liquidity adjusted fees peer xp reward unlock progress tier gifts exchanged level up earn', action: 'showSettings();setTimeout(function(){showSettingsPage(\'account\');setTimeout(function(){var p=document.getElementById(\'peersSectionContent\');if(p)p.style.display=\'block\';},300)},100)' },
         { id: '_giftbag', title: '🎒 Gift Bag', desc: 'A shop keepsake in Nacho\'s Nook. Gifts are opened right away, and keys and ciphers live in Inventory', keywords: 'gift bag upgrade inventory cap slots nook shop orange tickets buy capacity expand more gifts storage', action: 'showQuestHub();setTimeout(function(){window._questHubTab=\'nook\';if(typeof _renderQuestHubTab===\'function\')_renderQuestHubTab();},100)' },
@@ -5099,7 +5827,7 @@ window.nachoQuizAnswer = function(btn, correct) {
         { id: '_onlinestatus', title: '🟢 Online Status', desc: 'Show or hide whether you are online to other users', keywords: 'online status show hide presence invisible offline ghost privacy indicator green dot activity visible', action: "showSettings();setTimeout(function(){showSettingsPage('prefs')},100)" },
         { id: '_ticker', title: '₿ Price Ticker', desc: 'Toggle the live Bitcoin price ticker banner', keywords: 'price ticker bitcoin live btc usd price display toggle show hide banner top bar feed rate real time', action: "showSettings();setTimeout(function(){showSettingsPage('prefs')},100)" },
         { id: '_nachoprefs', title: '🧭 Nacho Mascot Settings', desc: 'Show/hide Nacho, toggle sounds, set friendship level display', keywords: 'nacho mascot show hide deer sounds toggle friendship level mute quiet prefs preferences', action: "showSettings();setTimeout(function(){showSettingsPage('prefs')},100)" },
-        { id: '_experiencemode', title: '🌱 Experience Mode', desc: 'Set your experience level — Guided Intro, Quieter Experience, or Maximalist mode', keywords: 'experience mode beginner intermediate advanced guided intro quiet maximalist simplified clean minimal reduce clutter bitcoin level setup onboarding', action: "showSettings();setTimeout(function(){showSettingsPage('prefs')},100)" },
+        { id: '_experiencemode', title: '🎛️ Experience Mode', desc: 'Choose how much you see — Lite, Guided, Balanced, or Everything', keywords: 'experience mode lite beginner intermediate advanced guided balanced everything quiet maximalist simplified clean minimal reduce clutter bitcoin level setup onboarding', action: "showSettings();setTimeout(function(){showSettingsPage('prefs')},100)" },
 
         // ── Account / Profile ─────────────────────────────────────────────────
         { id: '_username', title: '✏️ Change Username', desc: 'Update your display name and username', keywords: 'username change update edit name display profile handle alias rename identity', action: "showSettings();setTimeout(function(){showSettingsPage('account')},100)" },
@@ -5539,10 +6267,27 @@ window.nachoQuizAnswer = function(btn, correct) {
     // Daily featured channel
     (function() {
         const keys = Object.keys(CHANNELS);
-        // Use day of year as seed for deterministic daily rotation
-        const now = new Date();
-        const dayOfYear = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 86400000);
-        const dailyKey = keys[dayOfYear % keys.length];
+        // Same server day (5 AM UTC offset) and rotation as explore-topic.js and
+        // functions/src/exploreTopic.js, so the card shows the channel that earns
+        // the Explore credit. The device's local date is not used.
+        // explore-topic.js loads after the bundle, so reuse its helper only when
+        // it is already there; otherwise compute the same way here.
+        let dailyKey = '';
+        if (typeof window._exploreTopicChannel === 'function') {
+            try { dailyKey = window._exploreTopicChannel() || ''; } catch (e) { dailyKey = ''; }
+        }
+        if (!dailyKey || keys.indexOf(dailyKey) === -1) {
+            let day = '';
+            try { if (typeof window.getDailyKey === 'function') day = window.getDailyKey(); } catch (e) {}
+            if (!day) day = new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(day || ''));
+            let n = 0;
+            if (m) {
+                const y = Number(m[1]);
+                n = Math.round((Date.UTC(y, Number(m[2]) - 1, Number(m[3])) - Date.UTC(y, 0, 0)) / 86400000);
+            }
+            dailyKey = (n && keys.length) ? keys[n % keys.length] : '';
+        }
         const ch = CHANNELS[dailyKey];
         window._channelOfTheDay = dailyKey;
         if (ch) {
@@ -5603,85 +6348,13 @@ window.nachoQuizAnswer = function(btn, correct) {
 
     window.toggleAppsMenu = function(e) {
         if (e) e.stopPropagation();
-        // Remove existing menu so it rebuilds with current tier state
-        var oldMenu = document.getElementById('appsMenu');
-        if (oldMenu && oldMenu.style.display === 'block') { oldMenu.style.display = 'none'; return; }
-        if (oldMenu) oldMenu.remove();
-
-        // Check tier status
-        var _exploredN = getExploredCount(); // Firestore-backed; max(visitedChannelsList, localStorage)
-        var _vis = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.totalVisits || 0 : 0;
-        var _aAuth = (typeof auth !== 'undefined') ? auth : null;
-        var _aCu = _aAuth && _aAuth.currentUser;
-        var _isAdmin = window._isAdminClaim === true;
-        var _obP = (typeof getOnboardingProfile === 'function') ? getOnboardingProfile() : null;
-        var _isAdv = _obP && (_obP.level === 'advanced' || _obP.level === 'full');
-        var _isFull = _isAdv || _isAdmin || (_aCu && !_aCu.isAnonymous) || (_vis >= 10 || _exploredN >= 10);
-        var _isCommunity = _isFull || (_vis >= 5 || _exploredN >= 5);
-        var _isExplorer = _isCommunity || (_vis >= 3 || _exploredN >= 3);
-
-        var btnBase = 'padding:15px;background:var(--card-bg);border:1px solid var(--border);border-radius:16px;color:var(--text);font-size:0.85rem;font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;transition:0.2s;';
-        var btnLocked = btnBase + 'opacity:0.65;filter:grayscale(0.8);cursor:help;';
-
-        var _appTooltips = {
-            'Nacho Mode': 'AI Bitcoin tutor — ask anything, take quizzes, learn by chatting',
-            'Proof of Play': 'Bitcoin gaming hub — Arcade, trivia & PVP battles',
-            'Pleb Talk': 'Community forum — discuss Bitcoin topics with fellow stackers',
-            'Lightning Mart': 'Peer-to-peer marketplace — buy & sell goods for sats',
-            'IRL Sync': 'Find or host local Bitcoin meetups near you',
-            'Bitcoin Beats': 'Community music player — Bitcoin-themed tracks & beats',
-            'Timechain TV': '21 channels of Bitcoin video — free-to-air, always on',
-            'Proof of Walk': 'Earn XP for real-world steps — connect Strava to stack sats (temporarily disabled)'
-        };
-        function appBtn(emoji, label, action, locked, lockMsg) {
-            var tip = _appTooltips[label] || label;
-if (locked) {
-                return '<button onclick="event.preventDefault();event.stopPropagation();if(typeof showToast===\'function\')showToast(\'' + lockMsg.replace(/[\\'"]/g, "") + '\')" title="' + tip + '" data-tooltip="' + tip + '" style="' + btnLocked + '" class="app-menu-item">' +
-                    '<span style="font-size:1.8rem;">' + emoji + '</span><span style="text-align:center;">🔒 ' + label + '</span><span style="font-size:0.67rem;font-weight:400;color:rgba(255,255,255,0.65);line-height:1.3;text-align:center;white-space:normal;max-width:100%;">' + tip + '</span></button>';
-            }
-            return '<button onclick="var _m=document.getElementById(\'appsMenu\');if(_m)_m.style.display=\'none\';' + action + '" title="' + tip + '" data-tooltip="' + tip + '" style="' + btnBase + '" class="app-menu-item">' +
-                '<span style="font-size:1.8rem;">' + emoji + '</span><span style="text-align:center;">' + label + '</span><span style="font-size:0.67rem;font-weight:400;color:rgba(255,255,255,0.4);line-height:1.3;text-align:center;white-space:normal;max-width:100%;">' + tip + '</span></button>';
+        // Mobile Explore Apps is built from features.registry.js BQ_EXPLORE_APPS.
+        if (typeof window.openMobileExploreApps === 'function') {
+            window.openMobileExploreApps();
+            return;
         }
-
-        var beatsLock = false;
-        var forumLock = !_isExplorer;
-        var irlLock = !_isCommunity;
-        var marketLock = !_isFull;
-        var beatsMsg = '🔒 Visit ' + Math.max(0, 3 - _exploredN) + ' more topics to unlock Bitcoin Beats!';
-        var forumMsg = '🔒 Visit ' + Math.max(0, 3 - _exploredN) + ' more topics to unlock Pleb Talk!';
-        var irlMsg = '🔒 Explore ' + Math.max(0, 5 - _exploredN) + ' more topics to unlock IRL Sync!';
-        var marketMsg = '🔒 Explore ' + Math.max(0, 10 - _exploredN) + ' more topics or sign in to unlock Lightning Mart!';
-
-        var html = '<div id="appsMenu" style="display:none;position:fixed;bottom:var(--above-fab, 80px);left:50%;transform:translateX(-50%);width:92%;max-width:360px;background:var(--bg-side,#141425);border:1px solid var(--border);border-radius:24px;padding:16px;z-index:100001;box-shadow:0 20px 50px rgba(0,0,0,0.6);backdrop-filter:blur(10px);">' +
-            '<div style="font-size:0.7rem;color:var(--text-faint);text-transform:uppercase;font-weight:800;letter-spacing:1px;margin-bottom:12px;text-align:center;">Explore</div>' +
-            '<div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">' +
-                (function() {
-                    var _em = (typeof window.getExperienceMode === 'function' && window.getExperienceMode()) || 'advanced';
-                    var _all = [
-                        appBtn('🦌', 'Nacho Mode', 'enterNachoMode()', false),
-                        _em !== 'beginner' ? appBtn('🕹️', 'Proof of Play', "if(typeof enterProofOfPlay==='function'){enterProofOfPlay();}else{var _s=document.createElement('script');_s.src='proof-of-play.js?v=20260609_pop';_s.onload=function(){if(typeof enterProofOfPlay==='function')enterProofOfPlay();};document.head.appendChild(_s);}", false) : '',
-                        _em !== 'beginner' ? appBtn('🗣️', 'Pleb Talk', "go('forum')", forumLock, forumMsg) : '',
-                        _em !== 'beginner' ? appBtn('⚡', 'Lightning Mart', "go('marketplace')", marketLock, marketMsg) : '',
-                        _em !== 'beginner' ? appBtn('🤝', 'IRL Sync', "go('irl-sync')", irlLock, irlMsg) : '',
-                        _em !== 'beginner' ? appBtn('🎵', 'Bitcoin Beats', "go('bitcoin-beats')", beatsLock, beatsMsg) : '',
-                        appBtn('📺', 'Timechain TV', "go('timechain-tv')", false),
-                        _em !== 'beginner' ? appBtn('👟', 'Proof of Walk', "if(typeof showToast==='function')showToast('🚧 Proof of Walk is temporarily disabled — check back soon!')", false) : '',
-                        appBtn('🤖', 'AI Tools', "if(typeof toggleAITools==='function')toggleAITools()", false),
-                        appBtn('📊', 'Metrics', "if(typeof toggleDashboard==='function')toggleDashboard()", false),
-                        appBtn('🏆', 'Leaderboard', "if(typeof toggleLeaderboard==='function')toggleLeaderboard()", false)
-                    ];
-                    return _all.join('');
-                })() +
-            '</div></div>';
-        document.body.insertAdjacentHTML('beforeend', html);
-        var menu = document.getElementById('appsMenu');
-        document.addEventListener('click', function closeApps(clickEv) {
-            if (menu.style.display === 'block' && !menu.contains(clickEv.target)) {
-                menu.style.display = 'none';
-            }
-        });
-        menu.style.display = 'block';
-        if (typeof playSound === 'function') playSound('pop');
+        var oldMenu = document.getElementById('appsMenu');
+        if (oldMenu) oldMenu.remove();
     };
 
     window.showProofOfWalk = function() {
@@ -5711,11 +6384,22 @@ if (locked) {
         var menu = document.getElementById(id);
         if (!menu) return;
         var isVisible = menu.style.display === 'flex' || menu.style.display === 'grid' || menu.style.display === 'block';
-        
+        var toggleIds = { homeLearnMenu: 'homeLearnBtn', homeAppsMenu: 'homeAppsBtn' };
+        var toggle = toggleIds[id] ? document.getElementById(toggleIds[id]) : null;
+
         // Use inline-style directly to track state for simplicity in this build
         if (isVisible) {
             menu.style.display = 'none';
+            if (id === 'homeLearnMenu') {
+                menu.setAttribute('data-learn-view', 'root');
+                if (typeof window.renderDesktopLearnMenu === 'function') window.renderDesktopLearnMenu('root');
+            }
+            if (toggle) toggle.setAttribute('aria-expanded', 'false');
         } else {
+            if (id === 'homeLearnMenu') {
+                menu.setAttribute('data-learn-view', 'root');
+                if (typeof window.renderDesktopLearnMenu === 'function') window.renderDesktopLearnMenu('root');
+            }
             if (id.includes('Flash')) {
                 menu.style.display = 'flex';
             } else if (id.includes('homeAppsMenu')) {
@@ -5724,6 +6408,7 @@ if (locked) {
                 menu.style.display = 'flex';
                 menu.style.flexDirection = 'column';
             }
+            if (toggle) toggle.setAttribute('aria-expanded', 'true');
             if (typeof playSound === 'function') playSound('pop');
         }
     };
@@ -5760,6 +6445,20 @@ if (locked) {
         }
 
         window.addEventListener('popstate', function(e) {
+            // Gifting layers (Inventory sheet, cipher window, key/peer pickers,
+            // claim window) manage their own history. A popstate from gifting
+            // closing its own layer, or a real Back that only closes the top
+            // gifting layer, must not navigate or close chat or other overlays.
+            var _gNow = Date.now();
+            if (window._btcAppIgnoreGiftingPopUntil) {
+                var _gSelf = _gNow <= window._btcAppIgnoreGiftingPopUntil;
+                window._btcAppIgnoreGiftingPopUntil = 0;
+                if (_gSelf) return;
+            }
+            if (window._btcGiftingBackClosedUntil && _gNow <= window._btcGiftingBackClosedUntil) return;
+            if (document.getElementById('decryptCipherOverlay') || document.getElementById('cipherClaimOverlay') ||
+                document.getElementById('peerPickerOverlay') || document.getElementById('keyPickerOverlay') ||
+                document.getElementById('inventorySheetOverlay')) return;
             var state = e.state || {};
             var hash = location.hash.slice(1);
             // Also check clean URL paths
@@ -6058,7 +6757,7 @@ if (locked) {
     // First-load and in-app deep links. fromPopState-style openers keep the hash.
     window.bqOpenForumPost = function(postId) {
         var id = String(postId || '');
-        if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) return false;
+        if (!/^[A-Za-z0-9_-]{1,256}$/.test(id)) return false;
         _showAppShell();
         try { history.replaceState({ channel: 'forum', forumPost: id }, '', '#forum/post/' + id); } catch (e) {}
         _openWhenReady(function() {
@@ -6123,6 +6822,7 @@ if (locked) {
                 if (typeof window.bqOpenMarketListing === 'function' && window.bqOpenMarketListing(_mlId)) return;
                 return;
             }
+            if (typeof window.miniAppConsumeHash === 'function' && window.miniAppConsumeHash(hash)) return;
 
             var _topicDeep = hash.match(/^topic=([A-Za-z0-9_-]+)&post=([A-Za-z0-9_-]+)&i=(\d+)&h=([a-z0-9]{8})$/)
                 || hash.match(/^topic\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/(\d+)\/([a-z0-9]{8})$/)
@@ -6189,7 +6889,7 @@ if (locked) {
                     if (!window._popScriptLoading) {
                         window._popScriptLoading = true;
                         var _popS = document.createElement('script');
-                        _popS.src = 'proof-of-play.js?v=20260609_pop';
+                        _popS.src = 'proof-of-play.js?v=20261119_v2682';
                         _popS.onload = function() { window._popScriptLoading = false; };
                         document.head.appendChild(_popS);
                     }
@@ -6344,24 +7044,91 @@ if (typeof loadTweetEmbed !== 'undefined') window.loadTweetEmbed = loadTweetEmbe
 })();
 
 // ---- Spin Wheel Sound (Web Audio API — no external files needed) ----
+// The wheel used its own context, created lazily on the first tick inside
+// requestAnimationFrame (not a tap) and never resumed. Safari and iOS keep such a
+// context suspended, and any browser suspends it after the device sleeps, so the
+// spin went silent. The gain was also set through .value before an exponential
+// ramp, which WebKit ramps from time 0, so each tick faded out before it began.
+// Now: one shared context, unlocked in the SPIN tap, resumed before each sound,
+// with scheduled gain that follows the player's sound on/off and volume.
 window._spinSoundCtx = null;
-window.playSpinTick = function() {
-    if (localStorage.getItem('btc_audio') === 'false') return;
-    if (document.hidden) return; // Don't play when minimized
+window._spinSoundAllowed = function() {
     try {
-        if (!window._spinSoundCtx) window._spinSoundCtx = new (window.AudioContext || window.webkitAudioContext)();
-        var ctx = window._spinSoundCtx;
+        if (window.audioEnabled === false) return false;
+        if (localStorage.getItem('btc_audio') === 'false') return false;
+        if (typeof window.audioVolume === 'number' && isFinite(window.audioVolume) && window.audioVolume <= 0) return false;
+    } catch (e) {}
+    if (document.hidden) return false; // Don't play when minimized
+    return true;
+};
+window._spinSoundGain = function(base) {
+    var v = (typeof window.audioVolume === 'number' && isFinite(window.audioVolume)) ? window.audioVolume : 0.5;
+    var g = base * (v / 0.5);
+    return Math.max(base * 0.25, Math.min(base * 2, g));
+};
+window._spinAudioContext = function() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    var ctx = window._spinSoundCtx || window._sharedAudioCtx || null;
+    if (!ctx || ctx.state === 'closed') {
+        try { ctx = new AC(); } catch (e) { return null; }
+    }
+    window._spinSoundCtx = ctx;
+    if (!window._sharedAudioCtx || window._sharedAudioCtx.state === 'closed') window._sharedAudioCtx = ctx;
+    if (ctx.state !== 'running' && typeof ctx.resume === 'function') {
+        try { var p = ctx.resume(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+    }
+    return ctx;
+};
+// Call from a tap. Creating/resuming here is what lets later ticks play.
+window.unlockSpinAudio = function() {
+    if (!window._spinSoundAllowed()) return null;
+    var ctx = window._spinAudioContext();
+    if (!ctx) return null;
+    try {
+        // A silent one-sample buffer finishes the unlock on iOS Safari.
+        var buf = ctx.createBuffer(1, 1, 22050);
+        var src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+    } catch (e) {}
+    return ctx;
+};
+window._spinWithAudio = function(fn, maxWaitMs) {
+    var ctx = window._spinAudioContext();
+    if (!ctx) return;
+    var startedAt = Date.now();
+    function run() {
+        if (!ctx || ctx.state === 'closed') return;
+        if (maxWaitMs && (Date.now() - startedAt) > maxWaitMs) return;
+        try { fn(ctx); } catch (e) {}
+    }
+    if (ctx.state === 'running') { run(); return; }
+    if (typeof ctx.resume === 'function') {
+        try {
+            var p = ctx.resume();
+            if (ctx.state === 'running') { run(); return; }
+            if (p && typeof p.then === 'function') { p.then(run, function() {}); return; }
+        } catch (e) {}
+    }
+    run();
+};
+window.playSpinTick = function() {
+    if (!window._spinSoundAllowed()) return;
+    window._spinWithAudio(function(ctx) {
+        var t = ctx.currentTime;
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.frequency.value = 800 + Math.random() * 400;
         osc.type = 'triangle';
-        gain.gain.value = 0.08;
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
-        osc.start(ctx.currentTime);
-        osc.stop(ctx.currentTime + 0.08);
-    } catch(e) {}
+        gain.gain.setValueAtTime(window._spinSoundGain(0.08), t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        osc.start(t);
+        osc.stop(t + 0.08);
+    }, 250);
 };
 
 // =============================================
@@ -6434,27 +7201,40 @@ window._tctvStopTracker = function() {
 // AUDIT FIX: SEO & Dynamic Metadata (Phil request 2026-04-13)
 // Updates canonical links, titles, and descriptions for better Google indexing.
 // =============================================
+window.HOME_SEO_TITLE = 'Bitcoin Quest: A Free Game to Learn Bitcoin';
+window.HOME_SEO_DESC = 'Free Bitcoin lessons, quizzes, and an AI tutor in your browser. Education stays free. Optional small Lightning sats are for adults 18+ only, with published caps.';
+window.HOME_SEO_SOCIAL = 'Bitcoin Quest is a free game-school in your browser, run by 603BTC LLC. Education stays free. Small Lightning sats are optional, for adults 18+ only, and capped.';
+
+window._setSeoMeta = function(attr, key, value) {
+    var el = document.querySelector('meta[' + attr + '="' + key + '"]');
+    if (el && value) el.setAttribute('content', value);
+};
+
 window._updateSEO = function(id, title, desc) {
     if (!id) return;
-    
-    // 1. Update Title
-    var baseTitle = 'Bitcoin Education Archive';
-    document.title = (title ? title + ' | ' : '') + baseTitle;
-    
+    var isHome = (id === 'home' || id === '/');
+
+    // 1. Update Title and (on home) restore the crawlable tags Google renders after JS.
+    if (isHome) {
+        document.title = window.HOME_SEO_TITLE;
+        window._setSeoMeta('name', 'description', window.HOME_SEO_DESC);
+        window._setSeoMeta('property', 'og:title', window.HOME_SEO_TITLE);
+        window._setSeoMeta('property', 'og:description', window.HOME_SEO_SOCIAL);
+        window._setSeoMeta('name', 'twitter:title', window.HOME_SEO_TITLE);
+        window._setSeoMeta('name', 'twitter:description', window.HOME_SEO_SOCIAL);
+    } else {
+        document.title = (title ? title + ' | ' : '') + 'Bitcoin Quest';
+        if (desc) window._setSeoMeta('name', 'description', String(desc).substring(0, 160));
+    }
+
     // 2. Update Canonical URL
     var canonical = document.querySelector('link[rel="canonical"]');
     if (canonical) {
-        var path = (id === 'home' || id === '/') ? '' : '/app/' + id;
+        var path = isHome ? '' : '/app/' + id;
         canonical.setAttribute('href', 'https://bitcoineducation.quest' + path);
     }
-    
-    // 3. Update Meta Description
-    var metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc && desc) {
-        metaDesc.setAttribute('content', desc.substring(0, 160));
-    }
-    
-    // 4. Update URL if not already correct (avoid loops)
+
+    // 3. Update URL if not already correct (avoid loops)
     var targetUrl = window._cleanUrl(id);
     if (!window.location.href.includes(targetUrl)) {
         history.replaceState({ channel: id }, '', targetUrl);
@@ -6462,11 +7242,10 @@ window._updateSEO = function(id, title, desc) {
 };
 
 window.playSpinWin = function() {
-    if (localStorage.getItem('btc_audio') === 'false') return;
-    if (document.hidden) return;
-    try {
-        if (!window._spinSoundCtx) window._spinSoundCtx = new (window.AudioContext || window.webkitAudioContext)();
-        var ctx = window._spinSoundCtx;
+    if (!window._spinSoundAllowed()) return;
+    var play = function(ctx) {
+        var t0 = ctx.currentTime;
+        var level = window._spinSoundGain(0.1);
         [523, 659, 784, 1047].forEach(function(freq, i) {
             var osc = ctx.createOscillator();
             var gain = ctx.createGain();
@@ -6474,12 +7253,20 @@ window.playSpinWin = function() {
             gain.connect(ctx.destination);
             osc.frequency.value = freq;
             osc.type = 'sine';
-            gain.gain.value = 0.1;
-            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15 * (i + 1) + 0.3);
-            osc.start(ctx.currentTime + 0.15 * i);
-            osc.stop(ctx.currentTime + 0.15 * (i + 1) + 0.3);
+            var at = t0 + 0.15 * i;
+            gain.gain.setValueAtTime(level, at);
+            gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.15 * (i + 1) + 0.3);
+            osc.start(at);
+            osc.stop(t0 + 0.15 * (i + 1) + 0.3);
         });
-    } catch(e) {}
+    };
+    if (typeof window._spinWithAudio === 'function') window._spinWithAudio(play, 1000);
+    else {
+        try {
+            var ctx = window._spinAudioContext();
+            if (ctx) play(ctx);
+        } catch(e) {}
+    }
 };
 
 // ================================================================
@@ -6497,7 +7284,8 @@ window.toggleAITools = function() {
         panel.style.cssText = 'position:fixed;bottom:0;left:0;right:0;z-index:250000;background:var(--bg,#0a0a0f);border-top:2px solid var(--accent,#f7931a);border-radius:16px 16px 0 0;transform:translateY(100%);transition:transform 0.3s ease;box-shadow:0 -10px 40px rgba(0,0,0,0.6);';
         panel.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">' +
             '<div style="display:flex;align-items:center;gap:8px;"><span style="font-size:1.2rem;">🤖</span><span style="color:var(--heading);font-weight:800;font-size:0.95rem;">AI Tools</span><span style="color:var(--text-faint);font-size:0.7rem;">powered by PPQ</span></div>' +
-            '<button onclick="toggleAITools()" style="padding:6px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;">▼ Minimize</button>' +
+            '<button type="button" id="aiShareBtn" data-mini-share="ai" onclick="if(window.miniAppShare)miniAppShare(\'ai\')" style="min-width:44px;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid rgba(247,147,26,0.55);background:#1a120b;color:#fff;font-weight:700;cursor:pointer;font-family:inherit;">Share</button>' +
+            '<button onclick="toggleAITools()" style="min-width:44px;min-height:44px;padding:6px 12px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-muted);font-size:0.8rem;font-weight:600;cursor:pointer;font-family:inherit;">▼ Minimize</button>' +
             '</div>' +
             '<iframe src="https://ppq.ai/invite/needcreations" style="width:100%;height:70vh;border:none;background:#000;"></iframe>';
         document.body.appendChild(panel);

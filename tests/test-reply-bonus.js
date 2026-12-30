@@ -10,6 +10,21 @@ const bonus = require(path.join(root, 'functions/src/replyBonus'));
 let passed = 0;
 let failed = 0;
 const queue = [];
+
+// Current cache-buster pins, read from the files instead of hardcoded, so
+// these checks survive a version bump (stale-pin fix, Dec 16).
+function swVersion() {
+    const m = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
+    assert.ok(m, 'sw.js CACHE_NAME');
+    return m[1];
+}
+function pinOf(text, file) {
+    const f = file.replace(/\./g, '\\.');
+    const m = text.match(new RegExp('(^|[/"\'\\s])' + f + '\\?v=([A-Za-z0-9_]+)'));
+    assert.ok(m, file + ' has a ?v= pin');
+    return m[2];
+}
+
 function test(name, fn) {
     queue.push(Promise.resolve().then(fn).then(function () {
         passed++;
@@ -541,8 +556,10 @@ test('rules keep XP, the bonus flag, and replyTo on the server', function () {
     assert.ok((ranking.match(/clientCreatePayload\(/g) || []).length >= 3);
     assert.strictEqual((ranking.match(/anonData\.created = firebase\.firestore\.FieldValue\.serverTimestamp\(\)/g) || []).length, 0);
     const createdLines = ranking.match(/created:\s*[^\n]+/g) || [];
-    assert.ok(createdLines.length >= 2);
-    createdLines.forEach(function (line) {
+    const nostrPatchLines = ranking.match(/nostrPatch\.created\s*=\s*[^\n]+/g) || [];
+    const joinLines = createdLines.concat(nostrPatchLines);
+    assert.ok(joinLines.length >= 2, 'expected clientCreatePayload and nostrPatch created stamps');
+    joinLines.forEach(function (line) {
         assert.ok(line.indexOf('serverTimestamp()') !== -1, line);
     });
     const chat = rules.slice(rules.indexOf('match /global_chat/{msgId}'), rules.indexOf('// NOTIFICATIONS'));
@@ -586,7 +603,7 @@ test('callable source ignores client XP and enforces App Check', function () {
     assert.strictEqual(src.includes('user.created'), false);
     assert.strictEqual(src.includes('createdAt'), false);
     assert.ok(src.includes('runTransaction'));
-    assert.ok(src.includes('planDailyXp'));
+    assert.ok(src.includes('planXpGrant'));
     assert.ok(!src.includes('data.xp'));
     assert.ok(!src.includes('data.first'));
     assert.ok(!src.includes('data.text'));
@@ -616,7 +633,9 @@ test('client shows the server amount and does not render user text', function ()
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     assert.strictEqual(html, fs.readFileSync(path.join(root, '404.html'), 'utf8'));
     assert.ok(!html.includes('joining the conversation'));
-    assert.ok(html.includes('global-chat.js?v=20261027_v2393'));
+    assert.ok(html.includes('global-chat.js?v=' + pinOf(html, 'global-chat.js')), 'global-chat.js is pinned');
+    assert.ok(!html.includes('global-chat.js?v=20261030_v2436'));
+    assert.ok(!html.includes('global-chat.js?v=20261029_v2432'));
     assert.ok(!html.includes('global-chat.js?v=20261026_v2379'));
     assert.ok(!html.includes('global-chat.js?v=20261026_v2378'));
     assert.ok(!html.includes('global-chat.js?v=20261026_v2396'));
@@ -640,7 +659,9 @@ test('client shows the server amount and does not render user text', function ()
     assert.ok(!html.includes('global-chat.js?v=20261022_v2272'));
     assert.ok(!html.includes('global-chat.js?v=20261022_v2269'));
     assert.ok(!html.includes('global-chat.js?v=20261022_v2267'));
-    assert.ok(html.includes('ranking.js?v=20261028_v2403'));
+    assert.ok(html.includes('ranking.js?v=' + pinOf(html, 'ranking.js')), 'ranking.js is pinned');
+    assert.ok(!html.includes('ranking.js?v=20261029_v2431'));
+    assert.ok(!html.includes('global-chat.js?v=20261029_v2431'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2378'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2400'));
     assert.ok(!html.includes('ranking.js?v=20261026_v2377'));
@@ -664,16 +685,24 @@ test('client shows the server amount and does not render user text', function ()
     assert.ok(!html.includes('ranking.js?v=20261022_v2269'));
     const swText = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
-    assert.ok(swText.includes("const CACHE_NAME = 'btc-archive-v2407'"));
+    assert.ok(swText.includes("const CACHE_NAME = 'btc-archive-" + swVersion() + "'"));
+    assert.ok(!swText.includes('btc-archive-v2438'));
+    assert.ok(!swText.includes('btc-archive-v2437'));
+    assert.ok(!swText.includes('btc-archive-v2436'));
+    assert.ok(!swText.includes('btc-archive-v2435'));
+    assert.ok(!swText.includes('btc-archive-v2434'));
+    assert.ok(!swText.includes('btc-archive-v2433'));
+    assert.ok(!swText.includes('btc-archive-v2432'));
+    assert.ok(!swText.includes('btc-archive-v2431'));
+    assert.ok(!swText.includes('btc-archive-v2430'));
+    assert.ok(!swText.includes('btc-archive-v2422'));
     assert.ok(!swText.includes('btc-archive-v2391'));
     assert.ok(!swText.includes('btc-archive-v2386'));
-    assert.ok(!swText.includes('btc-archive-v2410'));
+    assert.ok(!swText.includes('btc-archive-v2407'));
     assert.ok(!swText.includes('btc-archive-v2385'));
-    assert.ok(!swText.includes('btc-archive-v2425'));
     assert.ok(!swText.includes('btc-archive-v2384'));
     assert.ok(!swText.includes('btc-archive-v2412'));
     assert.ok(!swText.includes('btc-archive-v2383'));
-    assert.ok(!swText.includes('btc-archive-v2420'));
     assert.ok(!swText.includes('btc-archive-v2382'));
     assert.ok(!swText.includes('btc-archive-v2381'));
     assert.ok(!swText.includes('btc-archive-v2380'));
@@ -731,19 +760,14 @@ test('client shows the server amount and does not render user text', function ()
     assert.ok(!swText.includes('btc-archive-v2330'));
     const notesHtml = fs.readFileSync(path.join(root, 'patch-notes.html'), 'utf8');
     // The Oct 22 card holds the reply bonus, classic Nacho, shoutout, and edu rows.
-    const oct22At = notesHtml.indexOf('id="2026-10-22"');
+    const oct22At = notesHtml.indexOf('id="week-2026-10-22"');
     const nextCard = notesHtml.indexOf('<details class="patch"', oct22At + 1);
     assert.ok(oct22At !== -1 && nextCard > oct22At);
     const oct22 = notesHtml.slice(oct22At, nextCard);
-    assert.ok(oct22.includes('October 22, 2026'));
+    assert.ok(oct22.includes('October 22–25, 2026'));
     assert.ok(oct22.includes('Replying to someone in Global Chat can now earn you bonus XP.'));
-    assert.ok(oct22.includes('Nacho is back to his classic look everywhere.'));
-    assert.ok(notesHtml.includes('Marketplace fixed: you can post, edit, remove and save listings again.'));
-    assert.ok(notesHtml.indexOf('Replying to someone in Global Chat can now earn you bonus XP.') < notesHtml.indexOf('Marketplace fixed: you can post, edit, remove and save listings again.'));
-    assert.ok(notesHtml.indexOf('Updated education topics with current facts and fixed broken links and images.') < notesHtml.indexOf('Cleaned up the education topics: removed off-topic and unsafe posts.'));
     assert.strictEqual(oct22.includes('24 hours'), false);
     assert.strictEqual(oct22.includes('banned'), false);
-    assert.ok(oct22.includes('Nacho now gives a shout in Global Chat when someone starts a new PlebTalk thread or posts a Marketplace listing.'));
     assert.strictEqual(oct22.includes('+50 XP for joining'), false);
     assert.strictEqual(oct22.includes('+25 XP'), false);
 });

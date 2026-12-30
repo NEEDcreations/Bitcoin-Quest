@@ -42,7 +42,7 @@ function loadFns(src, names, extra) {
 }
 
 const TAG = 'Learn Bitcoin and earn sats on Bitcoin Quest 👇';
-const NOTE = 'A share post now carries one link, your referral link, and the tagline no longer repeats the site name.';
+const NOTE = 'A share post carries one link, your referral link, and the tagline no longer repeats the site name.';
 
 test('streak, badge, and the other cards post one referral link', () => {
     assert.strictEqual(share.CTA, 'Learn Bitcoin and earn sats at bitcoineducation.quest');
@@ -89,6 +89,8 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     vm.runInContext(read('shareable-certs.js'), certCtx);
     const certOn = certCtx.certShareText('Scholar', 'CERT-ABC12', 'abc12345');
     assert.strictEqual(linkCount(certOn), 1);
+    assert.ok(certOn.includes('@BTCedu_app'));
+    assert.strictEqual(certOn.includes('@BTCeduArchive'), false);
     assert.ok(certOn.includes('https://bitcoineducation.quest/?ref=abc12345#cert/CERT-ABC12'));
     assert.ok(certOn.includes(TAG));
     const certOff = certCtx.certShareText('Scholar', 'CERT-ABC12', '');
@@ -109,6 +111,13 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     assert.strictEqual(linkCount(inviteOn.text + '\n' + inviteOn.url), 1);
     assert.strictEqual(inviteOn.url, 'https://bitcoineducation.quest/?ref=abc12345');
     assert.strictEqual('url' in inviteOn && inviteOn.text.includes('http'), false);
+    assert.strictEqual(inviteOn.title, 'Bitcoin Quest');
+    assert.strictEqual(inviteOn.text, 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.');
+    assert.strictEqual(inviteOff.title, 'Bitcoin Quest');
+    assert.strictEqual(inviteOff.text, inviteOn.text);
+    assert.ok(!inviteOn.text.includes('ticket'));
+    assert.ok(!inviteOn.text.includes('2,140'));
+    assert.ok(!inviteOn.text.includes('XP'));
 
     const badges = loadFns(read('badges.js'), ['badgeShareLink', 'badgeShareLead', 'badgeShareText', 'badgeShareCopy'], {
         shareHomeUrl: function () { return 'https://bitcoineducation.quest/?ref=abc12345'; }
@@ -133,7 +142,7 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     const nachoOff = app.nachoSharePayload('Blocks are scarce.', '');
     assert.strictEqual(linkCount(nachoOff.text), 1);
     assert.ok(nachoOff.text.endsWith('\nhttps://bitcoineducation.quest'));
-    const channelText = 'Mining — Bitcoin Education Archive';
+    const channelText = 'Mining — Bitcoin Quest';
     const channelOn = tickets.shareDeepUrl('https://bitcoineducation.quest/#mining', 'abc12345');
     assert.strictEqual(linkCount(channelText), 0);
     assert.strictEqual(linkCount(app.shareNote(channelText, channelOn)), 1);
@@ -149,12 +158,15 @@ test('certificate, invite, badge celebration, Nacho, channel, beats, and PVP pos
     assert.strictEqual(linkCount(beatText), 0);
     assert.strictEqual(linkCount(beatText + '\n' + beatUrl), 1);
     const beatsSrc = read('beats.js');
-    assert.ok(beatsSrc.includes("var text = '🎸 Listen to \"' + shown + '\" on Bitcoin Beats!';"));
+    assert.ok(beatsSrc.includes("window.miniAppShare('beats'"));
+    const trackShare = beatsSrc.slice(beatsSrc.indexOf('window.beatsShareTrack'), beatsSrc.indexOf('window.beatsShareTrack') + 800);
+    assert.strictEqual(trackShare.includes('navigator.share'), false);
     assert.strictEqual(beatsSrc.includes("on Bitcoin Beats!\\n' + url"), false);
 
     const pvp = read('pvp.js');
-    const pvpText = 'Challenge me to a Bitcoin trivia battle right now! ⚔️';
-    assert.ok(pvp.includes("text:'" + pvpText + "'"));
+    const pvpText = "I'm in a Bitcoin trivia battle on Bitcoin Quest! Check it out!";
+    assert.ok(pvp.includes('data-mini-share="pvp"'));
+    assert.strictEqual(pvp.includes('navigator.share'), false);
     assert.ok(pvp.includes("var base = 'https://bitcoineducation.quest/#pvp';"));
     assert.ok(pvp.includes('function pvpShareUrl()'));
     const pvpUrl = tickets.shareDeepUrl('https://bitcoineducation.quest/#pvp', 's2rP0nRE');
@@ -216,7 +228,7 @@ test('Nacho quotes drop other links, channel shares read the ref at click, and P
     const after = channel.channelShareParts('mining');
     assert.strictEqual(before.url, 'https://bitcoineducation.quest/#mining');
     assert.strictEqual(after.url, 'https://bitcoineducation.quest/?ref=abc12345#mining');
-    assert.strictEqual(before.text, 'Mining — Bitcoin Education Archive');
+    assert.strictEqual(before.text, 'Mining — Bitcoin Quest');
     assert.strictEqual(linkCount(after.text + '\n' + after.url), 1);
     assert.ok(appSrc.includes('window.shareChannel = shareChannel'));
 
@@ -297,9 +309,16 @@ test('stripShareLinks finishes a 1 MB dotted string in under 50 ms', () => {
 
 test('patch notes keep one Latest line and pages match', () => {
     const notes = read('patch-notes.html');
-    assert.strictEqual((notes.match(/Latest:/g) || []).length, 1);
-    const latestAt = notes.indexOf('Latest: A returning signed-in home shows level, sats, rank, and buttons from this device as soon as the page paints. An authenticator account stays hidden until that check finishes.');
-    assert.ok(notes.includes('The raid boss shows HP remaining, the same remaining over max HP as the raid screen.'));
+    assert.strictEqual((notes.match(/Latest:/g) || []).length, 0);
+    const latestAt = notes.indexOf("Nacho's Sorting Ceremony");
+    assert.ok(!notes.includes('Latest: Earned posts in GGs chat'));
+    assert.ok(latestAt >= 0);
+    assert.ok(!notes.includes('Latest: The daily wheel'));
+    assert.ok(!notes.includes('Latest: Fixed leaderboards'));
+    assert.ok(!notes.includes('Latest: Daily Streaks'));
+    assert.ok(notes.includes('Double XP now applies to every way you earn XP.'));
+    assert.ok(!notes.includes('Latest: Double XP'));
+
     assert.ok(!notes.includes('Latest: The raid boss'));
     const noteAt = notes.indexOf(NOTE);
     assert.ok(latestAt >= 0 && noteAt > latestAt);

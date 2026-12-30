@@ -9,11 +9,16 @@
 // heartbeat, and the first heartbeat after a longer gap, only starts the
 // clock (credit 0). Nothing is backfilled. Two tabs share one uid ledger.
 // The daily total stops at 600 seconds, so 10 minutes of credit takes at
-// least 10 real minutes. The prize is once per uid per 5 AM UTC day.
+// least 10 real minutes. The prize (100 XP and 1 OrangeTix) is once per
+// uid per America/New_York calendar day (awardedDay). The XP amount is
+// also counted toward the sitewide daily_points cap, which stays on the
+// 5 AM UTC offset day so this task cannot bypass that ledger. The two
+// keys can split between midnight and 1 AM EDT in summer; awardedDay
+// still prevents a second prize in the same ET day.
 
 const rewardNotify = require('./rewardNotify');
-const { planDailyXp } = require('./dailyXp');
-const { offsetDateKey } = require('./offsetDay');
+const { planXpGrant } = require('./grantXp');
+const { offsetDateKey, nyDateKey } = require('./offsetDay');
 const ticketGrants = require('./ticketGrants');
 const tctvPresence = require('../tctv-presence-lib');
 
@@ -61,7 +66,7 @@ function noticeMessage(xp, tickets) {
     return '📺 +' + xp + ' XP and ' + ticketBit + ' for watching Timechain TV!';
 }
 
-// Same id the reward-notice writer uses: one doc per uid per offset day.
+// Same id the reward-notice writer uses: one doc per uid per ET day.
 function watchNoticeId(uid, day) {
     const cleanUid = rewardNotify.safeId(uid);
     const cleanDay = watchDayStamp(day);
@@ -96,19 +101,47 @@ function buildWatchNotice(uid, day, xp, tickets) {
 }
 
 // Same shape as planSayHiXp. Tickets are not capped by the daily XP ledger.
-function planWatchXp(dailyUsed, pendingOverflow, lastOverflowDate, today) {
+function planWatchXp(dailyUsed, pendingOverflow, lastOverflowDate, today, ctx) {
     void pendingOverflow;
     void lastOverflowDate;
     void today;
-    const split = planDailyXp(Number(dailyUsed) || 0, REWARD_XP);
+    const extra = ctx || {};
+    const split = planXpGrant({
+        base: REWARD_XP,
+        user: extra.user,
+        now: extra.now,
+        dailyUsed: Number(dailyUsed) || 0,
+    });
     return {
         awarded: split.awarded,
+        base: split.base,
+        boosted: split.boosted,
+        doubled: split.doubled === true,
+        until: split.until || 0,
+        dailyXp: split.dailyXp,
         overflowAdded: 0,
         overflowRedeemed: 0,
         pendingOverflow: 0,
         touchOverflow: false,
         tickets: split.awarded > 0 ? REWARD_TICKETS : 0,
     };
+}
+
+
+// Client flags are untrusted. The callable must set these from a server
+// check (YouTube id or Originals allowlist, plus taskEnabled) and the
+// request body. An unrecognized video id never starts the clock.
+function playbackReject(src) {
+    const row = src || {};
+    if (row.taskEnabled !== true) return 'disabled';
+    const creditOk = row.creditOk === true || row.originalOk === true;
+    if (!creditOk) return 'not-eligible';
+    if (row.visible !== true) return 'hidden';
+    if (row.paused === true) return 'paused';
+    if (row.muted === true) return 'muted';
+    const rate = Number(row.playbackRate);
+    if (!Number.isFinite(rate) || rate <= 0 || rate > 1) return 'too-fast-rate';
+    return '';
 }
 
 // A presence doc counts only when its server timestamp is fresh and the
@@ -143,7 +176,7 @@ function applyWatchHeartbeat(prev, nowMs) {
         return { ok: false, reason: 'bad-clock', write: false, notice: null, creditSeconds: 0, view: emptyView('') };
     }
     const src = prev || {};
-    const day = offsetDateKey(now);
+    const day = nyDateKey(now);
     const toastSeen = src.toastSeen === true;
     const storedDay = typeof src.day === 'string' ? src.day : '';
     let seconds = storedDay === day ? clampSeconds(src.seconds) : 0;
@@ -175,6 +208,18 @@ function applyWatchHeartbeat(prev, nowMs) {
             notice: null,
             creditSeconds: 0,
             view: emptyView(day),
+        };
+    }
+
+    const rejected = playbackReject(src);
+    if (rejected) {
+        return {
+            ok: true,
+            reason: rejected,
+            write: false,
+            notice: null,
+            creditSeconds: 0,
+            view: viewAt(seconds),
         };
     }
 
@@ -278,6 +323,45 @@ function applyWatchHeartbeat(prev, nowMs) {
     };
 }
 
+// Lifetime watch time for the 5-tier Timechain TV badges (badgeTiers).
+// Same clock rules as the daily goal (55 s minimum gap, 60 s credit, a gap
+// over 3 minutes only restarts the clock), but it keeps counting after the
+// 10-minute daily goal, up to LIFE_DAY_CAP_SECONDS per offset day. Fields
+// live on tctv_watch/{uid} (client cannot write) and are separate from the
+// daily goal fields so the daily reward logic is unchanged.
+// prev: { lifeDay, lifeDaySeconds, lifeLastMs, presenceFresh, banned }
+const LIFE_DAY_CAP_SECONDS = require('./badgeTiers').TCTV_LIFE_DAY_CAP_SECONDS;
+
+function applyLifetimeCredit(prev, nowMs) {
+    const now = Math.floor(Number(nowMs));
+    const src = prev || {};
+    if (!Number.isFinite(now)) return { write: false, credit: 0, capped: false, reason: 'bad-clock' };
+    if (src.banned === true) return { write: false, credit: 0, capped: true, reason: 'banned' };
+    const rejected = playbackReject(src);
+    if (rejected) return { write: false, credit: 0, capped: false, reason: rejected };
+    const day = offsetDateKey(now);
+    let daySeconds = src.lifeDay === day ? Math.max(0, Math.floor(Number(src.lifeDaySeconds) || 0)) : 0;
+    if (daySeconds > LIFE_DAY_CAP_SECONDS) daySeconds = LIFE_DAY_CAP_SECONDS;
+    const capped = daySeconds >= LIFE_DAY_CAP_SECONDS;
+    if (src.presenceFresh !== true) return { write: false, credit: 0, capped: capped, reason: 'not-watching', daySeconds: daySeconds };
+    if (capped) return { write: false, credit: 0, capped: true, reason: 'day-cap', daySeconds: daySeconds };
+    const last = creditMillis(src.lifeLastMs);
+    if (last == null || now - last > CLOCK_GAP_MS || now < last) {
+        return {
+            write: true, credit: 0, capped: false, reason: 'clock', daySeconds: daySeconds,
+            state: { lifeDay: day, lifeDaySeconds: daySeconds, lifeLastMs: now },
+        };
+    }
+    if (now - last < MIN_GAP_MS) return { write: false, credit: 0, capped: false, reason: 'too-fast', daySeconds: daySeconds };
+    let credit = Math.min(CREDIT_SECONDS, Math.floor((now - last) / 1000));
+    if (daySeconds + credit > LIFE_DAY_CAP_SECONDS) credit = LIFE_DAY_CAP_SECONDS - daySeconds;
+    const next = daySeconds + credit;
+    return {
+        write: true, credit: credit, capped: next >= LIFE_DAY_CAP_SECONDS, reason: 'credited', daySeconds: next,
+        state: { lifeDay: day, lifeDaySeconds: next, lifeLastMs: now },
+    };
+}
+
 // 4 calls per 60 seconds per uid. The credit gap is the real limit; this
 // only stops a tight loop from invoking the function. Count is per uid.
 // 'done' and 'too-fast' still consult this, and a reject throws, but those
@@ -312,12 +396,16 @@ module.exports = {
     RATE_MAX: RATE_MAX,
     TOAST_TEXT: TOAST_TEXT,
     offsetDateKey: offsetDateKey,
+    nyDateKey: nyDateKey,
+    playbackReject: playbackReject,
     creditMillis: creditMillis,
     watchNoticeId: watchNoticeId,
     buildWatchNotice: buildWatchNotice,
     planWatchXp: planWatchXp,
     presenceIsWatching: presenceIsWatching,
     applyWatchHeartbeat: applyWatchHeartbeat,
+    applyLifetimeCredit: applyLifetimeCredit,
+    LIFE_DAY_CAP_SECONDS: LIFE_DAY_CAP_SECONDS,
     nextWatchRate: nextWatchRate,
     watchButtonText: watchButtonText,
 };

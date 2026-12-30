@@ -35,7 +35,7 @@ test('censorText masks strong words and leaves links working', () => {
     const src = read('utils.js');
     const start = src.indexOf('var DATA_CACHE_BUSTER');
     assert.ok(start > 0, 'helper missing');
-    const sandbox = {};
+    const sandbox = { window: {}, document: { querySelectorAll: () => [] } };
     vm.runInNewContext(src.slice(start), sandbox);
     assert.strictEqual(sandbox.DATA_CACHE_BUSTER, '20261027b');
     assert.strictEqual(sandbox.withDataCacheBuster('data/R_games.json'), 'data/R_games.json?v=20261027b');
@@ -92,8 +92,7 @@ test('renderer uses the shared helper and the 18+ field', () => {
     assert.ok(app.includes('updatedNoteBadge'));
     assert.ok(app.includes('withDataCacheBuster'));
     const notes = read('patch-notes.html');
-    assert.ok(notes.includes('Cleaned up the education topics: removed off-topic and unsafe posts.'));
-    assert.ok(notes.indexOf('Updated education topics with current facts and fixed broken links and images.') < notes.indexOf('Cleaned up the education topics: removed off-topic and unsafe posts.'));
+    assert.ok(notes.includes('Education topics were refreshed with current facts.'));
 });
 
 test('corrected facts carry an Updated Oct 2026 field and a source', () => {

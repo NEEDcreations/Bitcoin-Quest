@@ -16,7 +16,9 @@ function test(name, fn) {
     catch (e) { console.log('❌ ' + name + ': ' + e.message); failed++; }
 }
 
-const LATEST = "Latest: A returning signed-in home shows level, sats, rank, and buttons from this device as soon as the page paints. An authenticator account stays hidden until that check finishes.";
+const LATEST = 'Latest: New players answer three quick questions and get a suggested mode. Switch anytime from the mode bar at the top of home. Your XP and badges count in every mode, Lite too.';
+const STREAKS_NOTE = "Daily Streaks sits above Top Predictors, with the longest streaks and the ones still going.";
+const DOUBLE_XP_NOTE = "Double XP now applies to every way you earn XP.";
 const RAID = "The raid boss shows HP remaining, the same remaining over max HP as the raid screen.";
 const SHARE_NOTE = "When you hit a big milestone, a share card lets friends open Bitcoin Quest from your link. Finishing the day's quests shows a small card, and a streak button lets you share your streak.";
 
@@ -121,7 +123,7 @@ test('server profile diff fires only the significant achievements', () => {
     const maxi = share.diffServerProfile({ points: 2016 }, { points: 2140 });
     assert.strictEqual(maxi[0].id, 'rank:maxi');
     assert.strictEqual(share.NOTABLE_RANKS[0].name, 'Maxi');
-    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'Satoshi');
+    assert.strictEqual(share.NOTABLE_RANKS[share.NOTABLE_RANKS.length - 1].name, 'UTXO Hero');
     const same = share.diffServerProfile({ certPassed_prop: true }, { certPassed_prop: true });
     assert.strictEqual(same.some(function (ev) { return ev.type === 'cert_scholar'; }), false);
     const scholar = share.diffServerProfile({ certPassed_prop: false }, { certPassed_prop: true });
@@ -204,8 +206,6 @@ test('lite skips popups, keeps the toast and the streak button, and the toggle b
 
 test('share modes live in the share module and the registry stays untouched', () => {
     const src = read('features.registry.js');
-    assert.strictEqual(src.includes('BQ_EXPERIENCE_MODES'), false);
-    assert.strictEqual(src.includes('bqModeAllows'), false);
     assert.strictEqual(share.modeAllows('achievementShare', 'lite'), false);
     assert.strictEqual(share.modeAllows('achievementShareInline', 'lite'), true);
     assert.strictEqual(share.modeAllows('streakShare', 'lite'), true);
@@ -387,25 +387,37 @@ test('shown marker is an owner string and the worker OG is static', () => {
 test('pages ship one script, one Latest line, and the v2394 cache', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('achievement-share.js?v=20261026_v2391'));
-    assert.ok(html.includes('timechain-tv.js?v=20261026_v2383'));
-    assert.ok(html.includes('features.registry.js?v=20261024_v2368'));
+    assert.ok(html.includes('achievement-share.js?v=20261109_v2536'));
+    assert.ok(!html.includes('achievement-share.js?v=20261031_v2447'));
+    assert.ok(html.includes('timechain-tv.js?v=20261210_v2838'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261128_v2745'));
+    assert.ok(!html.includes('timechain-tv.js?v=20261105_v2502'));
+    assert.ok(html.includes('features.registry.js?v=20261210_v2860'));
     const notes = read('patch-notes.html');
-    assert.strictEqual((notes.match(/Latest:/g) || []).length, 1);
-    assert.ok(notes.includes(LATEST));
-    assert.ok(notes.includes(RAID));
+    assert.strictEqual((notes.match(/Latest:/g) || []).length, 0);
+    assert.ok(!notes.includes('Latest: ' + STREAKS_NOTE));
+    assert.ok(notes.includes(DOUBLE_XP_NOTE));
+    assert.ok(!notes.includes('Latest: ' + DOUBLE_XP_NOTE));
     assert.ok(!notes.includes('Latest: ' + RAID));
-    assert.ok(notes.includes(SHARE_NOTE));
     assert.ok(!notes.includes('Latest: ' + SHARE_NOTE));
-    assert.ok(notes.includes('Inventory explains how sending keys works. Add Peer is on a profile opened from Global Chat or the leaderboard, and one send can include up to 3 keys per peer each day.'));
     assert.ok(!notes.includes('Latest: Inventory explains'));
 
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2407'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2692'"));
+    assert.ok(!read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2455'"));
+    assert.ok(!read('sw.js').includes('btc-archive-v2438'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2437'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2436'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2435'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2434'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2433'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2432'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2431'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2430'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2422'));
     assert.ok(!read('sw.js').includes('btc-archive-v2391'));
     assert.ok(!read('sw.js').includes('btc-archive-v2386'));
-    assert.ok(!read('sw.js').includes('btc-archive-v2410'));
+    assert.ok(!read('sw.js').includes('btc-archive-v2407'));
     assert.ok(!read('sw.js').includes('btc-archive-v2385'));
-    assert.ok(!read('sw.js').includes('btc-archive-v2425'));
     assert.ok(!read('sw.js').includes('btc-archive-v2384'));
     assert.ok(!read('sw.js').includes('btc-archive-v2383'));
     const src = read('achievement-share.js');

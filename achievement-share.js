@@ -18,7 +18,7 @@
     var CTA = 'Learn Bitcoin and earn sats at bitcoineducation.quest';
     var SHARE_LINE = 'Learn Bitcoin and earn sats on Bitcoin Quest 👇';
     var REF_RE = /^[A-Za-z0-9]{6,28}$/;
-    var SHARE_TYPES = ['sf_block', 'badge', 'cert_scholar', 'cert_protocol', 'rank', 'raid', 'streak', 'daily', 'xp'];
+    var SHARE_TYPES = ['sf_block', 'badge', 'cert_scholar', 'cert_protocol', 'rank', 'raid', 'streak', 'daily', 'xp', 'bip_breakthrough'];
     var LONG_STREAKS = [30, 60, 100, 200, 365];
     var NOTABLE_RANKS = [
         { min: 2140, name: 'Maxi', slug: 'maxi' },
@@ -29,7 +29,9 @@
         { min: 50000, name: 'Whale', slug: 'whale' },
         { min: 100000, name: 'Sovereign', slug: 'sovereign' },
         { min: 133337, name: 'Cypherpunk', slug: 'cypherpunk' },
-        { min: 210000, name: 'Satoshi', slug: 'satoshi' }
+        { min: 210000, name: 'Satoshi', slug: 'satoshi' },
+        { min: 2100000, name: 'Pepe Stack', slug: 'pepe_stack' },
+        { min: 20999999, name: 'UTXO Hero', slug: 'utxo_hero' }
     ];
     // Badge registry rarity (badges.js _getBadgeRarity) plus Unclaimed (holder count 0).
     // Share-worthy: Unclaimed, Legendary, Epic, Rare. Common is not.
@@ -344,6 +346,7 @@
         var title = event.title || 'Bitcoin Quest';
         if (type === 'streak') title = '🔥 ' + days + '-day streak on Bitcoin Quest';
         if (type === 'daily') title = 'Daily quests done 🔥 day ' + days + ' streak';
+        if (type === 'bip_breakthrough') title = event.title || ('I merged BIP-' + (event.bipNumber || '') + ' on Bitcoin Quest');
         var code = '';
         if (user && user.referralCode && REF_RE.test(String(user.referralCode))) code = String(user.referralCode);
         else if (event.code && REF_RE.test(String(event.code))) code = String(event.code);
@@ -358,6 +361,7 @@
     }
 
     function shareText(model) {
+        if (model && model.linkShare) return String(model.sentence || model.title || '') + '\n' + String(model.url || '');
         return model.title + '\n' + SHARE_LINE + '\n' + model.url;
     }
 
@@ -370,6 +374,9 @@
     }
 
     function telegramShare(model) {
+        if (model && model.linkShare) {
+            return { url: model.url, text: String(model.sentence || model.title || '') };
+        }
         return {
             url: model.url,
             text: model.title + '\n' + SHARE_LINE
@@ -1008,15 +1015,104 @@
         return b;
     }
 
+    function openLinkSheet(opts) {
+        opts = opts || {};
+        var sentence = String(opts.sentence || '');
+        paintSheet({
+            type: 'miniapp',
+            linkShare: true,
+            title: sentence,
+            sentence: sentence,
+            name: String(opts.name || 'Bitcoin Quest'),
+            cta: 'Check it out!',
+            url: String(opts.url || '')
+        });
+    }
+
     function openSheet(event) {
         var d = doc();
         if (!d || !d.body) return;
-        var existing = d.getElementById('bqShareSheet');
-        if (existing) existing.remove();
+        event = event || {};
         var user = Object.assign({}, getCurrentUser() || {});
         if (!user.referralCode) user.referralCode = event.code || currentCode();
         if (event.type === 'streak') event.days = event.days != null ? event.days : serverStreak(user);
-        var model = cardModel(event, user);
+        paintSheet(cardModel(event, user));
+    }
+
+    // Caller-drawn card (leaderboard rank). Same sheet and buttons as the others.
+    function openCanvasSheet(opts) {
+        opts = opts || {};
+        var url = String(opts.url || SITE);
+        if (url.indexOf(SITE) !== 0) url = SITE;
+        paintSheet({
+            type: SHARE_TYPES.indexOf(opts.type) >= 0 ? opts.type : 'rank',
+            title: escapeCardText(String(opts.title || 'Bitcoin Quest')),
+            name: escapeCardText(String(opts.name || '')),
+            cta: CTA,
+            url: url,
+            shellOnly: opts.shellOnly === true,
+            canvas: opts.canvas && opts.canvas.getContext ? opts.canvas : null
+        });
+    }
+
+    // Fills the shell after the card is drawn. The image is a lazy blob.
+    function setSheetCanvas(canvas, meta) {
+        var d = doc();
+        var overlay = d && d.getElementById('bqShareSheet');
+        if (!overlay || !canvas || !canvas.getContext) return;
+        overlay._bqCanvas = canvas;
+        meta = meta || {};
+        if (meta.title) {
+            var h = d.getElementById('bqShareSheetTitle');
+            if (h) h.textContent = String(meta.title);
+        }
+        if (meta.name) {
+            var n = overlay.querySelector('[data-bq-share-name]');
+            if (n) n.textContent = String(meta.name);
+        }
+        var slot = overlay.querySelector('[data-bq-card-slot]');
+        function place(node) {
+            if (!overlay.isConnected) return;
+            if (slot && slot.parentNode) slot.replaceWith(node);
+            else {
+                var old = overlay.querySelector('[data-bq-card="custom"]');
+                if (old && old.parentNode && old !== node) old.replaceWith(node);
+            }
+        }
+        if (canvas.toBlob) {
+            canvas.toBlob(function (blob) {
+                if (!blob) { place(canvas); return; }
+                var url = URL.createObjectURL(blob);
+                if (!overlay.isConnected) {
+                    try { URL.revokeObjectURL(url); } catch (e) {}
+                    return;
+                }
+                if (overlay._bqBlobUrl && overlay._bqBlobUrl !== url) {
+                    try { URL.revokeObjectURL(overlay._bqBlobUrl); } catch (e2) {}
+                }
+                overlay._bqBlobUrl = url;
+                var img = d.createElement('img');
+                img.alt = 'Rank card';
+                img.loading = 'lazy';
+                img.decoding = 'async';
+                img.setAttribute('data-bq-card', 'custom');
+                img.style.cssText = 'width:min(100%,360px);height:auto;border-radius:12px;background:#111;display:block;margin:0 auto;';
+                img.src = url;
+                place(img);
+            }, 'image/png');
+            return;
+        }
+        place(canvas);
+    }
+
+    function paintSheet(model) {
+        var d = doc();
+        if (!d || !d.body) return;
+        var existing = d.getElementById('bqShareSheet');
+        if (existing) {
+            releaseSheetBlob(existing);
+            existing.remove();
+        }
         sheetReturn = d.activeElement;
         var overlay = d.createElement('div');
         overlay.id = 'bqShareSheet';
@@ -1039,32 +1135,54 @@
         head.appendChild(close);
         panel.appendChild(head);
         var name = d.createElement('p');
+        name.setAttribute('data-bq-share-name', '1');
         name.textContent = model.name;
         name.style.cssText = 'margin:8px 0;color:#e5e7eb;';
         panel.appendChild(name);
         var land = d.createElement('canvas');
         land.setAttribute('data-bq-card', 'landscape');
         land.style.cssText = 'width:100%;height:auto;border-radius:12px;background:#111;';
-        drawCard(land, model, 'landscape');
+        if (model.shellOnly) {
+            land = d.createElement('div');
+            land.setAttribute('data-bq-card-slot', '1');
+            land.setAttribute('data-bq-card', 'custom');
+            var frameUrl = '';
+            try { frameUrl = host._lbShareFrameUrl || ''; } catch (e) { frameUrl = ''; }
+            land.style.cssText = 'width:min(100%,360px);aspect-ratio:1;margin:0 auto;border-radius:12px;border:4px solid #f7931a;background:' + (frameUrl ? 'url("' + frameUrl + '") center/cover no-repeat,' : '') + 'linear-gradient(135deg,#0b1220,#1a1206);';
+        } else if (model.canvas) {
+            land = model.canvas;
+            land.setAttribute('data-bq-card', 'custom');
+            land.style.cssText = 'width:min(100%,360px);height:auto;border-radius:12px;background:#111;display:block;margin:0 auto;';
+            overlay._bqCanvas = model.canvas;
+        } else drawCard(land, model, 'landscape');
         panel.appendChild(land);
         var squareLabel = d.createElement('p');
         squareLabel.textContent = 'Square';
         squareLabel.style.cssText = 'margin:12px 0 6px;color:#9ca3af;font-size:0.8rem;';
-        panel.appendChild(squareLabel);
         var square = d.createElement('canvas');
         square.setAttribute('data-bq-card', 'square');
         square.style.cssText = 'width:min(100%,360px);height:auto;border-radius:12px;background:#111;';
-        drawCard(square, model, 'square');
-        panel.appendChild(square);
+        if (!model.canvas && !model.shellOnly) {
+            panel.appendChild(squareLabel);
+            drawCard(square, model, 'square');
+            panel.appendChild(square);
+        }
         var link = d.createElement('p');
         link.textContent = model.url;
         link.style.cssText = 'word-break:break-all;font-size:0.8rem;color:#f7931a;margin:12px 0;';
         panel.appendChild(link);
+        if (model.linkShare) {
+            var post = d.createElement('p');
+            post.id = 'bqSharePostText';
+            post.textContent = shareText(model);
+            post.style.cssText = 'white-space:pre-wrap;word-break:break-word;font-size:0.95rem;line-height:1.45;margin:0 0 12px;';
+            panel.appendChild(post);
+        }
         var actions = d.createElement('div');
         actions.className = 'bq-share-actions';
         actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;';
         if (host.navigator && host.navigator.share) {
-            actions.appendChild(actionButton('Share', 'Share', function () { nativeShare(model, land); }));
+            actions.appendChild(actionButton('Share', 'Share', function () { nativeShare(model, overlay._bqCanvas || (land && land.toBlob ? land : null)); }));
         }
         actions.appendChild(actionButton('X', 'Share on X', function () {
             host.open(xIntent(model), '_blank', 'noopener,noreferrer');
@@ -1085,8 +1203,8 @@
         actions.appendChild(actionButton('Copy link', 'Copy link', function (btn) {
             copyText(model.url).then(function () { btn.textContent = 'Copied'; });
         }));
-        actions.appendChild(actionButton('Download', 'Download image', function () { downloadCanvas(land, 'bitcoin-quest-' + model.type + '.png'); }));
-        actions.appendChild(actionButton('Download square', 'Download square image', function () { downloadCanvas(square, 'bitcoin-quest-' + model.type + '-square.png'); }));
+        actions.appendChild(actionButton('Download', 'Download image', function () { downloadCanvas(overlay._bqCanvas || (land && land.getContext ? land : null), 'bitcoin-quest-' + model.type + '.png'); }));
+        if (!model.canvas && !model.shellOnly) actions.appendChild(actionButton('Download square', 'Download square image', function () { downloadCanvas(square, 'bitcoin-quest-' + model.type + '-square.png'); }));
         panel.appendChild(actions);
         overlay.appendChild(panel);
         overlay.addEventListener('click', function (e) { if (e.target === overlay) closeSheet(); });
@@ -1104,10 +1222,19 @@
         close.focus();
     }
 
+    function releaseSheetBlob(el) {
+        if (!el || !el._bqBlobUrl) return;
+        try { URL.revokeObjectURL(el._bqBlobUrl); } catch (e) {}
+        el._bqBlobUrl = '';
+    }
+
     function closeSheet() {
         var d = doc();
         var el = d && d.getElementById('bqShareSheet');
-        if (el) el.remove();
+        if (el) {
+            releaseSheetBlob(el);
+            el.remove();
+        }
         if (sheetReturn && sheetReturn.focus) {
             try { sheetReturn.focus(); } catch (e) {}
         }
@@ -1413,6 +1540,9 @@
         acceptEvents: function (events) { (events || []).forEach(consider); },
         currentState: function () { return cloneState(state); },
         closeSheet: closeSheet,
+        openLinkSheet: openLinkSheet,
+        openCanvasSheet: openCanvasSheet,
+        setSheetCanvas: setSheetCanvas,
         serverStreak: serverStreak,
         drawCard: drawCard,
         install: install

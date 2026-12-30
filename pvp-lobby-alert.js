@@ -130,7 +130,7 @@
             if (typeof window.enterPVPMode === 'function') window.enterPVPMode();
         }
         if (typeof window.enterPVPMode === 'function') { go(); return; }
-        var src = 'pvp.js?v=20261026_v2391';
+        var src = 'pvp.js?v=20261118_v2605';
         var existing = document.querySelector('script[src="' + src + '"]');
         if (existing) { setTimeout(go, 400); return; }
         var s = document.createElement('script');
@@ -161,12 +161,13 @@
             + '#pvpLobbyAlertMute{width:100%;padding:10px;border-radius:10px;border:1px solid var(--border,rgba(255,255,255,.14));'
             + 'background:var(--bg-side,transparent);color:var(--text,#fff);font-weight:700;}'
             + '@media (max-width:899px){#pvpLobbyAlert{bottom:min(calc(env(safe-area-inset-bottom,0px) + 168px + 40vh), calc(100vh - 230px));}}'
-            + '@media (min-width:900px){#pvpLobbyAlert{left:auto;right:24px;bottom:24px;width:380px;}}'
+            + '@media (min-width:900px){#pvpLobbyAlert{left:auto;right:24px;bottom:80px;width:380px;}}'
             + '[data-theme="light"] #pvpLobbyAlert{background:#ffffff;color:#0f172a;border-color:rgba(15,23,42,.12);}';
         document.head.appendChild(style);
     }
 
     function showSheet(entry, debug) {
+        if (typeof window.bqModeAllows === 'function' && !window.bqModeAllows('pvpLobby')) return;
         ensureStyle();
         var existing = document.getElementById('pvpLobbyAlert');
         if (existing) existing.remove();
@@ -175,6 +176,8 @@
         if (debug) root.setAttribute('data-debug', '1');
         root.setAttribute('role', 'dialog');
         root.setAttribute('aria-label', 'PvP lobby');
+        // Non-blocking corner card: keep Global Chat and the other floaters visible.
+        root.setAttribute('data-btc-sheet', '0');
 
         var top = document.createElement('div');
         top.className = 'pvp-alert-top';
