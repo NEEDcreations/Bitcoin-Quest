@@ -60,6 +60,8 @@ const TESTS = [
     { name: 'In-app survey + offline copy', file: 'test-survey.js' },
     { name: 'Admin Favor claims tool', file: 'test-admin-favor-claims.js' },
     { name: 'Admin 2FA reset guard', file: 'test-admin-2fa-reset-guard.js' },
+    { name: 'Admin banner tools need fresh 2FA', file: 'test-admin-tool-stepup.js' },
+    { name: 'Admin 2FA enrollment nudge', file: 'test-admin-2fa-nudge.js' },
     { name: 'Reserved names need the admin claim', file: 'test-reserved-name-claim.js' },
     { name: 'Chat pinned scroll', file: 'test-chat-pinned-scroll.js' },
     { name: 'DM image box (CLS)', file: 'test-dm-image-box.js' },
