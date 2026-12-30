@@ -3,6 +3,9 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const mirror = require('../functions/src/chatTelegramMirror');
+// These tests cover send timing. The player-line hold has its own tests in
+// tests/test-telegram-seed-relay.js.
+mirror.USER_HOLD_MS = 0;
 
 const root = path.join(__dirname, '..');
 let passed = 0;
@@ -322,19 +325,24 @@ test('a burst is one Telegram message and a full minute stays queued', async fun
         const queued = await mirror.enqueueChatMirror(db, 'global_chat', id, db.docs['global_chat/' + id], null, now + i);
         assert.strictEqual(queued.queued, true, id);
     }
+    // Player lines are never batched: each keeps its own Telegram message id
+    // so it can be retracted. The group cap leaves the rest queued.
     const flushed = await mirror.flushTelegramMirror(db, now + 24, options);
-    assert.strictEqual(flushed.sent, 1);
-    assert.strictEqual(bodies.length, 1);
-    assert.strictEqual(bodies[0].split('\n').length, 25);
-    assert.ok(bodies[0].indexOf('[Global] Pat: line 0') !== -1);
-    assert.ok(bodies[0].indexOf('[Global] Pat: line 24') !== -1);
+    assert.strictEqual(flushed.sent, mirror.MAX_SENDS_PER_MINUTE);
+    assert.strictEqual(bodies.length, mirror.MAX_SENDS_PER_MINUTE);
+    bodies.forEach(function (body) { assert.strictEqual(body.split('\n').length, 1); });
+    assert.strictEqual(bodies[0], '[Global] Pat: line 0');
     for (let i = 0; i < 25; i++) {
         const queuedRow = db.docs['telegram_mirror_queue/global_chat__b' + i];
         const source = db.docs['global_chat/b' + i];
+        if (i >= mirror.MAX_SENDS_PER_MINUTE) {
+            assert.strictEqual(queuedRow.status, 'pending', 'b' + i);
+            continue;
+        }
         assert.strictEqual(queuedRow.status, 'sent');
-        assert.strictEqual(queuedRow.telegramMsgId, undefined);
-        assert.strictEqual(source.telegramBatched, true);
-        assert.strictEqual(source.telegramMsgId, undefined);
+        assert.strictEqual(queuedRow.telegramMsgId, '9');
+        assert.strictEqual(source.telegramBatched, undefined);
+        assert.strictEqual(source.telegramMsgId, '9');
     }
 
     const capped = memoryDb({
@@ -1113,10 +1121,11 @@ test('one message is one Telegram line, and split contacts are stripped', functi
 
 test('isolation refreshes the lease and stops on 429', async function () {
     const now = 1700000000000;
+    // Server lines batch; player lines are always sent alone.
     const db = memoryDb({
-        'global_chat/a': msg({ uid: 'user_a', text: 'alpha line' }),
-        'global_chat/b': msg({ uid: 'user_b', text: 'beta line' }),
-        'global_chat/c': msg({ uid: 'user_c', text: 'gamma line' }),
+        'global_chat/a': msg({ uid: 'nacho-bot', text: 'alpha line' }),
+        'global_chat/b': msg({ uid: 'nacho-bot', text: 'beta line' }),
+        'global_chat/c': msg({ uid: 'nacho-bot', text: 'gamma line' }),
     });
     await mirror.enqueueChatMirror(db, 'global_chat', 'a', db.docs['global_chat/a'], null, now);
     await mirror.enqueueChatMirror(db, 'global_chat', 'b', db.docs['global_chat/b'], null, now + 10);

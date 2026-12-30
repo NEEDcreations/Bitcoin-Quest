@@ -403,8 +403,27 @@
         return window.bqModeAllows(id);
     }
 
+    // The today card ships #todayFavorStrip in the page markup, but
+    // today-card.js (which defines _paintTodayFavor) can load after this file.
+    // While the strip exists and its painter is still loading, wait for it
+    // instead of prepending the fallback banner above #homeHero and removing
+    // it a moment later (first-load CLS: phone 0.194, desktop 0.122 at v2716).
+    // The fallback banner is only for a home without the strip, or a strip
+    // whose painter never loads (~10 s).
+    var _favorPaintWaitTimer = null;
+    var _favorPaintWaitTries = 0;
     function renderHomeBanner() {
         var strip = document.getElementById('todayFavorStrip');
+        if (strip && typeof window._paintTodayFavor !== 'function' && _favorPaintWaitTries < 50) {
+            if (!_favorPaintWaitTimer) {
+                _favorPaintWaitTimer = setTimeout(function () {
+                    _favorPaintWaitTimer = null;
+                    _favorPaintWaitTries++;
+                    renderHomeBanner();
+                }, 200);
+            }
+            return;
+        }
         if (strip && typeof window._paintTodayFavor === 'function') {
             // Active window: favorActive and the countdown end is still ahead.
             var active = isFavorEffectivelyActive();
@@ -437,7 +456,7 @@
         }
 
         banner.innerHTML = buildBannerHTML('home');
-        if (favorState && favorState.favorActive) startCountdown('homeCountdown');
+        if (isFavorEffectivelyActive()) startCountdown('homeCountdown');
     }
 
     function renderChatBanner() {
@@ -449,7 +468,7 @@
         }
         try {
             existing.innerHTML = buildBannerHTML('chat');
-            if (favorState.favorActive) startCountdown('chatCountdown');
+            if (isFavorEffectivelyActive()) startCountdown('chatCountdown');
         } catch(e) {
             console.error('[FAVOR] Chat banner render error:', e);
         }
@@ -466,17 +485,94 @@
         } else {
             const pct = Math.min(100, (points / POINTS_TARGET) * 100);
             const remaining = POINTS_TARGET - points;
-            return `<div class="favor-banner-progress" style="${isCompact?'padding:6px 10px;':'padding:10px 14px;margin-bottom:16px;'}background:var(--card-bg);border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color 0.2s;" onclick="window.showQuestHub && window.showQuestHub(); window._questHubTab = 'favor'; setTimeout(function(){ if(window._renderQuestHubTab) window._renderQuestHubTab(); }, 50);" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;"><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:${isCompact?'1rem':'1.2rem'};">✨⛏️</span><span style="font-size:${isCompact?'0.75rem':'0.85rem'};font-weight:700;color:var(--heading);">Satoshi's Favor</span></div><span style="font-size:${isCompact?'0.7rem':'0.75rem'};color:var(--text-muted);">${points}/${POINTS_TARGET} points <strong style="color:var(--accent);">(${remaining} ${remaining === 1 ? 'point' : 'points'} remaining to activate!)</strong></span><span class="sf-tip-wrap" tabindex="0" role="button" aria-label="How Satoshi's Favor points work" onclick="event.stopPropagation();this.classList.toggle('open')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();this.classList.toggle('open')}" onblur="this.classList.remove('open')"><span class="sf-tip-icon">i</span><span class="sf-tip-bubble" role="tooltip">How to earn points: finish all three daily quests (+1) or level up (+1, more on milestone levels). This is a community total: every player's points add up, and at ${POINTS_TARGET} Satoshi's Favor activates for everyone.</span></span></div><div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;"><div style="height:100%;background:linear-gradient(90deg,var(--accent),#ffd700);width:${pct}%;transition:width 0.5s;border-radius:3px;"></div></div></div><style>.sf-tip-wrap{position:relative;display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;cursor:help;outline:none}.sf-tip-icon{width:16px;height:16px;border-radius:50%;border:1px solid var(--accent);color:var(--accent);font-size:0.65rem;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;font-family:Georgia,serif}.sf-tip-bubble{display:none;position:absolute;right:-8px;top:calc(100% + 8px);width:min(260px,80vw);background:var(--bg-side,#111);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:10px 12px;font-size:0.74rem;line-height:1.45;font-weight:500;text-align:left;z-index:50;box-shadow:0 6px 24px rgba(0,0,0,0.45);white-space:normal}.sf-tip-wrap:hover .sf-tip-bubble,.sf-tip-wrap:focus .sf-tip-bubble,.sf-tip-wrap.open .sf-tip-bubble{display:block}</style>`;
+            return `<div class="favor-banner-progress" style="${isCompact?'padding:6px 10px;':'padding:10px 14px;margin-bottom:16px;'}background:var(--card-bg);border:1px solid var(--border);border-radius:10px;cursor:pointer;transition:border-color 0.2s;" onclick="window.showQuestHub && window.showQuestHub(); window._questHubTab = 'favor'; setTimeout(function(){ if(window._renderQuestHubTab) window._renderQuestHubTab(); }, 50);" onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='var(--border)'"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;"><div style="display:flex;align-items:center;gap:6px;"><span style="font-size:${isCompact?'1rem':'1.2rem'};">✨⛏️</span><span style="font-size:${isCompact?'0.75rem':'0.85rem'};font-weight:700;color:var(--heading);">Satoshi's Favor</span></div><span style="font-size:${isCompact?'0.7rem':'0.75rem'};color:var(--text-muted);">${points}/${POINTS_TARGET} points <strong style="color:var(--accent);">(${remaining} ${remaining === 1 ? 'point' : 'points'} remaining to activate!)</strong></span><span class="sf-tip-wrap" tabindex="0" role="button" aria-label="How Satoshi's Favor points work" onclick="event.stopPropagation();this.classList.toggle('open')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();this.classList.toggle('open')}" onblur="this.classList.remove('open')"><span class="sf-tip-icon">i</span><span class="sf-tip-bubble" role="tooltip">How to earn points: finish all three daily quests (+1) or level up (+1, more on milestone levels). This is a community total: every player's points add up, and at ${POINTS_TARGET} Satoshi's Favor activates for everyone.</span></span></div><div style="height:6px;background:var(--border);border-radius:3px;overflow:hidden;"><div style="height:100%;background:linear-gradient(90deg,var(--accent),#ffd700);width:${pct}%;transition:width 0.5s;border-radius:3px;"></div></div></div><style>.sf-tip-wrap{position:relative;display:inline-flex;align-items:center;margin-left:6px;vertical-align:middle;cursor:help;outline:none}.sf-tip-icon{width:16px;height:16px;border-radius:50%;border:1px solid var(--accent);color:var(--accent);font-size:0.65rem;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;font-family:Georgia,serif}.sf-tip-bubble{display:none;position:absolute;left:50%;right:auto;top:calc(100% + 8px);transform:translateX(-50%);width:min(260px,calc(100vw - 16px));max-width:260px;box-sizing:border-box;background:var(--bg-side,#111);color:var(--text);border:1px solid var(--accent);border-radius:10px;padding:10px 12px;font-size:0.74rem;line-height:1.45;font-weight:500;text-align:left;z-index:7000010;box-shadow:0 6px 24px rgba(0,0,0,0.45);white-space:normal}.sf-tip-wrap:hover .sf-tip-bubble,.sf-tip-wrap:focus .sf-tip-bubble,.sf-tip-wrap.open .sf-tip-bubble{display:block}</style>`;
         }
     }
+
+    // Keep the (i) bubble on screen: clamp it 8px inside the viewport and any
+    // clipping ancestor (chat drawer), and open it above the icon when there is
+    // no room below. Ported from the Nov 11 UX batch, SF tooltip part only.
+    function sfTipBounds(el) {
+        var pad = 8;
+        var b = { left: pad, right: window.innerWidth - pad, top: pad, bottom: window.innerHeight - pad };
+        var node = el.parentElement;
+        while (node && node !== document.body && node !== document.documentElement) {
+            var cs = window.getComputedStyle(node);
+            if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + ' ' + cs.overflowY)) {
+                var r = node.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {
+                    b.left = Math.max(b.left, r.left + pad);
+                    b.right = Math.min(b.right, r.right - pad);
+                    b.top = Math.max(b.top, r.top + pad);
+                    b.bottom = Math.min(b.bottom, r.bottom - pad);
+                }
+            }
+            node = node.parentElement;
+        }
+        return b;
+    }
+
+    function clampSfTip(wrap) {
+        if (!wrap || !wrap.querySelector) return;
+        var bubble = wrap.querySelector('.sf-tip-bubble');
+        if (!bubble || window.getComputedStyle(bubble).display === 'none') return;
+        var bounds = sfTipBounds(wrap);
+        var avail = Math.max(160, Math.floor(bounds.right - bounds.left));
+        bubble.style.width = Math.min(260, avail) + 'px';
+        bubble.style.left = '50%';
+        bubble.style.right = 'auto';
+        bubble.style.bottom = 'auto';
+        bubble.style.top = 'calc(100% + 8px)';
+        bubble.style.transform = 'translateX(-50%)';
+        var rect = bubble.getBoundingClientRect();
+        var dx = 0;
+        if (rect.left < bounds.left) dx = bounds.left - rect.left;
+        else if (rect.right > bounds.right) dx = bounds.right - rect.right;
+        bubble.style.transform = 'translateX(calc(-50% + ' + Math.round(dx) + 'px))';
+        var wr = wrap.getBoundingClientRect();
+        if (rect.bottom > bounds.bottom && (wr.top - bounds.top) > (bounds.bottom - wr.bottom)) {
+            bubble.style.top = 'auto';
+            bubble.style.bottom = 'calc(100% + 8px)';
+        }
+    }
+
+    function sfTipFromEvent(e) {
+        var t = e && e.target;
+        return t && t.closest ? t.closest('.sf-tip-wrap') : null;
+    }
+    if (!window._sfTipClampBound) {
+        window._sfTipClampBound = true;
+        document.addEventListener('mouseover', function (e) { var w = sfTipFromEvent(e); if (w) { clampSfTip(w); requestAnimationFrame(function () { clampSfTip(w); }); } }, true);
+        document.addEventListener('focusin', function (e) { var w = sfTipFromEvent(e); if (w) setTimeout(function () { clampSfTip(w); }, 0); }, true);
+        document.addEventListener('click', function (e) { var w = sfTipFromEvent(e); if (w) setTimeout(function () { clampSfTip(w); }, 0); }, true);
+        window.addEventListener('resize', function () {
+            var open = document.querySelectorAll('.sf-tip-wrap.open, .sf-tip-wrap:hover, .sf-tip-wrap:focus');
+            for (var i = 0; i < open.length; i++) clampSfTip(open[i]);
+        });
+    }
+    window._sfClampTip = clampSfTip;
+
+    // Every SF countdown on the page shares one interval: the today-card hub
+    // bar (#todayFavorCountdown), the fallback home banner (#homeCountdown) and
+    // the chat header banner (#chatCountdown). Opening chat re-renders the chat
+    // banner, which used to rebind the interval to #chatCountdown alone, so the
+    // hub bar froze. Once the chat overlay exists, updateAllUIs also ends on
+    // the chat banner, so the hub bar stayed frozen after chat closed too.
+    var COUNTDOWN_IDS = ['todayFavorCountdown', 'homeCountdown', 'chatCountdown'];
 
     function startCountdown(elementId) {
         if (countdownInterval) clearInterval(countdownInterval);
 
         const tick = () => {
-            const el = document.getElementById(elementId);
-            if (!el || !favorState || !favorState.favorActive) {
+            const ids = COUNTDOWN_IDS.indexOf(elementId) === -1 && elementId ? COUNTDOWN_IDS.concat([elementId]) : COUNTDOWN_IDS;
+            const els = [];
+            for (let i = 0; i < ids.length; i++) {
+                const found = document.getElementById(ids[i]);
+                if (found) els.push(found);
+            }
+            if (!els.length || !favorState || !favorState.favorActive) {
                 clearInterval(countdownInterval);
+                countdownInterval = null;
                 return;
             }
             var endBase = 0;
@@ -499,7 +595,10 @@
             const hrs = Math.floor(remaining / 3600000);
             const mins = Math.floor((remaining % 3600000) / 60000);
             const secs = Math.floor((remaining % 60000) / 1000);
-            el.textContent = `${hrs}:${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+            const text = `${hrs}:${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+            for (let j = 0; j < els.length; j++) {
+                if (els[j].textContent !== text) els[j].textContent = text;
+            }
         };
         tick();
         countdownInterval = setInterval(tick, 1000);
@@ -663,15 +762,39 @@
     }
 
     // ─── Feature 6: Hash booster UI ───
+    function _getBoosterHashes() {
+        if (typeof currentUser === 'undefined' || !currentUser) return 0;
+        var n = Number(currentUser.hashBoosterHashes);
+        return (n > 0 && isFinite(n)) ? Math.floor(n) : 0;
+    }
+
     function _buildBoosterBannerHTML() {
-        if (!sfUiAllows('favorBanner')) return '';
-        var u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {};
-        var boosterHashes = u.hashBoosterHashes || 0;
-        if (boosterHashes <= 0) return '';
-        return '<div id="sfBoosterBanner" style="padding:8px 12px;background:rgba(247,147,26,0.1);border:1px solid rgba(247,147,26,0.4);border-radius:10px;margin-bottom:10px;text-align:center;font-size:0.8rem;font-weight:700;color:#f7931a;">' +
-            '⚡ Booster active: +' + boosterHashes + ' bonus hashes available' +
+        var boosterHashes = _getBoosterHashes();
+        var hidden = boosterHashes <= 0 ? 'display:none;' : '';
+        return '<div id="sfBoosterBanner" style="' + hidden + 'padding:8px 12px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.45);border-radius:10px;margin-bottom:10px;text-align:center;font-size:0.8rem;font-weight:700;color:#f7931a;">' +
+            '⚡ Hash Booster active: ' + boosterHashes + ' cooldown-free hash' + (boosterHashes === 1 ? '' : 'es') + ' left' +
             '</div>';
     }
+
+    function _updateBoosterBannerUI() {
+        var boosterHashes = _getBoosterHashes();
+        var banner = document.getElementById('sfBoosterBanner');
+        if (banner) {
+            if (boosterHashes > 0) {
+                banner.style.display = '';
+                banner.textContent = '⚡ Hash Booster active: ' + boosterHashes + ' cooldown-free hash' + (boosterHashes === 1 ? '' : 'es') + ' left';
+            } else {
+                banner.style.display = 'none';
+            }
+        }
+        if (document.getElementById('hashCooldown') || document.getElementById('hashCooldown2')) {
+            updateCooldownDisplay();
+        }
+        if (document.getElementById('sfFloatBtn')) {
+            _sfFloatTickCooldown();
+        }
+    }
+    window._sfUpdateBoosterUI = _updateBoosterBannerUI;
 
     function showMinerModal() {
         var u = typeof currentUser !== 'undefined' && currentUser ? currentUser : {};
@@ -1032,7 +1155,8 @@
         allTs = allTs.filter(function(t) { return now60 - t < HASH_WINDOW_MS; });
         if (rig === 2) hashTimestamps2 = allTs; else hashTimestamps = allTs;
 
-        if (boosterHashes <= 0) {
+        var liveBooster = _getBoosterHashes();
+        if (liveBooster <= 0 && boosterHashes <= 0) {
             if (allTs.length >= effectiveRate) {
                 var oldest = allTs[0];
                 var waitMs = HASH_WINDOW_MS - (now60 - oldest);
@@ -1053,6 +1177,11 @@
             const { value, isWinner, hashId } = result.data;
 
             if (rig === 2) hashTimestamps2.push(Date.now()); else hashTimestamps.push(Date.now());
+
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
+            }
 
             sfState.myHashCount++;
 
@@ -1197,8 +1326,9 @@
             if (rig === 2) hashTimestamps2.push(Date.now()); else hashTimestamps.push(Date.now());
 
             // If booster was active, decrement client-side counter so UI stays in sync
-            if (typeof currentUser !== 'undefined' && currentUser && (currentUser.hashBoosterHashes || 0) > 0) {
-                currentUser.hashBoosterHashes = Math.max(0, (currentUser.hashBoosterHashes || 0) - 1);
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
             }
 
             // Rig 2 charge is now consumed server-side in hashForFavor CF.
@@ -1281,36 +1411,47 @@
 
         const update = () => {
             const now2 = Date.now();
-            // Read fresh each tick — heat bonus may have changed
+            // Read fresh each tick — heat bonus or booster count may have changed
             var effectiveRate = _sfEffectiveRate();
+            var boosterLeft = _getBoosterHashes();
 
             // Rig 1
             if (el) {
-                const recent = hashTimestamps.filter(t => now2 - t < HASH_WINDOW_MS);
-                const remaining = effectiveRate - recent.length;
-                if (remaining > 0) {
-                    el.textContent = remaining + '/' + effectiveRate + ' left';
-                    el.style.color = remaining <= 2 ? 'var(--accent)' : '#22c55e';
+                if (boosterLeft > 0) {
+                    el.textContent = '⚡ ' + boosterLeft + ' booster';
+                    el.style.color = '#f7931a';
                 } else {
-                    const oldest = recent[0];
-                    const waitSec = Math.ceil((HASH_WINDOW_MS - (now2 - oldest)) / 1000);
-                    el.textContent = waitSec + 's';
-                    el.style.color = '#ef4444';
+                    const recent = hashTimestamps.filter(t => now2 - t < HASH_WINDOW_MS);
+                    const remaining = effectiveRate - recent.length;
+                    if (remaining > 0) {
+                        el.textContent = remaining + '/' + effectiveRate + ' left';
+                        el.style.color = remaining <= 2 ? 'var(--accent)' : '#22c55e';
+                    } else {
+                        const oldest = recent[0];
+                        const waitSec = Math.ceil((HASH_WINDOW_MS - (now2 - oldest)) / 1000);
+                        el.textContent = waitSec + 's';
+                        el.style.color = '#ef4444';
+                    }
                 }
             }
 
             // Rig 2
             if (el2) {
-                const recent2 = hashTimestamps2.filter(t => now2 - t < HASH_WINDOW_MS);
-                const remaining2 = effectiveRate - recent2.length;
-                if (remaining2 > 0) {
-                    el2.textContent = remaining2 + '/' + effectiveRate + ' left';
-                    el2.style.color = remaining2 <= 2 ? '#8b5cf6' : '#22c55e';
+                if (boosterLeft > 0) {
+                    el2.textContent = '⚡ ' + boosterLeft + ' booster';
+                    el2.style.color = '#f7931a';
                 } else {
-                    const oldest2 = recent2[0];
-                    const waitSec2 = Math.ceil((HASH_WINDOW_MS - (now2 - oldest2)) / 1000);
-                    el2.textContent = waitSec2 + 's';
-                    el2.style.color = '#ef4444';
+                    const recent2 = hashTimestamps2.filter(t => now2 - t < HASH_WINDOW_MS);
+                    const remaining2 = effectiveRate - recent2.length;
+                    if (remaining2 > 0) {
+                        el2.textContent = remaining2 + '/' + effectiveRate + ' left';
+                        el2.style.color = remaining2 <= 2 ? '#8b5cf6' : '#22c55e';
+                    } else {
+                        const oldest2 = recent2[0];
+                        const waitSec2 = Math.ceil((HASH_WINDOW_MS - (now2 - oldest2)) / 1000);
+                        el2.textContent = waitSec2 + 's';
+                        el2.style.color = '#ef4444';
+                    }
                 }
             }
         };
@@ -1693,6 +1834,15 @@
         var isEW = !!window._sfEasyWindowActive;
 
         // Calculate time until next hash is available
+        var boosterLeft = _getBoosterHashes();
+        if (boosterLeft > 0) {
+            label.textContent = isEW ? 'SUPERCHARGED' : ('⚡ ' + boosterLeft);
+            label.style.color = isEW ? '#facc15' : '#f7931a';
+            btn.style.opacity = '1';
+            btn.style.transform = 'scale(1)';
+            return;
+        }
+
         var effectiveRate = _sfEffectiveRate();
         var now = Date.now();
         var recent = hashTimestamps.filter(function(t) { return now - t < HASH_WINDOW_MS; });
@@ -1714,7 +1864,9 @@
         }
     }
 
+    var _sfFloatHashing = false;
     window._sfFloatHash = async function() {
+        if (_sfFloatHashing) return;
         var btn = document.getElementById('sfFloatBtn');
         var label = document.getElementById('sfFloatLabel');
         if (_satsDisabledNow()) { showToast('Sats are disabled on this account.'); return; }
@@ -1732,6 +1884,8 @@
 
         // ── Supercharged Window path: 1 tap = 10 hashes ──
         if (window._sfEasyWindowActive) {
+            _sfFloatHashing = true;
+            try {
             if (btn) { btn.textContent = '⚡'; btn.style.transform = 'scale(0.88)'; btn.style.opacity = '0.7'; }
             if (label) label.textContent = '...';
 
@@ -1789,6 +1943,9 @@
                 // Reset label to cooldown state after 2s
                 setTimeout(function() { _sfFloatTickCooldown(); }, 2000);
             }
+            } finally {
+                _sfFloatHashing = false;
+            }
             return;
         }
 
@@ -1805,6 +1962,7 @@
         }
 
         // Animate button
+        _sfFloatHashing = true;
         if (btn) { btn.textContent = '💫'; btn.style.transform = 'scale(0.88)'; btn.style.opacity = '0.7'; }
         if (label) label.textContent = '...';
 
@@ -1819,8 +1977,9 @@
             hashTimestamps.push(Date.now());
 
             // Decrement booster if active
-            if (typeof currentUser !== 'undefined' && currentUser && (currentUser.hashBoosterHashes || 0) > 0) {
-                currentUser.hashBoosterHashes = Math.max(0, currentUser.hashBoosterHashes - 1);
+            if (_getBoosterHashes() > 0) {
+                currentUser.hashBoosterHashes = Math.max(0, _getBoosterHashes() - 1);
+                _updateBoosterBannerUI();
             }
 
             if (btn) { btn.textContent = isWinner ? '🏆' : '⛏️'; btn.style.transform = 'scale(1)'; btn.style.opacity = '1'; }
@@ -1850,6 +2009,8 @@
                 if (typeof showToast === 'function') showToast('Hash failed — try again');
             }
             console.error('[SF FLOAT] Hash error:', msg);
+        } finally {
+            _sfFloatHashing = false;
         }
     };
 
