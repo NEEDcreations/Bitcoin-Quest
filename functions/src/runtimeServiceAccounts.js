@@ -86,6 +86,9 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     // Bitcoin poll + buyer check: own accounts, same BTCPay secrets as checkout (Dec 30, 2026).
     premiumBtcpayPoll: { id: 'fn-premium-btcpay-poll', extra: [] },
     checkPremiumBitcoinPayment: { id: 'fn-premium-btc-check', extra: [] },
+    // Alby (NWC) backup: own accounts; only ALBY_PREMIUM_NWC + Firestore, never the faucet NWC_URL.
+    premiumAlbyPoll: { id: 'fn-premium-alby-poll', extra: [] },
+    premiumAlbyInvoice: { id: 'fn-premium-alby-invoice', extra: [] },
     premiumPublicCheckout: { id: 'fn-premium-public-checkout', extra: [] },
     premiumStripeWebhook: { id: 'fn-premium-stripe-webhook', extra: [] },
     prepareEmailChange: { id: 'fn-prepare-email-change', extra: ['auth'] },

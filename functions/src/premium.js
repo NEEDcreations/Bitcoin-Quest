@@ -47,6 +47,7 @@
 const crypto = require('crypto');
 const { COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, btcpayCheckRateId, purgePremiumForAccount } = require('./premiumPurge');
 const pricing = require('./premiumPricing');
+const alby = require('./premiumAlby');
 const paidPremiumLifetime = require('./paidPremiumLifetime');
 const age18Sats = require('./age18Sats');
 // Admin perk access (Phil, Dec 3). Lazy: premiumPerks.js requires this module.
@@ -548,6 +549,8 @@ function createPremiumHandlers(deps) {
     const verifyTurnstile = deps.verifyTurnstile || null;
     const newId = deps.newId || function () { return crypto.randomBytes(12).toString('hex'); };
     const log = deps.log || function () {};
+    const nwcFactory = deps.nwcFactory || alby.defaultNwcFactory;
+    const btcUsdFn = deps.btcUsd || function () { return alby.fetchBtcUsd(fetchImpl, now()); };
 
     function fail(code, msg, reason) {
         return new HttpsError(code, msg, reason ? { reason: reason } : undefined);
@@ -701,7 +704,7 @@ function createPremiumHandlers(deps) {
     async function startOrder(q, who, cfg, nowMs, src, channel) {
         if (q.rail === 'lightning' && !bitcoinOpen(cfg)) throw fail('failed-precondition', 'Bitcoin checkout opens soon.', 'lightning_closed');
         const orderId = newId();
-        const provider = q.rail === 'card' ? 'stripe' : 'btcpay';
+        const provider = q.rail === 'card' ? 'stripe' : (lightningProvider() || 'btcpay');
         // Phil, Nov 18: every plan is charged at purchase and Premium starts
         // now. Only Embers and Citadel perks wait for perksStartAt (Jan 3,
         // 2027 12:00 AM ET); that is enforced where they are granted, never
@@ -721,7 +724,7 @@ function createPremiumHandlers(deps) {
         const ipCooldownMs = (Number(cfg.foundersIpHoldCooldownMinutes) || 0) * 60000;
         let lapsedIds = [];
         let foundersStage = false;
-        if (provider === 'stripe') stripeKey(); else btcpayCfg(); // before any seat is held
+        if (provider === 'stripe') stripeKey(); else if (provider === 'alby') albyNwcUrl(); else btcpayCfg(); // before any seat is held
         let capHit = false;
 
         const orderRef = ref(COL.orders, orderId);
@@ -925,6 +928,9 @@ function createPremiumHandlers(deps) {
                 if (!s || typeof s.id !== 'string' || typeof s.url !== 'string') throw new Error('stripe_bad_response');
                 url = s.url;
                 await orderRef.update({ providerSessionId: s.id });
+            } else if (provider === 'alby') {
+                const made = await createAlbyInvoice(orderId, q, nowMs);
+                url = made.url;
             } else {
                 const inv = await btcpayRequest('POST', '/invoices', {
                     amount: pricing.centsToUsdString(q.amountCents),
@@ -942,7 +948,7 @@ function createPremiumHandlers(deps) {
                 await orderRef.update({ providerInvoiceId: inv.id });
             }
         } catch (e) {
-            log('premium checkout provider error', { orderId: orderId, provider: provider, err: String(e && e.message || e) });
+            log('premium checkout provider error', { orderId: orderId, provider: provider, err: provider === 'alby' ? alby.safeNwcError(e) : String(e && e.message || e) });
             await releaseOrder(orderId, 'error', nowMs);
             if (e instanceof HttpsError) throw e;
             throw fail('unavailable', 'Checkout could not start. Try again in a minute.', 'provider_error');
@@ -2515,7 +2521,7 @@ function createPremiumHandlers(deps) {
     async function checkPremiumBitcoinPayment(data, context) {
         const auth = requireUser(context);
         mode();
-        if (btcpayOff(process.env)) throw fail('failed-precondition', 'Bitcoin checkout is not open yet.', 'lightning_closed');
+        if (!lightningProvider()) throw fail('failed-precondition', 'Bitcoin checkout is not open yet.', 'lightning_closed');
         const orderId = data && typeof data.orderId === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(data.orderId) ? data.orderId : null;
         if (!orderId) throw fail('invalid-argument', 'orderId required', 'bad_order');
         // Per buyer, across all of their orders: 1 check every 10 s, 30 in any hour.
@@ -2534,11 +2540,12 @@ function createPremiumHandlers(deps) {
         });
         const snap = await ref(COL.orders, orderId).get();
         const o = snap.exists ? snap.data() : null;
-        if (!o || o.provider !== 'btcpay' || o.uid !== auth.uid) throw fail('not-found', 'Order not found.', 'no_order');
+        const isAlby = !!o && o.provider === 'alby';
+        if (!o || (o.provider !== 'btcpay' && !isAlby) || o.uid !== auth.uid) throw fail('not-found', 'Order not found.', 'no_order');
         let outcome = o.status;
         if (o.status !== 'paid' && o.status !== 'review') {
-            try { outcome = await pollBtcpayOrder(orderId, o); } catch (e) {
-                log('btcpay check error', { orderId: orderId, err: String(e && e.message || e) });
+            try { outcome = isAlby ? await pollAlbyOrder(orderId, o) : await pollBtcpayOrder(orderId, o); } catch (e) {
+                log(isAlby ? 'alby check error' : 'btcpay check error', { orderId: orderId, err: isAlby ? alby.safeNwcError(e) : String(e && e.message || e) });
                 outcome = 'unavailable';
             }
         }
@@ -2699,7 +2706,7 @@ function createPremiumHandlers(deps) {
             checkoutPaused: paused,
             pausedReason: paused ? 'kill_switch' : null,
             // The app follows a bitcoin checkout link only on this exact host.
-            btcpayHost: bitcoinOpen(cfg) ? cfg.btcpayHost : null,
+            btcpayHost: bitcoinLinkHost(cfg),
             existingUserOffer: elig.ok ? { pct: cfg.existingUserDiscountPct, endsAtMs: cfg.existingUserDiscountEndsAtMs } : null,
             foundersLeft: foundersLeft(counterSnap.exists ? counterSnap.data() : null, nowMs),
             offers: offers,
@@ -2907,6 +2914,266 @@ function createPremiumHandlers(deps) {
         });
     }
 
+    // ---- Alby (NWC) backup provider (Phil, Dec 30, 2026) ----
+    // Same premium_orders, same grant code (grantFounders / grantPrepaid), same
+    // once-only markers. Prices come from premiumPricing (server-side, 10%
+    // bitcoin discount included); the sats amount is computed here from a
+    // server-fetched BTC/USD price and stored on the order.
+    const ALBY_ORDER_RE = /^[A-Za-z0-9_-]{6,128}$/;
+    const ALBY_POLL_MAX_AGE_MS = 48 * 3600000;
+    const ALBY_POLL_LIMIT = 50;
+    // Stop re-checking an unpaid expired/invalid order this long after its invoice expired.
+    const ALBY_LATE_WINDOW_MS = 24 * 3600000;
+
+    function albyNwcUrl() {
+        const v = env[alby.ALBY_SECRET_NAME];
+        if (!alby.albyOn(process.env) || !alby.nwcStringOk(v)) {
+            throw fail('failed-precondition', 'Lightning checkout is not set up yet.', 'alby_config');
+        }
+        return v;
+    }
+
+    async function withAlby(fn) {
+        const client = nwcFactory(albyNwcUrl());
+        try { return await fn(client); }
+        finally { try { if (client && typeof client.close === 'function') client.close(); } catch (e) { /* ignore */ } }
+    }
+
+    async function createAlbyInvoice(orderId, q, nowMs) {
+        const price = await btcUsdFn();
+        const btcUsd = Number(price && price.usd);
+        const sats = alby.centsToSats(q.amountCents, btcUsd);
+        const tx = await withAlby(function (client) {
+            return alby.withTimeout(client.makeInvoice({
+                amount: sats * 1000,
+                description: 'Bitcoin Quest ' + q.label + ' (order ' + orderId + ')',
+                expiry: alby.ALBY_INVOICE_SECONDS,
+            }), alby.ALBY_CALL_TIMEOUT_MS, 'make_invoice');
+        });
+        const invoice = tx && typeof tx.invoice === 'string' ? tx.invoice : '';
+        const paymentHash = tx && typeof tx.payment_hash === 'string' ? tx.payment_hash.toLowerCase() : '';
+        if (!invoice || !/^[0-9a-f]{64}$/.test(paymentHash)) throw new Error('alby_bad_response');
+        const chk = alby.bolt11Matches(invoice, paymentHash, sats);
+        if (!chk.ok) throw new Error('alby_invoice_' + chk.reason);
+        const expiresAtMs = Number(tx.expires_at) > 0 ? Number(tx.expires_at) * 1000 : nowMs + alby.ALBY_INVOICE_SECONDS * 1000;
+        const url = alby.albyPageUrl(projectId || envProject(process.env), orderId);
+        if (!url) throw new Error('alby_no_page_host');
+        await ref(COL.orders, orderId).update({
+            providerInvoiceId: paymentHash,
+            albyInvoice: invoice,
+            albySats: sats,
+            albyAmountMsat: sats * 1000,
+            albyBtcUsd: btcUsd,
+            albyPriceSource: (price && price.source) || null,
+            invoiceExpiresAtMs: expiresAtMs,
+        });
+        return { url: url, paymentHash: paymentHash };
+    }
+
+    // lookup_invoice result -> 'settled' | 'pending' | 'expired' | 'failed' | 'mismatch'
+    function albyLookupState(l, o, nowMs) {
+        if (!l || typeof l !== 'object') return 'mismatch';
+        if (String(l.payment_hash || '').toLowerCase() !== String(o.providerInvoiceId || '').toLowerCase()) return 'mismatch';
+        if (l.type && l.type !== 'incoming') return 'mismatch';
+        const st = String(l.state || '');
+        if (st === 'settled' || (Number(l.settled_at) > 0 && st !== 'failed')) {
+            const got = Number(l.amount);
+            if (!Number.isFinite(got) || got < Number(o.albyAmountMsat)) return 'underpaid';
+            return 'settled';
+        }
+        if (st === 'failed') return 'failed';
+        const exp = Number(l.expires_at) > 0 ? Number(l.expires_at) * 1000 : Number(o.invoiceExpiresAtMs) || 0;
+        if (exp && nowMs > exp) return 'expired';
+        return 'pending';
+    }
+
+    async function lookupAlby(o) {
+        return withAlby(function (client) {
+            return alby.withTimeout(client.lookupInvoice({ payment_hash: o.providerInvoiceId }), alby.ALBY_CALL_TIMEOUT_MS, 'lookup_invoice');
+        });
+    }
+
+    // Grant only after the wallet itself reports the invoice settled for at
+    // least the expected amount. Once-only marker per payment hash.
+    async function confirmAlbySettlement(orderId, l) {
+        const key = 'alby_' + String(l.payment_hash).toLowerCase() + '_settled';
+        return once(key, orderId, async function (tx, r) {
+            const o = r.order;
+            if (!o || o.provider !== 'alby' || !r.entRef) {
+                review(tx, 'alby_unknown_order', { orderId: orderId }, r.nowMs);
+                return 'review';
+            }
+            if (o.status === 'paid') return 'already_paid';
+            const st = albyLookupState(l, o, r.nowMs);
+            if (st === 'underpaid') {
+                review(tx, 'alby_underpaid', { orderId: orderId, uid: o.uid, wantMsat: o.albyAmountMsat, gotMsat: Number(l.amount) || 0 }, r.nowMs);
+                tx.update(r.orderRef, { status: 'review', reviewReason: 'alby_underpaid' });
+                return 'review';
+            }
+            if (st !== 'settled') return 'not_settled';
+            const audit = { settlementProof: 'nwc_lookup_settled', albySats: o.albySats };
+            if (o.lifetime) return grantFounders(tx, r, orderId, 'alby_' + o.providerInvoiceId, audit);
+            return grantPrepaid(tx, r, orderId, 'alby_' + o.providerInvoiceId, audit);
+        });
+    }
+
+    async function pollAlbyOrder(orderId, o) {
+        if (typeof o.providerInvoiceId !== 'string' || !/^[0-9a-f]{64}$/.test(o.providerInvoiceId)) return 'no_invoice';
+        const l = await lookupAlby(o);
+        const st = albyLookupState(l, o, now());
+        if (st === 'settled' || st === 'underpaid') {
+            const out = await confirmAlbySettlement(orderId, l);
+            return (out && out.outcome) || 'unknown';
+        }
+        if (st === 'mismatch') {
+            log('alby lookup mismatch', { orderId: orderId });
+            return 'mismatch';
+        }
+        if ((st === 'expired' || st === 'failed') && o.status === 'pending') {
+            await releaseOrder(orderId, 'expired', now());
+            return 'expired';
+        }
+        if (st === 'expired' || st === 'failed') return st;
+        return 'waiting';
+    }
+
+    // Phil, Dec 30, 2026: a bitcoin payment marked Invalid after it was paid
+    // goes to admin review, and the buyer has no Premium until an admin
+    // approves. For Alby: a paid order whose invoice the wallet no longer
+    // reports as settled is frozen (summarize() treats frozen as not Premium),
+    // a review row is opened, and only adminRevokePremium action 'restore'
+    // lifts the freeze.
+    async function reviewInvalidPaidAlby() {
+        const since = now() - 7 * 86400000;
+        const q = await db.collection(COL.orders).where('provider', '==', 'alby').where('status', '==', 'paid').where('paidAtMs', '>=', since).limit(300).get();
+        let n = 0;
+        for (const d of q.docs) {
+            const o = d.data();
+            if (o.provider !== 'alby' || o.status !== 'paid' || o.invalidCheckedAtMs) continue;
+            if (typeof o.providerInvoiceId !== 'string' || !/^[0-9a-f]{64}$/.test(o.providerInvoiceId)) continue;
+            let l;
+            try { l = await lookupAlby(o); } catch (e) { continue; }
+            const st = albyLookupState(l, o, now());
+            if (st === 'settled') continue;
+            // Only a definite wallet answer counts; pending or an odd reply is left alone.
+            if (st !== 'expired' && st !== 'failed' && st !== 'underpaid') continue;
+            await db.runTransaction(async function (tx) {
+                const cur = await tx.get(d.ref);
+                if (!cur.exists || cur.data().status !== 'paid' || cur.data().invalidCheckedAtMs) return;
+                let uid = o.uid || null;
+                let entRef = uid ? ref(COL.entitlements, uid) : null;
+                if (!uid && o.emailKey) {
+                    const eSnap = await tx.get(ref(COL.emailEntitlements, o.emailKey));
+                    const claimed = eSnap.exists && eSnap.data().claimedByUid;
+                    if (claimed) { uid = claimed; entRef = ref(COL.entitlements, uid); }
+                    else entRef = ref(COL.emailEntitlements, o.emailKey);
+                }
+                const entSnap = entRef ? await tx.get(entRef) : null;
+                const userSnap = uid ? await tx.get(ref('users', uid)) : null;
+                const nowMs = now();
+                review(tx, 'alby_paid_invoice_invalid', { orderId: d.id, uid: uid, lookupState: st, premiumHeld: true }, nowMs);
+                tx.update(d.ref, { invalidCheckedAtMs: nowMs, reviewReason: 'alby_paid_invoice_invalid' });
+                if (entRef) {
+                    const ent = entSnap && entSnap.exists ? Object.assign({}, entSnap.data()) : {};
+                    ent.frozen = true;
+                    ent.frozenAtMs = nowMs;
+                    ent.frozenReason = 'alby_paid_invoice_invalid';
+                    ent.frozenOrderId = d.id;
+                    writeEntitlement(tx, { nowMs: nowMs, uid: uid, entRef: entRef, ent: ent, userExists: !!(userSnap && userSnap.exists), userFlair: userSnap && userSnap.exists ? ((userSnap.data() || {}).premiumFlair || null) : null });
+                }
+            });
+            n++;
+        }
+        return n;
+    }
+
+    async function reconcileAlbyOrders(limit) {
+        if (!alby.albyOn(process.env) || lightningProvider() !== 'alby') return { skipped: 'alby_off' };
+        try { mode(); albyNwcUrl(); } catch (e) { return { skipped: 'alby_config' }; }
+        const nowMs = now();
+        let docs = [];
+        for (const status of ['pending', 'expired', 'invalid']) {
+            const q = await db.collection(COL.orders).where('provider', '==', 'alby').where('status', '==', status)
+                .where('createdAtMs', '>=', nowMs - ALBY_POLL_MAX_AGE_MS).limit(500).get();
+            docs = docs.concat(q.docs);
+        }
+        const todo = docs.filter(function (d) {
+            const o = d.data();
+            if (o.provider !== 'alby' || typeof o.providerInvoiceId !== 'string') return false;
+            if (o.status === 'pending') return true;
+            if (o.status !== 'expired' && o.status !== 'invalid') return false;
+            // Unpaid expired orders stop being re-checked a day after expiry.
+            const exp = Number(o.invoiceExpiresAtMs) || Number(o.createdAtMs) || 0;
+            return nowMs - exp < ALBY_LATE_WINDOW_MS;
+        }).slice(0, limit || ALBY_POLL_LIMIT);
+        const outcomes = {};
+        for (const d of todo) {
+            let out;
+            try { out = await pollAlbyOrder(d.id, d.data()); }
+            catch (e) { out = 'error'; log('alby poll error', { orderId: d.id, err: alby.safeNwcError(e) }); }
+            outcomes[out] = (outcomes[out] || 0) + 1;
+        }
+        let invalidPaid = 0;
+        try { invalidPaid = await reviewInvalidPaidAlby(); } catch (e) { log('alby paid-invalid check error', { err: alby.safeNwcError(e) }); }
+        return { checked: todo.length, outcomes: outcomes, invalidPaid: invalidPaid };
+    }
+
+    // Buyer invoice page for Alby orders. The order id (24 random hex) is the
+    // only key, like a BTCPay checkout link. Shows the bolt11 invoice, the sats
+    // amount and the expiry, and refreshes the order status. It also asks the
+    // wallet (lookup_invoice) at most once every 10 s per order, so payment is
+    // confirmed server-side soon after it lands. Never shows account details.
+    async function premiumAlbyInvoice(req, res) {
+        res.set('Cache-Control', 'no-store');
+        res.set('X-Robots-Tag', 'noindex');
+        res.set('Referrer-Policy', 'no-referrer');
+        res.set('X-Frame-Options', 'DENY');
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
+        if (req.method !== 'GET') { res.status(405).send('method'); return; }
+        if (!alby.albyOn(process.env)) { res.status(404).send('not found'); return; }
+        const orderId = req.query && typeof req.query.order === 'string' && ALBY_ORDER_RE.test(req.query.order) ? req.query.order : null;
+        if (!orderId) { res.status(400).send('bad order'); return; }
+        const snap = await ref(COL.orders, orderId).get();
+        let o = snap.exists ? snap.data() : null;
+        if (!o || o.provider !== 'alby') { res.status(404).send('not found'); return; }
+        const wantJson = req.query.format === 'json';
+        if (o.status === 'pending' && lightningProvider() === 'alby' && now() - (Number(o.albyCheckedAtMs) || 0) >= 10000) {
+            try {
+                await ref(COL.orders, orderId).update({ albyCheckedAtMs: now() });
+                await pollAlbyOrder(orderId, o);
+            } catch (e) { log('alby page check error', { orderId: orderId, err: alby.safeNwcError(e) }); }
+            const again = await ref(COL.orders, orderId).get();
+            o = again.exists ? again.data() : o;
+        }
+        const expired = o.status === 'pending' && Number(o.invoiceExpiresAtMs) > 0 && now() > Number(o.invoiceExpiresAtMs);
+        const status = o.status === 'paid' ? 'paid' : (o.status === 'review' ? 'review' : (o.status === 'pending' && !expired ? 'pending' : 'expired'));
+        if (wantJson) { res.status(200).json({ status: status, expiresAtMs: Number(o.invoiceExpiresAtMs) || null }); return; }
+        const inv = status === 'pending' && typeof o.albyInvoice === 'string' ? o.albyInvoice : '';
+        const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            + '<title>Pay with Lightning · Bitcoin Quest Premium</title>'
+            + '<style>body{background:#0b0f19;color:#e5e7eb;font-family:system-ui,sans-serif;margin:0;padding:20px}main{max-width:520px;margin:auto}'
+            + 'h1{color:#f7931a;font-size:1.3rem}code{display:block;word-break:break-all;background:#111827;padding:10px;border-radius:8px;font-size:.8rem}'
+            + 'a.btn,button{display:block;width:100%;box-sizing:border-box;text-align:center;margin:12px 0;padding:12px;border-radius:10px;border:0;background:#f7931a;color:#111;font-weight:700;text-decoration:none;font-size:1rem}</style></head><body><main>'
+            + '<h1>Bitcoin Quest Premium · pay with Lightning</h1>'
+            + (status === 'paid' ? '<p id="st">Payment received. Your Premium is active. You can close this page and go back to Bitcoin Quest.</p>'
+                : status === 'review' ? '<p id="st">Your payment needs a quick review by our team. Contact support if this does not clear.</p>'
+                : status === 'expired' ? '<p id="st">This invoice expired. Go back to Bitcoin Quest and start checkout again.</p>'
+                : '<p>Amount: <strong>' + escapeForPage(o.albySats) + ' sats</strong> ($' + escapeForPage((Number(o.amountCents) / 100).toFixed(2)) + ', bitcoin price 10% off)</p>'
+                  + '<p>This invoice expires in 15 minutes.</p>'
+                  + '<a class="btn" href="lightning:' + escapeForPage(inv.toUpperCase()) + '">Open in Lightning wallet</a>'
+                  + '<code id="inv">' + escapeForPage(inv) + '</code>'
+                  + '<button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById(\'inv\').textContent)">Copy invoice</button>'
+                  + '<p id="st">Waiting for payment…</p>'
+                  + '<script>setInterval(function(){fetch(location.pathname+"?order=' + encodeURIComponent(orderId) + '&format=json",{cache:"no-store"}).then(function(r){return r.json()}).then(function(j){if(j.status!=="pending")location.reload()}).catch(function(){})},5000)<\/script>')
+            + '<p><a style="color:#f7931a" href="' + escapeForPage(siteUrl()) + '/">Back to Bitcoin Quest</a></p>'
+            + '</main></body></html>';
+        res.set('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(html);
+    }
+    function escapeForPage(v) { return alby.escapeHtml(v); }
+
+
+
     return {
         createPremiumCheckout: createPremiumCheckout,
         premiumPublicCheckout: premiumPublicCheckout,
@@ -2921,6 +3188,9 @@ function createPremiumHandlers(deps) {
         handleBtcpayEvent: handleBtcpayEvent,
         reconcileBtcpayOrders: reconcileBtcpayOrders,
         checkPremiumBitcoinPayment: checkPremiumBitcoinPayment,
+        reconcileAlbyOrders: reconcileAlbyOrders,
+        premiumAlbyInvoice: premiumAlbyInvoice,
+        pollAlbyOrder: pollAlbyOrder,
         releaseOrder: releaseOrder,
         sweepExpired: sweepExpired,
         adminRevokePremium: adminRevokePremium,
@@ -2938,7 +3208,24 @@ function createPremiumHandlers(deps) {
 const BTCPAY_OFF_PROJECTS = Object.freeze([STAGING_PROJECT, LIVE_PROJECT]);
 // Bitcoin can be offered only where BTCPay is bound and the settings open it.
 function bitcoinOpen(cfg) {
-    return !btcpayOff(process.env) && !!cfg && cfg.lightningEnabled === true && !!cfg.btcpayHost;
+    if (!cfg || cfg.lightningEnabled !== true) return false;
+    const prov = lightningProvider();
+    if (prov === 'btcpay') return !!cfg.btcpayHost;
+    if (prov === 'alby') return !!alby.albyPageHost(envProject(process.env));
+    return false;
+}
+// Which bitcoin invoice provider serves Lightning checkout.
+// BTCPay (Start9) is the main path: whenever it is on, it is used. The Alby
+// backup (PREMIUM_ALBY=on, off by default) serves only while BTCPay is off.
+function lightningProvider() {
+    if (!btcpayOff(process.env)) return 'btcpay';
+    if (alby.albyOn(process.env)) return 'alby';
+    return null;
+}
+// Host the app may follow for a bitcoin checkout link.
+function bitcoinLinkHost(cfg) {
+    if (!bitcoinOpen(cfg)) return null;
+    return lightningProvider() === 'alby' ? alby.albyPageHost(envProject(process.env)) : cfg.btcpayHost;
 }
 function envProject(env) {
     if (env.GCLOUD_PROJECT) return env.GCLOUD_PROJECT;
@@ -2971,17 +3258,22 @@ function bindPremium(functionsV1, deps) {
         s[n] = defineSecret(n);
     });
     const btc = btcOn ? [s.BTCPAY_API_KEY, s.BTCPAY_URL, s.BTCPAY_STORE_ID] : [];
+    // Alby backup: only while PREMIUM_ALBY=on and BTCPay is off. The NWC secret
+    // is not even defined otherwise, so card-only and BTCPay deploys never ask for it.
+    const albyOn = !btcOn && alby.albyOn(process.env);
+    if (albyOn) s[alby.ALBY_SECRET_NAME] = defineSecret(alby.ALBY_SECRET_NAME);
+    const albySec = albyOn ? [s[alby.ALBY_SECRET_NAME]] : [];
     const handlers = createPremiumHandlers(Object.assign({ HttpsError: functionsV1.https.HttpsError }, deps || {}));
 
     const createPremiumCheckout = functionsV1.runWith({
         enforceAppCheck: true,
         timeoutSeconds: 60,
-        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY].concat(btc),
+        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY].concat(btc, albySec),
         serviceAccount: runtimeSa('createPremiumCheckout'),
     }).https.onCall(handlers.createPremiumCheckout);
     const premiumPublicCheckout = functionsV1.runWith({
         timeoutSeconds: 60,
-        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY].concat(btc, [deps.turnstileSecret]).filter(Boolean),
+        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY].concat(btc, albySec, [deps.turnstileSecret]).filter(Boolean),
         serviceAccount: runtimeSa('premiumPublicCheckout'),
     }).https.onRequest(handlers.premiumPublicCheckout);
     const createPremiumPortal = functionsV1.runWith({
@@ -3017,12 +3309,25 @@ function bindPremium(functionsV1, deps) {
         const out = await handlers.reconcileBtcpayOrders(BTCPAY_POLL_RUN_LIMIT);
         if (out && out.checked) console.warn('[premium] btcpay poll', out);
     });
-    const checkPremiumBitcoinPayment = !btcOn ? null : functionsV1.runWith({
+    const checkPremiumBitcoinPayment = (!btcOn && !albyOn) ? null : functionsV1.runWith({
         enforceAppCheck: true,
         timeoutSeconds: 30,
-        secrets: btc,
+        secrets: btc.concat(albySec),
         serviceAccount: runtimeSa('checkPremiumBitcoinPayment'),
     }).https.onCall(handlers.checkPremiumBitcoinPayment);
+    const premiumAlbyPoll = !albyOn ? null : functionsV1.runWith({
+        timeoutSeconds: 300,
+        secrets: albySec,
+        serviceAccount: runtimeSa('premiumAlbyPoll'),
+    }).pubsub.schedule('every 5 minutes').timeZone('UTC').onRun(async function () {
+        const out = await handlers.reconcileAlbyOrders(50);
+        if (out && out.checked) console.warn('[premium] alby poll', out);
+    });
+    const premiumAlbyInvoice = !albyOn ? null : functionsV1.runWith({
+        timeoutSeconds: 30,
+        secrets: albySec,
+        serviceAccount: runtimeSa('premiumAlbyInvoice'),
+    }).https.onRequest(handlers.premiumAlbyInvoice);
     // Admin-only (admin claim + fresh 2FA step-up). Not deployed until Phil OKs.
     const adminRevokePremium = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30 }).https.onCall(handlers.adminRevokePremium);
     const premiumExpirySweep = functionsV1.pubsub.schedule('every 60 minutes').timeZone('UTC').onRun(async function () {
@@ -3038,7 +3343,9 @@ function bindPremium(functionsV1, deps) {
         premiumStripeWebhook: premiumStripeWebhook,
         premiumBtcpayWebhook: btcOn ? premiumBtcpayWebhook : undefined,
         premiumBtcpayPoll: btcOn ? premiumBtcpayPoll : undefined,
-        checkPremiumBitcoinPayment: btcOn ? checkPremiumBitcoinPayment : undefined,
+        checkPremiumBitcoinPayment: (btcOn || albyOn) ? checkPremiumBitcoinPayment : undefined,
+        premiumAlbyPoll: albyOn ? premiumAlbyPoll : undefined,
+        premiumAlbyInvoice: albyOn ? premiumAlbyInvoice : undefined,
         premiumExpirySweep: premiumExpirySweep,
         adminRevokePremium: adminRevokePremium,
     };

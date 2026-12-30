@@ -53,7 +53,7 @@ const NEVER_DEPLOY = ['adminApproveFactionPayout'];
 // Feature-flagged functions that may be omitted from exports when their flag is
 // off (e.g. card-only launch with BTCPay/Bitcoin payments off). Skipped cleanly
 // when unexported; validated and included normally when exported.
-const OPTIONAL_EXPORTS = Object.freeze(['premiumBtcpayWebhook', 'premiumBtcpayPoll', 'checkPremiumBitcoinPayment']);
+const OPTIONAL_EXPORTS = Object.freeze(['premiumBtcpayWebhook', 'premiumBtcpayPoll', 'checkPremiumBitcoinPayment', 'premiumAlbyPoll', 'premiumAlbyInvoice']);
 
 // Lowest risk first. Wallet-paying functions go last.
 const BATCHES = [
@@ -65,7 +65,7 @@ const BATCHES = [
     { name: 'gen2 schedules + referral/X triggers', fns: ['scheduleRaidBoss', 'scheduleRaidBossCatchup', 'refreshHotTopics', 'tweetSatoshisFavor', 'onUserReferral', 'payQualifiedReferrals'] },
     { name: 'gen1 hot topics, Strava, referral callables', fns: ['refreshHotTopicsHttp', 'refreshHotTopicsForce', 'stravaAuth', 'syncStravaWalks', 'verifyReferral', 'registerReferral'] },
     { name: 'account security: TOTP, username, email change, delete', fns: ['totpSetup', 'totpVerify', 'totpCheck', 'totpDisable', 'totpStepUp', 'regenerateRecoveryCodes', 'recordKnownPhoneFactor', 'adminResetSecondFactor', 'setUsername', 'prepareEmailChange', 'syncEmailChange', 'confirmAccountLink', 'deleteAccount'] },
-    { name: 'Premium checkout: Stripe + BTCPay (no NWC; staging first)', fns: ['claimPremiumByEmail', 'createPremiumCheckout', 'createPremiumPortal', 'premiumPublicCheckout', 'premiumStripeWebhook', 'premiumBtcpayWebhook', 'premiumBtcpayPoll', 'checkPremiumBitcoinPayment'] },
+    { name: 'Premium checkout: Stripe + BTCPay (no NWC; staging first)', fns: ['claimPremiumByEmail', 'createPremiumCheckout', 'createPremiumPortal', 'premiumPublicCheckout', 'premiumStripeWebhook', 'premiumBtcpayWebhook', 'premiumBtcpayPoll', 'checkPremiumBitcoinPayment', 'premiumAlbyPoll', 'premiumAlbyInvoice'] },
     { name: 'Citadel Spark survey (gen1 callable)', fns: ['submitSurvey'] },
     { name: 'wallet / NWC (last)', fns: ['getFaucetStats', 'confirmTipSent', 'adminResolveCipherSatsClaim', 'resetLightningAddressOnce', 'claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'tctvDripTick'] },
 ];

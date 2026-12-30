@@ -10292,6 +10292,9 @@ exports.premiumStripeWebhook = premiumFns.premiumStripeWebhook;
 if (premiumFns.premiumBtcpayWebhook) exports.premiumBtcpayWebhook = premiumFns.premiumBtcpayWebhook;
 if (premiumFns.premiumBtcpayPoll) exports.premiumBtcpayPoll = premiumFns.premiumBtcpayPoll;
 if (premiumFns.checkPremiumBitcoinPayment) exports.checkPremiumBitcoinPayment = premiumFns.checkPremiumBitcoinPayment;
+// Alby backup (PREMIUM_ALBY=on, only while BTCPay is off). Not exported otherwise.
+if (premiumFns.premiumAlbyPoll) exports.premiumAlbyPoll = premiumFns.premiumAlbyPoll;
+if (premiumFns.premiumAlbyInvoice) exports.premiumAlbyInvoice = premiumFns.premiumAlbyInvoice;
 exports.premiumExpirySweep = premiumFns.premiumExpirySweep;
 exports.adminRevokePremium = premiumFns.adminRevokePremium;
 

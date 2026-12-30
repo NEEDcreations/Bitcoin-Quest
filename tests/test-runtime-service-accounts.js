@@ -32,7 +32,7 @@ test('manifest lists exactly the secret-bound exports (plus any feature-flagged 
     });
     const exportedManifest = manifest.filter(function (n) { return unexported.indexOf(n) === -1; });
     assert.deepStrictEqual(exportedManifest, secretBound);
-    assert.strictEqual(manifest.length, 70);
+    assert.strictEqual(manifest.length, 72); // + premiumAlbyPoll, premiumAlbyInvoice (Alby backup, Dec 30)
 });
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];
@@ -386,13 +386,15 @@ test('bitcoin poll and buyer check are planned with their own accounts and BTCPa
     assert.ok(i !== -1);
     const cmd = planMod.gcloudFor(p, i).split(String.fromCharCode(10));
     const off = Object.assign({}, on);
+    // With the Alby backup on (and BTCPay off) the buyer check binds ALBY_PREMIUM_NWC instead.
+    const albyBackup = process.env.PREMIUM_ALBY === 'on' && process.env.PREMIUM_BTCPAY !== 'on';
     pairs.slice(0, 2).forEach(function (x) {
         const f = p.functions[x[0]];
         assert.strictEqual(f.id, x[1]);
         assert.deepStrictEqual(f.projectRoles, ['roles/datastore.user']);
         assert.deepStrictEqual(cmd.filter(function (l) {
             return l.indexOf('gcloud secrets add-iam-policy-binding ') === 0 && l.indexOf('serviceAccount:' + f.email + ' ') !== -1;
-        }).map(function (l) { return l.split(' ')[3]; }).sort(), ['BTCPAY_API_KEY', 'BTCPAY_STORE_ID', 'BTCPAY_URL']);
+        }).map(function (l) { return l.split(' ')[3]; }).sort(), (albyBackup && x[0] === 'checkPremiumBitcoinPayment') ? ['ALBY_PREMIUM_NWC'] : ['BTCPAY_API_KEY', 'BTCPAY_STORE_ID', 'BTCPAY_URL']);
         assert.ok(cmd.some(function (l) { return l.indexOf('gcloud iam service-accounts create ' + x[1] + ' ') === 0; }));
         const wrong = Object.assign({}, on);
         wrong[x[0]] = Object.assign({}, on[x[0]], { serviceAccount: runtimeSa('createPremiumCheckout') });
