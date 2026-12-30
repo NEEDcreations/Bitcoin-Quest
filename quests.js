@@ -1490,7 +1490,8 @@ function _markDailyActivity(type) {
         window._qhOpenToken = (window._qhOpenToken || 0) + 1;
         var backBar = document.getElementById('qhBackBar');
         if (backBar) backBar.style.display = 'none';
-        if (typeof window.openTodayQuest === 'function') window.openTodayQuest(st.id);
+        var openToday = window.openTodayQuest;
+        if (typeof openToday === 'function') openToday(st.id);
         else window.showQuestHub(st.id);
         var body = document.getElementById('questHubBody');
         if (body) body.scrollTop = 0;

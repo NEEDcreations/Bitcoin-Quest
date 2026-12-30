@@ -75,10 +75,10 @@ function decode(v) {
 
 const CASES = [
     // file, first line, last line, helper, vars builder, expected data attr, handler names
-    ['quests.js', 7154, 7154, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 7220, 7220, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
-    ['quests.js', 3579, 3579, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
-    ['quests.js', 5187, 5187, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
+    ['quests.js', 7402, 7402, '_questsAttr', (id) => ({ _pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 7468, 7468, '_questsAttr', (id) => ({ pUid: id, isMe: false, rankIcon: '1.', displayName: 'Name', contributed: 1 }), 'data-bq-a1'],
+    ['quests.js', 3821, 3821, '_questsAttr', (id) => ({ w: { uid: id } }), 'data-bq-a1'],
+    ['quests.js', 5429, 5429, '_questsAttr', (id) => ({ d: { uid: id, username: 'Name' }, nameStyle: '', esc: escapeHtmlStub }), 'data-bq-a1'],
     ['messaging.js', 1062, 1062, '_msgAttr', (id) => ({ _peerBtnId: 'peerActionBtn_' + id, uid: id, uName: 'Name' }), 'data-bq-u1'],
     ['messaging.js', 1063, 1063, '_msgAttr', (id) => ({ uid: id, _peerBtnId: 'peerActionBtn_' + id }), 'data-bq-u1'],
     ['messaging.js', 1173, 1173, '_msgAttr', (id) => ({ uid: id, uName: 'Name' }), 'data-bq-u1'],
@@ -104,7 +104,7 @@ for (const [file, from, to, helper, mk, dataAttr] of CASES) {
             const vars = mk(id);
             vars.__helper = helper;
             let html = render(file, from, to, vars);
-            if (from === 3579 && file === 'quests.js') html = '<span ' + html + '></span>';
+            if (from === 3821 && file === 'quests.js') html = '<span ' + html + '></span>';
             const tags = parseTags(html);
             assert.ok(tags.length >= 1, 'no tag parsed: ' + html);
             for (const t of tags) {

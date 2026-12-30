@@ -169,7 +169,7 @@ function harness(opts) {
     [
         '_getDailyActivities', '_markDailyActivity', '_announceDailyTrifecta', '_trifectaTail',
         '_checkDailyAllThree', '_triggerDailyAllThreeSF', '_gradeQuestOnServer', 'submitQuest',
-        '_getTriviaState', '_setTriviaState', '_getPollState', '_setPollState', '_markPollSaving', 'closeQuest'
+        '_getTriviaState', '_setTriviaState', '_triviaStatIndex', '_getPollState', '_setPollState', '_markPollSaving', 'closeQuest'
     ].forEach(name => {
         const sig = (name === 'submitQuest' || name === '_gradeQuestOnServer' ? 'async ' : '') + 'function ' + name + '(';
         vm.runInContext(extract(src, sig), ctx);
