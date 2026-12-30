@@ -3,10 +3,14 @@
 // Firebase side of the faction race end prizes. Pure logic lives in
 // factionRacePrizes.js. Every write here is Admin SDK; rules deny clients.
 
+const crypto = require('crypto');
 const P = require('./factionRacePrizes');
 const monthlyBudget = require('./monthlySatsBudget');
 
-// Max recipients per approval transaction (plus one audit row per batch).
+// Max recipients per approval transaction. Each recipient gets up to two
+// installment rows (Phil, Dec 23: prize paid over two calendar months), plus
+// one audit row per batch: 200 x 2 + 1 = 401 writes, under Firestore's
+// 500-write limit (Red Team #486 L1).
 const APPROVE_BATCH_SIZE = 200;
 
 const RESULTS = 'faction_race_results';
@@ -232,8 +236,15 @@ function factory(deps) {
         requireAdmin(functionsV1, context);
         const totalsSnap = await db.collection('satoshiFavor').doc('factionTotals').get();
         const totals = totalsSnap.exists ? totalsSnap.data() : {};
-        const raceId = P.raceIdOf(totals);
+        // Optional raceId (Red Team #555 F7): once race2 starts, race1's stored
+        // breakdown and payout status can still be read with { raceId: 'race1' }.
+        // No raceId keeps today's behavior (the current race).
+        if (data && data.raceId != null && typeof data.raceId !== 'string') throw httpsError(functionsV1, 'invalid-argument', 'Invalid raceId.');
+        const asked = data && data.raceId != null && data.raceId !== '' ? String(data.raceId) : '';
+        if (asked && !/^[A-Za-z0-9_-]{1,40}$/.test(asked)) throw httpsError(functionsV1, 'invalid-argument', 'Invalid raceId.');
+        const raceId = asked || P.raceIdOf(totals);
         const res = await db.collection(RESULTS).doc(raceId).get();
+        if (asked && !res.exists) throw httpsError(functionsV1, 'not-found', 'No stored result for that race.');
         if (res.exists && res.data().breakdownDone) {
             const r = res.data();
             const [w, l, pays] = await Promise.all([
@@ -245,13 +256,34 @@ function factory(deps) {
             pays.forEach(function (p) { status[p.id] = p.data(); });
             const ids = Object.keys(status);
             const wins = ids.length ? await getAllInChunks(db, ids.map(function (id) { return db.collection('cipher_wins').doc(id); })) : [];
-            wins.forEach(function (s) { if (s.exists) status[s.id].claimStatus = (s.data() || {}).status || ''; });
+            const wins2 = ids.length ? await getAllInChunks(db, ids.map(function (id) { return db.collection('cipher_wins').doc(P.installmentId(id, 2)); })) : [];
+            wins.forEach(function (s) {
+                if (!s.exists) return;
+                const w = s.data() || {};
+                status[s.id].claimStatus = w.status || '';
+                if (w.installments === P.INSTALLMENTS) {
+                    status[s.id].installmentPlan = { shareSats: w.shareSats, firstSats: w.amount, firstMonth: w.installmentMonth || '', secondMonth: w.secondMonth || '' };
+                } else {
+                    status[s.id].installmentPlan = { legacySingle: true, shareSats: w.amount };
+                }
+            });
+            wins2.forEach(function (s, i) {
+                if (!s.exists || !status[ids[i]]) return;
+                const w = s.data() || {};
+                status[ids[i]].secondClaimStatus = w.status || '';
+                if (status[ids[i]].installmentPlan) status[ids[i]].installmentPlan.secondSats = w.amount;
+            });
+            // Preview of the two-month split if approved now (ET month of this read).
+            const preview = P.installmentPlan(Date.now());
             return { dryRun: false, raceId: raceId, winner: r.winner, loser: r.loser, payoutStatus: r.payoutStatus,
+                splitPreview: { firstMonth: preview.firstMonth, secondMonth: preview.secondMonth, secondFromMs: preview.secondFromMs },
                 winners: w.data(), losers: l.data(), payouts: status };
         }
         const leader = (Number(totals.cyber_hornets) || 0) >= (Number(totals.honey_badgers) || 0) ? 'cyber_hornets' : 'honey_badgers';
         const bd = await computeBreakdown(db, admin, raceId, leader, Date.now());
-        return Object.assign({ dryRun: true, note: 'Race not decided. Preview assumes the current leader wins.' }, bd);
+        const preview = P.installmentPlan(Date.now());
+        return Object.assign({ dryRun: true, note: 'Race not decided. Preview assumes the current leader wins.',
+            splitPreview: { firstMonth: preview.firstMonth, secondMonth: preview.secondMonth, secondFromMs: preview.secondFromMs } }, bd);
     });
 
     // Admin: one tap. Creates claimable cipher_wins rows (create-only ids) after
@@ -268,6 +300,9 @@ function factory(deps) {
         const r = res.data();
         const cfg = P.readConfig(r.config || {});
         const now = Date.now();
+        // Two-month split, fixed by the ET month of this approval. A retry in a
+        // later month never moves dates: existing rows are kept as created.
+        const plan2 = P.installmentPlan(now);
         const results = [];
         const plans = [];
         for (const side of ['winners', 'losers']) {
@@ -309,35 +344,78 @@ function factory(deps) {
                 const auditSnap = await t.get(auditRef);
                 const snaps = [];
                 for (const p of chunk) snaps.push(await t.get(db.collection('cipher_wins').doc(p.id)));
+                const snaps2 = [];
+                for (const p of chunk) snaps2.push(await t.get(db.collection('cipher_wins').doc(P.installmentId(p.id, 2))));
                 const res = [];
                 chunk.forEach(function (p, i) {
                     const rec = p.rec;
+                    const parts = P.splitInstallments(p.amount);
                     let out;
                     // A row created by an earlier approval stays created, even if the
                     // recipient became ineligible since. Never report it as blocked.
-                    if (snaps[i].exists) {
+                    // A part-1 row without installments came from a single-payment
+                    // approval (full share): never add a part 2 on top of it.
+                    if (snaps[i].exists || snaps2[i].exists) {
                         out = { ok: true, status: 'already_approved' };
+                        if (snaps[i].exists && (snaps[i].data() || {}).installments !== P.INSTALLMENTS) out.legacySingle = true;
                     } else if (p.reason) {
                         out = { ok: false, status: 'blocked', error: p.reason };
                     } else if (!(p.amount > 0)) {
                         out = { ok: false, status: 'skipped', error: 'zero sats' };
                     } else {
-                        t.create(db.collection('cipher_wins').doc(p.id), {
-                            uid: rec.uid, username: rec.username, amount: p.amount, status: 'claimable',
+                        const base = {
+                            uid: rec.uid, username: rec.username,
                             source: 'faction_race', adminApproved: true, approvedBy: context.auth.uid,
-                            raceId: raceId, side: p.side, cipherLabel: 'Faction race pot of sats',
+                            raceId: raceId, side: p.side,
+                            installments: P.INSTALLMENTS, shareSats: p.amount,
+                            installmentMonth: plan2.firstMonth, secondMonth: plan2.secondMonth,
                             createdAt: admin.firestore.FieldValue.serverTimestamp(),
-                        });
-                        out = { ok: true, status: 'claimable' };
+                        };
+                        // Part 1: claimable now (the month of approval).
+                        // A share under 200 sats is paid whole here and has no
+                        // part 2 (Rewards, Dec 23): mark it singlePayment so the
+                        // player text never says "part 1 of 2". installments
+                        // stays 2, because the retry check reads it.
+                        const singleRow = !(parts[1] > 0) ? { singlePayment: true } : {};
+                        t.create(db.collection('cipher_wins').doc(p.id), Object.assign({}, base, singleRow, {
+                            status: 'claimable',
+                            amount: parts[0], installment: 1,
+                            cipherLabel: singleRow.singlePayment ? 'Faction race pot of sats' : 'Faction race pot of sats, part 1 of 2',
+                        }));
+                        // Part 2: claimable from 00:00 ET on the 1st of the next month.
+                        // Status 'scheduled' (Red Team #555 F2): the live claim and
+                        // mark-paid code from before the split only accepts
+                        // claimable / held_budget rows, so it refuses a scheduled
+                        // part 2 even if claimCipherWin were rolled back. The new
+                        // claim code accepts 'scheduled' from claimableFromMs.
+                        // A 1-sat share has no part 2.
+                        if (parts[1] > 0) {
+                            t.create(db.collection('cipher_wins').doc(P.installmentId(p.id, 2)), Object.assign({}, base, {
+                                status: P.SCHEDULED_STATUS,
+                                amount: parts[1], installment: 2,
+                                claimableFromMs: plan2.secondFromMs,
+                                cipherLabel: 'Faction race pot of sats, part 2 of 2',
+                            }));
+                        }
+                        out = { ok: true, status: 'claimable', installments: [
+                            { part: 1, sats: parts[0], month: plan2.firstMonth },
+                            { part: 2, sats: parts[1], month: plan2.secondMonth, claimableFromMs: plan2.secondFromMs },
+                        ] };
                     }
                     if (p.cappedSats > 0) { out.cappedSats = p.cappedSats; out.uncappedSats = p.uncappedSats; }
                     res.push(out);
                 });
                 const failedN = res.filter(function (x) { return !x.ok; }).length;
-                // Audit trail, create-only: the first approval's record is kept on retries.
-                if (!auditSnap.exists) {
-                    const created = res.filter(function (x) { return x.status === 'claimable'; });
-                    t.create(auditRef, {
+                // Audit trail: the first approval's record is kept as is. A retry
+                // that creates rows (e.g. a blocked player was cleared) writes its
+                // own audit row, one per such run (Red Team #555 F4). A retry that
+                // creates nothing writes none.
+                const created = res.filter(function (x) { return x.status === 'claimable'; });
+                if (!auditSnap.exists || created.length) {
+                    const rowRef = auditSnap.exists
+                        ? db.collection('admin_audit_log').doc('faction_payout_approved_' + raceId + '_b' + (b + 1) + '_retry_' + now + '_' + crypto.randomBytes(4).toString('hex'))
+                        : auditRef;
+                    t.create(rowRef, Object.assign(auditSnap.exists ? { retry: true, retryOf: auditRef.id } : {}, {
                         action: 'approveFactionPayout',
                         raceId: raceId,
                         batch: b + 1,
@@ -345,13 +423,18 @@ function factory(deps) {
                         adminUid: context.auth.uid,
                         recipients: res.length,
                         created: created.length,
+                        installments: P.INSTALLMENTS,
+                        firstMonth: plan2.firstMonth,
+                        secondMonth: plan2.secondMonth,
+                        secondFromMs: plan2.secondFromMs,
                         alreadyApproved: res.filter(function (x) { return x.status === 'already_approved'; }).length,
                         failed: failedN,
                         totalSats: res.reduce(function (n, x, i) { return n + (x.ok ? chunk[i].amount : 0); }, 0),
                         createdSats: res.reduce(function (n, x, i) { return n + (x.status === 'claimable' ? chunk[i].amount : 0); }, 0),
                         cappedUnspentSats: chunk.reduce(function (n, p) { return n + (p.cappedSats || 0); }, 0),
+                        createdIds: res.map(function (x, i) { return x.status === 'claimable' ? chunk[i].id : null; }).filter(Boolean),
                         ts: admin.firestore.FieldValue.serverTimestamp(),
-                    });
+                    }));
                 }
                 return res;
             });
