@@ -26,28 +26,230 @@ function getReferralCode() {
     var stored = user && user.referralCode;
     if (typeof stored === 'string' && /^[A-Za-z0-9]{6,28}$/.test(stored)) return stored;
     var uid = (user && user.uid) || (authUser && authUser.uid) || '';
-    if (!uid) return null;
-    return String(uid).substring(0, 8);
+    if (!uid || String(uid).indexOf('ln:') === 0) return null;
+    var prefix = String(uid).substring(0, 8);
+    if (!/^[A-Za-z0-9]{6,28}$/.test(prefix)) return null;
+    return prefix;
 }
 
 function getReferralLink() {
-    const code = getReferralCode();
-    if (!code) return '';
-    return window.location.origin + window.location.pathname + '?ref=' + code;
+    return inviteTaggedUrl('invite-card');
+}
+
+var INVITE_SHARE_TEXT = 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.';
+var INVITE_SRC_ALLOWED = { 'invite-card': 1, 'invite-settings': 1, 'invite-share': 1 };
+
+function inviteTaggedUrl(place, code) {
+    var src = INVITE_SRC_ALLOWED[place] ? place : 'invite-card';
+    var c = code == null ? liveRefCode() : String(code || '');
+    if (!/^[A-Za-z0-9]{6,28}$/.test(c)) return 'https://bitcoineducation.quest';
+    return 'https://bitcoineducation.quest/?ref=' + encodeURIComponent(c) + '&src=' + encodeURIComponent(src);
+}
+
+function liveRefCode() {
+    var code = '';
+    try {
+        if (typeof getReferralCode === 'function') code = String(getReferralCode() || '');
+    } catch (e) { code = ''; }
+    if (!/^[A-Za-z0-9]{6,28}$/.test(code)) {
+        try {
+            var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+            code = user && user.referralCode ? String(user.referralCode) : '';
+        } catch (e2) { code = ''; }
+    }
+    return /^[A-Za-z0-9]{6,28}$/.test(code) ? code : '';
+}
+
+function shareHomeUrl(code) {
+    var c = code == null ? liveRefCode() : String(code || '');
+    if (!/^[A-Za-z0-9]{6,28}$/.test(c)) return 'https://bitcoineducation.quest';
+    return 'https://bitcoineducation.quest/?ref=' + encodeURIComponent(c);
+}
+
+function shareDeepUrl(baseUrl, code) {
+    var c = code == null ? liveRefCode() : String(code || '');
+    var url = String(baseUrl || 'https://bitcoineducation.quest');
+    if (!/^[A-Za-z0-9]{6,28}$/.test(c)) return url || 'https://bitcoineducation.quest';
+    if (url.indexOf('ref=') !== -1) return url;
+    var hash = '';
+    var cut = url.indexOf('#');
+    if (cut >= 0) { hash = url.slice(cut); url = url.slice(0, cut); }
+    if (!url) url = 'https://bitcoineducation.quest';
+    url += (url.indexOf('?') >= 0 ? '&' : '?') + 'ref=' + encodeURIComponent(c);
+    return url + hash;
+}
+
+function stripShareLinks(text) {
+    var s = String(text || '').slice(0, 1000);
+    var tlds = ' com org net io space quest info xyz app dev co me gg tv ly so to us uk news money finance bitcoin edu gov biz online site store tech live world cloud link page wiki blog shop ai cc it de fr ca au nz in jp nl se no fi ch at be es pt br mx club fun pro network media one bio cash email social exchange market fund example ';
+    function isGap(ch) {
+        return ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r' ||
+            ch === '<' || ch === '>' || ch === '"' || ch === "'" ||
+            ch === '(' || ch === ')' || ch === '[' || ch === ']' ||
+            ch === '{' || ch === '}';
+    }
+    function isUrl(token) {
+        var t = token.toLowerCase();
+        return t.indexOf('https://') === 0 || t.indexOf('http://') === 0 || t.indexOf('www.') === 0;
+    }
+    function isEmail(token) {
+        var at = token.indexOf('@');
+        if (at <= 0 || token.indexOf('@', at + 1) !== -1) return false;
+        var domain = token.slice(at + 1);
+        var dot = domain.indexOf('.');
+        return dot > 0 && dot < domain.length - 1 && domain.indexOf('@') === -1;
+    }
+    function domainName(token) {
+        var i, ch, p;
+        if (!token || token.indexOf('@') !== -1) return null;
+        var slash = token.indexOf('/');
+        var host = slash === -1 ? token : token.slice(0, slash);
+        if (!host || host.indexOf('.') < 0) return null;
+        for (i = 0; i < host.length; i++) {
+            ch = host.charAt(i);
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch === '.' || ch === '-')) return null;
+        }
+        var parts = host.split('.');
+        if (parts.length < 2) return null;
+        var tld = parts[parts.length - 1].toLowerCase();
+        if (!tld || tlds.indexOf(' ' + tld + ' ') === -1) return null;
+        for (i = 0; i < parts.length; i++) {
+            p = parts[i];
+            if (!p || p.length > 63 || p.charAt(0) === '-' || p.charAt(p.length - 1) === '-') return null;
+        }
+        return parts[parts.length - 2];
+    }
+    function rewrite(token) {
+        var lead = '';
+        var trail = '';
+        var core = token;
+        var wrap = '*_\'"\u2018\u2019\u201c\u201d';
+        while (core && wrap.indexOf(core.charAt(0)) !== -1) {
+            lead += core.charAt(0);
+            core = core.slice(1);
+        }
+        while (core && wrap.indexOf(core.charAt(core.length - 1)) !== -1) {
+            trail = core.charAt(core.length - 1) + trail;
+            core = core.slice(0, -1);
+        }
+        var guard = 0;
+        while (core && guard < 8 && '.,;:!?'.indexOf(core.charAt(core.length - 1)) !== -1) {
+            trail = core.charAt(core.length - 1) + trail;
+            core = core.slice(0, -1);
+            guard++;
+        }
+        if (core.length >= 2) {
+            var apost = core.charAt(core.length - 2);
+            var ess = core.charAt(core.length - 1);
+            if ((apost === "'" || apost === '\u2019') && (ess === 's' || ess === 'S')) {
+                var owned = core.slice(0, -2);
+                if (isUrl(owned) || isEmail(owned) || domainName(owned) != null) {
+                    trail = core.slice(-2) + trail;
+                    core = owned;
+                }
+            }
+        }
+        if (!core) return token;
+        if (isUrl(core) || isEmail(core)) return lead + trail;
+        var name = domainName(core);
+        if (name == null) return token;
+        return lead + name + trail;
+    }
+    var out = '';
+    var i = 0;
+    while (i < s.length) {
+        if (isGap(s.charAt(i))) { out += s.charAt(i); i++; continue; }
+        var j = i + 1;
+        while (j < s.length && !isGap(s.charAt(j))) j++;
+        out += rewrite(s.slice(i, j));
+        i = j;
+    }
+    out = out.replace(/[ \t]{2,}/g, ' ');
+    out = out.replace(/[ \t]+([,.;:!])/g, '$1');
+    out = out.replace(/\(\s*\)/g, '');
+    out = out.replace(/[ \t]+\n/g, '\n');
+    out = out.replace(/\n{3,}/g, '\n\n');
+    return out.replace(/^\s+|\s+$/g, '');
+}
+
+function inviteSharePayload(link) {
+    var url = String(link || '').trim() || shareHomeUrl();
+    return {
+        title: 'Bitcoin Quest',
+        text: 'Come play Bitcoin Quest with me. Free quests, a few minutes a day.',
+        url: url
+    };
+}
+
+// First referral link wins for 30 days. A later link does not replace it.
+var REFERRAL_LINK_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function _validRefCode(raw) {
+    return /^[A-Za-z0-9]{6,28}$/.test(String(raw || ''));
+}
+
+function _clearStoredReferral() {
+    try {
+        localStorage.removeItem('btc_referral_code');
+        localStorage.removeItem('btc_referral_code_at');
+    } catch (e) {}
+}
+
+function storedReferralCode() {
+    var code = '';
+    var at = 0;
+    try {
+        code = localStorage.getItem('btc_referral_code') || '';
+        at = parseInt(localStorage.getItem('btc_referral_code_at') || '0', 10) || 0;
+    } catch (e) {
+        return '';
+    }
+    if (!_validRefCode(code)) {
+        if (code) _clearStoredReferral();
+        return '';
+    }
+    if (!at) {
+        try { localStorage.setItem('btc_referral_code_at', String(Date.now())); } catch (e2) {}
+        return code;
+    }
+    if (Date.now() - at > REFERRAL_LINK_TTL_MS) {
+        _clearStoredReferral();
+        return '';
+    }
+    return code;
+}
+
+function referralAttachShouldClear(data) {
+    if (!data) return false;
+    if (data.success) return true;
+    var reason = String(data.reason || '');
+    var status = String(data.status || '');
+    if (reason === 'self' || reason === 'late' || reason === 'account-age' || reason === 'points' || reason === 'exists' || reason === 'rejected') return true;
+    if (status === 'rejected' || status === 'late') return true;
+    return false;
 }
 
 // ---- Check for referral code in URL on page load ----
 function captureReferralCode() {
     const params = new URLSearchParams(window.location.search);
     const ref = params.get('ref');
-    if (ref && ref.length >= 6) {
-        // Store it locally — we'll attach it to the user doc when they create an account
-        localStorage.setItem('btc_referral_code', ref);
+    if (ref && _validRefCode(ref)) {
+        // Store it locally — we'll attach it when a real account is signed in.
+        // An existing unexpired code stays. The first link wins.
+        if (!storedReferralCode()) {
+            try {
+                localStorage.setItem('btc_referral_code', ref);
+                localStorage.setItem('btc_referral_code_at', String(Date.now()));
+            } catch (e) {}
+        }
         // Clean URL without reload
         if (window.history && window.history.replaceState) {
             const clean = window.location.pathname + window.location.hash;
             window.history.replaceState({}, '', clean);
         }
+    } else if (ref && window.history && window.history.replaceState) {
+        const clean = window.location.pathname + window.location.hash;
+        window.history.replaceState({}, '', clean);
     }
 
     // ---- Campaign source tracking (?src=Stacker_News etc.) ----
@@ -74,23 +276,40 @@ async function awardDailyTicket() {
 
 // ---- Attach referral to new user on account creation ----
 async function attachReferral(uid) {
-    const refCode = localStorage.getItem('btc_referral_code');
+    var refCode = storedReferralCode();
     if (!refCode || !uid) return;
-    if (String(uid).indexOf(refCode) === 0) return;
+    var authUser = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+    if (!authUser || authUser.isAnonymous || authUser.uid !== uid) return;
+    if (String(uid).indexOf(refCode) === 0) {
+        _clearStoredReferral();
+        return;
+    }
+    var ownCode = (typeof currentUser !== 'undefined' && currentUser && currentUser.referralCode) ? String(currentUser.referralCode) : '';
+    if (_validRefCode(ownCode) && ownCode === refCode) {
+        _clearStoredReferral();
+        return;
+    }
     try {
         if (typeof firebase === 'undefined' || !firebase.functions) return;
+        var payload = { refCode: refCode };
+        var guestUid = '';
+        try { guestUid = localStorage.getItem('btc_anon_uid') || ''; } catch (e0) { guestUid = ''; }
+        if (guestUid && guestUid !== uid && /^[A-Za-z0-9:_\-]{6,128}$/.test(guestUid)) payload.guestUid = guestUid;
         var fn = firebase.functions().httpsCallable('registerReferral');
-        var result = await fn({ refCode: refCode });
+        var result = await fn(payload);
         var data = result && result.data;
-        if (data && (data.success || data.reason === 'self' || data.reason === 'late' || data.reason === 'account-age' || data.reason === 'points' || data.reason === 'exists')) {
-            localStorage.removeItem('btc_referral_code');
+        if (referralAttachShouldClear(data)) {
+            _clearStoredReferral();
             if (typeof currentUser !== 'undefined' && currentUser && currentUser.uid === uid && data.success) {
                 currentUser.referredBy = refCode;
             }
         }
     } catch (e) {
-        // Keep btc_referral_code so a later session can retry the callable.
-        console.log('Referral attach error:', e);
+        // A guest rejection, a rate limit, or a dropped connection keeps the
+        // code so the next signed-in load can retry. A bad code does not.
+        var code = String((e && (e.code || e.message)) || '');
+        if (code.indexOf('invalid-argument') !== -1) _clearStoredReferral();
+        else console.log('Referral attach error:', e);
     }
 }
 
@@ -122,25 +341,52 @@ async function getReferralStats() {
             .where('referrerUid', '==', uid)
             .get();
 
-        let total = snapshot.size;
-        let verified = 0;
-        let pending = 0;
-
-        snapshot.forEach(doc => {
-            var data = doc.data() || {};
-            var reached = data.verified === true || data.status === 'paid' || data.ticketsAwarded === true;
-            if (reached) verified++;
-            else pending++;
+        var docs = [];
+        snapshot.forEach(function (doc) {
+            docs.push({ id: doc.id, data: doc.data() || {} });
         });
 
-        var stats = { total: total, verified: verified, pending: pending, invited: total, maxi: verified };
+        var api = (typeof referralTiers !== 'undefined' && referralTiers)
+            ? referralTiers
+            : (typeof window !== 'undefined' ? window.referralTiers : null);
+        var need = (api && typeof api.inviteDocsNeedingProfilePoints === 'function')
+            ? api.inviteDocsNeedingProfilePoints(docs)
+            : [];
+        var pointsByUid = {};
+        if (need.length && db) {
+            await Promise.all(need.map(function (profileUid) {
+                return db.collection('public_profiles').doc(profileUid).get().then(function (snap) {
+                    if (!snap.exists) return;
+                    var row = snap.data() || {};
+                    pointsByUid[profileUid] = row.points;
+                }).catch(function () {});
+            }));
+        }
+
+        var stats = (api && typeof api.summarizeReferralInviteDocs === 'function')
+            ? api.summarizeReferralInviteDocs(docs, pointsByUid)
+            : { total: snapshot.size, invited: snapshot.size, verified: 0, pending: snapshot.size, maxi: 0, rewarded: 0, qualifies: 0, joinedBefore: 0, reached: 0, maxiReached: 0 };
         _inviteStatsCache = { uid: uid, at: now, stats: stats };
         return stats;
     } catch (e) {
         var invited = parseInt(currentUser.referralInvited, 10);
         var maxi = parseInt(currentUser.referralCount, 10) || 0;
+        var reached = parseInt(currentUser.referralMaxiReachedCount, 10);
+        if (isNaN(reached)) reached = maxi;
         if (!isNaN(invited)) {
-            return { total: invited, verified: maxi, pending: Math.max(0, invited - maxi), invited: invited, maxi: maxi };
+            return {
+                total: invited,
+                verified: maxi,
+                pending: Math.max(0, invited - maxi),
+                invited: invited,
+                maxi: maxi,
+                reached: reached,
+                maxiReached: reached,
+                rewarded: maxi,
+                qualifies: reached,
+                joinedBefore: 0,
+                staleInvited: true
+            };
         }
         return { total: 0, verified: 0, pending: 0, invited: 0, maxi: 0, failed: true };
     }
@@ -180,18 +426,13 @@ function renderReferralSection() {
 
     return '<div id="inviteSettingsBlock" style="background:var(--card-bg);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;">' +
         '<div style="font-size:0.75rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px;">Invite friends</div>' +
-        '<p id="inviteSettingsEarn" style="color:var(--text-muted);font-size:0.8rem;line-height:1.5;margin:0 0 12px;">When a friend you invite reaches Maxi rank, you both get 50 orange tickets.</p>' +
-        '<p id="inviteSettingsLink" style="margin:0 0 12px;padding:10px 12px;background:var(--input-bg);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.8rem;font-family:monospace;word-break:break-all;"></p>' +
-        '<button type="button" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Invite friends</button>' +
-        '<div id="referralStats" style="color:var(--text-muted);font-size:0.8rem;margin-top:10px;"></div>' +
+        '<button type="button" id="inviteSettingsOpen" onclick="openInviteFriends(true)" style="padding:8px 14px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Open Invite card</button>' +
         '</div>';
 }
 
 function copyReferralLink() {
-    var link = getReferralLink();
-    var el = document.getElementById('inviteSettingsLink');
-    if (el && el.textContent) link = el.textContent;
-    if (!link) return;
+    var link = inviteTaggedUrl('invite-card');
+    if (!link || link === 'https://bitcoineducation.quest') return;
     if (_copyTextNow(link) && typeof showToast === 'function') showToast('Referral link copied!');
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(link).catch(function() {});
@@ -200,12 +441,8 @@ function copyReferralLink() {
 
 // ---- Load and display referral stats async ----
 async function loadReferralStatsUI() {
-    var linkEl = document.getElementById('inviteSettingsLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
-    var el = document.getElementById('referralStats');
-    if (!el) return;
-    var stats = await getReferralStats();
-    el.textContent = _inviteCountLine(stats);
+    // Settings is a shortcut to the home Invite card only. Counts and the
+    // link live on that card.
 }
 
 // ---- Initialize tickets system ----
@@ -213,6 +450,10 @@ async function loadReferralStatsUI() {
 async function onUserLoadedTickets() {
     if (typeof refreshReferFriendCard === 'function') refreshReferFriendCard();
     if (!currentUser || !auth || !auth.currentUser || auth.currentUser.isAnonymous) return;
+
+    // Retry a stored ref after a guest upgrades, after Lightning sign-in,
+    // and on any later signed-in load until the server accepts or rejects it.
+    try { await attachReferral(auth.currentUser.uid); } catch (e) {}
 
     await ensureReferralCode();
     await awardDailyTicket();
@@ -319,6 +560,10 @@ function _invitePopupElement(el) {
     if (style.position !== 'fixed') return false;
     var box = el.getBoundingClientRect();
     if (box.width < 160 || box.height < 80) return false;
+    // A fixed overlay that is only slid off-screen (translateY(100%), opacity 0)
+    // still has a large layout box. It is not a popup the invite card should yield to.
+    if (box.bottom <= 1 || box.top >= window.innerHeight - 1 || box.right <= 1 || box.left >= window.innerWidth - 1) return false;
+    if (parseFloat(style.opacity) === 0) return false;
     var id = String(el.id || '');
     var cls = typeof el.className === 'string' ? el.className : '';
     var role = el.getAttribute('role') || '';
@@ -390,17 +635,29 @@ function _copyTextNow(text) {
 }
 
 function _inviteCountLine(stats) {
+    var api = (typeof referralTiers !== 'undefined' && referralTiers)
+        ? referralTiers
+        : (typeof window !== 'undefined' ? window.referralTiers : null);
+    if (api && typeof api.inviteCountLine === 'function') return api.inviteCountLine(stats);
     var invited = stats && typeof stats.invited === 'number' ? stats.invited : 0;
-    var maxi = stats && typeof stats.maxi === 'number' ? stats.maxi : 0;
-    if (!invited && !maxi) return 'No invites yet.';
-    var invitedLabel = invited === 1 ? '1 friend invited' : invited + ' friends invited';
-    var maxiLabel = maxi === 1 ? '1 reached Maxi' : maxi + ' reached Maxi';
-    return invitedLabel + ' · ' + maxiLabel;
+    var reached = stats && typeof stats.reached === 'number' ? stats.reached
+        : (stats && typeof stats.maxiReached === 'number' ? stats.maxiReached : 0);
+    var qualifies = stats && typeof stats.qualifies === 'number' ? stats.qualifies : 0;
+    var joinedBefore = stats && typeof stats.joinedBefore === 'number' ? stats.joinedBefore : 0;
+    if (!invited && !reached && !qualifies && !joinedBefore) return 'No invites yet. Share your link to start.';
+    var invitedLabel = invited === 1 ? '1 friend joined' : invited + ' friends joined';
+    var reachedLabel = reached === 1 ? '1 reached 2,140 XP' : reached + ' reached 2,140 XP';
+    var ticketsLabel = qualifies === 1 ? '1 got tickets' : qualifies + ' got tickets';
+    var line = invitedLabel + ' · ' + reachedLabel + ' · ' + ticketsLabel;
+    if (joinedBefore > 0) {
+        line += ' (' + (joinedBefore === 1 ? '1 joined before using your code' : joinedBefore + ' joined before using your code') + ')';
+    }
+    return line;
 }
 
 function _fillInviteCard() {
     var linkEl = document.getElementById('inviteLink');
-    if (linkEl) linkEl.textContent = getReferralLink();
+    if (linkEl) linkEl.textContent = inviteTaggedUrl('invite-card');
     var share = document.getElementById('inviteShare');
     if (share) share.hidden = !navigator.share;
     var copyBtn = document.getElementById('inviteCopy');
@@ -423,7 +680,12 @@ function _loadInviteCounts() {
         }
         var el = document.getElementById('inviteCounts');
         if (!el) return;
-        if (maxi) el.textContent = maxi + (maxi === 1 ? ' reached Maxi' : ' reached Maxi');
+        var reached = 0;
+        if (typeof currentUser !== 'undefined' && currentUser) {
+            reached = parseInt(currentUser.referralMaxiReachedCount, 10);
+            if (isNaN(reached)) reached = maxi;
+        }
+        if (reached || maxi) el.textContent = _inviteCountLine({ invited: 0, reached: reached || 0, qualifies: reached || 0, joinedBefore: 0 });
         else el.textContent = 'Invite counts load when you are online.';
     });
 }
@@ -534,6 +796,7 @@ function placeInvitePill() {
             guest.style.bottom = '';
             _nudgeInvitePill(guest);
         }
+        if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         return;
     }
     var state = card.getAttribute('data-state');
@@ -546,6 +809,7 @@ function placeInvitePill() {
             guest.style.bottom = '';
             _nudgeInvitePill(guest);
         }
+        if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
         return;
     }
     var anchorBottom = 0;
@@ -567,7 +831,10 @@ function placeInvitePill() {
     if (state === 'min' || state === 'guest') {
         top = _inviteClampTop(top, pillH);
         card.style.top = top + 'px';
-        if (today) today.style.marginTop = Math.round(pillH + 12) + 'px';
+        // Desktop: the guest invite is the inline #todayInviteGuest button and the minimized
+        // pill sits at the right edge around mid-screen, so the 52px above Today only pushed
+        // the page down (layout shift). Keep the margin on phones only.
+        if (today) today.style.marginTop = (window.innerWidth || 0) > 900 ? '' : Math.round(pillH + 12) + 'px';
         _nudgeInvitePill(card);
     } else if (today) {
         card.style.top = '';
@@ -578,6 +845,7 @@ function placeInvitePill() {
         guest.style.bottom = '';
         _nudgeInvitePill(guest);
     }
+    if (typeof window._nachoPlaceBubble === 'function') window._nachoPlaceBubble();
 }
 window.placeInvitePill = placeInvitePill;
 
@@ -603,7 +871,10 @@ function refreshInviteCard() {
             _inviteMarkAuto(uid);
             _inviteWriteStored('min');
         }
-        if (_inviteHeldOpen && !_inviteAutoBlocked()) {
+        // A tap sets _inviteHeldOpen. The session popup budget is only for
+        // automatic opens; a later refresh must not collapse the card the
+        // user just asked for. A real on-screen modal still wins.
+        if (_inviteHeldOpen && !_inviteModalOpen()) {
             _claimInvitePopup();
             _showSignedInOpen();
             return;
@@ -657,7 +928,8 @@ function expandInviteCard() {
     _inviteWriteStored('min');
     _inviteMarkAuto(_inviteUid());
     _inviteHeldOpen = true;
-    if (_inviteAutoBlocked()) {
+    // A tap is not an automatic popup, so the session budget does not apply.
+    if (_inviteModalOpen()) {
         _paintGuestPill(false);
         _applyInviteState('min');
         _placeInvitePills();
@@ -689,10 +961,9 @@ function toggleInviteHow() {
 }
 
 function copyInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
     var btn = document.getElementById('inviteCopy');
-    var text = (linkEl && linkEl.textContent) || getReferralLink();
-    if (!text) return;
+    var text = inviteTaggedUrl('invite-card');
+    if (!text || text === 'https://bitcoineducation.quest') return;
     function mark() {
         if (!btn) return;
         btn.textContent = 'Copied!';
@@ -713,14 +984,9 @@ function copyInviteLink() {
 }
 
 function shareInviteLink() {
-    var linkEl = document.getElementById('inviteLink');
-    var link = (linkEl && linkEl.textContent) || getReferralLink();
-    if (!link || !navigator.share) return;
-    navigator.share({
-        title: 'Bitcoin Quest',
-        text: 'Learn Bitcoin with me. When you reach Maxi rank, we both get 50 orange tickets.',
-        url: link
-    }).catch(function() {});
+    var link = inviteTaggedUrl('invite-share');
+    if (!navigator.share) return;
+    navigator.share(inviteSharePayload(link)).catch(function() {});
 }
 
 function inviteGuestSignup() {
@@ -733,6 +999,8 @@ function inviteGuestSignup() {
 
 if (typeof window !== 'undefined') {
     captureReferralCode();
+    window.inviteTaggedUrl = inviteTaggedUrl;
+    window.INVITE_SHARE_TEXT = INVITE_SHARE_TEXT;
     window.openInviteFriends = openInviteFriends;
     window.minimizeInviteCard = minimizeInviteCard;
     window.expandInviteCard = expandInviteCard;
@@ -778,14 +1046,58 @@ if (typeof window !== 'undefined') {
     }
     if (!window._invitePopupWatch && typeof MutationObserver === 'function') {
         window._invitePopupWatch = true;
-        new MutationObserver(function() {
+        // Only mutations that can change whether a popup is open matter here. The old
+        // callback refreshed on every body mutation (chat messages, timers, counters).
+        var popupSel = '[role="dialog"], [aria-modal="true"], [id*="Modal"], [id*="modal"], [id*="Overlay"], [id*="overlay"], [class*="modal"], [class*="overlay"], [class*="popup"], [class*="dialog"], [class*="lightbox"], [class*="leaderboard"], [open], [data-open]';
+        var popupHint = /modal|overlay|dialog|lightbox|leaderboard|popup/i;
+        function looksLikePopup(n) {
+            if (!n || n.nodeType !== 1) return false;
+            try {
+                if (n.matches && n.matches(popupSel)) return true;
+                if (n.querySelector && n.querySelector(popupSel)) return true;
+                var p = n.parentElement;
+                if (p && p.closest && p.closest(popupSel)) return true;
+            } catch (e) { return true; }
+            return false;
+        }
+        function inviteMutationMatters(m) {
+            if (m.type === 'attributes') {
+                var t = m.target;
+                if (!t || t.nodeType !== 1) return false;
+                if (t === document.body || t === document.documentElement) return true;
+                if (m.attributeName !== 'class') return true;
+                if (m.attributeName === 'class') {
+                    var cls = typeof t.className === 'string' ? t.className : '';
+                    var old = m.oldValue || '';
+                    if (!popupHint.test(cls + ' ' + old + ' ' + (t.id || ''))) {
+                        // class toggles such as "open"/"show" on a plain element still count
+                        var changed = (cls + ' ' + old).split(/\s+/);
+                        var flag = false;
+                        for (var c = 0; c < changed.length; c++) if (/^(open|show|visible|active|expanded)$/.test(changed[c])) flag = true;
+                        if (!flag) return false;
+                        return true;
+                    }
+                }
+                return looksLikePopup(t) || t === document.getElementById('home');
+            }
+            var lists = [m.addedNodes, m.removedNodes];
+            for (var l = 0; l < lists.length; l++) {
+                var ns = lists[l] || [];
+                for (var i = 0; i < ns.length; i++) if (looksLikePopup(ns[i])) return true;
+            }
+            return false;
+        }
+        new MutationObserver(function(records) {
             if (window._inviteRefreshQueued) return;
+            var matters = false;
+            for (var r = 0; r < records.length && !matters; r++) matters = inviteMutationMatters(records[r]);
+            if (!matters) return;
             window._inviteRefreshQueued = true;
             setTimeout(function() {
                 window._inviteRefreshQueued = false;
                 refreshInviteCard();
             }, 50);
-        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
+        }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'hidden', 'open', 'data-open', 'aria-modal'] });
     }
     refreshInviteCard();
 }

@@ -8,7 +8,7 @@
 const functions = require('firebase-functions');
 const functionsV1 = require('firebase-functions/v1');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
-const admin = require('firebase-admin');
+const admin = require('./firebaseAdmin.js');
 const crypto = require('crypto');
 
 // Resolved on first use so unit tests can import helpers before initializeApp().
@@ -24,35 +24,81 @@ const db = new Proxy({}, {
 });
 const { isSatsBanned, SATS_BANNED_ERROR } = require('./cipherClaim');
 const rewardNotify = require('./rewardNotify');
+const factionBalance = require('./factionBalance');
+const favorDifficulty = require('./favorDifficulty');
 // One-way hash of uid for public dedup (prevents uid exposure in readable docs)
 function uidHash(uid) {
   return crypto.createHash('sha256').update('sf_dedup_' + uid).digest('hex').substring(0, 16);
 }
 
+// Same allowlist as a username: letters, digits, underscore, hyphen, or dot, 3–20.
+// Newlines and other control characters fail the check. Placeholder labels are not names.
+const SOLVER_NAME_RE = /^[A-Za-z0-9_\-.]{3,20}$/;
+
 function cleanSolverName(value) {
-  const name = String(value == null ? '' : value).trim();
-  if (!name || name === 'Anonymous' || name === 'Anon') return '';
-  return name.slice(0, 40);
+  const raw = String(value == null ? '' : value);
+  if (/[\u0000-\u001F\u007F]/.test(raw)) return '';
+  const name = raw.trim();
+  if (!SOLVER_NAME_RE.test(name)) return '';
+  const lower = name.toLowerCase();
+  if (lower === 'anonymous' || lower === 'anon') return '';
+  return name;
 }
 
-// The callable payload is not a name. Prefer the users doc, then the public profile.
+// The callable payload is not a name. Public profile first, then the users-doc
+// username. A missing name stays null so Favor docs never store a placeholder.
 function resolveSolverName(userName, profileName) {
-  return cleanSolverName(userName) || cleanSolverName(profileName) || 'Anonymous';
+  return cleanSolverName(profileName) || cleanSolverName(userName) || null;
+}
+
+function favorChatHandle(name, maxLen) {
+  const clean = cleanSolverName(name);
+  if (!clean) return 'a miner';
+  return '@' + clean.substring(0, maxLen || 20);
+}
+
+// World-readable top-hashes row. Never copy uid or any other id onto it.
+function shapeTopHashEntry(entry) {
+  const row = entry || {};
+  const shaped = {
+    username: cleanSolverName(row.username) || null,
+    value: row.value,
+  };
+  if (row.timestamp != null) shaped.timestamp = row.timestamp;
+  if (row.difficultyTarget != null) shaped.difficultyTarget = row.difficultyTarget;
+  return shaped;
+}
+
+function rememberOwnTopHash(uid, value) {
+  if (!uid || value == null) return Promise.resolve();
+  return db.collection('satoshiFavor').doc('personalBests').collection('users').doc(uid).set({
+    topHashValues: admin.firestore.FieldValue.arrayUnion(value),
+  }, { merge: true });
 }
 
 // Difficulty history (ordered oldest first):
 // Each entry: { target, since: ISO-date string (UTC midnight) }
+// % change in comments is the DIFFICULTY change (difficulty = 100,000,000 / target):
+// (newDifficulty - oldDifficulty) / oldDifficulty * 100 = (oldTarget / newTarget - 1) * 100.
 const DIFFICULTY_HISTORY = [
   { target: 1000,  since: '2026-06-02' },
   { target: 30000, since: '2026-06-21' },
   { target: 15000, since: '2026-06-30' },
   { target: 10000, since: '2026-07-02' },
   { target: 8000,  since: '2026-07-10' }, // +25% raise — tightening odds to 1:12,500
-  { target: 7000,  since: '2026-07-29' }, // -12.5% drop — easing odds to 1:14,286
+  { target: 7000,  since: '2026-07-29' }, // +14.3% raise — tightening odds to 1:14,286
   { target: 10000, since: '2026-08-20' }, // -30% decrease — easing odds to 1:10,000
   { target: 20000, since: '2026-10-01' }, // -50% decrease — easing odds to 1:5,000
+  { target: 25000, since: '2026-11-07' }, // -20% decrease — easing odds to 1:4,000
 ];
+// Hardcoded fallback. The live target is payout_config/favorDifficulty.target
+// (favorDifficultyRetarget moves it when an epoch fills 5/5); see favorDifficulty.js.
 const DIFFICULTY_TARGET = DIFFICULTY_HISTORY[DIFFICULTY_HISTORY.length - 1].target;
+let _lastLiveTarget = DIFFICULTY_TARGET;
+async function liveDifficultyTarget(store) {
+  _lastLiveTarget = await favorDifficulty.getTarget(store || db, DIFFICULTY_TARGET);
+  return _lastLiveTarget;
+}
 
 // Return the difficulty target that was active at a given timestamp (ms)
 function difficultyAtTime(tsMs) {
@@ -61,6 +107,9 @@ function difficultyAtTime(tsMs) {
 }
 const HASHES_PER_MINUTE = 10;
 const HASH_WINDOW_MS = 60000; // 60 seconds
+// Spam Hasher ceiling: fastest sustained human tapping (1 hash/sec per rig).
+// Anything faster is a bot, Spam Hasher or not.
+const SPAM_HASHER_PER_MINUTE = 60;
 const FAVOR_DURATION_MINUTES = 60;
 const BONUS_MINUTES_PER_POINT = 3;
 const POINTS_TO_ACTIVATE = 21;
@@ -236,7 +285,7 @@ function checkAndResetFavor(stateData, transaction, stateRef, store) {
         })(),
         totalHashes: stateData.totalHashes || 0,
         lowestHash: stateData.lowestHashThisWindow || null,
-        difficultyTarget: DIFFICULTY_TARGET,
+        difficultyTarget: _lastLiveTarget,
         winner: stateData.lowestHashThisWindowUid ? {
           uid: stateData.lowestHashThisWindowUid,
           username: stateData.lowestHashThisWindowUsername || null,
@@ -278,6 +327,7 @@ async function resetExpiredFavor(nowMs) {
 async function resetExpiredFavorWith(store, nowMs) {
   const stateRef = store.collection('satoshiFavor').doc('current');
   const clock = Number(nowMs) || Date.now();
+  await liveDifficultyTarget(store);
   return store.runTransaction(async function (transaction) {
     const snap = await transaction.get(stateRef);
     if (!snap.exists) return { reset: false, reason: 'missing' };
@@ -307,13 +357,14 @@ async function creditDailyAllThree(uid, day) {
   const totalsRef = db.collection('satoshiFavor').doc('factionTotals');
 
   const result = await db.runTransaction(async function (transaction) {
-    const [triviaDoc, questDoc, pollDoc, contributorDoc, stateDoc, userDoc] = await Promise.all([
+    const [triviaDoc, questDoc, pollDoc, contributorDoc, stateDoc, userDoc, totalsDoc] = await Promise.all([
       transaction.get(triviaRef),
       transaction.get(questRef),
       transaction.get(pollRef),
       transaction.get(contributorRef),
       transaction.get(stateRef),
       transaction.get(userRef),
+      transaction.get(totalsRef),
     ]);
     if (!userDoc.exists) return { ok: false, reason: 'no_user' };
     const userData = userDoc.data() || {};
@@ -337,6 +388,7 @@ async function creditDailyAllThree(uid, day) {
     };
     stateData = checkAndResetFavor(stateData, transaction, stateRef);
     const faction = userData.faction || null;
+    const race = factionBalance.racePoints(1, faction, totalsDoc && totalsDoc.exists ? totalsDoc.data() : {}, userData, Date.now());
     transaction.set(contributorRef, {
       uid: uid,
       source: 'daily_all_three',
@@ -345,16 +397,26 @@ async function creditDailyAllThree(uid, day) {
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
       faction: faction,
       pointsAdded: 1,
+      factionPoints: race.points,
     });
     const factionField = faction === 'cyber_hornets' ? 'cyber_hornets' : faction === 'honey_badgers' ? 'honey_badgers' : 'unaffiliated';
     transaction.set(totalsRef, {
-      [factionField]: admin.firestore.FieldValue.increment(1),
+      [factionField]: admin.firestore.FieldValue.increment(race.points),
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+      ...(race.headStartField ? { [race.headStartField]: admin.firestore.FieldValue.increment(race.headStartBase) } : {}),
     }, { merge: true });
     transaction.update(userRef, {
       trifectaDays: admin.firestore.FieldValue.increment(1),
       sfContributions: admin.firestore.FieldValue.increment(1),
     });
+    // Same fields as the contributeFavor level-up path. The contributor
+    // exists check above is the dedup, so this cannot add a second point.
+    const userSfRef = db.collection('satoshiFavor').doc('userSfPoints').collection('users').doc(uid);
+    transaction.set(userSfRef, {
+      uid: uid,
+      points: admin.firestore.FieldValue.increment(1),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
     if (stateData.favorActive) {
       const newBonus = Math.min((stateData.bonusMinutes || 0) + BONUS_MINUTES_PER_POINT, MAX_BONUS_MINUTES);
       const updated = Object.assign({}, stateData, { bonusMinutes: newBonus });
@@ -393,12 +455,16 @@ exports.resetExpiredFavorWith = resetExpiredFavorWith;
 exports.favorSourceAllowed = favorSourceAllowed;
 exports.resolveSolverName = resolveSolverName;
 exports.cleanSolverName = cleanSolverName;
+exports.favorChatHandle = favorChatHandle;
+exports.shapeTopHashEntry = shapeTopHashEntry;
+exports.SOLVER_NAME_RE = SOLVER_NAME_RE;
 
-// Valid level names per source tier (server-side whitelist)
+// Valid level names per source tier (server-side whitelist).
+// Normie and Curious award 0 Satoshi's Favor, so contributeFavor rejects them.
 const LEVEL_TIERS = {
-  'level_up': ['Normie','Curious','Pleb','Pleb II','Pleb III','Stacker','Stacker II','Stacker III'],
+  'level_up': ['Pleb','Pleb II','Pleb III','Stacker','Stacker II','Stacker III'],
   'level_up_5': ['Maxi','Maxi II','Maxi III'],
-  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi'],
+  'level_up_10': ['Papa John','Full Node','Whale','Sovereign','Cypherpunk','Satoshi','Pepe Stack','UTXO Hero'],
 };
 
 // Minimum XP thresholds per level (must match client LEVELS array)
@@ -408,11 +474,11 @@ const LEVEL_MIN_POINTS = {
   'Stacker': 500, 'Stacker II': 1913, 'Stacker III': 2016,
   'Maxi': 2140, 'Maxi II': 6102, 'Maxi III': 8888,
   'Papa John': 10000, 'Full Node': 18333, 'Whale': 50000,
-  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000,
+  'Sovereign': 100000, 'Cypherpunk': 133337, 'Satoshi': 210000, 'Pepe Stack': 2100000, 'UTXO Hero': 21000000,
 };
 
-// Normie and Curious are on the level list, and the client does not award
-// Favor for them. How it works: Pleb/Stacker 1, Maxi 5, Papa John or higher 10.
+// Normie and Curious stay off LEVEL_TIERS because they award 0.
+// Pleb/Stacker award 1, Maxi 5, Papa John or higher 10.
 function levelFavorRows() {
   const rows = [];
   Object.keys(LEVEL_TIERS).forEach(function (source) {
@@ -455,6 +521,7 @@ function levelNameForPoints(points) {
 exports.planLevelFavor = planLevelFavor;
 exports.levelNameForPoints = levelNameForPoints;
 exports.levelFavorRows = levelFavorRows;
+exports.LEVEL_TIERS = LEVEL_TIERS;
 
 // Max bonus minutes cap (prevent infinite favor window)
 const MAX_BONUS_MINUTES = 180; // 3 hours max extension
@@ -571,9 +638,11 @@ exports.contributeFavor = functionsV1.https.onCall(async (data, context) => {
   // Run in a transaction for atomicity
   const result = await db.runTransaction(async (transaction) => {
     // Batch all reads before any writes (Firestore best practice for transactions)
-    const [contributorDoc, stateDoc] = await Promise.all([
+    const totalsRef = db.collection('satoshiFavor').doc('factionTotals');
+    const [contributorDoc, stateDoc, totalsDoc] = await Promise.all([
       transaction.get(contributorRef),
       transaction.get(stateRef),
+      transaction.get(totalsRef),
     ]);
 
     // Check dedup
@@ -599,6 +668,8 @@ exports.contributeFavor = functionsV1.https.onCall(async (data, context) => {
 
     // Record contributor — stamp faction at time of contribution
     const faction = userData.faction || null; // cyber_hornets | honey_badgers | null
+    // Race points use server totals from this transaction (underdog + join bonus).
+    const race = factionBalance.racePoints(pointsToAdd, faction, totalsDoc.exists ? totalsDoc.data() : {}, userData, Date.now());
     transaction.set(contributorRef, {
       uid,
       source,
@@ -606,16 +677,17 @@ exports.contributeFavor = functionsV1.https.onCall(async (data, context) => {
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
       faction,
       pointsAdded: pointsToAdd,
+      factionPoints: race.points,
     });
 
     // Update faction totals doc atomically
-    const totalsRef = db.collection('satoshiFavor').doc('factionTotals');
     const factionField = faction === 'cyber_hornets' ? 'cyber_hornets'
                        : faction === 'honey_badgers' ? 'honey_badgers'
                        : 'unaffiliated';
     transaction.set(totalsRef, {
-      [factionField]: admin.firestore.FieldValue.increment(pointsToAdd),
+      [factionField]: admin.firestore.FieldValue.increment(race.points),
       lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
+      ...(race.headStartField ? { [race.headStartField]: admin.firestore.FieldValue.increment(race.headStartBase) } : {}),
     }, { merge: true });
 
     // Same transaction as the contributor doc. Owner-readable counter only.
@@ -682,6 +754,7 @@ exports.contributeFavor = functionsV1.https.onCall(async (data, context) => {
  * hashForFavor (onCall)
  * The mining/hashing function. Auth required.
  */
+// App Check stays off for real miners (Phil follow-up). Per-uid cooldown below is the rate limit.
 exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
   const data = request.data;
   const context = request;
@@ -695,6 +768,8 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
   if (context.auth.token.firebase && context.auth.token.firebase.sign_in_provider === 'anonymous') {
     throw new HttpsError('permission-denied', 'Anonymous users cannot mine.');
   }
+  // Live difficulty target (cached 60s, hardcoded fallback).
+  const LIVE_TARGET = await liveDifficultyTarget();
 
   const stateRef = db.collection('satoshiFavor').doc('current');
 
@@ -720,19 +795,20 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     throw new HttpsError('failed-precondition', 'Satoshi\'s Favor has expired.');
   }
 
-  // Get username (outside transaction — read-only, not security-critical).
-  // data.username from the client is ignored. A blank users.username is filled
-  // from public_profiles, which the profile trigger keeps in sync.
-  let username = 'Anonymous';
+  // Get username at write time (read-only, not security-critical).
+  // public_profiles username first, then the users-doc username.
+  // data.username from the client is ignored.
+  // A missing, placeholder, or hash-like name is stored as null.
+  let username = null;
   try {
-    const userDoc = await db.collection('users').doc(uid).get();
-    const userData = userDoc.exists ? (userDoc.data() || {}) : {};
-    let profileName = '';
-    if (!cleanSolverName(userData.username)) {
-      const pub = await db.collection('public_profiles').doc(uid).get();
-      profileName = pub.exists ? (pub.data() || {}).username : '';
+    const pub = await db.collection('public_profiles').doc(uid).get();
+    const profileName = pub.exists ? (pub.data() || {}).username : '';
+    let userName = '';
+    if (!cleanSolverName(profileName)) {
+      const userDoc = await db.collection('users').doc(uid).get();
+      userName = userDoc.exists ? (userDoc.data() || {}).username : '';
     }
-    username = resolveSolverName(userData.username, profileName);
+    username = resolveSolverName(userName, profileName);
   } catch (e) {
     console.warn('Could not fetch username for ' + uid);
   }
@@ -793,19 +869,23 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
       });
     }
 
+    // Spam Hasher: active only for the cycle it was activated in (server-set).
+    const spamActive = !!userData.spamHasherCycleId && userData.spamHasherCycleId === currentCycleId;
+    const rateLimitNow = spamActive ? Math.max(effectiveRateLimit, SPAM_HASHER_PER_MINUTE) : effectiveRateLimit;
+
     // Only enforce rate limit when booster is NOT active
-    if (!usingBooster && timestamps.length >= effectiveRateLimit) {
+    if (!usingBooster && timestamps.length >= rateLimitNow) {
       const oldestMs = timestamps[0].toMillis ? timestamps[0].toMillis() : timestamps[0];
       const waitSec = Math.ceil((HASH_WINDOW_MS - (now - oldestMs)) / 1000);
       throw new HttpsError(
         'resource-exhausted',
-        `Rate limit: ${waitSec}s until next hash (${effectiveRateLimit}/min).`
+        `Rate limit: ${waitSec}s until next hash (${rateLimitNow}/min).`
       );
     }
 
     // Generate random value 0 to 100,000,000
     const val = crypto.randomInt(0, 100000001);
-    const winner = val < DIFFICULTY_TARGET;
+    const winner = val < LIVE_TARGET;
 
     // Consume booster / rig2 charge atomically — single update object to avoid double-write
     const userUpdate = {};
@@ -823,7 +903,7 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     // Always append timestamp (so cooldown tracks correctly after booster runs out)
     timestamps.push(admin.firestore.Timestamp.now());
     // Cap stored timestamps to avoid unbounded growth
-    if (timestamps.length > effectiveRateLimit + 10) timestamps = timestamps.slice(-effectiveRateLimit - 10);
+    if (timestamps.length > rateLimitNow + 10) timestamps = timestamps.slice(-rateLimitNow - 10);
     transaction.set(cooldownRef, { timestamps });
 
     return {
@@ -843,8 +923,20 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     timestamp: admin.firestore.FieldValue.serverTimestamp(),
     isWinner,
     cycleId: stateData.currentCycleId || null,
-    difficultyTarget: DIFFICULTY_TARGET,
+    difficultyTarget: LIVE_TARGET,
   });
+
+  try {
+    await require('./raidBossEngine').noteTrusted(db, admin, {
+      metric: 'favorHashes',
+      uid: uid,
+      dedupeKey: 'hash-' + hashDoc.id,
+      amount: 1,
+      now: new Date(),
+    });
+  } catch (raidErr) {
+    console.warn('[FAVOR] raid', raidErr && raidErr.message);
+  }
 
   // Feature 2A: Write session hash count for live leaderboard (per-cycle, resets on new window)
   try {
@@ -872,31 +964,47 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     console.warn('[FAVOR] session_hashes write failed:', e.message);
   }
 
-  // Feature 4A: Increment community totalHashes counter + track lowest hash this window
+  // Hash totals stay off satoshiFavor/current. A per-hash write there wakes every
+  // Favor listener and the live-announce trigger. Shards absorb the increment.
+  // foldFavorCounters (the minute reset cron) copies the sums back onto current
+  // and difficultyStats. Lowest-hash still updates current, and only on a new low.
   try {
-    const currentDoc = await stateRef.get();
-    const currentLowest = currentDoc.exists ? (currentDoc.data().lowestHashThisWindow || Infinity) : Infinity;
-    const updatePayload = { totalHashes: admin.firestore.FieldValue.increment(1), eraHashes: admin.firestore.FieldValue.increment(1) };
-    if (value < currentLowest) {
-      updatePayload.lowestHashThisWindow = value;
-      updatePayload.lowestHashThisWindowUid = uid;
-      updatePayload.lowestHashThisWindowUsername = username || null;
-    }
-    await stateRef.update(updatePayload);
+    const scaling = require('./scalingCounters');
+    const shardId = scaling.shardIndex(String(hashDoc.id || uid));
+    const shardRef = db.collection('counter_shards').doc('favor_' + shardId);
+    const inc = admin.firestore.FieldValue.increment(1);
+    const shardPatch = {};
+    scaling.favorShardFields(stateData.currentCycleId || '', LIVE_TARGET).forEach(function (field) {
+      shardPatch[field] = inc;
+    });
+    // merge + increment. No transaction, so a retry cannot drop the count
+    // and a set() cannot replace the shard.
+    await shardRef.set(shardPatch, { merge: true });
   } catch (e) {
-    console.warn('[FAVOR] totalHashes/lowestHash update failed:', e.message);
+    console.warn('[FAVOR] hash shard failed:', e.message);
   }
 
-  // Feature 4A-ext: Increment cumulative hashes per difficulty in a SEPARATE doc that is
-  // never overwritten by transaction.set() — survives all window resets/activations safely
   try {
-    const diffStatsRef = db.collection('satoshiFavor').doc('difficultyStats');
-    await diffStatsRef.set(
-      { ['target_' + DIFFICULTY_TARGET]: admin.firestore.FieldValue.increment(1) },
-      { merge: true }
-    );
+    const knownLow = stateData.lowestHashThisWindow;
+    const knownNumber = typeof knownLow === 'number' && isFinite(knownLow);
+    if (!knownNumber || value < knownLow) {
+      await db.runTransaction(async function (t) {
+        const snap = await t.get(stateRef);
+        const data = snap.exists ? (snap.data() || {}) : {};
+        const lowest = typeof data.lowestHashThisWindow === 'number' && isFinite(data.lowestHashThisWindow)
+          ? data.lowestHashThisWindow
+          : Infinity;
+        if (value < lowest) {
+          t.update(stateRef, {
+            lowestHashThisWindow: value,
+            lowestHashThisWindowUid: uid,
+            lowestHashThisWindowUsername: username || null,
+          });
+        }
+      });
+    }
   } catch (e) {
-    console.warn('[FAVOR] difficultyStats increment failed:', e.message);
+    console.warn('[FAVOR] lowestHash update failed:', e.message);
   }
 
   // Increment per-user lifetime hash counter + stamp firstHashAt on first ever hash + track wins
@@ -950,7 +1058,10 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
       await db.runTransaction(async (tx) => {
         const epochDoc = await tx.get(epochRef);
         const epochData = epochDoc.exists ? epochDoc.data() : {};
-        const blocks = epochData.blocks || [];
+        const blocks = (epochData.blocks || []).map((b) => {
+          if (!b || typeof b !== 'object') return b;
+          return Object.assign({}, b, { username: cleanSolverName(b.username) || null });
+        });
         const epochNum = epochData.epochNumber || 1;
 
         const newBlock = {
@@ -996,7 +1107,7 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
       try {
         const { epochNum, blocks } = epochComplete;
         const winnerList = blocks
-          .map((b, i) => `${i + 1}. @${(b.username || 'Anonymous').replace(/[<>"'&]/g, '').substring(0, 30)} (${(b.value || 0).toLocaleString()})`)
+          .map((b, i) => `${i + 1}. ${favorChatHandle(b && b.username, 30)} (${(b.value || 0).toLocaleString()})`)
           .join('\n');
         const epochMsg = `⛏️ EPOCH #${epochNum} COMPLETE! 🎉\n\n5 blocks have been mined — 21,000 sats will be split among the winners:\n\n${winnerList}\n\n💰 Each winner receives ~${Math.floor(21000 / 5).toLocaleString()} sats. Congrats to all 5 miners! Keep hashing for the next epoch! ⚡`;
         const nachoUid = 'nacho-bot';
@@ -1016,17 +1127,37 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
           ts: epochTs,
         }).catch(e => console.warn('[FAVOR] Epoch announce announcements failed:', e.message));
         console.log(`[FAVOR] Epoch #${epochNum} completion announced to chat.`);
-        const share = Math.floor(21000 / Math.max(1, blocks.length));
+        // Freeze the per-block payout result now, at close: winner uid per
+        // block from the archived blocks and each winner's saved Lightning
+        // address at this moment. Create-only; never writes sfPoolHistory.
+        // If it fails, an admin can run adminFreezeFavorEpoch later.
+        const notifyShare = Math.floor(21000 / Math.max(1, blocks.length));
+        try {
+          const favorBlockClaims = require('./favorBlockClaims');
+          await favorBlockClaims.createBlockClaimService({ db: db, nowMs: Date.now }).freezeEpoch(epochNum, { source: 'close' });
+        } catch (e) {
+          console.warn('[FAVOR] epoch block result freeze failed:', e.message);
+        }
+        const share = notifyShare;
         const seen = {};
+        const blockCountByUid = {};
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const winnerUid = blocks[bi] && blocks[bi].uid;
+          if (!winnerUid) continue;
+          blockCountByUid[winnerUid] = (blockCountByUid[winnerUid] || 0) + 1;
+        }
         for (let bi = 0; bi < blocks.length; bi++) {
           const winnerUid = blocks[bi] && blocks[bi].uid;
           if (!winnerUid || seen[winnerUid]) continue;
           seen[winnerUid] = true;
+          const blocksFound = blockCountByUid[winnerUid] || 1;
+          const approx = share * blocksFound;
           await rewardNotify.safeCommit(db, admin.firestore.FieldValue.serverTimestamp(), rewardNotify.plan({
             uid: winnerUid,
             onceKey: 'sfepoch_' + epochNum,
             icon: '⛏️',
-            message: '⛏️ Epoch #' + epochNum + ' complete. Your block share is about ' + share.toLocaleString('en-US') + ' sats.',
+            message: '⛏️ Epoch #' + epochNum + ' complete. Your block share is about ' + approx.toLocaleString('en-US') + ' sats' +
+              (blocksFound > 1 ? ' (' + blocksFound + ' blocks, claim each one)' : '') + '. Claim it in Epoch History once claims open. It never expires.',
           }));
         }
       } catch (e) {
@@ -1049,7 +1180,7 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
       }
     }
     if (!prev || value < prev.value) {
-      await pbRef.set({ value, username, timestamp: admin.firestore.FieldValue.serverTimestamp() });
+      await pbRef.set({ uid, value, username: username || null, timestamp: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
       // Also denormalize onto user doc so the hasher leaderboard can show it without extra fetches
       try {
         await db.collection('users').doc(uid).update({ sfBestHash: value });
@@ -1061,29 +1192,45 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
     console.warn('[FAVOR] Personal best update failed:', e.message);
   }
 
-  // Update community top 25 lowest hashes (all-time leaderboard)
-  // Uses _uid internally for dedup but does NOT expose it in the public doc
+  // Public top-hashes doc. Rows stay free of uid. The miner's own values
+  // are recorded on the personal-best doc only that miner can read.
   const lbRef = db.collection('satoshiFavor').doc('topHashes');
   try {
     const lbDoc = await lbRef.get();
     const lbData = lbDoc.exists ? lbDoc.data() : {};
     let entries = lbData.entries || [];
-    
+
     // Allow multiple entries per user — top 50 hashes all-time regardless of who mined them
     const qualifies = entries.length < 50 || value < entries[entries.length - 1].value;
+    const hadIdentity = entries.some((e) => e && (e.uid != null || e.uidHash != null));
 
-    if (qualifies) {
-      const nowTs = admin.firestore.Timestamp.now();
-      entries.push({ username, value, timestamp: nowTs, difficultyTarget: DIFFICULTY_TARGET });
-      entries.sort((a, b) => a.value - b.value);
-      entries = entries.slice(0, 50);
-      // Normalise entries: backfill difficultyTarget for legacy entries that lack it
+    if (qualifies || hadIdentity) {
+      if (qualifies) {
+        const nowTs = admin.firestore.Timestamp.now();
+        entries.push(shapeTopHashEntry({
+          username,
+          value,
+          timestamp: nowTs,
+          difficultyTarget: LIVE_TARGET,
+        }));
+        entries.sort((a, b) => a.value - b.value);
+        entries = entries.slice(0, 50);
+      }
+      // Backfill difficultyTarget. Drop placeholder names and any legacy uid.
       entries = entries.map(e => {
         const ts = (e.timestamp && typeof e.timestamp.toMillis === 'function') ? e.timestamp : admin.firestore.Timestamp.now();
         const target = e.difficultyTarget != null ? e.difficultyTarget : difficultyAtTime(ts.toMillis());
-        return { username: e.username || 'Anon', value: e.value, timestamp: ts, difficultyTarget: target };
+        return shapeTopHashEntry({
+          username: e.username,
+          value: e.value,
+          timestamp: ts,
+          difficultyTarget: target,
+        });
       });
       await lbRef.set({ entries });
+      if (qualifies && entries.some((e) => e && e.value === value)) {
+        await rememberOwnTopHash(uid, value);
+      }
     }
   } catch (e) {
     console.error('[FAVOR] Top hashes update failed:', e.message, e.stack);
@@ -1091,8 +1238,8 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
 
   // Feature 7B/C: Win announcement — post to Global Chat and GGs/Announcements
   if (isWinner) {
-    const safeUsername = (username || 'Anonymous').replace(/[<>"'&]/g, '').substring(0, 50);
-    const winMsg = `⛏️ BLOCK FOUND! ⚡\n\n@${safeUsername} solved a block with hash ${value.toLocaleString()} (target: < ${DIFFICULTY_TARGET.toLocaleString()}) 🎉\n\n👑 Congratulations! Will you be next? ⛏️`;
+    const handle = favorChatHandle(username, 50);
+    const winMsg = `⛏️ BLOCK FOUND! ⚡\n\n${handle} solved a block with hash ${value.toLocaleString()} (target: < ${LIVE_TARGET.toLocaleString()}) 🎉\n\n👑 Congratulations! Will you be next? ⛏️`;
     const nachoUid = 'nacho-bot';
     const winTs = admin.firestore.FieldValue.serverTimestamp();
 
@@ -1114,7 +1261,7 @@ exports.hashForFavor = onCall({ enforceAppCheck: false }, async (request) => {
       ts: winTs,
     }).catch(e => console.warn('[FAVOR] Win announcements post failed:', e.message));
 
-    console.log(`[FAVOR] WIN posted to chat for ${safeUsername}, hash=${value}`);
+    console.log(`[FAVOR] WIN posted to chat for ${handle}, hash=${value}`);
     await rewardNotify.safeCommit(db, admin.firestore.FieldValue.serverTimestamp(), rewardNotify.plan({
       uid,
       onceKey: 'sfblock_' + (stateData.currentCycleId || 'cycle') + '_' + value,
@@ -1247,9 +1394,8 @@ exports.getFavorHashes = functionsV1.https.onCall(async (data, context) => {
  * Can be used to backfill missing hashes.
  */
 exports.syncCycleToTop10 = functionsV1.https.onCall(async (data, context) => {
-  // Admin check - only specific UIDs can run this
-  const ADMIN_UIDS = ['Rv2KwSy4flQmYMiHobV1V03KJDX2', 'ZVlpC6mfs1W7GlKsY9TQN3Jr8Hd4']; // Add admin UIDs here
-  if (!context.auth || !ADMIN_UIDS.includes(context.auth.uid)) {
+  // Admin-only: Firebase custom claim (never a hardcoded uid or email list).
+  if (!context.auth || !context.auth.token || context.auth.token.admin !== true) {
     throw new HttpsError('permission-denied', 'Admin only');
   }
 
@@ -1280,6 +1426,7 @@ exports.syncCycleToTop10 = functionsV1.https.onCall(async (data, context) => {
   // Process each hash
   let added = 0;
   let skipped = 0;
+  const owned = [];
   // Allow multiple entries per user — top 50 hashes all-time
   for (const hash of hashes) {
     const { username, value } = hash;
@@ -1290,21 +1437,37 @@ exports.syncCycleToTop10 = functionsV1.https.onCall(async (data, context) => {
       continue;
     }
 
-    entries.push({ username, value, timestamp: admin.firestore.Timestamp.now() });
+    entries.push(shapeTopHashEntry({
+      username,
+      value,
+      timestamp: admin.firestore.Timestamp.now(),
+      difficultyTarget: hash.difficultyTarget,
+    }));
     added++;
+    owned.push({ uid: hash.uid, value });
   }
 
-  // Strip serverTimestamp sentinels from any legacy entries
-  entries = entries.map(e => ({
-    username: e.username || 'Anon',
+  // Strip serverTimestamp sentinels and any legacy uid from the public doc.
+  entries = entries.map(e => shapeTopHashEntry({
+    username: e.username,
     value: e.value,
-    timestamp: (e.timestamp && typeof e.timestamp.toMillis === 'function') ? e.timestamp : admin.firestore.Timestamp.now()
+    timestamp: (e.timestamp && typeof e.timestamp.toMillis === 'function') ? e.timestamp : admin.firestore.Timestamp.now(),
+    difficultyTarget: e.difficultyTarget,
   }));
 
   // Sort and trim
   entries.sort((a, b) => a.value - b.value);
   entries = entries.slice(0, 50);
   await lbRef.set({ entries });
+  const kept = new Set(entries.map((e) => e.value));
+  for (let i = 0; i < owned.length; i++) {
+    if (!kept.has(owned[i].value)) continue;
+    try {
+      await rememberOwnTopHash(owned[i].uid, owned[i].value);
+    } catch (e) {
+      console.warn('[FAVOR-SYNC] private top hash note failed:', e.message);
+    }
+  }
 
   console.log(`[FAVOR-SYNC] Added ${added}, skipped ${skipped}. Total entries now: ${entries.length}`);
 
@@ -1328,10 +1491,8 @@ exports.syncCycleToTop10 = functionsV1.https.onCall(async (data, context) => {
 exports.backfillFactionTotals = functionsV1.https.onCall(async (data, context) => {
   if (!context.auth) throw new HttpsError('unauthenticated', 'Must be signed in.');
 
-  // Admin-only: check email
-  const ADMIN_EMAILS = ['needcreations@gmail.com', 'info.603btc@gmail.com', 'najemchris8@gmail.com'];
-  const userRecord = await admin.auth().getUser(context.auth.uid);
-  if (!ADMIN_EMAILS.includes(userRecord.email)) {
+  // Admin-only: Firebase custom claim (never email).
+  if (context.auth.token.admin !== true) {
     throw new HttpsError('permission-denied', 'Admin only.');
   }
 
@@ -1372,7 +1533,9 @@ exports.backfillFactionTotals = functionsV1.https.onCall(async (data, context) =
     const fKey = faction === 'cyber_hornets' ? 'cyber_hornets'
                 : faction === 'honey_badgers' ? 'honey_badgers'
                 : 'unaffiliated';
-    totals[fKey] += pts;
+    // Keep earned race boosts when the doc was scored for this same faction.
+    const racePts = (d.faction && d.faction === faction && Number(d.factionPoints) > 0) ? Number(d.factionPoints) : pts;
+    totals[fKey] += racePts;
 
     // Stamp faction if missing
     if (!d.faction && faction) {
@@ -1386,14 +1549,15 @@ exports.backfillFactionTotals = functionsV1.https.onCall(async (data, context) =
   // Commit contributor doc stamps in batches of 500
   await writeBatch.commit();
 
-  // Overwrite factionTotals
+  // Overwrite the race scores. merge keeps race fields this job does not
+  // own (head start, race id). Member counts live on factionMembers.
   await totalsRef.set({
     cyber_hornets: totals.cyber_hornets,
     honey_badgers: totals.honey_badgers,
     unaffiliated: totals.unaffiliated,
     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
     lastBackfill: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  }, { merge: true });
 
   console.log(`[BACKFILL] Done. Totals:`, totals, `Stamped: ${stamped}`);
   return { success: true, totals, contributorDocs: snap.size, uniqueUsers: uids.length, stamped };
@@ -1401,15 +1565,27 @@ exports.backfillFactionTotals = functionsV1.https.onCall(async (data, context) =
 
 /**
  * getFactionTotals (onCall)
- * Public read of factionTotals doc. Real-time updates handled client-side via Firestore listener.
+ * Public race scores. Member counts and per-member averages stay off this response.
+ * Real-time score updates are handled client-side via the factionTotals listener.
  */
-exports.getFactionTotals = functionsV1.https.onCall(async (data, context) => {
+exports.getFactionTotals = functionsV1.https.onCall(async () => {
   const doc = await db.collection('satoshiFavor').doc('factionTotals').get();
-  if (!doc.exists) return { cyber_hornets: 0, honey_badgers: 0, unaffiliated: 0 };
-  const d = doc.data();
-  return {
-    cyber_hornets: d.cyber_hornets || 0,
-    honey_badgers: d.honey_badgers || 0,
-    unaffiliated: d.unaffiliated || 0,
-  };
+  return factionBalance.publicFactionTotals(doc.exists ? doc.data() : null);
 });
+
+/**
+ * getSmallerFaction (onCall)
+ * Which side is smaller for the join hint. No counts, no scores.
+ */
+exports.getSmallerFaction = functionsV1.https.onCall(async () => {
+  const membersSnap = await db.collection('satoshiFavor').doc('factionMembers').get();
+  const totalsSnap = await db.collection('satoshiFavor').doc('factionTotals').get();
+  const totals = totalsSnap.exists ? (totalsSnap.data() || {}) : {};
+  return factionBalance.smallerFactionReply(
+    membersSnap.exists ? (membersSnap.data() || {}) : null,
+    !!membersSnap.exists,
+    totals
+  );
+});
+
+exports.SPAM_HASHER_PER_MINUTE = SPAM_HASHER_PER_MINUTE;

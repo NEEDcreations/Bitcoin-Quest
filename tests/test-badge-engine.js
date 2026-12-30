@@ -28,6 +28,11 @@ function test(name, fn) {
 }
 
 const admin = {
+    // awardBadge treats a failed Auth lookup as a guest (guestGate), so the
+    // fixture users need a real sign-in provider.
+    auth: function () {
+        return { getUser: async function (uid) { return { uid: uid, providerData: [{ providerId: 'password' }] }; } };
+    },
     firestore: {
         FieldValue: {
             serverTimestamp: function () { return { _serverTimestamp: true }; },
@@ -314,6 +319,12 @@ queue.push(test('user updates deny server fields and poll votes are server-only'
     const polls = rules.slice(rules.indexOf('match /poll_votes/{pollId}'), rules.indexOf('match /poll_cumulative/'));
     assert.ok(polls.includes('allow read: if true'));
     assert.ok(polls.includes('allow create, update, delete: if false'));
+    const cumulativeAt = rules.indexOf('match /poll_cumulative/{pollId}');
+    const cumulative = rules.slice(cumulativeAt, rules.indexOf('match /', cumulativeAt + 10));
+    assert.ok(cumulative.includes('allow read: if true'));
+    assert.ok(cumulative.includes('allow create, update, delete: if false'));
+    assert.strictEqual(cumulative.includes('allow create: if request.auth'), false);
+    assert.strictEqual(cumulative.includes('allow update: if request.auth'), false);
     assert.ok(rules.includes('match /market_listing_daily/{docId}'));
     assert.ok(rules.includes('match /market_message_counts/{docId}'));
     assert.ok(rules.includes('match /market_sale_counts/{docId}'));
@@ -334,6 +345,7 @@ queue.push(test('every badge grant adds one Favor point once', async function ()
     assert.strictEqual(second.favor, false);
     assert.strictEqual(db.docs['satoshiFavor/current'].points, 1);
     assert.strictEqual(db.docs['satoshiFavor/current/contributors/u_badge_say_hi_1'].pointsAdded, 1);
+    assert.strictEqual(db.docs['satoshiFavor/current/contributors/u_badge_say_hi_1'].factionPoints, 1);
     assert.strictEqual(db.docs['satoshiFavor/factionTotals'].cyber_hornets, 1);
     assert.strictEqual(db.docs['satoshiFavor/userSfPoints/users/u'].uid, 'u');
     assert.strictEqual(db.docs['satoshiFavor/userSfPoints/users/u'].points._increment, 1);
@@ -616,10 +628,20 @@ queue.push(test('a profile badge is recorded with 0 XP and does not touch the po
     const fromMap = await awardBadge(mapDb, admin, 'u', 'say_hi_1', day);
     assert.strictEqual(fromMap.reason, 'legacy');
     assert.strictEqual(mapDb.docs['satoshiFavor/current'], undefined);
-    const fieldDb = memoryDb({ 'users/u': { peerCount: 1, displayBadge: 'peer_1' } });
+    const donationDb = memoryDb({ 'users/u': { points: 9, donationBadges: ['donor_100'] } });
+    const fromDonation = await awardBadge(donationDb, admin, 'u', 'donor_100', day);
+    assert.strictEqual(fromDonation.reason, 'legacy');
+    assert.strictEqual(donationDb.docs['users/u/badge_awards/donor_100'].source, 'legacy');
+    assert.strictEqual(donationDb.docs['users/u/badge_awards/donor_100'].xp, 0);
+    assert.strictEqual(donationDb.docs['users/u'].points, 9);
+    assert.strictEqual(donationDb.docs['satoshiFavor/current'], undefined);
+    const fieldDb = memoryDb({ 'users/u': { points: 7, displayBadge: 'peer_1' } });
     const fromField = await awardBadge(fieldDb, admin, 'u', 'peer_1', day);
-    assert.strictEqual(fromField.reason, 'legacy');
-    assert.strictEqual(fieldDb.docs['users/u/badge_awards/peer_1'].xp, 0);
+    assert.strictEqual(fromField.reason, 'criteria');
+    assert.strictEqual(fromField.xp, 0);
+    assert.strictEqual(fieldDb.docs['users/u/badge_awards/peer_1'], undefined);
+    assert.strictEqual(fieldDb.docs['users/u'].points, 7);
+    assert.strictEqual(fieldDb.docs['satoshiFavor/current'], undefined);
     const owned = memoryDb({
         'users/u': { sayHiDays: 1, points: 15 },
         'users/u/badge_awards/say_hi_1': { xp: 15, source: 'awardBadge' },
@@ -721,10 +743,15 @@ queue.push(test('combo tiers follow server zones and trivia is graded before the
     assert.deepStrictEqual(lastGrant, ['combo_legend']);
     assert.deepStrictEqual(combo.planCombo(state, 'chat').grant, []);
     assert.deepStrictEqual(combo.planCombo(state, 'combo_legend').grant, []);
-    assert.strictEqual(
-        fs.readFileSync(path.join(root, 'data', 'trivia-bank.js'), 'utf8'),
-        fs.readFileSync(path.join(root, 'functions', 'src', 'trivia-bank.js'), 'utf8')
-    );
+    const publicTrivia = new Function(fs.readFileSync(path.join(root, 'data', 'trivia-bank.js'), 'utf8') + '\nreturn TRIVIA_BANK;')();
+    const privateTrivia = new Function(fs.readFileSync(path.join(root, 'functions', 'src', 'trivia-bank.js'), 'utf8') + '\nreturn TRIVIA_BANK;')();
+    assert.strictEqual(publicTrivia.length, privateTrivia.length);
+    publicTrivia.forEach(function (row, i) {
+        assert.deepStrictEqual(Object.keys(row).sort(), ['options', 'q']);
+        assert.strictEqual(row.q, privateTrivia[i].q);
+        assert.deepStrictEqual(row.options, privateTrivia[i].options);
+        assert.deepStrictEqual(Object.keys(privateTrivia[i]).sort(), ['options', 'q']);
+    });
     const os = require('os');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trivia-fn-'));
     fs.mkdirSync(path.join(tmp, 'functions', 'src'), { recursive: true });
@@ -733,19 +760,29 @@ queue.push(test('combo tiers follow server zones and trivia is graded before the
     assert.ok(!fs.existsSync(path.join(tmp, 'data', 'trivia-bank.js')));
     const isolated = require(path.join(tmp, 'functions', 'src', 'triviaBank.js'));
     const isolatedQuestion = isolated.questionForDay('2026-10-22');
-    assert.ok(isolatedQuestion && isolatedQuestion.optionCount > 0);
-    assert.strictEqual(isolated.grade('2026-10-22', isolatedQuestion.answer).correct, true);
+    assert.ok(isolatedQuestion && isolatedQuestion.optionCount === 4);
+    assert.strictEqual(isolatedQuestion.answer, undefined);
+    assert.strictEqual(isolated.grade('2026-10-22', 0).correct, false);
+    assert.strictEqual(isolated.grade('2026-10-22', 1).correct, false);
+    assert.strictEqual(isolated.grade('2026-10-22', 2).correct, false);
+    assert.strictEqual(isolated.grade('2026-10-22', 3).correct, false);
     const trivia = require('../functions/src/triviaBank');
     const day = '2026-10-22';
     const question = trivia.questionForDay(day);
-    assert.strictEqual(trivia.grade(day, question.answer).correct, true);
-    assert.strictEqual(trivia.grade(day, question.answer === 0 ? 1 : 0).correct, false);
+    assert.strictEqual(question.answer, undefined);
+    assert.strictEqual(trivia.grade(day, 0).correct, false);
+    assert.strictEqual(trivia.grade(day, 1).correct, false);
     assert.strictEqual(trivia.grade(day, undefined).correct, false);
     const index = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
     const awardAt = index.indexOf('exports.awardPoints');
     const award = index.slice(awardAt, index.indexOf('exports.getFaucetStats', awardAt));
-    assert.ok(award.indexOf('triviaBank') !== -1);
-    assert.ok(award.indexOf('triviaGrade') < award.indexOf('progressBadges.progressSpec'));
+    // Since d2dfecd36 awardPoints refuses trivia and quiz XP; answerTrivia /
+    // gradeQuest grade on the server instead.
+    assert.ok(award.includes("error: 'Quiz and trivia rewards are graded on the server'"));
+    assert.ok(award.indexOf('graded on the server') < award.indexOf('progressBadges.progressSpec'));
+    assert.strictEqual(award.indexOf('triviaChoice'), -1);
+    const questCallables = fs.readFileSync(path.join(root, 'functions', 'src', 'questCallables.js'), 'utf8');
+    assert.ok(questCallables.includes('loadTriviaKey'));
     assert.ok(!award.includes("source: 'combo_bonus'"));
     const quests = fs.readFileSync(path.join(root, 'quests.js'), 'utf8');
     assert.ok(quests.includes("httpsCallable('answerTrivia')"));
@@ -821,14 +858,55 @@ queue.push(test('badge ladders never pay a harder rung less, and the UI table ma
     // The sheet has two non-badges (`anon`, `flex_`). The catalog parser
     // used to invent those, plus `Raid`, from `uid: 'anon'` and `raid: 'Raid'`.
     const sheetOnly = tableIds.filter(function (id) { return catalogIds.indexOf(id) === -1; });
-    const catalogOnly = catalogIds.filter(function (id) { return tableIds.indexOf(id) === -1; });
+    const catalogOnly = catalogIds.filter(function (id) { return tableIds.indexOf(id) === -1 && !require('../functions/src/badgeTiers').isTierId(id) && !require('../functions/src/badgeTiers').isCollectionId(id); });
     assert.deepStrictEqual(sheetOnly, ['anon', 'flex_']);
-    assert.deepStrictEqual(catalogOnly, []);
+    // Merged collection bonuses stay out of badge-xp.json so the sheet cannot
+    // replace the remainder amount. The server pays from collection-sets.json,
+    // so the expected amounts come from collectionBonus, not a copy here.
+    const liveBonus = {};
+    require('../functions/src/collectionBonus').collections().forEach(function (col) {
+        liveBonus[col.bonusId] = col.bonusPts;
+    });
+    // Old bonus ids still in the generated catalog at 0 XP. No collection pays them.
+    const retiredBonus = ['col_community_bonus', 'col_entertainment_bonus'];
+    const colOnly = catalogOnly.filter(function (id) { return /^col_[a-z0-9_]+_bonus$/.test(id); });
+    colOnly.forEach(function (id) {
+        assert.strictEqual(catalog.badges[id].hidden, true, id);
+        assert.strictEqual(badgeRules.ruleFor(id).xp, 0, id);
+        if (Object.prototype.hasOwnProperty.call(liveBonus, id)) {
+            assert.strictEqual(catalog.badges[id].xp, liveBonus[id], id);
+        } else {
+            assert.ok(retiredBonus.indexOf(id) !== -1, id);
+            assert.strictEqual(catalog.badges[id].xp, 0, id);
+        }
+    });
+    Object.keys(liveBonus).forEach(function (id) {
+        assert.ok(colOnly.indexOf(id) !== -1, id);
+        assert.ok(!table.badges[id], id);
+    });
+    // Not in the sheet yet, waiting on a tier decision: 75 XP has no tier on
+    // the scale, and the three title ids are titles the catalog parser reads
+    // as badges. The server pays the catalog value (capped) until then.
+    const awaitingTier = [
+        'bip_118', 'bip_119', 'bip_324', 'bip_347', 'bip_348', 'bip_349', 'bip_352', 'bip_353',
+        'bip_360', 'bip_443', 'bip_85', 'bip_86',
+        'core_contributor', 'hive_mind_champion', 'honey_badger_champion',
+        'race_badger_dont_quit', 'race_still_buzzing',
+    ];
+    assert.deepStrictEqual(catalogOnly.filter(function (id) { return colOnly.indexOf(id) === -1; }), awaitingTier);
+    awaitingTier.forEach(function (id) {
+        const rule = badgeRules.ruleFor(id);
+        assert.strictEqual(rule.cosmetic ? rule.displayXp : rule.xp, catalog.badges[id].xp, id);
+    });
+    // The generated catalog predates these sheet rows (client shows 0, the
+    // server pays the sheet). A catalog rebuild clears this list.
+    const staleCatalog = ['pvp_win_streak_3', 'pvp_win_streak_5'];
     assert.strictEqual(table.badges.flex_.xp, 0);
     assert.strictEqual(table.badges.anon.xp, 0);
     tableIds.forEach(function (id) {
         if (!catalog.badges[id]) return;
-        assert.strictEqual(catalog.badges[id].xp, table.badges[id].xp, id);
+        if (staleCatalog.indexOf(id) !== -1) assert.strictEqual(catalog.badges[id].xp, 0, id);
+        else assert.strictEqual(catalog.badges[id].xp, table.badges[id].xp, id);
         const rule = badgeRules.ruleFor(id);
         if (rule.cosmetic) assert.strictEqual(rule.displayXp, table.badges[id].xp, id);
         else assert.strictEqual(rule.xp, table.badges[id].xp, id);
@@ -875,6 +953,26 @@ queue.push(test('badge ladders never pay a harder rung less, and the UI table ma
     assert.strictEqual(client.streak_365.xp, 2000);
 }));
 
+
+queue.push(test('faction race badges pay their catalog tier from badge-xp.json', function () {
+    const table = require('../functions/src/badge-xp.json');
+    const badgeXp = require('../functions/src/badgeXpTable');
+    const want = { race_10k_finisher: 50, race_champion_hornets: 150, race_champion_badgers: 150 };
+    Object.keys(want).forEach(function (id) {
+        const row = table.badges[id];
+        assert.ok(row, id);
+        assert.strictEqual(row.xp, want[id], id);
+        assert.strictEqual(table.scale[row.tier], row.xp, id);
+        assert.strictEqual(badgeRules.catalog.badges[id].xp, row.xp, id);
+        assert.strictEqual(badgeXp.oldXpOf(id), null, id);
+        const rule = badgeRules.ruleFor(id);
+        assert.strictEqual(rule.cosmetic, false, id);
+        assert.strictEqual(rule.xp, row.xp, id);
+        assert.strictEqual(rule.source.field, 'factionRaceBadges', id);
+        assert.strictEqual(badgeRules.meets(rule, { factionRaceBadges: [] }, {}), false, id);
+        assert.strictEqual(badgeRules.meets(rule, { factionRaceBadges: [id] }, {}), true, id);
+    });
+}));
 queue.push(test('badge XP tapers at 500, 900, and 1,000 and the backfill bypasses it', async function () {
     const { applyDailyXp, taperDailyXp } = require('../functions/src/applyDailyXp');
     const full = taperDailyXp(2000, 0);
@@ -1205,6 +1303,619 @@ queue.push(test('grantFamily tallies flex claims once, skips earned ids, and doe
     assert.strictEqual(hi.docs['satoshiFavor/current'].points, 1);
     assert.strictEqual(hiStats.awardTx, 1);
     assert.strictEqual(hiStats.outside, 0);
+}));
+
+queue.push(test('client fields cannot plant legacy rows that pay milestones or set bonuses', async function () {
+    const day = { day: '2026-10-22', nowMs: 1700000000000 };
+    const badgeProfile = require('../functions/src/badgeProfile');
+    const { planUserBadges } = require('../functions/src/badgeXpBackfill');
+    const { grantIds } = require('../functions/src/badgeCredit');
+
+    assert.strictEqual(badgeProfile.serverHoldsBadge({
+        displayBadge: 'peer_1',
+        equippedBadge: 'say_hi_1',
+        earnedHidden: ['spin_1'],
+        hiddenBadges: ['quest_1'],
+    }, 'peer_1'), false);
+    assert.strictEqual(badgeProfile.serverHoldsBadge({ visibleBadges: ['peer_1'] }, 'peer_1'), true);
+    assert.strictEqual(badgeProfile.serverHoldsBadge({ badges: { donor_100: true } }, 'donor_100'), true);
+    assert.strictEqual(badgeProfile.serverHoldsBadge({ donationBadges: ['donor_100'] }, 'donor_100'), true);
+    assert.strictEqual(badgeProfile.unbackedLegacyAward({ displayBadge: 'peer_1' }, 'peer_1', { source: 'legacy' }), true);
+    assert.strictEqual(badgeProfile.unbackedLegacyAward({ visibleBadges: ['peer_1'] }, 'peer_1', { source: 'legacy' }), false);
+    assert.strictEqual(badgeProfile.awardCountsForBonus({}, 'say_hi_1', { source: 'awardBadge' }), true);
+
+    const plantedFields = [
+        { displayBadge: 'say_hi_1' },
+        { equippedBadge: 'peer_1' },
+        { earnedHidden: ['spin_1'] },
+        { hiddenBadges: ['quest_1'] },
+    ];
+    for (let i = 0; i < plantedFields.length; i++) {
+        const field = plantedFields[i];
+        const id = field.displayBadge || field.equippedBadge
+            || (field.earnedHidden && field.earnedHidden[0])
+            || (field.hiddenBadges && field.hiddenBadges[0]);
+        const db = memoryDb({ 'users/u': Object.assign({ points: 0 }, field) });
+        const direct = await awardBadge(db, admin, 'u', id, day);
+        assert.strictEqual(direct.granted, false, id);
+        assert.strictEqual(direct.xp, 0, id);
+        assert.notStrictEqual(direct.reason, 'legacy', id);
+        const viaFamily = await grantFamily(db, admin, 'u', [id], day);
+        assert.strictEqual(viaFamily[0].xp, 0, id);
+        assert.notStrictEqual(viaFamily[0].reason, 'legacy', id);
+        assert.strictEqual(db.docs['users/u'].points, 0, id);
+        assert.strictEqual(db.docs['users/u/badge_awards/' + id], undefined, id);
+        assert.strictEqual(db.docs['satoshiFavor/current'], undefined, id);
+    }
+
+    const fresh = memoryDb({ 'users/u': { sayHiDays: 1, points: 0 } });
+    const normal = await awardBadge(fresh, admin, 'u', 'say_hi_1', day);
+    assert.strictEqual(normal.granted, true);
+    assert.strictEqual(normal.xp, badgeRules.xpOf('say_hi_1'));
+    assert.strictEqual(fresh.docs['users/u/badge_awards/say_hi_1'].source, 'awardBadge');
+    assert.strictEqual(fresh.docs['users/u'].points, badgeRules.xpOf('say_hi_1'));
+    assert.strictEqual(fresh.docs['satoshiFavor/current'].points, 1);
+    const equipped = memoryDb({ 'users/u': { sayHiDays: 1, points: 0, displayBadge: 'say_hi_1', equippedBadge: 'say_hi_1' } });
+    const stillPays = await awardBadge(equipped, admin, 'u', 'say_hi_1', day);
+    assert.strictEqual(stillPays.granted, true);
+    assert.strictEqual(stillPays.xp, badgeRules.xpOf('say_hi_1'));
+    assert.notStrictEqual(equipped.docs['users/u/badge_awards/say_hi_1'].source, 'legacy');
+
+    const paying = badgeRules.verifiedIds().filter(function (id) {
+        const rule = badgeRules.ruleFor(id);
+        return rule && rule.xp > 0 && rule.source && rule.source.type !== 'awards' && rule.source.type !== 'set';
+    });
+    const setMembers = badgeRules.SETS.set_daily_five.slice();
+    const planted = paying.filter(function (id) {
+        return setMembers.indexOf(id) === -1;
+    }).slice(0, 60 - setMembers.length).concat(setMembers);
+    assert.ok(planted.length >= 60);
+    assert.ok(badgeRules.countPaying(planted) >= 50);
+    setMembers.forEach(function (id) { assert.ok(planted.indexOf(id) !== -1, id); });
+
+    function plantDocs(ids, userExtra) {
+        const docs = { 'users/u': Object.assign({ points: 0 }, userExtra || {}) };
+        ids.forEach(function (id) {
+            docs['users/u/badge_awards/' + id] = { badge: id, xp: 0, source: 'legacy', requestedXp: 0 };
+        });
+        return docs;
+    }
+
+    const attack = memoryDb(plantDocs(planted, {
+        displayBadge: 'hall_of_fame',
+        equippedBadge: 'set_daily_five',
+        earnedHidden: setMembers,
+    }));
+    const milestone = await awardBadge(attack, admin, 'u', 'hall_of_fame', day);
+    assert.strictEqual(milestone.granted, false);
+    assert.strictEqual(milestone.reason, 'criteria');
+    assert.strictEqual(milestone.xp, 0);
+    const setDirect = await awardBadge(attack, admin, 'u', 'set_daily_five', day);
+    assert.strictEqual(setDirect.granted, false);
+    assert.strictEqual(setDirect.reason, 'retired');
+    assert.strictEqual(setDirect.xp, 0);
+    const family = await grantFamily(attack, admin, 'u', ['hall_of_fame', 'set_daily_five', planted[0]], day);
+    assert.strictEqual(family[0].reason, 'criteria');
+    // grantFamily prechecks set criteria before awardBadge's retired gate.
+    assert.ok(family[1].reason === 'criteria' || family[1].reason === 'retired', family[1].reason);
+    assert.strictEqual(family[1].granted, false);
+    assert.strictEqual(family[2].reason, 'already');
+    assert.strictEqual(family[0].xp, 0);
+    assert.strictEqual(family[1].xp, 0);
+    assert.strictEqual(family[2].xp, 0);
+    assert.strictEqual(attack.docs['users/u'].points, 0);
+    assert.strictEqual(attack.docs['satoshiFavor/current'], undefined);
+    assert.strictEqual(attack.docs['users/u/badge_awards/hall_of_fame'], undefined);
+    assert.strictEqual(attack.docs['users/u/badge_awards/set_daily_five'], undefined);
+
+    const unbackedSet = memoryDb(plantDocs(setMembers, {}));
+    const wrapped = await grantIds(unbackedSet, admin, 'u', setMembers);
+    assert.ok(wrapped.every(function (row) { return row && row.reason === 'already' && row.xp === 0; }));
+    assert.strictEqual(unbackedSet.docs['users/u/badge_awards/set_daily_five'], undefined);
+    assert.strictEqual(unbackedSet.docs['users/u'].points, 0);
+    assert.strictEqual(unbackedSet.docs['satoshiFavor/current'], undefined);
+
+    // Old set bonuses are retired. Even a fully backed member list cannot
+    // mint set_daily_five; the merged collection bonus pays the remainder.
+    const backedSet = memoryDb(plantDocs(setMembers, { visibleBadges: setMembers.slice() }));
+    const beforePts = backedSet.docs['users/u'].points || 0;
+    await grantIds(backedSet, admin, 'u', setMembers.concat(['set_daily_five']));
+    assert.strictEqual(backedSet.docs['users/u/badge_awards/set_daily_five'], undefined);
+    assert.strictEqual(backedSet.docs['users/u'].points, beforePts);
+
+    const sample = planted.filter(function (id) {
+        if (id === 'say_hi_1' || setMembers.indexOf(id) !== -1) return false;
+        const rule = badgeRules.ruleFor(id);
+        return !badgeRules.meets(rule, { points: 0 }, {
+            awardSet: new Set(),
+            payingCount: 0,
+            signedIn: true,
+            flexClaims: { byAction: {}, sum: 0 },
+        });
+    }).slice(0, 50);
+    const backedId = 'say_hi_1';
+    const normalIds = sample.filter(function (id) { return id !== backedId; }).slice(0, 49);
+    const backedDocs = plantDocs(normalIds.concat([backedId]), { visibleBadges: [backedId] });
+    normalIds.forEach(function (id) {
+        backedDocs['users/u/badge_awards/' + id] = { badge: id, xp: badgeRules.xpOf(id), source: 'awardBadge' };
+    });
+    const backedMilestone = memoryDb(backedDocs);
+    const unlocked = await awardBadge(backedMilestone, admin, 'u', 'hall_of_fame', day);
+    assert.strictEqual(unlocked.granted, true);
+    assert.strictEqual(unlocked.xp, badgeRules.xpOf('hall_of_fame'));
+    assert.strictEqual(backedMilestone.docs['users/u'].points, badgeRules.xpOf('hall_of_fame'));
+    assert.strictEqual(backedMilestone.docs['satoshiFavor/current'].points, 1);
+
+    const shortDocs = plantDocs(normalIds.concat([backedId]), {});
+    normalIds.forEach(function (id) {
+        shortDocs['users/u/badge_awards/' + id] = { badge: id, xp: badgeRules.xpOf(id), source: 'awardBadge' };
+    });
+    const short = memoryDb(shortDocs);
+    const missed = await grantFamily(short, admin, 'u', ['hall_of_fame'], day);
+    assert.strictEqual(missed[0].reason, 'criteria');
+    assert.strictEqual(missed[0].xp, 0);
+    assert.strictEqual(short.docs['users/u'].points, 0);
+    assert.strictEqual(short.docs['users/u/badge_awards/hall_of_fame'], undefined);
+    assert.strictEqual(short.docs['satoshiFavor/current'], undefined);
+
+    const fakeById = {};
+    const inert = planted.filter(function (id) {
+        const rule = badgeRules.ruleFor(id);
+        return !badgeRules.meets(rule, { points: 0 }, {
+            awardSet: new Set(),
+            payingCount: 0,
+            signedIn: true,
+            flexClaims: { byAction: {}, sum: 0 },
+        });
+    });
+    inert.forEach(function (id) { fakeById[id] = { xp: 0, source: 'legacy' }; });
+    const fakePlan = planUserBadges({
+        user: { points: 0, badges: ['hall_of_fame', 'set_sovereign'] },
+        awardIds: inert.concat(['hall_of_fame', 'set_sovereign']),
+        awardById: Object.assign({
+            hall_of_fame: { xp: 0, source: 'legacy' },
+            set_sovereign: { xp: 0, source: 'legacy' },
+        }, fakeById),
+    });
+    assert.ok(inert.length >= 50);
+    assert.strictEqual(fakePlan.xp, 0);
+    assert.ok(!fakePlan.topUps.some(function (row) {
+        return row.badgeId === 'hall_of_fame' || row.badgeId === 'set_sovereign' || row.topUp > 0;
+    }));
+
+    const sovereign = badgeRules.SETS.set_sovereign.slice();
+    const sovereignById = { set_sovereign: { xp: 0, source: 'legacy' } };
+    sovereign.forEach(function (id) { sovereignById[id] = { xp: 0, source: 'legacy' }; });
+    const sovereignIds = sovereign.concat(['set_sovereign']);
+    const closed = planUserBadges({
+        user: { points: 0, badges: ['set_sovereign'] },
+        awardIds: sovereignIds,
+        awardById: sovereignById,
+    });
+    assert.strictEqual(closed.xp, 0);
+    const open = planUserBadges({
+        user: { points: 0, badges: ['set_sovereign'], visibleBadges: sovereign.slice() },
+        awardIds: sovereignIds,
+        awardById: sovereignById,
+    });
+    const openRow = open.topUps.filter(function (row) { return row.badgeId === 'set_sovereign'; })[0];
+    assert.ok(openRow);
+    assert.strictEqual(openRow.topUp, badgeRules.xpOf('set_sovereign'));
+    assert.strictEqual(open.xp, badgeRules.xpOf('set_sovereign'));
+
+    const index = fs.readFileSync(path.join(root, 'functions', 'index.js'), 'utf8');
+    const triggerAt = index.indexOf('exports.onBadgeAwardCreated');
+    const trigger = index.slice(triggerAt, index.indexOf('exports.flushBadgeGgBursts'));
+    assert.strictEqual(trigger.indexOf('unbackedLegacyAward'), -1);
+    assert.ok(trigger.indexOf('queueBadgeGg') !== -1);
+    const gg = fs.readFileSync(path.join(root, 'functions', 'src', 'badgeGg.js'), 'utf8');
+    assert.ok(gg.indexOf("source === 'legacy'") !== -1);
+}));
+
+queue.push(test('unbacked legacy counts only after server criteria, and hidden-only grants use delta', async function () {
+    const day = { day: '2026-10-22', nowMs: 1700000000000 };
+    const badgeProfile = require('../functions/src/badgeProfile');
+    const badgeXp = require('../functions/src/badgeXpTable');
+    const { planUserBadges } = require('../functions/src/badgeXpBackfill');
+    const { grantIds } = require('../functions/src/badgeCredit');
+    const backfill = require('../scripts/backfill-badge-favor');
+    const counters = require('../functions/scripts/backfill_badge_counters');
+    const { HIDDEN_ONLY_GRANT_MODE, HIDDEN_ONLY_GRANT_FAVOR, hiddenOnlyGrantPlan } = require('../functions/src/awardBadge');
+
+    assert.strictEqual(badgeProfile.serverHoldsBadge({ visibleBadges: ['country_set'] }, 'global_citizen'), true);
+    assert.strictEqual(badgeProfile.serverHoldsBadge({ badges: ['global_citizen'] }, 'country_set'), true);
+    assert.strictEqual(HIDDEN_ONLY_GRANT_MODE, 'delta');
+    assert.strictEqual(HIDDEN_ONLY_GRANT_FAVOR, true);
+    const explorer10 = hiddenOnlyGrantPlan('explorer_10', badgeRules.xpOf('explorer_10'), 'delta');
+    assert.strictEqual(explorer10.xp, 0);
+    assert.strictEqual(explorer10.favor, true);
+    assert.strictEqual(explorer10.priorXp, badgeXp.oldXpOf('explorer_10'));
+    const explorer25 = hiddenOnlyGrantPlan('explorer_25', badgeRules.xpOf('explorer_25'), 'delta');
+    assert.strictEqual(explorer25.xp, badgeRules.xpOf('explorer_25') - badgeXp.oldXpOf('explorer_25'));
+    assert.strictEqual(explorer25.favor, true);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'full').xp, 50);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'full').favor, true);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'zero').xp, 0);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'zero').favor, true);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'zero').priorXp, 50);
+    const favorOff = hiddenOnlyGrantPlan('explorer_25', 50, 'zero', false);
+    assert.strictEqual(favorOff.xp, 0);
+    assert.strictEqual(favorOff.favor, false);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'full', false).xp, 50);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50, 'full', false).favor, false);
+
+    const classified = backfill.classifyHeld({
+        user: { displayBadge: 'say_hi_1', visibleBadges: ['peer_1', 'country_set'] },
+        awardIds: ['say_hi_1', 'peer_1'],
+        awardById: {
+            say_hi_1: { source: 'legacy', xp: 0 },
+            peer_1: { source: 'legacy', xp: 0 },
+        },
+    });
+    assert.strictEqual(classified.credit.indexOf('say_hi_1'), -1);
+    assert.ok(classified.credit.indexOf('peer_1') !== -1);
+    assert.ok(classified.credit.indexOf('global_citizen') !== -1);
+    assert.ok(classified.excluded['unbacked-legacy'] >= 1);
+    const noCredit = planUserBadges({
+        user: { points: 0, sayHiDays: 1 },
+        awardIds: ['say_hi_1'],
+        awardById: { say_hi_1: { source: 'legacy', xp: 0 } },
+    });
+    assert.strictEqual(noCredit.xp, 0);
+    assert.ok(!noCredit.topUps.some(function (row) { return row.badgeId === 'say_hi_1' && row.topUp > 0; }));
+
+    const quiet = memoryDb({
+        'users/u': { points: 0, hiddenBadges: ['explorer_25'], channelsVisited: 0 },
+    });
+    const unmet = await awardBadge(quiet, admin, 'u', 'explorer_25', day);
+    assert.strictEqual(unmet.reason, 'criteria');
+    assert.strictEqual(quiet.docs['users/u/badge_awards/explorer_25'], undefined);
+    assert.strictEqual(quiet.docs['satoshiFavor/current'], undefined);
+
+    const hidden10 = memoryDb({
+        'users/u': { points: 0, hiddenBadges: ['explorer_10'], channelsVisited: 10 },
+    });
+    const paid10 = await awardBadge(hidden10, admin, 'u', 'explorer_10', day);
+    assert.strictEqual(paid10.granted, true);
+    assert.strictEqual(paid10.xp, 0);
+    assert.strictEqual(paid10.favor, true);
+    assert.strictEqual(hidden10.docs['users/u'].points, 0);
+    assert.strictEqual(hidden10.docs['users/u/badge_awards/explorer_10'].priorXp, badgeXp.oldXpOf('explorer_10'));
+    assert.strictEqual(hidden10.docs['users/u/badge_awards/explorer_10'].hiddenOnlyGrant, 'delta');
+    assert.strictEqual(hidden10.docs['satoshiFavor/current'].points, 1);
+
+    const hidden25 = memoryDb({
+        'users/u': { points: 0, hiddenBadges: ['explorer_25'], channelsVisited: 25 },
+    });
+    const paid25 = await awardBadge(hidden25, admin, 'u', 'explorer_25', day);
+    assert.strictEqual(paid25.xp, badgeRules.xpOf('explorer_25') - badgeXp.oldXpOf('explorer_25'));
+    assert.strictEqual(paid25.favor, true);
+    assert.strictEqual(hidden25.docs['users/u'].points, paid25.xp);
+    assert.notStrictEqual(hidden25.docs['users/u/badge_awards/explorer_25'].source, 'legacy');
+
+    const fresh25 = memoryDb({ 'users/u': { points: 0, channelsVisited: 25 } });
+    const full25 = await awardBadge(fresh25, admin, 'u', 'explorer_25', day);
+    assert.strictEqual(full25.xp, badgeRules.xpOf('explorer_25'));
+    assert.strictEqual(fresh25.docs['users/u/badge_awards/explorer_25'].priorXp, undefined);
+
+    function fillers(skip, n) {
+        return badgeRules.verifiedIds().filter(function (id) {
+            if (skip.indexOf(id) !== -1) return false;
+            const rule = badgeRules.ruleFor(id);
+            if (!rule || !(rule.xp > 0) || rule.cosmetic) return false;
+            if (rule.source && (rule.source.type === 'awards' || rule.source.type === 'set')) return false;
+            return !badgeRules.meets(rule, { points: 0 }, {
+                awardSet: new Set(),
+                payingCount: 0,
+                signedIn: true,
+                flexClaims: { byAction: {}, sum: 0 },
+            });
+        }).slice(0, n);
+    }
+
+    const fortyNine = fillers(['say_hi_1', 'hall_of_fame', 'jack_of_all'], 49);
+    assert.strictEqual(fortyNine.length, 49);
+    const lockedDocs = { 'users/u': { points: 0 } };
+    fortyNine.forEach(function (id) {
+        lockedDocs['users/u/badge_awards/' + id] = { badge: id, xp: badgeRules.xpOf(id), source: 'awardBadge' };
+    });
+    lockedDocs['users/u/badge_awards/say_hi_1'] = { badge: 'say_hi_1', xp: 0, source: 'legacy' };
+    const locked = memoryDb(lockedDocs);
+    const denied = await awardBadge(locked, admin, 'u', 'hall_of_fame', day);
+    assert.strictEqual(denied.reason, 'criteria');
+    assert.strictEqual(denied.xp, 0);
+    assert.strictEqual(locked.docs['users/u/badge_awards/say_hi_1'].xp, 0);
+    locked.docs['users/u'].sayHiDays = 1;
+    const opened = await awardBadge(locked, admin, 'u', 'hall_of_fame', day);
+    assert.strictEqual(opened.granted, true);
+    assert.strictEqual(opened.xp, badgeRules.xpOf('hall_of_fame'));
+    assert.strictEqual(locked.docs['users/u'].points, badgeRules.xpOf('hall_of_fame'));
+    assert.strictEqual(locked.docs['satoshiFavor/current'].points, 1);
+    assert.strictEqual(locked.docs['users/u/badge_awards/say_hi_1'].source, 'legacy');
+    assert.strictEqual(locked.docs['users/u/badge_awards/say_hi_1'].xp, 0);
+
+    const members = badgeRules.SETS.set_daily_five.slice();
+    const setUser = {
+        points: 0,
+        dailyFiveDays: 7,
+        tctvWatchDays: 1,
+        sayHiDays: 1,
+        trifectaDays: 7,
+    };
+    const setDocs = { 'users/u': setUser };
+    members.forEach(function (id) {
+        setDocs['users/u/badge_awards/' + id] = { badge: id, xp: 0, source: 'legacy' };
+    });
+    const qualified = memoryDb(setDocs);
+    const memberGrants = await grantIds(qualified, admin, 'u', members);
+    assert.ok(memberGrants.every(function (row) { return row && row.reason === 'already' && row.xp === 0; }));
+    members.forEach(function (id) {
+        assert.strictEqual(qualified.docs['users/u/badge_awards/' + id].xp, 0, id);
+        assert.strictEqual(qualified.docs['users/u/badge_awards/' + id].source, 'legacy', id);
+    });
+    // Retired set bonuses never mint, even when every member passes criteria.
+    assert.strictEqual(qualified.docs['users/u/badge_awards/set_daily_five'], undefined);
+    assert.strictEqual(qualified.docs['users/u'].points, 0);
+    assert.strictEqual(qualified.docs['satoshiFavor/current'], undefined);
+    const retiredDirect = await awardBadge(qualified, admin, 'u', 'set_daily_five', day);
+    assert.strictEqual(retiredDirect.reason, 'retired');
+    assert.strictEqual(retiredDirect.xp, 0);
+
+    const script = fs.readFileSync(path.join(root, 'functions', 'scripts', 'backfill_badge_counters.js'), 'utf8');
+    const decisionAt = script.indexOf('function legacyDecision');
+    const decision = script.slice(decisionAt, script.indexOf('function legacyPayAmount'));
+    assert.ok(decision.indexOf('payingCount: badgeRules.countPaying(held)') !== -1);
+    const legacy = counters.legacyDecision({ giftsOpened: 1 }, {}, new Set(['gift_open_1']), null);
+    assert.ok(legacy.write.indexOf('gift_open_1') !== -1);
+}));
+
+queue.push(test('explorer hidden-only delta pays once and dry-run reruns pay nothing', function () {
+    const dry = require('../functions/src/backfillDryRun');
+    const badgeXp = require('../functions/src/badgeXpTable');
+    const { HIDDEN_ONLY_GRANT_MODE, HIDDEN_ONLY_GRANT_FAVOR, hiddenOnlyGrantPlan } = require('../functions/src/awardBadge');
+    const { planUserBadges } = require('../functions/src/badgeXpBackfill');
+    const backfill = require('../scripts/backfill-badge-favor');
+    const counters = require('../functions/scripts/backfill_badge_counters');
+
+    assert.strictEqual(HIDDEN_ONLY_GRANT_MODE, 'delta');
+    assert.strictEqual(HIDDEN_ONLY_GRANT_FAVOR, true);
+    assert.strictEqual(dry.parseMode(['--dry-run', '--apply']).apply, false);
+    assert.strictEqual(dry.parseMode(['--apply']).apply, true);
+    assert.strictEqual(dry.parseMode([]).dryRun, true);
+
+    const ids = ['first_channel', 'explorer_5', 'explorer_10', 'explorer_25', 'explorer_50', 'explorer_100', 'explorer_all'];
+    const uid = 'explorerUser0123456789';
+    let xp = 0;
+    let favor = 0;
+    const awardById = {};
+    ids.forEach(function (id) {
+        const catalog = badgeRules.xpOf(id);
+        const old = badgeXp.oldXpOf(id);
+        const plan = hiddenOnlyGrantPlan(id, catalog);
+        const recorded = old == null ? 0 : old;
+        assert.strictEqual(plan.xp, Math.max(0, catalog - recorded), id);
+        assert.strictEqual(plan.favor, true, id);
+        assert.strictEqual(plan.priorXp, recorded, id);
+        xp += plan.xp;
+        favor += 1;
+        awardById[id] = {
+            xp: plan.xp,
+            priorXp: plan.priorXp,
+            source: 'awardBadge',
+            hiddenOnlyGrant: 'delta',
+        };
+    });
+    assert.strictEqual(xp, 20);
+    assert.strictEqual(favor, 7);
+    assert.strictEqual(dry.userLine(uid, xp, favor), 'user explorer... xp 20 favor 7');
+    assert.strictEqual(dry.userLine(uid, xp, favor).indexOf(uid), -1);
+    assert.strictEqual(dry.grandLine(xp, favor), 'grand xp 20 favor 7');
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_25', 50).xp, 20);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_10', 10).xp, 0);
+    assert.strictEqual(hiddenOnlyGrantPlan('explorer_all', 150).xp, 0);
+
+    const topped = planUserBadges({
+        user: { points: xp, channelsVisited: 999, hiddenBadges: ids.slice() },
+        awardIds: ids.slice(),
+        awardById: awardById,
+    });
+    assert.strictEqual(topped.xp, 0);
+    assert.strictEqual(topped.favorPoints, 0);
+    assert.ok(topped.topUps.every(function (row) { return row.topUp === 0; }));
+    assert.strictEqual(dry.grandLine(topped.xp, topped.favorPoints), 'grand xp 0 favor 0');
+
+    const hiddenOnly = backfill.classifyHeld({
+        user: { hiddenBadges: ids.slice(), channelsVisited: 999 },
+        awardIds: [],
+        awardById: {},
+    });
+    assert.strictEqual(hiddenOnly.credit.length, 0);
+    const afterGrant = backfill.classifyHeld({
+        user: { hiddenBadges: ids.slice(), channelsVisited: 999 },
+        awardIds: ids.slice(),
+        awardById: awardById,
+    });
+    assert.strictEqual(afterGrant.credit.length, ids.length);
+    const heldFavor = backfill.planUser({
+        uid: uid,
+        user: {},
+        held: afterGrant.credit,
+        contributorIds: ids.map(function (id) { return uid + '_badge_' + id; }),
+    });
+    assert.strictEqual(heldFavor.missing.length, 0);
+    const freshFavor = backfill.planUser({
+        uid: 'favorUser0123456789abcdef',
+        user: {},
+        held: ['say_hi_1', 'peer_1'],
+        contributorIds: [],
+    });
+    assert.strictEqual(freshFavor.missing.length, 2);
+    assert.strictEqual(freshFavor.missing[0].doc.tag, 'badge_favor_backfill');
+    assert.strictEqual(dry.userLine('favorUser0123456789abcdef', 0, 2), 'user favorUse... xp 0 favor 2');
+    const markedFavor = backfill.planUser({
+        uid: 'favorUser0123456789abcdef',
+        user: {},
+        held: ['say_hi_1', 'peer_1'],
+        contributorIds: freshFavor.missing.map(function (row) { return row.docId; }),
+    });
+    assert.strictEqual(markedFavor.missing.length, 0);
+
+    const unbacked = planUserBadges({
+        user: { points: 0, sayHiDays: 1 },
+        awardIds: ['say_hi_1'],
+        awardById: { say_hi_1: { source: 'legacy', xp: 0 } },
+    });
+    assert.strictEqual(unbacked.xp, 0);
+    assert.strictEqual(unbacked.favorPoints, 0);
+
+    const streak = planUserBadges({
+        user: { points: 130, bestStreak: 7, badges: ['streak_7'] },
+        awardIds: ['streak_7'],
+        awardById: { streak_7: { xp: 50 } },
+    });
+    assert.strictEqual(streak.xp, 100);
+    assert.strictEqual(streak.favorPoints, 2);
+    const streakAgain = planUserBadges({
+        user: { points: 230, bestStreak: 7, badges: ['streak_7'] },
+        awardIds: ['streak_7'],
+        awardById: { streak_7: { xp: 150, xpSource: 'badge_backfill' } },
+        markerIds: ['streak_7'],
+        levelContributorIds: streak.levelUps.map(function (row) { return row.name; }),
+    });
+    assert.strictEqual(streakAgain.xp, 0);
+    assert.strictEqual(streakAgain.favorPoints, 0);
+    assert.strictEqual(dry.grandLine(streakAgain.xp, streakAgain.favorPoints), 'grand xp 0 favor 0');
+
+    const pay = counters.planBadgePay({ points: 0 }, ['onboarding_complete'], [], []);
+    assert.ok(pay.xp > 0);
+    assert.strictEqual(pay.badgeFavor, 1);
+    const payAgain = counters.planBadgePay(
+        { points: pay.xp },
+        ['onboarding_complete'],
+        ['onboarding_complete'],
+        pay.levelUps.map(function (row) { return row.name; })
+    );
+    assert.strictEqual(payAgain.xp, 0);
+    assert.strictEqual(payAgain.favorPoints, 0);
+    assert.strictEqual(counters.legacyPayAmount('explorer_25'), 20);
+    assert.strictEqual(counters.legacyPayAmount('explorer_10'), 0);
+    assert.strictEqual(counters.legacyPayAmount('explorer_50'), 0);
+    assert.strictEqual(counters.legacyPayAmount('explorer_100'), 0);
+    assert.strictEqual(counters.legacyPayAmount('explorer_all'), 0);
+
+    ['scripts/backfill-badge-favor.js', 'functions/scripts/backfill_badge_xp.js', 'functions/scripts/backfill_badge_counters.js'].forEach(function (rel) {
+        const src = fs.readFileSync(path.join(root, rel), 'utf8');
+        assert.ok(src.indexOf('--dry-run') !== -1, rel);
+        assert.ok(src.indexOf('userLine(') !== -1, rel);
+        assert.ok(src.indexOf('grandLine(') !== -1, rel);
+        assert.ok(src.indexOf('args.dryRun') !== -1, rel);
+    });
+}));
+
+queue.push(test('tier badge XP ignores the daily cap (Phil, Nov 2) and is paid once', async function () {
+    const now = Date.UTC(2026, 10, 2, 15);
+    const day = '2026-11-02';
+    const db = memoryDb({
+        'users/u': { tctvLifetimeSeconds: 126000 * 60, points: 0 },
+        'users/u/daily_points/2026-11-02': { total: 1000 },
+    });
+    const r5 = await awardBadge(db, admin, 'u', 'tctv_watch_t5', { day: day, nowMs: now });
+    assert.strictEqual(r5.xp, 5000, 'full 5,000 at the daily limit');
+    assert.strictEqual(db.docs['users/u'].points, 5000);
+    assert.strictEqual(db.docs['users/u/badge_awards/tctv_watch_t5'].dailyCapBypass, true);
+    assert.strictEqual(db.docs['users/u/daily_points/2026-11-02'].total, 1000, 'daily counter untouched');
+    const again = await awardBadge(db, admin, 'u', 'tctv_watch_t5', { day: day, nowMs: now + 1000 });
+    assert.strictEqual(again.reason, 'already');
+    assert.strictEqual(again.xp, 0);
+    assert.strictEqual(db.docs['users/u'].points, 5000, 'no second payout');
+    const r1 = await awardBadge(db, admin, 'u', 'tctv_watch_t1', { day: day, nowMs: now });
+    assert.strictEqual(r1.xp, 10);
+    const short = memoryDb({ 'users/v': { tctvLifetimeSeconds: 599, points: 0 } });
+    const no = await awardBadge(short, admin, 'v', 'tctv_watch_t1', { day: day, nowMs: now });
+    assert.strictEqual(no.reason, 'criteria');
+    assert.strictEqual(short.docs['users/v'].points, 0);
+}));
+
+queue.push(test('non-tier badges and caller-verified awards still obey the daily cap', async function () {
+    const now = Date.UTC(2026, 10, 2, 15);
+    const db = memoryDb({ 'users/u': { sayHiDays: 1, points: 0 }, 'users/u/daily_points/2026-11-02': { total: 1000 } });
+    const r = await awardBadge(db, admin, 'u', 'say_hi_1', { day: '2026-11-02', nowMs: now });
+    assert.strictEqual(r.xp, 0);
+    const v = memoryDb({ 'users/u': { points: 0 }, 'users/u/daily_points/2026-11-02': { total: 1000 } });
+    const rv = await awardBadge(v, admin, 'u', 'tctv_watch_t5', { day: '2026-11-02', nowMs: now, verified: true });
+    assert.strictEqual(rv.xp, 0, 'verified flag never unlocks the bypass');
+}));
+
+
+queue.push(test('All Platinum / All Diamond pay once, ignore the daily cap, and need every member tier', async function () {
+    const now = Date.UTC(2026, 10, 2, 15);
+    const day = '2026-11-02';
+    const db = memoryDb({
+        'users/u': { tctvLifetimeSeconds: 126000 * 60, points: 0, orangeTickets: 0 },
+        'users/u/daily_points/2026-11-02': { total: 1000 },
+        'users/u/badge_awards/tctv_watch_t4': { badge: 'tctv_watch_t4', xp: 2500 },
+    });
+    const none = await awardBadge(db, admin, 'u', 'tier_all_diamond', { day: day, nowMs: now });
+    assert.strictEqual(none.reason, 'criteria', 'Diamond tier record missing');
+    const plat = await awardBadge(db, admin, 'u', 'tier_all_platinum', { day: day, nowMs: now });
+    assert.strictEqual(plat.xp, 2500);
+    assert.strictEqual(db.docs['users/u'].orangeTickets, 21);
+    assert.strictEqual(db.docs['users/u/badge_awards/tier_all_platinum'].dailyCapBypass, true);
+    assert.strictEqual(db.docs['users/u/daily_points/2026-11-02'].total, 1000);
+    const again = await awardBadge(db, admin, 'u', 'tier_all_platinum', { day: day, nowMs: now });
+    assert.strictEqual(again.reason, 'already');
+    assert.strictEqual(db.docs['users/u'].points, 2500, 'paid once');
+    const fresh = memoryDb({ 'users/w': { points: 0 } });
+    const forged = await awardBadge(fresh, admin, 'w', 'tier_all_diamond', { day: day, nowMs: now, verified: true });
+    assert.notStrictEqual(forged.granted, true, 'verified flag cannot skip the tier records');
+    assert.strictEqual(fresh.docs['users/w'].points, 0);
+}));
+
+queue.push(test('tier collection reached only through grandfathered tiers pays 0; a mix pays', async function () {
+    const now = Date.UTC(2026, 10, 2, 15);
+    const day = '2026-11-02';
+    const gfDb = memoryDb({
+        'users/g': { points: 0, orangeTickets: 0 },
+        'users/g/badge_awards/tctv_watch_t5': { badge: 'tctv_watch_t5', xp: 0, grandfathered: true },
+    });
+    const g = await awardBadge(gfDb, admin, 'g', 'tier_all_diamond', { day: day, nowMs: now });
+    assert.strictEqual(g.xp, 0);
+    assert.strictEqual(gfDb.docs['users/g'].points, 0);
+    assert.strictEqual(gfDb.docs['users/g'].orangeTickets, 0);
+    const rec = gfDb.docs['users/g/badge_awards/tier_all_diamond'];
+    assert.strictEqual(rec.grandfathered, true);
+    assert.strictEqual(rec.tickets, 0);
+    assert.ok(!gfDb.docs['satoshiFavor/current'], 'no Favor point for a grandfathered-only completion');
+    const later = await awardBadge(gfDb, admin, 'g', 'tier_all_diamond', { day: day, nowMs: now });
+    assert.strictEqual(later.reason, 'already', 'can never pay later');
+    const { grandfatheredOnlyFrom } = require('../functions/src/awardBadge');
+    const snap = (rows) => ({ forEach: (fn) => rows.forEach((r) => fn({ id: r[0], data: () => r[1] })) });
+    assert.strictEqual(grandfatheredOnlyFrom(snap([['a', { grandfathered: true }], ['b', {}]]), ['a', 'b']), false);
+    assert.strictEqual(grandfatheredOnlyFrom(snap([['a', { grandfathered: true }], ['b', { grandfathered: true }]]), ['a', 'b']), true);
+    assert.strictEqual(grandfatheredOnlyFrom(snap([]), []), false);
+}));
+
+queue.push(test('explore and streak phrases reject inherited object keys, and awardPoints rejects non-finite pts', function () {
+    const awardActions = require('../functions/src/awardActions');
+    const okExplore = awardActions.resolveAction({ action: '🗺️ 25% Explored' });
+    assert.strictEqual(okExplore.ok, true);
+    assert.strictEqual(okExplore.id, 'explore_25');
+    const okStreak = awardActions.resolveAction({ action: '🔥 3-day chat streak!', pts: 10 });
+    assert.strictEqual(okStreak.ok, true);
+    assert.strictEqual(okStreak.id, 'chat_streak_3');
+    ['constructor', '__proto__', 'toString'].forEach(function (key) {
+        const exploreHit = awardActions.resolveAction({ action: key });
+        assert.strictEqual(exploreHit.ok, false, 'explore ' + key);
+        assert.strictEqual(exploreHit.error, 'Unknown action', 'explore ' + key);
+        const streakHit = awardActions.resolveAction({ actionKey: '', action: key });
+        assert.strictEqual(streakHit.ok, false, 'streak ' + key);
+    });
+    const awardSrc = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
+    const awardAt = awardSrc.indexOf('exports.awardPoints');
+    const awardEnd = awardSrc.indexOf('exports.getFaucetStats');
+    assert.ok(awardAt > 0 && awardEnd > awardAt);
+    const body = awardSrc.slice(awardAt, awardEnd);
+    assert.ok(/if\s*\(\s*!Number\.isFinite\(\s*pts\s*\)/.test(body));
 }));
 
 Promise.all(queue).then(function () {

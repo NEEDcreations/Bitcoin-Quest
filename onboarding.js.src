@@ -7,18 +7,55 @@
     var QUEST_ACTIVE = 'btc_onboarding_active';
     var QUEST_STEP = 'btc_onboarding_step';
     var PENDING_KEY = 'btc_quest_pending';
+    // #385 questions-first merged Nov 19, 2026, 7:07 PM ET (Nov 20 00:07 UTC).
+    var QUESTIONS_FIRST_SHIP_MS = Date.UTC(2026, 10, 20, 0, 7, 0);
+    window.BQ_QUESTIONS_FIRST_SHIP_MS = QUESTIONS_FIRST_SHIP_MS;
 
+    function joinDateMs(raw) {
+        if (typeof window.bqJoinDateMs === 'function' && window.bqJoinDateMs !== joinDateMs) {
+            try { return window.bqJoinDateMs(raw); } catch (e) {}
+        }
+        if (raw == null || raw === '') return 0;
+        var ms = 0;
+        try {
+            if (raw instanceof Date) ms = raw.getTime();
+            else if (typeof raw === 'number' && isFinite(raw)) ms = raw < 1e12 ? raw * 1000 : raw;
+            else if (typeof raw === 'string') {
+                var n = Number(raw);
+                if (isFinite(n) && String(raw).trim() !== '' && /^\s*-?\d+(\.\d+)?\s*$/.test(raw)) ms = n < 1e12 ? n * 1000 : n;
+                else ms = Date.parse(raw);
+            } else if (typeof raw.toMillis === 'function') ms = raw.toMillis();
+            else if (typeof raw.toDate === 'function') {
+                var d = raw.toDate();
+                ms = d && typeof d.getTime === 'function' ? d.getTime() : 0;
+            } else if (typeof raw === 'object') {
+                if (typeof raw.seconds === 'number') ms = raw.seconds * 1000 + (typeof raw.nanoseconds === 'number' ? Math.floor(raw.nanoseconds / 1e6) : 0);
+                else if (typeof raw._seconds === 'number') ms = raw._seconds * 1000;
+            }
+        } catch (e2) { ms = 0; }
+        return (typeof ms === 'number' && isFinite(ms) && ms > 0) ? ms : 0;
+    }
+    function formatJoinDate(raw) {
+        var ms = joinDateMs(raw);
+        if (!ms) return '';
+        try { return new Date(ms).toLocaleDateString(); } catch (e) { return ''; }
+    }
+    window.bqJoinDateMs = window.bqJoinDateMs || joinDateMs;
+    window.bqFormatJoinDate = window.bqFormatJoinDate || formatJoinDate;
+
+    var BEGINNER_QUEST = ['pick_topic', 'find_nacho', 'first_quiz'];
     var QUEST_MODES = {
-        beginner: ['pick_topic', 'find_nacho', 'first_quiz'],
+        lite: BEGINNER_QUEST,
+        beginner: BEGINNER_QUEST,
         intermediate: ['pick_topic', 'find_nacho', 'send_chat', 'first_quiz'],
         advanced: ['pick_topic', 'send_chat', 'spin_wheel', 'find_nacho', 'first_quiz']
     };
     var QUEST_STEPS = {
-        pick_topic: { title: 'Open a channel', detail: 'Tap any topic and start reading.', signal: 'channel', beacon: '#channelList' },
-        send_chat: { title: 'Say hello in chat', detail: 'Send a message in Global Chat.', signal: 'chat', beacon: '#chatOverlayBtn' },
-        spin_wheel: { title: 'Take the daily spin', detail: 'Open the daily spin and spin once.', signal: 'spin', beacon: '#nqSpinBtn' },
-        find_nacho: { title: 'Ask Nacho', detail: 'Ask Nacho a Bitcoin question.', signal: 'nacho', beacon: '#nacho-container' },
-        first_quiz: { title: 'Try a quiz', detail: 'Finish a quiz, a trivia question, or a poll.', signal: 'quiz', beacon: '#onboardingQuizEntry' }
+        pick_topic: { title: 'Open a channel', detail: 'Tap any topic and start reading.', signal: 'channel', beacon: '#channelList', hash: 'app/channels' },
+        send_chat: { title: 'Say hello in chat', detail: 'Send a message in Global Chat.', signal: 'chat', beacon: '#chatOverlayBtn', hash: 'chat' },
+        spin_wheel: { title: 'Take the daily spin', detail: 'Open the daily spin and spin once.', signal: 'spin', beacon: '#nqSpinBtn', hash: 'app/wheel' },
+        find_nacho: { title: 'Ask Nacho', detail: 'Ask Nacho a Bitcoin question.', signal: 'nacho', beacon: '#nacho-container', hash: 'app/mini-nacho' },
+        first_quiz: { title: 'Try a quiz', detail: 'Finish a quiz, a trivia question, or a poll.', signal: 'quiz', beacon: '#onboardingQuizEntry', hash: 'app/quiz' }
     };
 
     function esc(s) {
@@ -53,14 +90,17 @@
     window.getExperienceMode = function () {
         var m = '';
         try { m = localStorage.getItem('btc_experience_mode') || ''; } catch (e) {}
-        if (m !== 'beginner' && m !== 'intermediate' && m !== 'advanced') return 'advanced';
+        if (m !== 'lite' && m !== 'beginner' && m !== 'intermediate' && m !== 'advanced') return 'advanced';
         return m;
     };
     window.getUserSimplificationLevel = function () {
         return window.getExperienceMode() === 'advanced' ? 'full' : window.getExperienceMode();
     };
+    function experienceModeAllowed(mode) {
+        return mode === 'lite' || mode === 'beginner' || mode === 'intermediate' || mode === 'advanced';
+    }
     window.setExperienceMode = function (mode) {
-        if (mode !== 'beginner' && mode !== 'intermediate' && mode !== 'advanced') mode = 'advanced';
+        if (!experienceModeAllowed(mode)) mode = 'advanced';
         try { localStorage.setItem('btc_experience_mode', mode); } catch (e) {}
         try {
             if (typeof auth !== 'undefined' && auth && auth.currentUser && typeof db !== 'undefined' && db) {
@@ -68,6 +108,11 @@
             }
         } catch (e) {}
         if (typeof window.applySimplifiedHome === 'function') window.applySimplifiedHome();
+        if (typeof window.applyExperienceModeVisibility === 'function') window.applyExperienceModeVisibility();
+        if (typeof window.applyDesktopMenuModes === 'function') window.applyDesktopMenuModes();
+        if (typeof window.bqRefreshModeCard === 'function') window.bqRefreshModeCard();
+        if (typeof window.bqRefreshHomeModeBar === 'function') window.bqRefreshHomeModeBar();
+        if (typeof window._paintTodayCard === 'function') { try { window._paintTodayCard({ tilesOnly: true }); } catch (eTc) {} }
     };
     window.syncExperienceModeFromFirestore = function () {
         try {
@@ -75,7 +120,7 @@
             db.collection('users').doc(auth.currentUser.uid).get().then(function (doc) {
                 if (!doc.exists) return;
                 var m = doc.data().experienceMode;
-                if (m === 'beginner' || m === 'intermediate' || m === 'advanced') {
+                if (m === 'lite' || m === 'beginner' || m === 'intermediate' || m === 'advanced') {
                     try { localStorage.setItem('btc_experience_mode', m); } catch (e) {}
                 }
                 if (doc.data().introSeen === true) {
@@ -119,6 +164,32 @@
         try {
             return typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
         } catch (e) { return false; }
+    }
+
+    // Guest username accounts stay anonymous for rewards. They may still take
+    // the questions-first onboarding once a username is saved.
+    function onboardingEligible() {
+        if (signedInReal()) return true;
+        try {
+            if (typeof auth === 'undefined' || !auth || !auth.currentUser) return false;
+            if (typeof currentUser !== 'undefined' && currentUser && currentUser.username) return true;
+            if (localStorage.getItem('btc_username')) return true;
+        } catch (e) {}
+        return false;
+    }
+    window.bqOnboardingEligible = onboardingEligible;
+
+    function accountCreatedMs() {
+        try {
+            if (typeof currentUser !== 'undefined' && currentUser && currentUser.created) {
+                var fromProfile = joinDateMs(currentUser.created);
+                if (fromProfile) return fromProfile;
+            }
+            if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.metadata && auth.currentUser.metadata.creationTime) {
+                return joinDateMs(auth.currentUser.metadata.creationTime);
+            }
+        } catch (e) {}
+        return 0;
     }
 
     function rememberPending(stepId) {
@@ -539,6 +610,15 @@
         var detail = document.createElement('p');
         detail.style.cssText = 'color:var(--text-muted,#94a3b8);font-size:0.95rem;line-height:1.45;margin:0 0 16px;';
         detail.textContent = step.detail;
+        var go = document.createElement('button');
+        go.type = 'button';
+        go.textContent = 'Go to task';
+        go.style.cssText = 'width:100%;margin:0 0 8px;padding:12px;border-radius:12px;border:none;background:var(--accent,#f97316);color:#fff;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;';
+        go.addEventListener('click', function () {
+            var live = QUEST_STEPS[currentStepId()] || step;
+            overlay.remove();
+            openQuestTask(live);
+        });
         var row = document.createElement('div');
         row.style.cssText = 'display:flex;gap:8px;';
         var close = document.createElement('button');
@@ -549,13 +629,14 @@
         var skip = document.createElement('button');
         skip.type = 'button';
         skip.textContent = 'Skip quest';
-        skip.style.cssText = 'flex:1;padding:12px;border-radius:12px;border:none;background:var(--accent,#f97316);color:#fff;font-size:16px;font-weight:700;font-family:inherit;cursor:pointer;';
+        skip.style.cssText = 'flex:1;padding:12px;border-radius:12px;border:1px solid var(--border);background:transparent;color:var(--text);font-size:16px;font-weight:700;font-family:inherit;cursor:pointer;';
         skip.addEventListener('click', function () { window._skipNachoQuest(); overlay.remove(); });
         row.appendChild(close);
         row.appendChild(skip);
         card.appendChild(kicker);
         card.appendChild(title);
         card.appendChild(detail);
+        card.appendChild(go);
         card.appendChild(row);
         overlay.appendChild(card);
         overlay.addEventListener('click', function (e) { if (e.target === overlay) overlay.remove(); });
@@ -604,6 +685,52 @@
         else window._clearNachoQuestBeacon();
     };
 
+    function questBeaconVisible(el) {
+        if (!el || !el.getBoundingClientRect) return false;
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+        var box = el.getBoundingClientRect();
+        return box.width > 1 && box.height > 1;
+    }
+
+    // Deep links live in features.registry.js (bqOpenByHash / bqRouteHash).
+    // Hashes are the registry entries for this step, not user input.
+    function openQuestTask(step) {
+        if (!step) return;
+        if (step.signal !== 'chat' && window._chatOverlayOpen && typeof window.toggleChatOverlay === 'function') {
+            window.toggleChatOverlay();
+        }
+        var hash = step.hash || '';
+        if (hash && typeof window.bqOpenByHash === 'function') window.bqOpenByHash(hash);
+        else if (hash && typeof window.bqRouteHash === 'function') window.bqRouteHash(hash);
+        else if (step.signal === 'channel') {
+            if (typeof window.goHome === 'function') window.goHome();
+        } else if (step.signal === 'chat') {
+            if (typeof window.renderChatHub === 'function') window.renderChatHub('global');
+            else if (typeof window.toggleChatOverlay === 'function') window.toggleChatOverlay();
+        } else if (step.signal === 'spin') {
+            if (typeof window.showSpinWheel === 'function') window.showSpinWheel();
+        } else if (step.signal === 'nacho') {
+            if (typeof window.showNachoInput === 'function') window.showNachoInput();
+            else if (typeof window.enterNachoMode === 'function') window.enterNachoMode();
+        } else if (step.signal === 'quiz') {
+            if (typeof window.showQuestHub === 'function') window.showQuestHub('quiz');
+        }
+        setTimeout(function () {
+            if (typeof window._nachoQuestBeaconForStep === 'function') {
+                window._nachoQuestBeaconForStep(window.getNachoQuestStep());
+            }
+            if (step.beacon === '#channelList' && !questBeaconVisible(document.querySelector(step.beacon)) && typeof window.toggleMenu === 'function') {
+                window.toggleMenu();
+            }
+            var el = step.beacon ? document.querySelector(step.beacon) : null;
+            if (el && el.scrollIntoView) {
+                try { el.scrollIntoView({ block: 'center', inline: 'nearest' }); } catch (e) {}
+            }
+        }, 400);
+    }
+    window._openNachoQuestTask = openQuestTask;
+
     window.startNachoQuest = function (opts) {
         if (window.isNachoQuestDone()) return;
         try {
@@ -620,24 +747,60 @@
 
     function markIntroSeen() {
         try { localStorage.setItem(INTRO_KEY, '1'); localStorage.setItem('btc_onboarding_done', 'true'); } catch (e) {}
-        if (signedInReal()) callFn('markIntroSeen', {}).catch(function () {});
+        if (typeof currentUser !== 'undefined' && currentUser) currentUser.introSeen = true;
+        // Real accounts are stored by the existing markIntroSeen function.
+        // Guest sessions stay local until that function is allowed to write.
+        try { callFn('markIntroSeen', {}).catch(function () {}); } catch (e) {}
     }
 
     function alreadyOnboarded() {
         try {
             if (localStorage.getItem(INTRO_KEY) === '1' || localStorage.getItem('btc_onboarding_done') === 'true') return true;
-            if (localStorage.getItem('btc_username')) { localStorage.setItem(INTRO_KEY, '1'); return true; }
-            var cache = JSON.parse(localStorage.getItem('btc_profile_cache') || 'null');
-            if (cache && cache.data && cache.data.username) { localStorage.setItem(INTRO_KEY, '1'); return true; }
+            if (typeof currentUser !== 'undefined' && currentUser && currentUser.introSeen === true) {
+                try { localStorage.setItem(INTRO_KEY, '1'); localStorage.setItem('btc_onboarding_done', 'true'); } catch (e0) {}
+                return true;
+            }
+            var born = accountCreatedMs();
+            if (born && born < QUESTIONS_FIRST_SHIP_MS) {
+                markIntroSeen();
+                return true;
+            }
         } catch (e) {}
         return false;
     }
+    window.bqAlreadyOnboarded = alreadyOnboarded;
 
+    var PLAY_BODY = 'Watch Timechain TV, play Bitcoin Beats, duel in PvP, hash for Satoshi\'s Favor, open ciphers, join a raid, or share a referral. Orange tickets and XP add up. If an accepted peer opens a matching cipher with a key you sent, you both get the same prize and you see a reveal of what you won. That counts as one of your 21 cipher opens that day, pays once per cipher, and includes sats only when both accounts are eligible.';
+    var TRY_FEATURE = {
+        channels: 'topics',
+        quests: 'learn',
+        nacho: 'nacho',
+        spin: 'spin',
+        trivia: 'trivia',
+        chat: 'chat',
+        forum: 'forum',
+        market: 'marketplace',
+        buddy: 'buddy',
+        tv: 'tv',
+        beats: 'beats',
+        pvp: 'proofOfPlay',
+        favor: 'favor',
+        ciphers: 'ciphers',
+        referral: 'referral'
+    };
     var SLIDES = [
+        {
+            kicker: 'Your experience',
+            tagline: 'Gamified free Bitcoin education app: learn topics/quests and earn real sats.',
+            title: 'Before you begin, select your experience!',
+            body: 'You can change this anytime in Settings. Your XP stays either way.',
+            mode: true
+        },
         {
             kicker: 'Learn',
             title: 'Channels, quests, and Nacho',
             body: 'Read Bitcoin topics, follow a quest, and ask Nacho — the AI deer — when you want it in plain language.',
+            deer: true,
             items: [
                 { label: 'Learn channels', tryId: 'channels' },
                 { label: 'Quests', tryId: 'quests' },
@@ -648,6 +811,10 @@
             kicker: 'Daily',
             title: 'A reason to come back',
             body: 'Spin the wheel, finish the daily challenge, and answer trivia or a poll. Each one pays XP.',
+            bodies: {
+                lite: 'Answer a quiz, trivia, or a poll. Each one pays XP.',
+                beginner: 'Answer trivia or a poll. Each one pays XP. Daily spin is in Everything.'
+            },
             items: [
                 { label: 'Daily spin', tryId: 'spin' },
                 { label: 'Trivia and polls', tryId: 'trivia' }
@@ -657,6 +824,10 @@
             kicker: 'People',
             title: 'Talk, post, trade',
             body: 'Global Chat is live. PlebTalk is the forum. LightningMart is the marketplace. A buddy is optional.',
+            bodies: {
+                lite: 'Learning stays up front. Chat, PlebTalk, and the marketplace are in other modes.',
+                beginner: 'Global Chat is live. PlebTalk and LightningMart are in Everything. A buddy is optional.'
+            },
             items: [
                 { label: 'Global Chat', tryId: 'chat' },
                 { label: 'PlebTalk', tryId: 'forum' },
@@ -667,7 +838,11 @@
         {
             kicker: 'Play and earn',
             title: 'Tickets, XP, and games',
-            body: 'Watch Timechain TV, play Bitcoin Beats, duel in PvP, hash for Satoshi\'s Favor, open ciphers, join a raid, or share a referral. Orange tickets and XP add up. If an accepted peer opens a matching cipher with a key you sent, you both get the same prize and you see a reveal of what you won. That counts as one of your 21 cipher opens that day, pays once per cipher, and includes sats only when both accounts are eligible.',
+            body: PLAY_BODY,
+            bodies: {
+                lite: 'Stick with topics, quests, and Nacho. Games and extra apps are in other modes. Your XP stays either way.',
+                beginner: 'Watch Timechain TV, hash for Satoshi\'s Favor, open ciphers, or share a referral. Bitcoin Beats and PvP are in Everything.'
+            },
             items: [
                 { label: 'Timechain TV', tryId: 'tv' },
                 { label: 'Bitcoin Beats', tryId: 'beats' },
@@ -676,12 +851,6 @@
                 { label: 'Ciphers and raids', tryId: 'ciphers' },
                 { label: 'Referrals', tryId: 'referral' }
             ]
-        },
-        {
-            kicker: 'Your pace',
-            title: 'How much do you want to see?',
-            body: 'You can change this anytime in Settings. Your XP stays either way.',
-            mode: true
         }
     ];
 
@@ -717,6 +886,104 @@
         window.startNachoQuest({ pillOnly: true });
     }
 
+
+    // Three-tap mode quiz shown before the mode picker (queue order quiz, pace).
+    // Answers stay on this device (btc_mode_quiz); the result only highlights
+    // and preselects a mode in the picker. The user still makes the final pick.
+    var MODE_QUIZ_KEY = 'btc_mode_quiz';
+    var MODE_QUIZ = [
+        { q: 'How much do you know about Bitcoin?', a: ['New', 'Some', 'A lot'] },
+        { q: 'How much time do you have?', a: ['A few minutes', 'About 15 min', 'Here to grind'] },
+        { q: "What's your goal?", a: ['Just learn', 'Earn & compete', 'Everything'] }
+    ];
+    function quizRecommended() {
+        try {
+            var saved = JSON.parse(localStorage.getItem(MODE_QUIZ_KEY) || 'null');
+            if (saved && saved.rec && experienceModeAllowed(saved.rec)) return saved.rec;
+        } catch (eQ) {}
+        return '';
+    }
+    function saveQuiz(answers, skipped) {
+        var rec = (typeof window.bqRecommendMode === 'function') ? window.bqRecommendMode(answers) : 'beginner';
+        try { localStorage.setItem(MODE_QUIZ_KEY, JSON.stringify({ a: answers.slice(0, 3), rec: skipped ? '' : rec })); } catch (eS) {}
+    }
+    // Shown above every quiz question: logo, app name, and a short description.
+    var APP_BLURB = 'A free, gamified app for learning Bitcoin. Read topics, complete quests, and earn real sats as you go.';
+    function appIntroHeader() {
+        var wrap = document.createElement('div');
+        wrap.id = 'bqIntroAppHeader';
+        wrap.style.cssText = 'margin:0 0 14px;padding:0 0 12px;border-bottom:1px solid var(--border,#334155);';
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:10px;margin:0 0 6px;';
+        var logo = document.createElement('img');
+        logo.src = '/icons/bq-logo-96.png?v=2578';
+        logo.setAttribute('srcset', '/icons/bq-logo-48.png?v=2578 48w, /icons/bq-logo-96.png?v=2578 96w, /icons/bq-logo-128.png?v=2578 128w');
+        logo.setAttribute('sizes', '36px');
+        logo.width = 36;
+        logo.height = 36;
+        logo.alt = '';
+        logo.setAttribute('aria-hidden', 'true');
+        logo.style.cssText = 'display:block;width:36px;height:36px;flex:0 0 36px;border-radius:8px;';
+        var name = document.createElement('div');
+        name.id = 'bqIntroAppName';
+        name.textContent = 'Bitcoin Quest';
+        name.style.cssText = 'color:var(--heading,#f8fafc);font-size:1.4rem;line-height:1.2;font-weight:900;';
+        row.appendChild(logo);
+        row.appendChild(name);
+        var blurb = document.createElement('p');
+        blurb.id = 'bqIntroAppBlurb';
+        blurb.textContent = APP_BLURB;
+        blurb.style.cssText = 'color:var(--text,#e2e8f0);font-size:1rem;line-height:1.45;margin:0;';
+        wrap.appendChild(row);
+        wrap.appendChild(blurb);
+        return wrap;
+    }
+    function renderModeQuiz(step, answers, done) {
+        var overlay = document.getElementById('btcIntroOverlay');
+        if (!overlay) return;
+        var card = overlay.querySelector('[data-intro-card]');
+        card.textContent = '';
+        var item = MODE_QUIZ[step];
+        card.appendChild(appIntroHeader());
+        var top = document.createElement('div');
+        top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px;';
+        var count = document.createElement('span');
+        count.textContent = 'Question ' + (step + 1) + ' of ' + MODE_QUIZ.length;
+        count.style.cssText = 'color:var(--accent,#f97316);font-size:12px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;';
+        var skip = document.createElement('button');
+        skip.type = 'button';
+        skip.textContent = 'Skip';
+        skip.setAttribute('data-quiz-skip', '1');
+        skip.style.cssText = 'background:transparent;border:none;color:var(--text-muted);font-size:16px;font-family:inherit;cursor:pointer;min-height:44px;min-width:44px;padding:8px 12px;';
+        skip.addEventListener('click', function () { saveQuiz(answers, true); done(); });
+        top.appendChild(count);
+        top.appendChild(skip);
+        var title = document.createElement('h2');
+        title.id = 'bqIntroTitle';
+        title.textContent = item.q;
+        title.style.cssText = 'color:var(--heading);font-size:1.35rem;line-height:1.25;margin:4px 0 6px;';
+        var sub = document.createElement('p');
+        sub.textContent = "Quick check so we can suggest a mode. You can pick any mode after.";
+        sub.style.cssText = 'color:var(--text-muted);font-size:0.95rem;margin:0 0 14px;';
+        card.appendChild(top);
+        card.appendChild(title);
+        if (step === 0) card.appendChild(sub);
+        item.a.forEach(function (label, idx) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.setAttribute('data-quiz-answer', String(idx));
+            b.style.cssText = 'display:block;width:100%;min-height:48px;margin:0 0 10px;padding:12px 14px;border-radius:12px;border:1px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-size:16px;font-weight:700;font-family:inherit;text-align:left;cursor:pointer;';
+            b.addEventListener('click', function () {
+                answers[step] = idx;
+                if (step + 1 < MODE_QUIZ.length) renderModeQuiz(step + 1, answers, done);
+                else { saveQuiz(answers, false); done(); }
+            });
+            card.appendChild(b);
+        });
+        if (title.focus) { title.setAttribute('tabindex', '-1'); title.focus(); }
+    }
+
     function renderIntro(slide) {
         var overlay = document.getElementById('btcIntroOverlay');
         if (!overlay) return;
@@ -735,7 +1002,7 @@
         var skip = document.createElement('button');
         skip.type = 'button';
         skip.textContent = 'Skip';
-        skip.style.cssText = 'background:transparent;border:none;color:var(--text-muted);font-size:16px;font-family:inherit;cursor:pointer;padding:8px;';
+        skip.style.cssText = 'background:transparent;border:none;color:var(--text-muted);font-size:16px;font-family:inherit;cursor:pointer;min-height:44px;min-width:44px;padding:8px 12px;';
         skip.addEventListener('click', finishIntro);
         top.appendChild(dots);
         top.appendChild(skip);
@@ -745,13 +1012,24 @@
         var title = document.createElement('h2');
         title.textContent = data.title;
         title.style.cssText = 'color:var(--heading);font-size:1.45rem;line-height:1.2;margin:8px 0;';
+        var storedMode = '';
+        try { storedMode = localStorage.getItem('btc_experience_mode') || ''; } catch (eMode) {}
+        if (!experienceModeAllowed(storedMode)) storedMode = '';
+        var chosen = storedMode || window.getExperienceMode();
         var body = document.createElement('p');
-        body.textContent = data.body;
+        body.textContent = (data.bodies && data.bodies[chosen]) || data.body;
         body.style.cssText = 'color:var(--text);font-size:1rem;line-height:1.45;margin:0 0 14px;';
         card.appendChild(top);
         card.appendChild(kicker);
+        if (data.tagline) {
+            var taglineEl = document.createElement('p');
+            taglineEl.textContent = data.tagline;
+            taglineEl.style.cssText = 'color:var(--heading,#f8fafc);font-size:1.05rem;line-height:1.35;margin:0 0 8px;font-weight:800;';
+            card.appendChild(taglineEl);
+        }
         card.appendChild(title);
-        if (slide === 0) {
+        title.id = 'bqIntroTitle';
+        if (data.deer) {
             var deer = document.createElement('img');
             deer.src = 'nacho-deer.svg';
             deer.alt = 'Nacho';
@@ -768,55 +1046,66 @@
                 var label = document.createElement('span');
                 label.textContent = item.label;
                 label.style.cssText = 'color:var(--heading);font-weight:700;font-size:0.95rem;';
-                var tryBtn = document.createElement('button');
-                tryBtn.type = 'button';
-                tryBtn.textContent = 'Try it';
-                tryBtn.style.cssText = 'background:transparent;border:1px solid var(--border);color:var(--accent,#f97316);border-radius:999px;padding:6px 12px;font-size:16px;font-family:inherit;cursor:pointer;';
-                tryBtn.addEventListener('click', function () { tryFeature(item.tryId); });
+                var feature = TRY_FEATURE[item.tryId];
+                var allowed = !feature || (typeof window.bqModeAllows === 'function' ? window.bqModeAllows(feature, chosen) : true);
                 row.appendChild(label);
-                row.appendChild(tryBtn);
+                if (allowed) {
+                    var tryBtn = document.createElement('button');
+                    tryBtn.type = 'button';
+                    tryBtn.textContent = 'Try it';
+                    tryBtn.style.cssText = 'background:transparent;border:1px solid var(--border);color:var(--accent,#f97316);border-radius:999px;padding:6px 12px;min-height:44px;font-size:16px;font-family:inherit;cursor:pointer;';
+                    tryBtn.addEventListener('click', function () { tryFeature(item.tryId); });
+                    row.appendChild(tryBtn);
+                } else {
+                    var note = document.createElement('span');
+                    note.textContent = 'In Everything';
+                    note.style.cssText = 'color:var(--text-muted);font-size:0.85rem;font-weight:700;';
+                    row.appendChild(note);
+                }
                 card.appendChild(row);
             });
         }
         if (data.mode) {
-            [['beginner', 'Guided', 'A quieter home'], ['intermediate', 'Balanced', 'Apps, less noise'], ['advanced', 'Everything', 'All tools visible']].forEach(function (m) {
-                var b = document.createElement('button');
-                b.type = 'button';
-                b.style.cssText = 'display:block;width:100%;text-align:left;margin-bottom:8px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg);color:var(--heading);font-family:inherit;font-size:16px;cursor:pointer;';
-                var strong = document.createElement('strong');
-                strong.textContent = m[1];
-                var small = document.createElement('div');
-                small.textContent = m[2];
-                small.style.cssText = 'color:var(--text-muted);font-size:0.85rem;font-weight:500;margin-top:2px;';
-                b.appendChild(strong);
-                b.appendChild(small);
-                b.addEventListener('click', function () {
-                    window.setExperienceMode(m[0]);
-                    card.querySelectorAll('button').forEach(function (el) { el.style.borderColor = 'var(--border)'; });
-                    b.style.borderColor = 'var(--accent,#f97316)';
+            var picker = document.createElement('div');
+            picker.id = 'bqIntroModePicker';
+            card.appendChild(picker);
+            if (typeof window.bqFillModePicker === 'function') {
+                window.bqFillModePicker(picker, {
+                    recommended: quizRecommended(),
+                    onPick: function (id) {
+                        window.setExperienceMode(id);
+                        dismissModeCard();
+                        renderIntro(slide + 1);
+                    }
                 });
-                card.appendChild(b);
-            });
+            }
+            if (title && title.focus) {
+                title.setAttribute('tabindex', '-1');
+                title.focus();
+            }
         }
-        var next = document.createElement('button');
-        next.type = 'button';
-        next.textContent = slide >= SLIDES.length - 1 ? 'Start exploring' : 'Next';
-        next.style.cssText = 'width:100%;margin-top:14px;padding:14px;border:none;border-radius:12px;background:var(--accent,#f97316);color:#fff;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;';
-        next.addEventListener('click', function () {
-            if (slide >= SLIDES.length - 1) finishIntro();
-            else renderIntro(slide + 1);
-        });
-        card.appendChild(next);
-        var start = document.createElement('button');
-        start.type = 'button';
-        start.textContent = 'Start exploring';
-        start.style.cssText = 'width:100%;margin-top:8px;padding:10px;border:none;background:transparent;color:var(--text-muted);font-size:16px;font-family:inherit;cursor:pointer;';
-        start.addEventListener('click', finishIntro);
-        if (slide < SLIDES.length - 1) card.appendChild(start);
+        if (!data.mode) {
+            var next = document.createElement('button');
+            next.type = 'button';
+            next.textContent = slide >= SLIDES.length - 1 ? 'Start exploring' : 'Next';
+            next.style.cssText = 'width:100%;margin-top:14px;padding:14px;min-height:44px;border:none;border-radius:12px;background:var(--accent,#f97316);color:#fff;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;';
+            next.addEventListener('click', function () {
+                if (slide >= SLIDES.length - 1) finishIntro();
+                else renderIntro(slide + 1);
+            });
+            card.appendChild(next);
+            var start = document.createElement('button');
+            start.type = 'button';
+            start.textContent = 'Start exploring';
+            start.style.cssText = 'width:100%;margin-top:8px;padding:10px;min-height:44px;border:none;background:transparent;color:var(--text-muted);font-size:16px;font-family:inherit;cursor:pointer;';
+            start.addEventListener('click', finishIntro);
+            if (slide < SLIDES.length - 1) card.appendChild(start);
+        }
     }
 
     function finishIntro() {
         if (!localStorage.getItem('btc_experience_mode')) window.setExperienceMode('advanced');
+        dismissModeCard();
         markIntroSeen();
         var overlay = document.getElementById('btcIntroOverlay');
         if (overlay) overlay.remove();
@@ -824,24 +1113,305 @@
         window.startNachoQuest({ pillOnly: true });
     }
 
+    function paceAllowed(mode) {
+        return mode === 'lite' || mode === 'beginner' || mode === 'intermediate' || mode === 'advanced';
+    }
+    function readPace() {
+        var stored = '';
+        try { stored = localStorage.getItem('btc_experience_mode') || ''; } catch (e) {}
+        return paceAllowed(stored) ? stored : '';
+    }
+    function closeAccountSheetForIntro() {
+        var modal = document.getElementById('usernameModal');
+        if (modal && modal.classList && modal.classList.contains('open')) {
+            if (typeof hideUsernamePrompt === 'function') {
+                try { hideUsernamePrompt(); } catch (e) { modal.classList.remove('open'); }
+            } else {
+                modal.classList.remove('open');
+            }
+        }
+    }
+
+    function introShell() {
+        closeAccountSheetForIntro();
+        var overlay = document.createElement('div');
+        overlay.id = 'btcIntroOverlay';
+        overlay.setAttribute('data-btc-sheet', '1');
+        overlay.setAttribute('role', 'presentation');
+        var wide = window.innerWidth > 800;
+        // Above #usernameModal (2100008) so the account sheet cannot cover questions.
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2100012;background:rgba(2,6,23,0.72);display:flex;align-items:' + (wide ? 'center' : 'flex-end') + ';justify-content:center;padding:' + (wide ? '24px' : '0') + ';box-sizing:border-box;';
+        var card = document.createElement('div');
+        card.setAttribute('data-intro-card', '1');
+        card.setAttribute('role', 'dialog');
+        card.setAttribute('aria-modal', 'true');
+        card.setAttribute('aria-labelledby', 'bqIntroTitle');
+        card.tabIndex = -1;
+        card.style.cssText = 'background:var(--bg-side,#0f172a);color:var(--text,#e2e8f0);width:100%;max-width:520px;max-height:min(100dvh,100vh);overflow:auto;border-radius:' + (wide ? '20px' : '20px 20px 0 0') + ';padding:18px 18px 28px;border:1px solid var(--border);box-sizing:border-box;';
+        overlay.appendChild(card);
+        return overlay;
+    }
+    window.btcShowPaceStep = function (done) {
+        var finish = function () {
+            var overlay = document.getElementById('btcIntroOverlay');
+            if (overlay) overlay.remove();
+            if (typeof done === 'function') done();
+        };
+        // Questions run first, so their answer picks the starting highlight.
+        var rec = quizRecommended();
+        var picked = readPace() || rec || 'beginner';
+        // The player picks a mode right here, so the "New: choose how much
+        // you see" home card must not appear behind this step. Inserting it
+        // (about 700px on a phone) pushed #homeGuestActions and #todayCard
+        // down: CLS 0.455 on phone, 0.143 on desktop (Speed v2715 run).
+        dismissModeCard();
+        window.setExperienceMode(picked);
+        var overlay = introShell();
+        document.body.appendChild(overlay);
+        if (window.btcSheet && window.btcSheet.setCloser) {
+            window.btcSheet.setCloser(overlay, function () {
+                window.setExperienceMode(picked);
+                finish();
+            });
+        }
+        var card = overlay.querySelector('[data-intro-card]');
+        var title = document.createElement('h2');
+        title.id = 'bqIntroTitle';
+        title.textContent = 'Now pick your experience';
+        title.style.cssText = 'color:var(--heading);font-size:1.25rem;line-height:1.3;margin:0 0 8px;padding-right:48px;';
+        var body = document.createElement('p');
+        body.textContent = (rec ? 'We marked the best fit for your answers. ' : '') + 'You can pick any mode and change it anytime in Settings. Your XP stays either way.';
+        body.style.cssText = 'color:var(--text);font-size:1rem;line-height:1.45;margin:0 0 14px;';
+        card.appendChild(title);
+        card.appendChild(body);
+        var picker = document.createElement('div');
+        picker.id = 'bqIntroModePicker';
+        card.appendChild(picker);
+        var fillPicker = function () {
+            if (typeof window.bqFillModePicker !== 'function') return;
+            window.bqFillModePicker(picker, {
+                recommended: rec,
+                preselect: picked,
+                ignoreStored: true,
+                onPick: function (id) {
+                    picked = id;
+                    window.setExperienceMode(id);
+                    fillPicker();
+                    var again = picker.querySelector('button[data-mode="' + id + '"]');
+                    if (again && again.focus) again.focus();
+                }
+            });
+        };
+        fillPicker();
+        var next = document.createElement('button');
+        next.type = 'button';
+        next.textContent = 'Continue';
+        next.style.cssText = 'width:100%;margin-top:14px;padding:14px;min-height:44px;border:none;border-radius:12px;background:var(--accent,#f97316);color:#fff;font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;';
+        next.addEventListener('click', function () {
+            window.setExperienceMode(picked);
+            finish();
+        });
+        card.appendChild(next);
+        if (window.btcSheet && window.btcSheet.sync) window.btcSheet.sync();
+    };
+    window.btcShowQuizStep = function (done) {
+        var hasQuiz = false;
+        try { hasQuiz = !!localStorage.getItem(MODE_QUIZ_KEY); } catch (eQk) {}
+        if (hasQuiz) { if (typeof done === 'function') done(); return; }
+        var overlay = introShell();
+        document.body.appendChild(overlay);
+        var finish = function () {
+            if (overlay.parentNode) overlay.remove();
+            if (typeof done === 'function') done();
+        };
+        if (window.btcSheet && window.btcSheet.setCloser) window.btcSheet.setCloser(overlay, finish);
+        renderModeQuiz(0, [], finish);
+        if (window.btcSheet && window.btcSheet.sync) window.btcSheet.sync();
+    };
+    function skipIdleQueueSteps(q) {
+        if (!q || typeof q.stateOf !== 'function') return;
+        if (q.stateOf('gift') === 'pending') q.skip('gift');
+        var tosOk = false;
+        try {
+            if (typeof TOS_CURRENT_VERSION !== 'undefined' && typeof currentUser !== 'undefined' && currentUser && currentUser.tosVersion === TOS_CURRENT_VERSION) tosOk = true;
+            if (typeof window.tosBlocking === 'function' && !window.tosBlocking()) {
+                var tosEl = document.getElementById('tosModal');
+                if (!tosEl || !tosEl.classList.contains('open')) {
+                    if (tosOk || (typeof currentUser !== 'undefined' && currentUser && currentUser.username)) tosOk = true;
+                }
+            }
+        } catch (e) {}
+        if (tosOk && q.stateOf('terms') === 'pending') q.skip('terms');
+    }
+
+    // ---- Guided tour (New-user #14 to #17) ----
+    // guided-tour.js is loaded only when it is needed: a new player, the
+    // Settings replay button, or the Need help? entry. The state it keeps
+    // (btc_tour_state) is local to this device and tied to one account.
+    var TOUR_SRC = '/guided-tour.js?v=20261219_v2871';
+    var TOUR_STATE = 'btc_tour_state';
+    var tourWaiters = [];
+    var tourLoading = false;
+
+    function tourUid() {
+        try { return (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid) || ''; } catch (e) { return ''; }
+    }
+    // Cheap check so players who are not in the tour never download the file.
+    function tourStateRaw() {
+        try {
+            var raw = localStorage.getItem(TOUR_STATE);
+            var s = raw ? JSON.parse(raw) : null;
+            var u = tourUid();
+            return s && u && s.u === u ? s : null;
+        } catch (e) { return null; }
+    }
+    window.bqTourEnsure = function (cb) {
+        if (window.bqGuidedTour) { if (cb) cb(window.bqGuidedTour); return; }
+        if (cb) tourWaiters.push(cb);
+        if (tourLoading) return;
+        tourLoading = true;
+        var s = document.createElement('script');
+        s.src = TOUR_SRC;
+        s.async = true;
+        s.onload = function () {
+            tourLoading = false;
+            var list = tourWaiters.splice(0);
+            list.forEach(function (fn) { try { fn(window.bqGuidedTour); } catch (e) {} });
+        };
+        s.onerror = function () {
+            // Never leave a new player behind hidden extras if the file cannot load.
+            tourLoading = false;
+            tourWaiters.splice(0);
+            try { localStorage.removeItem(TOUR_STATE); } catch (e) {}
+            try { document.documentElement.classList.remove('bq-tour-pending', 'bq-tour-player'); } catch (e2) {}
+        };
+        (document.head || document.documentElement).appendChild(s);
+    };
+    function tourSyncPlayerClass() {
+        try {
+            if (tourStateRaw()) document.documentElement.classList.add('bq-tour-player');
+            else document.documentElement.classList.remove('bq-tour-player');
+        } catch (e) {}
+    }
+    // Settings buttons and the Home Need help? button.
+    window.bqReplayGuidedTour = function () {
+        if (typeof window.hideUsernamePrompt === 'function') { try { window.hideUsernamePrompt(); } catch (e) {} }
+        window.bqTourEnsure(function (t) { t.start({ replay: true }); });
+    };
+    window.bqOpenNeedHelp = function () {
+        if (typeof window.hideUsernamePrompt === 'function') { try { window.hideUsernamePrompt(); } catch (e) {} }
+        window.bqTourEnsure(function (t) { t.openNeedHelp(); });
+    };
+
+    window.btcBeginSignedInOnboarding = function () {
+        if (window._bqOnboardingStarted) return;
+        if (!onboardingEligible()) return;
+        window._bqOnboardingStarted = true;
+        hookNav();
+        if (typeof window.mountExperienceModeHome === 'function') window.mountExperienceModeHome();
+        var q = window.btcOnboardingQueue;
+        if (!q) {
+            if (!alreadyOnboarded()) window.showOnboardingIntro({ force: true });
+            else markIntroSeen();
+            return;
+        }
+        tourSyncPlayerClass();
+        if (alreadyOnboarded()) {
+            skipIdleQueueSteps(q);
+            q.skip('pace');
+            q.skip('quiz');
+            q.skip('quest');
+            markIntroSeen();
+            window.applySimplifiedHome();
+            if (window.isNachoQuestActive() && !window.isNachoQuestDone()) {
+                window._showNachoQuestPill();
+                window.startNachoQuestDetection();
+            }
+            // A new player whose tour was interrupted last time picks it up again.
+            var tourSaved = tourStateRaw();
+            if (tourSaved && tourSaved.s === 'pending') {
+                window.bqTourEnsure(function (t) { t.resume(); });
+            }
+        } else {
+            skipIdleQueueSteps(q);
+            // Brand-new player: the tour will follow the questions.
+            window.bqTourEnsure(function (t) { t.markPending(); });
+            window.btcClaimSessionPopup('onboarding');
+            q.ready('pace', function () { window.btcShowPaceStep(function () { q.done('pace'); }); });
+            q.ready('quiz', function () { window.btcShowQuizStep(function () { q.done('quiz'); }); });
+            q.ready('quest', function () {
+                markIntroSeen();
+                window.applySimplifiedHome();
+                window.startNachoQuest({ pillOnly: true });
+                // The guided tour replaces the full-screen starter quest card.
+                // The quest pill stays on the screen.
+                if (window.bqGuidedTour && window.bqGuidedTour.isPending()) {
+                    q.done('quest');
+                    window.bqGuidedTour.start({ auto: true });
+                    return;
+                }
+                window._showNachoQuestOverlay();
+                var questOverlay = document.getElementById('nachoQuestOverlay');
+                if (questOverlay && window.btcSheet && window.btcSheet.setCloser) {
+                    window.btcSheet.setCloser(questOverlay, function () {
+                        if (questOverlay.parentNode) questOverlay.remove();
+                        q.done('quest');
+                    });
+                } else q.done('quest');
+                if (window.btcSheet && window.btcSheet.sync) window.btcSheet.sync();
+            });
+        }
+        q.pump();
+    };
+
     window.showOnboardingIntro = function (opts) {
         var force = opts && opts.force;
+        if (!force && !onboardingEligible()) return false;
         if (!force && alreadyOnboarded()) return false;
+        // Terms first: do not stack the welcome tour over the Accept dialog.
+        if (!force && typeof window.tosBlocking === 'function' && window.tosBlocking()) {
+            if (typeof window.runAfterTos === 'function') {
+                window.runAfterTos(function () { window.showOnboardingIntro(opts); });
+            }
+            return false;
+        }
+        if (!force) {
+            var tosEl = document.getElementById('tosModal');
+            if (tosEl && tosEl.classList.contains('open')) {
+                if (typeof window.runAfterTos === 'function') {
+                    window.runAfterTos(function () { window.showOnboardingIntro(opts); });
+                }
+                return false;
+            }
+        }
         window.btcClaimSessionPopup('onboarding');
+        closeAccountSheetForIntro();
         var old = document.getElementById('btcIntroOverlay');
         if (old) old.remove();
         var overlay = document.createElement('div');
         overlay.id = 'btcIntroOverlay';
         overlay.setAttribute('role', 'dialog');
         overlay.setAttribute('aria-label', 'Welcome tour');
+        overlay.setAttribute('aria-labelledby', 'bqIntroTitle');
         var wide = window.innerWidth > 800;
-        overlay.style.cssText = 'position:fixed;inset:0;z-index:2100003;background:var(--bg,#020617);display:flex;align-items:' + (wide ? 'center' : 'flex-end') + ';justify-content:center;padding:' + (wide ? '24px' : '0') + ';';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:2100012;background:var(--bg,#020617);display:flex;align-items:' + (wide ? 'center' : 'flex-end') + ';justify-content:center;padding:' + (wide ? '24px' : '0') + ';';
         var card = document.createElement('div');
         card.setAttribute('data-intro-card', '1');
-        card.style.cssText = 'background:var(--bg-side,#0f172a);color:var(--text,#e2e8f0);width:100%;max-width:520px;max-height:100%;overflow:auto;border-radius:' + (wide ? '20px' : '20px 20px 0 0') + ';padding:18px 18px 28px;border:1px solid var(--border);';
+        card.style.cssText = 'background:var(--bg-side,#0f172a);color:var(--text,#e2e8f0);width:100%;max-width:520px;max-height:100dvh;overflow:auto;border-radius:' + (wide ? '20px' : '20px 20px 0 0') + ';padding:18px 18px 28px;border:1px solid var(--border);box-sizing:border-box;';
         overlay.appendChild(card);
+        overlay.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape') {
+                ev.preventDefault();
+                finishIntro();
+            }
+        });
         document.body.appendChild(overlay);
-        renderIntro((opts && typeof opts.slide === 'number') ? opts.slide : 0);
+        var startSlide = (opts && typeof opts.slide === 'number') ? opts.slide : 0;
+        var hasQuiz = false;
+        try { hasQuiz = !!localStorage.getItem(MODE_QUIZ_KEY); } catch (eQk) {}
+        if (!hasQuiz && !(opts && (opts.noQuiz || typeof opts.slide === 'number'))) {
+            renderModeQuiz(0, [], function () { renderIntro(startSlide); });
+        } else renderIntro(startSlide);
         return true;
     };
     window.showOnboardingWizard = function () { return window.showOnboardingIntro(); };
@@ -852,10 +1422,8 @@
     };
     window.applySimplifiedHome = function () {
         var level = window.getUserSimplificationLevel();
-        var hide = {
-            beginner: ['#dailySpinBanner', '#progressRings', '#dailyChallengeCard', '#quoteOfDay', '#explorationMap', '#donateSection', '#homeAppsBtn', '#homeAppsMenu', '#desktopDMBtn', '#rankBar', '#activity-ticker', '#continueReading'],
-            intermediate: ['#dailySpinBanner', '#progressRings', '#explorationMap', '#activity-ticker', '#featuredOnSection', '#introVideoSection', '#countryUsersSection', '#quoteOfDay']
-        };
+        if (typeof window.bqApplyExperienceSurfaces === 'function') window.bqApplyExperienceSurfaces(level === 'full' ? 'advanced' : level);
+        if (typeof window.mountExperienceModeHome === 'function') window.mountExperienceModeHome();
         document.querySelectorAll('[data-simplified-hidden]').forEach(function (el) {
             el.style.display = '';
             el.removeAttribute('data-simplified-hidden');
@@ -863,13 +1431,6 @@
         var old = document.getElementById('curatedStartSection');
         if (old) old.remove();
         if (level === 'full') return;
-        (hide[level] || []).forEach(function (sel) {
-            if (sel === '#introVideoSection' && window._forceIntroVideo) return;
-            document.querySelectorAll(sel).forEach(function (el) {
-                el.setAttribute('data-simplified-hidden', '1');
-                el.style.display = 'none';
-            });
-        });
         // The home page already has one Learn card. Do not add a chip list above it.
         if (document.getElementById('homeLearnCard')) return;
         var home = document.getElementById('home');
@@ -954,24 +1515,241 @@
         try { localStorage.setItem('btc_nacho_quest_quiz', '1'); } catch (e) {}
     });
 
+    var MODE_CARD_KEY = 'btc_mode_card_dismissed';
+
+    function modeChoices() {
+        if (window.BQ_EXPERIENCE_MODES && window.BQ_EXPERIENCE_MODES.length) return window.BQ_EXPERIENCE_MODES;
+        return [
+            { id: 'lite', label: '📖 Lite', desc: 'Just the learning. Games, badges and leaderboards are hidden, but your XP and badges still count and show normally when you switch modes.', toast: '📖 Lite activated' },
+            { id: 'beginner', label: '🌱 Guided', desc: 'A calm start with the essentials and a few extras.', toast: '🌱 Guided activated' },
+            { id: 'intermediate', label: '📘 Balanced', desc: 'Most features, fewer popups.', toast: '📘 Balanced activated' },
+            { id: 'advanced', label: '🔥 Everything', desc: 'Every app, game and event.', toast: '🔥 Everything activated' }
+        ];
+    }
+    function modeMeta(mode) {
+        if (typeof window.bqExperienceModeMeta === 'function') return window.bqExperienceModeMeta(mode);
+        var list = modeChoices();
+        var want = experienceModeAllowed(mode) ? mode : 'advanced';
+        for (var i = 0; i < list.length; i++) if (list[i].id === want) return list[i];
+        return list[list.length - 1];
+    }
+    function dismissModeCard() {
+        try { localStorage.setItem(MODE_CARD_KEY, '1'); } catch (e) {}
+        var card = document.getElementById('bqModeHomeCard');
+        if (card) card.remove();
+    }
+    function modeCardEligible() {
+        try { if (localStorage.getItem(MODE_CARD_KEY) === '1') return false; } catch (e) {}
+        if (typeof window.tosBlocking === 'function' && window.tosBlocking()) return false;
+        var tos = document.getElementById('tosModal');
+        if (tos && tos.classList.contains('open')) return false;
+        return alreadyOnboarded();
+    }
+    function ensureModeStyles() {
+        if (document.getElementById('bqModeStyles')) return;
+        var style = document.createElement('style');
+        style.id = 'bqModeStyles';
+        style.textContent = ''
+            + '#bqModeHomeCard{position:relative;z-index:1;width:100%;box-sizing:border-box;margin:0 0 16px;padding:14px;background:var(--card-bg,#0f172a);border:1px solid var(--border,#1e293b);border-radius:16px;color:var(--text,#e2e8f0);}'
+            + '.bq-mode-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px;}'
+            + '.bq-mode-card-title{margin:0;font-size:1.05rem;line-height:1.3;font-weight:800;color:var(--heading,#f8fafc);}'
+            + '.bq-mode-card-dismiss{min-width:44px;min-height:44px;border:none;background:transparent;color:var(--text-muted,#94a3b8);font-size:1.1rem;cursor:pointer;font-family:inherit;border-radius:10px;}'
+            + '.bq-mode-card-grid{display:block;}'
+            + '.bq-mode-card-grid button{min-height:44px;padding:10px 12px;border-radius:12px;border:1px solid var(--border,#334155);background:var(--bg,#020617);color:var(--heading,#f8fafc);font-size:16px;font-weight:800;font-family:inherit;cursor:pointer;text-align:left;}'
+            + '.bq-mode-card-grid button[aria-pressed="true"]{border:2px solid var(--accent,#f7931a);color:var(--accent,#f7931a);}'
+            + '#bqModeHomeCard button:focus-visible,#btcIntroOverlay button:focus-visible{outline:2px solid #f7931a;outline-offset:2px;}#bqIntroTagline{font-weight:800;}@media (max-width:360px){#bqIntroTagline{font-size:0.95rem;}#bqIntroTitle{font-size:1.1rem !important;}}[data-theme="light"] #bqIntroTagline{color:var(--heading,#0f172a);}'
+            + 'body:has(#btcIntroOverlay) #usernameModal{display:none !important;}'
+            + 'body.bq-mode-lite #rankBar,body.bq-mode-lite #lbFloatBtn,body.bq-mode-lite #aiToolsBtn,body.bq-mode-lite #dashboardFloatBtn,body.bq-mode-lite #dailySpinBanner,body.bq-mode-lite #raidBossHomeCard,body.bq-mode-lite #dailyChallengeCard,body.bq-mode-lite #quoteOfDay,body.bq-mode-lite #hotTopicsSectionWrapper,body.bq-mode-lite #donateSection,body.bq-mode-lite #todayFavorStrip,body.bq-mode-lite #badgeCelebration,body.bq-mode-lite #confettiCanvas,body.bq-mode-lite #chatTabAnnouncements,body.bq-mode-lite #progressRings,body.bq-mode-lite #leaderboard,body.bq-mode-lite #chatOverlayBtn{display:none !important;}';
+        document.head.appendChild(style);
+    }
+    function openExperienceModeSettings() {
+        if (typeof showSettings === 'function') showSettings();
+        setTimeout(function () {
+            if (typeof showSettingsPage === 'function') showSettingsPage('prefs');
+            setTimeout(function () {
+                var card = document.getElementById('experienceModeCard');
+                if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+            }, 220);
+        }, 120);
+    }
+    window.bqOpenExperienceModeSettings = openExperienceModeSettings;
+    function toastMode(mode) {
+        var meta = modeMeta(mode);
+        if (typeof showToast === 'function') showToast(meta.toast || 'Mode updated', 3000);
+    }
+    function fillHomeCard(card) {
+        var grid = card.querySelector('.bq-mode-card-grid');
+        if (!grid) return;
+        if (typeof window.bqFillModePicker === 'function') {
+            window.bqFillModePicker(grid, {
+                recommended: quizRecommended(),
+                onPick: function (id) {
+                    dismissModeCard();
+                    window.setExperienceMode(id);
+                    toastMode(id);
+                }
+            });
+        }
+    }
+    // Place the Experience bar after #homeHero so first-time visitors
+    // see the title first. Falls back to the top of .home-inner if the
+    // hero is missing. insertBefore(bar, bar) is a no-op when it is
+    // already in the right spot (hero.nextSibling === bar).
+    function homeModeBarBeforeNode(inner) {
+        if (!inner) return null;
+        var hero = document.getElementById('homeHero');
+        if (hero && hero.parentNode === inner) return hero.nextSibling;
+        return inner.firstChild;
+    }
+    function placeHomeModeBar(inner, bar) {
+        if (!inner || !bar) return;
+        inner.insertBefore(bar, homeModeBarBeforeNode(inner));
+    }
+    // Remove the pre-paint space holder (#bqModeCardReserve, added inline in index.html)
+    // unless the Terms modal is holding the card back; then it stays (hidden by CSS, like the card)
+    // until the Terms are accepted and this runs again.
+    function releaseModeCardReserve() {
+        var reserve = document.getElementById('bqModeCardReserve');
+        if (!reserve) return;
+        var tos = document.getElementById('tosModal');
+        if ((typeof window.tosBlocking === 'function' && window.tosBlocking()) || (tos && tos.classList.contains('open'))) return;
+        reserve.remove();
+    }
+    window.bqRefreshModeCard = function () {
+        releaseModeCardReserve();
+        var existing = document.getElementById('bqModeHomeCard');
+        if (!modeCardEligible()) {
+            if (existing) existing.remove();
+            return;
+        }
+        if (!existing) {
+            var inner = document.querySelector('#home .home-inner');
+            if (!inner) return;
+            existing = document.createElement('section');
+            existing.id = 'bqModeHomeCard';
+            existing.setAttribute('aria-label', 'Choose how much you see');
+            var head = document.createElement('div');
+            head.className = 'bq-mode-card-head';
+            var title = document.createElement('h2');
+            title.className = 'bq-mode-card-title';
+            title.textContent = 'New: choose how much you see';
+            var close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'bq-mode-card-dismiss';
+            close.setAttribute('aria-label', 'Dismiss');
+            close.textContent = '✕';
+            close.addEventListener('click', dismissModeCard);
+            head.appendChild(title);
+            head.appendChild(close);
+            var grid = document.createElement('div');
+            grid.className = 'bq-mode-card-grid';
+            existing.appendChild(head);
+            existing.appendChild(grid);
+            var reserveNow = document.getElementById('bqModeCardReserve');
+            if (reserveNow) reserveNow.remove();
+            var modeBar = document.getElementById('bqHomeModeBar');
+            if (modeBar && modeBar.parentNode === inner) inner.insertBefore(existing, modeBar.nextSibling);
+            else placeHomeModeBar(inner, existing);
+        }
+        fillHomeCard(existing);
+    };
+    function onHomeModeKey(ev) {
+        var bar = document.getElementById('bqHomeModeBar');
+        if (!bar) return;
+        if (ev.key === 'Escape' && bar.classList.contains('is-open')) {
+            ev.preventDefault();
+            bar.classList.remove('is-open');
+            var toggle = document.getElementById('bqHomeModeToggle');
+            if (toggle) {
+                toggle.setAttribute('aria-expanded', 'false');
+                var chev = toggle.querySelector('.bq-home-mode-chevron');
+                if (chev) chev.textContent = '▾';
+                if (toggle.focus) toggle.focus();
+            }
+            if (typeof window.bqWriteHomeModeCollapsedPref === 'function') window.bqWriteHomeModeCollapsedPref(true);
+            return;
+        }
+        if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft' && ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+        var segments = document.getElementById('bqHomeModeSegments');
+        if (!segments || !segments.contains(ev.target)) return;
+        var items = segments.querySelectorAll('button[data-mode]');
+        var list = Array.prototype.slice.call(items);
+        var index = list.indexOf(document.activeElement);
+        if (index < 0) return;
+        ev.preventDefault();
+        var step = (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') ? 1 : -1;
+        var next = list[(index + step + list.length) % list.length];
+        if (next && next.focus) next.focus();
+    }
+    function mountHomeModeBar() {
+        var inner = document.querySelector('#home .home-inner');
+        if (!inner) return;
+        var bar = document.getElementById('bqHomeModeBar');
+        if (!bar) {
+            bar = document.createElement('section');
+            bar.id = 'bqHomeModeBar';
+            placeHomeModeBar(inner, bar);
+            bar.addEventListener('keydown', onHomeModeKey);
+        } else if (bar.parentNode === inner) {
+            placeHomeModeBar(inner, bar);
+        }
+        if (!window._bqHomeModeDoc) {
+            window._bqHomeModeDoc = true;
+            document.addEventListener('click', function (ev) {
+                var openBar = document.getElementById('bqHomeModeBar');
+                if (!openBar || !openBar.classList.contains('is-open')) return;
+                if (openBar.contains(ev.target)) return;
+                openBar.classList.remove('is-open');
+                var openToggle = document.getElementById('bqHomeModeToggle');
+                if (openToggle) {
+                    openToggle.setAttribute('aria-expanded', 'false');
+                    var openChev = openToggle.querySelector('.bq-home-mode-chevron');
+                    if (openChev) openChev.textContent = '▾';
+                }
+                if (typeof window.bqWriteHomeModeCollapsedPref === 'function') window.bqWriteHomeModeCollapsedPref(true);
+            });
+        }
+        window.bqRefreshHomeModeBar();
+    }
+    window.bqRefreshHomeModeBar = function () {
+        var bar = document.getElementById('bqHomeModeBar');
+        if (!bar || typeof window.bqFillHomeModeBar !== 'function') return;
+        var inner = document.querySelector('#home .home-inner');
+        if (inner && bar.parentNode === inner) placeHomeModeBar(inner, bar);
+        window.bqFillHomeModeBar(bar, {
+            current: window.getExperienceMode(),
+            onPick: function (id) {
+                if (typeof window.bqWriteHomeModeCollapsedPref === 'function') window.bqWriteHomeModeCollapsedPref(true);
+                var openBar = document.getElementById('bqHomeModeBar');
+                if (openBar) openBar.classList.remove('is-open');
+                window.setExperienceMode(id);
+                toastMode(id);
+            }
+        });
+    };
+    window.mountExperienceModeHome = function () {
+        ensureModeStyles();
+        mountHomeModeBar();
+        window.bqRefreshModeCard();
+    };
+
     function boot() {
         hookNav();
         setTimeout(hookNav, 1500);
-        if (!alreadyOnboarded()) window.btcClaimSessionPopup('onboarding');
-        var hashed = false;
-        try { hashed = !!(location.hash && location.hash.length > 1); } catch (e) {}
-        if (!alreadyOnboarded() && !hashed) window.showOnboardingIntro();
-        else {
+        if (typeof window.mountExperienceModeHome === 'function') window.mountExperienceModeHome();
+        if (!onboardingEligible()) {
+            if (window.btcOnboardingQueue) window.btcOnboardingQueue.holdUntilSignedIn();
             window.applySimplifiedHome();
-            if (window.isNachoQuestActive() && !window.isNachoQuestDone()) {
-                window._showNachoQuestPill();
-                window.startNachoQuestDetection();
-            }
+            return;
         }
+        window.btcBeginSignedInOnboarding();
         window.addEventListener('hashchange', function () {
+            if (!onboardingEligible() || alreadyOnboarded()) return;
             var still = false;
             try { still = !!(location.hash && location.hash.length > 1); } catch (e) {}
-            if (!still && !alreadyOnboarded() && !document.getElementById('btcIntroOverlay')) window.showOnboardingIntro();
+            if (!still && !document.getElementById('btcIntroOverlay') && window.btcOnboardingQueue && window.btcOnboardingQueue.isTurn('pace')) {
+                window.btcShowPaceStep(function () { window.btcOnboardingQueue.done('pace'); });
+            }
         });
     }
 

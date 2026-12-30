@@ -1,4 +1,5 @@
 'use strict';
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 // Gifts, keys, and locked ciphers.
 // The client is hostile: rewards, limits, and RNG live here.
@@ -7,20 +8,39 @@
 const functionsV1 = require('firebase-functions/v1');
 const { defineSecret } = require('firebase-functions/params');
 const deletionHmacSecret = defineSecret('DELETION_HMAC_SECRET');
-const admin = require('firebase-admin');
+const admin = require('./firebaseAdmin.js');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const bolt11 = require('bolt11');
 const { resolveLnurlInvoice } = require('./lnurlResolve');
+const tipConfirm = require('./tipConfirm');
+const { checkRouteFees } = require('./favorBlockClaims');
 const { NWCClient } = require('@getalby/sdk');
 const { updatePeerLevelAfterGift } = require('./peerLevel');
-const { rollCipherReward } = require('./cipherReward');
+const faucetGuard = require('./faucetGuard');
+const age18Sats = require('./age18Sats');
+const payFailGuard = require('./payFailGuard');
+const { rollCipherReward, satsDisposition, ALLOWED_SATS_AMOUNTS } = require('./cipherReward');
+const {
+    creditDocId,
+    planCipherSatsClaim,
+    cipherClaimUserPatch,
+    assessAttemptRate,
+    normalizeClaimState,
+    claimsDisabledFromConfig,
+    claimReadyToPay,
+    lockOwnedByClaim,
+    adminMayResolveClaim,
+    adminReleaseFromLookup,
+    RATE_ERROR,
+    UNAVAILABLE,
+} = require('./cipherSatsClaim');
 const { planCipherShare, senderFromKey, clonePrize } = require('./cipherShare');
-const { rollGiftReward: rollGiftRewardImpl, rollGiftCount } = require('./giftRoll');
-const { planDailyXp } = require('./dailyXp');
+const cipherPeerMatch = require('./cipherPeerMatch');
+const { rollGiftReward: rollGiftRewardImpl, rollGiftCount, unmatchedLabels } = require('./giftRoll');
 const { applyDailyXp } = require('./applyDailyXp');
 const rewardNotify = require('./rewardNotify');
-const doubleXp = require('./doubleXp');
+const { planXpGrant } = require('./grantXp');
 const {
     assessCipherClaim,
     isSatsBanned,
@@ -29,9 +49,12 @@ const {
     lookupRequestFromDecoded,
     shouldLookupPay,
     lookupSettlement,
+    classifyLookup,
     adminClaimFlag,
 } = require('./cipherClaim');
 const { planShoutout, applyShoutoutCap, shoutoutDocId } = require('./shoutout');
+const sitewideCaps = require('./sitewideCaps');
+const monthlyBudget = require('./monthlySatsBudget');
 const { publishShoutoutOnce } = require('./shoutoutPublish');
 const { mirrorShoutoutOnce } = require('./telegramBridge');
 
@@ -46,7 +69,8 @@ const CIPHER_OPENS_PER_DAY = 21;
 const KEYS_PER_SEND = 3;
 const WALLET_FLOOR_SATS = 5000; // matches FAUCET.WALLET_BALANCE_FLOOR_SATS
 const KEY_SEND_XP = 25;
-const NWC_URL = process.env.NWC_URL || '';
+// Payout wallet comes from the NWC_URL secret (bound below), read per call.
+const { nwcUrlSecret, nwcUrl } = require('./nwcSecret');
 
 const GIFT_CLOSET_ITEMS = [
     { id: 'orange_scarf',    name: 'Bitcoin Scarf',    emoji: '🧣' },
@@ -99,8 +123,31 @@ function withTimeout(promise, ms, label) {
     ]);
 }
 
-function rollGiftReward() {
-    return rollGiftRewardImpl({ labels: CIPHER_LABELS, closet: GIFT_CLOSET_ITEMS });
+function rollGiftReward(bias) {
+    const opts = { labels: CIPHER_LABELS, closet: GIFT_CLOSET_ITEMS };
+    if (bias) {
+        if (Array.isArray(bias.preferredKeyLabels)) opts.preferredKeyLabels = bias.preferredKeyLabels;
+        if (Array.isArray(bias.preferredCipherLabels)) opts.preferredCipherLabels = bias.preferredCipherLabels;
+    }
+    return rollGiftRewardImpl(opts);
+}
+
+function labelsFromSnap(snap) {
+    const out = [];
+    if (!snap || !snap.docs) return out;
+    snap.docs.forEach(function(doc) {
+        const label = doc.data() && doc.data().label;
+        if (label) out.push(label);
+    });
+    return out;
+}
+
+function biasFromHoldings(keyLabels, cipherLabels) {
+    const u = unmatchedLabels(keyLabels, cipherLabels);
+    return {
+        preferredKeyLabels: u.forKeys,
+        preferredCipherLabels: u.forCiphers,
+    };
 }
 
 function publicReward(reward) {
@@ -118,6 +165,7 @@ function publicReward(reward) {
     if (reward.satsAmount) out.satsAmount = reward.satsAmount;
     if (reward.winId) out.winId = reward.winId;
     if (reward.satsStatus) out.satsStatus = reward.satsStatus;
+    if (reward.cipherSatsBalance != null) out.cipherSatsBalance = reward.cipherSatsBalance;
     if (reward.shoutoutConverted) out.shoutoutConverted = true;
     if (reward.conversionMessage) out.conversionMessage = reward.conversionMessage;
     return out;
@@ -228,11 +276,27 @@ const awardDailyGifts = functionsV1.https.onCall(async (data, context) => {
         if (!userDoc.exists) throw httpsError('not-found', 'User not found');
         if (userDoc.data().lastGiftSpinDate === today) return { alreadyAwarded: true };
 
+        // All reads before writes. Bias new key/cipher labels toward the
+        // player's unmatched inventory so gifts are more often usable.
+        const keysInvSnap = await t.get(
+            db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(100)
+        );
+        const keysPeerSnap = await t.get(
+            db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'sent').limit(100)
+        );
+        const ciphersSnap = await t.get(
+            db.collection('locked_ciphers').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(200)
+        );
+        const bias = biasFromHoldings(
+            labelsFromSnap(keysInvSnap).concat(labelsFromSnap(keysPeerSnap)),
+            labelsFromSnap(ciphersSnap)
+        );
+
         const giftsToAdd = rollGiftCount();
         const gifts = [];
 
         for (let i = 0; i < giftsToAdd; i++) {
-            const reward = rollGiftReward();
+            const reward = rollGiftReward(bias);
             const giftRef = db.collection('gifts').doc();
             const secretRef = db.collection('gift_secrets').doc(giftRef.id);
             t.set(giftRef, {
@@ -317,7 +381,19 @@ const openGift = functionsV1.https.onCall(async (data, context) => {
         else if (gift.rewardData && gift.rewardData.rewardType) reward = gift.rewardData;
         else {
             console.warn('[openGift] missing secret, rolling fresh reward for ' + giftId);
-            reward = rollGiftReward();
+            const keysInvSnap = await t.get(
+                db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(100)
+            );
+            const keysPeerSnap = await t.get(
+                db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'sent').limit(100)
+            );
+            const ciphersSnap = await t.get(
+                db.collection('locked_ciphers').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(200)
+            );
+            reward = rollGiftReward(biasFromHoldings(
+                labelsFromSnap(keysInvSnap).concat(labelsFromSnap(keysPeerSnap)),
+                labelsFromSnap(ciphersSnap)
+            ));
         }
 
         const userUpdate = {};
@@ -349,18 +425,21 @@ const openGift = functionsV1.https.onCall(async (data, context) => {
         } else if (reward.rewardType === 'xp_bonus') {
             const ledger = ledgerDoc.exists ? (ledgerDoc.data() || {}) : null;
             let xp = reward.xpAmount || 50;
+            let giftDoubled = false;
             if (rewardBlocked(user, ledger)) xp = 0;
             else {
                 const used = dailyDoc.exists ? (Number(dailyDoc.data().total) || 0) : 0;
-                xp = planDailyXp(used, xp).awarded;
+                const giftPlan = planXpGrant({ base: xp, user: user, now: Date.now(), dailyUsed: used });
+                xp = giftPlan.awarded;
+                giftDoubled = giftPlan.doubled === true;
                 if (xp > 0) {
                     t.set(dailyRef, {
-                        total: used + xp,
+                        total: giftPlan.dailyXp,
                         lastUpdated: now,
                     }, { merge: true });
                 }
             }
-            reward = Object.assign({}, reward, { xpAmount: xp });
+            reward = Object.assign({}, reward, { xpAmount: xp, doubled: giftDoubled });
             if (xp > 0) {
                 userUpdate.points = admin.firestore.FieldValue.increment(xp);
                 userUpdate.weeklyXP = admin.firestore.FieldValue.increment(xp);
@@ -561,8 +640,12 @@ const sendKeys = functionsV1.https.onCall(async (data, context) => {
             sentLabels.push(key.label);
         });
 
-        const keyXp = doubleXp.boostPoints(KEY_SEND_XP, sender, Date.now()).points;
-        const xpGrant = await applyDailyXp(uid, keyXp, t, { day: todayOffset, userRef: senderRef });
+        const xpGrant = await applyDailyXp(uid, KEY_SEND_XP, t, {
+            day: todayOffset,
+            userRef: senderRef,
+            user: sender,
+            now: Date.now(),
+        });
         xpAwarded = xpGrant.awarded;
 
         const now = admin.firestore.FieldValue.serverTimestamp();
@@ -643,6 +726,76 @@ const sendKeys = functionsV1.https.onCall(async (data, context) => {
 
 // ─── Open a cipher with a matching key (own or peer-sent) ────────────────────
 
+// Peer matches for the Ciphers panel and the send-keys picker. Firestore rules keep
+// keys and locked ciphers owner-only, so this reads peers' holdings with the Admin
+// SDK and returns only labels that line up with the caller's own spare keys or
+// locked ciphers, and only for accepted peers. Read-only; no rewards or writes.
+const PEER_MATCH_CACHE_MS = 15000;
+const PEER_MATCH_ROWS = 600;
+const _peerMatchRecent = new Map();
+
+const findCipherPeerMatches = functionsV1.https.onCall(async (data, context) => {
+    const uid = requireUser(context);
+    const now = Date.now();
+    const hit = _peerMatchRecent.get(uid);
+    if (hit && now - hit.at < PEER_MATCH_CACHE_MS) return hit.result;
+
+    const userSnap = await db.collection('users').doc(uid).get();
+    const peers = cipherPeerMatch.peerList(userSnap.exists ? (userSnap.data() || {}).peers : [], uid);
+    let result = { matches: [] };
+    if (peers.length) {
+        const mine = await Promise.all([
+            db.collection('keys').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(100).get(),
+            db.collection('locked_ciphers').where('ownerId', '==', uid).where('status', '==', 'inventory').limit(200).get(),
+        ]);
+        const myKeyLabels = labelsFromSnap(mine[0]);
+        const myCipherLabels = labelsFromSnap(mine[1]);
+        if (myKeyLabels.length || myCipherLabels.length) {
+            const reads = [];
+            cipherPeerMatch.chunk(peers, cipherPeerMatch.IN_CHUNK).forEach(function(group) {
+                if (myCipherLabels.length) {
+                    reads.push(db.collection('keys').where('ownerId', 'in', group).where('status', '==', 'inventory')
+                        .select('ownerId', 'label').limit(PEER_MATCH_ROWS).get().then(function(snap) { return { kind: 'keys', snap: snap }; }));
+                }
+                if (myKeyLabels.length) {
+                    reads.push(db.collection('locked_ciphers').where('ownerId', 'in', group).where('status', '==', 'inventory')
+                        .select('ownerId', 'label').limit(PEER_MATCH_ROWS).get().then(function(snap) { return { kind: 'ciphers', snap: snap }; }));
+                }
+            });
+            const snaps = await withTimeout(Promise.all(reads), 8000, 'findCipherPeerMatches');
+            const peerKeys = [];
+            const peerCiphers = [];
+            snaps.forEach(function(r) {
+                r.snap.docs.forEach(function(doc) {
+                    const d = doc.data() || {};
+                    (r.kind === 'keys' ? peerKeys : peerCiphers).push({ ownerId: d.ownerId, label: d.label });
+                });
+            });
+            const base = {
+                peers: peers,
+                myKeyLabels: myKeyLabels,
+                myCipherLabels: myCipherLabels,
+                peerKeys: peerKeys,
+                peerCiphers: peerCiphers,
+                allowedLabels: CIPHER_LABELS,
+            };
+            const draft = cipherPeerMatch.buildPeerMatches(base);
+            const names = {};
+            if (draft.length) {
+                const profs = await db.getAll.apply(db, draft.map(function(m) { return db.collection('public_profiles').doc(m.uid); }));
+                profs.forEach(function(s) {
+                    const p = s.exists ? (s.data() || {}) : {};
+                    names[s.id] = safeName(p.username || p.displayName || 'Bitcoiner');
+                });
+            }
+            result = { matches: cipherPeerMatch.buildPeerMatches(Object.assign({}, base, { names: names })) };
+        }
+    }
+    if (_peerMatchRecent.size > 2000) _peerMatchRecent.clear();
+    _peerMatchRecent.set(uid, { at: now, result: result });
+    return result;
+});
+
 const decryptCipher = functionsV1.https.onCall(async (data, context) => {
     const secondFactor = require('./secondFactor');
     await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
@@ -658,9 +811,11 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
     const userRef = db.collection('users').doc(uid);
     const ledgerRef = db.collection('faucet_ledger').doc(uid);
     const reward = rollCipherReward();
-    if (reward.rewardType === 'sats' && [100, 500, 1000, 5000, 10000, 50000, 100000].indexOf(reward.satsAmount) === -1) {
+    // Allowed sats amounts: 100000, 50000, 10000, 5000, 1000, 500, 100, 50, 25, 10, 5.
+    if (reward.rewardType === 'sats' && ALLOWED_SATS_AMOUNTS.indexOf(reward.satsAmount) === -1) {
         throw httpsError('internal', 'Bad reward roll');
     }
+    const satsMode = reward.rewardType === 'sats' ? satsDisposition(reward.satsAmount) : '';
     // One roll. The opener's daily XP taper must not change the prize the sender is offered.
     const sharedPrize = clonePrize(reward);
     // Sats shares use the same claim gates as claimCipherWin. Age comes from
@@ -682,15 +837,30 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
 
     let applied = null;
     let cipherPointsBefore = 0;
+    let sitewideAlert = null;
 
     await db.runTransaction(async (t) => {
         const cipherDay = getOffsetDateKey();
+        const etDay = sitewideCaps.etDayKey(Date.now());
         const dailyRef = userRef.collection('daily_points').doc(cipherDay);
+        const capsSettingsRef = sitewideCaps.settingsRef(db);
+        const capsDailyRef = sitewideCaps.dailyRef(db, etDay);
+        // Missing cap config -> 30/10 defaults. A get() error aborts
+        // the transaction, so the unlock fails closed.
         const cipherDoc = await t.get(cipherRef);
         const keyDoc = await t.get(keyRef);
         const userDoc = await t.get(userRef);
         const ledgerDoc = await t.get(ledgerRef);
         const dailyDoc = await t.get(dailyRef);
+        const capsSettingsDoc = await t.get(capsSettingsRef);
+        const capsDailyDoc = await t.get(capsDailyRef);
+        let openerCreditRef = null;
+        let openerCreditSnap = null;
+        const openerCreditId = satsMode === 'balance' ? creditDocId(cipherId, 'opener') : '';
+        if (openerCreditId) {
+            openerCreditRef = db.collection('cipher_sats_credits').doc(openerCreditId);
+            openerCreditSnap = await t.get(openerCreditRef);
+        }
         if (!cipherDoc.exists) throw httpsError('not-found', 'Cipher not found');
         if (!keyDoc.exists) throw httpsError('not-found', 'Key not found');
         if (!userDoc.exists) throw httpsError('not-found', 'User not found');
@@ -719,6 +889,19 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         if (decToday >= CIPHER_OPENS_PER_DAY) {
             throw httpsError('resource-exhausted', 'Daily cipher limit reached (21 per day). Come back tomorrow!');
         }
+        const capSettings = sitewideCaps.settingsFromDoc(capsSettingsDoc.exists ? capsSettingsDoc.data() : null);
+        const capDay = sitewideCaps.dayFromSnap(capsDailyDoc);
+        const unlockPlan = sitewideCaps.planUnlock(capDay.unlocks, capSettings.unlockCap);
+        if (!unlockPlan.ok) {
+            throw new functionsV1.https.HttpsError('resource-exhausted', sitewideCaps.CAP_HIT_MESSAGE, {
+                code: sitewideCaps.CAP_CARD.code,
+                title: sitewideCaps.CAP_CARD.title,
+                body: sitewideCaps.CAP_CARD.body,
+                secondary: sitewideCaps.CAP_CARD.secondary,
+                button: sitewideCaps.CAP_CARD.button,
+                capCard: true,
+            });
+        }
 
         const userUpdate = {
             ciphersDecryptedToday: decToday + 1,
@@ -734,16 +917,29 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
 
         // Decide the opener's prize before any write so the sender reads
         // still happen first. The roll above is the only roll.
+        let openerBalance = null;
         if (reward.rewardType === 'sats') {
-            satsStatus = reward.satsAmount >= 1000 ? 'pending' : 'claimable'; // under 1,000 auto-pay; 1,000+ manual
-            winId = db.collection('cipher_wins').doc().id;
+            // Under 1,000 credits the server balance once per open. 1,000+ stay manual.
+            satsStatus = satsMode === 'balance' ? 'balance' : 'pending';
+            if (satsMode === 'manual') winId = db.collection('cipher_wins').doc().id;
+            const priorBalance = Math.max(0, Math.floor(Number(user.cipherSatsBalance) || 0));
+            const alreadyCredited = !!(openerCreditSnap && openerCreditSnap.exists);
+            if (satsMode === 'balance' && openerCreditRef && !alreadyCredited) {
+                userUpdate.cipherSatsBalance = admin.firestore.FieldValue.increment(reward.satsAmount);
+                openerBalance = priorBalance + reward.satsAmount;
+            } else {
+                openerBalance = priorBalance;
+            }
         } else {
             let xp = reward.xpAmount || 50;
             if (rewardBlocked(user, ledger)) xp = 0;
             else {
                 const used = dailyDoc.exists ? (Number(dailyDoc.data().total) || 0) : 0;
-                const tapered = planDailyXp(used, xp);
+                const tapered = planXpGrant({ base: xp, user: user, now: Date.now(), dailyUsed: used });
                 xp = tapered.awarded;
+                reward.doubled = tapered.doubled === true;
+                reward.base = tapered.base;
+                reward.boosted = tapered.boosted;
                 if (xp > 0) openerDailyTotal = tapered.dailyXp;
             }
             reward.xpAmount = xp;
@@ -761,6 +957,8 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         let sharePlan = null;
         let senderRef = null;
         let senderDailyRef = null;
+        let senderCreditRef = null;
+        let senderCreditSnap = null;
         let shareSenderName = 'a Bitcoiner';
         const shareSender = senderFromKey(key);
         const shareRef = db.collection('cipher_shares').doc(cipherId);
@@ -770,6 +968,11 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             senderDailyRef = senderRef.collection('daily_points').doc(cipherDay);
             const shareSnap = await t.get(shareRef);
             const senderSnap = await t.get(senderRef);
+            const senderCreditId = satsMode === 'balance' ? creditDocId(cipherId, 'sender') : '';
+            if (senderCreditId) {
+                senderCreditRef = db.collection('cipher_sats_credits').doc(senderCreditId);
+                senderCreditSnap = await t.get(senderCreditRef);
+            }
             shareSenderName = safeName(senderSnap.exists ? (senderSnap.data() || {}).username : '');
             const senderLedgerSnap = await t.get(senderLedgerRef);
             const senderDailySnap = await t.get(senderDailyRef);
@@ -802,7 +1005,7 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             }
         }
 
-        if (reward.rewardType === 'sats') {
+        if (reward.rewardType === 'sats' && satsMode === 'manual' && winId) {
             t.set(db.collection('cipher_wins').doc(winId), {
                 uid: uid,
                 username: safeName(user.username),
@@ -819,6 +1022,14 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
                 createdAt: now,
                 paidAt: null,
                 paidBy: null,
+            });
+        } else if (reward.rewardType === 'sats' && satsMode === 'balance' && openerCreditRef && openerCreditSnap && !openerCreditSnap.exists) {
+            t.set(openerCreditRef, {
+                uid: uid,
+                cipherId: cipherId,
+                amount: reward.satsAmount,
+                role: 'opener',
+                createdAt: now,
             });
         } else if (openerDailyTotal != null) {
             t.set(dailyRef, {
@@ -846,8 +1057,19 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             if (credit.tickets > 0) {
                 senderUpdate.orangeTickets = admin.firestore.FieldValue.increment(credit.tickets);
             }
+            if (credit.sats > 0 && credit.satsStatus === 'balance' && senderCreditRef && senderCreditSnap && !senderCreditSnap.exists) {
+                senderUpdate.cipherSatsBalance = admin.firestore.FieldValue.increment(credit.sats);
+            }
             t.update(senderRef, senderUpdate);
-            if (credit.sats > 0) {
+            if (credit.sats > 0 && credit.satsStatus === 'balance' && senderCreditRef && senderCreditSnap && !senderCreditSnap.exists) {
+                t.set(senderCreditRef, {
+                    uid: shareSender,
+                    cipherId: cipherId,
+                    amount: credit.sats,
+                    role: 'sender',
+                    createdAt: now,
+                });
+            } else if (credit.sats > 0) {
                 const shareWinRef = db.collection('cipher_wins').doc();
                 t.set(shareWinRef, {
                     uid: shareSender,
@@ -896,10 +1118,16 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         t.update(cipherRef, { status: 'opened', openedAt: now, openedBy: uid });
         t.update(keyRef, { status: 'consumed', consumedAt: now });
         t.update(userRef, userUpdate);
+        t.set(capsDailyRef, { unlocks: unlockPlan.usedAfter, day: etDay }, { merge: true });
+        sitewideAlert = sitewideCaps.unlockAlert(unlockPlan, etDay);
 
         cipherPointsBefore = user.points || 0;
         applied = {
-            reward: Object.assign({}, reward, { winId: winId, satsStatus: satsStatus }),
+            reward: Object.assign({}, reward, {
+                winId: winId,
+                satsStatus: satsStatus,
+                cipherSatsBalance: openerBalance,
+            }),
             keySentBy: peerKey ? (key.sentBy || null) : null,
             sendPairId: peerKey ? (key.sendPairId || '') : '',
             opensToday: decToday + 1,
@@ -911,6 +1139,13 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
             } : null,
         };
     });
+
+    if (sitewideAlert) {
+        try {
+            const payoutAlerts = require('./payoutAlerts');
+            await payoutAlerts.emit({ db: db, admin: admin }, sitewideAlert);
+        } catch (e) { console.warn('[decryptCipher] sitewide cap alert', e.message); }
+    }
 
     if (applied && applied.keySentBy && applied.keySentBy !== uid) {
         try {
@@ -939,7 +1174,9 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         };
         if (r.rewardType === 'sats') {
             spec.icon = '⚡';
-            spec.message = '+' + Number(r.satsAmount || 0).toLocaleString('en-US') + ' sats from a cipher (' + (r.satsStatus === 'claimable' ? 'ready to claim' : 'pending review') + ')';
+            spec.message = r.satsStatus === 'balance'
+                ? ('+' + Number(r.satsAmount || 0).toLocaleString('en-US') + ' sats added to your cipher balance')
+                : ('+' + Number(r.satsAmount || 0).toLocaleString('en-US') + ' sats from a cipher (pending review)');
         } else if (r.rewardType === 'nacho_shoutout') {
             spec.message = '🎁 Nacho shoutout from opening a cipher';
             spec.icon = '🎁';
@@ -967,6 +1204,17 @@ const decryptCipher = functionsV1.https.onCall(async (data, context) => {
         }
     } catch (cipherBadgeErr) {
         console.warn('[decryptCipher] badges', cipherBadgeErr && cipherBadgeErr.message);
+    }
+    if (applied && applied.share && applied.share.senderUid && applied.share.senderUid !== uid) {
+        try {
+            await require('./raidBossEngine').noteTrusted(db, admin, {
+                metric: 'cipherPeerKey',
+                uid: uid,
+                dedupeKey: 'cipher-' + uid + '-' + cipherId,
+                amount: 1,
+                now: new Date(),
+            });
+        } catch (cipherRaidErr) { console.warn('[decryptCipher] raid', cipherRaidErr && cipherRaidErr.message); }
     }
     const pub = publicReward(applied.reward);
     pub.opensToday = applied.opensToday;
@@ -1027,21 +1275,60 @@ async function _resolvePrizeInvoice(invoice, lightningAddress, amount) {
     }
     let decoded;
     try { decoded = bolt11.decode(bolt); } catch (_) { throw new Error('That invoice could not be read.'); }
-    const decodedAmt = Math.floor((decoded.millisatoshis || 0) / 1000);
+    const decodedAmt = tipConfirm.invoiceSatsFromDecoded(decoded);
     if (decodedAmt !== amount) throw new Error('Invoice must be for exactly ' + amount + ' sats.');
     if (decoded.timeExpireDate && decoded.timeExpireDate < Math.floor(Date.now() / 1000)) {
         throw new Error('That invoice has expired. Make a new one.');
     }
+    const hint = checkRouteFees(decoded, amount);
+    if (!hint.ok) throw new Error('That invoice\'s routing fees are too high.');
     return bolt;
 }
 
-const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [deletionHmacSecret] }).https.onCall(async (data, context) => {
+// Sats need a confirmed 18+ answer. Read first, ahead of the wallet and other
+// checks, so an unconfirmed player is sent to the age prompt. The claim
+// transaction checks again and is the authoritative gate.
+async function age18Precheck(uid) {
+    const snap = await db.collection('users').doc(uid).get();
+    return age18Sats.assess(snap.exists ? snap.data() : null);
+}
+
+
+// Flip a cipher / faction win back to claimable and give the monthly
+// reservation back, only while the win is still paying (definite failure,
+// or we never reached the wallet). Paid and unknown rows are left alone.
+async function releaseCipherWinReservation(winRef, invoiceRef, amount) {
+    await db.runTransaction(async (t) => {
+        const winSnap = await t.get(winRef);
+        const invSnap = invoiceRef ? await t.get(invoiceRef) : null;
+        if (!winSnap.exists) return;
+        const win = winSnap.data() || {};
+        const monthKey = String(win.sharedBudgetMonth || '');
+        const budgetSnap = monthKey ? await t.get(monthlyBudget.budgetRef(db, monthKey)) : null;
+        if (String(win.status || '') === 'paying') {
+            t.update(winRef, {
+                status: 'claimable',
+                payingAt: admin.firestore.FieldValue.delete(),
+                sharedBudgetMonth: admin.firestore.FieldValue.delete(),
+            });
+            if (monthKey && budgetSnap) monthlyBudget.releaseIn(t, db, monthKey, budgetSnap, amount);
+        }
+        if (invSnap && invSnap.exists) {
+            const st = String((invSnap.data() || {}).status || '');
+            if (st === 'pending' || st === '') t.delete(invoiceRef);
+        }
+    });
+}
+
+const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppCheck: true, secrets: [deletionHmacSecret, nwcUrlSecret], serviceAccount: runtimeSa('claimCipherWin') }).https.onCall(async (data, context) => {
     const secondFactor = require('./secondFactor');
     await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
     const uid = requireUser(context);
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
-    if (!NWC_URL) throw httpsError('failed-precondition', 'Prize wallet is not configured yet. Phil can pay this from the admin list.');
+    const preAge18 = await age18Precheck(uid);
+    if (!preAge18.ok) throw age18Sats.errorFor(functionsV1.https.HttpsError, preAge18);
+    if (!nwcUrl()) throw httpsError('failed-precondition', 'Prize wallet is not configured yet. Phil can pay this from the admin list.');
     const accountTombstone = require('./accountTombstone');
     const emailChange = require('./emailChange');
     if (!accountTombstone.secretReady()) {
@@ -1053,6 +1340,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
     const ledgerRef = db.collection('faucet_ledger').doc(uid);
     let amount = 0;
     let username = 'a Bitcoiner';
+    let isFactionPrize = false;
 
     // Auth lookup stays outside the transaction (retries would repeat it).
     // The decision itself runs inside the transaction, with the user and ledger docs.
@@ -1076,7 +1364,13 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
         throw httpsError('failed-precondition', 'Try again later.');
     }
     const payoutGate = await emailChange.beginPayout(db, admin.auth(), uid, authUser, Date.now(), (context.auth && context.auth.token) || {}, true);
+    if (payoutGate && payoutGate.unavailable) throw httpsError('unavailable', payoutGate.error || 'Try again later.');
     if (!payoutGate.ok) throw httpsError('failed-precondition', payoutGate.error);
+    // Claims age-gate hardening: later of Auth creation and users.realAccountAt.
+    const realAge = payoutGate.age || { ageKnown: false, ageDays: 0 };
+    ageKnown = ageKnown && realAge.ageKnown;
+    ageDays = realAge.ageKnown ? Math.min(ageDays, realAge.ageDays) : 0;
+    const ageSource = realAge.ageSource;
     const looked = payoutGate.tomb || { configured: false, summary: accountTombstone.emptySummary() };
     if (looked.configured && looked.summary && (looked.summary.banned || looked.summary.satsDisabled || looked.summary.ledgerBanned)) {
         await accountTombstone.applyIdentityFlags(db, uid, looked.summary);
@@ -1084,21 +1378,47 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
     tombSatsDisabled = !!(looked.summary && looked.summary.satsDisabled);
     tombLedgerBanned = !!(looked.summary && looked.summary.ledgerBanned);
 
+    let budgetPre;
+    try {
+        budgetPre = await monthlyBudget.prepare(db, Date.now());
+    } catch (e) {
+        console.error('[claimCipherWin] monthly budget unread:', e && e.message);
+        throw httpsError('failed-precondition', 'Sats claims are paused for a moment. Try again later.');
+    }
+
+    const budgetState = { factionHeld: false, refused: null };
     await db.runTransaction(async (t) => {
+        budgetState.factionHeld = false;
+        budgetState.refused = null;
         const winDoc = await t.get(winRef);
         const userDoc = await t.get(userRef);
         const ledgerDoc = await t.get(ledgerRef);
+        const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
         if (!winDoc.exists) throw httpsError('not-found', 'Win not found');
         const win = winDoc.data();
         if (win.uid !== uid) throw httpsError('permission-denied', 'Not your prize');
         if (win.status === 'paid') throw httpsError('already-exists', 'Already paid');
         if (win.status === 'paying') throw httpsError('failed-precondition', 'A payment is already in progress. Wait a minute and try again.');
         if (win.status === 'unknown') throw httpsError('failed-precondition', 'This payment needs Phil to confirm it before it can be claimed again.');
-        if (win.status !== 'claimable') throw httpsError('failed-precondition', 'This prize is waiting for Phil to pay it.');
-        if (win.amount >= 1000 || (win.amount !== 100 && win.amount !== 500)) {
+        if (win.status === monthlyBudget.FACTION_HOLD_STATUS) {
+            if (!monthlyBudget.factionHoldIsReady(win, budgetPre.monthKey)) {
+                budgetState.factionHeld = true;
+                return;
+            }
+        } else if (win.status !== 'claimable') {
+            throw httpsError('failed-precondition', 'This prize is waiting for Phil to pay it.');
+        }
+        // Faction race pot of sats: any whole amount, but only after an admin approved it server-side.
+        const factionPrize = win.source === 'faction_race' && win.adminApproved === true &&
+            Number.isInteger(win.amount) && win.amount > 0 && win.amount <= 1000000;
+        if (!factionPrize && (win.amount >= 1000 || (win.amount !== 100 && win.amount !== 500))) {
             throw httpsError('failed-precondition', 'This prize is paid manually.');
         }
+        isFactionPrize = factionPrize;
         const userRow = userDoc.exists ? (userDoc.data() || {}) : {};
+        // Sats need a confirmed 18+ answer. Refused before the win flips to 'paying'.
+        const age18 = age18Sats.assess(userRow);
+        if (!age18.ok) throw age18Sats.errorFor(functionsV1.https.HttpsError, age18);
         if (Number(userRow.satsHold) > Date.now()) {
             throw httpsError('failed-precondition', 'Sats withdrawals are paused on this account. Try again later.');
         }
@@ -1110,23 +1430,51 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
             emailVerified: verifiedAuthEmail || verifiedTokenEmail === true,
             ageKnown: ageKnown,
             ageDays: ageDays,
+            ageSource: ageSource,
             satsDisabled: userRow.satsDisabled === true || tombSatsDisabled,
             ledgerBanned: (ledgerDoc.exists && ledgerDoc.data().banned === true) || tombLedgerBanned,
         });
         if (!gate.ok) throw httpsError('failed-precondition', gate.error);
         amount = win.amount;
         username = win.username || username;
+        const decided = monthlyBudget.decideCipherWinBudget(budgetState, t, db, budgetPre, budgetDoc, amount, isFactionPrize);
+        if (decided.payout.action === 'hold') {
+            t.update(winRef, monthlyBudget.factionHoldPatch(budgetPre.monthKey));
+            return;
+        }
+        if (decided.payout.action !== 'reserve') {
+            return;
+        }
         t.update(winRef, {
             status: 'paying',
             payingAt: admin.firestore.FieldValue.serverTimestamp(),
+            sharedBudgetMonth: budgetPre.monthKey,
         });
+        decided.budgetPlan.write();
     });
+    if (budgetState.factionHeld) {
+        return { success: false, code: monthlyBudget.CAP_CODE, error: monthlyBudget.FACTION_HOLD_MESSAGE };
+    }
+    if (budgetState.refused) {
+        return { success: false, code: monthlyBudget.CAP_CODE, error: budgetState.refused };
+    }
 
+    // The player pays the flat Lightning fee: the invoice is for the net amount.
+    const winFee = require('./lnFee').quote(amount);
+    if (!winFee.ok) {
+        await releaseCipherWinReservation(winRef, null, amount);
+        return { success: false, error: winFee.error };
+    }
+    const netAmount = winFee.net;
+    // STAGING ONLY: null unless bitcoin-quest-staging AND config/satoshiFavorPayouts.mockWallet === true.
+    const stagingMock = await require('./stagingMockWallet').load(db);
     let invoice;
     try {
-        invoice = await _resolvePrizeInvoice(data.invoice, data.lightningAddress, amount);
+        invoice = (stagingMock && !data.invoice)
+            ? require('./favorBlockClaimsFns').mockInvoice(netAmount, 'none')
+            : await _resolvePrizeInvoice(data.invoice, data.lightningAddress, netAmount);
     } catch (e) {
-        await winRef.update({ status: 'claimable', payingAt: admin.firestore.FieldValue.delete() }).catch(function() {});
+        await releaseCipherWinReservation(winRef, null, amount);
         return { success: false, error: e.message || 'Could not pay that invoice.' };
     }
 
@@ -1136,16 +1484,15 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
         await db.runTransaction(async (t) => {
             const existing = await t.get(invoiceRef);
             if (existing.exists) throw new Error('That invoice was already used. Make a new one.');
-            t.set(invoiceRef, { uid: uid, winId: winId, amount: amount, status: 'pending', ts: admin.firestore.FieldValue.serverTimestamp() });
+            t.set(invoiceRef, { uid: uid, winId: winId, amount: amount, fee_charged: winFee.fee, net_sent: netAmount, status: 'pending', ts: admin.firestore.FieldValue.serverTimestamp() });
         });
     } catch (e) {
-        await winRef.update({ status: 'claimable', payingAt: admin.firestore.FieldValue.delete() }).catch(function() {});
+        await releaseCipherWinReservation(winRef, invoiceRef, amount);
         return { success: false, error: e.message || 'Could not reserve that invoice.' };
     }
 
     async function releaseUnpaid() {
-        await winRef.update({ status: 'claimable', payingAt: admin.firestore.FieldValue.delete() }).catch(function() {});
-        await invoiceRef.delete().catch(function() {});
+        await releaseCipherWinReservation(winRef, invoiceRef, amount);
     }
 
     async function holdUnknown(paymentHash) {
@@ -1165,11 +1512,15 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
         }, { merge: true });
     }
 
-    async function markPaid(preimage) {
+    async function markPaid(preimage, payRes) {
         // Payment already left the wallet. Never flip the win back to claimable after this.
+        const feeRec = require('./lnFee').feeFields(winFee, payRes);
         try {
             await winRef.update({
                 status: 'paid',
+                fee_charged: feeRec.fee_charged,
+                net_sent: feeRec.net_sent,
+                fee_paid: feeRec.fee_paid,
                 paidAt: admin.firestore.FieldValue.serverTimestamp(),
                 paidBy: 'faucet',
                 preimage: preimage || '',
@@ -1177,23 +1528,26 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
                 announced: false,
                 payingAt: admin.firestore.FieldValue.delete(),
             });
-            await invoiceRef.set({ uid: uid, winId: winId, amount: amount, status: 'used', ts: admin.firestore.FieldValue.serverTimestamp() });
+            await invoiceRef.set({ uid: uid, winId: winId, amount: amount, fee_charged: feeRec.fee_charged, net_sent: feeRec.net_sent, fee_paid: feeRec.fee_paid, status: 'used', ts: admin.firestore.FieldValue.serverTimestamp() });
         } catch (e) {
             console.error('[claimCipherWin] paid but record update failed:', e.message);
             await rewardNotify.safeCommit(db, rewardStamp(), rewardNotify.plan({
                 uid: uid,
-                sats: amount,
-                sourceLabel: 'a cipher win',
+                sats: netAmount,
+                sourceLabel: isFactionPrize ? 'the faction race pot of sats' : 'a cipher win',
                 icon: '⚡',
             }));
-            return { success: true, amount: amount, warning: 'Paid, but the receipt did not save. Phil can confirm it in the admin list.' };
+            return { success: true, amount: amount, sent: netAmount, fee: winFee.fee, warning: 'Paid, but the receipt did not save. Phil can confirm it in the admin list.' };
         }
         await rewardNotify.safeCommit(db, rewardStamp(), rewardNotify.plan({
             uid: uid,
-            sats: amount,
-            sourceLabel: 'a cipher win',
+            sats: netAmount,
+            sourceLabel: isFactionPrize ? 'the faction race pot of sats' : 'a cipher win',
             icon: '⚡',
         }));
+        // Faction race prizes: no cipher badge credit and no cipher chat line
+        // (the race already had its one big Nacho announcement).
+        if (isFactionPrize) return { success: true, amount: amount, sent: netAmount, fee: winFee.fee };
         try {
             await require('./badgeCredit').creditCipherPaid(db, admin, uid, amount, winRef);
         } catch (e) { console.warn('[claimCipherWin] badge', e.message); }
@@ -1203,10 +1557,12 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
             await winRef.update({ announced: true });
         } catch (e) { console.warn('[claimCipherWin] nacho failed:', e.message); }
 
-        return { success: true, amount: amount };
+        return { success: true, amount: amount, sent: netAmount, fee: winFee.fee };
     }
 
-    const nwc = new NWCClient({ nostrWalletConnectUrl: NWC_URL });
+    const nwc = stagingMock
+        ? require('./stagingMockWallet').createMockWallet(stagingMock)
+        : new NWCClient({ nostrWalletConnectUrl: nwcUrl() });
     let phase = 'balance';
     let payResult = null;
     let payError = null;
@@ -1221,7 +1577,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, secrets: [dele
         payError = e;
     }
 
-    if (payResult && payResult.preimage) return markPaid(payResult.preimage);
+    if (payResult && payResult.preimage) return markPaid(payResult.preimage, payResult);
 
     // Balance-check failures never reached the wallet. Explicit refusals
     // (PAYMENT_FAILED, INSUFFICIENT_BALANCE, QUOTA_EXCEEDED, RATE_LIMITED)
@@ -1353,7 +1709,8 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
     return { wins: wins };
 });
 
-const adminMarkCipherWinPaid = functionsV1.https.onCall(async (data, context) => {
+// App Check is required, same as adminResolveCipherSatsClaim and claimCipherWin.
+const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async (data, context) => {
     requireAdmin(context);
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
@@ -1364,8 +1721,17 @@ const adminMarkCipherWinPaid = functionsV1.https.onCall(async (data, context) =>
     let shouldAnnounce = false;
     let newlyPaid = false;
 
+    let budgetPre;
+    try {
+        budgetPre = await monthlyBudget.prepare(db, Date.now());
+    } catch (e) {
+        console.error('[adminMarkCipherWinPaid] monthly budget unread:', e && e.message);
+        throw httpsError('failed-precondition', 'Sats claims are paused for a moment. Try again later.');
+    }
+
     await db.runTransaction(async (t) => {
         const winDoc = await t.get(winRef);
+        const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
         if (!winDoc.exists) throw httpsError('not-found', 'Win not found');
         const win = winDoc.data();
         username = win.username || username;
@@ -1379,17 +1745,62 @@ const adminMarkCipherWinPaid = functionsV1.https.onCall(async (data, context) =>
             t.update(winRef, { announced: true });
             return;
         }
-        if (win.status !== 'pending' && win.status !== 'claimable' && win.status !== 'paying' && win.status !== 'unknown') {
+        const markable = win.status === 'pending' || win.status === 'claimable' || win.status === 'paying' || win.status === 'unknown' || win.status === monthlyBudget.FACTION_HOLD_STATUS;
+        if (!markable) {
             throw httpsError('failed-precondition', 'This win cannot be marked paid');
         }
         shouldAnnounce = true;
         newlyPaid = true;
-        t.update(winRef, {
+        // Count this win against the monthly counter unless it is already
+        // counted. Decided by sharedBudgetMonth, not by status:
+        // - no sharedBudgetMonth: never reserved (or a definite failure gave
+        //   the reservation back and cleared the field). Add it.
+        // - sharedBudgetMonth is this month: reserved this month at claim
+        //   time. Already counted, do not add again.
+        // - sharedBudgetMonth is an earlier month: reserved then, and the
+        //   reservation was never released (release clears the field), so it
+        //   is still counted in that earlier month. Do not add it again here,
+        //   and keep the old stamp so the win still points at the month that
+        //   counted it.
+        // Added even if the month goes over the cap, because this records a
+        // payment that already happened or is being paid out of band.
+        // Counted against the current month (a December pot marked paid in
+        // January lands in January). Pots larger than the monthly cap can
+        // only be paid this way.
+        // A stamp only proves the win is counted if it is a real YYYY-MM that
+        // is not later than the current month. A malformed or future stamp
+        // (Admin SDK / console writes only) is treated as not counted.
+        const rawStamp = String(win.sharedBudgetMonth || '');
+        const reservedMonth = /^\d{4}-(0[1-9]|1[0-2])$/.test(rawStamp) && rawStamp <= budgetPre.monthKey ? rawStamp : '';
+        const countNow = !reservedMonth;
+        const committedBefore = monthlyBudget.committedOf(budgetDoc, budgetPre.seedSats);
+        let committedAfter = committedBefore;
+        if (countNow) {
+            committedAfter = monthlyBudget.addCommittedIn(t, db, budgetPre, budgetDoc, amount);
+        }
+        const winPatch = {
             status: 'paid',
             paidAt: admin.firestore.FieldValue.serverTimestamp(),
             paidBy: context.auth.uid,
             announced: true,
             payingAt: admin.firestore.FieldValue.delete(),
+        };
+        if (countNow) winPatch.sharedBudgetMonth = budgetPre.monthKey;
+        t.update(winRef, winPatch);
+        // Audit trail, written in the same transaction as the paid mark.
+        t.set(db.collection('admin_audit_log').doc('cipher_win_paid_' + winId), {
+            action: 'markCipherWinPaid',
+            winId: winId,
+            adminUid: context.auth.uid,
+            amount: Math.max(0, Math.floor(Number(amount) || 0)),
+            prevStatus: String(win.status || ''),
+            month: budgetPre.monthKey,
+            reservedMonth: reservedMonth,
+            countedMonth: reservedMonth || budgetPre.monthKey,
+            addedSats: countNow ? Math.max(0, Math.floor(Number(amount) || 0)) : 0,
+            committedBefore: committedBefore,
+            committedAfter: committedAfter,
+            ts: admin.firestore.FieldValue.serverTimestamp(),
         });
     });
 
@@ -1444,13 +1855,646 @@ const ackCipherShare = functionsV1.runWith({ enforceAppCheck: true }).https.onCa
     }
 });
 
+function cipherPlayerDayId(uid, day) {
+    return String(uid || '').replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120) + '_' + day;
+}
+
+function holdMillis(value) {
+    if (!value) return 0;
+    if (typeof value.toMillis === 'function') return value.toMillis();
+    if (typeof value.seconds === 'number') return value.seconds * 1000;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+}
+
+function dayAmount(snap) {
+    if (!snap || !snap.exists) return 0;
+    const data = snap.data() || {};
+    return Math.max(0, Math.floor(Number(data.amount) || 0));
+}
+
+async function payCipherBalanceInvoice(invoice, stagingMock) {
+    // STAGING ONLY mock (null on every other project or with mockWallet off).
+    const nwc = stagingMock
+        ? require('./stagingMockWallet').createMockWallet(stagingMock)
+        : new NWCClient({ nostrWalletConnectUrl: nwcUrl() });
+    let phase = 'balance';
+    let payResult = null;
+    let payError = null;
+    try {
+        const balanceResult = await withTimeout(nwc.getBalance(), 20000, 'getBalance');
+        const walletSats = Math.floor((balanceResult.balance || 0) / 1000);
+        if (walletSats < WALLET_FLOOR_SATS) throw new Error('WALLET_LOW');
+        phase = 'pay';
+        payResult = await withTimeout(nwc.payInvoice({ invoice: invoice }), 30000, 'payInvoice');
+        if (!payResult || !payResult.preimage) throw new Error('NO_PREIMAGE');
+    } catch (e) {
+        payError = e;
+    }
+    if (payResult && payResult.preimage) return { action: 'paid', payResult: payResult };
+    const refused = !shouldLookupPay({ phase: phase, error: payError, payResult: payResult });
+    if (refused && phase !== 'pay') {
+        // The send never started (our node, before the pay call).
+        return {
+            action: 'release',
+            low: !!(payError && payError.message === 'WALLET_LOW'),
+            kind: faucetGuard.definiteFailureKind({ phase: phase, error: payError }),
+        };
+    }
+    // An explicit refusal during the pay call is confirmed by lookup first:
+    // an HTLC can still be in flight when a node reports PAYMENT_FAILED.
+    let lookupReq = null;
+    try { lookupReq = lookupRequestFromDecoded(bolt11.decode(invoice)); }
+    catch (e) { lookupReq = null; }
+    if (!lookupReq) return { action: 'hold' };
+    const settlement = await lookupSettlement({
+        lookup: function() {
+            return withTimeout(nwc.lookupInvoice(lookupReq), 10000, 'lookupInvoice');
+        },
+        sleep: function(ms) {
+            return new Promise(function(resolve) { setTimeout(resolve, ms); });
+        },
+    });
+    if (settlement.action === 'paid') return { action: 'paid' };
+    if (settlement.action === 'release') {
+        return {
+            action: 'release',
+            low: false,
+            kind: refused ? faucetGuard.definiteFailureKind({ phase: phase, error: payError }) : 'theirs',
+        };
+    }
+    // Anything the lookup could not confirm as failed (pending, empty, error,
+    // unclassified) is held, even after an explicit refusal code: an HTLC can
+    // still settle, so a refund here could pay twice.
+    return { action: 'hold' };
+}
+
+async function finishCipherClaim(reserved, outcome, payResult) {
+    if (outcome !== 'paid' && outcome !== 'hold') {
+        return require('./cipherSatsRelease').restoreCipherClaim({ db: db, admin: admin }, reserved);
+    }
+    const lockRef = db.collection('cipher_sats_locks').doc(reserved.lockId);
+    const auditRef = db.collection('cipher_sats_payouts').doc(reserved.claimId);
+    const userRef = db.collection('users').doc(reserved.uid);
+    const playerRef = db.collection('cipher_sats_player_daily').doc(reserved.playerDayId);
+    const siteRef = db.collection('cipher_sats_site_daily').doc(reserved.day);
+    await db.runTransaction(async (t) => {
+        const auditSnap = await t.get(auditRef);
+        const lockSnap = await t.get(lockRef);
+        const audit = auditSnap.exists ? (auditSnap.data() || {}) : {};
+        const status = String(audit.status || '');
+        if (status === 'paid' || status === 'restored' || status === 'unknown') return;
+        const lock = lockSnap.exists ? (lockSnap.data() || {}) : null;
+        const owns = lockOwnedByClaim(lock, reserved.claimId);
+        const stamp = admin.firestore.FieldValue.serverTimestamp();
+        if (outcome === 'paid') {
+            const feeRec = require('./lnFee').feeFields({ gross: reserved.amount, fee: reserved.fee, net: reserved.net }, payResult);
+            t.set(auditRef, { status: 'paid', paidAt: stamp, fee_charged: feeRec.fee_charged, net_sent: feeRec.net_sent, fee_paid: feeRec.fee_paid }, { merge: true });
+            if (owns) t.delete(lockRef);
+            return;
+        }
+        t.set(auditRef, { status: 'unknown', heldAt: stamp }, { merge: true });
+        if (owns) t.set(lockRef, { phase: 'unknown', claimId: reserved.claimId }, { merge: true });
+    });
+}
+
+// Flip reserved -> paying only if this claim still owns both records.
+// Any miss or error means the caller must not pay.
+async function beginCipherPay(reserved) {
+    const lockRef = db.collection('cipher_sats_locks').doc(reserved.lockId);
+    const auditRef = db.collection('cipher_sats_payouts').doc(reserved.claimId);
+    let ready = false;
+    await db.runTransaction(async (t) => {
+        ready = false;
+        const lockSnap = await t.get(lockRef);
+        const auditSnap = await t.get(auditRef);
+        const lock = lockSnap.exists ? (lockSnap.data() || {}) : null;
+        const audit = auditSnap.exists ? (auditSnap.data() || {}) : null;
+        if (!claimReadyToPay({
+            lock: lock,
+            audit: audit,
+            claimId: reserved.claimId,
+            uid: reserved.uid,
+        })) return;
+        const stamp = admin.firestore.FieldValue.serverTimestamp();
+        t.set(lockRef, { phase: 'paying' }, { merge: true });
+        t.set(auditRef, { status: 'paying', payingAt: stamp, payingAtMs: Date.now() }, { merge: true });
+        ready = true;
+    });
+    return ready;
+}
+
+// Pays min(balance, 200) from cipherSatsBalance. Independent of the faucet
+// withdrawal clock and of faucet daily caps. Cipher caps and the config flag
+// are the only payout limits here.
+const claimCipherSats = functionsV1.runWith({
+    timeoutSeconds: 180,
+    enforceAppCheck: true,
+    secrets: [deletionHmacSecret, nwcUrlSecret],
+    serviceAccount: runtimeSa('claimCipherSats'),
+}).https.onCall(async (data, context) => {
+    const secondFactor = require('./secondFactor');
+    await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
+    const uid = requireUser(context);
+    const preAge18 = await age18Precheck(uid);
+    if (!preAge18.ok) return age18Sats.responseFor(preAge18);
+    if (!nwcUrl()) throw httpsError('failed-precondition', 'Prize wallet is not configured yet.');
+    const accountTombstone = require('./accountTombstone');
+    const emailChange = require('./emailChange');
+    if (!accountTombstone.secretReady()) throw httpsError('failed-precondition', UNAVAILABLE);
+    // STAGING ONLY: null unless bitcoin-quest-staging AND config/satoshiFavorPayouts.mockWallet === true.
+    const stagingMock = await require('./stagingMockWallet').load(db);
+
+    let ageDays = 0;
+    let ageKnown = false;
+    let authUser = null;
+    let tombSatsDisabled = false;
+    let tombLedgerBanned = false;
+    try {
+        authUser = await admin.auth().getUser(uid);
+        const created = new Date(authUser.metadata.creationTime).getTime();
+        if (Number.isFinite(created)) {
+            ageDays = Math.floor((Date.now() - created) / 86400000);
+            ageKnown = true;
+        }
+    } catch (e) {
+        console.error('[claimCipherSats] Could not verify account age');
+        throw httpsError('failed-precondition', 'Try again later.');
+    }
+    if (!authUser || !Array.isArray(authUser.providerData)) {
+        throw httpsError('failed-precondition', 'Try again later.');
+    }
+    const payoutGate = await emailChange.beginPayout(db, admin.auth(), uid, authUser, Date.now(), (context.auth && context.auth.token) || {}, true);
+    if (payoutGate && payoutGate.unavailable) throw httpsError('unavailable', payoutGate.error || 'Try again later.');
+    if (!payoutGate.ok) throw httpsError('failed-precondition', payoutGate.error);
+    const looked = payoutGate.tomb || { configured: false, summary: accountTombstone.emptySummary() };
+    if (looked.configured && looked.summary && (looked.summary.banned || looked.summary.satsDisabled || looked.summary.ledgerBanned)) {
+        await accountTombstone.applyIdentityFlags(db, uid, looked.summary);
+    }
+    // Claims age-gate hardening: raw Auth age, or less when users.realAccountAt
+    // is later. Deleted-account (tombstone) age is no longer credited.
+    const realAge = payoutGate.age || { ageKnown: false, ageDays: 0 };
+    ageKnown = ageKnown && realAge.ageKnown;
+    ageDays = realAge.ageKnown ? Math.min(ageDays, realAge.ageDays) : 0;
+    const ageSource = realAge.ageSource;
+    tombSatsDisabled = !!(looked.summary && looked.summary.satsDisabled);
+    tombLedgerBanned = !!(looked.summary && looked.summary.ledgerBanned);
+
+    const day = utcDateKey();
+    const nowMs = Date.now();
+    const lockId = String(uid).replace(/\//g, '_').slice(0, 200);
+    const claimId = db.collection('cipher_sats_payouts').doc().id;
+    const userRef = db.collection('users').doc(uid);
+    const ledgerRef = db.collection('faucet_ledger').doc(uid);
+    const lockRef = db.collection('cipher_sats_locks').doc(lockId);
+    const playerDayId = cipherPlayerDayId(uid, day);
+    const playerRef = db.collection('cipher_sats_player_daily').doc(playerDayId);
+    const siteRef = db.collection('cipher_sats_site_daily').doc(day);
+    const rateRef = db.collection('rate_limits').doc('cipher_sats_' + lockId);
+    const configRef = db.collection('cipher_sats_config').doc('settings');
+    const auditRef = db.collection('cipher_sats_payouts').doc(claimId);
+
+    let budgetPre;
+    try {
+        budgetPre = await monthlyBudget.prepare(db, Date.now());
+    } catch (e) {
+        console.error('[claimCipherSats] monthly budget unread:', e && e.message);
+        throw httpsError('failed-precondition', 'Sats claims are paused for a moment. Try again later.');
+    }
+
+    let reserved = null;
+    let denial = '';
+    let denialCode = '';
+    let age18Denial = null;
+    await db.runTransaction(async (t) => {
+        const userSnap = await t.get(userRef);
+        const ledgerSnap = await t.get(ledgerRef);
+        const lockSnap = await t.get(lockRef);
+        const playerSnap = await t.get(playerRef);
+        const siteSnap = await t.get(siteRef);
+        const rateSnap = await t.get(rateRef);
+        const configSnap = await t.get(configRef);
+        const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
+        const flightEarly = lockSnap.exists ? (lockSnap.data() || {}) : null;
+        const abandonPreview = normalizeClaimState({
+            lock: flightEarly,
+            nowMs: nowMs,
+            day: day,
+            balance: 0,
+            playerDayUsed: 0,
+            siteDayUsed: 0,
+        });
+        let abandonPayoutSnap = null;
+        let abandonBudgetSnap = null;
+        if (abandonPreview.abandon && abandonPreview.abandon.claimId) {
+            abandonPayoutSnap = await t.get(db.collection('cipher_sats_payouts').doc(abandonPreview.abandon.claimId));
+            const oldRow = abandonPayoutSnap.exists ? (abandonPayoutSnap.data() || {}) : {};
+            const abandonMonth = String(oldRow.sharedBudgetMonth || '');
+            if (abandonMonth) abandonBudgetSnap = await t.get(monthlyBudget.budgetRef(db, abandonMonth));
+        }
+        if (!userSnap.exists) throw httpsError('not-found', 'User not found');
+        const user = userSnap.data() || {};
+        // Sats need a confirmed 18+ answer. Checked before the attempt counter
+        // or any reservation is written, so a refused claim leaves no trace.
+        const age18 = age18Sats.assess(user);
+        if (!age18.ok) {
+            age18Denial = age18;
+            return;
+        }
+        const saved = faucetGuard.normalizeLightningAddress(user.lightningAddress || user.lightning || user.lnAddress || '');
+        let addrSnap = null;
+        if (saved && saved.indexOf('/') === -1 && saved.length <= 300) {
+            addrSnap = await t.get(db.collection('lightning_addresses').doc(saved));
+        }
+        let addrRateSnap = null;
+        if (saved && saved.indexOf('/') === -1 && saved.length <= 300) {
+            addrRateSnap = await t.get(db.collection('faucet_ln_ratelimit').doc(faucetGuard.addressRateDocId(saved)));
+        }
+        const flight = lockSnap.exists ? (lockSnap.data() || {}) : null;
+        const attempt = assessAttemptRate(rateSnap.exists ? (rateSnap.data() || {}) : null, nowMs);
+        if (!attempt.ok) {
+            denial = RATE_ERROR;
+            return;
+        }
+        t.set(rateRef, {
+            count: attempt.count,
+            windowStartMs: attempt.windowStartMs,
+            uid: uid,
+        }, { merge: true });
+        const token = (context.auth && context.auth.token) || {};
+        const verifiedAuthEmail = authUser && authUser.email && authUser.emailVerified === true;
+        const verifiedTokenEmail = token.email && token.email_verified === true;
+        const plan = planCipherSatsClaim({
+            authed: true,
+            anonymous: false,
+            uid: uid,
+            email: verifiedAuthEmail ? authUser.email : (verifiedTokenEmail ? token.email : ''),
+            emailVerified: verifiedAuthEmail || verifiedTokenEmail === true,
+            ageKnown: ageKnown,
+            ageDays: ageDays,
+            ageSource: ageSource,
+            satsDisabled: user.satsDisabled === true || tombSatsDisabled,
+            ledgerBanned: (ledgerSnap.exists && ledgerSnap.data().banned === true) || tombLedgerBanned,
+            profileBanned: user.banned === true || !!user.ban_reason,
+            satsHeld: holdMillis(user.satsHold) > nowMs,
+            claimsDisabled: claimsDisabledFromConfig(configSnap.exists, configSnap.exists ? (configSnap.data() || {}) : null),
+            balance: user.cipherSatsBalance,
+            playerDayUsed: dayAmount(playerSnap),
+            siteDayUsed: dayAmount(siteSnap),
+            day: day,
+            nowMs: nowMs,
+            saved: saved,
+            lockExists: !!(addrSnap && addrSnap.exists),
+            lockOwner: addrSnap && addrSnap.exists ? String((addrSnap.data() || {}).uid || '') : '',
+            lock: flight,
+            rate: { count: Math.max(0, attempt.count - 1), windowStartMs: attempt.windowStartMs },
+        });
+        const userPatch = cipherClaimUserPatch(plan);
+        if (!plan.ok) {
+            denial = plan.error || UNAVAILABLE;
+            return;
+        }
+        // A released failure makes this account and this address wait before the next try.
+        const failWait = payFailGuard.assessRetryWait(
+            ledgerSnap.exists ? (ledgerSnap.data() || {}).cipherFailGuard : null,
+            addrRateSnap && addrRateSnap.exists ? (addrRateSnap.data() || {}).cipherFailGuard : null,
+            nowMs
+        );
+        if (!failWait.ok) {
+            denial = failWait.error;
+            return;
+        }
+        const oldAbandon = abandonPayoutSnap && abandonPayoutSnap.exists ? (abandonPayoutSnap.data() || {}) : {};
+        const abandonMonth = String(oldAbandon.sharedBudgetMonth || '');
+        const abandonStatus = String(oldAbandon.status || '').toLowerCase();
+        const canReleaseAbandon = !!(plan.abandon && plan.abandon.claimId && abandonMonth &&
+            (abandonStatus === 'reserved' || abandonStatus === 'paying'));
+        const abandonAmt = canReleaseAbandon ? Math.max(0, Math.floor(Number(oldAbandon.amount || plan.abandon.amount) || 0)) : 0;
+        const releaseFirst = (canReleaseAbandon && abandonMonth === budgetPre.monthKey) ? abandonAmt : 0;
+        const budgetPlan = monthlyBudget.reserveIn(t, db, budgetPre, budgetDoc, plan.amount, null, { releaseFirst: releaseFirst });
+        if (!budgetPlan.ok) {
+            denial = monthlyBudget.PRIZE_CAP_MESSAGE;
+            denialCode = monthlyBudget.CAP_CODE;
+            return;
+        }
+        if (userPatch.cipherSatsBalanceDelta) {
+            t.update(userRef, {
+                cipherSatsBalance: admin.firestore.FieldValue.increment(userPatch.cipherSatsBalanceDelta),
+            });
+        }
+        if (plan.playerDelta) {
+            t.set(playerRef, { amount: admin.firestore.FieldValue.increment(plan.playerDelta), day: day }, { merge: true });
+        }
+        if (plan.siteDelta) {
+            t.set(siteRef, { amount: admin.firestore.FieldValue.increment(plan.siteDelta), day: day }, { merge: true });
+        }
+        if (plan.otherDay && plan.otherDayDelta) {
+            t.set(db.collection('cipher_sats_player_daily').doc(cipherPlayerDayId(uid, plan.otherDay)), {
+                amount: admin.firestore.FieldValue.increment(plan.otherDayDelta),
+                day: plan.otherDay,
+            }, { merge: true });
+            t.set(db.collection('cipher_sats_site_daily').doc(plan.otherDay), {
+                amount: admin.firestore.FieldValue.increment(plan.otherDayDelta),
+                day: plan.otherDay,
+            }, { merge: true });
+        }
+        if (plan.abandon && plan.abandon.claimId) {
+            t.set(db.collection('cipher_sats_payouts').doc(plan.abandon.claimId), {
+                status: 'restored',
+                restoredAt: admin.firestore.FieldValue.serverTimestamp(),
+            }, { merge: true });
+            // Same-month release is folded into reserveIn (releaseFirst) so
+            // the cap check sees the room come back. A different month is
+            // released here, after the new reserve write is planned.
+            if (canReleaseAbandon && abandonMonth && abandonMonth !== budgetPre.monthKey) {
+                monthlyBudget.releaseIn(t, db, abandonMonth, abandonBudgetSnap, abandonAmt);
+            }
+        }
+        t.set(lockRef, {
+            uid: uid,
+            phase: 'reserved',
+            amount: plan.amount,
+            claimId: claimId,
+            day: day,
+            startedAtMs: nowMs,
+        });
+        t.set(auditRef, {
+            uid: uid,
+            amount: plan.amount,
+            fee_charged: plan.fee,
+            net_sent: plan.net,
+            status: 'reserved',
+            day: day,
+            claimId: claimId,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            sharedBudgetMonth: budgetPre.monthKey,
+        });
+        budgetPlan.write();
+        reserved = {
+            uid: uid,
+            lockId: lockId,
+            claimId: claimId,
+            amount: plan.amount,
+            fee: plan.fee,
+            net: plan.net,
+            address: plan.address,
+            day: day,
+            playerDayId: playerDayId,
+            balanceAfter: plan.balanceAfter,
+            budgetMonth: budgetPre.monthKey,
+        };
+    });
+
+    if (age18Denial) return age18Sats.responseFor(age18Denial);
+    if (!reserved) {
+        const out = { success: false, error: denial || UNAVAILABLE };
+        if (denialCode) out.code = denialCode;
+        return out;
+    }
+
+    let invoice = '';
+    try {
+        // The player pays the flat Lightning fee: the invoice is for the net amount.
+        if (!(reserved.net >= 1) || reserved.net + reserved.fee !== reserved.amount) throw new Error(require('./lnFee').FEE_TOO_BIG);
+        invoice = stagingMock
+            ? require('./favorBlockClaimsFns').mockInvoice(reserved.net, 'none')
+            : await _resolvePrizeInvoice('', reserved.address, reserved.net);
+    } catch (e) {
+        await finishCipherClaim(reserved, 'restore');
+        console.error('[claimCipherSats] address did not resolve');
+        const msg = (e && e.message) ? e.message : '';
+        // The receiver's address server failed before any send.
+        if (!msg || msg === 'Could not look up that Lightning Address.') {
+            return { success: false, error: payFailGuard.RECEIVER_UNRESPONSIVE_MESSAGE };
+        }
+        return { success: false, error: msg };
+    }
+
+    const invoiceHash = crypto.createHash('sha256').update(invoice).digest('hex').slice(0, 32);
+    let paymentHash = '';
+    try {
+        const decodedInvoice = bolt11.decode(invoice);
+        const lookupReq = lookupRequestFromDecoded(decodedInvoice);
+        if (lookupReq && lookupReq.payment_hash) paymentHash = String(lookupReq.payment_hash);
+    } catch (e) { paymentHash = ''; }
+    const invoiceRef = db.collection('cipher_sats_invoices').doc(invoiceHash);
+    const payoutRef = db.collection('cipher_sats_payouts').doc(reserved.claimId);
+    try {
+        await db.runTransaction(async (t) => {
+            const existing = await t.get(invoiceRef);
+            const payoutSnap = await t.get(payoutRef);
+            if (existing.exists) throw new Error('used');
+            const payout = payoutSnap.exists ? (payoutSnap.data() || {}) : null;
+            if (!payout || payout.status !== 'reserved' || String(payout.claimId || '') !== reserved.claimId) {
+                throw new Error('moved');
+            }
+            const stamp = admin.firestore.FieldValue.serverTimestamp();
+            t.set(invoiceRef, {
+                uid: uid,
+                claimId: reserved.claimId,
+                amount: reserved.amount,
+                fee_charged: reserved.fee,
+                net_sent: reserved.net,
+                invoiceHash: invoiceHash,
+                paymentHash: paymentHash,
+                status: 'pending',
+                ts: stamp,
+            });
+            t.set(payoutRef, {
+                invoiceHash: invoiceHash,
+                paymentHash: paymentHash,
+            }, { merge: true });
+        });
+    } catch (e) {
+        await finishCipherClaim(reserved, 'restore');
+        return { success: false, error: 'That payout was already used. Wait a moment and try again.' };
+    }
+
+    let readyToPay = false;
+    try {
+        readyToPay = await beginCipherPay(reserved);
+    } catch (e) {
+        readyToPay = false;
+        console.error('[claimCipherSats] could not mark claim paying claim=' + reserved.claimId);
+    }
+    if (!readyToPay) {
+        try { await finishCipherClaim(reserved, 'restore'); }
+        catch (e) { console.error('[claimCipherSats] could not restore after a pay-start miss claim=' + reserved.claimId); }
+        await invoiceRef.delete().catch(function() {});
+        return { success: false, error: 'A claim is already in progress.' };
+    }
+    const paid = await payCipherBalanceInvoice(invoice, stagingMock);
+    if (paid.action === 'paid') {
+        try {
+            await finishCipherClaim(reserved, 'paid', paid.payResult);
+            await invoiceRef.set({ status: 'used', ts: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        } catch (e) {
+            console.error('[claimCipherSats] paid but the receipt did not save claim=' + reserved.claimId);
+        }
+        await rewardNotify.safeCommit(db, rewardStamp(), rewardNotify.plan({
+            uid: uid,
+            sats: reserved.net,
+            sourceLabel: 'cipher sats',
+            icon: '⚡',
+        }));
+        return { success: true, amount: reserved.amount, sent: reserved.net, fee: reserved.fee, balance: reserved.balanceAfter };
+    }
+    if (paid.action === 'hold') {
+        try { await finishCipherClaim(reserved, 'hold'); }
+        catch (e) { console.error('[claimCipherSats] could not hold the claim'); }
+        await invoiceRef.set({ status: 'unknown', ts: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function() {});
+        return { success: false, error: 'The payment is not confirmed yet. This claim is on hold so it cannot be paid twice.' };
+    }
+    // Definite failure: nothing was sent. The balance comes back; the day's limit
+    // comes back too unless the failure cap is reached.
+    let failed = { released: false, message: '', applied: false };
+    const failKind = paid.kind || 'theirs';
+    try {
+        failed = await require('./cipherSatsRelease').failCipherClaim({ db: db, admin: admin }, reserved, failKind);
+    } catch (e) {
+        console.error('[claimCipherSats] CRITICAL: failed-claim restore did not commit claim=' + reserved.claimId);
+        return { success: false, code: 'payment_failed', error: faucetGuard.supportError('Payment failed. No sats were sent.') };
+    }
+    if (!failed.applied) {
+        console.error('[claimCipherSats] failed claim was already settled elsewhere claim=' + reserved.claimId);
+        return { success: false, code: 'payment_failed', error: faucetGuard.supportError('Payment failed. No sats were sent.') };
+    }
+    // Keep the record (status failed) so this invoice can never be paid later.
+    await invoiceRef.set({ status: 'failed', ts: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function() {});
+    return {
+        success: false,
+        code: 'payment_failed',
+        released: !!failed.released,
+        error: (failed.message || 'Payment failed. No sats were sent.') + ' Your cipher sats balance was restored.',
+    };
+});
+
+// Admin-only resolution of a held cipher-sats claim. Does not send a payment.
+// unknown/hold can be resolved any time. paying can be resolved only after
+// 10 minutes. release refunds only when the wallet says the payment failed.
+const adminResolveCipherSatsClaim = functionsV1.runWith({
+    enforceAppCheck: true,
+    timeoutSeconds: 60,
+    secrets: [nwcUrlSecret],
+    serviceAccount: runtimeSa('adminResolveCipherSatsClaim'),
+}).https.onCall(async (data, context) => {
+    requireAdmin(context);
+    const claimId = (data && data.claimId || '').toString().trim();
+    const action = (data && data.action || '').toString().trim();
+    if (!claimId || claimId.length > 128 || !/^[A-Za-z0-9_-]+$/.test(claimId)) {
+        throw httpsError('invalid-argument', 'Invalid claim');
+    }
+    if (action !== 'paid' && action !== 'release') {
+        throw httpsError('invalid-argument', 'Invalid resolution');
+    }
+    const auditRef = db.collection('cipher_sats_payouts').doc(claimId);
+    const pre = await auditRef.get();
+    if (!pre.exists) throw httpsError('not-found', 'Claim not found');
+    const preview = pre.data() || {};
+    const nowMs = Date.now();
+    const gate = adminMayResolveClaim({
+        status: preview.status,
+        payingAtMs: preview.payingAtMs,
+        nowMs: nowMs,
+    });
+    if (!gate.ok) throw httpsError('failed-precondition', 'This claim cannot be resolved.');
+
+    let resolution = action;
+    if (action === 'release') {
+        const paymentHash = String(preview.paymentHash || '');
+        if (!paymentHash || !nwcUrl()) {
+            throw httpsError('failed-precondition', 'This claim cannot be released yet.');
+        }
+        let kind = 'unknown';
+        try {
+            const nwc = new NWCClient({ nostrWalletConnectUrl: nwcUrl() });
+            const raw = await withTimeout(nwc.lookupInvoice({ payment_hash: paymentHash }), 15000, 'lookupInvoice');
+            kind = classifyLookup(raw).kind;
+        } catch (e) {
+            kind = 'error';
+            console.error('[adminResolveCipherSatsClaim] lookup failed claim=' + claimId);
+        }
+        resolution = adminReleaseFromLookup(kind);
+        if (resolution === 'refuse') {
+            throw httpsError('failed-precondition', 'This claim cannot be released yet.');
+        }
+    }
+
+    const adminUid = context.auth.uid;
+    await db.runTransaction(async (t) => {
+        const auditSnap = await t.get(auditRef);
+        if (!auditSnap.exists) throw httpsError('not-found', 'Claim not found');
+        const row = auditSnap.data() || {};
+        const still = adminMayResolveClaim({
+            status: row.status,
+            payingAtMs: row.payingAtMs,
+            nowMs: Date.now(),
+        });
+        if (!still.ok) throw httpsError('failed-precondition', 'This claim cannot be resolved.');
+        const winnerUid = String(row.uid || '');
+        const amount = Math.max(0, Math.floor(Number(row.amount) || 0));
+        const day = String(row.day || '');
+        const monthKey = String(row.sharedBudgetMonth || '');
+        const budgetSnap = monthKey ? await t.get(monthlyBudget.budgetRef(db, monthKey)) : null;
+        const lockId = winnerUid.replace(/\//g, '_').slice(0, 200);
+        const lockRef = lockId ? db.collection('cipher_sats_locks').doc(lockId) : null;
+        const lockSnap = lockRef ? await t.get(lockRef) : null;
+        const lock = lockSnap && lockSnap.exists ? (lockSnap.data() || {}) : null;
+        const owns = lockOwnedByClaim(lock, claimId);
+        const stamp = admin.firestore.FieldValue.serverTimestamp();
+        if (resolution === 'paid') {
+            t.set(auditRef, {
+                status: 'paid',
+                paidAt: stamp,
+                resolvedBy: adminUid,
+                resolution: action === 'release' ? 'lookup_paid' : 'admin_paid',
+            }, { merge: true });
+        } else {
+            if (winnerUid && amount) {
+                t.update(db.collection('users').doc(winnerUid), {
+                    cipherSatsBalance: admin.firestore.FieldValue.increment(amount),
+                });
+            }
+            if (winnerUid && day && amount) {
+                t.set(db.collection('cipher_sats_player_daily').doc(cipherPlayerDayId(winnerUid, day)), {
+                    amount: admin.firestore.FieldValue.increment(-amount),
+                    day: day,
+                }, { merge: true });
+                t.set(db.collection('cipher_sats_site_daily').doc(day), {
+                    amount: admin.firestore.FieldValue.increment(-amount),
+                    day: day,
+                }, { merge: true });
+            }
+            t.set(auditRef, {
+                status: 'restored',
+                restoredAt: stamp,
+                resolvedBy: adminUid,
+                resolution: 'admin_release',
+            }, { merge: true });
+            if (monthKey && budgetSnap) monthlyBudget.releaseIn(t, db, monthKey, budgetSnap, amount);
+        }
+        if (owns && lockRef) t.delete(lockRef);
+        t.set(db.collection('admin_audit_log').doc('cipher_sats_' + claimId), {
+            action: 'resolveCipherSatsClaim',
+            claimId: claimId,
+            adminUid: adminUid,
+            resolution: resolution,
+            ts: stamp,
+        });
+    });
+    return { success: true, resolution: resolution };
+});
+
 module.exports = {
     awardDailyGifts: awardDailyGifts,
     openGift: openGift,
     sendKeys: sendKeys,
+    findCipherPeerMatches: findCipherPeerMatches,
     decryptCipher: decryptCipher,
     ackCipherShare: ackCipherShare,
     claimCipherWin: claimCipherWin,
+    claimCipherSats: claimCipherSats,
+    adminResolveCipherSatsClaim: adminResolveCipherSatsClaim,
     listMyCipherWins: listMyCipherWins,
     adminListCipherWins: adminListCipherWins,
     adminMarkCipherWinPaid: adminMarkCipherWinPaid,

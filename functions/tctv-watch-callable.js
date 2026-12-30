@@ -2,19 +2,36 @@
 
 // Heartbeat for the daily Timechain TV watch reward.
 // This is not a second viewer-count heartbeat. Live presence stays on
-// tctv_presence, folded by tctvAggregatePresence. This callable only
-// runs while the page says the YouTube player is PLAYING, and it credits
-// time only when that uid's presence doc is still fresh on a real station.
+// tctv_presence, folded by tctvAggregatePresence. This callable credits
+// time for YouTube videos on Timechain TV and for Bitcoin Quest Originals,
+// when playback is in the foreground, unmuted, and at 1x or below, and
+// that uid's presence doc is still fresh on a real station.
+// Elapsed time, day, and prize amounts from the client are never read.
 
 const functionsV1 = require('firebase-functions/v1');
-const admin = require('firebase-admin');
+const admin = require('./src/firebaseAdmin.js');
 const tctvPresence = require('./tctv-presence-lib');
 const watch = require('./src/tctvWatch');
 const rewardNotify = require('./src/rewardNotify');
 const ticketGrants = require('./src/ticketGrants');
 const { rewardBlocked } = require('./src/cipherClaim');
+const claimReqs = require('./src/claimReqs');
+const originals = require('./src/tctvOriginals');
+const youtubeAllow = require('./src/tctvYoutubeAllowlist');
+const { nyDateKey } = require('./src/offsetDay');
+const killSwitch = require('./src/killSwitch');
 
 const db = admin.firestore();
+
+// True when a lifetime total crosses a 5-tier threshold (badgeTiers).
+function tierCrossed(before, after) {
+    const ids = require('./src/badgeTiers').familyForField('tctvLifetimeSeconds');
+    const info = require('./src/badgeTiers').tierInfo;
+    return ids.some(function (id) {
+        const gte = info(id).gte;
+        return before < gte && after >= gte;
+    });
+}
 
 const tctvWatchHeartbeat = functionsV1.runWith({
     enforceAppCheck: true,
@@ -28,18 +45,37 @@ const tctvWatchHeartbeat = functionsV1.runWith({
     if (provider === 'anonymous') {
         throw new functionsV1.https.HttpsError('permission-denied', 'Sign in required');
     }
+    if (await killSwitch.isOffline(db)) {
+        throw new functionsV1.https.HttpsError('unavailable', killSwitch.OFFLINE_MESSAGE);
+    }
 
-    // The body is ignored. Elapsed time, day, and prize amounts from the
-    // client are never read.
+    // Playback flags are read and validated. Elapsed time, day, and prize
+    // amounts from the client are never read.
     const uid = context.auth.uid;
     const nowMs = Date.now();
-    const today = watch.offsetDateKey(nowMs);
+    const body = data && typeof data === 'object' ? data : {};
+    const videoId = typeof body.videoId === 'string' ? body.videoId.slice(0, 80) : '';
+    const taskOn = originals.dailyTaskEnabled();
+    const originalOk = originals.isOriginal(videoId);
+    // Catalog YouTube ids still count. An 11-character id that is not in the
+    // catalog is refused. Originals stay eligible even when this list is empty.
+    const creditOk = originalOk || youtubeAllow.isAllowed(videoId);
+    const visible = body.visible === true;
+    const muted = body.muted === true;
+    const paused = body.paused === true;
+    const playbackRate = Number(body.playbackRate);
+    // Task progress and the ticket use the ET calendar day. The XP cap
+    // doc (daily_points) stays on the 5 AM UTC offset day so it shares
+    // the sitewide cap ledger. awardedDay on the watch doc prevents a
+    // second prize in the same ET day.
+    const today = nyDateKey(nowMs);
+    const xpDay = watch.offsetDateKey(nowMs);
     const watchRef = db.collection('tctv_watch').doc(uid);
     const userRef = db.collection('users').doc(uid);
     const ledgerRef = db.collection('faucet_ledger').doc(uid);
     const presenceRef = db.collection('tctv_presence').doc(uid);
     const rateRef = db.collection('rate_limits').doc('tctvwatch_' + uid);
-    const dailyRef = userRef.collection('daily_points').doc(today);
+    const dailyRef = userRef.collection('daily_points').doc(xpDay);
     const claimRef = userRef.collection('award_claims').doc(ticketGrants.claimId('tctv_watch_ticket', today));
 
     const watchResult = await db.runTransaction(async (tx) => {
@@ -83,11 +119,49 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             toastSeen: stored.toastSeen === true,
             banned: banned,
             presenceFresh: freshOk && stationOk,
+            taskEnabled: taskOn,
+            originalOk: originalOk,
+            creditOk: creditOk,
+            visible: visible,
+            muted: muted,
+            paused: paused,
+            playbackRate: playbackRate,
         }, nowMs);
 
-        // 'done' and 'too-fast' must not consume the rate budget. The check
-        // above already threw when the stored window was exhausted.
-        if (decision.reason !== 'done' && decision.reason !== 'too-fast') {
+        // Lifetime watch seconds for the 5-tier badges. Server clock only;
+        // keeps counting after the daily goal, up to 3 hours per offset day.
+        const life = watch.applyLifetimeCredit({
+            lifeDay: stored.lifeDay,
+            lifeDaySeconds: stored.lifeDaySeconds,
+            lifeLastMs: watch.creditMillis(stored.lifeLastMs),
+            banned: banned,
+            presenceFresh: freshOk && stationOk,
+            taskEnabled: taskOn,
+            originalOk: originalOk,
+            creditOk: creditOk,
+            visible: visible,
+            muted: muted,
+            paused: paused,
+            playbackRate: playbackRate,
+        }, nowMs);
+        const lifeBefore = Math.max(0, Math.floor(Number(user.tctvLifetimeSeconds) || 0));
+        if (life.write && life.state) {
+            tx.set(watchRef, {
+                lifeDay: life.state.lifeDay,
+                lifeDaySeconds: life.state.lifeDaySeconds,
+                lifeLastMs: life.state.lifeLastMs,
+            }, { merge: true });
+        }
+        if (life.credit > 0) {
+            tx.set(userRef, {
+                tctvLifetimeSeconds: admin.firestore.FieldValue.increment(life.credit),
+            }, { merge: true });
+        }
+
+        // 'done' and 'too-fast' must not consume the rate budget unless the
+        // lifetime clock wrote. The check above already threw when the
+        // stored window was exhausted.
+        if ((decision.reason !== 'done' && decision.reason !== 'too-fast') || life.write) {
             tx.set(rateRef, {
                 windowStartMs: rate.windowStartMs,
                 windowStart: admin.firestore.Timestamp.fromMillis(rate.windowStartMs),
@@ -114,15 +188,18 @@ const tctvWatchHeartbeat = functionsV1.runWith({
         let xpAwarded = 0;
         let ticketsOut = 0;
         let notice = decision.notice;
+        let xpDoubled = false;
         if (view.awarded) {
             const dailyUsed = dailySnap.exists ? ((dailySnap.data() || {}).total || 0) : 0;
             const xpPlan = watch.planWatchXp(
                 dailyUsed,
                 user.pendingOverflow || 0,
                 user.lastOverflowDate || '',
-                view.day || today
+                view.day || today,
+                { user: user, now: Date.now() }
             );
             xpAwarded = xpPlan.awarded;
+            xpDoubled = xpPlan.doubled === true;
             ticketsOut = (xpPlan.awarded > 0 && !claimSnap.exists) ? watch.REWARD_TICKETS : 0;
             notice = watch.buildWatchNotice(uid, view.day || today, xpPlan.awarded, ticketsOut) || null;
             const userUpdate = {};
@@ -146,13 +223,24 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             }
             if (xpPlan.awarded > 0) {
                 tx.set(dailyRef, {
-                    total: (Number(dailyUsed) || 0) + xpPlan.awarded,
+                    total: xpPlan.dailyXp != null ? xpPlan.dailyXp : ((Number(dailyUsed) || 0) + xpPlan.awarded),
                     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
                 }, { merge: true });
             }
             if (notice && notice.id && notice.data) {
                 rewardNotify.apply(tx, db, admin.firestore.FieldValue.serverTimestamp(), [notice]);
             }
+        }
+
+        const watchedSeconds = Math.max(
+            Number(view.seconds) || 0,
+            decision.state ? Number(decision.state.seconds) || 0 : 0,
+            Number(stored.seconds) || 0
+        );
+        if (claimReqs.tctvQualifies(watchedSeconds) && !claimReqs.stampMillis((user.claimReq || {}).tctvAt)) {
+            tx.update(userRef, {
+                'claimReq.tctvAt': admin.firestore.FieldValue.serverTimestamp(),
+            });
         }
 
         const showToast = view.showToast === true && (xpAwarded > 0 || ticketsOut > 0);
@@ -167,8 +255,16 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             showToast: showToast,
             toast: showToast ? ((notice && notice.data && notice.data.message) || watch.TOAST_TEXT) : '',
             xp: view.awarded ? xpAwarded : 0,
+            doubled: xpDoubled,
             tickets: view.awarded ? ticketsOut : 0,
             watchDay: ticketsOut > 0,
+            // false while lifetime watch time can still be credited today,
+            // so the client keeps sending heartbeats after the daily goal.
+            lifeCapped: life.capped === true || life.reason === 'banned',
+            // Also re-check at the start of each watch session, so a failed
+            // grant after a crossing is retried later (grantFamily is idempotent).
+            lifeTierCrossed: tierCrossed(lifeBefore, lifeBefore + (life.credit || 0))
+                || (life.reason === 'clock' && lifeBefore >= 600),
         };
     });
     if (watchResult && watchResult.watchDay) {
@@ -176,7 +272,23 @@ const tctvWatchHeartbeat = functionsV1.runWith({
             const grant = require('./src/grantBadge');
             await grant.grantFamily(db, admin, uid, grant.familyFor('tctvWatchDays'));
         } catch (e) { console.warn('[tctvWatch] badges', e.message); }
+        try {
+            await require('./src/raidBossEngine').noteTrusted(db, admin, {
+                metric: 'tctvWatchDays',
+                uid: uid,
+                dedupeKey: 'tctv-' + uid + '-' + (watchResult.day || today),
+                amount: 1,
+                now: new Date(),
+            });
+        } catch (e) { console.warn('[tctvWatch] raid', e && e.message); }
     }
+    if (watchResult && watchResult.lifeTierCrossed) {
+        try {
+            const grant = require('./src/grantBadge');
+            await grant.grantFamily(db, admin, uid, grant.familyFor('tctvLifetimeSeconds'));
+        } catch (e) { console.warn('[tctvWatch] tier badges', e.message); }
+    }
+    if (watchResult) delete watchResult.lifeTierCrossed;
     if (watchResult && watchResult.tickets > 0) {
         try {
             await require('./src/comboActivity').noteComboZone(db, admin, uid, 'tctv', today);
@@ -187,4 +299,5 @@ const tctvWatchHeartbeat = functionsV1.runWith({
 
 module.exports = {
     tctvWatchHeartbeat: tctvWatchHeartbeat,
+    tierCrossed: tierCrossed,
 };

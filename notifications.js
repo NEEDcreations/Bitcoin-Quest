@@ -96,22 +96,11 @@ window.presentBadgeBackfillToast = function(user) {
 };
 
 function presentBadgeCollection() {
+    // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+    if (typeof window.openMyBadges === 'function') { window.openMyBadges(); return; }
     var lb = document.getElementById('leaderboard');
     var open = lb && lb.classList.contains('open') && !lb.classList.contains('minimized');
     if (!open && typeof toggleLeaderboard === 'function') toggleLeaderboard();
-    var tries = 0;
-    var timer = setInterval(function() {
-        tries += 1;
-        var headers = document.querySelectorAll('#leaderboard h4');
-        for (var i = 0; i < headers.length; i++) {
-            if (headers[i].textContent === 'Your Badges') {
-                headers[i].scrollIntoView({ block: 'start' });
-                clearInterval(timer);
-                return;
-            }
-        }
-        if (tries > 20) clearInterval(timer);
-    }, 300);
 }
 
 // Start listening for notifications
@@ -129,6 +118,7 @@ window.initNotifications = function() {
     }).catch(function() {});
     if (typeof window.syncPushRegistration === 'function') window.syncPushRegistration();
     if (typeof window.schedulePushPrompt === 'function') window.schedulePushPrompt();
+    if (typeof window.renderHomePush === 'function') window.renderHomePush();
     window._pushSnapReady = false;
 
     // Listen for unread notifications
@@ -138,20 +128,35 @@ window.initNotifications = function() {
         .orderBy('createdAt', 'desc')
         .limit(20)
         .onSnapshot(function(snap) {
-            window._notifCount = snap.size;
+            var listed = 0;
+            var partnerReplay = !window._pushSnapReady;
+            var partnerBacklog = [];
+            snap.forEach(function(doc) {
+                if (notifListedInMode(doc.data())) listed++;
+            });
+            window._notifCount = listed;
             updateNotifBadge();
             // Track received tips for badge counter
             snap.docChanges().forEach(function(change) {
                 if (change.type !== 'added') return;
                 var nd = change.doc.data();
+                // type=tip notices can be written by a client when a tip is
+                // attempted or an invoice is created, and the unread backlog
+                // is replayed as "added" every time this listener starts.
+                // Badge and title progress uses users.tipsReceived only,
+                // which tipService increments after a paid tip is credited.
                 if (nd.type === 'tip') {
-                    var _tr = parseInt(localStorage.getItem('btc_tips_received') || '0'); localStorage.setItem('btc_tips_received', String(_tr + 1));
-                    // Coin pickup sound for tip received
-                    if (typeof window.playCoinSound === 'function') window.playCoinSound();
+                    // no local counter increment
                 }
                 // Partnership level-up popup — fires live when CF writes the notification
                 if (nd.type === 'peer_level_up') {
-                    showPartnershipLevelUpPopup(nd);
+                    var lvlPayload = {};
+                    for (var lvlKey in nd) if (Object.prototype.hasOwnProperty.call(nd, lvlKey)) lvlPayload[lvlKey] = nd[lvlKey];
+                    lvlPayload.id = change.doc.id;
+                    // The first snapshot of each listener start replays the unread
+                    // backlog. Hold those and show at most the newest one.
+                    if (partnerReplay) partnerBacklog.push(lvlPayload);
+                    else showPartnershipLevelUpPopup(lvlPayload);
                 }
                 // A shared cipher prize. No push. The reveal runs once, then
                 // ackCipherShare sets the server flag so the next visit skips it.
@@ -177,6 +182,7 @@ window.initNotifications = function() {
                     if (pt === 'keys_received' || pt === 'peer_request' || pt === 'peer_accepted' || pt === 'peer_level_up' || pt === 'gift_received') window.notePushMoment('gift');
                 }
             });
+            if (partnerBacklog.length) window._partnerShowBacklog(partnerBacklog);
             window._pushSnapReady = true;
         }, function(err) { console.warn('[notif] Listener error:', err); });
 
@@ -188,21 +194,21 @@ function startDMListener(uid) {
     if (window._dmUnsub) { window._dmUnsub(); window._dmUnsub = null; }
     if (!uid || typeof db === 'undefined') return;
     try {
-        window._dmUnsub = db.collection('dm_conversations')
-            .where('participants', 'array-contains', uid)
-            .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
-            .onSnapshot(function(snap) {
-                var unread = 0;
-                snap.forEach(function(doc) {
-                    var d = doc.data();
-                    var lastRead = d['lastRead_' + uid];
-                    if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                        unread++;
-                    }
-                });
-                window._dmUnreadCount = unread;
-                updateDMBadge();
-            }, function(err) {
+            window._dmUnsub = db.collection('dm_conversations')
+                .where('participants', 'array-contains', uid)
+                .orderBy('lastMessageTime', 'desc')
+                .limit(50)
+                .onSnapshot(function(snap) {
+                    // Same 50 newest threads the old poll read, including unread
+                    // older than a day. Sum the unread message counters.
+                    var unread = 0;
+                    snap.forEach(function(doc) {
+                        var d = doc.data() || {};
+                        unread += Number(d['unread_' + uid]) || 0;
+                    });
+                    window._dmUnreadCount = unread;
+                    updateDMBadge();
+                }, function(err) {
                 console.warn('[notif] DM listener error:', err);
                 // Fallback: one-time read, no retry loop
                 checkUnreadDMsOnce();
@@ -210,9 +216,6 @@ function startDMListener(uid) {
     } catch(e) {
         checkUnreadDMsOnce();
     }
-    // Refresh the 24h window every 30 min so stale conversations drop off
-    if (window._dmRefreshTimer) clearInterval(window._dmRefreshTimer);
-    window._dmRefreshTimer = setInterval(function() { startDMListener(uid); }, 1800000);
 }
 
 // One-time fallback (no interval) — used only if onSnapshot fails
@@ -221,15 +224,13 @@ function checkUnreadDMsOnce() {
     var uid = auth.currentUser.uid;
     db.collection('dm_conversations')
         .where('participants', 'array-contains', uid)
-        .where('lastMessageTime', '>', new Date(Date.now() - 86400000))
+        .orderBy('lastMessageTime', 'desc')
+        .limit(50)
         .get().then(function(snap) {
             var unread = 0;
             snap.forEach(function(doc) {
-                var d = doc.data();
-                var lastRead = d['lastRead_' + uid];
-                if (d.lastMessageTime && (!lastRead || d.lastMessageTime.toMillis() > lastRead.toMillis())) {
-                    unread++;
-                }
+                var d = doc.data() || {};
+                unread += Number(d['unread_' + uid]) || 0;
             });
             window._dmUnreadCount = unread;
             updateDMBadge();
@@ -261,10 +262,17 @@ function updateNotifBadge() {
 
 // Update DM unread badge on bottom nav
 function updateDMBadge() {
+    var n = window._dmUnreadCount || 0;
+    var label = n > 99 ? '99+' : String(n);
+    var badges = document.querySelectorAll('.dm-unread-badge');
+    for (var i = 0; i < badges.length; i++) {
+        badges[i].textContent = label;
+        badges[i].style.display = n > 0 ? 'inline-flex' : 'none';
+    }
     var badge = document.getElementById('bnavMsgBadge');
     if (badge) {
-        if (window._dmUnreadCount > 0) {
-            badge.textContent = window._dmUnreadCount > 9 ? '9+' : window._dmUnreadCount;
+        if (n > 0) {
+            badge.textContent = label;
             badge.style.display = 'block';
         } else {
             badge.style.display = 'none';
@@ -320,6 +328,24 @@ function notifEscape(value) {
         .replace(/'/g, '&#39;');
 }
 
+// Social notices written by another player's browser (mention, tip, DM, ...)
+// stay hidden when the recipient has blocked the sender.
+function notifFromBlockedSender(n) {
+    var sid = n && typeof n.senderId === 'string' ? n.senderId : '';
+    if (!sid || sid === 'system') return false;
+    try { return typeof window.isUserBlocked === 'function' && window.isUserBlocked(sid) === true; } catch (eBlk) { return false; }
+}
+
+function notifListedInMode(n) {
+    if (notifFromBlockedSender(n)) return false;
+    var notifMode = 'advanced';
+    try { notifMode = localStorage.getItem('btc_experience_mode') || 'advanced'; } catch (eMode) {}
+    if (notifMode !== 'lite' && notifMode !== 'beginner' && notifMode !== 'intermediate' && notifMode !== 'advanced') notifMode = 'advanced';
+    if (notifMode !== 'lite' && notifMode !== 'beginner') return true;
+    var notifType = String((n && n.type) || '');
+    return notifType === 'reward' || notifType === 'reply' || notifType === 'sats' || notifType.indexOf('reply') !== -1;
+}
+
 function notifCardHtml(docId, n, variant) {
     n = n || {};
     var safeDoc = notifSafeId(docId, 128) ? docId : '';
@@ -355,6 +381,7 @@ function notifCardHtml(docId, n, variant) {
         extra = '<div class="notif-status" style="margin-top:6px;font-size:0.72rem;font-weight:800;color:var(--text-muted);">Completed</div>';
     }
     var message = n.message || '';
+    if (!notifListedInMode(n)) return '';
     if ((target.type === 'beats_track' || n.targetType === 'beats_track') && typeof beatsCensor === 'function') {
         message = beatsCensor(message);
     }
@@ -375,6 +402,59 @@ function notifCardHtml(docId, n, variant) {
             (isUnread ? '<div style="width:8px;height:8px;border-radius:50%;background:#f7931a;flex-shrink:0;margin-top:6px;"></div>' : '') +
         '</div>' + extra +
     '</div>';
+}
+
+// Pending incoming peer requests, read straight from peer_requests so they
+// stay visible even after newer notifications push the original one out of
+// the recent list (and in Lite/Beginner modes, which hide peer notifications).
+function notifPendingPeerRows(docs) {
+    var html = '';
+    (docs || []).forEach(function(doc) {
+        var d = (doc && typeof doc.data === 'function') ? (doc.data() || {}) : {};
+        var reqId = doc && doc.id;
+        var fromUid = d.from;
+        if (d.status !== 'pending' || !notifSafeId(fromUid, 64) || !notifSafeId(reqId, 128)) return;
+        html += '<div class="notif-peer-pending" data-peer-req="' + notifEscape(reqId) + '" style="padding:10px 12px;border-bottom:1px solid var(--border);background:rgba(247,147,26,0.08);">' +
+            '<div style="display:flex;gap:8px;align-items:flex-start;">' +
+                '<span style="font-size:1.1rem;flex-shrink:0;">🧡</span>' +
+                '<div style="flex:1;min-width:0;font-size:0.82rem;color:var(--text);line-height:1.4;font-weight:600;">' +
+                    notifEscape(d.fromUsername || 'A Bitcoiner') + ' sent you a peer request' +
+                '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:6px;margin-top:6px;">' +
+                '<button type="button" class="notif-peer-btn" data-peer-action="accept" data-from-uid="' + notifEscape(fromUid) + '" data-notif-id="' + notifEscape(reqId) + '" style="flex:1;padding:5px 8px;background:#f97316;border:none;border-radius:6px;color:#fff;font-size:0.78rem;font-weight:600;cursor:pointer;font-family:inherit;">Accept</button>' +
+                '<button type="button" class="notif-peer-btn" data-peer-action="decline" data-from-uid="' + notifEscape(fromUid) + '" data-notif-id="' + notifEscape(reqId) + '" style="flex:1;padding:5px 8px;background:none;border:1px solid var(--border);border-radius:6px;color:var(--text-muted);font-size:0.78rem;cursor:pointer;font-family:inherit;">Decline</button>' +
+            '</div>' +
+        '</div>';
+    });
+    if (!html) return '';
+    return '<div class="notif-peer-pending-list" style="margin-bottom:6px;">' +
+        '<div style="font-size:0.7rem;font-weight:800;color:#f7931a;text-transform:uppercase;letter-spacing:1px;padding:6px 12px;">Peer requests</div>' +
+        html + '</div>';
+}
+
+// Returns the pending incoming request docs, or null when they could not be read.
+async function notifLoadPendingPeers(uid) {
+    try {
+        if (typeof db === 'undefined' || !db || !uid) return null;
+        var snap = await db.collection('peer_requests')
+            .where('to', '==', uid).where('status', '==', 'pending').limit(20).get();
+        return snap.docs || [];
+    } catch (e) {
+        return null;
+    }
+}
+
+// A peer_request notification shows Accept/Decline only while its request is
+// still pending and not already pinned above. Unknown state keeps old behavior.
+function notifPeerAdjust(n, pendingDocs) {
+    if (!n || n.type !== 'peer_request' || !pendingDocs) return n;
+    var pinned = pendingDocs.some(function(doc) {
+        var d = (doc && typeof doc.data === 'function') ? (doc.data() || {}) : {};
+        return d.from === n.fromUid;
+    });
+    if (pinned) return null;
+    return Object.assign({}, n, { fromUid: '' });
 }
 
 function bindNotifCards(root, closeAfter) {
@@ -524,23 +604,31 @@ window.showNotifications = async function() {
 
     // Load notifications
     try {
-        var snap = await db.collection('notifications')
-            .where('recipientId', '==', uid)
-            .orderBy('createdAt', 'desc')
-            .limit(30)
-            .get();
+        var loads = await Promise.all([
+            db.collection('notifications')
+                .where('recipientId', '==', uid)
+                .orderBy('createdAt', 'desc')
+                .limit(30)
+                .get(),
+            notifLoadPendingPeers(uid)
+        ]);
+        var snap = loads[0];
+        var pendingPeers = loads[1];
 
         var list = document.getElementById('notifList');
         if (!list) return;
+        var peerRows = notifPendingPeerRows(pendingPeers);
         if (snap.empty) {
-            var onlyLocal = _localRewardHtml();
+            var onlyLocal = peerRows + _localRewardHtml();
             list.innerHTML = onlyLocal || '<div style="text-align:center;padding:30px;color:var(--text-faint);">No notifications yet! 🦌</div>';
+            if (peerRows) bindNotifCards(list, false);
             return;
         }
 
-        var html = _localRewardHtml();
+        var html = peerRows + _localRewardHtml();
         snap.forEach(function(doc) {
-            html += notifCardHtml(doc.id, doc.data(), 'panel');
+            var nd = notifPeerAdjust(doc.data(), pendingPeers);
+            if (nd) html += notifCardHtml(doc.id, nd, 'panel');
         });
         list.innerHTML = html;
         bindNotifCards(list, false);
@@ -559,7 +647,7 @@ window.handlePeerNotifAction = async function(action, fromUid, notifId, btnEl) {
         var fn = firebase.functions().httpsCallable('managePeer');
         await fn({ action: action, targetUid: fromUid });
         // Dismiss the notification row
-        var row = btnEl.closest('[data-notif-id]');
+        var row = btnEl.closest('.notif-peer-pending, .notif-card');
         if (row) row.remove();
         if (typeof showToast === 'function') {
             showToast(action === 'accept' ? 'Peer request accepted! 🧡' : 'Request declined');
@@ -642,6 +730,7 @@ window.markAllNotifsRead = async function() {
 window.sendNotification = async function(recipientId, type, message, targetType, targetId) {
     if (!recipientId || !auth || !auth.currentUser) return;
     if (recipientId === auth.currentUser.uid) return; // don't notify yourself
+    if (typeof window.bqSeedCheckOutgoing === 'function' && window.bqSeedCheckOutgoing([message])) return;
     try {
         var safeTarget = notifSafeTarget(targetType, targetId);
         await db.collection('notifications').add({
@@ -658,7 +747,10 @@ window.sendNotification = async function(recipientId, type, message, targetType,
     } catch(e) { console.warn('[notif] Send error:', e); }
 };
 
-// ---- Notification Overlay (floating 🔔 button) ----
+// ---- Notification Overlay (floating bell button) ----
+// Crisp bell SVG. Notifications used to show an emoji that read like the
+// streak flame; the bell keeps the two apart.
+var NOTIF_BELL_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#f7931a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" style="display:block;pointer-events:none;"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 var _notifOverlayOpen = false;
 
 function createNotifOverlay() {
@@ -670,10 +762,16 @@ function createNotifOverlay() {
 
     var btn = document.createElement('button');
     btn.id = 'notifOverlayBtn';
-    btn.innerHTML = '🔔';
+    btn.innerHTML = NOTIF_BELL_SVG;
     btn.title = 'Notifications';
-    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
-    btn.onclick = toggleNotifOverlay;
+    btn.setAttribute('aria-label', 'Notifications');
+    btn.style.cssText = 'position:fixed;top:12px;right:20px;z-index:300;width:44px;height:44px;border-radius:50%;background:var(--card-bg,#1a1a2e);color:#fff;border:1px solid var(--border);font-size:1.1rem;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,0.4);transition:transform 0.2s,opacity 0.2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent;display:flex;align-items:center;justify-content:center;padding:0;';
+    // The bell is docked inside the sidebar user card (#userDisplay), whose
+    // own click opens Settings/profile. Keep the tap on the bell.
+    btn.onclick = function(e) {
+        if (e && e.stopPropagation) e.stopPropagation();
+        toggleNotifOverlay();
+    };
 
     // Badge
     var badge = document.createElement('span');
@@ -758,7 +856,7 @@ window.toggleNotifOverlay = function() {
     panel.style.transform = _notifOverlayOpen ? 'translateY(0)' : 'translateY(100%)';
 
     if (btn) {
-        btn.innerHTML = _notifOverlayOpen ? '✕' : '🔔';
+        btn.innerHTML = _notifOverlayOpen ? '✕' : NOTIF_BELL_SVG;
         var badge = document.getElementById('notifOverlayBadge');
         if (!_notifOverlayOpen && badge) btn.appendChild(badge);
     }
@@ -776,37 +874,75 @@ window.toggleNotifOverlay = function() {
     }
 };
 
+function _notifBodyHasContent(body) {
+    if (!body || !body.children || !body.children.length) return false;
+    var txt = (body.textContent || '').trim();
+    return txt !== '' && txt !== 'Loading...';
+}
+function _notifBodyBusy(body, busy) {
+    if (!body) return;
+    if (busy) {
+        body.style.opacity = '0.6';
+        body.style.transition = 'opacity 0.15s';
+        body.setAttribute('aria-busy', 'true');
+    } else {
+        body.style.opacity = '';
+        body.removeAttribute('aria-busy');
+    }
+}
+
 window.renderNotifList = async function() {
     var body = document.getElementById('notifPanelBody');
     if (!body) return;
     if (!auth || !auth.currentUser) {
         // Auth not ready yet — retry after short delay
         setTimeout(function() { if (typeof renderNotifList === 'function') renderNotifList(); }, 1500);
-        body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+        if (!_notifBodyHasContent(body)) body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
         return;
     }
-    body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+    // If a list is already rendered (tab switch, mark all read, refresh), keep it
+    // visible with a subtle busy state and swap it once fresh data arrives.
+    var _keepVisible = _notifBodyHasContent(body);
+    if (_keepVisible) {
+        _notifBodyBusy(body, true);
+    } else {
+        body.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.8rem;">Loading...</div>';
+    }
+    var _reqId = (body._notifReqId = (body._notifReqId || 0) + 1);
 
     try {
-        var snap = await db.collection('notifications')
-            .where('recipientId', '==', auth.currentUser.uid)
-            .orderBy('createdAt', 'desc')
-            .limit(40)
-            .get();
+        var loads = await Promise.all([
+            db.collection('notifications')
+                .where('recipientId', '==', auth.currentUser.uid)
+                .orderBy('createdAt', 'desc')
+                .limit(40)
+                .get(),
+            notifLoadPendingPeers(auth.currentUser.uid)
+        ]);
+        if (body._notifReqId !== _reqId) return; // a newer render superseded this one
+        _notifBodyBusy(body, false);
+        var snap = loads[0];
+        var pendingPeers = loads[1];
+        var peerRows = notifPendingPeerRows(pendingPeers);
 
         if (snap.empty) {
-            var onlyLocal = _localRewardHtml();
+            var onlyLocal = peerRows + _localRewardHtml();
             body.innerHTML = onlyLocal || '<div style="text-align:center;padding:40px 20px;"><div style="font-size:2rem;margin-bottom:8px;">🔔</div><div style="color:var(--text-muted);font-size:0.85rem;">No notifications yet!</div></div>';
+            if (peerRows) bindNotifCards(body, true);
             return;
         }
 
-        var html = _localRewardHtml();
+        var html = peerRows + _localRewardHtml();
         snap.forEach(function(doc) {
-            html += notifCardHtml(doc.id, doc.data(), 'sheet');
+            var nd = notifPeerAdjust(doc.data(), pendingPeers);
+            if (nd) html += notifCardHtml(doc.id, nd, 'sheet');
         });
         body.innerHTML = html;
         bindNotifCards(body, true);
     } catch(e) {
+        if (body._notifReqId !== _reqId) return;
+        _notifBodyBusy(body, false);
+        if (_keepVisible) return; // keep the list the user was looking at
         console.warn('[notif] renderNotifList error:', e);
         body.innerHTML = '<div style="text-align:center;padding:30px;"><div style="font-size:1.5rem;margin-bottom:8px;">🔔</div><div style="color:var(--text-muted);font-size:0.82rem;">No notifications yet</div></div>';
     }
@@ -909,9 +1045,18 @@ window.notifySelfClosetItem = function(itemName, itemEmoji) {
 };
 
 // Notify @mention in global chat
+// One notice per sender and recipient per minute, so repeat tags cannot flood
+// a bell. Nobody you blocked is notified by you either.
+var CHAT_MENTION_PAIR_MS = 60000;
+var _chatMentionLast = {};
 window.notifyChatMention = function(recipientUid, senderName, preview) {
     if (!recipientUid || !auth || !auth.currentUser) return;
     if (recipientUid === auth.currentUser.uid) return;
+    if (typeof window.isUserBlocked === 'function' && window.isUserBlocked(recipientUid) === true) return;
+    var mentionNow = Date.now();
+    var mentionKey = auth.currentUser.uid + '>' + recipientUid;
+    if (_chatMentionLast[mentionKey] && mentionNow - _chatMentionLast[mentionKey] < CHAT_MENTION_PAIR_MS) return;
+    _chatMentionLast[mentionKey] = mentionNow;
     db.collection('notifications').add({
         recipientId: recipientUid,
         senderId: auth.currentUser.uid,
@@ -953,6 +1098,9 @@ if (typeof auth !== 'undefined' && auth) {
     auth.onAuthStateChanged(function(user) {
         if (user && !user.isAnonymous) {
             setTimeout(initNotifications, 2000);
+        } else {
+            window._notifCount = 0;
+            if (typeof _updatePointsBadge === 'function') _updatePointsBadge();
         }
     });
 }
@@ -970,30 +1118,45 @@ function _getUnreadPointsCount() {
         local = _visibleLocalRewards().filter(function(e) { return !e.read; }).length;
     } catch (e) {}
     try {
-        return _pointsLog().filter(function(e) { return !e.read; }).length + local;
+        var log = JSON.parse(localStorage.getItem('btc_points_log') || '[]');
+        return log.filter(function(e) { return !e.read; }).length + local;
     } catch(e) { return local; }
+}
+
+// Badge matches unread rows the Alerts panel can actually show.
+// Signed-out visitors never see a count. A points-log entry that is not
+// in the panel does not add to the badge.
+function _alertUnreadCount() {
+    if (!_isSignedInAccount()) return 0;
+    var local = 0;
+    try {
+        local = _visibleLocalRewards().filter(function(n) { return n && !n.read; }).length;
+    } catch (e) {}
+    var server = 0;
+    try { server = window._notifCount || 0; } catch (e2) { server = 0; }
+    return server + local;
 }
 
 // Update badge to include points count
 function _updatePointsBadge() {
-    var ptsCount = _getUnreadPointsCount();
-    var serverCount = window._notifCount || 0;
-    var total = serverCount + ptsCount;
+    var total = _alertUnreadCount();
     var badge = document.getElementById('notifOverlayBadge');
     if (badge) {
         if (total > 0 && !_notifOverlayOpen) {
-            badge.textContent = total > 9 ? '9+' : total;
+            badge.textContent = total > 9 ? '9+' : String(total);
             badge.style.display = 'block';
         } else {
+            badge.textContent = '';
             badge.style.display = 'none';
         }
     }
     var bnavBadge = document.getElementById('bnavNotifBadge');
     if (bnavBadge) {
         if (total > 0 && !_notifOverlayOpen) {
-            bnavBadge.textContent = total > 9 ? '9+' : total;
+            bnavBadge.textContent = total > 9 ? '9+' : String(total);
             bnavBadge.style.display = 'block';
         } else {
+            bnavBadge.textContent = '';
             bnavBadge.style.display = 'none';
         }
     }
@@ -1002,127 +1165,68 @@ function _updatePointsBadge() {
 // Mark all local points as read
 function _markAllPointsRead() {
     try {
-        var uid = _pointsUid();
-        var log = _pointsLogAll();
-        log.forEach(function(e) { if (e && uid && e.uid === uid) e.read = true; });
+        var log = JSON.parse(localStorage.getItem('btc_points_log') || '[]');
+        log.forEach(function(e) { e.read = true; });
         localStorage.setItem('btc_points_log', JSON.stringify(log));
     } catch(e) {}
     _updatePointsBadge();
 }
 
-// Today's earnings reads the same cache as the Today meter. The lines below
-// are this user's history only. They are not the total, and this tab never writes the counter.
-function _pointsUid() {
+// Today's counted XP, from the copy of the server counter the home XP bar saves
+// (today-card.js, btc_daily_xp_v1). Null when it isn't this player's or isn't today's.
+function _todayCapXp() {
     try {
-        if (typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) return auth.currentUser.uid || '';
-    } catch (e) {}
-    return '';
-}
-
-function _pointsLogAll() {
-    try { return JSON.parse(localStorage.getItem('btc_points_log') || '[]'); } catch (e) { return []; }
-}
-
-function _pointsLog() {
-    var uid = _pointsUid();
-    if (!uid) return [];
-    return _pointsLogAll().filter(function (e) { return e && e.uid === uid; });
-}
-
-window._clearPointsHistory = function () {
-    var uid = _pointsUid();
-    var keep = _pointsLogAll().filter(function (e) { return uid && e && e.uid !== uid; });
-    try {
-        if (!keep.length) localStorage.removeItem('btc_points_log');
-        else localStorage.setItem('btc_points_log', JSON.stringify(keep));
-    } catch (e) {}
-    _renderPointsTab();
-};
-
-function _earningsFigures() {
-    var log = _pointsLog();
-    if (typeof window._dailyXpFigures === 'function') return window._dailyXpFigures(window._serverDailyXp, log);
-    return {
-        signedIn: false,
-        loaded: false,
-        used: 0,
-        earningsAmount: "Sign in to see today's XP",
-        meterLine: "Sign in to see today's XP",
-        note: ''
-    };
-}
-
-function _earningsHeaderHtml(figs) {
-    var noteStyle = 'font-size:0.65rem;color:var(--text-faint);font-weight:600;margin-top:4px;line-height:1.35;';
-    var noteHtml = figs.note
-        ? '<div id="todayEarningsNote" style="' + noteStyle + '">' + figs.note + '</div>'
-        : '<div id="todayEarningsNote" hidden style="' + noteStyle + '"></div>';
-    return '<div id="todayEarningsRow" style="padding:10px 16px;background:rgba(247,147,26,0.06);border-bottom:1px solid var(--border);">' +
-        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">' +
-            '<span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">Today\'s earnings</span>' +
-            '<span id="todayEarningsAmount" style="font-size:0.85rem;font-weight:800;color:var(--accent);text-align:right;line-height:1.35;">' + figs.earningsAmount + '</span>' +
-        '</div>' + noteHtml + '</div>';
-}
-
-window._paintTodayEarnings = function () {
-    var amount = document.getElementById('todayEarningsAmount');
-    if (!amount) return;
-    var figs = _earningsFigures();
-    amount.textContent = figs.earningsAmount;
-    var note = document.getElementById('todayEarningsNote');
-    if (!note) return;
-    if (figs.note) {
-        note.hidden = false;
-        note.textContent = figs.note;
-    } else {
-        note.hidden = true;
-        note.textContent = '';
-    }
-};
-
-function _bindDailyXp() {
-    if (window._dailyXpBound || typeof window._subscribeDailyXp !== 'function') return;
-    window._dailyXpBound = true;
-    window._subscribeDailyXp(function () {
-        if (typeof window._paintTodayEarnings === 'function') window._paintTodayEarnings();
-    });
+        var user = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+        if (!user || user.isAnonymous || !user.uid) return null;
+        var rec = JSON.parse(localStorage.getItem('btc_daily_xp_v1') || 'null');
+        var day = typeof window.getDailyKey === 'function' ? window.getDailyKey() : new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
+        if (!rec || rec.uid !== user.uid || rec.day !== day) return null;
+        var n = Number(rec.dailyXp);
+        if (!isFinite(n) || n < 0) return null;
+        return Math.min(1000, Math.round(n));
+    } catch (e) { return null; }
 }
 
 // Render the points log tab
 function _renderPointsTab() {
     var body = document.getElementById('notifPanelBody');
     if (!body) return;
-    _bindDailyXp();
-    if (typeof window._ensureDailyXp === 'function') window._ensureDailyXp();
-    var log = _pointsLog();
-    var figs = _earningsFigures();
-    if (log.length === 0 && !figs.signedIn) {
-        body.innerHTML = _earningsHeaderHtml(figs) + '<div style="text-align:center;padding:40px 20px;"><div style="font-size:2rem;margin-bottom:8px;">⭐</div><div style="color:var(--text-muted);font-size:0.85rem;">No XP earned yet!</div><div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Explore channels, answer quizzes, and chat with Nacho to earn XP.</div></div>';
+    var log;
+    try { log = JSON.parse(localStorage.getItem('btc_points_log') || '[]'); } catch(e) { log = []; }
+    if (log.length === 0) {
+        body.innerHTML = '<div style="text-align:center;padding:40px 20px;"><div style="font-size:2rem;margin-bottom:8px;">⭐</div><div style="color:var(--text-muted);font-size:0.85rem;">No XP earned yet!</div><div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Explore channels, answer quizzes, and chat with Nacho to earn XP.</div></div>';
         return;
     }
     // Mark all as read when viewing
-    if (log.length) _markAllPointsRead();
-    // Render most recent first. The header is the server daily total, not the sum of these lines.
-    var html = _earningsHeaderHtml(figs);
-    if (!log.length) {
-        html += '<div style="text-align:center;padding:28px 20px;"><div style="font-size:2rem;margin-bottom:8px;">⭐</div><div style="color:var(--text-muted);font-size:0.85rem;">No XP lines yet</div></div>';
-        body.innerHTML = html;
-        return;
+    _markAllPointsRead();
+    // Render most recent first
+    var html = '';
+    // Same number as the home XP bar. The lines below are this device's history, not the total.
+    var capXp = _todayCapXp();
+    if (capXp !== null) {
+        html += '<div id="todayCapXpRow" style="padding:10px 16px;background:rgba(247,147,26,0.06);border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;"><span style="font-size:0.75rem;color:var(--text-muted);font-weight:700;">XP toward today\'s cap</span><span style="font-size:0.85rem;font-weight:800;color:var(--accent);">' + capXp.toLocaleString() + '/1000</span></div>';
     }
     for (var i = log.length - 1; i >= 0; i--) {
         var e = log[i];
         var ts = e.ts ? formatNotifTime(new Date(e.ts)) : '';
+        var reason = e.reason || '';
+        var xpMode = 'advanced';
+        try { xpMode = localStorage.getItem('btc_experience_mode') || 'advanced'; } catch (eLiteXp) {}
+        if (xpMode === 'lite' && /badge/i.test(reason)) {
+            reason = String(reason).replace(/^badge:\s*/i, '').replace(/[\u2600-\u27BF\uD800-\uDBFF][\uDC00-\uDFFF]?/g, '').trim() || 'learning';
+        }
+        var xpLine = '+' + e.pts + ' XP · ' + reason;
         html += '<div style="padding:10px 16px;border-bottom:1px solid var(--border);">' +
             '<div style="display:flex;gap:10px;align-items:flex-start;">' +
                 '<span style="font-size:1.2rem;flex-shrink:0;">⭐</span>' +
                 '<div style="flex:1;min-width:0;">' +
-                    '<div style="font-size:0.82rem;color:var(--text);line-height:1.4;">+' + e.pts + ' XP — ' + (typeof escapeHtml === 'function' ? escapeHtml(e.reason) : e.reason) + '</div>' +
+                    '<div style="font-size:0.82rem;color:var(--text);line-height:1.4;">' + (typeof escapeHtml === 'function' ? escapeHtml(xpLine) : xpLine) + '</div>' +
                     '<div style="font-size:0.65rem;color:var(--text-faint);margin-top:3px;">' + ts + '</div>' +
                 '</div>' +
             '</div>' +
         '</div>';
     }
-    html += '<div style="text-align:center;padding:12px;"><button onclick="if(confirm(\'Clear XP history?\')){if(window._clearPointsHistory)window._clearPointsHistory()}" style="padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-faint);font-size:0.7rem;cursor:pointer;font-family:inherit;">Clear history</button></div>';
+    html += '<div style="text-align:center;padding:12px;"><button onclick="if(confirm(\'Clear XP history?\')){{localStorage.removeItem(\'btc_points_log\');_renderPointsTab()}}" style="padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--text-faint);font-size:0.7rem;cursor:pointer;font-family:inherit;">Clear history</button></div>';
     body.innerHTML = html;
 }
 
@@ -1226,20 +1330,77 @@ window.notifySelfExploration = function(channelCount, pct) {
 };
 
 // ── Partnership Level-Up Popup ─────────────────────────────────────────────
-// Triggered live when the CF writes a peer_level_up notification to Firestore.
-// Session-guarded so it only fires once per level-up event, not on every reload.
+// Triggered when the CF writes a peer_level_up notification to Firestore.
+// Shows once per user, peer and level. The notification is marked read when it
+// shows (the unread listener then skips it on every reload), and a saved
+// per-device record covers the case where that write fails or is offline.
+// Ported from PR #390 (notifications.js part), plus: the unread backlog replayed
+// when the listener starts shows at most the newest level-up, once.
 var _shownPartnershipPopups = new Set();
+var PARTNER_SEEN_KEY = 'bq_partner_lvl_seen_v1';
+
+function _partnerSeenList() {
+    try {
+        var raw = JSON.parse(localStorage.getItem(PARTNER_SEEN_KEY) || '[]');
+        return Array.isArray(raw) ? raw : [];
+    } catch (e) { return []; }
+}
+function _partnerSeenKey(uid, peerId, levelNum) {
+    return String(uid || '') + ':' + String(peerId || '') + ':' + String(levelNum || '');
+}
+function _partnerSeenHas(key) {
+    return _partnerSeenList().indexOf(key) !== -1;
+}
+function _partnerSeenAdd(key) {
+    var list = _partnerSeenList().filter(function(k) { return k !== key; });
+    list.push(key);
+    if (list.length > 200) list = list.slice(list.length - 200);
+    try { localStorage.setItem(PARTNER_SEEN_KEY, JSON.stringify(list)); } catch (e) {}
+}
+function _partnerMarkRead(id) {
+    if (!id || typeof db === 'undefined' || !notifSafeId(id, 128)) return;
+    try { db.collection('notifications').doc(id).update({ read: true }).catch(function() {}); } catch (e) {}
+}
+function _partnerMe(notifData) {
+    return (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : ((notifData && notifData.recipientId) || '');
+}
+function _partnerCreatedMs(nd) {
+    var c = nd && nd.createdAt;
+    if (!c) return 0;
+    if (typeof c.toMillis === 'function') return c.toMillis();
+    if (typeof c.seconds === 'number') return c.seconds * 1000;
+    var n = Number(c);
+    return isFinite(n) ? n : 0;
+}
+// Unread level-ups replayed at startup: older ones are marked read (and saved
+// as seen) without a popup, so only the newest can show, and only once.
+window._partnerShowBacklog = function(list) {
+    if (!list || !list.length) return;
+    var sorted = list.slice().sort(function(a, b) { return _partnerCreatedMs(b) - _partnerCreatedMs(a); });
+    for (var i = 1; i < sorted.length; i++) {
+        var old = sorted[i];
+        _partnerSeenAdd(_partnerSeenKey(_partnerMe(old), old.peerId || '', old.levelNum || 1));
+        _partnerMarkRead(old.id);
+    }
+    showPartnershipLevelUpPopup(sorted[0]);
+};
 
 window.showPartnershipLevelUpPopup = function(notifData) {
     if (!notifData) return;
     var levelNum  = notifData.levelNum  || 1;
     var levelName = notifData.levelName || 'Opening Channel';
     var peerId    = notifData.peerId    || '';
+    var seenKey = _partnerSeenKey(_partnerMe(notifData), peerId, levelNum);
 
-    // Session guard — prevent double-fire on snapshot replay
-    var guardKey = peerId + '_lvl' + levelNum;
+    // Already shown for this user, peer and level: just make sure the server
+    // copy is read so the next load does not deliver it again.
+    if (notifData.read === true) return;
+    if (_partnerSeenHas(seenKey)) { _partnerMarkRead(notifData.id); return; }
+    var guardKey = seenKey;
     if (_shownPartnershipPopups.has(guardKey)) return;
     _shownPartnershipPopups.add(guardKey);
+    _partnerSeenAdd(seenKey);
+    _partnerMarkRead(notifData.id);
     if (typeof window.claimSessionPopup === 'function') window.claimSessionPopup('levelup');
 
     var LEVEL_META = {
@@ -1311,18 +1472,20 @@ window.showPartnershipLevelUpPopup = function(notifData) {
 
         document.body.appendChild(overlay);
         overlay.addEventListener('click', function(e) {
-            if (e.target === overlay) overlay.remove();
+            if (e.target === overlay) closePartnershipPopup();
         });
 
-        // Auto-dismiss after 12s
-        setTimeout(function() {
+        // No auto-dismiss: the popup stays until the player closes it
+        // (Let's go!, tapping outside, or Escape). A leftover Escape listener finds no popup and does nothing.
+        function closePartnershipPopup() {
             var m = document.getElementById('partnershipLevelUpModal');
-            if (m) m.style.animation = 'fadeOut 0.4s ease-in forwards';
-            setTimeout(function() {
-                var m2 = document.getElementById('partnershipLevelUpModal');
-                if (m2) m2.remove();
-            }, 400);
-        }, 12000);
+            if (m) m.remove();
+            document.removeEventListener('keydown', onPartnershipEsc);
+        }
+        function onPartnershipEsc(e) {
+            if (e.key === 'Escape') closePartnershipPopup();
+        }
+        document.addEventListener('keydown', onPartnershipEsc);
     });
 };
 
@@ -1423,6 +1586,20 @@ setInterval(_installClientAwardNotices, 2000);
         ['news', 'News & Hot Topics', 'Hot Topics digests'],
         ['referrals', 'Referrals', 'When a referral pays off']
     ];
+    // What each category actually sends. Mirrors the senders in functions/.
+    var TIPS = {
+        rewards: 'Leaderboard prizes, raffle wins, and weekly challenge badges. Example: "You won this month\'s Orange Ticket raffle."',
+        gifts: 'Peer requests, accepted requests, keys a peer sent you, and friendship level-ups.',
+        favor: "One alert when a Satoshi's Favor mining window opens, so you can hash while it is live.",
+        pvp: 'When someone challenges you or is waiting in the PvP lobby.',
+        predictions: 'Whether your Bitcoin price prediction hit or missed when its window closes.',
+        mentions: 'When someone @mentions you in chat or in a gift note.',
+        dms: 'New direct messages, with a short preview.',
+        plebtalk: 'When a buyer messages you about one of your Marketplace listings. Off by default.',
+        reminders: 'At most a few a day: your streak is about to expire, your free spin is ready, or a nudge to start your Quest.',
+        news: 'A Hot Topics headline, at most once a week. Off by default.',
+        referrals: 'When someone you invited reaches 2,140 XP and your referral reward is added.'
+    };
     var CONTEXT_COPY = {
         win: 'You just won something. Want a heads-up next time? \uD83D\uDD14',
         gift: 'A peer just sent you something. Want to know next time? \uD83D\uDD14',
@@ -1712,8 +1889,10 @@ setInterval(_installClientAwardNotices, 2000);
             bindForeground();
             if (!silent) toast('Notifications on for this device');
             return true;
-        }).catch(function() {
-            if (!silent) toast('Could not register this device for notifications');
+        }).catch(function(err) {
+            // Code only: never log the token.
+            try { console.warn('[push] register failed', (err && (err.code || err.name)) || 'error'); } catch (e) {}
+            if (!silent) toast('Could not register this device for notifications. Try again, or reload the page.');
             return false;
         });
     }
@@ -1848,11 +2027,16 @@ setInterval(_installClientAwardNotices, 2000);
             var on = catChecked(map, key);
             var line = el('div', 'push-row');
             var copy = el('div');
-            copy.appendChild(el('b', '', row[1]));
+            var head = el('b', '', row[1]);
+            head.appendChild(tipButton(key, 'set'));
+            copy.appendChild(head);
             copy.appendChild(el('span', '', row[2]));
+            copy.appendChild(tipText(key, 'set'));
             var btn = el('button', 'push-switch' + (on ? ' on' : ''));
             btn.type = 'button';
             btn.setAttribute('data-push-cat', key);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            btn.setAttribute('aria-label', row[1] + ' notifications');
             btn.textContent = on ? 'On' : 'Off';
             btn.addEventListener('click', function() {
                 var turningOn = btn.textContent !== 'On';
@@ -1891,7 +2075,254 @@ setInterval(_installClientAwardNotices, 2000);
         root.appendChild(box);
     }
 
+    // ---- Homepage bell: one-tap on/off plus per-type choices ----
+    function tipButton(key, scope) {
+        var b = el('button', 'push-tip', '\u24D8');
+        b.type = 'button';
+        b.setAttribute('aria-label', 'What does this send?');
+        b.setAttribute('aria-expanded', 'false');
+        b.setAttribute('aria-controls', 'pushTip-' + scope + '-' + key);
+        b.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var t = document.getElementById('pushTip-' + scope + '-' + key);
+            if (!t) return;
+            t.hidden = !t.hidden;
+            b.setAttribute('aria-expanded', t.hidden ? 'false' : 'true');
+        });
+        return b;
+    }
+
+    function tipText(key, scope) {
+        var t = el('small', 'push-tip-text', TIPS[key] || '');
+        t.id = 'pushTip-' + scope + '-' + key;
+        t.setAttribute('role', 'tooltip');
+        t.hidden = true;
+        return t;
+    }
+
+    function ensureHomeStyles() {
+        ensureStyles();
+        if (document.getElementById('homePushCss')) return;
+        var st = document.createElement('style');
+        st.id = 'homePushCss';
+        st.textContent = ''
+            + '#homePush{width:100%;max-width:560px;align-self:center;margin:14px auto 8px;text-align:left;position:relative;z-index:1;}'
+            + '@media (max-width:900px){#homePush{margin-top:18px;padding:0 4px;}}'
+            + '.home-push-bar{display:flex;gap:8px;align-items:stretch;width:100%;}'
+            + '.home-push-bar button{font-family:inherit;font-size:16px;min-height:44px;border-radius:12px;cursor:pointer;touch-action:manipulation;}'
+            + '#homePushToggle{flex:1 1 auto;min-width:0;width:100%;max-width:none;display:flex;align-items:center;gap:10px;padding:8px 14px;background:var(--card-bg);color:var(--text);border:1px solid var(--border);font-weight:700;text-align:left;}'
+            + '#homePushToggle.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;}'
+            + '#homePushToggle .hp-ico{font-size:1.3rem;}'
+            + '#homePushToggle .hp-sub{display:block;font-weight:500;font-size:0.82rem;color:var(--text-muted);}'
+            + '#homePushChoose{padding:8px 14px;background:transparent;color:var(--accent);border:1px solid var(--border);font-weight:700;}'
+            + '#homePushPanel{margin-top:8px;}'
+            + '#homePushPanel .push-settings{margin:0;}'
+            + '.push-tip{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin-left:4px;padding:0;background:transparent;border:none;color:var(--accent);font-size:1rem;cursor:pointer;vertical-align:middle;}'
+            + '.push-settings .push-tip{min-height:28px;font-size:1rem;}'
+            + '.push-tip-text{display:block;margin-top:6px;padding:8px 10px;background:var(--bg,rgba(0,0,0,.2));border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:0.85rem;line-height:1.4;}'
+            + '.push-tip-text[hidden]{display:none;}'
+            + '#homePushHelp{margin:8px 0 0;font-size:0.88rem;line-height:1.4;color:var(--text-muted);}'
+            + '#homePushCompact{display:none;align-items:center;gap:6px;margin:0 0 8px;padding:6px 10px;min-height:36px;border-radius:999px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-family:inherit;font-size:0.8rem;font-weight:700;cursor:pointer;touch-action:manipulation;}'
+            + '#homePush.is-compact #homePushCompact{display:inline-flex;}'
+            + '#homePush.is-compact:not(.is-open) .home-push-bar,#homePush.is-compact:not(.is-open) #homePushHelp,#homePush.is-compact:not(.is-open) #homePushPanel{display:none!important;}'
+            + '#homePush.is-compact{margin:8px auto 8px;}'
+            + '@media (max-width:900px){#homePush.is-compact{margin-top:8px;padding:0 4px;}}';
+        document.head.appendChild(st);
+    }
+
+    function hasPushDecision(state) {
+        if (state === 'on') return true;
+        try {
+            if (localStorage.getItem('btc_home_push_decided') === '1') return true;
+        } catch (e) {}
+        return false;
+    }
+
+    function markPushDecision() {
+        try { localStorage.setItem('btc_home_push_decided', '1'); } catch (e) {}
+    }
+
+    function homeState(map) {
+        if (!signedIn() && !window._pushPreview) return 'guest';
+        if (iosNeedsInstall()) return 'install';
+        return masterMode(map);
+    }
+
+    function homeCopy(state) {
+        if (state === 'on') return ['\uD83D\uDD14', 'Notifications are on', 'Tap to turn off on this device'];
+        if (state === 'blocked') return ['\uD83D\uDD15', 'Notifications are blocked', 'Tap for how to allow them'];
+        if (state === 'unsupported') return ['\uD83D\uDD15', 'Notifications unavailable', 'This browser cannot show them'];
+        if (state === 'install') return ['\uD83D\uDD15', 'Get notifications on iPhone', 'Add Bitcoin Quest to your Home Screen first'];
+        return ['\uD83D\uDD15', 'Notifications are off', 'Tap to turn on. You pick which ones below.'];
+    }
+
+    function renderHomeInto(root, map) {
+        ensureHomeStyles();
+        var state = homeState(map);
+        var panelOpen = !!(document.getElementById('homePushPanel') && !document.getElementById('homePushPanel').hidden);
+        var compactOpen = root.classList.contains('is-open');
+        root.textContent = '';
+        if (state === 'blocked' || state === 'unsupported' || state === 'install') panelOpen = false;
+        if (state === 'guest') { root.hidden = true; root.classList.remove('is-compact', 'is-open'); return; }
+        root.hidden = false;
+        var compact = hasPushDecision(state);
+        if (compact) root.classList.add('is-compact');
+        else root.classList.remove('is-compact');
+        if (!compact) root.classList.remove('is-open');
+        else if (compactOpen) root.classList.add('is-open');
+        var compactBtn = el('button', '', '');
+        compactBtn.type = 'button';
+        compactBtn.id = 'homePushCompact';
+        compactBtn.setAttribute('aria-expanded', compact && compactOpen ? 'true' : 'false');
+        compactBtn.setAttribute('aria-controls', 'homePushPanel');
+        var compactCopy = homeCopy(state);
+        compactBtn.appendChild(el('span', '', compactCopy[0]));
+        compactBtn.appendChild(el('span', '', state === 'on' ? 'Notifications' : 'Notifications off'));
+        compactBtn.title = compactCopy[1] + '. ' + compactCopy[2];
+        compactBtn.setAttribute('aria-label', compactCopy[1] + '. Tap to open notification settings.');
+        compactBtn.addEventListener('click', function() {
+            root.classList.toggle('is-open');
+            compactBtn.setAttribute('aria-expanded', root.classList.contains('is-open') ? 'true' : 'false');
+        });
+        root.appendChild(compactBtn);
+        var bar = el('div', 'home-push-bar');
+        var copy = homeCopy(state);
+        var tog = el('button', state === 'on' ? 'on' : '');
+        tog.type = 'button';
+        tog.id = 'homePushToggle';
+        tog.setAttribute('aria-pressed', state === 'on' ? 'true' : 'false');
+        tog.title = state === 'on'
+            ? 'You get alerts for the types you picked, even when Bitcoin Quest is closed.'
+            : 'Get alerts for wins, peer gifts, messages, and more, even when Bitcoin Quest is closed.';
+        tog.appendChild(el('span', 'hp-ico', copy[0]));
+        var words = el('span', '');
+        words.appendChild(el('span', '', copy[1]));
+        words.appendChild(el('span', 'hp-sub', copy[2]));
+        tog.appendChild(words);
+        var help = el('p', '');
+        help.id = 'homePushHelp';
+        help.hidden = true;
+        tog.addEventListener('click', function() {
+            if (state === 'blocked') {
+                help.textContent = 'Your browser is blocking notifications. In Chrome or Edge, tap the lock icon by the address, set Notifications to Allow, then reload. In Firefox, tap the lock and clear the block.';
+                help.hidden = false;
+                return;
+            }
+            if (state === 'unsupported') {
+                help.textContent = 'This browser cannot show notifications. Try Chrome, Edge, Firefox, or the installed app.';
+                help.hidden = false;
+                return;
+            }
+            if (state === 'install') {
+                help.textContent = 'On iPhone and iPad, notifications only work from the Home Screen app (iOS 16.4 or newer). In Safari tap Share, then Add to Home Screen, then open Bitcoin Quest from that icon and tap this button again.';
+                help.hidden = false;
+                return;
+            }
+            if (window._pushPreview) {
+                window._pushPreviewPrefs = window._pushPreviewPrefs || {};
+                window._pushPreviewPrefs.master = !(window._pushPreviewPrefs.master === true);
+                markPushDecision();
+                window.renderHomePush();
+                return;
+            }
+            tog.disabled = true;
+            markPushDecision();
+            var job = state === 'on' ? disableThisDevice() : window.enablePushFromTap();
+            Promise.resolve(job).catch(function() {}).then(function() {
+                if (state === 'on') toast('Notifications off for this device');
+                window.renderNotificationSettings();
+            });
+        });
+        var choose = el('button', '', panelOpen ? 'Done' : 'Choose');
+        choose.type = 'button';
+        choose.id = 'homePushChoose';
+        choose.setAttribute('aria-expanded', panelOpen ? 'true' : 'false');
+        choose.setAttribute('aria-controls', 'homePushPanel');
+        choose.title = 'Pick which notifications you get';
+        bar.appendChild(tog);
+        bar.appendChild(choose);
+        root.appendChild(bar);
+        root.appendChild(help);
+        var panel = el('div', '');
+        panel.id = 'homePushPanel';
+        panel.hidden = !panelOpen;
+        var box = el('div', 'push-settings');
+        box.appendChild(el('p', 'push-status', state === 'on'
+            ? 'Choose what this account sends. Tap \u24D8 to see exactly what each one is.'
+            : 'Turn notifications on above, then choose what you want. Tap \u24D8 to see exactly what each one is.'));
+        CATS.forEach(function(row) {
+            var key = row[0];
+            var on = catChecked(map, key);
+            var line = el('div', 'push-row');
+            var c = el('div');
+            var head = el('b', '', row[1]);
+            head.appendChild(tipButton(key, 'home'));
+            c.appendChild(head);
+            c.appendChild(el('span', '', row[2]));
+            c.appendChild(tipText(key, 'home'));
+            var btn = el('button', 'push-switch' + (on ? ' on' : ''));
+            btn.type = 'button';
+            btn.setAttribute('data-home-push-cat', key);
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            btn.setAttribute('aria-label', row[1] + ' notifications');
+            btn.textContent = on ? 'On' : 'Off';
+            btn.addEventListener('click', function() {
+                btn.disabled = true;
+                savePref(key, !on).then(function() {
+                    if (!window._pushPreview && _cachedUser) {
+                        _cachedUser.notificationPrefs = _cachedUser.notificationPrefs || {};
+                        _cachedUser.notificationPrefs[key] = !on;
+                    }
+                    window.renderNotificationSettings();
+                });
+            });
+            line.appendChild(c);
+            line.appendChild(btn);
+            box.appendChild(line);
+        });
+        panel.appendChild(box);
+        root.appendChild(panel);
+        choose.addEventListener('click', function() {
+            markPushDecision();
+            panel.hidden = !panel.hidden;
+            choose.textContent = panel.hidden ? 'Choose' : 'Done';
+            choose.setAttribute('aria-expanded', panel.hidden ? 'false' : 'true');
+        });
+    }
+
+    function homeMount() {
+        var root = document.getElementById('homePush');
+        if (root) return root;
+        // Sit below the hero so the floating Quest / Invite pills
+        // (fixed near ~186-220px on phones) do not cover the bell.
+        var anchor = document.getElementById('homeHero')
+            || document.getElementById('homeGuestActions')
+            || document.getElementById('homeWalletStrip');
+        if (!anchor || !anchor.parentNode) return null;
+        root = document.createElement('div');
+        root.id = 'homePush';
+        root.hidden = true;
+        anchor.parentNode.insertBefore(root, anchor.nextSibling);
+        return root;
+    }
+
+    window.renderHomePush = function() {
+        var root = homeMount();
+        if (!root) return;
+        if (window._pushPreview) { renderHomeInto(root, window._pushPreviewPrefs || {}); return; }
+        renderHomeInto(root, (_cachedUser && _cachedUser.notificationPrefs) || {});
+        if (!signedIn()) return;
+        loadUser().then(function(user) {
+            var r = homeMount();
+            if (r) renderHomeInto(r, (user && user.notificationPrefs) || {});
+        });
+    };
+
     window.renderNotificationSettings = function() {
+        if (typeof window.renderHomePush === 'function') {
+            try { window.renderHomePush(); } catch (e) {}
+        }
         var root = document.getElementById('settings-notifications');
         if (!root) return;
         if (window._pushPreview) {

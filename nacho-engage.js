@@ -196,41 +196,72 @@ window.nachoTrivia = function() {
     return { trivia: t, index: trackKey };
 };
 
-window.showNachoTrivia = function() {
-    // ---- ANTI-INTERRUPTION SHIELD ----
-    if (window._nachoBusy) return false;
-
-    var result = nachoTrivia();
-    if (!result) return false;
-
-    var t = result.trivia;
+function renderNachoTrivia(t) {
     var bubble = document.getElementById('nacho-bubble');
     var textEl = document.getElementById('nacho-text');
-    if (!bubble || !textEl) return false;
+    if (!bubble || !textEl || !t) return false;
 
     if (typeof setPose === 'function') setPose('think');
 
-    // Mark as interactive trivia — only the X can dismiss it
     bubble.setAttribute('data-interactive', 'true');
     bubble.setAttribute('data-trivia', '1');
     window._nachoTriviaXClose = false;
+    window._btcNachoTriviaAnswered = false;
     if(typeof clearNachoBubbleTimeout==="function")clearNachoBubbleTimeout();
 
-    var html = '<div style="margin-bottom:8px;font-weight:700;color:var(--heading,#fff);font-size:0.9rem;">🧠 Quick Trivia! (+' + t.pts + ' pts)</div>' +
-        '<div style="color:var(--text,#eee);margin-bottom:10px;line-height:1.5;">' + t.q + '</div>';
+    var esc = (typeof escapeHtml === 'function') ? escapeHtml : function(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    };
+    var qText = esc(t.q);
+    var html = '<div style="margin-bottom:8px;font-weight:700;color:var(--heading,#fff);font-size:0.9rem;">🧠 Quick Trivia! (+' + Number(t.pts || 0) + ' pts)</div>' +
+        '<div style="color:var(--text,#eee);margin-bottom:10px;line-height:1.5;">' + qText + '</div>';
 
+    html += '<div id="nachoTriviaOptions">';
     for (var i = 0; i < t.options.length; i++) {
-        html += '<button onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="display:block;width:100%;padding:8px 12px;margin-bottom:4px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);font-size:0.8rem;cursor:pointer;font-family:inherit;text-align:left;transition:0.15s;">' + String.fromCharCode(65 + i) + '. ' + t.options[i] + '</button>';
+        html += '<button type="button" data-trivia-opt="' + i + '" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();nachoTriviaAnswer(' + i + ',' + t.correct + ',' + t.pts + ',this)" style="background:var(--card-bg,#1a1a2e);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);">' + String.fromCharCode(65 + i) + '. ' + esc(t.options[i]) + '</button>';
     }
+    html += '</div>';
+    html += '<button type="button" onmousedown="event.stopPropagation();" ontouchstart="event.stopPropagation();" onclick="event.stopPropagation();if(window.btcDismissNachoTrivia)window.btcDismissNachoTrivia(\'button\')" style="display:block;width:100%;min-height:44px;margin-top:8px;padding:8px 12px;background:transparent;border:2px solid #f7931a;border-radius:8px;color:#f7931a;font-size:0.85rem;font-weight:800;cursor:pointer;font-family:inherit;">Not now / Back</button>';
 
     textEl.innerHTML = html;
     bubble.classList.add('show');
     if(typeof clearNachoBubbleTimeout==="function")clearNachoBubbleTimeout();
+    if (!window._btcTriviaHistory && typeof history !== 'undefined' && history && typeof history.pushState === 'function') {
+        try {
+            history.pushState({ overlay: 'nacho-trivia' }, '', window.location ? window.location.href : '');
+            window._btcTriviaHistory = true;
+        } catch (e) {}
+    }
     return true;
+}
+
+window.showNachoTrivia = function() {
+    // ---- ANTI-INTERRUPTION SHIELD ----
+    if (window._nachoBusy) return false;
+    if (!window._btcQuestBypassBusy && typeof window.btcDeferQuestIfBusy === 'function') {
+        if (window.btcDeferQuestIfBusy(function() { window.showNachoTrivia(); }, 'nacho-trivia')) return false;
+    }
+
+    var result = nachoTrivia();
+    if (!result) return false;
+    window._btcNachoTriviaPending = result;
+    return renderNachoTrivia(result.trivia);
+};
+
+window._replayNachoTrivia = function(pending) {
+    if (!pending || !pending.trivia || window._btcNachoTriviaAnswered) return false;
+    if (!window._btcQuestBypassBusy && typeof window.btcDeferQuestIfBusy === 'function') {
+        if (window.btcDeferQuestIfBusy(function() { window._replayNachoTrivia(pending); }, 'nacho-trivia')) return false;
+    }
+    window._btcNachoTriviaPending = pending;
+    return renderNachoTrivia(pending.trivia);
 };
 
 window.nachoTriviaAnswer = function(selected, correct, pts, btn) {
-    var buttons = btn.parentElement.querySelectorAll('button');
+    window._btcNachoTriviaAnswered = true;
+    var box = btn.parentElement;
+    var buttons = box.querySelectorAll('button[data-trivia-opt]');
+    if (!buttons.length) buttons = box.querySelectorAll('button');
     for (var i = 0; i < buttons.length; i++) {
         buttons[i].disabled = true;
         buttons[i].style.cursor = 'default';
@@ -394,7 +425,7 @@ window.nachoPlaySound = function(type) {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (!nachoSoundEnabled) return;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);

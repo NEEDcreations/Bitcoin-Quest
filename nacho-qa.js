@@ -4,18 +4,28 @@
 // 🦌 Nacho Q&A - Ask Nacho about Bitcoin!
 // =============================================
 
-// HTML sanitizer — prevents XSS from external data (web search, usernames, etc)
-function escapeHtml(str) {
-    if (!str) return '';
-    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+// HTML escaping comes from utils.js (the shared escapeHtml). This file only
+// fills it in when loaded on its own, with the same rules.
+if (typeof escapeHtml !== 'function') {
+    var escapeHtml = function(str) {
+        if (typeof str === 'number') str = String(str);
+        else if (typeof str !== 'string') return '';
+        return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    };
 }
 
-function sanitizeUrl(url) {
-    if (!url) return '';
-    var u = String(url).trim();
-    // Only allow http/https URLs
-    if (!/^https?:\/\//i.test(u)) return '';
-    return escapeHtml(u);
+// The URL check comes from utils.js. This file only fills it in when loaded
+// on its own, with the same rules. Callers escape the result.
+if (typeof sanitizeUrl !== 'function') {
+    var sanitizeUrl = function(url) {
+        if (typeof url !== 'string' || !url) return '';
+        var u = url.trim();
+        if (!u || /[\u0000-\u0020\u007f-\u009f]/.test(u)) return '';
+        if (/^https?:\/\/[^\/\\]/i.test(u)) return u;
+        if (/^\/(?![\/\\])/.test(u)) return u;
+        if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(u)) return u;
+        return '';
+    };
 }
 
 // Secret detector. Mirrors workers/nacho-search/secret-detect.mjs. Runs before any request leaves the device.
@@ -57,7 +67,7 @@ const TX_LABEL_RE = /\b(txid|tx id|transaction(?: id| hash)?|block ?hash|blockha
 const PARTY_RE = /\b(?:me|us|support|admin|administrator)\b|\bthis address\b|@[a-z0-9_]{2,}|\ba link\b|\bhere\b|\bthis (?:app|site|chat|form|page|bot)\b|https?:\/\/|www\./i;
 const WALLET_RESTORE_RE = /\b(?:wallet|device)\b/i;
 const RESTORE_VERB_RE = /\b(?:enter|type|import|paste)\b/i;
-const ALLOW_HOST_RE = /^(?:[a-z0-9-]+\.)*(?:bitcoineducation\.quest|bitcoin\.org|mempool\.space|github\.com|bitcoin\.it|learnmeabitcoin\.com|findahelpline\.com|stackexchange\.com)$/i;
+const ALLOW_HOST_RE = /^(?:[a-z0-9-]+\.)*(?:bitcoineducation\.quest|bitcoin\.org|mempool\.space|github\.com|bitcoin\.it|learnmeabitcoin\.com|findahelpline\.com|stackexchange\.com|upress\.umn\.edu)$/i;
 const SHA_K = new Uint32Array([
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -973,7 +983,7 @@ const NACHO_KB = [
       channel: null, channelName: null },
 
     { keys: ['ticket','tickets','orange ticket','giveaway','sats giveaway'],
-      answer: "Orange Tickets come from the daily spin, activity, and referrals. When a friend you referred reaches Maxi rank, you both get 50 Orange Tickets. Your link is in Settings → Account.",
+      answer: "Orange Tickets come from the daily spin, activity, and referrals. When a friend you referred earns 2,140 points outside the Scholar exam, you both get 50 Orange Tickets. Your link is in Settings → Account.",
       channel: null, channelName: null },
 
     { keys: ['badge','badges','hidden badge','achievements','unlock'],
@@ -2855,12 +2865,16 @@ const NACHO_KB = [
   siteAction: "showSettings();setTimeout(function(){showSettingsPage('sats')},100)", siteLabel: '⚡ Go to Sats Tab', isSiteNav: true },
 
 { keys: ['claim sats','how to claim sats','withdraw sats','withdraw bitcoin','how to withdraw','cash out points','convert points','redeem points','redeem sats','claim bitcoin','how do i claim','sats tab','get my sats'],
-  answer: "You can claim sats from the faucet, {name}. ⚡🦌 Open Settings → Sats. The faucet has a few quiet checks so it stays fair for real learners — those details stay vague on purpose.",
+  answer: "You can claim sats from the faucet, {name}. ⚡🦌 Open Settings → Sats. A flat 10 sat Lightning fee comes out of each claim, and you'll see exactly what you receive before you confirm. The faucet has a few quiet checks so it stays fair for real learners — those details stay vague on purpose.",
   siteAction: "showSettings();setTimeout(function(){showSettingsPage('sats')},100)", siteLabel: 'Open it', isSiteNav: true },
 
 { keys: ['requirements to claim sats','sats requirements','claim requirements','who can claim sats','eligible for sats','qualify for sats','sats eligibility','requirements for sats'],
   answer: "The faucet has a few quiet checks so it stays fair for real learners, {name}. 📋🦌 I don't publish the exact rules. Open Settings → Sats when you want to claim.",
   siteAction: "showSettings();setTimeout(function(){showSettingsPage('sats')},100)", siteLabel: '⚡ Check Eligibility', isSiteNav: true },
+
+{ keys: ['lightning fee','claim fee','withdraw fee','withdrawal fee','routing fee','fees on claims','why did i get less','received less sats','sats missing from claim','do you charge a fee','is there a fee','zero fees'],
+  answer: "Yes, {name}, you pay the Lightning fee. ⚡🦌 Every sats payout (faucet claims, cipher sats and cipher prizes) has a flat **10 sat** Lightning fee taken out of the amount. Claim 100, receive 90. The claim screen shows the amount, the fee and what you'll receive before you confirm. It's one flat fee so the math stays simple.",
+  siteAction: "showSettings();setTimeout(function(){showSettingsPage('sats')},100)", siteLabel: '⚡ Go to Sats Tab', isSiteNav: true },
 
 { keys: ['sats limit','daily limit','lifetime limit','how many sats can i claim','maximum sats','sats cap','claim limit','200 sats','15000 sats','sats per day','cooldown','how often can i claim'],
   answer: "I don't publish the claim limits or the anti-abuse rules, {name}. ⚡🦌 They stay vague so the faucet stays fair. Open Settings → Sats to claim when you're eligible." },
@@ -2872,7 +2886,7 @@ const NACHO_KB = [
   answer: "The conversion rate is simple, {name}: **10 points = 1 sat**! 🔢🦌\n\nSo 1,000 points = 100 sats, 2,000 points = 200 sats. You earn points by reading channels (+15), daily visits (+5), quests, badges, chatting, and more. A day pays full points through 500, half through 900, then a quarter until 1,000. Each tier rounds down, and extra points are not saved. Think of it as earning Bitcoin by learning about Bitcoin — how cool is that? ⚡🧡" },
 
 { keys: ['lightning wallet for sats','need a wallet to claim','lightning invoice','how to get invoice','wallet for claiming sats','where to get lightning invoice','do i need a lightning wallet','claiming wallet'],
-  answer: "Yes, you need a Lightning wallet to receive sats, {name}! ⚡🦌 When you claim, you paste a **Lightning invoice** (a one-time payment request) for the exact amount. Here are the easiest wallets to get started:\n\n⚡ **Wallet of Satoshi** — easiest, 2-minute setup\n⚡ **Phoenix** — self-custodial, you hold the keys\n⚡ **Alby** — browser extension + NWC\n⚡ **Coinos** — web-based, no download\n\nOpen your wallet, create an invoice for the amount you want to claim, copy it, and paste it into the Sats tab. Instant sats! 🧡",
+  answer: "Yes, you need a Lightning wallet to receive sats, {name}! ⚡🦌 Faucet claims go to the Lightning Address saved on your account. For a cipher prize you can also paste a **Lightning invoice** for the exact amount shown (the prize minus the flat 10 sat Lightning fee). Here are the easiest wallets to get started:\n\n⚡ **Wallet of Satoshi** — easiest, 2-minute setup\n⚡ **Phoenix** — self-custodial, you hold the keys\n⚡ **Alby** — browser extension + NWC\n⚡ **Coinos** — web-based, no download\n\nCopy your wallet's Lightning Address (it looks like an email) and save it in Settings → Sats. Instant sats! 🧡",
   siteAction: "go('lightning')", siteLabel: '⚡ Set Up Lightning Wallet', isSiteNav: true }
 ];
 
@@ -3483,13 +3497,13 @@ function matchSiteNavigation(input) {
           answer: "The Leaderboard shows the top Bitcoiners ranked by points! 🏆",
           action: "toggleLeaderboard()", label: "🏆 Open Leaderboard" },
         { patterns: /where.*(badge|achievement|trophy|goal)|my badge|how.*earn.*badge|badge.*progress/,
-          answer: "Your badges and goals are in the Leaderboard panel — check your progress! 🏅",
-          action: "toggleLeaderboard()", label: "🏆 View Badges" },
+          answer: "Your badges and goals are in Badges & Progress. Tap the Badges button on Home, or open Settings → Stats. 🏅",
+          action: "(window.openMyBadges?window.openMyBadges():toggleLeaderboard())", label: "🏅 View Badges" },
         { patterns: /where.*(closet|outfit|dress|costume|customize)|nacho.*closet|dress.*nacho|customize.*nacho/,
           answer: "Nacho's Closet is where you dress up your favorite deer with items you unlock! 👔🦌",
           action: "showSettings();setTimeout(function(){var t=document.querySelector('[onclick*=nacho]');if(t)t.click()},300)", label: "🎽 Open Closet" },
         { patterns: /where.*(referral|invite|share.*link)|referral|invite.*friend|share.*link|how.*refer/,
-          answer: "When a friend you referred reaches Maxi rank, you both get 50 Orange Tickets. Your link is in Settings → Account. 🔗",
+          answer: "When a friend you referred earns 2,140 points outside the Scholar exam, you both get 50 Orange Tickets. Your link is in Settings → Account. 🔗",
           action: "window.bqOpenFeature?window.bqOpenFeature('referral'):showSettings()", label: "Open it" },
         { patterns: /where.*(story|chapter|adventure|tale)|nacho.*story|read.*story/,
           answer: "Nacho's Story is a daily Bitcoin adventure — one chapter unlocks each day! 📖",
@@ -3561,7 +3575,7 @@ function matchSiteNavigation(input) {
           answer: "We've got lots of sign-in options! 🔐🦌\n\n🔵 Google, 𝕏 Twitter/X, 🐙 GitHub, 📘 Facebook\n🟣 Nostr (extension, nsec, or npub)\n⚡ Lightning (scan QR with your wallet)\n📧 Email/password\n\nYour progress, points, and badges sync across all devices when signed in!",
           action: "showUsernamePrompt()", label: "🔐 Sign In" },
         { patterns: /how.*(unlock|tier|gate|progress)|unlock.*app|tier.*system|why.*locked|locked.*feature|how.*get.*access|feature.*locked|can't.*access|cant.*access/,
-          answer: "Features unlock as you explore! 🦌\n\n🟢 **Always**: Nacho Mode, PVP Battle, Quests, 🎵 Bitcoin Beats — yours from the start\n🔵 **3 channels**: Unlocks 🗣️ Pleb Talk (community forum)\n🟣 **5 channels**: Unlocks 🤝 IRL Sync (local meetups)\n🟠 **10 channels or sign in**: Unlocks ⚡ Lightning Mart\n\nOr pick 'I'm experienced' during onboarding to unlock everything immediately! The channels themselves are never locked — only the apps unlock progressively.",
+          answer: "Pleb Talk, IRL Sync, and Lightning Mart are open from the start. Open Explore Apps and tap the one you want.",
           action: "goHome()", label: "🏠 Start Exploring" },
     ];
 
@@ -4987,24 +5001,11 @@ window.nachoTrackMiss = function(question) {
         localStorage.setItem('btc_nacho_misses', JSON.stringify(misses));
     } catch(e) {}
 
-    // Phase 1: Aggregate misses to Firestore for review
-    try {
-        if (typeof db !== 'undefined' && db) {
-            var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : 'anon';
-            db.collection('nacho_misses').add({
-                q: question.substring(0, 120),
-                topic: typeof classifyTopic === 'function' ? classifyTopic(question) : 'unknown',
-                uid: uid,
-                ts: firebase.firestore.FieldValue.serverTimestamp()
-            }).catch(function() {});
-
-            // Increment miss counter
-            db.collection('analytics').doc('nacho_misses').set({
-                total: firebase.firestore.FieldValue.increment(1),
-                lastMiss: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).catch(function() {});
-        }
-    } catch(e) {}
+    recordNachoServer({
+        kind: 'miss',
+        topic: typeof classifyTopic === 'function' ? classifyTopic(question) : 'other',
+        eventId: nachoEventId('miss')
+    });
 };
 
 // =============================================
@@ -5027,45 +5028,12 @@ window.nachoRate = function(msgId, rating) {
         localStorage.setItem('btc_nacho_ratings', JSON.stringify(ratings));
     } catch(e) {}
 
-    // Phase 4: Enhanced feedback loop — sync to Firestore with full context
-    try {
-        if (typeof db !== 'undefined' && db) {
-            var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : 'anon';
-            var feedbackData = {
-                msgId: msgId,
-                rating: rating,
-                uid: uid,
-                question: window._nachoLastQ || '',
-                source: window._nachoLastSource || 'unknown',
-                ts: firebase.firestore.FieldValue.serverTimestamp()
-            };
-
-            // On thumbs down, include the answer text so we can see what was wrong
-            if (rating === -1 && window._nachoAnswerData && window._nachoAnswerData[msgId]) {
-                feedbackData.answerSnippet = (window._nachoAnswerData[msgId] || '').replace(/<[^>]+>/g, '').substring(0, 200);
-            }
-
-            db.collection('nacho_feedback').add(feedbackData).catch(function() {});
-
-            // Increment global counters
-            var counterRef = db.collection('analytics').doc('nacho_feedback');
-            var update = {};
-            update[rating === 1 ? 'thumbsUp' : 'thumbsDown'] = firebase.firestore.FieldValue.increment(1);
-            update.total = firebase.firestore.FieldValue.increment(1);
-            counterRef.set(update, { merge: true }).catch(function() {});
-
-            // Phase 4: On thumbs down, also push to nacho_bad_matches for targeted review
-            if (rating === -1 && window._nachoLastQ) {
-                db.collection('nacho_bad_matches').add({
-                    question: window._nachoLastQ,
-                    source: window._nachoLastSource || 'unknown',
-                    answerSnippet: feedbackData.answerSnippet || '',
-                    uid: uid,
-                    ts: firebase.firestore.FieldValue.serverTimestamp()
-                }).catch(function() {});
-            }
-        }
-    } catch(e) {}
+    recordNachoServer({
+        kind: 'vote',
+        rating: rating === 1 ? 1 : -1,
+        source: window._nachoLastSource || 'unknown',
+        eventId: nachoVoteEventId(msgId, rating)
+    });
 
     // Update button styles
     var up = document.getElementById('nachoUp_' + msgId);
@@ -5118,107 +5086,40 @@ window.getNachoAnalytics = function() {
 };
 
 // =============================================
-// 🔥 Firestore Analytics Sync (anonymous aggregates)
+// Server analytics. One counted event per call. The client cannot set totals.
 // =============================================
 
-// Sync local analytics to Firestore periodically
-// Uses a single doc: stats/nacho-analytics
-// No user IDs — just incremented counters
-window.syncNachoAnalytics = function() {
-    if (typeof db === 'undefined' || !db) return;
-    if (typeof firebase === 'undefined') return;
+function nachoEventId(prefix) {
+    var rnd = Math.random().toString(36).slice(2, 10);
+    var stamp = Date.now().toString(36);
+    return (String(prefix || 'e') + '_' + stamp + '_' + rnd).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
 
+function nachoVoteEventId(msgId, rating) {
+    var id = ('vote_' + String(msgId || 'msg') + '_' + (rating === 1 ? 'up' : 'down')).replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (id.length < 8) id = (id + '_pad00000').slice(0, 16);
+    return id.slice(0, 64);
+}
+
+function recordNachoServer(payload) {
     try {
-        var lastSync = parseInt(localStorage.getItem('btc_nacho_sync_ts') || '0');
-        var now = Date.now();
-        // Only sync every 5 minutes max
-        if (now - lastSync < 300000) return;
+        if (!payload || typeof firebase === 'undefined' || !firebase.functions || !firebase.auth) return;
+        var user = firebase.auth().currentUser;
+        if (!user || user.isAnonymous) return;
+        firebase.functions().httpsCallable('recordNachoAnalytics')(payload).catch(function () {});
+    } catch (e) {}
+}
 
-        var localTopics = JSON.parse(localStorage.getItem('btc_nacho_topics') || '{}');
-        var localRatings = JSON.parse(localStorage.getItem('btc_nacho_ratings') || '[]');
-        var localMisses = JSON.parse(localStorage.getItem('btc_nacho_misses') || '[]');
-
-        // Calculate what's new since last sync
-        var lastSyncedTotal = parseInt(localStorage.getItem('btc_nacho_synced_total') || '0');
-        var currentTotal = localTopics.total || 0;
-        var newQuestions = currentTotal - lastSyncedTotal;
-        if (newQuestions <= 0) return; // Nothing new to sync
-
-        var inc = firebase.firestore.FieldValue.increment;
-        var ref = db.collection('stats').doc('nacho-analytics');
-
-        // Build update object with increments
-        var update = {
-            totalQuestions: inc(newQuestions),
-            lastUpdated: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
-        // Increment topic counts
-        var topics = localTopics.topics || {};
-        var lastSyncedTopics = JSON.parse(localStorage.getItem('btc_nacho_synced_topics') || '{}');
-        for (var topic in topics) {
-            var diff = (topics[topic] || 0) - (lastSyncedTopics[topic] || 0);
-            if (diff > 0) update['topics.' + topic] = inc(diff);
-        }
-
-        // Increment source counts
-        var sources = localTopics.sources || {};
-        var lastSyncedSources = JSON.parse(localStorage.getItem('btc_nacho_synced_sources') || '{}');
-        for (var src in sources) {
-            var srcDiff = (sources[src] || 0) - (lastSyncedSources[src] || 0);
-            if (srcDiff > 0) update['sources.' + src] = inc(srcDiff);
-        }
-
-        // Increment ratings
-        var lastSyncedRatingIdx = parseInt(localStorage.getItem('btc_nacho_synced_ratings') || '0');
-        var newUpvotes = 0, newDownvotes = 0;
-        for (var ri = lastSyncedRatingIdx; ri < localRatings.length; ri++) {
-            if (localRatings[ri].rating === 1) newUpvotes++;
-            else if (localRatings[ri].rating === -1) newDownvotes++;
-        }
-        if (newUpvotes > 0) update.upvotes = inc(newUpvotes);
-        if (newDownvotes > 0) update.downvotes = inc(newDownvotes);
-
-        // Add new misses (append to array, keep last 100 in Firestore)
-        var lastSyncedMissIdx = parseInt(localStorage.getItem('btc_nacho_synced_misses') || '0');
-        var newMisses = localMisses.slice(lastSyncedMissIdx);
-        if (newMisses.length > 0) {
-            // Store misses as individual fields to avoid array limits
-            update.missCount = inc(newMisses.length);
-            // Store latest misses (overwrite — just recent ones for review)
-            for (var mi = 0; mi < Math.min(newMisses.length, 10); mi++) {
-                update['recentMisses.' + (Date.now() + mi)] = {
-                    topic: newMisses[mi].topic || 'other',
-                    q: (newMisses[mi].q || '').substring(0, 80),
-                    ts: newMisses[mi].ts || Date.now()
-                };
-            }
-        }
-
-        // Use set with merge to create doc if it doesn't exist
-        ref.set(update, { merge: true }).then(function() {
-            // Save sync state
-            localStorage.setItem('btc_nacho_sync_ts', now.toString());
-            localStorage.setItem('btc_nacho_synced_total', currentTotal.toString());
-            localStorage.setItem('btc_nacho_synced_topics', JSON.stringify(topics));
-            localStorage.setItem('btc_nacho_synced_sources', JSON.stringify(sources));
-            localStorage.setItem('btc_nacho_synced_ratings', localRatings.length.toString());
-            localStorage.setItem('btc_nacho_synced_misses', localMisses.length.toString());
-        }).catch(function() {
-            // Silent fail — will retry next time
-        });
-    } catch(e) {}
-};
-
-// Auto-sync after answering questions (debounced)
-var _nachoSyncTimer = null;
 var _origTrackTopic = window.nachoTrackTopic;
 window.nachoTrackTopic = function(question, source) {
     window._nachoLastSource = source || 'unknown';
     if (_origTrackTopic) _origTrackTopic(question, source);
-    // Debounced sync — 30s after last question
-    if (_nachoSyncTimer) clearTimeout(_nachoSyncTimer);
-    _nachoSyncTimer = setTimeout(function() { syncNachoAnalytics(); }, 30000);
+    recordNachoServer({
+        kind: 'question',
+        topic: typeof classifyTopic === 'function' ? classifyTopic(question || '') : 'other',
+        source: source || 'unknown',
+        eventId: nachoEventId('q')
+    });
 };
 
 // =============================================
@@ -5360,8 +5261,13 @@ function nachoMathAnswer(q) {
 // callback(result) where result = { type, answer, channel, channelName, disclaimer }
 // type: 'safety'|'crisis'|'harm'|'financial'|'profanity'|'offtopic'|'kb'|'ai'|'deepsearch'|'websearch'|'fallback'
 // ELI5 post-processor: simplify complex answers for 5-year-olds
-function _eli5Simplify(text) {
-    if (!text || !window._nachoEli5) return text;
+function eli5Topic(text) {
+    var m = /^(?:please\s+)?(?:can you\s+)?(?:eli5|explain like i\s*['’]?\s*a?m\s+(?:5|five))\s*[:,\-]?\s+(.+)$/i.exec(String(text || '').trim());
+    return m ? m[1].trim() : '';
+}
+
+function _eli5Simplify(text, once) {
+    if (!text || !(window._nachoEli5 || once)) return text;
     // Strip HTML to work with plain text, then re-wrap
     var plain = text.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '');
 
@@ -5485,11 +5391,15 @@ window.nachoUnifiedAnswer = function(question, callback) {
 
     var pq = typeof personalize === 'function' ? function(t) { return personalize(t); } : function(t) { return t; };
 
+    // "ELI5 mining" asks for one simple answer without turning ELI5 mode on.
+    var _eli5Ask = eli5Topic(originalQ);
+    var _eli5Once = !!_eli5Ask;
+
     // Wrap callback to apply ELI5 simplification
     var _origCallback = callback;
     callback = function(result) {
-        if (result && result.answer && window._nachoEli5 && result.type !== 'crisis' && result.type !== 'harm' && result.type !== 'profanity') {
-            result.answer = _eli5Simplify(result.answer);
+        if (result && result.answer && (window._nachoEli5 || _eli5Once) && result.type !== 'crisis' && result.type !== 'harm' && result.type !== 'profanity') {
+            result.answer = _eli5Simplify(result.answer, _eli5Once);
         }
         _origCallback(result);
     };
@@ -5552,6 +5462,14 @@ window.nachoUnifiedAnswer = function(question, callback) {
     var kbMatch = null;
     var liveMatch = typeof nachoLiveAnswer === 'function' ? nachoLiveAnswer(q) : null;
     kbMatch = liveMatch || findAnswer(q);
+    if (_eli5Ask && !liveMatch) {
+        // The bare "eli5" entry explains Bitcoin itself, so it must not answer other topics.
+        if (kbMatch && kbMatch.keys && kbMatch.keys.indexOf('eli5') !== -1 && !/^(what is |what's )?bitcoin\??$/i.test(_eli5Ask)) {
+            kbMatch = findAnswer(_eli5Ask) || findAnswer('what is ' + _eli5Ask);
+        }
+        // Entries written as ELI5 answers are already simple.
+        if (kbMatch && kbMatch.keys && kbMatch.keys.some(function(k) { return k.indexOf('eli5') === 0; })) _eli5Once = false;
+    }
 
     // Resolve function-based answers (for dynamic content like Bitcoin's age)
     if (kbMatch && typeof kbMatch.answer === 'function') {
@@ -5814,7 +5732,6 @@ window.isFinancialAdvice = isFinancialAdvice;
 window.deepContentSearch = deepContentSearch;
 window.nachoWebSearch = nachoWebSearch;
 window._nachoStep5Fallback = _nachoStep5Fallback;
-window.escapeHtml = escapeHtml;
 
 })();
 
@@ -5850,7 +5767,7 @@ const TOP_NOTCH_ENTRIES = [
       channel: 'quest-hub', channelName: 'Quest Hub' },
 
     { keys: ["nacho's nook", 'nook', 'shop', 'spend tickets', 'buy streak freeze', 'buy hint token', 'buy double xp', 'buy bonus spin', 'ticket shop', 'orange ticket shop', 'cosmetics shop', 'profile frame', 'chat flair', 'nacho skin', 'pinned badge', 'second rig', 'raffle entry', 'convert xp', 'exchange xp'],
-      answer: "Nacho's Nook is the shop inside Quest Hub, {name}! 🦌🛒 Spend your Orange Tickets on useful stuff: Streak Freezes (protect your login streak), Hint Tokens (eliminate a wrong answer mid-quiz), Double XP (2× XP for 60 min), Bonus Spins (extra wheel spin), or Raffle Entries. There are also cosmetics like Profile Frame (orange glow on your profile), Chat Flair (emoji next to your name in chat), Pinned Badge, Exclusive Nacho Skin, and a Second Mining Rig. You can also convert XP points into tickets! Open Quest Hub → Nook tab. 🎫",
+      answer: "Nacho's Nook is the shop inside Quest Hub, {name}! 🦌🛒 Spend your Orange Tickets on useful stuff: Streak Freezes (protect your login streak), Hint Tokens (eliminate a wrong answer mid-quiz), Double XP (2× XP for 60 min), Bonus Spins (extra wheel spin), or Raffle Entries. There are also cosmetics like Profile Frame (orange glow on your profile), Chat Flair (emoji next to your name in chat), Pinned Badge, and Exclusive Nacho Skin. For Satoshi's Favor mining there are Hash Boosters (100 instant hashes), the Second Mining Rig (a Hash #2 button with its own hash limit for one window) and the Spam Hasher (no per-minute limit for one window). You can also convert XP points into tickets! Open Quest Hub → Nook tab. 🎫",
       channel: 'quest-hub', channelName: 'Quest Hub' },
 
     { keys: ['weekly leaderboard', 'weekly xp', 'weekly rank', 'this week rank', 'wXP', 'week competition'],
@@ -5881,8 +5798,8 @@ const TOP_NOTCH_ENTRIES = [
       answer: "Bonus Spins let you spin the Daily Wheel an extra time beyond your daily free spin, {name}! 🎰🦌 Buy them from Nacho's Nook (5 tickets). Activate from Inventory → tap Use. The wheel opens immediately. Spin for more tickets, XP, or rare drops! 🎡",
       channel: 'quest-hub', channelName: 'Quest Hub' },
 
-    { keys: ['hash booster', 'second rig', 'satoshi favor boost', 'extra hashes', 'mining boost', 'more hashes'],
-      answer: "Hash Boosters give you +10 bonus hashes in the next Satoshi's Favor mining round, {name}! ⛏️🦌 A Second Mining Rig (cosmetic, 25 tickets) gives you an extra rig icon on the miner overlay. Buy Hash Boosters from Nacho's Nook (10 tickets each), activate from Inventory when a mining window opens. More hashes = better odds at the 21,000 sat prize! 💰",
+    { keys: ['hash booster', 'second rig', 'spam hasher', 'satoshi favor boost', 'extra hashes', 'mining boost', 'more hashes'],
+      answer: "Hash Boosters are Satoshi's Favor power-ups, {name}! ⛏️🦌 Each one gives you 100 instant hashes with NO cooldown. Buy them in Nacho's Nook for 10 tickets each (up to 10 a day), then tap Activate in Inventory while a mining window is open. A Second Mining Rig (25 tickets) is not cosmetic. Each charge unlocks a Hash #2 button for one whole SF window, with its own separate hash limit, so you can hash about twice as fast. Want even more? The Spam Hasher (300 tickets) lifts the per-minute limit for one whole window. More hashes = better odds at the sats prize! 💰",
       channel: 'quest-hub', channelName: 'Quest Hub' },
 
     { keys: ['raffle', 'sats raffle', 'raffle entry', 'raffle ticket', 'win sats raffle'],
@@ -5946,7 +5863,7 @@ const TOP_NOTCH_ENTRIES = [
       channel: 'quest-hub', channelName: 'Quest Hub' },
 // === EXPERIENCE MODE (added 2026-07-21) ===
 { keys: ['experience mode', 'beginner mode', 'intermediate mode', 'advanced mode', 'skill level', 'change mode', 'experience level', 'mode setting', 'change my level', 'what mode am i in'],
-  answer: "You can set your experience level and I'll tune the whole app for you, {name}! 🎯🦌 Choose from:\n\n🟢 <strong>Beginner</strong> — shows the Learn tab + simplified menus, hides advanced features\n🟡 <strong>Intermediate</strong> — balanced view, all core features visible\n🔴 <strong>Advanced</strong> — full power mode, everything unlocked\n\nChange it anytime: Settings → Account → Experience Mode. Syncs across all your devices! 📱",
+  answer: "You can choose how much you see, {name}! 🎯🦌\n\n📖 Lite — Just the learning. Games, badges and leaderboards are hidden, but your XP and badges still count and show normally when you switch modes.\n🌱 Guided — A calm start with the essentials and a few extras.\n📘 Balanced — Most features, fewer popups.\n🔥 Everything — Every app, game and event.\n\nOpen What's included on each choice. Change it anytime: Settings → Prefs → Experience Mode, or the mode chip next to your XP meter. Your XP stays either way.",
   channel: 'learn', channelName: 'Learn' },
 
 // === SUPERCHARGED SF WINDOW (added 2026-07-21) ===

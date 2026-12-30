@@ -26,6 +26,18 @@ function _predBadgeCounts() {
     };
 }
 
+// Server-confirmed received tips only (users.tipsReceived, incremented in
+// tipService after a paid tip is credited). Do not read localStorage: that
+// counter used to increment on type=tip notifications, which can be client-
+// written invoices or attempts, and can fire again on unread backlog.
+function tipsReceivedCount() {
+    var u = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (!u || u.tipsReceived == null || u.tipsReceived === '') return 0;
+    var n = parseInt(u.tipsReceived, 10);
+    return (isFinite(n) && n > 0) ? n : 0;
+}
+window.tipsReceivedCount = tipsReceivedCount;
+
 const BADGE_DEFS = [
     // ---- Ghost Mode & Onboarding Badges ----
     { id: 'ghost_mode', name: 'Ghost Mode', emoji: '👻', desc: 'Exploring the Archive anonymously — your progress is at risk!', check: () => (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.isAnonymous), pts: 0, hidden: false },
@@ -126,11 +138,11 @@ const BADGE_DEFS = [
     { id: 'producer_10', name: 'Discographer', emoji: '💿', desc: 'Uploaded 10 songs to Bitcoin Beats', check: () => parseInt(localStorage.getItem('btc_beats_uploads') || '0') >= 10, pts: 100 },
 
     // ---- PVP Badges ----
-    { id: 'pvp_first', name: 'First Blood', emoji: '🩸', desc: 'Won your first PVP battle', check: () => parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= 1, pts: 25 },
-    { id: 'pvp_5', name: 'Contender', emoji: '🥊', desc: 'Won 5 PVP battles', check: () => parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= 5, pts: 50 },
-    { id: 'pvp_25', name: 'Gladiator', emoji: '🏟️', desc: 'Won 25 PVP battles', check: () => parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= 25, pts: 100 },
-    { id: 'pvp_50', name: 'Champion', emoji: '🏆', desc: 'Won 50 PVP battles', check: () => parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= 50, pts: 200 },
-    { id: 'pvp_100', name: 'PVP Legend', emoji: '🥇', desc: 'Won 100 PVP battles', check: () => parseInt(localStorage.getItem('btc_pvp_wins') || '0') >= 100, pts: 1000 },
+    { id: 'pvp_first', name: 'First Blood', emoji: '🩸', desc: 'Won your first PVP battle', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 1), pts: 25 },
+    { id: 'pvp_5', name: 'Contender', emoji: '🥊', desc: 'Won 5 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 5), pts: 50 },
+    { id: 'pvp_25', name: 'Gladiator', emoji: '🏟️', desc: 'Won 25 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 25), pts: 100 },
+    { id: 'pvp_50', name: 'Champion', emoji: '🏆', desc: 'Won 50 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 50), pts: 200 },
+    { id: 'pvp_100', name: 'PVP Legend', emoji: '🥇', desc: 'Won 100 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 100), pts: 1000 },
 
     // ---- Forum Badges ----
     { id: 'forum_5', name: 'Voice of the People', emoji: '📣', desc: 'Made 5 forum posts', check: () => parseInt(localStorage.getItem('btc_forum_post_count') || '0') >= 5, pts: 25 },
@@ -161,6 +173,8 @@ const BADGE_DEFS = [
     { id: 'lightning_setup', name: 'Lightning Rod', emoji: '⚡', desc: 'Set up a Lightning wallet or added a Lightning address', check: () => localStorage.getItem('btc_lightning_setup') === 'true', pts: 100 },
     { id: 'global_citizen', name: 'Global Citizen', emoji: '🌍', desc: 'Added your country to your profile — representing Bitcoin worldwide', check: () => typeof currentUser !== 'undefined' && currentUser && !!(currentUser.country), pts: 100 },
     { id: 'bio_author', name: 'Got Something to Say', emoji: '✍️', desc: 'Added a bio to your profile', check: () => typeof currentUser !== 'undefined' && currentUser && !!(currentUser.bio && currentUser.bio.trim().length > 0), pts: 50 },
+    // Was never asked for (no client def), so nobody held it. The server checks the same rule.
+    { id: 'profile_complete', name: 'Filled In', emoji: '🪪', desc: 'Added a username, bio, and country', check: () => typeof currentUser !== 'undefined' && currentUser && typeof currentUser.username === 'string' && currentUser.username.length >= 3 && !!(currentUser.bio && currentUser.bio.trim().length > 0) && typeof currentUser.country === 'string' && currentUser.country.length >= 2, pts: 25 },
     { id: 'lightning_address_set', name: 'Zap Me', emoji: '⚡', desc: 'Added a Lightning Address to your profile', check: () => typeof currentUser !== 'undefined' && currentUser && !!(currentUser.lightningAddress || currentUser.lightning), pts: 75 },
 
     // ---- Profile Explorer Badges (viewing other users' profiles) ----
@@ -181,15 +195,15 @@ const BADGE_DEFS = [
     { id: 'tip_first', name: 'First Tip', emoji: '💸', desc: 'Sent your first Lightning tip', check: () => parseInt(localStorage.getItem('btc_tips_sent') || '0') >= 1, pts: 25 },
     { id: 'tip_10', name: 'Generous Pleb', emoji: '💛', desc: 'Tipped 10 times', check: () => parseInt(localStorage.getItem('btc_tips_sent') || '0') >= 10, pts: 75 },
     { id: 'tip_whale', name: 'Whale Tipper', emoji: '🐳', desc: 'Tipped 1,000+ sats total', check: () => parseInt(localStorage.getItem('btc_tips_total_sats') || '0') >= 1000, pts: 150 },
-    { id: 'tip_magnet', name: 'Tip Magnet', emoji: '🧲', desc: 'Received 10 tips from others', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 10, pts: 100 },
+    { id: 'tip_magnet', name: 'Tip Magnet', emoji: '🧲', desc: 'Received 10 tips from others', check: () => tipsReceivedCount() >= 10, pts: 100 },
 
     // ---- Referral Badges ----
-    { id: 'referral_1',   name: 'First Referral',    emoji: '🔗', desc: 'Referred 1 friend who reached Maxi rank',   check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 1,   pts: 50 },
-    { id: 'referral_5',   name: 'Connector',          emoji: '🤝', desc: 'Referred 5 friends who reached Maxi rank',  check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 5,   pts: 100 },
-    { id: 'referral_10',  name: 'Network Effect',     emoji: '🌐', desc: 'Referred 10 friends to Bitcoin education', check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 10,  pts: 200 },
-    { id: 'referral_25',  name: 'Orange Pill Machine', emoji: '💊', desc: 'Orange-pilled 25 people via your link',    check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 25,  pts: 500 },
-    { id: 'referral_50',  name: 'Super Spreader',     emoji: '📡', desc: 'Referred 50 people — legend status',       check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 50,  pts: 1000 },
-    { id: 'referral_100', name: 'Viral Plebian',       emoji: '👑', desc: 'Referred 100 people — you are the movement', check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralCount || 0) >= 100, pts: 2500 },
+    { id: 'referral_1',   name: 'Meetup Regular',    emoji: '🍻', desc: '1 friend you invited reached Maxi rank',   check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 1,   pts: 10 },
+    { id: 'referral_5',   name: 'Connector',          emoji: '🤝', desc: 'Earlier badge for 5 paid referrals. No longer awarded.',  check: () => false,   pts: 0 },
+    { id: 'referral_10',  name: 'Meetup Organizer',     emoji: '📋', desc: '10 friends you invited reached Maxi rank', check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 10,  pts: 50 },
+    { id: 'referral_25',  name: 'Conference Speaker', emoji: '🎤', desc: '25 friends you invited reached Maxi rank',    check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 25,  pts: 150 },
+    { id: 'referral_50',  name: 'Conference Host',     emoji: '🏟️', desc: '50 friends you invited reached Maxi rank',       check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 50,  pts: 500 },
+    { id: 'referral_100', name: 'Keynote Legend',       emoji: '🏆', desc: '100 friends you invited reached Maxi rank', check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.referralMaxiCount || 0) >= 100, pts: 2000 },
     { id: 'referred',     name: 'Referred Friend',    emoji: '🫂', desc: 'Joined Bitcoin Education Archive via a referral link', check: () => typeof currentUser !== 'undefined' && currentUser && !!(currentUser.referredBy), pts: 25 },
     { id: 'first_peer',        name: 'First Peer',       emoji: '🧡', desc: 'Connected with your first peer on the Bitcoin Education Archive', check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.peerCount || 0) >= 1,   pts: 50 },
     { id: 'peer_network_10',   name: 'Node Runner',       emoji: '🕸️', desc: 'Built a peer network of 10 people',                                 check: () => typeof currentUser !== 'undefined' && currentUser && (currentUser.peerCount || 0) >= 10,  pts: 200 },
@@ -207,6 +221,26 @@ const BADGE_DEFS = [
 
     // ---- Spin Wheel Badges ----
     { id: 'spin_30', name: 'Lucky Spinner', emoji: '🎰', desc: 'Spun the wheel 30 days total', check: () => parseInt(localStorage.getItem('btc_spin_count') || '0') >= 30, pts: 75 },
+
+    // BIP Breakthrough collectibles (server-awarded via dailySpin; one per BIP)
+    { id: 'bip_360', name: 'BIP-360 P2MR', emoji: '🛡️', desc: 'Merged BIP-360: Pay-to-Merkle-Root (quantum-resistant script path)', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_119', name: 'BIP-119 CTV', emoji: '📋', desc: 'Merged BIP-119: OP_CHECKTEMPLATEVERIFY covenants', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_347', name: 'BIP-347 OP_CAT', emoji: '🐱', desc: 'Merged BIP-347: OP_CAT for covenants and contracts', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_118', name: 'BIP-118 ANYPREVOUT', emoji: '🔗', desc: 'Merged BIP-118: SIGHASH_ANYPREVOUT for eltoo', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_352', name: 'BIP-352 Silent Payments', emoji: '🤫', desc: 'Merged BIP-352: Silent Payments', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_348', name: 'BIP-348 CSFS', emoji: '✍️', desc: 'Merged BIP-348: OP_CHECKSIGFROMSTACK', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_349', name: 'BIP-349 INTERNALKEY', emoji: '🔑', desc: 'Merged BIP-349: OP_INTERNALKEY', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_443', name: 'BIP-443 CCV', emoji: '📦', desc: 'Merged BIP-443: OP_CHECKCONTRACTVERIFY', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_353', name: 'BIP-353 DNS Payments', emoji: '🌐', desc: 'Merged BIP-353: DNS Payment Instructions', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_324', name: 'BIP-324 P2Pv2', emoji: '🔐', desc: 'Merged BIP-324: encrypted P2P transport', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_85', name: 'BIP-85 Entropy', emoji: '🌱', desc: 'Merged BIP-85: deterministic entropy from BIP32', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'race_10k_finisher', name: 'Ran the Race', emoji: '🏁', desc: 'Contributed to a faction in a race to 10,000', check: () => false, pts: 50, hidden: false, serverOnly: true },
+    { id: 'race_champion_hornets', name: 'Hive Mind Champion', emoji: '🐝', desc: 'Cyber Hornets won the race to 10,000 and you helped', check: () => false, pts: 150, hidden: false, serverOnly: true },
+    { id: 'race_champion_badgers', name: "Honey Badger Don't Care Champion", emoji: '🦡', desc: 'Honey Badgers won the race to 10,000 and you helped', check: () => false, pts: 150, hidden: false, serverOnly: true },
+    { id: 'race_still_buzzing', name: 'Still Buzzing', emoji: '🐝', desc: 'Cyber Hornets fought to the finish in a race to 10,000. Still buzzing.', check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'race_badger_dont_quit', name: "Badger Don't Quit", emoji: '🦡', desc: "Honey Badgers fought to the finish in a race to 10,000. Badger don't quit.", check: () => false, pts: 75, hidden: false, serverOnly: true },
+    { id: 'bip_86', name: 'BIP-86 P2TR Keys', emoji: '🪙', desc: 'Merged BIP-86: single-key P2TR derivation', check: () => false, pts: 75, hidden: false, serverOnly: true },
+
     { id: 'spin_streak_7', name: 'Spin Streak', emoji: '🎡', desc: 'Spun 7 days in a row', check: () => parseInt(localStorage.getItem('btc_spin_streak') || '0') >= 7, pts: 50 },
     { id: 'spin_jackpot', name: 'Jackpot Winner', emoji: '🌟', desc: 'Hit the RARE drop on the spin wheel', check: () => localStorage.getItem('btc_spin_hit_rare') === 'true', pts: 100 },
 
@@ -297,8 +331,8 @@ const BADGE_DEFS = [
     { id: 'react_5', name: 'Reactor', emoji: '⚡', desc: 'Reacted to 5 messages in Global Chat', check: () => parseInt(localStorage.getItem('btc_chat_reactions') || '0') >= 5, pts: 10 },
     { id: 'react_200', name: 'Emoji Sensei', emoji: '🧘', desc: 'Reacted to 200 messages in Global Chat', check: () => parseInt(localStorage.getItem('btc_chat_reactions') || '0') >= 200, pts: 150 },
     { id: 'tip_sats_10k', name: 'Sat Slinger', emoji: '💰', desc: 'Tipped 10,000+ sats total', check: () => parseInt(localStorage.getItem('btc_tips_total_sats') || '0') >= 10000, pts: 300 },
-    { id: 'tip_received_1', name: 'Tip Received', emoji: '🎁', desc: 'Received your first tip from another user', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 1, pts: 20 },
-    { id: 'tip_received_50', name: 'Community Darling', emoji: '🌟', desc: 'Received 50 tips from others', check: () => parseInt(localStorage.getItem('btc_tips_received') || '0') >= 50, pts: 500 },
+    { id: 'tip_received_1', name: 'Tip Received', emoji: '🎁', desc: 'Received your first tip from another user', check: () => tipsReceivedCount() >= 1, pts: 20 },
+    { id: 'tip_received_50', name: 'Community Darling', emoji: '🌟', desc: 'Received 50 tips from others', check: () => tipsReceivedCount() >= 50, pts: 500 },
 
     // ---- Price Predictions ----
     { id: 'predict_10', name: 'Market Watcher', emoji: '📊', desc: 'Made 10 price predictions', check: () => _predBadgeCounts().total >= 10, pts: 25 },
@@ -403,11 +437,11 @@ const BADGE_DEFS = [
     { id: 'trail_revisit',   name: 'Back for More',   emoji: '🔁', desc: 'Retook a trail you already passed',      check: () => parseInt(localStorage.getItem('btc_trail_retakes') || '0') >= 1, pts: 30 },
 
     // ---- PVP: played count + win streak ----
-    { id: 'pvp_played_1',     name: 'Challenger',     emoji: '🥋', desc: 'Played your first PVP battle',           check: () => (parseInt(localStorage.getItem('btc_pvp_wins') || '0') + parseInt(localStorage.getItem('btc_pvp_losses') || '0')) >= 1,  pts: 10 },
-    { id: 'pvp_played_10',    name: 'Battle Tested',   emoji: '🪖', desc: 'Played 10 PVP battles',                  check: () => (parseInt(localStorage.getItem('btc_pvp_wins') || '0') + parseInt(localStorage.getItem('btc_pvp_losses') || '0')) >= 10, pts: 25 },
-    { id: 'pvp_played_50',    name: 'Battle Hardened', emoji: '⚔️', desc: 'Played 50 PVP battles',                  check: () => (parseInt(localStorage.getItem('btc_pvp_wins') || '0') + parseInt(localStorage.getItem('btc_pvp_losses') || '0')) >= 50, pts: 75 },
-    { id: 'pvp_win_streak_3', name: 'Hot Streak',      emoji: '🔥', desc: 'Won 3 PVP battles in a row',              check: () => parseInt(localStorage.getItem('btc_pvp_win_streak') || '0') >= 3, pts: 75 },
-    { id: 'pvp_win_streak_5', name: 'Unstoppable',     emoji: '💥', desc: 'Won 5 PVP battles in a row',              check: () => parseInt(localStorage.getItem('btc_pvp_win_streak') || '0') >= 5, pts: 150 },
+    { id: 'pvp_played_1',     name: 'Challenger',     emoji: '🥋', desc: 'Played your first PVP battle',           check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 1)),  pts: 10 },
+    { id: 'pvp_played_10',    name: 'Battle Tested',   emoji: '🪖', desc: 'Played 10 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 10)), pts: 25 },
+    { id: 'pvp_played_50',    name: 'Battle Hardened', emoji: '⚔️', desc: 'Played 50 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 50)), pts: 75 },
+    { id: 'pvp_win_streak_3', name: 'Hot Streak',      emoji: '🔥', desc: 'Won 3 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpBestStreak || 0) >= 3), pts: 75 },
+    { id: 'pvp_win_streak_5', name: 'Unstoppable',     emoji: '💥', desc: 'Won 5 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpBestStreak || 0) >= 5), pts: 150 },
 
     // ---- Music: play tiers + comments ----
     { id: 'beats_100_plays',  name: 'Music Lover',    emoji: '🎵', desc: 'Played 100 tracks on Bitcoin Beats',      check: () => parseInt(localStorage.getItem('btc_beats_play_count') || '0') >= 100, pts: 50 },
@@ -623,6 +657,11 @@ const TITLE_DEFS = [
     { id: 'trifecta_god_t',      title: 'Trifecta God',           emoji: '🌞', requiredBadge: 'set_trifecta_complete', flavor: 'The Trifecta Set complete. Daily discipline personified.' },
     { id: 'irl_set_t',           title: 'IRL Champion',           emoji: '🏟️', requiredBadge: 'set_irl_complete',     flavor: 'The IRL Set complete. Bitcoin isn\'t just on a screen.' },
     { id: 'spin_set_t',          title: 'Wheel of Fortune',       emoji: '🎰', requiredBadge: 'set_spin_complete',     flavor: 'The Spin Set complete. Fortune favored you enough.' },
+    { id: 'hive_mind_champion', title: 'Hive Mind Champion', emoji: '🐝', requiredBadge: 'race_champion_hornets', flavor: 'The swarm reached 10,000 first. Bzzzt.' },
+    { id: 'honey_badger_champion', title: "Honey Badger Don't Care Champion", emoji: '🦡', requiredBadge: 'race_champion_badgers', flavor: "Won the race to 10,000. Honey badger still don't care." },
+    { id: 'still_buzzing', title: 'Still Buzzing', emoji: '🐝', requiredBadge: 'race_still_buzzing', flavor: 'Lost the race. Still buzzing. Rematch.' },
+    { id: 'badger_dont_quit', title: "Badger Don't Quit", emoji: '🦡', requiredBadge: 'race_badger_dont_quit', flavor: "Lost the race. Badger don't quit." },
+    { id: 'core_contributor', name: 'Core Contributor', title: 'Core Contributor', emoji: '🔧', requiredBadge: null, desc: 'Merged this week\'s BIP after 7 daily spins', flavor: 'Merged this week\'s BIP after 7 daily spins. Bit Devs energy.' },
     { id: 'pow_set_t',           title: 'Proof of Walker',        emoji: '👟', requiredBadge: 'set_pow_complete',      flavor: 'The Proof of Walk Set complete. Every step counted.' },
 
     // ── Chat ──
@@ -694,6 +733,25 @@ const TITLE_DEFS = [
 
 let earnedBadges = new Set();
 let badgeCheckInterval = null;
+// Collection titles and the BIP Core Contributor title are listed after the
+// badge titles. The server (titleFlair callable) decides which ones a player holds.
+(function() {
+    var defs = (typeof window !== 'undefined' && Array.isArray(window.BADGE_COLLECTION_DEFS)) ? window.BADGE_COLLECTION_DEFS : [];
+    defs.forEach(function(col) {
+        if (!col || !col.title || !col.title.id) return;
+        if (TITLE_DEFS.some(function(t) { return t.id === col.title.id; })) return;
+        TITLE_DEFS.push({ id: col.title.id, title: col.title.title, emoji: col.title.emoji, requiredBadge: col.bonusId, flavor: col.title.flavor || '', collectionId: col.id, collectionName: col.name, flair: col.flair || '' });
+    });
+    if (!TITLE_DEFS.some(function(t) { return t.id === 'core_contributor'; })) {
+        TITLE_DEFS.push({ id: 'core_contributor', title: 'Core Contributor', emoji: '🔧', requiredBadge: null, flavor: 'Merged this week\'s BIP after 7 daily spins. Bit Devs energy.' });
+    }
+    if (typeof window !== 'undefined') window.TITLE_DEFS = TITLE_DEFS;
+})();
+
+// Nook Chat Flair options. Collection flair is listed on each collection.
+var CHAT_FLAIR_NOOK = ['🔥', '⚡', '🦌', '🧡', '💎', '👑', '🎯', '⛏️', '🟠'];
+if (typeof window !== 'undefined') window.CHAT_FLAIR_NOOK = CHAT_FLAIR_NOOK;
+
 // Session-scoped toast guard: prevents re-toasting badges whose CF award is rolled back.
 // earnedBadges rolls back on CF rejection so the badge can retry next session,
 // but the toast must NOT fire again every 30s while the local condition stays true.
@@ -899,31 +957,45 @@ function checkBadges() {
     }
 }
 
-// Award titles when max-tier badges are earned
-window._checkAndAwardTitles = function(earnedBadgeIds) {
+// Titles are decided and saved by the server (titleFlair callable). This asks
+// it to refresh the list at most once a minute and toasts any new title.
+window._titleFlairState = window._titleFlairState || { at: 0, busy: false };
+window._titleFlairCall = function(payload) {
+    if (typeof firebase === 'undefined' || !firebase.functions) return Promise.reject(new Error('offline'));
+    return firebase.functions().httpsCallable('titleFlair')(payload || {}).then(function(res) {
+        var d = (res && res.data) || {};
+        if (d.ok && typeof currentUser !== 'undefined' && currentUser) {
+            currentUser.earnedTitles = d.titles || [];
+            currentUser.earnedFlair = d.flair || [];
+            currentUser.activeTitle = d.activeTitle || null;
+            currentUser.chatFlairEmoji = d.chatFlairEmoji || null;
+        }
+        return d;
+    });
+};
+window._checkAndAwardTitles = function(earnedBadgeIds, force) {
     var u = typeof currentUser !== 'undefined' ? currentUser : null;
-    if (!u) return;
-    var currentTitles = u.earnedTitles || [];
-    var newTitles = [];
-    TITLE_DEFS.forEach(function(t) {
-        if (earnedBadgeIds.indexOf(t.requiredBadge) !== -1 && currentTitles.indexOf(t.id) === -1) {
-            newTitles.push(t.id);
-        }
-    });
-    if (newTitles.length === 0) return;
-    // Merge and save to Firestore
-    var merged = currentTitles.concat(newTitles);
-    if (typeof currentUser !== 'undefined' && currentUser) currentUser.earnedTitles = merged;
-    if (typeof db !== 'undefined' && db && typeof auth !== 'undefined' && auth && auth.currentUser) {
-        db.collection('users').doc(auth.currentUser.uid).update({ earnedTitles: merged });
+    if (!u || typeof auth === 'undefined' || !auth || !auth.currentUser) return;
+    var st = window._titleFlairState;
+    var now = Date.now();
+    if (st.busy || (!force && now - st.at < 60000)) return;
+    // Only call when a title-giving badge is held that the profile does not list yet.
+    var before = (u.earnedTitles || []).slice();
+    if (!force) {
+        var ids = earnedBadgeIds || [];
+        var missing = TITLE_DEFS.some(function(t) { return t.requiredBadge && ids.indexOf(t.requiredBadge) !== -1 && before.indexOf(t.id) === -1; });
+        if (!missing) return;
     }
-    // Toast/announce each new title
-    newTitles.forEach(function(tid) {
-        var tDef = TITLE_DEFS.find(function(x) { return x.id === tid; });
-        if (tDef && typeof showToast === 'function') {
-            showToast('🎖️ New Title Unlocked: ' + tDef.emoji + ' ' + tDef.title + '!');
-        }
-    });
+    st.busy = true; st.at = now;
+    window._titleFlairCall({ action: 'list' }).then(function(d) {
+        st.busy = false;
+        (d.titles || []).filter(function(tid) { return before.indexOf(tid) === -1; }).forEach(function(tid) {
+            var tDef = TITLE_DEFS.find(function(x) { return x.id === tid; });
+            if (tDef && typeof showToast === 'function' && (typeof window.bqModeAllows !== 'function' || window.bqModeAllows('badges'))) {
+                showToast('🎖️ New Title Unlocked: ' + tDef.emoji + ' ' + tDef.title + '!');
+            }
+        });
+    }).catch(function() { st.busy = false; });
 };
 
 // Major badges that deserve a share prompt
@@ -953,7 +1025,34 @@ function badgeShownXp(badge) {
     return 0;
 }
 
+function badgeShareLink() {
+    if (typeof shareHomeUrl === 'function') return shareHomeUrl();
+    return 'https://bitcoineducation.quest';
+}
+
+function badgeShareLead(emoji, name, desc) {
+    var line = 'I just earned the ' + emoji + ' ' + name + ' badge on Bitcoin Quest!';
+    if (desc) line += ' ' + desc;
+    return line + '\nLearn Bitcoin and earn sats on Bitcoin Quest 👇';
+}
+
+function badgeShareText(emoji, name, desc) {
+    return badgeShareLead(emoji, name, desc) + '\n' + badgeShareLink();
+}
+
+function badgeShareCopy(emoji, name) {
+    return 'I earned the ' + emoji + ' ' + name + ' badge on Bitcoin Quest!\nLearn Bitcoin and earn sats on Bitcoin Quest 👇\n' + badgeShareLink();
+}
+
 function showBadgeToast(badge) {
+    var badgesOn = typeof window.bqModeAllows !== 'function' || window.bqModeAllows('badges');
+    if (!badgesOn) {
+        setTimeout(function() { if (typeof window._checkBadgeSets === 'function') window._checkBadgeSets(); }, 500);
+        var plainPts = badgeShownXp(badge);
+        var plainReason = (badge && badge.name) ? String(badge.name) : 'learning';
+        if (plainPts > 0 && typeof showToast === 'function') showToast('+' + plainPts + ' XP · ' + plainReason);
+        return;
+    }
     // Notify
     if (typeof notifySelfBadge === 'function') notifySelfBadge(badge.name, badge.emoji);
     // Check if any badge set is now complete
@@ -968,7 +1067,7 @@ function showBadgeToast(badge) {
         }
         try {
             if ((typeof canPlaySound !== 'function' || canPlaySound()) && (typeof audioEnabled === 'undefined' || audioEnabled)) {
-                var _actx = new (window.AudioContext || window.webkitAudioContext)();
+                var _actx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!_actx) throw 0; if (_actx.state !== 'running' && typeof _actx.resume === 'function') { var _rp = _actx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
                 var _vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
                 [[1046.50, 0], [1568.00, 0]].forEach(function(pair) {
                     var o = _actx.createOscillator(), g = _actx.createGain();
@@ -996,9 +1095,12 @@ function showBadgeToast(badge) {
     overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:400;display:flex;justify-content:center;align-items:center;animation:fadeIn 0.3s ease-out;';
 
     const username = (typeof currentUser !== 'undefined' && currentUser && currentUser.username) ? currentUser.username : 'Bitcoiner';
-    const shareText = 'I just earned the ' + badge.emoji + ' ' + badge.name + ' badge on Bitcoin Education Archive! ' + badge.desc;
-    const shareUrl = 'https://bitcoineducation.quest';
-    const twitterUrl = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText) + '&url=' + encodeURIComponent(shareUrl);
+    const shareLead = badgeShareLead(badge.emoji, badge.name, badge.desc);
+    const shareUrl = badgeShareLink();
+    const shareText = shareLead + '\n' + shareUrl;
+    window._badgeShareLead = shareLead;
+    window._badgeShareUrl = shareUrl;
+    const twitterUrl = 'https://twitter.com/intent/tweet?text=' + encodeURIComponent(shareText);
 
     let shareHtml = '';
     if (isMajor) {
@@ -1006,7 +1108,7 @@ function showBadgeToast(badge) {
             '<p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:10px;">Share your achievement!</p>' +
             '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">' +
             '<a href="' + twitterUrl + '" target="_blank" style="padding:8px 16px;background:#000;color:#fff;border-radius:8px;text-decoration:none;font-size:0.85rem;font-weight:600;">𝕏 Share on Twitter</a>' +
-            '<button onclick="shareNostr(\'' + shareText.replace(/[\\'"]/g, "") + '\',\'' + shareUrl + '\')" style="padding:8px 16px;background:#7B2DE4;color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer;">🟣 Share on Nostr</button>' +
+            '<button onclick="shareNostr(window._badgeShareLead, window._badgeShareUrl)" style="padding:8px 16px;background:#7B2DE4;color:#fff;border:none;border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer;">🟣 Share on Nostr</button>' +
             '<button onclick="copyBadgeLink(\'' + badge.emoji + '\',\'' + badge.name.replace(/[\\'"]/g, "") + '\')" style="padding:8px 16px;background:var(--card-bg);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:0.85rem;font-weight:600;cursor:pointer;">🔗 Copy Link</button>' +
             '</div></div>';
     }
@@ -1027,14 +1129,15 @@ function showBadgeToast(badge) {
 }
 
 function copyBadgeLink(emoji, name) {
-    const text = 'I earned the ' + emoji + ' ' + name + ' badge on Bitcoin Education Archive!\nhttps://bitcoineducation.quest';
+    const text = badgeShareCopy(emoji, name);
     navigator.clipboard.writeText(text).then(() => {
         if (typeof showToast === 'function') showToast('📋 Copied to clipboard!');
     });
 }
 
-// Confetti explosion
+// Confetti explosion. The registry row is Everything only.
 function launchConfetti() {
+    if (typeof window.bqModeAllows === 'function' && !window.bqModeAllows('confetti')) return;
     const canvas = document.createElement('canvas');
     canvas.id = 'confettiCanvas';
     canvas.style.cssText = 'position:fixed;inset:0;z-index:500;pointer-events:none;';
@@ -1106,7 +1209,7 @@ function playBadgeSound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const audioCtx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!audioCtx) return; if (audioCtx.state !== 'running' && typeof audioCtx.resume === 'function') { var _rp = audioCtx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const notes = [523.25, 659.25, 783.99, 1046.50]; // C5, E5, G5, C6
         notes.forEach((freq, i) => {
@@ -1127,7 +1230,7 @@ function playBadgeSound() {
 function getBadgeHTML() {
     // Categorize badges
     var _used = {};
-    function _cat(list, filter) { var r = list.filter(function(b) { return !_used[b.id] && filter(b); }); r.forEach(function(b) { _used[b.id] = true; }); return r; }
+    function _cat(list, filter) { var r = list.filter(function(b) { return !_used[b.id] && !b.collectionBonus && filter(b); }); r.forEach(function(b) { _used[b.id] = true; }); return r; }
     const categories = {
         '🧭 Discovery': _cat(BADGE_DEFS, b => b.id.includes('explorer') || b.id === 'first_channel' || b.id === 'bookworm'),
         '🧠 Knowledge': _cat(BADGE_DEFS, b => b.id.includes('builder') || b.id.includes('diver') || b.id.includes('librarian') || b.id.includes('quest') || b.id.includes('cert_') || b.id === 'experienced_pro'),
@@ -1162,6 +1265,13 @@ function getBadgeHTML() {
         '🏆 Milestones': _cat(BADGE_DEFS, b => !_used[b.id])
     };
 
+    // Fold counted badges into one card per 5-tier family, in collection order.
+    // Family records come from badge-tiers.data.js when it is loaded, else the
+    // three live families (Watcher, Spark Citizen, Checkmate).
+    if (typeof window._foldBadgesToTierFamilies === 'function') {
+        window._foldBadgesToTierFamilies(categories, earnedBadges, (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null, _used);
+    }
+
     // Sort ALL categories strictly alphabetically by label (strip emoji for sort key)
     var _sortedCatKeys = Object.keys(categories).sort(function(a, b) {
         var _strip = function(s) { return s.replace(/^[^a-zA-Z]+/, '').toLowerCase(); };
@@ -1191,7 +1301,7 @@ function getBadgeHTML() {
         '</style>';
 
     // Badge count summary
-    var _totalEarnable = BADGE_DEFS.filter(function(b) { try { return b.check.toString().trim() !== '() => false'; } catch(e) { return true; } }).length;
+    var _totalEarnable = BADGE_DEFS.filter(function(b) { if (b.collectionBonus) return false; try { return b.check.toString().trim() !== '() => false'; } catch(e) { return true; } }).length;
     var _hiddenEarnable = typeof HIDDEN_BADGES !== 'undefined' ? HIDDEN_BADGES.filter(function(b) { return b.hidden; }).length : 0;
     var _hiddenEarned = (JSON.parse(localStorage.getItem('btc_hidden_badges') || '[]')).length;
     var _earnedCount = earnedBadges.size;
@@ -1206,12 +1316,12 @@ function getBadgeHTML() {
         '</div>';
 
     // Badge search bar
-    html += '<div style="margin-bottom:14px;">' +
+    html += '<div id="badgeSearchWrap" style="position:relative;margin-bottom:14px;">' +
         '<div style="position:relative;">' +
-        '<input id="badgeSearchInput" type="text" placeholder="🔍 Search badges..." oninput="window._badgeSearch(this.value)" style="width:100%;padding:10px 36px 10px 14px;background:var(--input-bg,#111);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.88rem;font-family:inherit;outline:none;box-sizing:border-box;">' +
-        '<button onclick="document.getElementById(\'badgeSearchInput\').value=\'\';window._badgeSearch(\'\')" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-faint);font-size:1rem;cursor:pointer;padding:0;line-height:1;">✕</button>' +
+        '<input id="badgeSearchInput" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="badgeSearchResults" placeholder="🔍 Search badges..." oninput="window._badgeSearch(this.value)" style="width:100%;padding:10px 36px 10px 14px;background:var(--input-bg,#111);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;">' +
+        '<button type="button" onclick="document.getElementById(\'badgeSearchInput\').value=\'\';window._badgeSearch(\'\')" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-faint);font-size:1rem;cursor:pointer;padding:0;line-height:1;">✕</button>' +
         '</div>' +
-        '<div id="badgeSearchResults" style="display:none;margin-top:8px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;overflow:hidden;"></div>' +
+        '<div id="badgeSearchResults" role="listbox" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:240px;overflow-y:auto;background:var(--card-bg,#161616);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.35);"></div>' +
         '</div>';
 
         // Build all category sections into a sortable map, then render in strict alpha order
@@ -1223,24 +1333,31 @@ function getBadgeHTML() {
         if (badgeList.length === 0) continue;
         _bcIdx++;
         var _bcId = 'bc_' + _bcIdx;
-        const catEarned = badgeList.filter(b => earnedBadges.has(b.id)).length;
+        const catEarned = badgeList.filter(function(b) { return b && b._tierFamily ? b._tierHighest > 0 : earnedBadges.has(b.id); }).length;
         const allEarned = catEarned === badgeList.length;
         var _sec = '';
         _sec += '<div style="margin-bottom:6px;border:1px solid ' + (allEarned ? 'rgba(34,197,94,0.3)' : 'var(--border)') + ';border-radius:10px;overflow:visible;">';
         _sec += '<button onclick="var c=document.getElementById(\'' + _bcId + '\');c.style.display=c.style.display===\'none\'?\'grid\':\'none\';this.querySelector(\'.bca\').textContent=c.style.display===\'none\'?\'▶\':\'▼\'" style="width:100%;padding:10px 12px;background:' + (allEarned ? 'rgba(34,197,94,0.06)' : 'rgba(255,255,255,0.03)') + ';border:none;cursor:pointer;display:flex;align-items:center;gap:8px;font-family:inherit;touch-action:manipulation;">';
         _sec += '<span class="bca" style="color:var(--text-faint);font-size:0.7rem;">▶</span>';
-        _sec += '<span style="color:var(--text);font-size:0.8rem;font-weight:700;">' + catName + '</span>';
+        _sec += '<span style="color:var(--text);font-size:0.8rem;font-weight:700;">' + escapeHtml(catName) + '</span>';
         _sec += '<span style="margin-left:auto;font-size:0.7rem;color:' + (allEarned ? '#22c55e' : 'var(--accent)') + ';font-weight:700;">' + catEarned + '/' + badgeList.length + (allEarned ? ' ✅' : '') + '</span>';
         _sec += '</button>';
         _sec += '<div id="' + _bcId + '" class="badges-grid" style="display:none;">';
         for (const badge of badgeList) {
+            if (badge._tierFamily && typeof window._badgeFamilyCardHtml === 'function') {
+                _sec += window._badgeFamilyCardHtml(badge, catName);
+                continue;
+            }
             const earned = earnedBadges.has(badge.id);
             const shownPts = badgeShownXp(badge);
-            const requirementsText = !earned ? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.1);color:var(--accent);font-weight:700;">How to earn: ' + badge.desc + '</div>' : '';
-            const tip = earned ? '✅ ' + badge.desc + ' (+' + shownPts + ' XP)' : '🔒 Locked — ' + badge.desc + ' <span style="color:var(--accent);font-weight:700;">(+' + shownPts + ' XP)</span>';
-            _sec += '<div class="badge-item ' + (earned ? 'earned' : 'locked') + '" data-badge-id="' + badge.id + '" data-badge-cat="' + escapeHtml(catName) + '" title="' + escapeHtml(badge.desc) + '" onclick="window._showBadgeTip(event,this)" style="padding:10px 5px; background:var(--card-bg); border-radius:12px; border:1px solid var(--border); overflow:visible;">' +
-                '<div class="badge-emoji" style="font-size:1.8rem; margin-bottom:4px;">' + (earned ? badge.emoji : (badge.lockedEmoji || '🔘')) + '</div>' +
-                '<div class="badge-name" style="font-size:0.6rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + badge.name + '</div>' +
+            const safeName = escapeHtml(badge.name);
+            const safeDesc = escapeHtml(badge.desc);
+            const safeEmoji = escapeHtml(earned ? badge.emoji : (badge.lockedEmoji || '🔘'));
+            const requirementsText = !earned ? '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.1);color:var(--accent);font-weight:700;">How to earn: ' + safeDesc + '</div>' : '';
+            const tip = earned ? '✅ ' + safeDesc + ' (+' + shownPts + ' XP)' : '🔒 Locked — ' + safeDesc + ' <span style="color:var(--accent);font-weight:700;">(+' + shownPts + ' XP)</span>';
+            _sec += '<div class="badge-item ' + (earned ? 'earned' : 'locked') + '" data-badge-id="' + escapeHtml(badge.id) + '" data-badge-cat="' + escapeHtml(catName) + '" title="' + safeDesc + '" onclick="window._showBadgeTip(event,this)" style="padding:10px 5px; background:var(--card-bg); border-radius:12px; border:1px solid var(--border); overflow:visible;">' +
+                '<div class="badge-emoji" style="font-size:1.8rem; margin-bottom:4px;">' + safeEmoji + '</div>' +
+                '<div class="badge-name" style="font-size:0.6rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + safeName + '</div>' +
                 '<div class="badge-xp" style="font-size:0.55rem;color:var(--accent);font-weight:700;margin-top:1px;">+' + shownPts + ' XP</div>' +
                 '<div class="badge-tooltip" style="white-space:normal; min-width:150px; line-height:1.4; z-index:200;">' + tip + requirementsText + '</div>' +
             '</div>';
@@ -1250,7 +1367,7 @@ function getBadgeHTML() {
     }
 
     // Dynamic FLEX Per-Action badges — 20 actions × 8 milestones = 160
-    if (typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined') {
+    if (!window.BADGE_TIER_DATA && typeof FLEX_ACTIONS !== 'undefined' && typeof FLEX_BADGE_MILESTONES !== 'undefined') {
         _bcIdx++;
         var _flexCatId = 'bc_' + _bcIdx;
         var _flexCatName = '💪 Flex Per-Action';
@@ -1396,7 +1513,7 @@ var BADGE_SETS = [
     { id:'set_trader', name:'Open for Business', emoji:'🏪', color:'#22c55e', badgeIds:['market_listed_1','market_listed_5','market_message','market_sold_1','first_purchase'], bonusId:'set_trader', bonusPts:150, bonusEmoji:'🏪', bonusName:'Open for Business Set', bonusDesc:'Completed the Open for Business collection' },
     { id:'set_codebreaker', name:'Codebreaker', emoji:'🔐', color:'#38bdf8', badgeIds:['cipher_1','cipher_10','cipher_50','cipher_peer_key_1','cipher_full_ring','cipher_sats_1'], bonusId:'set_codebreaker', bonusPts:500, bonusEmoji:'🔐', bonusName:'Codebreaker Set', bonusDesc:'Completed the Codebreaker collection' },
     { id:'set_generous', name:'Open Hand', emoji:'🎁', color:'#f472b6', badgeIds:['gift_sent_1','gift_sent_10','tip_first','donor_1000','gift_open_1','gift_sent_200','key_peers_5'], bonusId:'set_generous', bonusPts:150, bonusEmoji:'🎁', bonusName:'Open Hand Set', bonusDesc:'Completed the Open Hand collection' },
-    { id:'set_network', name:'Peer Network', emoji:'🤝', color:'#06b6d4', badgeIds:['peer_1','peer_3','peer_10','referral_1','referral_5','key_peers_5','key_peers_21','peer_level_2','peer_level_3','peer_level_5','peer_hub_5'], bonusId:'set_network', bonusPts:500, bonusEmoji:'🤝', bonusName:'Peer Network Set', bonusDesc:'Completed the Peer Network collection' },
+    { id:'set_network', name:'Peer Network', emoji:'🤝', color:'#06b6d4', badgeIds:['peer_1','peer_3','peer_10','referral_1','referral_10','key_peers_5','key_peers_21','peer_level_2','peer_level_3','peer_level_5','peer_hub_5'], bonusId:'set_network', bonusPts:500, bonusEmoji:'🤝', bonusName:'Peer Network Set', bonusDesc:'Completed the Peer Network collection' },
     { id:'set_gladiator', name:'Gladiator', emoji:'⚔️', color:'#ec4899', badgeIds:['pvp_first','pvp_25','pvp_win_streak_5','pvp_played_50'], bonusId:'set_gladiator', bonusPts:750, bonusEmoji:'⚔️', bonusName:'Gladiator Set', bonusDesc:'Completed the Gladiator collection' },
     { id:'set_scholar_daily', name:'Daily Scholar', emoji:'📚', color:'#3b82f6', badgeIds:['trivia_correct_30','quest_days_30','poll_days_30'], bonusId:'set_scholar_daily', bonusPts:150, bonusEmoji:'📚', bonusName:'Daily Scholar Set', bonusDesc:'Completed the Daily Scholar collection' },
     { id:'set_newcomer', name:'Welcome Aboard', emoji:'🧭', color:'#6366f1', badgeIds:['onboarding_complete','push_enabled','profile_complete','first_channel'], bonusId:'set_newcomer', bonusPts:250, bonusEmoji:'🧭', bonusName:'Welcome Aboard Set', bonusDesc:'Completed the Welcome Aboard collection' },
@@ -1406,41 +1523,226 @@ var BADGE_SETS = [
     { id:'set_raffle', name:'Raffle Regular', emoji:'🎟️', color:'#f7931a', badgeIds:['raffle_entered','raffle_10','raffle_50','raffle_250','raffle_1000','raffle_winner'], bonusId:'set_raffle', bonusPts:500, bonusEmoji:'🎟️', bonusName:'Raffle Regular Set', bonusDesc:'Completed the Raffle Regular collection' }
 ];
 
+// Collections, titles and flair come from functions/src/collection-groups.json
+// through badges.catalog.js (window.BADGE_COLLECTION_DEFS), the same file the
+// server grants from. Members are explicit badge ids. Long grinds and date-locked
+// badges are standalone Legend badges (window.BADGE_LEGEND_IDS).
+// Display order is chosen when sections render: A–Z by name, case-insensitive,
+// with Proof of Everything last. BADGE_COLLECTION_DEFS keeps catalog order.
+var PROOF_COLLECTION_ID = 'col_proof_of_everything';
+
+function _isProofCollection(col) {
+    if (!col) return false;
+    if (col.id === PROOF_COLLECTION_ID || col.collectionId === PROOF_COLLECTION_ID) return true;
+    return String(col.name || '').replace(/^\s+|\s+$/g, '').toLowerCase() === 'proof of everything';
+}
+
+function _collectionSortName(col) {
+    return String((col && (col.name || col.id)) || '').toLowerCase();
+}
+
+function _sortBadgeCollections(list) {
+    return (list || []).slice().sort(function(a, b) {
+        var ap = _isProofCollection(a);
+        var bp = _isProofCollection(b);
+        if (ap !== bp) return ap ? 1 : -1;
+        var an = _collectionSortName(a);
+        var bn = _collectionSortName(b);
+        if (an < bn) return -1;
+        if (an > bn) return 1;
+        var ai = String((a && (a.id || a.collectionId)) || '');
+        var bi = String((b && (b.id || b.collectionId)) || '');
+        if (ai < bi) return -1;
+        if (ai > bi) return 1;
+        return 0;
+    });
+}
+
+function _buildBadgeCollections() {
+    var defs = (typeof window !== 'undefined' && Array.isArray(window.BADGE_COLLECTION_DEFS)) ? window.BADGE_COLLECTION_DEFS : [];
+    var cat = (typeof window !== 'undefined' && window.BADGE_CATALOG) ? window.BADGE_CATALOG : {};
+    // A BIP season shows once its badges are in the catalog (BIP Breakthrough release).
+    var built = defs.filter(function(group) {
+        return group.kind !== 'bip' || (group.badgeIds || []).some(function(id) { return !!cat[id]; });
+    }).map(function(group) {
+        var title = group.title || null;
+        return {
+            collectionId: group.id,
+            id: group.id,
+            name: group.name,
+            emoji: group.emoji,
+            color: group.color,
+            kind: group.kind || 'core',
+            optional: !!group.optional,
+            includes: title ? ['Title: ' + (title.emoji || '') + ' ' + title.title, 'Flair: ' + (group.flair || '')] : [],
+            badgeIds: (group.badgeIds || []).slice(),
+            bonusId: group.bonusId || (group.id + '_bonus'),
+            bonusPts: 0,
+            bonusEmoji: group.emoji,
+            bonusName: group.name,
+            bonusDesc: 'Completed the ' + group.name + ' collection',
+            title: title,
+            flair: group.flair || ''
+        };
+    });
+    return _sortBadgeCollections(built);
+}
+
+var BADGE_COLLECTIONS = _buildBadgeCollections();
+BADGE_COLLECTIONS.forEach(function(col) {
+    BADGE_DEFS.push({
+        id: col.bonusId,
+        name: col.bonusName,
+        emoji: col.bonusEmoji,
+        desc: col.bonusDesc,
+        pts: col.bonusPts,
+        hidden: true,
+        collectionBonus: true,
+        check: function() { return false; }
+    });
+});
+
+function _collectionBonusCopy(pts) {
+    return '+' + pts + ' XP bonus (not limited by the daily cap)';
+}
+
+// Same subtraction as the server remainder: full bonus minus server-paid
+// old set bonuses this account already holds, floored at 0. The pay table
+// is generated from the server catalog. The server still decides the payment.
+function _collectionRemainder(col, earned) {
+    var table = (typeof window !== 'undefined' && window.BADGE_COLLECTION_PAY) ? window.BADGE_COLLECTION_PAY : null;
+    var pay = table && col ? table[col.id] : null;
+    if (!pay) return 0;
+    var total = Math.max(0, Math.floor(Number(pay.bonusPts) || 0));
+    var already = 0;
+    (pay.legacy || []).forEach(function(row) {
+        if (!row || !earned || typeof earned.has !== 'function' || !earned.has(row.id)) return;
+        var pts = Number(row.pts);
+        if (pts > 0) already += pts;
+    });
+    return Math.max(0, total - already);
+}
+
+// Required members are the ones the server can award. Cosmetic members are
+// optional extras. A collection with no server-award member (Fun and Fitness)
+// still requires every badge.
+function _collectionMemberLists(col) {
+    var ids = (col && col.badgeIds) ? col.badgeIds.slice() : [];
+    var required = [];
+    var optional = [];
+    var catalog = (typeof window !== 'undefined' && window.BADGE_CATALOG) ? window.BADGE_CATALOG : {};
+    var sawServerAward = false;
+    ids.forEach(function(id) {
+        if (catalog[id] && catalog[id].serverAward === true) {
+            sawServerAward = true;
+            required.push(id);
+        } else optional.push(id);
+    });
+    if (!sawServerAward) return { required: ids, optional: [] };
+    return { required: required, optional: optional };
+}
+
+window._badgeCollectionProgress = function(earned) {
+    var held = earned;
+    if (!held) {
+        try { held = (typeof window.getEarnedBadges === 'function') ? window.getEarnedBadges() : null; } catch (e) { held = null; }
+    }
+    if (!held) {
+        held = new Set();
+        try { JSON.parse(localStorage.getItem('btc_badges') || '[]').forEach(function(id) { held.add(id); }); } catch (e2) {}
+    }
+    return _sortBadgeCollections(BADGE_COLLECTIONS || []).map(function(col) {
+        var lists = _collectionMemberLists(col);
+        var count = 0;
+        lists.required.forEach(function(id) { if (held.has(id)) count += 1; });
+        var total = lists.required.length;
+        return {
+            id: col.id,
+            name: col.name,
+            emoji: col.emoji,
+            color: col.color,
+            earned: count,
+            total: total,
+            pct: total ? Math.round((count / total) * 100) : 0,
+            bonusPts: _collectionRemainder(col, held),
+            bonusId: col.bonusId,
+            bonusEarned: held.has(col.bonusId),
+            complete: total > 0 && count >= total
+        };
+    });
+};
+
 function _renderBadgeSets(earnedBadges) {
-    var sets = (BADGE_SETS || []).filter(Boolean);
-    if (!sets.length) return '';
-    var totalSets = sets.length;
-    var completedSets = sets.filter(function(s) { return s.badgeIds.every(function(id) { return earnedBadges.has(id); }); }).length;
-    var colId = 'badgeSetsPanel_' + Math.random().toString(36).substr(2,5);
-    var html = '<div style="margin-top:24px;">';
-    // Collapsible header button
-    html += '<button onclick="var p=document.getElementById(\'' + colId + '\');var open=p.style.display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'" style="width:100%;display:flex;align-items:center;justify-content:space-between;background:none;border:none;padding:0 2px 10px;cursor:pointer;font-family:inherit;">';
+    var cols = _sortBadgeCollections((BADGE_COLLECTIONS || []).filter(Boolean));
+    if (!cols.length) return '';
+    var completed = cols.filter(function(col) {
+        var lists = _collectionMemberLists(col);
+        return lists.required.length && lists.required.every(function(id) { return earnedBadges.has(id); });
+    }).length;
+    var colId = 'badgeSetsPanel_' + Math.random().toString(36).substr(2, 5);
+    var html = '<style>' +
+        '.bc-wrap{margin-top:24px;max-width:100%;}' +
+        '.bc-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;background:none;border:none;padding:0 2px 10px;cursor:pointer;font-family:inherit;}' +
+        '.bc-panel{display:none;}' +
+        '.bc-card{box-sizing:border-box;max-width:100%;background:var(--card-bg);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:10px;overflow:hidden;}' +
+        '.bc-head{display:flex;align-items:flex-start;gap:8px;min-width:0;margin-bottom:8px;}' +
+        '.bc-emoji{font-size:1.35rem;line-height:1;flex-shrink:0;}' +
+        '.bc-copy{flex:1;min-width:0;}' +
+        '.bc-title{font-size:0.86rem;font-weight:800;color:var(--heading);line-height:1.25;overflow-wrap:anywhere;}' +
+        '.bc-sub{font-size:0.66rem;color:var(--text-muted);line-height:1.35;overflow-wrap:anywhere;}' +
+        '.bc-badges{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}' +
+        '.bc-chip{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:2px;width:52px;max-width:100%;cursor:pointer;}' +
+        '.bc-chip .bc-name{font-size:0.52rem;text-align:center;line-height:1.2;word-break:break-word;overflow-wrap:anywhere;max-width:100%;}' +
+        '.bc-bar{background:var(--bg-side);border-radius:6px;height:6px;overflow:hidden;margin-bottom:6px;}' +
+        '.bc-bar > div{height:100%;border-radius:6px;}' +
+        '.bc-bonus{font-size:0.68rem;line-height:1.35;overflow-wrap:anywhere;}' +
+        '.bc-flag{font-size:0.48rem;line-height:1;color:var(--text-faint);letter-spacing:0.2px;text-transform:uppercase;}' +
+        '.bc-dist{margin-bottom:14px;}' +
+        '.bc-dist-title{font-size:0.68rem;font-weight:800;color:var(--heading);letter-spacing:0.4px;text-transform:uppercase;margin-bottom:8px;}' +
+        '.bc-dist-row{display:flex;align-items:center;gap:8px;margin-bottom:7px;min-width:0;}' +
+        '.bc-dist-emoji{width:1.2rem;flex-shrink:0;text-align:center;}' +
+        '.bc-dist-main{flex:1;min-width:0;}' +
+        '.bc-dist-line{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;}' +
+        '.bc-dist-name{font-size:0.72rem;font-weight:700;color:var(--heading);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}' +
+        '.bc-dist-count{font-size:0.66rem;color:var(--text-muted);flex-shrink:0;}' +
+        '@media (max-width:420px){.bc-card{padding:10px;}.bc-chip{width:46px;}.bc-title{font-size:0.8rem;}}' +
+        '</style>';
+    html += '<div class="bc-wrap">';
+    html += '<button class="bc-toggle" onclick="var p=document.getElementById(\'' + colId + '\');var open=getComputedStyle(p).display!==\'none\';p.style.display=open?\'none\':\'block\';this.querySelector(\'.bc-arrow\').textContent=open?\'▼\':\'▲\'">';
     html += '<div style="font-size:0.8rem;font-weight:900;color:var(--heading);letter-spacing:1px;text-transform:uppercase;">🏅 Badge Collections</div>';
-    html += '<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.68rem;color:var(--text-muted);">' + completedSets + '/' + totalSets + ' sets</span><span class="bc-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
+    html += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;"><span style="font-size:0.68rem;color:var(--text-muted);">' + completed + '/' + cols.length + '</span><span class="bc-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
     html += '</button>';
-    html += '<div id="' + colId + '" style="display:none;">';
-
-    sets.forEach(function(set) {
-        var earned = set.badgeIds.filter(function(id) { return earnedBadges.has(id); });
-        var total = set.badgeIds.length;
-        var pct = Math.round((earned.length / total) * 100);
-        var complete = earned.length >= total;
-        var bonusEarned = earnedBadges.has(set.bonusId);
-
-        html += '<div style="background:var(--card-bg);border:1px solid ' + (complete ? set.color + '55' : 'var(--border)') + ';border-radius:14px;padding:14px;margin-bottom:10px;' + (complete ? 'box-shadow:0 0 12px ' + set.color + '22;' : '') + '">';
-        // Header row
-        html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">';
-        html += '<span style="font-size:1.5rem;">' + set.emoji + '</span>';
-        html += '<div style="flex:1;"><div style="font-size:0.88rem;font-weight:800;color:var(--heading);">' + set.name + '</div>';
-        html += '<div style="font-size:0.68rem;color:var(--text-muted);">' + earned.length + '/' + total + ' badges earned</div></div>';
-        if (complete && bonusEarned) {
-            html += '<div style="font-size:1.1rem;filter:drop-shadow(0 0 6px gold);">' + set.bonusEmoji + '</div>';
-        }
+    html += '<div id="' + colId + '" class="bc-panel">';
+    cols.forEach(function(col) {
+        var lists = _collectionMemberLists(col);
+        var earnedReq = lists.required.filter(function(id) { return earnedBadges.has(id); });
+        var optionalHeld = lists.optional.filter(function(id) { return earnedBadges.has(id); }).length;
+        var total = lists.required.length;
+        var pct = total ? Math.round((earnedReq.length / total) * 100) : 0;
+        var complete = total > 0 && earnedReq.length >= total;
+        var bonusEarned = earnedBadges.has(col.bonusId);
+        var bonusCopy = _collectionBonusCopy(_collectionRemainder(col, earnedBadges));
+        html += '<div class="bc-card" style="border-color:' + (complete ? col.color + '55' : 'var(--border)') + ';' + (complete ? 'box-shadow:0 0 12px ' + col.color + '22;' : '') + '">';
+        html += '<div class="bc-head">';
+        html += '<span class="bc-emoji">' + col.emoji + '</span>';
+        html += '<div class="bc-copy"><div class="bc-title">' + escapeHtml(col.name) + (col.optional ? ' <span class="bc-flag">optional</span>' : '') + (col.kind === 'meta' ? ' <span class="bc-flag">every collection</span>' : '') + '</div>';
+        html += '<div class="bc-sub">' + earnedReq.length + '/' + total;
+        if (lists.optional.length) html += ' · ' + optionalHeld + '/' + lists.optional.length + ' optional';
+        html += ' · ' + escapeHtml((col.includes || []).join(' · ')) + '</div></div>';
+        if (complete && bonusEarned) html += '<div style="font-size:1.1rem;filter:drop-shadow(0 0 6px gold);flex-shrink:0;">' + col.bonusEmoji + '</div>';
         html += '</div>';
-        // Badge grid with names + tooltip on press/hover
-        html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">';
-        set.badgeIds.forEach(function(bid) {
+        if (bonusEarned) {
+            html += '<div class="bc-bonus" style="color:#22c55e;font-weight:700;">' + col.bonusEmoji + ' ' + escapeHtml(col.bonusName) + ' — bonus earned · ' + bonusCopy + '</div>';
+        } else if (complete) {
+            html += '<div class="bc-bonus" style="color:' + col.color + ';font-weight:700;">Complete. The server awards ' + bonusCopy + '.</div>';
+        } else {
+            html += '<div class="bc-bonus" style="color:var(--text-faint);">Complete to unlock ' + col.bonusEmoji + ' ' + escapeHtml(col.bonusName) + ' · ' + bonusCopy + '</div>';
+        }
+        html += '<div class="bc-bar"><div style="width:' + pct + '%;background:' + col.color + ';"></div></div>';
+        html += '<div class="bc-badges">';
+        col.badgeIds.forEach(function(bid) {
             var bEarned = earnedBadges.has(bid);
+            var extra = lists.optional.indexOf(bid) !== -1;
             var bDef = BADGE_DEFS.find(function(b) { return b.id === bid; });
             if (!bDef && window.BADGE_CATALOG && window.BADGE_CATALOG[bid]) {
                 bDef = { emoji: window.BADGE_CATALOG[bid].emoji || '🏅', name: window.BADGE_CATALOG[bid].name || bid, desc: window.BADGE_CATALOG[bid].desc || '' };
@@ -1448,104 +1750,41 @@ function _renderBadgeSets(earnedBadges) {
             var emoji = bDef ? bDef.emoji : '🔘';
             var name = bDef ? bDef.name : bid;
             var desc = bDef ? bDef.desc : '';
-            // Use shared _showBadgeSetTip: position:fixed opaque tooltip, no overflow/z-index clipping
             var tipHtml = (bEarned ? '<span style=\"color:#22c55e;font-weight:700;\">\u2705 Earned</span><br>' : '<span style=\"color:#aaa;\">\uD83D\uDD12 Locked</span><br>') +
                 '<strong>' + escapeHtml(name) + '</strong>' +
+                (extra ? '<br><span style=\"color:#aaa;font-size:0.63rem;\">Optional extra</span>' : '') +
                 (desc ? ('<br><span style=\"color:#aaa;font-size:0.63rem;\">' + escapeHtml(desc) + '</span>') : '');
-            html += '<div class=\"badge-set-item\" data-set-tip=\"' + tipHtml.replace(/\"/g,'&quot;') + '\" ';
-            html += 'style=\"display:flex;flex-direction:column;align-items:center;gap:2px;width:52px;' + (bEarned ? '' : 'opacity:0.4;') + 'cursor:pointer;\"';
-            html += ' onclick=\"window._showBadgeSetTip(event,this)\"';
-            html += ' onmouseenter=\"window._showBadgeSetTip(event,this)\"';
-            html += ' onmouseleave=\"window._hideBadgeSetTip()\">';
-            html += '<span style=\"font-size:1.3rem;' + (bEarned ? 'filter:drop-shadow(0 0 4px ' + set.color + '88);' : 'filter:grayscale(1);') + '\">' + emoji + '</span>';
-            html += '<span style=\"font-size:0.55rem;color:' + (bEarned ? 'var(--text)' : 'var(--text-faint)') + ';text-align:center;line-height:1.2;word-break:break-word;\">' + name + '</span>';
+            html += '<div class="bc-chip badge-set-item' + (extra ? ' bc-extra' : '') + '" data-set-tip="' + tipHtml.replace(/\"/g, '&quot;') + '"';
+            html += ' style="' + (bEarned ? '' : 'opacity:0.4;') + '"';
+            html += ' onclick="window._showBadgeSetTip(event,this)"';
+            html += ' onmouseenter="window._showBadgeSetTip(event,this)"';
+            html += ' onmouseleave="window._hideBadgeSetTip()">';
+            html += '<span style="font-size:1.25rem;' + (bEarned ? 'filter:drop-shadow(0 0 4px ' + col.color + '88);' : 'filter:grayscale(1);') + '">' + emoji + '</span>';
+            html += '<span class="bc-name" style="color:' + (bEarned ? 'var(--text)' : 'var(--text-faint)') + ';">' + escapeHtml(name) + '</span>';
+            if (extra) html += '<span class="bc-flag">extra</span>';
             html += '</div>';
         });
         html += '</div>';
-        // Progress bar
-        html += '<div style="background:var(--bg-side);border-radius:6px;height:6px;overflow:hidden;margin-bottom:6px;">';
-        html += '<div style="background:' + set.color + ';height:100%;width:' + pct + '%;border-radius:6px;transition:width 0.4s;"></div></div>';
-        // Bonus banner
-        if (complete && bonusEarned) {
-            html += '<div style="font-size:0.72rem;color:#22c55e;font-weight:700;">' + set.bonusEmoji + ' ' + set.bonusName + ' — Bonus badge earned! +' + set.bonusPts + ' XP</div>';
-        } else if (complete && !bonusEarned) {
-            html += '<div style="font-size:0.72rem;color:' + set.color + ';font-weight:700;cursor:pointer;" onclick="_claimSetBonus(\'' + set.id + '\')">🎊 Set Complete! Click to claim ' + set.bonusEmoji + ' ' + set.bonusName + ' (+' + set.bonusPts + ' XP)</div>';
-        } else {
-            html += '<div style="font-size:0.68rem;color:var(--text-faint);">Complete to unlock: ' + set.bonusEmoji + ' ' + set.bonusName + '</div>';
-        }
         html += '</div>';
     });
-    html += '</div>'; // close collapsible panel
-
-    // ---- Community Badge Distribution (collapsed by default) ----
+    html += '</div>';
     html += '<div style="margin-top:12px;">';
-    html += '<button onclick="window._toggleBadgeDist(this)" style="width:100%;display:flex;align-items:center;justify-content:space-between;background:none;border:none;padding:0 2px 10px;cursor:pointer;font-family:inherit;">';
+    html += '<button class="bc-toggle" onclick="window._toggleBadgeDist(this)">';
     html += '<div style="font-size:0.8rem;font-weight:900;color:var(--heading);letter-spacing:1px;text-transform:uppercase;">📊 Community Badge Distribution</div>';
-    html += '<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.68rem;color:var(--text-muted);">How rare is yours?</span><span class="bcd-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
+    html += '<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;"><span style="font-size:0.68rem;color:var(--text-muted);">How rare is yours?</span><span class="bcd-arrow" style="font-size:0.7rem;color:var(--text-faint);">▼</span></div>';
     html += '</button>';
     html += '<div id="badgeDistPanel" style="display:none;">';
     html += '<div id="badgeDistContent"><div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.82rem;">Loading distribution...</div></div>';
     html += '</div></div>';
-
-    html += '</div>'; // close outer wrapper
+    html += '</div>';
     return html;
 }
 
-window._claimSetBonus = function(setId) {
-    var set = BADGE_SETS.find(function(s) { return s.id === setId; });
-    if (!set) return;
-    var badgeKey = 'btc_badge_earned_' + set.bonusId;
-    if (localStorage.getItem(badgeKey)) {
-        if (typeof showToast === 'function') showToast('🏅 ' + set.bonusName + ' already earned!');
-        return;
-    }
-    // Verify all badges in set are earned
-    var eb = window._earnedBadgesSet || new Set();
-    try { eb = new Set(JSON.parse(localStorage.getItem('btc_badges') || '[]')); } catch(e) {}
-    var allEarned = set.badgeIds.every(function(bid) { return eb.has(bid); });
-    if (!allEarned) {
-        if (typeof showToast === 'function') showToast('❌ Not all badges in use ' + set.name + ' are earned yet');
-        return;
-    }
-    localStorage.setItem(badgeKey, '1');
-    // Also add to earnedBadges so it's not re-awarded on the next checkBadges() tick
-    if (typeof earnedBadges !== 'undefined') earnedBadges.add(set.bonusId);
-    if (typeof awardPoints === 'function') {
-        var _setRef = set; // closure capture
-        awardPoints(set.bonusPts, '🎖️ Badge: ' + set.bonusName, null, null, null, set.bonusId)
-            .then(function(result) {
-                var data = result && result.data;
-                var _alreadyAwarded = data &&
-                    (data.badgeDuplicate === true || data.error === 'Badge already awarded');
-                var serverRejected = data && data.success === false && !_alreadyAwarded;
-                if (serverRejected) {
-                    try { localStorage.removeItem(badgeKey); } catch(e) {}
-                    if (typeof earnedBadges !== 'undefined') earnedBadges.delete(_setRef.bonusId);
-                }
-            }).catch(function() {
-                // Network error — roll back so it can retry next session
-                try { localStorage.removeItem(badgeKey); } catch(e) {}
-                if (typeof earnedBadges !== 'undefined') earnedBadges.delete(_setRef.bonusId);
-            });
-    }
-    if (typeof showBadgeToast === 'function') showBadgeToast({ id: set.bonusId, emoji: set.bonusEmoji, name: set.bonusName, pts: set.bonusPts });
-    else if (typeof showToast === 'function') showToast('🎉 SET COMPLETE! ' + set.bonusEmoji + ' ' + set.bonusName + ' earned! +' + set.bonusPts + ' XP');
-};
+// Old set bonuses stay on accounts that already have them. The server
+// awards a merged collection bonus. The client does not pay either.
+window._claimSetBonus = function() {};
 
-// Check badge set completion after any badge is earned
-window._checkBadgeSets = function() {
-    var sets = (BADGE_SETS || []).filter(Boolean);
-    var held = (typeof window.getEarnedBadges === 'function') ? window.getEarnedBadges() : null;
-    if (!held) return;
-    sets.forEach(function(set) {
-        var bonusKey = 'btc_badge_earned_' + set.bonusId;
-        if (localStorage.getItem(bonusKey)) return; // already earned
-        var allEarned = set.badgeIds.every(function(bid) { return held.has(bid); });
-        if (allEarned) {
-            window._claimSetBonus(set.id);
-        }
-    });
-};
+window._checkBadgeSets = function() {};
 
 // ============================================================
 // Community Badge Distribution
@@ -1568,17 +1807,68 @@ window._toggleBadgeDist = function(btn) {
 var _BADGE_DIST_TTL = 6 * 60 * 60 * 1000; // 6 hours
 var _BADGE_DIST_LS_KEY = 'btc_badge_dist_cache';
 
+// Percentages use the Maxi cohort when the stats doc has it. Older snapshots
+// that only have totalUsers keep holders / totalUsers.
+function _badgeDistCohort(totalUsers, cohort) {
+    var qualifiedUsers = null;
+    var qualifiedCounts = null;
+    if (cohort && typeof cohort.qualifiedUsers === 'number' && isFinite(cohort.qualifiedUsers)
+        && cohort.qualifiedCounts && typeof cohort.qualifiedCounts === 'object'
+        && !Array.isArray(cohort.qualifiedCounts)) {
+        qualifiedUsers = cohort.qualifiedUsers;
+        qualifiedCounts = cohort.qualifiedCounts;
+    }
+    var useQualified = qualifiedUsers != null;
+    var denom = useQualified ? qualifiedUsers : (Number(totalUsers) || 0);
+    if (!isFinite(denom) || denom < 0) denom = 0;
+    return {
+        useQualified: useQualified,
+        qualifiedUsers: qualifiedUsers,
+        qualifiedCounts: qualifiedCounts,
+        denom: denom
+    };
+}
+
+function _badgeDistCohortArg(source) {
+    if (!source || typeof source.qualifiedUsers !== 'number' || !isFinite(source.qualifiedUsers)) return null;
+    if (!source.qualifiedCounts || typeof source.qualifiedCounts !== 'object' || Array.isArray(source.qualifiedCounts)) return null;
+    return { qualifiedUsers: source.qualifiedUsers, qualifiedCounts: source.qualifiedCounts };
+}
+
+function _badgeDistPercent(holders, denom) {
+    var n = Number(holders);
+    var d = Number(denom);
+    if (!isFinite(n) || n <= 0) return 0;
+    if (!isFinite(d) || d <= 0) return 0;
+    var pct = (n / d) * 100;
+    if (pct > 100) return 100;
+    return pct;
+}
+
+function _badgeDistFootnote(totalUsers, updatedAt, activeUsers, cohort) {
+    var info = _badgeDistCohort(totalUsers, cohort);
+    var updated = updatedAt ? ' · Updated ' + updatedAt.toLocaleDateString() : '';
+    if (info.useQualified) {
+        var players = (Number(info.qualifiedUsers) || 0).toLocaleString();
+        return 'Percentages are among players with 2,140+ XP · ' + players + ' players' + updated;
+    }
+    var accounts = (Number(totalUsers) || 0).toLocaleString();
+    var active = activeUsers ? ' · ' + Number(activeUsers).toLocaleString() + ' active in 30 days' : '';
+    return accounts + ' real accounts' + active + updated;
+}
+
 window._loadBadgeDist = function() {
     var container = document.getElementById('badgeDistContent');
     if (!container) return;
 
-    // Check localStorage cache first (TTL: 48h)
+    // Check localStorage cache first (TTL: 6h). A cache written before the
+    // qualified cohort existed is missing qualifiedUsers, so it is not used.
     try {
         var cached = JSON.parse(localStorage.getItem(_BADGE_DIST_LS_KEY) || 'null');
-        if (cached && cached.ts && (Date.now() - cached.ts) < _BADGE_DIST_TTL) {
+        if (cached && cached.ts && (Date.now() - cached.ts) < _BADGE_DIST_TTL && Object.prototype.hasOwnProperty.call(cached, 'qualifiedUsers')) {
             var updatedAt = cached.updatedAt ? new Date(cached.updatedAt) : null;
             window._badgeDistActive = cached.activeUsers30d || 0;
-            window._renderBadgeDist(cached.counts, cached.totalUsers, updatedAt, container);
+            window._renderBadgeDist(cached.counts, cached.totalUsers, updatedAt, container, _badgeDistCohortArg(cached));
             return; // served from cache, 0 Firestore reads
         }
     } catch(e) { /* bad cache, fall through */ }
@@ -1595,6 +1885,7 @@ window._loadBadgeDist = function() {
         var data = doc.data();
         var totalUsers = data.totalUsers || 1;
         var counts = data.counts || {};
+        var cohort = _badgeDistCohortArg(data);
         window._badgeDistActive = data.activeUsers30d || 0;
         var _uTs = data.updatedAt;
         var updatedAt = _uTs ? (_uTs._seconds ? new Date(_uTs._seconds * 1000) : (_uTs.toDate ? _uTs.toDate() : new Date(_uTs))) : null;
@@ -1603,12 +1894,14 @@ window._loadBadgeDist = function() {
             localStorage.setItem(_BADGE_DIST_LS_KEY, JSON.stringify({
                 ts: Date.now(),
                 totalUsers: totalUsers,
+                qualifiedUsers: typeof data.qualifiedUsers === 'number' ? data.qualifiedUsers : null,
+                qualifiedCounts: (data.qualifiedCounts && typeof data.qualifiedCounts === 'object' && !Array.isArray(data.qualifiedCounts)) ? data.qualifiedCounts : null,
                 activeUsers30d: window._badgeDistActive || 0,
                 counts: counts,
                 updatedAt: updatedAt ? updatedAt.getTime() : null
             }));
         } catch(e) { /* storage full, skip cache */ }
-        window._renderBadgeDist(counts, totalUsers, updatedAt, container);
+        window._renderBadgeDist(counts, totalUsers, updatedAt, container, cohort);
     }).catch(function() {
         container.innerHTML = '<div style="color:var(--text-faint);font-size:0.8rem;text-align:center;padding:12px;">Could not load distribution.</div>';
     });
@@ -1621,7 +1914,44 @@ window._getBadgeRarity = function(pct) {
     return { label: 'Common', color: '#4ade80', glow: 'none', icon: '●', border: '#16a34a' };
 };
 
-window._renderBadgeDist = function(counts, totalUsers, updatedAt, container) {
+// Common first: those are the badges most active players share, so they are
+// the useful comparison. Unclaimed (nobody in the cohort) is last.
+function _badgeDistRarityOrder() {
+    return ['Common', 'Rare', 'Epic', 'Legendary', 'Unclaimed'];
+}
+function _badgeDistTierColors() {
+    return { Unclaimed:'#94a3b8', Legendary:'#fbbf24', Epic:'#a78bfa', Rare:'#38bdf8', Common:'#4ade80' };
+}
+function _badgeDistTierIcons() {
+    return { Unclaimed:'○', Legendary:'👑', Epic:'🔮', Rare:'💧', Common:'●' };
+}
+function _badgeDistRarityDesc() {
+    return { Unclaimed:'nobody yet', Legendary:'under 1%', Epic:'1 – 5%', Rare:'5 – 25%', Common:'over 25%' };
+}
+function _badgeDistSortEntries(entries) {
+    return (entries || []).slice().sort(function(a, b) {
+        var ap = Number(a && a.pct) || 0;
+        var bp = Number(b && b.pct) || 0;
+        if (bp !== ap) return bp - ap;
+        return String((a && a.name) || '').localeCompare(String((b && b.name) || ''));
+    });
+}
+function _badgeDistGroupEntries(entries) {
+    var order = _badgeDistRarityOrder();
+    var groups = {};
+    order.forEach(function(r) { groups[r] = []; });
+    (entries || []).forEach(function(e) {
+        var label = e && e.rarity && e.rarity.label;
+        if (!groups[label]) return;
+        groups[label].push(e);
+    });
+    order.forEach(function(r) { groups[r] = _badgeDistSortEntries(groups[r]); });
+    return groups;
+}
+window._badgeDistPageSize = 24;
+
+window._renderBadgeDist = function(counts, totalUsers, updatedAt, container, cohort) {
+    var share = _badgeDistCohort(totalUsers, cohort);
     // Build a lookup from all badge/title/set sources
     var badgeMeta = {};
     if (typeof BADGE_DEFS !== 'undefined') {
@@ -1680,35 +2010,58 @@ window._renderBadgeDist = function(counts, totalUsers, updatedAt, container) {
             if (counts[b.id] == null) counts[b.id] = 0;
         });
     }
-    // Sort all entries by count desc, build rarity groups
+    // Group by the existing rarity tiers. Highest share of the active cohort
+    // comes first inside each tier, so the comparison that matters is on top.
     var entries = Object.entries(counts)
         .map(function(e) {
-            var pct = totalUsers ? (e[1] / totalUsers) * 100 : 0;
+            var holders = share.useQualified ? (Number(share.qualifiedCounts[e[0]]) || 0) : e[1];
+            var pct = _badgeDistPercent(holders, share.denom);
             var meta = getBadgeDisplay(e[0]);
             if (meta.hidden && !(earnedNow && earnedNow.has && earnedNow.has(e[0]))) {
                 meta = { emoji: '🔒', name: 'Secret badge', desc: 'Hidden until you earn it' };
             }
-            var rarity = e[1] === 0
+            var rarity = holders === 0
                 ? { label: 'Unclaimed', color: '#94a3b8', glow: 'none', icon: '○', border: '#475569' }
                 : window._getBadgeRarity(pct);
-            return { id: e[0], count: e[1], pct: pct, rarity: rarity, emoji: meta.emoji, name: meta.name, desc: meta.desc || '' };
-        })
-        .sort(function(a, b) { return a.pct - b.pct; }); // rarest first
+            return { id: e[0], count: holders, pct: pct, rarity: rarity, emoji: meta.emoji, name: meta.name, desc: meta.desc || '' };
+        });
 
-    var rarityOrder = ['Unclaimed','Legendary','Epic','Rare','Common'];
-    var groups = {};
-    rarityOrder.forEach(function(r) { groups[r] = []; });
-    entries.forEach(function(e) { groups[e.rarity.label].push(e); });
+    var rarityOrder = _badgeDistRarityOrder();
+    var groups = _badgeDistGroupEntries(entries);
 
     var userEarned = new Set();
     try { userEarned = new Set(JSON.parse(localStorage.getItem('btc_badges') || '[]')); } catch(e) {}
     if (typeof window.getEarnedBadges === 'function') userEarned = window.getEarnedBadges();
 
     var html = '';
+    if (typeof window._badgeCollectionProgress === 'function') {
+        html += '<div class="bc-dist">';
+        html += '<div class="bc-dist-title">Your collections</div>';
+        window._badgeCollectionProgress(userEarned).forEach(function(row) {
+            html += '<div class="bc-dist-row">';
+            html += '<span class="bc-dist-emoji">' + row.emoji + '</span>';
+            html += '<div class="bc-dist-main">';
+            html += '<div class="bc-dist-line"><span class="bc-dist-name">' + (typeof escapeHtml === 'function' ? escapeHtml(row.name) : row.name) + '</span>';
+            html += '<span class="bc-dist-count">' + row.earned + '/' + row.total + '</span></div>';
+            html += '<div class="bc-bar"><div style="width:' + row.pct + '%;background:' + row.color + ';"></div></div>';
+            html += '</div></div>';
+        });
+        html += '</div>';
+    }
+    window._badgeDistState = { groups: groups, earned: userEarned, filter: 'all', cursors: {} };
+
     // Summary strip
+    html += '<style>' +
+        '.bdr-toggle{width:100%;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:rgba(0,0,0,0.2);color:inherit;font-family:inherit;cursor:pointer;text-align:left;box-sizing:border-box;}' +
+        '.bdr-label{font-size:0.72rem;font-weight:900;letter-spacing:0.4px;text-transform:uppercase;}' +
+        '.bdr-meta{font-size:0.65rem;color:var(--text-faint);font-weight:500;min-width:0;}' +
+        '.bdr-count{margin-left:auto;font-size:0.68rem;font-weight:800;flex-shrink:0;}' +
+        '.bdr-more{display:block;width:100%;margin:4px 0 8px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:none;color:var(--accent);font-weight:700;font-family:inherit;cursor:pointer;box-sizing:border-box;}' +
+        '</style>';
     html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;">';
-    var tierColors = { Unclaimed:'#94a3b8', Legendary:'#fbbf24', Epic:'#a78bfa', Rare:'#38bdf8', Common:'#4ade80' };
-    var tierIcons = { Unclaimed:'○', Legendary:'👑', Epic:'🔮', Rare:'💧', Common:'●' };
+    var tierColors = _badgeDistTierColors();
+    var tierIcons = _badgeDistTierIcons();
+    var rarityDesc = _badgeDistRarityDesc();
     rarityOrder.forEach(function(r) {
         var cnt = groups[r].length;
         if (!cnt) return;
@@ -1719,7 +2072,8 @@ window._renderBadgeDist = function(counts, totalUsers, updatedAt, container) {
         html += '</div>';
     });
     html += '</div>';
-    html += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:12px;">' + totalUsers.toLocaleString() + ' real accounts' + (window._badgeDistActive ? ' · ' + Number(window._badgeDistActive).toLocaleString() + ' active in 30 days' : '') + (updatedAt ? ' · Updated ' + updatedAt.toLocaleDateString() : '') + '</div>';
+    html += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:6px;">' + _badgeDistFootnote(totalUsers, updatedAt, window._badgeDistActive, cohort) + '</div>';
+    html += '<div style="font-size:0.65rem;color:var(--text-faint);margin-bottom:12px;">Most widely held among those players first. Open a tier to load its badges.</div>';
 
     // Filter buttons
     html += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px;">';
@@ -1731,34 +2085,21 @@ window._renderBadgeDist = function(counts, totalUsers, updatedAt, container) {
     });
     html += '</div>';
 
-    // Badge rows by rarity group
+    // Collapsed tiers. Rows are written on expand, one page at a time.
     html += '<div id="bdgRows">';
     rarityOrder.forEach(function(r) {
         if (!groups[r].length) return;
-        html += '<div class="bdr-group" data-rarity="' + r + '" style="margin-bottom:14px;">';
-        html += '<div style="font-size:0.65rem;font-weight:900;color:' + tierColors[r] + ';text-transform:uppercase;letter-spacing:1.5px;margin-bottom:6px;display:flex;align-items:center;gap:6px;">';
-        html += tierIcons[r] + ' ' + r;
-        var rarityDesc = { Unclaimed:'nobody yet', Legendary:'under 1%', Epic:'1 – 5%', Rare:'5 – 25%', Common:'over 25%' };
-        html += '<span style="color:var(--text-faint);font-weight:400;normal;text-transform:none;letter-spacing:0;">' + rarityDesc[r] + '</span>';
-        html += '</div>';
-        groups[r].forEach(function(badge) {
-            var isEarned = userEarned.has(badge.id);
-            var barWidth = Math.min(100, (badge.pct / 50) * 100); // scale: 50% = full bar
-            html += '<div class="bdr-row" data-earned="' + (isEarned?'1':'0') + '" style="display:flex;align-items:center;gap:8px;padding:7px 10px;margin-bottom:4px;border-radius:10px;background:' + (isEarned ? 'rgba('+_hexToRgb(badge.rarity.color)+',0.07)' : 'rgba(0,0,0,0.15)') + ';border:1px solid ' + (isEarned ? badge.rarity.border + '55' : 'var(--border)') + ';' + (isEarned && badge.rarity.glow !== 'none' ? 'box-shadow:0 0 8px ' + badge.rarity.glow + ';' : '') + '">';
-            html += '<span style="font-size:1rem;width:24px;text-align:center;flex-shrink:0;' + (isEarned?'':'filter:grayscale(1);opacity:0.4;') + '">' + badge.emoji + '</span>';
-            html += '<div style="flex:1;min-width:0;">';
-            html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">';
-            var safeDesc = badge.desc ? (typeof escapeHtml==='function'?escapeHtml(badge.desc):badge.desc.replace(/"/g,'&quot;')) : '';
-            html += '<span class="bdr-badge-title" data-desc="' + safeDesc + '"' + (safeDesc ? ' onmouseenter="window._showBadgeDistTooltip(event,this)" onmouseleave="window._hideBadgeDistTooltip()" onclick="window._showBadgeDistTooltip(event,this)"' : '') + ' style="font-size:0.78rem;font-weight:' + (isEarned?'700':'500') + ';color:' + (isEarned?'var(--heading)':'var(--text-muted)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;cursor:' + (safeDesc?'help':'default') + ';border-bottom:' + (safeDesc?'1px dashed var(--text-faint)':'none') + ';">' + (typeof escapeHtml==='function'?escapeHtml(badge.name):badge.name) + '</span>';
-            html += '<span style="font-size:0.68rem;color:' + badge.rarity.color + ';font-weight:700;flex-shrink:0;">' + badge.pct.toFixed(1) + '%</span>';
-            html += '</div>';
-            html += '<div style="height:3px;background:var(--border);border-radius:2px;margin-top:4px;overflow:hidden;">';
-            html += '<div style="height:100%;width:' + barWidth + '%;background:' + badge.rarity.color + ';border-radius:2px;transition:width 0.4s;"></div>';
-            html += '</div>';
-            html += '</div>';
-            if (isEarned) html += '<span style="font-size:0.7rem;flex-shrink:0;" title="You earned this!">✅</span>';
-            html += '</div>';
-        });
+        var yours = 0;
+        groups[r].forEach(function(badge) { if (userEarned.has(badge.id)) yours++; });
+        html += '<div class="bdr-group" data-rarity="' + r + '" style="margin-bottom:8px;">';
+        html += '<button type="button" class="bdr-toggle" data-rarity="' + r + '" aria-expanded="false" onclick="window._toggleBadgeDistGroup(this)">';
+        html += '<span aria-hidden="true">' + tierIcons[r] + '</span>';
+        html += '<span class="bdr-label" style="color:' + tierColors[r] + ';">' + r + '</span>';
+        html += '<span class="bdr-meta">' + rarityDesc[r] + '</span>';
+        html += '<span class="bdr-count" style="color:' + tierColors[r] + ';">' + groups[r].length + (yours ? ' · ' + yours + ' yours' : '') + '</span>';
+        html += '<span class="bdr-arrow" style="color:var(--text-faint);font-size:0.7rem;">▶</span>';
+        html += '</button>';
+        html += '<div id="bdr-body-' + r + '" class="bdr-body" data-rarity="' + r + '" data-open="0" data-loaded="0" style="display:none;"></div>';
         html += '</div>';
     });
     html += '</div>'; // bdgRows
@@ -1772,34 +2113,132 @@ function _hexToRgb(hex) {
     return r + ',' + g + ',' + b;
 }
 
+function _badgeDistRowHtml(badge, isEarned) {
+    var barWidth = Math.min(100, (badge.pct / 50) * 100);
+    var html = '<div class="bdr-row" data-earned="' + (isEarned ? '1' : '0') + '" style="display:flex;align-items:center;gap:8px;padding:7px 10px;margin-bottom:4px;border-radius:10px;background:' + (isEarned ? 'rgba(' + _hexToRgb(badge.rarity.color) + ',0.07)' : 'rgba(0,0,0,0.15)') + ';border:1px solid ' + (isEarned ? badge.rarity.border + '55' : 'var(--border)') + ';' + (isEarned && badge.rarity.glow !== 'none' ? 'box-shadow:0 0 8px ' + badge.rarity.glow + ';' : '') + '">';
+    html += '<span style="font-size:1rem;width:24px;text-align:center;flex-shrink:0;' + (isEarned ? '' : 'filter:grayscale(1);opacity:0.4;') + '">' + badge.emoji + '</span>';
+    html += '<div style="flex:1;min-width:0;">';
+    html += '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">';
+    var safeDesc = badge.desc ? (typeof escapeHtml === 'function' ? escapeHtml(badge.desc) : badge.desc.replace(/"/g, '&quot;')) : '';
+    html += '<span class="bdr-badge-title" data-desc="' + safeDesc + '"' + (safeDesc ? ' onmouseenter="window._showBadgeDistTooltip(event,this)" onmouseleave="window._hideBadgeDistTooltip()" onclick="window._showBadgeDistTooltip(event,this)"' : '') + ' style="font-size:0.78rem;font-weight:' + (isEarned ? '700' : '500') + ';color:' + (isEarned ? 'var(--heading)' : 'var(--text-muted)') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;cursor:' + (safeDesc ? 'help' : 'default') + ';border-bottom:' + (safeDesc ? '1px dashed var(--text-faint)' : 'none') + ';">' + (typeof escapeHtml === 'function' ? escapeHtml(badge.name) : badge.name) + '</span>';
+    html += '<span style="font-size:0.68rem;color:' + badge.rarity.color + ';font-weight:700;flex-shrink:0;">' + badge.pct.toFixed(1) + '%</span>';
+    html += '</div>';
+    html += '<div style="height:3px;background:var(--border);border-radius:2px;margin-top:4px;overflow:hidden;">';
+    html += '<div style="height:100%;width:' + barWidth + '%;background:' + badge.rarity.color + ';border-radius:2px;transition:width 0.4s;"></div>';
+    html += '</div></div>';
+    if (isEarned) html += '<span style="font-size:0.7rem;flex-shrink:0;" title="You earned this!">✅</span>';
+    html += '</div>';
+    return html;
+}
+
+function _badgeDistMoreLeft(list, cursor, earned, filter) {
+    if (filter === 'mine') {
+        for (var i = cursor; i < list.length; i++) {
+            if (earned.has(list[i].id)) return true;
+        }
+        return false;
+    }
+    return cursor < list.length;
+}
+
+window._badgeDistFill = function(rarity) {
+    var state = window._badgeDistState;
+    var body = document.getElementById('bdr-body-' + rarity);
+    if (!state || !body) return;
+    var list = state.groups[rarity] || [];
+    var cursor = state.cursors[rarity] || 0;
+    var filter = state.filter || 'all';
+    var page = window._badgeDistPageSize || 24;
+    var html = '';
+    var added = 0;
+    while (cursor < list.length && added < page) {
+        var badge = list[cursor++];
+        var earned = state.earned.has(badge.id);
+        if (filter === 'mine' && !earned) continue;
+        html += _badgeDistRowHtml(badge, earned);
+        added++;
+    }
+    state.cursors[rarity] = cursor;
+    var oldMore = body.querySelector('.bdr-more');
+    if (oldMore) oldMore.remove();
+    if (html) {
+        var wrap = document.createElement('div');
+        wrap.innerHTML = html;
+        while (wrap.firstChild) body.appendChild(wrap.firstChild);
+    }
+    var moreLeft = _badgeDistMoreLeft(list, cursor, state.earned, filter);
+    if (moreLeft) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bdr-more';
+        btn.textContent = 'Load more';
+        btn.addEventListener('click', function() { window._badgeDistFill(rarity); });
+        body.appendChild(btn);
+    } else if (!body.querySelector('.bdr-row')) {
+        var empty = document.createElement('div');
+        empty.style.cssText = 'font-size:0.75rem;color:var(--text-faint);padding:6px 10px 10px;';
+        empty.textContent = filter === 'mine' ? 'None of yours in this tier.' : 'No badges in this tier.';
+        body.appendChild(empty);
+    }
+    body.setAttribute('data-loaded', '1');
+};
+
+window._toggleBadgeDistGroup = function(rarityOrEl) {
+    var rarity = typeof rarityOrEl === 'string' ? rarityOrEl : (rarityOrEl && rarityOrEl.getAttribute ? rarityOrEl.getAttribute('data-rarity') : '');
+    var body = document.getElementById('bdr-body-' + rarity);
+    if (!body) return;
+    var group = body.parentNode;
+    var arrow = group ? group.querySelector('.bdr-arrow') : null;
+    var btn = group ? group.querySelector('.bdr-toggle') : null;
+    var open = body.getAttribute('data-open') === '1';
+    if (open) {
+        body.setAttribute('data-open', '0');
+        body.style.display = 'none';
+        if (arrow) arrow.textContent = '▶';
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+        return;
+    }
+    body.style.display = '';
+    body.setAttribute('data-open', '1');
+    if (arrow) arrow.textContent = '▼';
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    if (body.getAttribute('data-loaded') !== '1') window._badgeDistFill(rarity);
+};
+
 window._filterBadgeDist = function(filter) {
-    // Update active button
-    ['all','mine','Unclaimed','Legendary','Epic','Rare','Common'].forEach(function(f) {
+    var state = window._badgeDistState;
+    if (!state) return;
+    state.filter = filter;
+    var tierColors = _badgeDistTierColors();
+    ['all', 'mine'].concat(_badgeDistRarityOrder()).forEach(function(f) {
         var btn = document.getElementById('bdf-' + f);
         if (!btn) return;
         var isActive = f === filter;
         btn.style.background = isActive ? 'var(--accent)' : 'none';
-        btn.style.color = isActive ? '#000' : (f === 'all' || f === 'mine' ? 'var(--text-muted)' : btn.style.color);
-        btn.style.borderColor = isActive ? 'var(--accent)' : (f === 'all' || f === 'mine' ? 'var(--border)' : btn.style.borderColor);
+        btn.style.color = isActive ? '#000' : (f === 'all' || f === 'mine' ? 'var(--text-muted)' : tierColors[f]);
+        btn.style.borderColor = isActive ? 'var(--accent)' : (f === 'all' || f === 'mine' ? 'var(--border)' : tierColors[f] + '66');
     });
-    var userEarned = new Set();
-    try { userEarned = new Set(JSON.parse(localStorage.getItem('btc_badges') || '[]')); } catch(e) {}
-    if (typeof window.getEarnedBadges === 'function') userEarned = window.getEarnedBadges();
-
     document.querySelectorAll('.bdr-group').forEach(function(g) {
         var rarity = g.getAttribute('data-rarity');
-        if (filter === 'all') { g.style.display = ''; return; }
-        if (filter === 'mine') { g.style.display = ''; } else {
-            g.style.display = (filter === rarity) ? '' : 'none';
-        }
+        var list = state.groups[rarity] || [];
+        var yours = 0;
+        list.forEach(function(badge) { if (state.earned.has(badge.id)) yours++; });
+        var show = filter === 'all' || filter === rarity || (filter === 'mine' && yours > 0);
+        g.style.display = show ? '' : 'none';
     });
-    document.querySelectorAll('.bdr-row').forEach(function(row) {
-        if (filter === 'mine') {
-            row.style.display = row.getAttribute('data-earned') === '1' ? '' : 'none';
-        } else {
-            row.style.display = '';
-        }
+    state.cursors = {};
+    document.querySelectorAll('.bdr-body').forEach(function(body) {
+        body.innerHTML = '';
+        body.setAttribute('data-loaded', '0');
+        body.setAttribute('data-open', '0');
+        body.style.display = 'none';
+        var group = body.parentNode;
+        var arrow = group ? group.querySelector('.bdr-arrow') : null;
+        var btn = group ? group.querySelector('.bdr-toggle') : null;
+        if (arrow) arrow.textContent = '▶';
+        if (btn) btn.setAttribute('aria-expanded', 'false');
     });
+    if (filter !== 'all' && filter !== 'mine') window._toggleBadgeDistGroup(filter);
 };
 
 // Badge Distribution tooltip — inline onmouseenter/onmouseleave/onclick handlers
@@ -1860,33 +2299,49 @@ window._showBadgeTip = function(e, el) {
     e.stopPropagation();
     var tip = document.getElementById('badgeFloatTip');
     if (!tip) return;
+    var isHover = e.type === 'mouseover' || e.type === 'mouseenter' || e.type === 'focusin' || e.type === 'focus';
 
-    // Read tooltip content from the hidden .badge-tooltip child
-    var inner = el.querySelector('.badge-tooltip');
-    var content = inner ? inner.innerHTML : (el.getAttribute('title') || '');
+    var content = '';
+    var titleId = el && el.getAttribute('data-title-id');
+    var _tierFam = (titleId && window._badgeTitleFamilyOf) ? window._badgeTitleFamilyOf(titleId) : (window._badgeTierFamilyOf && window._badgeTierFamilyOf(el && (el.getAttribute('data-tier-family') || el.getAttribute('data-badge-id'))));
+    if (_tierFam && typeof window._badgeTierTooltipHtml === 'function') {
+        var _titleDef = null;
+        if (titleId && typeof TITLE_DEFS !== 'undefined') {
+            _titleDef = TITLE_DEFS.find(function(td) { return td.id === titleId; }) || null;
+        }
+        content = window._badgeTierTooltipHtml(_tierFam, { title: _titleDef });
+    }
+    if (!content) {
+        var inner = el.querySelector && el.querySelector('.badge-tooltip');
+        content = inner ? inner.innerHTML : (el.getAttribute('title') || '');
+    }
     if (!content) return;
 
-    // Append category chip if available
-    var cat = el.getAttribute('data-badge-cat') || (window._badgeCatMap && window._badgeCatMap[el.getAttribute('data-badge-id')]);
-    if (cat) {
-        content += '<div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
-            '<span style="font-size:0.65rem;color:var(--text-faint);">Category</span>' +
-            '<span style="font-size:0.7rem;padding:2px 8px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.25);border-radius:12px;color:var(--accent);font-weight:700;">' + escapeHtml(cat) + '</span>' +
-        '</div>';
+    // Category chip only on older single-badge tips (tier tooltips already name the family).
+    if (!_tierFam) {
+        var cat = el.getAttribute('data-badge-cat') || (window._badgeCatMap && window._badgeCatMap[el.getAttribute('data-badge-id')]);
+        if (cat) {
+            content += '<div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;gap:5px;flex-wrap:wrap;">' +
+                '<span style="font-size:0.65rem;color:var(--text-faint);">Category</span>' +
+                '<span style="font-size:0.7rem;padding:2px 8px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.25);border-radius:12px;color:var(--accent);font-weight:700;">' + escapeHtml(cat) + '</span>' +
+            '</div>';
+        }
     }
 
-    // If same badge tapped again — dismiss
+    // Same target: hover keeps the tip open; a second press dismisses it.
     if (tip.style.display === 'block' && tip._srcEl === el) {
+        if (isHover) return;
         tip.style.display = 'none';
         tip._srcEl = null;
+        tip._pinned = false;
         el.classList.remove('tapped');
         return;
     }
 
-    // Clear previous tapped state
-    document.querySelectorAll('.badge-item.tapped').forEach(function(b) { b.classList.remove('tapped'); });
+    document.querySelectorAll('.badge-item.tapped, .bq-title-tip.tapped').forEach(function(b) { b.classList.remove('tapped'); });
     el.classList.add('tapped');
     tip._srcEl = el;
+    tip._pinned = !isHover;
     tip.innerHTML = content;
     tip.style.display = 'block';
 
@@ -1924,10 +2379,10 @@ window._badgeSearchRecords = function() {
     var seen = {};
     var collections = {};
     window._badgeSearchCollections = collections;
-    (BADGE_SETS || []).filter(Boolean).forEach(function(set) {
-        (set.badgeIds || []).forEach(function(id) {
+    (BADGE_COLLECTIONS || []).forEach(function(col) {
+        (col.badgeIds || []).forEach(function(id) {
             if (!collections[id]) collections[id] = [];
-            collections[id].push(set.name);
+            if (collections[id].indexOf(col.name) === -1) collections[id].push(col.name);
         });
     });
     function add(b) {
@@ -2010,3 +2465,558 @@ if (window.BadgeSearch && window.BadgeSearch.install) window.BadgeSearch.install
 // Init
 setTimeout(initBadges, 2000);
 
+
+
+// ---- Five-tier badge ladder (Bronze → Diamond) ----
+// Display copy of functions/src/badgeTiers.js ACTIVE + TIER_TICKETS. The server
+// decides awards; this only shows thresholds, rewards and progress. Kept in sync
+// by tests/test-badge-tier-ladder.js.
+var BADGE_TIER_NAMES = [
+    { name: 'Bronze', color: '#cd7f32', glow: 'rgba(205,127,50,0.35)', icon: 'assets/badge-tiers/bronze.svg' },
+    { name: 'Silver', color: '#c0c7d1', glow: 'rgba(192,199,209,0.35)', icon: 'assets/badge-tiers/silver.svg' },
+    { name: 'Gold', color: '#facc15', glow: 'rgba(250,204,21,0.35)', icon: 'assets/badge-tiers/gold.svg' },
+    { name: 'Platinum', color: '#a78bfa', glow: 'rgba(167,139,250,0.4)', icon: 'assets/badge-tiers/platinum.svg' },
+    { name: 'Diamond', color: '#67e8f9', glow: 'rgba(103,232,249,0.45)', icon: 'assets/badge-tiers/diamond.svg' }
+];
+var BADGE_TIER_TICKETS = { 1: 0, 2: 0, 3: 0, 4: 5, 5: 21 };
+var BADGE_TIER_FAMILIES = {
+    tctv_watch: {
+        label: 'Timechain TV Watcher', emoji: '📺', cat: '📺 Prime Time', field: 'tctvLifetimeSeconds', unit: 60, unitLabel: 'min watched',
+        how: 'Watch Timechain TV while signed in. Watch time is verified by the server, up to 3 hours a day.',
+        tiers: [[10, 10], [300, 150], [6000, 1000], [30000, 2500], [126000, 5000]]
+    },
+    spark_citizen: {
+        label: 'Spark Citizen', emoji: '🏰', cat: '🏰 Citadel Spark', field: 'sparkCitizenCount', unit: 1, unitLabel: 'days',
+        how: 'Watch the in-app Citadel Spark teaser while signed in. The server credits one watch per day.',
+        tiers: [[1, 10], [3, 30], [7, 100], [14, 250], [28, 500]]
+    },
+    chess_mate: {
+        label: 'Checkmate', emoji: '♟️', cat: '⚔️ Arena', field: 'badgeCounters.chessMates', unit: 1, unitLabel: 'days',
+        how: 'Solve the daily Chess Flex while signed in. The server checks your move is a legal checkmate on that day\'s puzzle and counts one day toward this badge.',
+        tiers: [[1, 10], [5, 50], [20, 150], [60, 400], [250, 1500]]
+    }
+};
+window.BADGE_TIER_FAMILIES = BADGE_TIER_FAMILIES;
+
+// Counter value for a tier family; the field may be a map path like 'badgeCounters.chessMates'.
+function _tierFieldValue(user, field) {
+    var parts = String(field || '').split('.'), cur = user;
+    for (var i = 0; i < parts.length; i++) {
+        if (!cur || typeof cur !== 'object') return undefined;
+        cur = cur[parts[i]];
+    }
+    return cur;
+}
+window.BADGE_TIER_TICKETS = BADGE_TIER_TICKETS;
+
+// Merge the generated catalog after the live-family mirror so
+// tests/test-nov4-batch.js can still slice the three ACTIVE families.
+var _BTD = (typeof window !== 'undefined' && window.BADGE_TIER_DATA) || null;
+if (_BTD && _BTD.tiers) {
+    BADGE_TIER_NAMES = _BTD.tiers.map(function(tier) { return { name: tier.name, color: tier.color, glow: tier.glow, icon: tier.icon }; });
+}
+var BADGE_TIER_LEGACY = {};
+if (_BTD && _BTD.families) {
+    _BTD.families.forEach(function(f) {
+        BADGE_TIER_FAMILIES[f.id] = {
+            label: f.label, emoji: f.emoji, cat: f.cat, field: f.field, unit: f.fieldUnit || 1, unitLabel: f.unit,
+            kind: f.kind, active: !!f.active, array: !!f.array, skill: !!f.skill, how: f.how,
+            tiers: f.tiers.map(function(need, i) { return [need, f.xp[i]]; }), ot: f.ot, legacy: f.legacy || {}
+        };
+        Object.keys(f.legacy || {}).forEach(function(oldId) { BADGE_TIER_LEGACY[oldId] = { family: f.id, n: f.legacy[oldId] }; });
+    });
+}
+window.BADGE_TIER_LEGACY = BADGE_TIER_LEGACY;
+window.BADGE_TIER_NAMES = BADGE_TIER_NAMES;
+
+// Family for a tier id (chat_t3), a family id (chat), or an older one-off id (chat_100).
+window._badgeTierFamilyOf = function(id) {
+    id = String(id || '');
+    if (Object.prototype.hasOwnProperty.call(BADGE_TIER_FAMILIES, id)) return id;
+    var m = /^([a-z_]+)_t([1-5])$/.exec(id);
+    if (m && Object.prototype.hasOwnProperty.call(BADGE_TIER_FAMILIES, m[1])) return m[1];
+    var hit = BADGE_TIER_LEGACY[id];
+    return hit ? hit.family : null;
+};
+
+window._badgeTitleFamilyOf = function(titleId) {
+    var defs = (typeof TITLE_DEFS !== 'undefined' && TITLE_DEFS) || (typeof window !== 'undefined' && window.TITLE_DEFS) || [];
+    var def = null;
+    for (var i = 0; i < defs.length; i++) if (defs[i] && defs[i].id === titleId) { def = defs[i]; break; }
+    if (!def || !def.requiredBadge) return null;
+    return window._badgeTierFamilyOf(def.requiredBadge);
+};
+
+window._badgeTierHighest = function(family, earnedSet, user) {
+    var fam = BADGE_TIER_FAMILIES[family];
+    if (!fam) return { highest: 0, have: null };
+    var highest = 0;
+    var has = function(id) { try { return !!(earnedSet && earnedSet.has && earnedSet.has(id)); } catch (e) { return false; } };
+    for (var i = 1; i <= 5; i++) if (has(family + '_t' + i)) highest = i;
+    Object.keys(fam.legacy || {}).forEach(function(oldId) { var n = fam.legacy[oldId]; if (n > highest && has(oldId)) highest = n; });
+    var have = null;
+    if (user && fam.field) {
+        var v = (typeof _tierFieldValue === 'function') ? _tierFieldValue(user, fam.field) : user[fam.field];
+        if (fam.array && Array.isArray(v)) have = v.length;
+        else if (typeof v === 'number' && isFinite(v)) have = Math.max(0, Math.floor(v / (fam.unit || 1)));
+    }
+    if (have !== null && fam.tiers) for (var j = 0; j < 5; j++) if (have >= fam.tiers[j][0] && j + 1 > highest) highest = j + 1;
+    return { highest: highest, have: have };
+};
+
+function _tierIconImg(n, size, locked) {
+    var t = BADGE_TIER_NAMES[(n || 1) - 1];
+    if (!t) return '';
+    var src = t.icon || '';
+    if (src.indexOf('assets/') === 0) {
+        return '<img src="' + src + '" alt="' + t.name + ' tier" width="' + size + '" height="' + size + '" loading="lazy" decoding="async" style="width:' + size + 'px;height:' + size + 'px;display:block;' + (locked ? 'filter:grayscale(1) opacity(0.35);' : '') + '">';
+    }
+    return '<span aria-hidden="true" style="font-size:' + size + 'px;line-height:1;' + (locked ? 'opacity:0.35;filter:grayscale(1);' : '') + '">' + src + '</span>';
+}
+
+function _badgeEsc(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// Collection display order (A–Z, Proof of Everything last), then member index.
+window._badgeFamilyCollectionOrder = function() {
+    var defs = (typeof window !== 'undefined' && Array.isArray(window.BADGE_COLLECTION_DEFS)) ? window.BADGE_COLLECTION_DEFS.slice() : [];
+    if (typeof _sortBadgeCollections === 'function') defs = _sortBadgeCollections(defs);
+    var order = {};
+    defs.forEach(function(col, ci) {
+        (col.badgeIds || []).forEach(function(id, mi) {
+            var fam = window._badgeTierFamilyOf(id);
+            if (!fam || order[fam]) return;
+            order[fam] = { colIndex: ci, memberIndex: mi };
+        });
+    });
+    return order;
+};
+
+window._badgeFamilyEntry = function(famId, earnedSet, user) {
+    var f = BADGE_TIER_FAMILIES[famId];
+    if (!f) return null;
+    var hv = window._badgeTierHighest(famId, earnedSet, user);
+    return { id: famId, _tierFamily: famId, _tierHighest: hv.highest, _tierHave: hv.have, name: f.label, emoji: f.emoji, desc: f.how || '' };
+};
+
+window._foldBadgesToTierFamilies = function(categories, earnedSet, user, used) {
+    var fams = (typeof window !== 'undefined' && window.BADGE_TIER_FAMILIES) || BADGE_TIER_FAMILIES;
+    if (!fams) return categories;
+    var catalog = (typeof window !== 'undefined' && window.BADGE_CATALOG) || {};
+    used = used || {};
+    Object.keys(fams).forEach(function(famKey) {
+        var fam = fams[famKey];
+        var catFrom;
+        for (var ti = 1; ti <= 5; ti++) {
+            var tid = famKey + '_t' + ti;
+            used[tid] = true;
+            if (!catFrom && catalog[tid] && catalog[tid].category) catFrom = catalog[tid].category;
+        }
+        Object.keys(fam.legacy || {}).forEach(function(oldId) { used[oldId] = true; });
+        var catLabel = fam.cat || ((fam.emoji ? fam.emoji + ' ' : '') + (catFrom || fam.label));
+        if (catFrom && (!fam.cat || fam.cat.indexOf(catFrom) === -1)) {
+            catLabel = (fam.emoji ? fam.emoji + ' ' : '') + catFrom;
+        }
+        if (!categories[catLabel]) categories[catLabel] = [];
+    });
+    var emitted = {};
+    var order = window._badgeFamilyCollectionOrder();
+    Object.keys(categories).forEach(function(catName) {
+        var out = [];
+        (categories[catName] || []).forEach(function(b) {
+            if (!b) return;
+            var fam = window._badgeTierFamilyOf(b.id) || (b._tierFamily || null);
+            if (!fam) { out.push(b); return; }
+            if (emitted[fam]) return;
+            emitted[fam] = true;
+            var entry = window._badgeFamilyEntry(fam, earnedSet, user);
+            if (entry) out.push(entry);
+        });
+        categories[catName] = out;
+    });
+    Object.keys(fams).forEach(function(famId) {
+        if (emitted[famId]) return;
+        var fam = fams[famId];
+        var cat = fam.cat || '🏆 Milestones';
+        var catFrom, catalog = (typeof window !== 'undefined' && window.BADGE_CATALOG) || {};
+        var t1 = catalog[famId + '_t1'];
+        if (t1 && t1.category) cat = (fam.emoji ? fam.emoji + ' ' : '') + t1.category;
+        emitted[famId] = true;
+        (categories[cat] = categories[cat] || []).push(window._badgeFamilyEntry(famId, earnedSet, user));
+    });
+    Object.keys(categories).forEach(function(catName) {
+        var list = categories[catName] || [];
+        var families = [];
+        var rest = [];
+        list.forEach(function(b) { if (b && b._tierFamily) families.push(b); else rest.push(b); });
+        families.sort(function(a, b) {
+            var oa = order[a._tierFamily] || { colIndex: 9999, memberIndex: 9999 };
+            var ob = order[b._tierFamily] || { colIndex: 9999, memberIndex: 9999 };
+            if (oa.colIndex !== ob.colIndex) return oa.colIndex - ob.colIndex;
+            if (oa.memberIndex !== ob.memberIndex) return oa.memberIndex - ob.memberIndex;
+            return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        categories[catName] = families.concat(rest);
+    });
+    return categories;
+};
+
+window._badgeFamilyCardHtml = function(badge, catName) {
+    var fam = BADGE_TIER_FAMILIES[badge._tierFamily];
+    if (!fam) return '';
+    var th = badge._tierHighest || 0;
+    var tn = th ? BADGE_TIER_NAMES[th - 1] : null;
+    var next = (th < 5 && fam.tiers && fam.tiers[th]) ? fam.tiers[th] : null;
+    var have = badge._tierHave;
+    var prog = '';
+    if (next) {
+        var need = next[0];
+        var haveTxt = (have == null) ? '' : (_tierFmt(Math.min(have, need)) + ' / ' + _tierFmt(need) + ' ');
+        prog = '<div class="badge-tier-next" style="font-size:0.5rem;color:var(--text-muted);font-weight:600;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + haveTxt + 'to ' + _badgeEsc(BADGE_TIER_NAMES[th].name) + '</div>';
+    } else if (th >= 5) {
+        prog = '<div class="badge-tier-next" style="font-size:0.5rem;color:var(--text-muted);font-weight:600;margin-top:1px;">Max tier</div>';
+    }
+    return '<div class="badge-item badge-tier-card ' + (th ? 'earned' : 'locked') + '" data-badge-id="' + _badgeEsc(badge._tierFamily) + '" data-tier-family="' + _badgeEsc(badge._tierFamily) + '" data-badge-cat="' + _badgeEsc(catName) + '" onclick="window._showBadgeTip(event,this)" role="button" tabindex="0" style="position:relative;padding:10px 5px; background:var(--card-bg); border-radius:12px; border:1px solid ' + (tn ? tn.color + '88' : 'var(--border)') + '; overflow:visible;">' +
+        '<div class="badge-emoji" style="font-size:1.8rem; margin-bottom:4px;">' + (th ? _badgeEsc(badge.emoji) : '🔘') + '</div>' +
+        '<div style="position:absolute;top:4px;right:4px;">' + _tierIconImg(th || 1, 18, !th) + '</div>' +
+        '<div class="badge-name" style="font-size:0.6rem; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + _badgeEsc(badge.name) + '</div>' +
+        '<div class="badge-xp" style="font-size:0.55rem;color:' + (tn ? tn.color : 'var(--text-faint)') + ';font-weight:800;margin-top:1px;">' + (tn ? _badgeEsc(tn.name) : 'Locked') + ' · ' + th + '/5</div>' +
+        prog +
+    '</div>';
+};
+
+// Shared 5-tier tooltip used by the badge screen, chat tags, and player titles.
+window._badgeTierTooltipHtml = function(family, opts) {
+    opts = opts || {};
+    var fam = BADGE_TIER_FAMILIES[family];
+    if (!fam) return '';
+    var earnedSet;
+    try { earnedSet = opts.earnedSet || (window.getEarnedBadges ? window.getEarnedBadges() : earnedBadges); } catch (e) { earnedSet = new Set(); }
+    var user = opts.user;
+    if (!user && typeof currentUser !== 'undefined') user = currentUser;
+    var hv = window._badgeTierHighest(family, earnedSet, user || null);
+    var highest = hv.highest;
+    var have = hv.have;
+    var esc = _badgeEsc;
+    var title = opts.title;
+    var head = title ? (esc(title.emoji || '') + ' ' + esc(title.title || '') + ' · ' + esc(fam.label)) : (esc(fam.emoji || '') + ' ' + esc(fam.label));
+    var yours = highest ? ('Your tier: ' + esc(BADGE_TIER_NAMES[highest - 1].name) + ' (' + highest + '/5)') : 'Not earned yet';
+    var rows = '';
+    for (var k = 0; k < 5; k++) {
+        var t = BADGE_TIER_NAMES[k];
+        var need = fam.tiers[k][0];
+        var done = k + 1 <= highest;
+        var isHave = k + 1 === highest;
+        var isNext = k === highest;
+        var state = done ? (isHave ? 'You have this' : 'Earned') : (isNext ? 'Next' : 'Locked');
+        var req = _tierFmt(need) + ' ' + _tierUnitLabel(need, fam.unitLabel);
+        var extra = (isNext && have != null) ? (' · ' + _tierFmt(Math.min(have, need)) + ' / ' + _tierFmt(need)) : '';
+        rows += '<li class="bq-tier-tip-row' + (done ? ' is-done' : '') + (isHave ? ' is-have' : '') + (isNext ? ' is-next' : '') + '" style="display:flex;gap:6px;align-items:flex-start;margin:0 0 4px;color:' + (isHave ? t.color : (done ? 'var(--text)' : 'var(--text-muted,#aaa)')) + ';">' +
+            '<span style="flex:0 0 auto;">' + _tierIconImg(k + 1, 14, !done) + '</span>' +
+            '<span style="min-width:0;flex:1;"><strong>' + esc(t.name) + '</strong> — ' + req + extra + ' <em style="font-style:normal;font-weight:700;">' + state + '</em></span>' +
+        '</li>';
+    }
+    return '<div class="bq-tier-tip" data-family="' + esc(family) + '" style="max-width:min(336px, calc(100vw - 24px));box-sizing:border-box;text-align:left;">' +
+        '<div class="bq-tier-tip-h" style="font-weight:800;color:#f7931a;margin-bottom:4px;">' + head + '</div>' +
+        '<div class="bq-tier-tip-sub" style="font-size:0.72rem;margin-bottom:6px;">' + yours + '</div>' +
+        (fam.how ? '<div style="font-size:0.7rem;color:var(--text-muted,#bbb);margin-bottom:6px;">' + esc(fam.how) + '</div>' : '') +
+        '<ol class="bq-tier-tip-list" style="list-style:none;margin:0;padding:0;">' + rows + '</ol>' +
+    '</div>';
+};
+
+window._badgeFinePointer = function() {
+    try { return !!(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches); }
+    catch (e) { return false; }
+};
+
+window._bindBadgeTierTips = function() {
+    if (typeof window === 'undefined' || window._badgeTierTipsBound) return;
+    window._badgeTierTipsBound = true;
+    function tipTarget(e) {
+        var n = e.target;
+        if (n && n.nodeType !== 1 && n.parentElement) n = n.parentElement;
+        return n && n.closest ? n.closest('.badge-item, .bq-title-tip') : null;
+    }
+    document.addEventListener('mouseover', function(e) {
+        if (!window._badgeFinePointer()) return;
+        var el = tipTarget(e);
+        if (!el) return;
+        var from = e.relatedTarget;
+        if (from && el.contains && el.contains(from)) return;
+        window._showBadgeTip(e, el);
+    }, true);
+    document.addEventListener('mouseout', function(e) {
+        if (!window._badgeFinePointer()) return;
+        var el = tipTarget(e);
+        if (!el) return;
+        var next = e.relatedTarget;
+        if (next && el.contains && el.contains(next)) return;
+        var tip = document.getElementById('badgeFloatTip');
+        if (tip && tip._srcEl === el && !tip._pinned) {
+            tip.style.display = 'none';
+            tip._srcEl = null;
+            el.classList.remove('tapped');
+        }
+    }, true);
+};
+if (typeof document !== 'undefined' && document.addEventListener) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', window._bindBadgeTierTips);
+    else window._bindBadgeTierTips();
+}
+
+
+function _tierFmt(n) {
+    n = Number(n) || 0;
+    if (n >= 1000) return n.toLocaleString();
+    return String(n);
+}
+
+function _tierUnitLabel(n, label) {
+    label = String(label || '');
+    if (Number(n) === 1) {
+        label = label.replace(/\bdays\b/g, 'day').replace(/\bminutes\b/g, 'minute').replace(/\bmins\b/g, 'min');
+    }
+    return typeof escapeHtml === 'function' ? escapeHtml(label) : label;
+}
+
+window.showBadgeTiers = function(family, opts) {
+    var fam = BADGE_TIER_FAMILIES[family];
+    if (!fam) return;
+    var old = document.getElementById('badgeTierModal');
+    if (old) old.remove();
+    var tip = document.getElementById('badgeFloatTip');
+    if (tip) tip.style.display = 'none';
+
+    var earnedSet;
+    try { earnedSet = window.getEarnedBadges ? window.getEarnedBadges() : earnedBadges; } catch (e) { earnedSet = new Set(); }
+    var cu = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    if (cu && Array.isArray(cu.visibleBadges) && earnedSet && earnedSet.add) {
+        cu.visibleBadges.forEach(function(id) { try { earnedSet.add(id); } catch (e2) {} });
+    }
+    var _fv = cu ? _tierFieldValue(cu, fam.field) : null;
+    var raw = typeof _fv === 'number' && isFinite(_fv) ? _fv : null;
+    var have = raw === null ? null : Math.max(0, Math.floor(raw / (fam.unit || 1)));
+    var highest = 0;
+    for (var i = 1; i <= 5; i++) if (earnedSet && earnedSet.has && earnedSet.has(family + '_t' + i)) highest = i;
+    if (have !== null) {
+        for (var j = 0; j < 5; j++) if (have >= fam.tiers[j][0] && j + 1 > highest) highest = j + 1;
+    }
+    var next = highest < 5 ? fam.tiers[highest] : null;
+
+    var rows = '';
+    for (var k = 0; k < 5; k++) {
+        var t = BADGE_TIER_NAMES[k], need = fam.tiers[k][0], xp = fam.tiers[k][1], ot = BADGE_TIER_TICKETS[k + 1] || 0;
+        var done = k + 1 <= highest, isNext = k === highest;
+        var pct = done ? 100 : (have === null || !isNext) ? 0 : Math.min(100, Math.floor((have / need) * 100));
+        rows += '<li class="btm-row' + (done ? ' is-done' : '') + (isNext ? ' is-next' : '') + '" style="--tc:' + t.color + ';--tg:' + t.glow + ';">' +
+            '<div class="btm-medal" aria-hidden="true">' + t.icon + '</div>' +
+            '<div class="btm-main">' +
+                '<div class="btm-head"><span class="btm-name">' + t.name + '</span>' +
+                '<span class="btm-state">' + (done ? '✅ Earned' : isNext ? 'Next up' : '🔒 Locked') + '</span></div>' +
+                '<div class="btm-need">' + _tierFmt(need) + ' ' + _tierUnitLabel(need, fam.unitLabel) + '</div>' +
+                ((isNext && have !== null) ? '<div class="btm-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + need + '" aria-valuenow="' + Math.min(have, need) + '"><span style="width:' + pct + '%"></span></div><div class="btm-prog">' + _tierFmt(Math.min(have, need)) + ' / ' + _tierFmt(need) + '</div>' : '') +
+                '<div class="btm-rewards"><span class="btm-chip">+' + _tierFmt(xp) + ' XP</span>' + (ot ? '<span class="btm-chip btm-ot">🎟️ ' + ot + ' Orange Tickets</span>' : '') + '</div>' +
+            '</div></li>';
+    }
+    var summary = highest === 5 ? '💎 Maxed out. You hold every tier.'
+        : (have !== null && next) ? (_tierFmt(Math.max(0, next[0] - have)) + ' more ' + _tierUnitLabel(Math.max(0, next[0] - have), fam.unitLabel.replace(/ watched$/, '')) + ' to ' + BADGE_TIER_NAMES[highest].name)
+        : (highest ? 'You hold ' + BADGE_TIER_NAMES[highest - 1].name + '.' : 'Start earning to unlock Bronze.');
+
+    var ov = document.createElement('div');
+    ov.id = 'badgeTierModal';
+    ov.setAttribute('data-family', family);
+    ov.setAttribute('role', 'dialog');
+    ov.setAttribute('aria-modal', 'true');
+    ov.setAttribute('aria-labelledby', 'btmTitle');
+    ov.innerHTML = '<style>' +
+        '#badgeTierModal{position:fixed;inset:0;z-index:260001;background:rgba(0,0,0,0.78);display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;}' +
+        '#badgeTierModal .btm-card{background:var(--bg-side,#111);border:1px solid var(--border,#333);border-radius:18px;width:100%;max-width:420px;max-height:calc(100vh - 24px);overflow-y:auto;padding:16px 14px 14px;box-sizing:border-box;color:var(--text,#eee);}' +
+        '#badgeTierModal .btm-top{display:flex;align-items:center;gap:10px;margin-bottom:4px;}' +
+        '#badgeTierModal .btm-emoji{font-size:1.8rem;line-height:1;}' +
+        '#badgeTierModal h3{margin:0;font-size:1.05rem;font-weight:800;color:var(--heading,#fff);flex:1;min-width:0;}' +
+        '#badgeTierModal .btm-x{background:none;border:1px solid var(--border,#333);color:var(--text-muted,#aaa);width:36px;height:36px;border-radius:10px;font-size:1rem;cursor:pointer;flex-shrink:0;}' +
+        '#badgeTierModal .btm-how{font-size:0.78rem;color:var(--text-muted,#aaa);line-height:1.45;margin:6px 0 8px;}' +
+        '#badgeTierModal .btm-sum{font-size:0.8rem;font-weight:700;color:var(--accent,#f7931a);margin-bottom:10px;}' +
+        '#badgeTierModal ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;}' +
+        '#badgeTierModal .btm-row{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:12px;border:1px solid var(--border,#333);background:var(--card-bg,#181818);opacity:0.7;}' +
+        '#badgeTierModal .btm-row.is-done{opacity:1;border-color:var(--tc);box-shadow:0 0 12px var(--tg);}' +
+        '#badgeTierModal .btm-row.is-next{opacity:1;border-color:var(--tc);border-style:dashed;}' +
+        '#badgeTierModal .btm-medal{font-size:1.5rem;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--tg);flex-shrink:0;}' +
+        '#badgeTierModal .btm-main{flex:1;min-width:0;}' +
+        '#badgeTierModal .btm-head{display:flex;justify-content:space-between;gap:6px;align-items:baseline;flex-wrap:wrap;}' +
+        '#badgeTierModal .btm-name{font-weight:800;color:var(--tc);font-size:0.92rem;}' +
+        '#badgeTierModal .btm-state{font-size:0.68rem;color:var(--text-muted,#aaa);font-weight:700;}' +
+        '#badgeTierModal .btm-need{font-size:0.78rem;color:var(--text,#eee);margin-top:2px;}' +
+        '#badgeTierModal .btm-bar{height:6px;background:var(--border,#333);border-radius:3px;overflow:hidden;margin-top:6px;}' +
+        '#badgeTierModal .btm-bar span{display:block;height:100%;background:var(--tc);border-radius:3px;}' +
+        '#badgeTierModal .btm-prog{font-size:0.66rem;color:var(--text-muted,#aaa);margin-top:2px;}' +
+        '#badgeTierModal .btm-rewards{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;}' +
+        '#badgeTierModal .btm-chip{font-size:0.68rem;font-weight:800;padding:2px 8px;border-radius:10px;background:rgba(247,147,26,0.12);border:1px solid rgba(247,147,26,0.3);color:var(--accent,#f7931a);white-space:nowrap;}' +
+        '#badgeTierModal .btm-ot{background:rgba(234,88,12,0.15);border-color:rgba(234,88,12,0.45);color:#fb923c;}' +
+        '</style>' +
+        '<div class="btm-card">' +
+            '<div class="btm-top"><span class="btm-emoji" aria-hidden="true">' + fam.emoji + '</span><h3 id="btmTitle">' + escapeHtml(fam.label) + '</h3>' +
+            '<button type="button" class="btm-x" aria-label="Close">✕</button></div>' +
+            '<div class="btm-how">' + escapeHtml(fam.how) + '</div>' +
+            '<div class="btm-sum">' + summary + '</div>' +
+            '<ol>' + rows + '</ol>' +
+        '</div>';
+    function close() { ov.remove(); document.removeEventListener('keydown', onKey); }
+    function onKey(ev) { if (ev.key === 'Escape') close(); }
+    ov.addEventListener('click', function(ev) { if (ev.target === ov) close(); });
+    ov.querySelector('.btm-x').addEventListener('click', close);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(ov);
+    try { ov.querySelector('.btm-x').focus(); } catch (e) {}
+    if (!(opts && opts.skipServerRefresh)) {
+        window.refreshOpenBadgeTiers(family);
+    }
+};
+
+// Generation token so an in-flight users/{uid} get cannot overwrite a newer paint.
+window._badgeTierGen = 0;
+var CHECKMATE_TIER_COUNTS = [1, 5, 20, 60, 250];
+
+// Union incoming badge ids and counters into client state. Never drop a
+// badge or counter the client already applied (a late/stale server get
+// must not wipe a just-awarded Bronze).
+window.mergeBadgeAwardState = function(incoming) {
+    incoming = incoming || {};
+    var ids = [];
+    if (Array.isArray(incoming.visibleBadges)) ids = ids.concat(incoming.visibleBadges);
+    if (Array.isArray(incoming.newBadges)) ids = ids.concat(incoming.newBadges);
+    if (typeof earnedBadges !== 'undefined' && earnedBadges && earnedBadges.add) {
+        ids.forEach(function(id) { if (id) try { earnedBadges.add(id); } catch (e) {} });
+    }
+    if (typeof currentUser !== 'undefined' && currentUser) {
+        if (ids.length) {
+            var vis = Array.isArray(currentUser.visibleBadges) ? currentUser.visibleBadges.slice() : [];
+            ids.forEach(function(id) {
+                if (id && vis.indexOf(id) === -1) vis.push(id);
+            });
+            currentUser.visibleBadges = vis;
+        }
+        if (incoming.badgeCounters && typeof incoming.badgeCounters === 'object') {
+            currentUser.badgeCounters = Object.assign({}, currentUser.badgeCounters || {});
+            Object.keys(incoming.badgeCounters).forEach(function(k) {
+                var n = parseInt(incoming.badgeCounters[k], 10);
+                if (!isFinite(n)) return;
+                var cur = parseInt(currentUser.badgeCounters[k], 10) || 0;
+                currentUser.badgeCounters[k] = Math.max(cur, n);
+            });
+        }
+    }
+    return ids;
+};
+
+window.applyChessMateProgress = function() {
+    var cu = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+    var mates = 0;
+    if (cu && cu.badgeCounters) mates = parseInt(cu.badgeCounters.chessMates, 10) || 0;
+    mates = mates + 1;
+    var ids = [];
+    for (var i = 0; i < CHECKMATE_TIER_COUNTS.length; i++) {
+        if (mates >= CHECKMATE_TIER_COUNTS[i]) ids.push('chess_mate_t' + (i + 1));
+    }
+    window.mergeBadgeAwardState({
+        newBadges: ids,
+        badgeCounters: { chessMates: mates }
+    });
+    return mates;
+};
+
+window._paintOpenBadgeTiers = function() {
+    var still = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+    var stillFam = still && still.getAttribute('data-family');
+    if (stillFam && typeof window.showBadgeTiers === 'function') {
+        window.showBadgeTiers(stillFam, { skipServerRefresh: true });
+    }
+};
+
+// Apply badge ids/counters from an awardPoints result (or a chess Flex
+// claim) and repaint an open tier modal. Increments the generation token
+// so a later stale get cannot undo this paint.
+window.applyBadgeAwardResult = function(data, opts) {
+    var gen = ++window._badgeTierGen;
+    data = data || {};
+    opts = opts || {};
+    var hasCounters = data.badgeCounters && typeof data.badgeCounters.chessMates === 'number';
+    var hasNew = Array.isArray(data.newBadges) && data.newBadges.length > 0;
+    window.mergeBadgeAwardState({
+        visibleBadges: data.visibleBadges,
+        newBadges: data.newBadges,
+        badgeCounters: data.badgeCounters
+    });
+    if (opts.chessMate && !hasCounters) window.applyChessMateProgress();
+    window._paintOpenBadgeTiers();
+    return gen;
+};
+
+// Backup: re-read users/{uid} and merge (union / max counters). Returns
+// the get promise so callers can wait, and logs errors instead of swallowing.
+window.refreshOpenBadgeTiers = function(family) {
+    var open = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+    var fam = family || (open && open.getAttribute('data-family'));
+    if (typeof db === 'undefined' || typeof auth === 'undefined' || !auth || !auth.currentUser) {
+        return Promise.resolve();
+    }
+    var gen = ++window._badgeTierGen;
+    return db.collection('users').doc(auth.currentUser.uid).get({ source: 'server' }).then(function(snap) {
+        if (gen !== window._badgeTierGen) return;
+        if (!snap.exists) return;
+        var data = snap.data() || {};
+        window.mergeBadgeAwardState({
+            visibleBadges: data.visibleBadges,
+            badgeCounters: data.badgeCounters
+        });
+        window._paintOpenBadgeTiers();
+    }).catch(function(err) {
+        console.warn('[refreshOpenBadgeTiers]', err && (err.message || err));
+    });
+};
+
+
+// Stack the 5-tier sheet above #leaderboard and darken the Silver label on
+// light cards. Kept as a trailing hook so it stays mergeable with #433.
+(function () {
+    function _bqSyncTierModalStack() {
+        var open = typeof document !== 'undefined' ? document.getElementById('badgeTierModal') : null;
+        if (!document.body) return;
+        if (open) {
+            open.style.zIndex = '310000';
+            document.body.classList.add('bq-tier-modal-open');
+            var light = document.body.getAttribute('data-theme') === 'light' || document.documentElement.getAttribute('data-theme') === 'light';
+            if (light) {
+                var names = open.querySelectorAll('.btm-name');
+                for (var i = 0; i < names.length; i++) {
+                    if (String(names[i].textContent || '').replace(/^\s+|\s+$/g, '') === 'Silver') {
+                        names[i].style.color = '#4b5563';
+                    }
+                }
+            }
+        } else {
+            document.body.classList.remove('bq-tier-modal-open');
+        }
+    }
+    window._bqSyncTierModalStack = _bqSyncTierModalStack;
+    function _bqWrapShowBadgeTiers() {
+        var orig = window.showBadgeTiers;
+        if (typeof orig !== 'function' || orig._bqStackWrapped) return;
+        var wrapped = function () {
+            var result = orig.apply(this, arguments);
+            setTimeout(_bqSyncTierModalStack, 0);
+            return result;
+        };
+        wrapped._bqStackWrapped = true;
+        window.showBadgeTiers = wrapped;
+    }
+    _bqWrapShowBadgeTiers();
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.documentElement) {
+        new MutationObserver(function () {
+            _bqWrapShowBadgeTiers();
+            _bqSyncTierModalStack();
+        }).observe(document.documentElement, { childList: true, subtree: true });
+    }
+})();

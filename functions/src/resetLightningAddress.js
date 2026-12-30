@@ -1,4 +1,5 @@
 'use strict';
+const { runtimeSa } = require('./runtimeServiceAccounts');
 
 // One-time withdrawal address for an account whose saved address is missing,
 // malformed, or fails a live lookup. A working address is never replaced.
@@ -6,6 +7,7 @@
 // which clients cannot write.
 
 const faucetGuard = require('./faucetGuard');
+const joinDate = require('./joinDate');
 const { emailOk } = require('./referrals');
 const {
     resolveLnurlInvoice,
@@ -151,6 +153,7 @@ function createResetHandlers(deps) {
                 const lockOwner = lockDoc.exists ? String((lockDoc.data() || {}).uid || '') : '';
                 let lockOwnerBanned = false;
                 let otherBanned = false;
+                let otherInUse = false;
                 if (lockOwner && lockOwner !== uid) {
                     const otherDoc = await t.get(db.collection('users').doc(lockOwner));
                     const otherLedger = await t.get(db.collection('faucet_ledger').doc(lockOwner));
@@ -169,6 +172,7 @@ function createResetHandlers(deps) {
                     });
                     const ids = Object.keys(seen);
                     for (let i = 0; i < ids.length; i++) {
+                        otherInUse = true;
                         const led = await t.get(db.collection('faucet_ledger').doc(ids[i]));
                         if (seen[ids[i]].satsDisabled === true || (led.exists && (led.data() || {}).banned === true)) {
                             otherBanned = true;
@@ -183,6 +187,7 @@ function createResetHandlers(deps) {
                     lockOwner: lockOwner,
                     lockOwnerBanned: lockOwnerBanned,
                     otherBanned: otherBanned,
+                    otherInUse: otherInUse,
                 });
                 if (!decision.ok) {
                     const err = new Error('FAUCET_USER:' + decision.error);
@@ -192,7 +197,13 @@ function createResetHandlers(deps) {
 
                 const stamp = admin.firestore.FieldValue.serverTimestamp();
                 if (freshUser.exists) t.set(userRef, { lightning: next, lightningAddress: next }, { merge: true });
-                else t.set(userRef, { lightning: next, lightningAddress: next });
+                else {
+                    // First write on this uid: created cannot be added later
+                    // by the client, so stamp Auth creationTime now.
+                    const createdUser = { lightning: next, lightningAddress: next };
+                    await joinDate.applyMissingJoin(admin, uid, createdUser, freshUser);
+                    t.set(userRef, createdUser);
+                }
                 if (!lockDoc.exists) {
                     t.set(lockRef, { uid: uid, address: next, lockedAt: stamp });
                 }
@@ -206,6 +217,15 @@ function createResetHandlers(deps) {
             console.error('[LN-RESET] transaction failed domain=' + domain);
             return fail('rejected', 'Could not save that Lightning Address. Try again.');
         }
+        try {
+            const payoutAlerts = require('./payoutAlerts');
+            await payoutAlerts.emit({ db: db, admin: admin }, {
+                kind: 'address_change',
+                key: 'ln_reset_' + payoutAlerts.maskUid(uid),
+                text: 'A payout address was changed for account ' + payoutAlerts.maskUid(uid) + '.',
+                extra: { uidMasked: payoutAlerts.maskUid(uid) },
+            });
+        } catch (err) { console.warn('[LN-RESET] address-change alert failed'); }
         return { ok: true, address: next };
     }
 
@@ -216,7 +236,8 @@ function bindResetLightningAddress(functionsV1, deps) {
     const handlers = createResetHandlers(Object.assign({
         HttpsError: functionsV1.https.HttpsError,
     }, deps || {}));
-    const opts = { enforceAppCheck: true, timeoutSeconds: 60 };
+    const { turnstileSecret } = require('./sensitiveSecrets');
+    const opts = { enforceAppCheck: true, timeoutSeconds: 60, secrets: [turnstileSecret, 'TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('resetLightningAddressOnce') };
     return {
         resetLightningAddressOnce: functionsV1.runWith(opts).https.onCall(handlers.resetLightningAddressOnce),
     };

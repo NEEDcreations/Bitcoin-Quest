@@ -6,18 +6,18 @@
 // not queried until that guard passes. XP is awarded only after verification.
 
 const functionsV1 = require('firebase-functions/v1');
-const admin = require('firebase-admin');
+const admin = require('./firebaseAdmin.js');
 const fetch = require('node-fetch');
 const bolt11 = require('bolt11');
 const tipConfirm = require('./tipConfirm');
-const doubleXp = require('./doubleXp');
 const referrals = require('./referrals');
 const { assertPublicHost } = require('./publicHost');
 const { applyDailyXp } = require('./applyDailyXp');
 const { paymentHashFromDecoded, rewardBlocked } = require('./cipherClaim');
 const tipBadge = require('./tipBadge');
 
-const NWC_URL = process.env.NWC_URL || '';
+// Wallet comes from the NWC_URL secret (bound on confirmTipSent in index.js).
+const { nwcUrl } = require('./nwcSecret');
 
 function db() {
     return admin.firestore();
@@ -54,12 +54,7 @@ function invoiceSats(invoice) {
     const text = String(invoice || '').trim();
     if (!text || text.length > 8000) return 0;
     try {
-        const decoded = bolt11.decode(text);
-        let sats = 0;
-        if (decoded && Number(decoded.satoshis) > 0) sats = Math.floor(Number(decoded.satoshis));
-        else if (decoded && Number(decoded.millisatoshis) > 0) sats = Math.floor(Number(decoded.millisatoshis) / 1000);
-        if (!Number.isFinite(sats) || sats <= 0) return 0;
-        return Math.min(sats, 1000000000);
+        return tipConfirm.invoiceSatsFromDecoded(bolt11.decode(text));
     } catch (e) {
         return 0;
     }
@@ -69,7 +64,7 @@ async function tryLud21(verifyUrl, expectedHash) {
     const safe = String(verifyUrl || '');
     if (safe.indexOf('https://') !== 0) return { verified: false, reason: 'no-verify-url' };
     try {
-        const res = await fetch(safe, { timeout: 4000, size: 65536, redirect: 'manual' });
+        const res = await fetch(safe, { timeout: 4000, size: 65536, redirect: 'manual', compress: false, headers: { 'Accept-Encoding': 'identity' } });
         if (res.status !== 200) return { verified: false, reason: 'lud21-unverified' };
         const body = await res.json();
         const prHash = hashFromInvoice(body && body.pr) || tipConfirm.normalizePaymentHash(body && (body.prHash || body.payment_hash || body.paymentHash || body.pr));
@@ -81,10 +76,10 @@ async function tryLud21(verifyUrl, expectedHash) {
 
 async function tryNwc(paymentHash) {
     const hash = tipConfirm.normalizePaymentHash(paymentHash);
-    if (!hash || !NWC_URL) return { verified: false, reason: NWC_URL ? 'no-payment-hash' : 'nwc-not-configured' };
+    if (!hash || !nwcUrl()) return { verified: false, reason: nwcUrl() ? 'no-payment-hash' : 'nwc-not-configured' };
     try {
         const { NWCClient } = require('@getalby/sdk');
-        const nwc = new NWCClient({ nostrWalletConnectUrl: NWC_URL });
+        const nwc = new NWCClient({ nostrWalletConnectUrl: nwcUrl() });
         const lookup = nwc.lookupInvoice({ payment_hash: hash });
         const invoice = await Promise.race([
             lookup,
@@ -339,11 +334,12 @@ async function confirmTipSent(data, context) {
             };
             return;
         }
-        const boost = doubleXp.boostPoints(call.awardXp, user, now);
         const senderLedger = senderLedgerDoc && senderLedgerDoc.exists ? (senderLedgerDoc.data() || {}) : {};
-        const split = await applyDailyXp(uid, rewardBlocked(user, senderLedger) ? 0 : boost.points, t, {
+        const split = await applyDailyXp(uid, rewardBlocked(user, senderLedger) ? 0 : call.awardXp, t, {
             day: capDay,
             userRef: userRef,
+            user: user,
+            now: now,
         });
         const userUpdate = { tipConfirmedDate: today };
         if (call.challengeCompleted) userUpdate.tipChallengeDate = today;
@@ -407,11 +403,13 @@ async function confirmTipSent(data, context) {
             verifyReason: verification.reason || 'confirmation',
             paymentHash: verification.paymentHash || '',
             awarded: split.awarded,
-            doubled: !!boost.doubled,
+            doubled: split.doubled === true,
+            base: split.base || 0,
+            boosted: split.boosted || 0,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         const note = userRef.collection('notifications').doc();
-        const xpText = split.awarded > 0 ? (' +' + split.awarded + ' XP' + (boost.doubled ? ' (2×)' : '') + '.') : '.';
+        const xpText = split.awarded > 0 ? (' +' + split.awarded + ' XP' + (split.doubled ? ' 2x' : '') + '.') : '.';
         const body = call.challengeCompleted
             ? ('Tipping challenge complete' + xpText)
             : ('Tip recorded' + (verification.verified ? ' and verified' : '') + xpText);
@@ -436,7 +434,9 @@ async function confirmTipSent(data, context) {
             already: false,
             awarded: split.awarded,
             overflowAdded: split.overflowAdded,
-            doubled: !!boost.doubled,
+            doubled: split.doubled === true,
+            base: split.base || 0,
+            boosted: split.boosted || 0,
             verified: !!verification.verified,
             verifyReason: verification.reason || 'confirmation',
             challengeCompleted: !!call.challengeCompleted,
@@ -480,7 +480,7 @@ async function fetchAllowlisted(startUrl) {
         } catch (e) {
             throw httpsError('failed-precondition', 'That wallet is not on the tip list');
         }
-        const res = await fetch(parsed.toString(), { timeout: 8000, size: 65536, redirect: 'manual' });
+        const res = await fetch(parsed.toString(), { timeout: 8000, size: 65536, redirect: 'manual', compress: false, headers: { 'Accept-Encoding': 'identity' } });
         if (TIP_REDIRECTS[res.status]) {
             const location = res.headers.get('location');
             if (!location || hop === TIP_FETCH_HOPS - 1) throw httpsError('unavailable', 'Could not reach that wallet');

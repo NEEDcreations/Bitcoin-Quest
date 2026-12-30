@@ -23,8 +23,9 @@ function initBottomNav() {
     nav.innerHTML =
         '<div style="display:flex;justify-content:space-around;align-items:stretch;max-width:500px;margin:0 auto;">' +
             '<button onclick="goHome()" class="bnav-btn" id="bnavHome"><span class="bnav-icon">🏠</span><span class="bnav-label">Home</span></button>' +
-            '<button onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;font-size:0.55rem;">Explore<br>Apps</span></button>' +
-            '<button onclick="toggleMobileLearnMenu()" class="bnav-btn" id="bnavLearn" style="position:relative;"><span class="bnav-icon">🎓</span><span class="bnav-label">Learn</span></button>' +
+            '<button type="button" onclick="window.toggleAppsMenu(event)" class="bnav-btn" id="bnavApps" aria-expanded="false" aria-controls="appsMenu"><span class="bnav-icon">🧭</span><span class="bnav-label" style="line-height:1.1;">Explore<br>Apps</span></button>' +
+            '<button type="button" onclick="toggleMobileLearnMenu()" class="bnav-btn" id="bnavLearn" aria-expanded="false" aria-controls="mobileLearnMenu" style="position:relative;"><span class="bnav-icon">🎓</span><span class="bnav-label">Learn</span></button>' +
+            '<button type="button" onclick="if(typeof toggleChatOverlay===\'function\')toggleChatOverlay();else{window._pendingChatOpen=true;if(typeof window._loadDeferred===\'function\')window._loadDeferred();}" class="bnav-btn" id="bnavChat" aria-label="Open Chat" style="position:relative;"><span class="bnav-icon">💬<span class="bnav-live-dot" id="bnavChatLive" aria-hidden="true"></span></span><span class="bnav-label">Chat</span></button>' +
             '<button onclick="if(typeof toggleNotifOverlay===\'function\')toggleNotifOverlay()" class="bnav-btn" id="bnavNotif" style="position:relative;"><span class="bnav-icon">🔔</span><span class="bnav-label">Alerts</span><span id="bnavNotifBadge" style="display:none;position:absolute;top:2px;right:4px;background:#ef4444;color:#fff;font-size:0.55rem;font-weight:800;padding:1px 4px;border-radius:6px;min-width:12px;text-align:center;"></span></button>' +
             '<button onclick="if(typeof showSettings===\'function\')showSettings()" class="bnav-btn" id="bnavSettings" style="position:relative;"><span class="bnav-icon">⚙️</span><span class="bnav-label">Settings</span><span class="whats-new-dot" hidden></span></button>' +
         '</div>';
@@ -32,9 +33,21 @@ function initBottomNav() {
     // Add styles
     var style = document.createElement('style');
     style.textContent =
-        '.bnav-btn{background:none;border:none;color:var(--text-dim,#666);font-size:0.6rem;cursor:pointer;font-family:inherit;padding:6px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:0.2s;flex:1;min-width:0;}' +
-        '.bnav-icon{font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
-        '.bnav-label{font-size:0.55rem;line-height:1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-btn{background:none;border:none;color:var(--text-dim,#666);font-size:0.6rem;cursor:pointer;font-family:inherit;padding:6px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:0.2s;flex:1;min-width:0;min-height:44px;}' +
+        '.bnav-icon{position:relative;font-size:1.3rem;line-height:1;display:block;transition:transform 0.2s;}' +
+        '.bnav-label{font-size:12px;line-height:1.1;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}' +
+        '.bnav-live-dot{position:absolute;top:-2px;right:-8px;width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 2px rgba(10,10,10,0.95);}' +
+        'body.chat-fab-hidden #bnavChat{display:none!important;}' +
+        'body.chat-panel-open #bnavChat{color:var(--accent);}' +
+        'body.fab-tools-unavailable #exploreTools,body.fab-tools-unavailable #exploreAppsKicker{display:none!important;}' +
+        'body:has(#aiToolsBtn[data-em-hidden]) #exploreToolAi,body:has(#dashboardFloatBtn[data-em-hidden]) #exploreToolMetrics,body:has(#lbFloatBtn[data-em-hidden]) #exploreToolLb{display:none!important;}' +
+        '@media(max-width:360px){.explore-tools-row,#appsMenu .explore-tools-row{grid-template-columns:repeat(2,minmax(0,1fr))!important;}}' +
+        '#exploreTools{margin:0 0 14px;}' +
+        '.explore-kicker{margin:0 0 8px;font-size:0.68rem;font-weight:800;letter-spacing:0.08em;color:var(--text-muted);}' +
+        '.explore-tools-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}' +
+        '.explore-tool{min-height:72px;padding:10px 4px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-family:inherit;touch-action:manipulation;width:100%;}' +
+        '.explore-tool-label{font-size:13px;font-weight:700;line-height:1.15;text-align:center;max-width:100%;}' +
+        '.explore-tool svg{display:block;}' +
         '.bnav-btn:active .bnav-icon{transform:scale(1.2);}' +
         '.bnav-btn.active{color:var(--accent);}' +
         '@media(min-width:901px){#bottomNav{display:none!important;}}' +
@@ -236,10 +249,10 @@ document.addEventListener('touchend', function(e) {
     var now = Date.now();
     if (now - lastTapTime < 300) {
         // Double tap detected
-        var forumPost = e.target.closest && e.target.closest('[onclick*="forumViewPost"]');
+        var forumPost = e.target.closest && e.target.closest('[data-forum-action="view-post"]');
         if (forumPost) {
             // Find the upvote button inside
-            var upBtn = forumPost.querySelector('[onclick*="forumVotePost"]');
+            var upBtn = forumPost.querySelector('[data-forum-action="vote-post"]');
             if (upBtn) { upBtn.click(); haptic('medium'); }
             e.preventDefault();
         }
@@ -249,6 +262,11 @@ document.addEventListener('touchend', function(e) {
 
 // ---- #10: Daily Streak Banner ----
 function showStreakBanner() {
+    var streakMode = 'advanced';
+    try {
+        streakMode = (typeof window.getExperienceMode === 'function' && window.getExperienceMode()) || localStorage.getItem('btc_experience_mode') || 'advanced';
+    } catch (eStreak) {}
+    if (streakMode === 'lite') return;
     var streak = 0;
     if (typeof currentUser !== 'undefined' && currentUser) streak = currentUser.streak || 0;
     if (streak < 2) return; // Only show for 2+ days
@@ -440,25 +458,35 @@ function _renderRaidHomeCard(el, activeBoss, upcomingBoss, defeatedBoss) {
 
     if (activeBoss) {
         var endMs = activeBoss.endTime && activeBoss.endTime.toDate ? activeBoss.endTime.toDate().getTime() : 0;
-        var pct = activeBoss.target > 0 ? Math.min(100, Math.round((activeBoss.current || 0) / activeBoss.target * 100)) : 0;
-        var remainingHP = Math.max(0, (activeBoss.target || 0) - (activeBoss.current || 0));
-        var hpPct = Math.max(0, 100 - pct);
+        var stats = raidBossStats(activeBoss);
+        var hpPct = stats.hpPct;
         var hpColor = hpPct <= 25 ? '#ef4444' : hpPct <= 50 ? '#f59e0b' : '#22c55e';
+        var bossName = typeof escapeHtml === 'function' ? escapeHtml(activeBoss.name || 'Raid Boss') : (activeBoss.name || 'Raid Boss');
         var bossImg = activeBoss.image || '';
         // Client-side image fallback
         if (!bossImg) { var _imgMap = {'Channel-Crawler':'channel-crawler','Quiz-Crusader':'quiz-crusader','TV-Titan':'tv-titan','Beats-Baron':'beats-baron','Flash-Flash':'flash-flash','XP-Hoarder':'xp-hoarder','Poll-Patroller':'poll-patroller','Chat-Charger':'chat-charger','Badge-Builder':'badge-builder','Streak-Sage':'streak-sage','Topic-Explorer':'topic-explorer','Lightning-Lancer':'lightning-lancer','Forum-Forge':'forum-forge','Trivia-Tactician':'trivia-tactician','Content-Conqueror':'content-conqueror'}; if (_imgMap[activeBoss.name]) bossImg = 'https://assets.bitcoineducation.quest/images/raid-bosses/' + _imgMap[activeBoss.name] + '.png'; }
+        var raidEmoji = activeBoss.emoji;
+        if (typeof raidEmoji !== 'string' || raidEmoji.length > 8 || /[<>&]/.test(raidEmoji)) raidEmoji = '\uD83D\uDC79';
+        var hpMeter = '';
+        if (stats.hasMax) {
+            hpMeter = '<div style="background:rgba(100,100,100,0.15);border-radius:6px;height:8px;margin-top:5px;overflow:hidden;"><div style="height:100%;background:' + hpColor + ';border-radius:6px;width:' + hpPct + '%;transition:width 0.5s;"></div></div>' +
+                '<div style="display:flex;justify-content:space-between;margin-top:3px;">' +
+                    '<span style="color:' + hpColor + ';font-size:0.68rem;font-weight:700;">\u2764\uFE0F ' + raidHpReadout(stats.remaining, stats.maxHp) + '</span>' +
+                    '<span id="raidHomeCountdown" style="color:var(--text-faint);font-size:0.68rem;font-weight:600;">\u23F1 ' + _fmtDiff(endMs) + '</span>' +
+                '</div>';
+        } else {
+            hpMeter = '<div style="margin-top:3px;text-align:right;">' +
+                '<span id="raidHomeCountdown" style="color:var(--text-faint);font-size:0.68rem;font-weight:600;">\u23F1 ' + _fmtDiff(endMs) + '</span>' +
+            '</div>';
+        }
 
         html += '<div onclick="' + openQH + '" style="background:linear-gradient(135deg,rgba(139,92,246,0.1),rgba(109,40,217,0.04));border:1px solid #8b5cf6;border-radius:12px;padding:12px 16px;cursor:pointer;">' +
             '<div style="display:flex;align-items:center;gap:10px;">' +
-                (bossImg ? '<img src="' + bossImg + '" style="width:48px;height:48px;border-radius:10px;object-fit:cover;border:1px solid rgba(139,92,246,0.3);flex-shrink:0;">' : '<span style="font-size:1.3rem;">\u2694\uFE0F</span>') +
+                (bossImg ? '<img src="' + bossImg + '" style="width:48px;height:48px;border-radius:10px;object-fit:cover;border:1px solid rgba(139,92,246,0.3);flex-shrink:0;">' : '<span style="font-size:1.3rem;">' + raidEmoji + '</span>') +
                 '<div style="flex:1;min-width:0;">' +
                     '<div style="color:#a78bfa;font-size:0.7rem;font-weight:700;text-transform:uppercase;letter-spacing:1px;">\u2694\uFE0F CURRENT RAID BOSS</div>' +
-                    '<div style="color:var(--text);font-size:0.85rem;font-weight:700;">' + (activeBoss.name || 'Raid Boss') + '</div>' +
-                    '<div style="background:rgba(100,100,100,0.15);border-radius:6px;height:8px;margin-top:5px;overflow:hidden;"><div style="height:100%;background:' + hpColor + ';border-radius:6px;width:' + hpPct + '%;transition:width 0.5s;"></div></div>' +
-                    '<div style="display:flex;justify-content:space-between;margin-top:3px;">' +
-                        '<span style="color:' + hpColor + ';font-size:0.68rem;font-weight:700;">\u2764\uFE0F ' + remainingHP + '/' + activeBoss.target + ' HP</span>' +
-                        '<span id="raidHomeCountdown" style="color:var(--text-faint);font-size:0.68rem;font-weight:600;">\u23F1 ' + _fmtDiff(endMs) + '</span>' +
-                    '</div>' +
+                    '<div style="color:var(--text);font-size:0.85rem;font-weight:700;">' + bossName + '</div>' +
+                    hpMeter +
                 '</div>' +
                 '<span style="font-size:1rem;color:var(--text-muted);flex-shrink:0;">\u203A</span>' +
             '</div></div>';
@@ -501,7 +529,7 @@ function _renderRaidHomeCard(el, activeBoss, upcomingBoss, defeatedBoss) {
     var raidLine = document.getElementById('todayRaidLine');
     if (raidLine) {
         if (activeBoss) {
-            raidLine.textContent = '⚔️ Raid: ' + (activeBoss.name || 'Boss') + ' ' + (activeBoss.current || 0) + '/' + (activeBoss.target || 0);
+            raidLine.textContent = raidHomePillText(activeBoss.name, activeBoss);
         } else if (upcomingBoss) {
             raidLine.textContent = '⚔️ Raid: ' + (upcomingBoss.name || 'soon');
         }
@@ -579,11 +607,98 @@ window.addEventListener('hashchange', function() {
 // Wrappers here can't work because those functions are defined after this file loads
 
 // ---- #12: Progress Rings on Homepage ----
+// Circle diameter tracks standing versus active users when a count and a
+// cached peer list are already on the page. No new reads. Without that
+// cohort, diameter follows the ring's own 0–100 progress.
+window.metricCircleBounds = function() {
+    var wide = typeof window.innerWidth === 'number' && window.innerWidth >= 800;
+    return wide ? { min: 56, max: 88 } : { min: 48, max: 64 };
+};
+
+window.metricCircleSize = function(percentile, bounds) {
+    var b = bounds || window.metricCircleBounds();
+    var min = Number(b.min);
+    var max = Number(b.max);
+    if (!(max > min)) { min = 48; max = 64; }
+    var p = Number(percentile);
+    if (!isFinite(p) || p < 0) p = 0;
+    if (p > 100) p = 100;
+    return Math.round(min + (max - min) * (p / 100));
+};
+
+// null means the cohort is not on hand. 0 means the user has none of this metric.
+window.metricPercentileVsActive = function(value, peerValues, activeCount) {
+    var mine = Number(value) || 0;
+    var active = Math.floor(Number(activeCount) || 0);
+    if (!(mine > 0)) return 0;
+    var peers = [];
+    (peerValues || []).forEach(function(raw) {
+        var n = Number(raw) || 0;
+        if (n > 0) peers.push(n);
+    });
+    if (!(active > 0) || !peers.length) return null;
+    if (active === 1) return 100;
+    var ahead = 0;
+    for (var i = 0; i < peers.length; i++) if (peers[i] > mine) ahead++;
+    var rank;
+    if (ahead >= peers.length) {
+        var best = peers.length + 1;
+        var worst = active > best ? active : best;
+        rank = Math.round((best + worst) / 2);
+    } else {
+        rank = ahead + 1;
+    }
+    if (rank < 1) rank = 1;
+    if (rank > active) rank = active;
+    var pct = ((active - rank) / (active - 1)) * 100;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return pct;
+};
+
+window.metricActiveUserCount = function() {
+    var n = Number(window._badgeDistActive) || 0;
+    if (n > 0) return Math.floor(n);
+    try {
+        var cached = JSON.parse(localStorage.getItem('btc_badge_dist_cache') || 'null');
+        n = cached && Number(cached.activeUsers30d) || 0;
+    } catch (e) {}
+    return n > 0 ? Math.floor(n) : 0;
+};
+
+function metricSnapValues(docId, pick) {
+    var doc = null;
+    if (typeof window._lbSnapRead === 'function') {
+        try { doc = window._lbSnapRead(docId); } catch (e) { doc = null; }
+    }
+    if (!doc) {
+        try { doc = JSON.parse(localStorage.getItem('btc_lb_snap_' + docId) || 'null'); } catch (e2) { doc = null; }
+    }
+    var rows = (doc && doc.rows) || [];
+    var out = [];
+    rows.forEach(function(row) {
+        var n = pick(row || {});
+        if (n > 0) out.push(n);
+    });
+    return out;
+}
+
+function metricOrdinal(n) {
+    var v = Math.round(Number(n) || 0);
+    var teen = v % 100;
+    if (teen >= 11 && teen <= 13) return v + 'th';
+    var digit = v % 10;
+    if (digit === 1) return v + 'st';
+    if (digit === 2) return v + 'nd';
+    if (digit === 3) return v + 'rd';
+    return v + 'th';
+}
+
 window.renderProgressRings = function() {
     var el = document.getElementById('progressRings');
     if (!el) return;
 
-    var totalChannels = typeof CHANNELS !== 'undefined' ? Object.keys(CHANNELS).length : 145;
+    var totalChannels = typeof CHANNELS !== 'undefined' ? Object.keys(CHANNELS).length : 0;
     // Display only. getExploredCount uses the server-written visited list.
     var visited = window.getExploredCount ? window.getExploredCount() : safeJSON('btc_visited_channels', []).length;
     if (visited > totalChannels) visited = totalChannels;
@@ -592,11 +707,33 @@ window.renderProgressRings = function() {
     var interactions = parseInt(localStorage.getItem('btc_nacho_interactions') || '0');
     var sfHashes = (typeof currentUser !== 'undefined' && currentUser && typeof currentUser.sfTotalHashes === 'number') ? currentUser.sfTotalHashes : 0;
 
-    function ring(pct, color, label, value) {
+    var activeUsers = window.metricActiveUserCount();
+    var xpPeers = metricSnapValues('lb_xp_alltime', function(row) {
+        var n = Number(row.points);
+        if (!(n > 0)) n = Number(row.value) || 0;
+        return n;
+    });
+    var hashPeers = metricSnapValues('lb_favor_hashers', function(row) {
+        return Number(row.value) || 0;
+    });
+    var streakPeers = [];
+    var streakBoard = window._streakLbCache && window._streakLbCache.data;
+    var streakRows = (streakBoard && (streakBoard.alltime || streakBoard.current)) || [];
+    streakRows.forEach(function(row) {
+        var n = Number(row && row.streak) || 0;
+        if (n > 0) streakPeers.push(n);
+    });
+
+    function ring(progressPct, color, label, value, standing, metricValue) {
+        var pct = Math.max(0, Math.min(100, Number(progressPct) || 0));
+        var percentile = standing == null ? window.metricPercentileVsActive(metricValue, [], activeUsers) : standing;
+        var sizeFrom = percentile == null ? pct : percentile;
+        var size = window.metricCircleSize(sizeFrom);
         var r = 32, c = 2 * Math.PI * r;
         var offset = c - (pct / 100) * c;
-        return '<div style="text-align:center;min-width:70px;">' +
-            '<svg width="72" height="72" viewBox="0 0 72 72">' +
+        var tip = (percentile == null || !(Number(metricValue) > 0)) ? '' : ' title="' + metricOrdinal(percentile) + ' percentile of active users"';
+        return '<div' + tip + ' data-metric="' + label + '" data-circle-size="' + size + '" style="text-align:center;width:' + size + 'px;flex:0 0 ' + size + 'px;">' +
+            '<svg width="' + size + '" height="' + size + '" viewBox="0 0 72 72" aria-hidden="true">' +
                 '<circle cx="36" cy="36" r="' + r + '" fill="none" stroke="var(--border)" stroke-width="5"/>' +
                 '<circle cx="36" cy="36" r="' + r + '" fill="none" stroke="' + color + '" stroke-width="5" stroke-linecap="round" stroke-dasharray="' + c + '" stroke-dashoffset="' + offset + '" transform="rotate(-90 36 36)" style="transition:stroke-dashoffset 1s;"/>' +
                 '<text x="36" y="40" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="700">' + value + '</text>' +
@@ -604,12 +741,12 @@ window.renderProgressRings = function() {
             '<div style="color:var(--text-faint);font-size:0.65rem;margin-top:2px;">' + label + '</div></div>';
     }
 
-    el.innerHTML = '<div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">' +
-        ring(Math.min(100, (visited / totalChannels) * 100), '#f7931a', 'Topics', visited + '/' + totalChannels) +
-        ring(Math.min(100, streak * 5), '#22c55e', 'Streak', '🔥' + streak) +
-        ring(Math.min(100, (points / 21000) * 100), '#8B5CF6', 'XP', points > 999 ? Math.floor(points/1000) + 'k' : points) +
-        ring(Math.min(100, interactions * 2), '#3B82F6', 'Nacho', interactions) +
-        ring(Math.min(100, sfHashes / 1000 * 100), '#eab308', 'Hashes', sfHashes > 999 ? Math.floor(sfHashes / 1000) + 'k' : sfHashes) +
+    el.innerHTML = '<div id="progressRingRow" style="display:flex;justify-content:center;align-items:flex-end;gap:6px;flex-wrap:wrap;">' +
+        ring(Math.min(100, (visited / totalChannels) * 100), '#f7931a', 'Topics', visited + '/' + totalChannels, null, visited) +
+        ring(Math.min(100, streak * 5), '#22c55e', 'Streak', '🔥' + streak, window.metricPercentileVsActive(streak, streakPeers, activeUsers), streak) +
+        ring(Math.min(100, (points / 21000) * 100), '#8B5CF6', 'XP', points > 999 ? Math.floor(points/1000) + 'k' : points, window.metricPercentileVsActive(points, xpPeers, activeUsers), points) +
+        ring(Math.min(100, interactions * 2), '#3B82F6', 'Nacho', interactions, null, interactions) +
+        ring(Math.min(100, sfHashes / 1000 * 100), '#eab308', 'Hashes', sfHashes > 999 ? Math.floor(sfHashes / 1000) + 'k' : sfHashes, window.metricPercentileVsActive(sfHashes, hashPeers, activeUsers), sfHashes) +
     '</div>';
 };
 
@@ -754,75 +891,905 @@ window.dismissIOSA2HS = function() {
     localStorage.setItem('btc_ios_a2hs_dismissed', Date.now().toString());
 };
 
-// ---- Mobile Learn Menu ----
+// ---- Mobile Learn + Explore Apps ----
+// Phone sheets and desktop #homeLearnMenu / #homeAppsMenu both render
+// window.BQ_LEARN_MENU and window.BQ_EXPLORE_APPS from features.registry.js.
+// Wallet taps wait until wallet-router.js has patched go().
+var MOBILE_SHEET_Z = '2100020';
+window.SCHOLAR_SCRIPT = 'scholar.js?v=20261105_v2490';
+
+function ensureMobileSheetStyle() {
+    if (document.getElementById('mobileSheetStyle')) return;
+    var style = document.createElement('style');
+    style.id = 'mobileSheetStyle';
+    style.textContent =
+        '@media(max-width:900px){' +
+        '#mobileLearnMenu,#appsMenu{z-index:' + MOBILE_SHEET_Z + '!important;}' +
+        '#questHubOverlay,#questModal,#aiToolsPanel,#leaderboard,#btcDashOverlay{z-index:2100030!important;}' +
+        '#aiToolsPanel{bottom:var(--bnav-h,72px)!important;}' +
+        '#btcDashOverlay{padding-bottom:calc(var(--above-fab,160px) + 16px)!important;}' +
+        '#mobileLearnMenu button,#appsMenu button{min-height:44px;}' +
+        '}' +
+        '@media(max-width:360px){' +
+        '#appsMenu > div{grid-template-columns:1fr!important;}' +
+        '#appsMenu .explore-tools-row{grid-template-columns:repeat(4,minmax(0,1fr))!important;}' +
+        '}';
+    (document.head || document.documentElement).appendChild(style);
+}
+
+function mobileExperienceMode() {
+    var mode = '';
+    try {
+        if (typeof window.getExperienceMode === 'function') mode = window.getExperienceMode() || '';
+    } catch (e) {}
+    if (!mode) {
+        try { mode = localStorage.getItem('btc_experience_mode') || ''; } catch (e2) {}
+    }
+    if (mode === 'lite' || mode === 'beginner' || mode === 'intermediate' || mode === 'advanced') return mode;
+    return 'advanced';
+}
+
+function experienceModeName(mode) {
+    if (typeof window.bqExperienceModeMeta === 'function') return window.bqExperienceModeMeta(mode).name;
+    if (mode === 'lite') return 'Lite';
+    if (mode === 'beginner') return 'Guided';
+    if (mode === 'intermediate') return 'Balanced';
+    return 'Everything';
+}
+
+function openExperienceModeSettings() {
+    if (typeof window.bqOpenExperienceModeSettings === 'function') {
+        window.bqOpenExperienceModeSettings();
+        return;
+    }
+    closeMobileSheets();
+    var desk = document.getElementById('homeAppsMenu');
+    if (desk) desk.style.display = 'none';
+    if (typeof showSettings === 'function') showSettings();
+    setTimeout(function() {
+        if (typeof showSettingsPage === 'function') showSettingsPage('prefs');
+        setTimeout(function() {
+            var card = document.getElementById('experienceModeCard');
+            if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+        }, 220);
+    }, 150);
+}
+
+function appendHiddenAppsHint(parent, mode) {
+    var count = 0;
+    if (typeof window.bqHiddenExploreAppCount === 'function') count = window.bqHiddenExploreAppCount(mode);
+    else {
+        (window.BQ_EXPLORE_APPS || []).forEach(function(item) {
+            if (item.modes && item.modes.indexOf(mode) === -1) count++;
+        });
+    }
+    if (!count) return;
+    var line = document.createElement('p');
+    line.className = 'bq-hidden-apps';
+    line.style.cssText = 'grid-column:1 / -1;margin:8px 0 0;font-size:0.78rem;line-height:1.4;color:var(--text-muted);font-weight:600;';
+    var text = document.createElement('span');
+    text.textContent = count + ' apps hidden in ' + experienceModeName(mode) + ' mode, ';
+    var show = document.createElement('button');
+    show.type = 'button';
+    show.textContent = 'Show all';
+    show.style.cssText = 'background:none;border:none;padding:0;min-height:44px;color:var(--accent,#f7931a);font:inherit;font-weight:800;cursor:pointer;text-decoration:underline;';
+    show.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openExperienceModeSettings();
+    });
+    line.appendChild(text);
+    line.appendChild(show);
+    parent.appendChild(line);
+}
+
+function appVisibleInMode(item, mode) {
+    return !item.modes || item.modes.indexOf(mode) !== -1;
+}
+
+window.exploreAppsForMode = function(mode) {
+    var which = mode || mobileExperienceMode();
+    var apps = window.BQ_EXPLORE_APPS || [];
+    var out = [];
+    var i;
+    for (i = 0; i < apps.length; i++) {
+        if (appVisibleInMode(apps[i], which)) out.push(apps[i]);
+    }
+    return out;
+};
+
+function mobileSheetBox() {
+    // On phones --above-fab clears the bottom nav. The floating buttons are gone,
+    // so the sheet can sit just above the nav. It still grows up to 70vh.
+    return 'position:fixed;left:8px;right:8px;' +
+        'top:max(8px, calc(100dvh - var(--above-fab, 160px) - 70vh));' +
+        'bottom:var(--above-fab, 160px);' +
+        'max-height:70vh;' +
+        'max-width:420px;margin:0 auto;z-index:' + MOBILE_SHEET_Z + ';' +
+        'overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;' +
+        'background:var(--bg-side,#0f172a);border:1px solid var(--border);border-radius:20px;' +
+        'padding:14px 14px 16px;box-shadow:0 16px 48px rgba(0,0,0,0.55);';
+}
+
+function sheetFocusables(menu) {
+    var nodes = menu.querySelectorAll('button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
+    var out = [];
+    var i;
+    for (i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.disabled || el.getAttribute('aria-hidden') === 'true') continue;
+        out.push(el);
+    }
+    return out;
+}
+
+function dismissSheet(menu, opts) {
+    if (!menu || !menu.isConnected) return;
+    var skipFocus = opts && opts.skipFocus;
+    var sel = menu.getAttribute('data-return-focus');
+    if (menu._detachDismiss) menu._detachDismiss();
+    menu.remove();
+    var returnBtn = sel && document.querySelector(sel);
+    if (returnBtn) returnBtn.setAttribute('aria-expanded', 'false');
+    if (skipFocus) return;
+    if (document.getElementById('mobileLearnMenu') || document.getElementById('appsMenu')) return;
+    if (returnBtn && returnBtn.focus) returnBtn.focus();
+}
+
+function bindSheetDismiss(menu, toggleSelector) {
+    menu.setAttribute('data-return-focus', toggleSelector);
+    function detach() {
+        document.removeEventListener('click', onDoc);
+        document.removeEventListener('keydown', onKey);
+    }
+    function onDoc(e) {
+        if (!menu.isConnected) { detach(); return; }
+        if (menu.contains(e.target)) return;
+        if (toggleSelector && e.target.closest && e.target.closest(toggleSelector)) return;
+        dismissSheet(menu);
+    }
+    function onKey(e) {
+        if (!menu.isConnected) { detach(); return; }
+        if (e.key === 'Tab') {
+            var items = sheetFocusables(menu);
+            if (!items.length) { e.preventDefault(); return; }
+            var first = items[0];
+            var last = items[items.length - 1];
+            var active = document.activeElement;
+            if (items.indexOf(active) === -1) {
+                e.preventDefault();
+                (e.shiftKey ? last : first).focus();
+                return;
+            }
+            if (e.shiftKey && active === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && active === last) {
+                e.preventDefault();
+                first.focus();
+            }
+            return;
+        }
+        if (e.key !== 'Escape') return;
+        if (window._bqEscapeTop && window._bqEscapeTop !== 'sheet') return;
+        e.preventDefault();
+        dismissSheet(menu);
+    }
+    menu._detachDismiss = detach;
+    setTimeout(function() {
+        if (!menu.isConnected) return;
+        document.addEventListener('click', onDoc);
+        document.addEventListener('keydown', onKey);
+    }, 0);
+    return detach;
+}
+
+function closeMobileSheets() {
+    var learn = document.getElementById('mobileLearnMenu');
+    if (learn) dismissSheet(learn);
+    var apps = document.getElementById('appsMenu');
+    if (apps) dismissSheet(apps);
+}
+
+function loadScriptOnce(src, done, onError) {
+    if (typeof window._loadDeferred === 'function') window._loadDeferred();
+    var existing = document.querySelector('script[src="' + src + '"]');
+    if (existing && existing.getAttribute('data-failed') === '1') {
+        existing.remove();
+        existing = null;
+    }
+    function markLoaded(script) {
+        script.setAttribute('data-loaded', '1');
+        if (done) done();
+    }
+    function markFailed(script) {
+        script.setAttribute('data-failed', '1');
+        if (onError) setTimeout(onError, 0);
+    }
+    if (!existing) {
+        var script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.addEventListener('load', function() { markLoaded(script); });
+        script.addEventListener('error', function() { markFailed(script); });
+        document.body.appendChild(script);
+        return;
+    }
+    if (existing.getAttribute('data-loaded') === '1') {
+        if (done) done();
+        return;
+    }
+    existing.addEventListener('load', function() { markLoaded(existing); });
+    existing.addEventListener('error', function() { markFailed(existing); });
+}
+
+function pollUntil(ready, limit, onTimeout) {
+    if (ready()) return;
+    var n = 0;
+    var max = limit || 40;
+    var timer = setInterval(function() {
+        n += 1;
+        if (ready()) {
+            clearInterval(timer);
+            return;
+        }
+        if (n > max) {
+            clearInterval(timer);
+            if (onTimeout) onTimeout();
+        }
+    }, 100);
+}
+
+window.openCertification = function(type) {
+    var kind = type === 'technical' ? 'technical' : 'properties';
+    function start() {
+        if (typeof window.startScholarQuest !== 'function') return false;
+        window.startScholarQuest(kind);
+        return true;
+    }
+    if (start()) return;
+    var src = window.SCHOLAR_SCRIPT || 'scholar.js';
+    var existing = document.querySelector('script[src="' + src + '"]') || document.querySelector('script[src^="scholar.js"]');
+    if (existing) {
+        existing.addEventListener('load', function() { start(); });
+        pollUntil(start, 50);
+        return;
+    }
+    loadScriptOnce(src, start);
+    pollUntil(start, 50);
+};
+
+window.openMeetupBuilder = function() {
+    window._mbRouted = true;
+    window._skipIRLRules = true;
+    try { localStorage.setItem('btc_irl_rules_accepted', 'true'); } catch (e) {}
+    if (typeof window._loadDeferred === 'function') window._loadDeferred();
+    if (typeof go === 'function') go('irl-sync');
+    setTimeout(function() {
+        var ro = document.getElementById('irlRulesOverlay');
+        if (ro) ro.remove();
+        var tries = 0;
+        var timer = setInterval(function() {
+            var ro2 = document.getElementById('irlRulesOverlay');
+            if (ro2) ro2.remove();
+            var el = document.getElementById('meetupBuilderSection');
+            if (el) {
+                clearInterval(timer);
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+            if (++tries > 30) clearInterval(timer);
+        }, 300);
+    }, 1500);
+};
+
+window.openSpendBitcoin = function() {
+    if (typeof go === 'function') go('marketplace');
+    setTimeout(function() {
+        if (typeof renderMarketplace === 'function') renderMarketplace({ section: 'merchants' });
+    }, 500);
+};
+
+function openDailyQuests() {
+    if (typeof window._loadDeferred === 'function') window._loadDeferred();
+    function start() {
+        if (typeof window.showQuestHub !== 'function') return false;
+        window.showQuestHub();
+        return true;
+    }
+    pollUntil(start, 40);
+}
+
+function openProofOfPlay() {
+    if (typeof window.enterProofOfPlay === 'function') {
+        window.enterProofOfPlay();
+        return;
+    }
+    loadScriptOnce('proof-of-play.js?v=20261031_v2447');
+    pollUntil(function() {
+        if (typeof window.enterProofOfPlay !== 'function') return false;
+        window.enterProofOfPlay();
+        return true;
+    }, 30);
+}
+
+function walletRouteReady() {
+    return window._bqWalletRouteReady === true && typeof window.go === 'function' && typeof window.renderLightning === 'function';
+}
+
+var WALLET_SCRIPT_SRCS = [
+    'lightning.js?v=20261023_v2323',
+    'lightning-tips.js?v=20261126_v2725',
+    'wallet-router.js?v=20261104_v2482'
+];
+var _walletTapQueued = false;
+
+function removeUnloadedScript(src) {
+    var tag = document.querySelector('script[src="' + src + '"]');
+    if (tag && tag.getAttribute('data-loaded') !== '1') tag.remove();
+}
+
+function flushWalletTap() {
+    if (!_walletTapQueued || !walletRouteReady()) return;
+    _walletTapQueued = false;
+    window.go('wallet');
+}
+
+function failWalletLoad() {
+    if (!_walletTapQueued) return;
+    _walletTapQueued = false;
+    WALLET_SCRIPT_SRCS.forEach(removeUnloadedScript);
+    if (typeof showToast === 'function') showToast('Wallet did not load. Opening it now.');
+    if (typeof window.go === 'function') window.go('wallet');
+    else window.location.hash = 'wallet';
+}
+
+function openWalletWhenReady() {
+    if (walletRouteReady()) {
+        window.go('wallet');
+        return;
+    }
+    if (_walletTapQueued) return;
+    _walletTapQueued = true;
+    var settled = false;
+    function giveUp() {
+        if (settled) return;
+        settled = true;
+        failWalletLoad();
+    }
+    if (typeof window._loadDeferred === 'function') window._loadDeferred();
+    loadScriptOnce(WALLET_SCRIPT_SRCS[0], null, giveUp);
+    loadScriptOnce(WALLET_SCRIPT_SRCS[1], null, giveUp);
+    loadScriptOnce(WALLET_SCRIPT_SRCS[2], flushWalletTap, giveUp);
+    pollUntil(function() {
+        if (!walletRouteReady()) return false;
+        if (settled) return true;
+        settled = true;
+        flushWalletTap();
+        return true;
+    }, 80, giveUp);
+}
+window.openWalletWhenReady = openWalletWhenReady;
+
+window.runSurfaceAction = runSurfaceAction;
+
+function decorateFavoriteStar(tile, id) {
+    if (typeof window.bqDecorateFavoriteTile === 'function') {
+        window.bqDecorateFavoriteTile(tile, id);
+    }
+}
+function runSurfaceAction(item) {
+    if (!item) return;
+    if (item.kind === 'go' && item.arg === 'wallet') openWalletWhenReady();
+    else if (item.kind === 'go' && typeof go === 'function') go(item.arg);
+    else if (item.kind === 'hub') openDailyQuests();
+    else if (item.kind === 'cert') window.openCertification(item.arg);
+    else if (item.kind === 'meetup') window.openMeetupBuilder();
+    else if (item.kind === 'spend') window.openSpendBitcoin();
+    else if (item.kind === 'pop') openProofOfPlay();
+    else if (item.kind === 'fn' && typeof window[item.arg] === 'function') window[item.arg]();
+    else if (item.kind === 'browse' && typeof toggleMenu === 'function') toggleMenu();
+}
+
+function learnItems(view) {
+    var menu = window.BQ_LEARN_MENU;
+    if (!menu) return [];
+    var list = view === 'quests' ? menu.quests : menu.root;
+    var mode = mobileExperienceMode();
+    return (list || []).filter(function(item) {
+        return !item.modes || item.modes.indexOf(mode) !== -1;
+    });
+}
+
+function learnButton(item) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('data-learn-id', item.id);
+    btn.style.cssText = 'min-height:44px;padding:12px 14px;background-color:var(--bg-side,#0f172a);background-image:' + (item.bg || 'none') +
+        ';border:1px solid ' + (item.color || 'var(--border)') + ';color:' + (item.color || 'var(--text)') +
+        ';border-radius:12px;font-weight:800;cursor:pointer;font-size:0.9rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;';
+    var icon = document.createElement('span');
+    icon.textContent = item.emoji || '';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.style.cssText = 'font-size:1.15rem;flex-shrink:0;line-height:1.4;';
+    var col = document.createElement('span');
+    col.style.cssText = 'display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;';
+    var nameRow = document.createElement('span');
+    nameRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
+    var name = document.createElement('span');
+    name.textContent = item.title;
+    nameRow.appendChild(name);
+    if (item.hint) {
+        var hint = document.createElement('span');
+        hint.textContent = item.hint;
+        hint.style.cssText = 'margin-left:auto;font-size:0.68rem;font-weight:700;opacity:0.8;flex-shrink:0;';
+        nameRow.appendChild(hint);
+    }
+    var desc = document.createElement('span');
+    desc.textContent = item.desc || '';
+    desc.style.cssText = 'font-size:0.74rem;font-weight:500;color:var(--text-muted);line-height:1.35;white-space:normal;';
+    col.appendChild(nameRow);
+    col.appendChild(desc);
+    btn.appendChild(icon);
+    btn.appendChild(col);
+    return btn;
+}
+
+window.renderMobileLearnMenu = function(menu, view) {
+    if (!menu) return;
+    ensureMobileSheetStyle();
+    var which = view === 'quests' ? 'quests' : 'root';
+    menu.setAttribute('data-learn-view', which);
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+
+    var header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:12px;';
+    if (which === 'quests') {
+        var back = document.createElement('button');
+        back.type = 'button';
+        back.setAttribute('data-learn-id', 'back');
+        back.textContent = '← Back';
+        back.setAttribute('aria-label', 'Back to Learn');
+        back.style.cssText = 'min-height:44px;padding:8px 12px;background:none;border:1px solid var(--border);color:var(--text);border-radius:10px;font-weight:800;cursor:pointer;font-family:inherit;font-size:0.85rem;';
+        back.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            window.renderMobileLearnMenu(menu, 'root');
+        });
+        header.appendChild(back);
+    }
+    var title = document.createElement('h2');
+    title.id = 'mobileLearnTitle';
+    title.style.cssText = 'color:var(--heading);font-size:1.05rem;font-weight:800;margin:0;flex:1;';
+    title.textContent = which === 'quests' ? 'Quests' : 'Learn';
+    header.appendChild(title);
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'min-width:44px;min-height:44px;background:none;border:none;color:var(--text-faint);font-size:1.2rem;cursor:pointer;font-family:inherit;';
+    closeBtn.addEventListener('click', function() { dismissSheet(menu); });
+    header.appendChild(closeBtn);
+    menu.appendChild(header);
+
+    var list = document.createElement('div');
+    list.style.cssText = 'display:flex;flex-direction:column;gap:8px;';
+    var items = learnItems(which);
+    if (!items.length) {
+        var empty = document.createElement('p');
+        empty.textContent = 'Learn menu is still loading.';
+        empty.style.cssText = 'margin:0;color:var(--text-muted);font-size:0.85rem;';
+        list.appendChild(empty);
+    }
+    items.forEach(function(item) {
+        var btn = learnButton(item);
+        btn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (item.kind === 'quests') {
+                window.renderMobileLearnMenu(menu, 'quests');
+                return;
+            }
+            closeMobileSheets();
+            runSurfaceAction(item);
+        });
+        list.appendChild(btn);
+        if (item.browse) {
+            var browse = document.createElement('button');
+            browse.type = 'button';
+            browse.setAttribute('data-learn-id', 'browse-topics');
+            browse.textContent = 'Browse all topics';
+            browse.style.cssText = 'min-height:44px;margin:-2px 0 2px 28px;padding:8px 10px;background:none;border:none;color:var(--text-muted);font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;text-align:left;text-decoration:underline;';
+            browse.addEventListener('click', function(ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                closeMobileSheets();
+                if (typeof toggleMenu === 'function') toggleMenu();
+            });
+            list.appendChild(browse);
+        }
+    });
+    menu.appendChild(list);
+};
+
 window.toggleMobileLearnMenu = function() {
     var existing = document.getElementById('mobileLearnMenu');
-    if (existing) { existing.remove(); return; }
-
-    // Close apps menu if open
+    if (existing) { dismissSheet(existing); return; }
     var appsMenu = document.getElementById('appsMenu');
-    if (appsMenu) appsMenu.remove();
+    if (appsMenu) dismissSheet(appsMenu, { skipFocus: true });
 
+    ensureMobileSheetStyle();
     var menu = document.createElement('div');
     menu.id = 'mobileLearnMenu';
-    menu.style.cssText = 'position:fixed;bottom:var(--above-fab, calc(72px + env(safe-area-inset-bottom, 0px) + 12px + 48px + 8px));left:8px;right:8px;z-index:250;' +
-        'max-width:400px;margin:0 auto;' +
-        'background:var(--bg-side,#0f0f23);border:1px solid var(--border);border-radius:20px;' +
-        'padding:18px;box-shadow:0 -8px 40px rgba(0,0,0,0.6);' +
-        'animation:fadeSlideIn 0.25s ease-out;';
-
-    
-    // Mode-aware Learn menu buttons
-    var _emMode = (typeof window.getExperienceMode === 'function' && window.getExperienceMode()) || 'advanced';
-
-    // Button definitions — tagged by which modes show them
-    var _learnBtns = [
-        { modes: ['beginner','intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();go(\'one-stop-shop\')" style="padding:11px 14px;background:linear-gradient(135deg,rgba(59,130,246,0.15),rgba(37,99,235,0.08));border:1px solid #3b82f6;color:#3b82f6;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">🟢</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Brand New to Bitcoin?<span style="margin-left:auto;font-size:0.65rem;opacity:0.75;flex-shrink:0;">⭐ Start here</span></span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Zero jargon intro — start here if you\'ve never owned BTC</span></span></button>' },
-        { modes: ['beginner','intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();go(\'learning-quests\')" style="padding:11px 14px;background:linear-gradient(135deg,rgba(16,185,129,0.12),rgba(5,150,105,0.06));border:1px solid #10b981;color:#10b981;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">📖</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Learning Quests<span style="margin-left:auto;font-size:0.65rem;opacity:0.75;flex-shrink:0;">8 topics ▸</span></span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Slideshow lessons with key stats, graphics &amp; a quiz. 8 topics.</span></span></button>' },
-        { modes: ['beginner','intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();go(\'trails\')" style="padding:11px 14px;background:linear-gradient(135deg,rgba(247,147,26,0.1),rgba(234,88,12,0.05));border:1px solid var(--accent);color:var(--accent);border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">🦌🗺️</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Nacho\'s Trails</span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Guided learning paths — Meadow, Mountain &amp; Summit levels</span></span></button>' },
-        { modes: ['beginner','intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();go(\'first-purchase\')" style="padding:11px 14px;background:linear-gradient(135deg,rgba(34,197,94,0.12),rgba(22,163,74,0.06));border:1px solid #22c55e;color:#22c55e;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">🛒</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Your First Bitcoin Purchase</span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Step-by-step guide to buying BTC safely from a trusted exchange</span></span></button>' },
-        // Daily Quests — intermediate and advanced only
-        { modes: ['intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();setTimeout(function(){if(typeof showQuestHub===\'function\')showQuestHub()},200)" style="padding:11px 14px;background:linear-gradient(135deg,rgba(139,92,246,0.15),rgba(109,40,217,0.08));border:1px solid #8b5cf6;color:#a78bfa;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">🎯</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Daily Quests</span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Daily quizzes, trivia &amp; polls — earn XP and climb the leaderboard</span></span></button>' },
-        // Meetup Builder — intermediate and advanced only
-        { modes: ['intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();window._mbRouted=true;window._skipIRLRules=true;localStorage.setItem(\'btc_irl_rules_accepted\',\'true\');go(\'irl-sync\');setTimeout(function(){var ro=document.getElementById(\'irlRulesOverlay\');if(ro)ro.remove();var _t=0;var _i=setInterval(function(){var ro2=document.getElementById(\'irlRulesOverlay\');if(ro2)ro2.remove();var el=document.getElementById(\'meetupBuilderSection\');if(el){clearInterval(_i);el.scrollIntoView({behavior:\'smooth\',block:\'start\'});}if(++_t>30)clearInterval(_i);},300);},1500)" style="padding:11px 14px;background:linear-gradient(135deg,rgba(234,179,8,0.12),rgba(202,138,4,0.06));border:1px solid #eab308;color:#eab308;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">🔨</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Meetup Builder</span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Create or find a local Bitcoin meetup in your city</span></span></button>' },
-        // Spend Bitcoin — intermediate and advanced only
-        { modes: ['intermediate','advanced'],
-          html: '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();go(\'marketplace\');setTimeout(function(){renderMarketplace({section:\'merchants\'})},500)" style="padding:11px 14px;background:linear-gradient(135deg,rgba(239,68,68,0.15),rgba(220,38,38,0.08));border:1px solid #ef4444;color:#ef4444;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">₿</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Spend Bitcoin</span><span style="font-size:0.72rem;font-weight:400;color:rgba(255,255,255,0.45);line-height:1.4;white-space:normal;">Find merchants who accept sats — Lightning, on-chain &amp; more</span></span></button>' }
-    ];
-
-    var _filteredBtns = _learnBtns.filter(function(b) {
-        return b.modes.indexOf(_emMode) !== -1;
-    }).map(function(b) { return b.html; }).join('');
-
-    menu.innerHTML =
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">' +
-            '<h3 style="color:var(--heading);font-size:1.05rem;font-weight:800;margin:0;">🎓 Learn</h3>' +
-            '<button onclick="document.getElementById(\'mobileLearnMenu\').remove()" style="background:none;border:none;color:var(--text-faint);font-size:1.2rem;cursor:pointer;padding:4px;">✕</button>' +
-        '</div>' +
-        '<div style="display:flex;flex-direction:column;gap:8px;">' +
-            _filteredBtns +
-            '<button onclick="document.getElementById(\'mobileLearnMenu\').remove();toggleMenu()" style="padding:11px 14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-weight:800;cursor:pointer;font-size:0.88rem;text-align:left;font-family:inherit;touch-action:manipulation;display:flex;align-items:flex-start;gap:10px;width:100%;"><span style="font-size:1.1rem;flex-shrink:0;line-height:1.4;">📚</span><span style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"><span style="display:flex;align-items:center;gap:6px;">Browse All Topics <span style="margin-left:auto;font-size:0.65rem;opacity:0.75;flex-shrink:0;">146 ▸</span></span><span style="font-size:0.72rem;font-weight:500;color:rgba(255,255,255,0.7);line-height:1.4;">146 curated channels of Bitcoin education</span></span></button>' +
-        '</div>';
-
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-modal', 'true');
+    menu.setAttribute('aria-labelledby', 'mobileLearnTitle');
+    menu.style.cssText = mobileSheetBox();
     document.body.appendChild(menu);
-
-    // Close on outside tap
-    setTimeout(function() {
-        document.addEventListener('click', function closeMLearn(e) {
-            var m = document.getElementById('mobileLearnMenu');
-            if (m && !m.contains(e.target) && !e.target.closest('#bnavLearn')) {
-                m.remove();
-                document.removeEventListener('click', closeMLearn);
-            }
-        });
-    }, 100);
+    window.renderMobileLearnMenu(menu, 'root');
+    var closeBtn = menu.querySelector('[aria-label="Close"]');
+    if (closeBtn && closeBtn.focus) closeBtn.focus();
+    bindSheetDismiss(menu, '#bnavLearn');
+    var learnBtn = document.getElementById('bnavLearn');
+    if (learnBtn) learnBtn.setAttribute('aria-expanded', 'true');
 };
+
+var EXPLORE_TOOL_ICONS = {
+    ai: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="8" width="14" height="10" rx="3"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1" fill="currentColor" stroke="none"/><path d="M9 13h.01M15 13h.01M9 16h6"/></svg>',
+    metrics: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19h16"/><path d="M7 16V11"/><path d="M12 16V7"/><path d="M17 16v-5"/></svg>',
+    badges: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5.5"/><path d="M8.5 13.5 7 21l5-2.5 5 2.5-1.5-7.5"/></svg>',
+    lb: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5.5A2.5 2.5 0 0 0 8 9"/><path d="M16 6h2.5A2.5 2.5 0 0 1 16 9"/><path d="M12 13v3"/><path d="M9 20h6"/><path d="M10 16h4v4h-4z"/></svg>'
+};
+
+function exploreToolButton(id, label, icon, open) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = id;
+    btn.className = 'explore-tool';
+    btn.setAttribute('aria-label', label);
+    btn.innerHTML = icon + '<span class="explore-tool-label"></span>';
+    var name = btn.querySelector('.explore-tool-label');
+    if (name) name.textContent = id === 'exploreToolLb' ? label.replace('/', '/\u200B') : label;
+    btn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeMobileSheets();
+        open();
+    });
+    return btn;
+}
+
+function appendExploreTools(menu) {
+    var wrap = document.createElement('div');
+    wrap.id = 'exploreTools';
+    var kicker = document.createElement('div');
+    kicker.className = 'explore-kicker';
+    kicker.textContent = 'TOOLS';
+    var row = document.createElement('div');
+    row.className = 'explore-tools-row';
+    row.appendChild(exploreToolButton('exploreToolAi', 'AI Tools', EXPLORE_TOOL_ICONS.ai, function() {
+        if (typeof window.toggleAITools === 'function') window.toggleAITools();
+        else if (typeof showToast === 'function') showToast('AI Tools loading...');
+    }));
+    row.appendChild(exploreToolButton('exploreToolMetrics', 'Metrics', EXPLORE_TOOL_ICONS.metrics, function() {
+        if (typeof window.toggleDashboard === 'function') window.toggleDashboard();
+    }));
+    row.appendChild(exploreToolButton('exploreToolLb', 'Leaderboard', EXPLORE_TOOL_ICONS.lb, function() {
+        if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+    }));
+    // Dec 26, 2026 (Phil): badges moved out of the Leaderboard; own Badges & Progress button.
+    row.appendChild(exploreToolButton('exploreToolBadges', 'Badges', EXPLORE_TOOL_ICONS.badges, function() {
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
+        else if (typeof showToast === 'function') showToast('Badges loading...');
+    }));
+    wrap.appendChild(kicker);
+    wrap.appendChild(row);
+    menu.appendChild(wrap);
+}
+
+window.openMobileExploreApps = function() {
+    var existing = document.getElementById('appsMenu');
+    if (existing) { dismissSheet(existing); return; }
+    var learn = document.getElementById('mobileLearnMenu');
+    if (learn) dismissSheet(learn, { skipFocus: true });
+    ensureMobileSheetStyle();
+
+    var menu = document.createElement('div');
+    menu.id = 'appsMenu';
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-modal', 'true');
+    menu.setAttribute('aria-labelledby', 'mobileAppsTitle');
+    menu.style.cssText = mobileSheetBox();
+
+    var header = document.createElement('div');
+    header.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:12px;position:sticky;top:-14px;background:var(--bg-side,#0f172a);z-index:1;padding-bottom:8px;';
+    var title = document.createElement('h2');
+    title.id = 'mobileAppsTitle';
+    title.textContent = 'Explore Apps';
+    title.style.cssText = 'margin:0;flex:1;color:var(--heading);font-size:1.05rem;font-weight:800;';
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'min-width:44px;min-height:44px;background:none;border:none;color:var(--text-faint);font-size:1.2rem;cursor:pointer;font-family:inherit;';
+    closeBtn.addEventListener('click', function() { dismissSheet(menu); });
+    header.appendChild(title);
+    header.appendChild(closeBtn);
+    menu.appendChild(header);
+    appendExploreTools(menu);
+    var appsKicker = document.createElement('div');
+    appsKicker.id = 'exploreAppsKicker';
+    appsKicker.className = 'explore-kicker';
+    appsKicker.textContent = 'APPS';
+    menu.appendChild(appsKicker);
+
+    var grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;';
+    var apps = window.exploreAppsForMode();
+    apps.forEach(function(item) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'apps-grid-btn';
+        btn.setAttribute('data-app-id', item.id);
+        if (item.id === 'wallet') btn.setAttribute('data-wallet-nav', '1');
+        btn.style.cssText = 'min-height:44px;padding:10px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;color:var(--text);cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;font-family:inherit;touch-action:manipulation;width:100%;';
+        if (item.wide) btn.style.gridColumn = '1 / -1';
+        var name = document.createElement('span');
+        name.className = 'app-title';
+        name.textContent = (item.emoji ? item.emoji + ' ' : '') + item.title;
+        name.style.cssText = 'font-size:0.82rem;font-weight:800;line-height:1.3;';
+        var desc = document.createElement('span');
+        desc.className = 'app-desc';
+        desc.textContent = item.desc || '';
+        desc.style.cssText = 'font-size:0.68rem;font-weight:500;color:var(--text-muted);line-height:1.35;white-space:normal;';
+        btn.appendChild(name);
+        btn.appendChild(desc);
+        btn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeMobileSheets();
+            runSurfaceAction(item);
+        });
+        grid.appendChild(btn);
+        decorateFavoriteStar(btn, item.id);
+    });
+    if (!apps.length) {
+        var empty = document.createElement('p');
+        empty.textContent = 'Explore Apps is still loading.';
+        empty.style.cssText = 'grid-column:1 / -1;margin:0;color:var(--text-muted);';
+        grid.appendChild(empty);
+    }
+    appendHiddenAppsHint(grid, mobileExperienceMode());
+    menu.appendChild(grid);
+    document.body.appendChild(menu);
+    if (closeBtn.focus) closeBtn.focus();
+    bindSheetDismiss(menu, '#bnavApps');
+    var appsBtn = document.getElementById('bnavApps');
+    if (appsBtn) appsBtn.setAttribute('aria-expanded', 'true');
+    if (typeof playSound === 'function') playSound('pop');
+};
+
+function desktopModalOpen() {
+    var settings = document.getElementById('usernameModal');
+    var terms = document.getElementById('tosModal');
+    return (settings && settings.classList.contains('open')) || (terms && terms.classList.contains('open'));
+}
+
+function menuIsOpen(el) {
+    if (!el) return false;
+    var display = el.style.display;
+    return display && display !== 'none';
+}
+
+function closeDesktopMenu(menu, toggleId) {
+    if (!menu) return;
+    menu.style.display = 'none';
+    if (menu.id === 'homeLearnMenu') menu.setAttribute('data-learn-view', 'root');
+    var toggle = document.getElementById(toggleId);
+    if (toggle) {
+        toggle.setAttribute('aria-expanded', 'false');
+        if (toggle.focus) toggle.focus();
+    }
+}
+
+window.renderDesktopLearnMenu = function(view) {
+    var menu = document.getElementById('homeLearnMenu');
+    if (!menu || !window.BQ_LEARN_MENU) return;
+    var which = view === 'quests' ? 'quests' : 'root';
+    menu.setAttribute('data-learn-view', which);
+    menu.setAttribute('data-registry-menu', 'learn');
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', which === 'quests' ? 'Quests' : 'Learn');
+    var toggle = document.getElementById('homeLearnBtn');
+    if (toggle) toggle.setAttribute('aria-controls', 'homeLearnMenu');
+    while (menu.firstChild) menu.removeChild(menu.firstChild);
+    if (which === 'quests') {
+        var back = document.createElement('button');
+        back.type = 'button';
+        back.setAttribute('data-learn-id', 'back');
+        back.textContent = '← Back';
+        back.setAttribute('aria-label', 'Back to Learn');
+        back.style.cssText = 'min-height:44px;padding:8px 12px;background:none;border:1px solid var(--border);color:var(--text);border-radius:8px;font-weight:800;cursor:pointer;font-family:inherit;font-size:0.85rem;text-align:left;';
+        back.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            window.renderDesktopLearnMenu('root');
+            var quests = menu.querySelector('[data-learn-id="quests"]');
+            if (quests && quests.focus) quests.focus();
+        });
+        menu.appendChild(back);
+    }
+    learnItems(which).forEach(function(item) {
+        var btn = learnButton(item);
+        btn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (item.kind === 'quests') {
+                window.renderDesktopLearnMenu('quests');
+                var backBtn = menu.querySelector('[data-learn-id="back"]');
+                if (backBtn && backBtn.focus) backBtn.focus();
+                return;
+            }
+            closeDesktopMenu(menu, 'homeLearnBtn');
+            runSurfaceAction(item);
+        });
+        menu.appendChild(btn);
+    });
+};
+
+window.renderDesktopAppsMenu = function() {
+    var menu = document.getElementById('homeAppsMenu');
+    if (!menu || !window.BQ_EXPLORE_APPS) return;
+    menu.setAttribute('data-registry-menu', 'apps');
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', 'Explore Apps');
+    var toggle = document.getElementById('homeAppsBtn');
+    if (toggle) toggle.setAttribute('aria-controls', 'homeAppsMenu');
+    var grid = menu.querySelector('[data-apps-grid]');
+    if (!grid) {
+        grid = document.createElement('div');
+        grid.setAttribute('data-apps-grid', '1');
+        grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;';
+        menu.appendChild(grid);
+    }
+    while (grid.firstChild) grid.removeChild(grid.firstChild);
+    window.exploreAppsForMode().forEach(function(item) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'apps-grid-btn';
+        btn.setAttribute('data-app-id', item.id);
+        if (item.id === 'nacho') btn.id = 'nqNachoBtn';
+        if (item.wide) btn.style.gridColumn = '1 / -1';
+        if (item.id === 'wallet') {
+            btn.setAttribute('data-wallet-nav', '1');
+            btn.style.cssText = 'padding:12px 5px;min-height:44px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.85rem;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;grid-column:1 / -1;touch-action:manipulation;font-family:inherit;';
+            btn.textContent = (item.emoji ? item.emoji + ' ' : '') + item.title;
+        } else {
+            btn.setAttribute('data-app-modes', (item.modes || []).join(' '));
+            var name = document.createElement('span');
+            name.className = 'app-title';
+            name.textContent = (item.emoji ? item.emoji + ' ' : '') + item.title;
+            var desc = document.createElement('span');
+            desc.className = 'app-desc';
+            desc.textContent = item.desc || '';
+            btn.appendChild(name);
+            btn.appendChild(desc);
+        }
+        btn.addEventListener('click', function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeDesktopMenu(menu, 'homeAppsBtn');
+            runSurfaceAction(item);
+        });
+        grid.appendChild(btn);
+        decorateFavoriteStar(btn, item.id);
+    });
+    appendHiddenAppsHint(grid, mobileExperienceMode());
+};
+
+window.renderDesktopHomeMenus = function() {
+    var learn = document.getElementById('homeLearnMenu');
+    var keepQuests = learn && menuIsOpen(learn) && learn.getAttribute('data-learn-view') === 'quests';
+    if (learn && !keepQuests) learn.setAttribute('data-learn-view', 'root');
+    window.renderDesktopLearnMenu(keepQuests ? 'quests' : 'root');
+    window.renderDesktopAppsMenu();
+};
+
+function appHandledOverlayOpen() {
+    function openClass(id) {
+        var el = document.getElementById(id);
+        return !!(el && el.classList.contains('open'));
+    }
+    if (openClass('usernameModal') || openClass('tosModal') || openClass('questModal') || openClass('lb')) return true;
+    var topics = document.getElementById('topicsBrowser');
+    if (topics && topics.isConnected && !topics.hidden) return true;
+    var search = document.getElementById('searchOverlay');
+    if (search && (search.getAttribute('data-open') === '1' || (search.style.display && search.style.display !== 'none'))) return true;
+    var ids = ['nachoStoryOverlay', 'spinModal', 'donateModal', 'kbHelpModal', 'pvpOverlay', 'nachoModeScreen', 'tipOverlay'];
+    var i;
+    for (i = 0; i < ids.length; i++) {
+        if (document.getElementById(ids[i])) return true;
+    }
+    if (document.body.classList.contains('fab-tools-open')) return true;
+    return false;
+}
+
+function overlayAboveMenus() {
+    if (appHandledOverlayOpen()) return true;
+    if (document.getElementById('questHubOverlay') || document.getElementById('btcDashOverlay')) return true;
+    if (window._aiToolsOpen && document.getElementById('aiToolsPanel')) return true;
+    var board = document.getElementById('leaderboard');
+    return !!(board && board.classList.contains('open') && !board.classList.contains('minimized'));
+}
+
+function closeUnmanagedOverlay() {
+    var questHub = document.getElementById('questHubOverlay');
+    if (questHub) {
+        if (typeof window._closeQuestScreen === 'function') window._closeQuestScreen();
+        else questHub.remove();
+        return true;
+    }
+    if (window._aiToolsOpen && document.getElementById('aiToolsPanel') && typeof window.toggleAITools === 'function') {
+        window.toggleAITools();
+        return true;
+    }
+    if (document.getElementById('btcDashOverlay')) {
+        if (typeof window.closeDashboard === 'function') window.closeDashboard();
+        else document.getElementById('btcDashOverlay').remove();
+        return true;
+    }
+    var board = document.getElementById('leaderboard');
+    if (board && board.classList.contains('open') && !board.classList.contains('minimized')) {
+        if (typeof window.toggleLeaderboard === 'function') window.toggleLeaderboard();
+        else board.classList.remove('open');
+        return true;
+    }
+    return false;
+}
+
+if (!window._desktopMenuKeys) {
+    window._desktopMenuKeys = true;
+    document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Escape') return;
+        if (overlayAboveMenus()) {
+            window._bqEscapeTop = 'overlay';
+            if (!appHandledOverlayOpen() && closeUnmanagedOverlay()) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+            return;
+        }
+        var learnSheet = document.getElementById('mobileLearnMenu');
+        var appsSheet = document.getElementById('appsMenu');
+        if (learnSheet || appsSheet) {
+            window._bqEscapeTop = 'sheet';
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            dismissSheet(learnSheet || appsSheet);
+            return;
+        }
+        window._bqEscapeTop = 'menu';
+    }, true);
+    document.addEventListener('keydown', function(e) {
+        if (e.key !== 'Escape' || window._bqEscapeTop !== 'menu' || desktopModalOpen()) return;
+        var learn = document.getElementById('homeLearnMenu');
+        var apps = document.getElementById('homeAppsMenu');
+        if (menuIsOpen(learn)) {
+            e.preventDefault();
+            if (learn.getAttribute('data-learn-view') === 'quests') {
+                window.renderDesktopLearnMenu('root');
+                var quests = learn.querySelector('[data-learn-id="quests"]');
+                if (quests && quests.focus) quests.focus();
+                return;
+            }
+            closeDesktopMenu(learn, 'homeLearnBtn');
+            return;
+        }
+        if (menuIsOpen(apps)) {
+            e.preventDefault();
+            closeDesktopMenu(apps, 'homeAppsBtn');
+        }
+    });
+}
 
 window.toggleMobileFlashcards = function() {
     var grid = document.getElementById('mLearnFlashGrid');
@@ -838,7 +1805,7 @@ window.toggleMobileFlashcards = function() {
 };
 
 function initMobileUX() {
-    console.log('[MobileUX] Initializing...');
+    if (window.btcDebugLog) window.btcDebugLog('[MobileUX] Initializing...');
     initBottomNav();
     initScrollNav();
     initComposerKeyboard();

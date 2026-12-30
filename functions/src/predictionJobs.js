@@ -4,9 +4,21 @@
  */
 const ps = require('./predictionStats');
 const rewardNotify = require('./rewardNotify');
-const { planDailyXp } = require('./dailyXp');
+const { planXpGrant } = require('./grantXp');
 const { offsetDateKey } = require('./offsetDay');
 const { rewardBlocked } = require('./cipherClaim');
+
+// The public board is 50 names. Prize settlement re-sorts a volume page by
+// accuracy, so that page has to stay wide enough that a low-volume sharp
+// player is still in it. Display reads use DISPLAY_LIMIT. Payout reads use
+// PAYOUT_FETCH, and the unordered fallback stays PAYOUT_FALLBACK.
+const DISPLAY_LIMIT = 50;
+const PAYOUT_FETCH = 200;
+const PAYOUT_FALLBACK = 500;
+// After the accuracy sort, the payout page keeps 75. The public week and
+// month boards stay at 50. All-time still reads at least 60.
+const PAYOUT_KEEP = 75;
+const ALLTIME_QUERY_LIMIT = 60;
 
 function createPredictionJobs(db, admin, hooks) {
     const pushHooks = hooks || {};
@@ -29,7 +41,7 @@ function createPredictionJobs(db, admin, hooks) {
                 .orderBy('weekCorrect', 'desc')
                 .orderBy('weekTotal', 'desc')
                 .orderBy('weekReachedSort', 'asc')
-                .limit(60);
+                .limit(DISPLAY_LIMIT);
         }
         if (period === 'monthly') {
             return q.where('monthKey', '==', key).where('qualifiesMonth', '==', true)
@@ -37,39 +49,78 @@ function createPredictionJobs(db, admin, hooks) {
                 .orderBy('monthCorrect', 'desc')
                 .orderBy('monthTotal', 'desc')
                 .orderBy('monthReachedSort', 'asc')
-                .limit(60);
+                .limit(DISPLAY_LIMIT);
         }
         return q.where('qualifiesAllTime', '==', true)
             .orderBy('predAccuracy', 'desc')
             .orderBy('predCorrect', 'desc')
             .orderBy('predTotal', 'desc')
             .orderBy('reachedSort', 'asc')
-            .limit(60);
+            .limit(ALLTIME_QUERY_LIMIT);
     }
 
-    async function loadRows(period, key) {
-        const snap = await statsQuery(period, key).get();
-        if (snap.empty) return [];
-        const userRefs = snap.docs.map(function(d) { return db.collection('users').doc(d.id); });
-        const ledgerRefs = snap.docs.map(function(d) { return db.collection('faucet_ledger').doc(d.id); });
+    async function periodDocs(period, key, opts) {
+        const field = period === 'weekly' ? 'weekKey' : 'monthKey';
+        const totalField = period === 'weekly' ? 'weekTotal' : 'monthTotal';
+        const min = ps.minimumFor(period);
+        const payout = !!(opts && opts.payout);
+        const limitN = payout ? PAYOUT_FETCH : DISPLAY_LIMIT;
+        const fallbackN = payout ? PAYOUT_FALLBACK : DISPLAY_LIMIT;
+        // The old composite query also required qualifiesWeek/qualifiesMonth and
+        // weekReachedSort. A stats doc with a real period total but a missing
+        // flag or sort field never entered that index, so the weekly and monthly
+        // tabs were written as empty arrays. Count the period total directly.
+        // Volume order is only the candidate page. Accuracy is applied below,
+        // so a payout page of 200 still includes a sharp player outside the
+        // top 50 by volume.
+        let snap;
+        try {
+            snap = await db.collection('prediction_stats')
+                .where(field, '==', key)
+                .where(totalField, '>=', min)
+                .orderBy(totalField, 'desc')
+                .limit(limitN)
+                .get();
+        } catch (err) {
+            console.warn('[predict] period index missing, scanning the week key', err && err.message ? err.message : err);
+            snap = await db.collection('prediction_stats').where(field, '==', key).limit(fallbackN).get();
+        }
+        const docs = [];
+        snap.forEach(function(doc) {
+            const data = doc.data() || {};
+            if ((Number(data[totalField]) || 0) < ps.minimumFor(period)) return;
+            if (!ps.boardEligible(data, period)) return;
+            docs.push(doc);
+        });
+        docs.sort(function(a, b) {
+            const left = ps.viewOf(a.data() || {}, period);
+            const right = ps.viewOf(b.data() || {}, period);
+            return ps.comparePredictors(
+                { uid: a.id, accuracy: left.accuracy, correct: left.correct, total: left.total, reachedAt: left.reachedAt },
+                { uid: b.id, accuracy: right.accuracy, correct: right.correct, total: right.total, reachedAt: right.reachedAt }
+            );
+        });
+        return docs.slice(0, payout ? PAYOUT_KEEP : DISPLAY_LIMIT);
+    }
+
+    async function loadRows(period, key, opts) {
+        const docs = (period === 'weekly' || period === 'monthly')
+            ? await periodDocs(period, key, opts)
+            : (await statsQuery(period, key).get()).docs;
+        if (!docs.length) return [];
+        const userRefs = docs.map(function(d) { return db.collection('users').doc(d.id); });
+        const ledgerRefs = docs.map(function(d) { return db.collection('faucet_ledger').doc(d.id); });
         const users = await readChunked(userRefs);
         const ledgers = await readChunked(ledgerRefs);
         const byId = {};
         const ledgerById = {};
         users.forEach(function(u) { byId[u.id] = u.exists ? (u.data() || {}) : {}; });
         ledgers.forEach(function(u) { ledgerById[u.id] = u.exists ? (u.data() || {}) : {}; });
-        const missingName = snap.docs.filter(function(d) {
-            const user = byId[d.id] || {};
-            const name = user.username ? String(user.username).trim() : '';
-            return !name || name === 'Anon' || name === 'Anonymous';
-        });
         const pubs = {};
-        if (missingName.length) {
-            const pubRefs = missingName.map(function(d) { return db.collection('public_profiles').doc(d.id); });
-            const pubSnaps = await readChunked(pubRefs);
-            pubSnaps.forEach(function(p) { pubs[p.id] = p.exists ? (p.data() || {}) : {}; });
-        }
-        return snap.docs.map(function(d) {
+        const pubRefs = docs.map(function(d) { return db.collection('public_profiles').doc(d.id); });
+        const pubSnaps = await readChunked(pubRefs);
+        pubSnaps.forEach(function(p) { pubs[p.id] = p.exists ? (p.data() || {}) : {}; });
+        return docs.map(function(d) {
             const view = ps.viewOf(d.data(), period);
             const user = byId[d.id] || {};
             const ledger = ledgerById[d.id] || {};
@@ -89,6 +140,9 @@ function createPredictionJobs(db, admin, hooks) {
                 total: view.total,
                 accuracy: view.accuracy,
                 reachedAt: view.reachedAt,
+                ghostMode: user.ghostMode === true || pub.ghostMode === true,
+                banned: user.banned === true,
+                ban_reason: user.ban_reason || '',
                 satsDisabled: user.satsDisabled === true,
                 ledgerBanned: ledger.banned === true
             };
@@ -181,6 +235,8 @@ function createPredictionJobs(db, admin, hooks) {
             }
             if (!(Number(price) > 0)) return { needsPrice: true };
             const applied = ps.applyResolution(statsSnap.exists ? statsSnap.data() : null, prediction, price, now, serverRecord);
+            const scoredUser = userSnap.exists ? (userSnap.data() || {}) : {};
+            applied.stats.ghostMode = scoredUser.ghostMode === true;
             tx.set(statsRef, applied.stats);
             tx.set(recordRef, {
                 uid: liveUid,
@@ -198,8 +254,12 @@ function createPredictionJobs(db, admin, hooks) {
             const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : null;
             const dailyUsed = dailySnap.exists ? Number((dailySnap.data() || {}).total || 0) : 0;
             let xp = (applied.correct && userSnap.exists) ? ps.CORRECT_XP : 0;
+            let predictPlan = null;
             if (rewardBlocked(user, ledger)) xp = 0;
-            else if (xp > 0) xp = planDailyXp(dailyUsed, xp).awarded;
+            else if (xp > 0) {
+                predictPlan = planXpGrant({ base: xp, user: user, now: now, dailyUsed: dailyUsed });
+                xp = predictPlan.awarded;
+            }
             if (xp > 0) {
                 const inc = admin.firestore.FieldValue.increment;
                 tx.update(userRef, {
@@ -208,7 +268,7 @@ function createPredictionJobs(db, admin, hooks) {
                     monthlyXP: inc(xp)
                 });
                 tx.set(dailyRef, {
-                    total: dailyUsed + xp,
+                    total: predictPlan && predictPlan.dailyXp != null ? predictPlan.dailyXp : (dailyUsed + xp),
                     lastUpdated: admin.firestore.FieldValue.serverTimestamp(),
                 }, { merge: true });
             }
@@ -217,6 +277,7 @@ function createPredictionJobs(db, admin, hooks) {
                 uid: liveUid,
                 direction: live.direction === 'down' ? 'down' : 'up',
                 xp: xp,
+                doubled: !!(predictPlan && predictPlan.doubled),
                 pointsBefore: pointsBefore
             };
         });
@@ -340,84 +401,6 @@ function createPredictionJobs(db, admin, hooks) {
         return { resolved: total, correct: correct, voided: voided, price: price };
     }
 
-    async function awardWinner(periodId, period, winner) {
-        const winnerRef = db.collection('prediction_payouts').doc(periodId).collection('winners').doc(winner.uid);
-        const notifRef = db.collection('notifications').doc('pred_' + periodId + '_' + winner.uid);
-        const userRef = db.collection('users').doc(winner.uid);
-        const ledgerRef = db.collection('faucet_ledger').doc(winner.uid);
-        const label = (period === 'weekly' ? 'This Week' : 'This Month') + ' Top Predictors #' + winner.rank;
-        const awardedNow = await db.runTransaction(async function(tx) {
-            const existing = await tx.get(winnerRef);
-            const userSnap = await tx.get(userRef);
-            const ledgerSnap = await tx.get(ledgerRef);
-            if (existing.exists) return false;
-            const skip = ps.winnerSkipReason(
-                userSnap.exists,
-                userSnap.exists ? userSnap.data() : null,
-                ledgerSnap.exists ? ledgerSnap.data() : null
-            );
-            if (skip) {
-                tx.set(winnerRef, {
-                    skipped: skip,
-                    rank: winner.rank,
-                    tickets: 0,
-                    awardedAt: Date.now()
-                });
-                return false;
-            }
-            tx.set(winnerRef, {
-                rank: winner.rank,
-                tickets: winner.tickets,
-                correct: winner.correct,
-                total: winner.total,
-                awardedAt: Date.now()
-            });
-            const badgeField = period === 'monthly' ? 'predTopMonths' : 'predTopWeeks';
-            const ticketUpdate = {
-                orangeTickets: admin.firestore.FieldValue.increment(winner.tickets),
-                pendingLeaderboardReward: admin.firestore.FieldValue.arrayUnion({
-                    tickets: winner.tickets,
-                    reason: label,
-                    awardedAt: Date.now()
-                })
-            };
-            ticketUpdate[badgeField] = admin.firestore.FieldValue.increment(1);
-            tx.update(userRef, ticketUpdate);
-            tx.set(notifRef, {
-                recipientId: winner.uid,
-                senderId: 'system',
-                senderName: 'Leaderboard',
-                type: 'leaderboard_reward',
-                message: '🏆 ' + label + ' — you earned ' + winner.tickets + ' 🎫 Orange Tickets! Check your wallet.',
-                targetType: null,
-                targetId: null,
-                read: false,
-                createdAt: admin.firestore.FieldValue.serverTimestamp()
-            });
-            return true;
-        });
-        if (awardedNow) {
-            try {
-                const field = period === 'monthly' ? 'predTopMonths' : 'predTopWeeks';
-                await require('./badgeCredit').grantIds(db, admin, winner.uid, require('./grantBadge').familyFor(field));
-            } catch (badgeErr) {
-                console.warn('[predict] badge', badgeErr.message);
-            }
-        }
-        if (awardedNow && pushHooks.sendPush) {
-            try {
-                await pushHooks.sendPush(winner.uid, 'predictions', {
-                    title: 'Predictor reward',
-                    body: label + ' — ' + winner.tickets + ' Orange Tickets were added.',
-                    url: 'https://bitcoineducation.quest/#questhub',
-                    type: 'predictions'
-                });
-            } catch (pushErr) {
-                console.warn('[predict] winner push failed', pushErr.message);
-            }
-        }
-    }
-
     async function resetPeriod(period, endedKey, currentKey) {
         if (!endedKey || endedKey === currentKey) return 0;
         const field = period === 'weekly' ? 'weekKey' : 'monthKey';
@@ -436,57 +419,21 @@ function createPredictionJobs(db, admin, hooks) {
         return updated;
     }
 
-    async function payout(period, now) {
+    async function resetClosed(period, now) {
         now = now || new Date();
         const endedKey = period === 'weekly' ? ps.previousWeekKey(now) : ps.previousMonthKey(now);
         const currentKey = period === 'weekly' ? ps.weekKey(now) : ps.monthKey(now);
-        const ref = db.collection('prediction_payouts').doc(endedKey);
-        let snap = await ref.get();
-        let existing = snap.exists ? snap.data() : null;
-        const rows = await loadRows(period, endedKey);
-        let plan = ps.payoutPlan(existing, rows, period);
-        if (plan.action === 'skip') return Object.assign({ periodId: endedKey }, plan);
-        if (!existing) {
-            try {
-                await ref.create({
-                    status: 'pending',
-                    period: period,
-                    periodId: endedKey,
-                    awardedUids: [],
-                    resetDone: false,
-                    createdAt: Date.now()
-                });
-            } catch (e) {
-                snap = await ref.get();
-                existing = snap.exists ? snap.data() : null;
-                plan = ps.payoutPlan(existing, rows, period);
-                if (plan.action === 'skip') return Object.assign({ periodId: endedKey }, plan);
-            }
-        }
-        const awarded = new Set((existing && existing.awardedUids) || []);
-        for (let i = 0; i < plan.due.length; i++) {
-            const winner = plan.due[i];
-            await awardWinner(endedKey, period, winner);
-            awarded.add(winner.uid);
-            await ref.set({ awardedUids: Array.from(awarded), status: 'pending' }, { merge: true });
-        }
-        await ref.set({
-            status: 'complete',
-            period: period,
-            periodId: endedKey,
-            ticketsEach: ps.ticketsForPeriod(period),
-            winnerUids: plan.winnerUids,
-            completedAt: Date.now()
-        }, { merge: true });
-        let reset = 0;
-        if (plan.needsReset) {
-            reset = await resetPeriod(period, endedKey, currentKey);
-            await ref.set({ resetDone: true }, { merge: true });
-        }
+        const reset = await resetPeriod(period, endedKey, currentKey);
         try { await refreshLeaderboard(now); } catch (e) {
             console.error('[predict] leaderboard refresh failed:', e.message);
         }
-        return Object.assign({ periodId: endedKey, reset: reset }, plan);
+        return { endedKey: endedKey, currentKey: currentKey, reset: reset };
+    }
+
+    async function payout(period, now) {
+        // Ticket grants moved to lbPrizes. Calling this cannot pay twice.
+        console.warn('[predict] payout() no longer grants tickets');
+        return resetClosed(period, now);
     }
 
     async function writeVoidStats(uid, data, reason) {
@@ -559,8 +506,16 @@ function createPredictionJobs(db, admin, hooks) {
         refreshLeaderboard: refreshLeaderboard,
         resolveDue: resolveDue,
         payout: payout,
+        resetClosed: resetClosed,
         syncPending: syncPending
     };
 }
 
-module.exports = { createPredictionJobs: createPredictionJobs };
+module.exports = {
+    createPredictionJobs: createPredictionJobs,
+    DISPLAY_LIMIT: DISPLAY_LIMIT,
+    PAYOUT_FETCH: PAYOUT_FETCH,
+    PAYOUT_FALLBACK: PAYOUT_FALLBACK,
+    PAYOUT_KEEP: PAYOUT_KEEP,
+    ALLTIME_QUERY_LIMIT: ALLTIME_QUERY_LIMIT
+};

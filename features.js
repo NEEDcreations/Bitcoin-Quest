@@ -62,7 +62,7 @@ const HIDDEN_BADGES = [
         "⚡ A pleb just completed a Lightning Network quest — 50 XP earned!",
         "🗺️ Someone just finished all 10 steps of the Bitcoin Journey!",
         "🎮 A Bitcoiner just aced a quiz in Nacho Mode — 10/10!",
-        "📚 A new user just explored their first 3 topics — features unlocking!",
+        "📚 A new user just explored their first 3 topics!",
         "🧠 Someone just asked Nacho 100 questions — Bitcoin Scholar status!",
         "🎯 A pleb just scored 5/5 on a Conversation Quest!",
         "📖 Someone just read through the entire Timechain channel!",
@@ -143,17 +143,27 @@ const HIDDEN_BADGES = [
                 });
             } catch(e) {}
 
-            // Recent top leaderboard movers
-            try {
-                var lbSnap = await db.collection('public_profiles').orderBy('points', 'desc').limit(10).get();
-                var topUsers = [];
-                lbSnap.forEach(function(doc) { var d = doc.data(); if (d.username) topUsers.push(d.username); });
-                if (topUsers.length >= 3) {
-                    pool.push('👑 ' + topUsers[0] + ' is holding #1 on the Leaderboard! Can you catch them?');
-                    var rand = topUsers[Math.floor(Math.random() * Math.min(5, topUsers.length))];
-                    pool.push('📈 ' + rand + ' just climbed the Leaderboard — competition is heating up!');
+            // Top-player lines come from the XP snapshot already saved on this device.
+            // Opening the leaderboard fills them in. This does not query profiles at login.
+            window._lbFeedTicker = function (rows) {
+                if (window._lbTickerFed) return;
+                var names = [];
+                var list = rows || [];
+                for (var ni = 0; ni < list.length && names.length < 10; ni++) {
+                    var nm = list[ni] && list[ni].username;
+                    if (nm && nm !== 'Anon') names.push(nm);
                 }
-            } catch(e) {}
+                if (names.length < 3) return;
+                window._lbTickerFed = true;
+                pool.push('👑 ' + names[0] + ' is holding #1 on the Leaderboard! Can you catch them?');
+                var randName = names[Math.floor(Math.random() * Math.min(5, names.length))];
+                pool.push('📈 ' + randName + ' just climbed the Leaderboard — competition is heating up!');
+            };
+            try {
+                var savedLb = localStorage.getItem('btc_lb_snap_lb_xp_alltime');
+                var parsedLb = savedLb ? JSON.parse(savedLb) : null;
+                if (parsedLb && parsedLb.rows) window._lbFeedTicker(parsedLb.rows);
+            } catch (e) {}
 
             // IRL events
             try {
@@ -215,7 +225,7 @@ const HIDDEN_BADGES = [
 
         try {
             const db = firebase.firestore();
-            await db.collection('channel_feedback').add({
+            const feedbackRef = await db.collection('channel_feedback').add({
                 channelId: channelId,
                 rating: rating,
                 uid: (firebase.auth().currentUser ? firebase.auth().currentUser.uid : 'anon'),
@@ -223,7 +233,7 @@ const HIDDEN_BADGES = [
             });
             
             // Give a small point bonus for feedback
-            if (typeof awardPoints === 'function') awardPoints(5, 'Feedback bonus');
+            if (typeof awardPoints === 'function') awardPoints(5, 'Feedback bonus', null, null, null, null, { feedbackId: feedbackRef && feedbackRef.id });
         } catch(e) { console.log("Feedback save skipped:", e); }
     };
 
@@ -342,22 +352,16 @@ window.showNachoStory = function(chapterOverride) {
     if (typeof awardPoints === 'function' && awardedChapters.indexOf(chIdx) === -1) {
         awardedChapters.push(chIdx);
         localStorage.setItem('btc_nacho_story_awarded', JSON.stringify(awardedChapters));
-        var _chPts = (chIdx === CHAPTERS.length - 1) ? 50 : 15; // Last chapter = 50pts, others = 15pts
-        awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
+        var _chPts = 15; // The server pays 15 for every chapter, plus 100 once for finishing.
+        var _chapterGrant = awardPoints(_chPts, '📖 Completed Chapter ' + (chIdx + 1));
         if (typeof showToast === 'function') showToast('📖 +' + _chPts + ' XP — Chapter ' + (chIdx + 1) + ' complete!');
 
         // Check if ALL 7 chapters are now completed
         if (awardedChapters.length === CHAPTERS.length) {
             setTimeout(function() {
-                // Big completion bonus
-                awardPoints(100, '📖🎉 Completed Nacho\'s Story!');
-                // Award 25 orange tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(25, '📖 Nacho\'s Story Complete!');
-                } else {
-                    var _tix = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_tix + 25).toString());
-                }
+                var _finishStory = function() { awardPoints(100, '📖🎉 Completed Nacho\'s Story!'); };
+                if (_chapterGrant && _chapterGrant.then) _chapterGrant.then(_finishStory, _finishStory);
+                else _finishStory();
                 if (typeof launchConfetti === 'function') launchConfetti();
                 if (typeof playBadgeSound === 'function') playBadgeSound();
                 // Full-screen celebration overlay
@@ -369,8 +373,7 @@ window.showNachoStory = function(chapterOverride) {
                     '<div style="font-size:1.8rem;font-weight:900;color:#f7931a;margin-bottom:8px;text-shadow:0 0 30px rgba(247,147,26,0.5);">STORY COMPLETE!</div>' +
                     '<div style="font-size:1rem;color:#e2e8f0;margin-bottom:20px;line-height:1.6;">You\'ve followed Nacho\'s entire Bitcoin journey from the Genesis Block to his mission of education. You\'re officially a Story Master! 🏆</div>' +
                     '<div style="display:flex;justify-content:center;gap:20px;margin-bottom:24px;">' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS PTS</div></div>' +
-                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#f7931a;">+25</div><div style="font-size:0.7rem;color:#94a3b8;">🎫 TICKETS</div></div>' +
+                    '<div style="text-align:center;"><div style="font-size:2rem;font-weight:900;color:#22c55e;">+100</div><div style="font-size:0.7rem;color:#94a3b8;">BONUS XP</div></div>' +
                     '</div>' +
                     '<button onclick="event.stopPropagation();this.closest(\'div[style*=fixed]\').remove()" style="padding:14px 40px;background:linear-gradient(135deg,#f7931a,#ea580c);color:#fff;border:none;border-radius:14px;font-size:1.1rem;font-weight:800;cursor:pointer;font-family:inherit;box-shadow:0 8px 30px rgba(247,147,26,0.4);">Amazing! 🎉</button>' +
                     '</div>';
@@ -451,10 +454,14 @@ function _dirHtml(direction) {
     return '<b style="color:' + (up ? '#22c55e' : '#ef4444') + '">' + (up ? '📈 UP' : '📉 DOWN') + '</b>';
 }
 
+var PRED_STALE_MS = 36 * 3600000;
+
 function _localPredModel(saved, currentPrice) {
     var pending = null;
     var mode = 'form';
-    if (saved && saved.time && !saved.resolved && !saved.serverScored) {
+    // A local pick older than 36h is stale: the server scores within 24h + one 6h resolver run.
+    // Usually it means the Firestore write was rejected, so it must not lock the vote buttons.
+    if (saved && saved.time && !saved.resolved && !saved.serverScored && (Date.now() - saved.time) < PRED_STALE_MS) {
         var elapsed = Date.now() - saved.time;
         var awaiting = elapsed >= 86400000;
         var hoursLeft = awaiting ? 0 : Math.max(1, Math.ceil((86400000 - elapsed) / 3600000));
@@ -469,6 +476,7 @@ function _mergePredModel(saved, currentPrice, stats) {
     var lastRaw = stats && stats.predLastResult;
     var last = lastRaw && (lastRaw.outcome === 'void' || lastRaw.resolvedPrice != null) ? lastRaw : null;
     var serverPending = stats && stats.predPending && stats.predPending.time ? stats.predPending : null;
+    if (serverPending && (Date.now() - Number(serverPending.time)) >= PRED_STALE_MS) serverPending = null;
     if (serverPending && !model.pending) {
         var elapsed = Date.now() - serverPending.time;
         var awaiting = elapsed >= 86400000;
@@ -587,10 +595,14 @@ window._savePrediction = function(direction) {
     var prediction = { direction: direction, price: price, time: Date.now(), resolved: false };
     localStorage.setItem('btc_price_prediction', JSON.stringify(prediction));
     if (typeof showToast === 'function') showToast('🎯 Prediction saved! Check back tomorrow to see if you were right.');
-    if (typeof awardPoints === 'function') awardPoints(5, '📈 Price prediction made');
     if (typeof window._trackCombo === 'function') window._trackCombo('prediction');
     (function(){ var d=new Date(); var dk=d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2); localStorage.setItem('btc_pred_made_'+dk,'1'); })();
-    _syncPredictionToFirestore(prediction);
+    var _predSaved = _syncPredictionToFirestore(prediction);
+    if (_predSaved && _predSaved.then) {
+        _predSaved.then(function(saved) {
+            if (saved && typeof awardPoints === 'function') awardPoints(5, '📈 Price prediction made');
+        });
+    }
     _myPredStatsCache = null;
 };
 
@@ -615,14 +627,17 @@ function _syncPredictionToFirestore(prediction) {
         if (typeof auth === 'undefined' || !auth.currentUser || auth.currentUser.isAnonymous) return;
         if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
         var uid = auth.currentUser.uid;
-        db.collection('active_predictions').doc(uid).set({
+        return db.collection('active_predictions').doc(uid).set({
             uid: uid,
             direction: prediction.direction,
             price: prediction.price,
             time: firebase.firestore.FieldValue.serverTimestamp(),
             resolved: false
-        }).catch(function() {
+        }).then(function() { return true; }).catch(function() {
+            // Drop the local copy so a rejected write does not leave the card stuck on Pending.
+            try { localStorage.removeItem('btc_price_prediction'); } catch (e) {}
             if (typeof showToast === 'function') showToast('Could not save that prediction. If one is still open, wait for the server to score it.');
+            return false;
         });
     } catch (e) {}
 }
@@ -703,29 +718,37 @@ var _globalPredCacheTs = 0;
 var _communityStatsCache = null;
 var _communityStatsCacheTs = 0;
 
-var _communityStatsUnsub = null;
-window.loadCommunityStats = function() {
+// One get, then at most every 3 minutes, and never while the tab is hidden.
+// stats/global is still written by signups, quests, and the chat fold. A
+// permanent listener turned each of those writes into a read on every open tab.
+var _communityStatsTimer = null;
+var COMMUNITY_STATS_MS = 3 * 60 * 1000;
+function _readCommunityStats(force) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     var el = document.getElementById('communityStatsInner');
     if (!el) return;
-    var wrap = el.parentElement;
-
-    // If already listening in real-time, just render cached
-    if (_communityStatsUnsub && _communityStatsCache) {
-        _renderCommunityStats(el, wrap, _communityStatsCache);
+    if (!force && _communityStatsCache && _communityStatsCacheTs && (Date.now() - _communityStatsCacheTs) < COMMUNITY_STATS_MS) {
+        _renderCommunityStats(el, el.parentElement, _communityStatsCache);
         return;
     }
-
     if (typeof db === 'undefined' || typeof firebase === 'undefined') return;
-    try {
-        // Real-time listener — stats update live
-        _communityStatsUnsub = db.collection('stats').doc('global').onSnapshot(function(doc) {
-            var data = doc.exists ? doc.data() : {};
-            _communityStatsCache = data;
-            _communityStatsCacheTs = Date.now();
-            var el2 = document.getElementById('communityStatsInner');
-            if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    db.collection('stats').doc('global').get().then(function(doc) {
+        var data = doc.exists ? doc.data() : {};
+        _communityStatsCache = data;
+        _communityStatsCacheTs = Date.now();
+        var el2 = document.getElementById('communityStatsInner');
+        if (el2) _renderCommunityStats(el2, el2.parentElement, data);
+    }).catch(function() {});
+}
+window.loadCommunityStats = function() {
+    _readCommunityStats(false);
+    if (_communityStatsTimer) return;
+    _communityStatsTimer = setInterval(function() { _readCommunityStats(true); }, COMMUNITY_STATS_MS);
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState === 'visible') _readCommunityStats(false);
         });
-    } catch(e) {}
+    }
 };
 
 function _renderCommunityStats(el, wrap, data) {
@@ -1031,8 +1054,13 @@ window.checkHiddenBadges = function() {
             if (badge.check && badge.check()) {
                 earned.push(badge.id);
                 changed = true;
-                if (typeof showToast === 'function') showToast(badge.emoji + ' Secret Badge: ' + (badge.revealName || badge.name) + '! +' + badge.pts + ' XP');
-                if (typeof awardPoints === 'function') awardPoints(badge.pts, 'Badge: ' + (badge.revealName || badge.name), null, null, null, badge.id);
+                var secretName = badge.revealName || badge.name;
+                var badgesOn = typeof window.bqModeAllows !== 'function' || window.bqModeAllows('badges');
+                if (typeof showToast === 'function') {
+                    if (!badgesOn) showToast('+' + badge.pts + ' XP · ' + secretName);
+                    else showToast(badge.emoji + ' Secret Badge: ' + secretName + '! +' + badge.pts + ' XP');
+                }
+                if (typeof awardPoints === 'function') awardPoints(badge.pts, 'Badge: ' + secretName, null, null, null, badge.id);
             }
         } catch(e) {}
     });
@@ -1098,6 +1126,12 @@ window.setFloatingElementsVisible = function(visible) {
 // ========== CELEBRATION SYSTEM ==========
 // Reusable celebration overlay for big achievements
 window.showCelebration = function(opts) {
+    opts = opts || {};
+    if (typeof window.bqModeAllows === 'function' && !window.bqModeAllows('confetti')) {
+        var quietTitle = opts.title || opts.message || 'Achievement unlocked';
+        if (typeof showToast === 'function') showToast(quietTitle);
+        return;
+    }
     var emoji = opts.emoji || '🎉';
     var title = opts.title || 'Achievement Unlocked!';
     var message = opts.message || '';
@@ -1166,43 +1200,66 @@ window.showCelebration = function(opts) {
         { pct: 100, key: 'explore_100', emoji: '🗺️👑🏆', title: 'ARCHIVE COMPLETE!', msg: 'You\'ve explored EVERY SINGLE channel in the archive. You are a true Bitcoin scholar. Satoshi would be proud! 🧡', pts: 500, tickets: 100 }
     ];
 
+    // Show once per account, and only the highest newly reached milestone.
+    // users.explorationMilestone_{pct} is the source of truth (a new browser or cleared site data
+    // must not replay it); localStorage is only a display cache. XP comes from the server
+    // awardPoints callable, which pays each threshold once (scope 'once', evidence-checked), so
+    // calling it for every newly reached threshold keeps the amounts and a repeat pays 0.
     window._checkExplorationMilestones = function() {
         if (typeof CHANNELS === 'undefined') return;
         var visited = safeJSON('btc_visited_channels', []);
         var total = Object.keys(CHANNELS).length;
         var pct = Math.round((visited.length / total) * 100);
+        var user = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        var fresh = [];
 
         MILESTONES.forEach(function(m) {
-            if (pct >= m.pct && localStorage.getItem('btc_' + m.key + '_celebrated') !== 'true') {
-                localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
-                // Award points
-                if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
-                // Award tickets
-                if (typeof awardOrangeTickets === 'function') {
-                    awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
-                } else {
-                    var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
-                    localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
-                }
-                // Show celebration
-                setTimeout(function() {
-                    showCelebration({
-                        emoji: m.emoji,
-                        title: m.title,
-                        message: m.msg,
-                        rewards: [
-                            { label: m.pts.toString(), sub: 'PTS', color: '#22c55e' },
-                            { label: m.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
-                        ]
-                    });
-                }, 800);
-                // Sync to Firebase
-                if (typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous) {
-                    var upd = {}; upd['explorationMilestone_' + m.pct] = true;
-                    try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
-                }
+            if (pct < m.pct) return;
+            var cacheKey = 'btc_' + m.key + '_celebrated';
+            if (user && user['explorationMilestone_' + m.pct] === true) {
+                try { localStorage.setItem(cacheKey, 'true'); } catch (e) {}
+                return;
             }
+            if (localStorage.getItem(cacheKey) === 'true') return;
+            fresh.push(m);
         });
+        if (!fresh.length) return;
+
+        var signedIn = typeof db !== 'undefined' && typeof auth !== 'undefined' && auth && auth.currentUser && !auth.currentUser.isAnonymous;
+        var upd = {};
+        fresh.forEach(function(m) {
+            localStorage.setItem('btc_' + m.key + '_celebrated', 'true');
+            // Award points
+            if (typeof awardPoints === 'function') awardPoints(m.pts, '🗺️ ' + m.pct + '% Explored');
+            // Award tickets
+            if (typeof awardOrangeTickets === 'function') {
+                awardOrangeTickets(m.tickets, '🗺️ ' + m.pct + '% Explored');
+            } else {
+                var _t = parseInt(localStorage.getItem('btc_orange_tickets') || '0');
+                localStorage.setItem('btc_orange_tickets', (_t + m.tickets).toString());
+            }
+            upd['explorationMilestone_' + m.pct] = true;
+            if (user) user['explorationMilestone_' + m.pct] = true;
+        });
+
+        // One celebration: the highest milestone reached in this pass.
+        var top = fresh[fresh.length - 1];
+        setTimeout(function() {
+            showCelebration({
+                emoji: top.emoji,
+                title: top.title,
+                message: top.msg,
+                rewards: [
+                    { label: top.pts.toString(), sub: 'PTS', color: '#22c55e' },
+                    { label: top.tickets.toString(), sub: '🎫 TICKETS', color: '#f7931a' }
+                ]
+            });
+        }, 800);
+
+        // Sync to Firebase (rules allow only these four boolean flags on the owner's doc)
+        if (signedIn) {
+            try { db.collection('users').doc(auth.currentUser.uid).update(upd).catch(function(){}); } catch(e) {}
+        }
     };
 
     // Check milestones when exploration map renders
@@ -1235,8 +1292,8 @@ window.showCelebration = function(opts) {
     // Hook into Nacho quiz answers for small celebrations
     var _origNachoQuizAnswer = window.nachoQuizAnswer;
     if (_origNachoQuizAnswer) {
-        window.nachoQuizAnswer = function(btn, correct) {
-            _origNachoQuizAnswer.apply(this, arguments);
+        window.nachoQuizAnswer = function(btn) {
+            var correct = _origNachoQuizAnswer.apply(this, arguments);
             if (correct) {
                 if (typeof haptic === 'function') haptic('success');
             }
@@ -1246,8 +1303,8 @@ window.showCelebration = function(opts) {
     // Hook into conversation quiz answers
     var _origConvoQuizAnswer = window.convoQuizAnswer;
     if (_origConvoQuizAnswer) {
-        window.convoQuizAnswer = function(btn, correct) {
-            _origConvoQuizAnswer.apply(this, arguments);
+        window.convoQuizAnswer = function(btn) {
+            var correct = _origConvoQuizAnswer.apply(this, arguments);
             if (correct && typeof haptic === 'function') haptic('light');
         };
     }

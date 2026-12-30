@@ -33,7 +33,9 @@ del.createDeleteAccountHandlers = function(opts) {
                 const claimed = Number(user.pointsClaimed) || 0;
                 const donated = Number(user.pointsDonated) || 0;
                 const exchanged = Number(user.pointsExchanged) || 0;
-                const balance = direct > 0 ? direct : Math.floor((points - claimed - donated - exchanged) / 10);
+                let unclaimable = Number(user.unclaimableXp) || 0;
+                if (unclaimable < 0) unclaimable = 0;
+                const balance = direct > 0 ? direct : Math.floor(Math.max(0, points - claimed - donated - exchanged - unclaimable) / 10);
                 if (balance > 0) body.acknowledgeForfeit = true;
             } catch (e) {}
         }
@@ -133,6 +135,7 @@ function createFakeDb(initial) {
             },
             listCollections: async function() {
                 listCalls.push(docPath);
+                if (db.omitListed === true) return [];
                 const prefix = docPath + '/';
                 const names = new Set();
                 for (const key of docs.keys()) {
@@ -307,6 +310,9 @@ function world() {
         'public_profiles/u2': { username: 'Bob' },
         'username_migrations/u1': { uid: 'u1', from: 'Alice Smith', to: 'Alice', atMs: 1 },
         'username_migrations/u2': { uid: 'u2', from: 'Bob Two', to: 'Bob', atMs: 1 },
+        'survey_responses/u1': { uid: 'u1', answers: { q3: 'I am Alice from Ohio' } },
+        'survey_responses/u2': { uid: 'u2', answers: { q3: 'keep me' } },
+        'survey_audit/a1': { uid: 'u1', uidMasked: '***', action: 'survey_reward_granted', tickets: 25 },
         'usernames/alice': { uid: 'u1' },
         'usernames/u1': { uid: 'u1' },
         'usernames/bob': { uid: 'u2' },
@@ -315,6 +321,12 @@ function world() {
         'push_tokens/u1/devices/phone': { token: 'phone-u1' },
         'push_tokens/u2': { token: 'tok-u2' },
         'push_tokens/u2/devices/tablet': { token: 'tab-u2' },
+        'reset_reminder_subs/u1': { optedIn: true, items: { 'daily-spin': true } },
+        'reset_reminder_subs/u2': { optedIn: true },
+        'reset_reminder_claims/rr_u1_daily-spin_1': { at: 1 },
+        'reset_reminder_claims/rr_u1_weekly-xp_2': { at: 2 },
+        'reset_reminder_claims/rr_u2_daily-spin_3': { at: 3 },
+        'reset_reminder_claims/rr_u10_daily-spin_4': { at: 4 },
         'dm_conversations/u1_u2': { participants: ['u1', 'u2'], participantNames: { u1: 'Alice', u2: 'Bob' } },
         'dm_conversations/u1_u2/messages/m1': { senderUid: 'u1', text: 'secret dm' },
         'dm_conversations/u1_u2/messages/m2': { senderUid: 'u2', text: 'reply dm' },
@@ -358,6 +370,10 @@ function world() {
         'peerRelationships/rel12': { uid1: 'u1', uid2: 'u2', giftsExchanged: 2 },
         'peerRelationships/rel23': { uid1: 'u2', uid2: 'u3', giftsExchanged: 1 },
         'tctv_presence/u1': { viewerId: 'u1', station: 'main' },
+        'tctv_drip_backfill_audit/bf1_u1': { uid: 'u1', potId: 'pot1', beforeSeconds: 0, afterSeconds: 1200, source: 'estimate' },
+        'tctv_drip_backfill_audit/c0ffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01': { uid: 'u1', potId: 'pot1', afterSeconds: 400, source: 'estimate' },
+        'tctv_drip_backfill_audit/bf1_u2': { uid: 'u2', potId: 'pot1', afterSeconds: 600, source: 'real' },
+        'tctv_drip_backfill_audit/bf1': { runId: 'bf1', kind: 'summary', writes: 2 },
         'tctv_presence/u2': { viewerId: 'u2' },
         'tctv_view_days/20261022_u1_main': { viewerId: 'u1', station: 'main', day: '20261022' },
         'certs/cert1': { uid: 'u1', name: 'Alice' },
@@ -376,6 +392,8 @@ function world() {
         'satoshiFavor/current/cooldowns/u1_rig1': { uid: 'u1', last: 99 },
         'satoshiFavor/personalBests/users/u1': { username: 'Alice', best: 9 },
         'global_chat_meta/live_dj/dj_queue/u1': { uid: 'u1', name: 'Alice' },
+        'age_confirm_throttle/u1': { uid: 'u1', lastAtMs: 1, expireAt: new Date(2) },
+        'age_confirm_throttle/u2': { uid: 'u2', lastAtMs: 1, expireAt: new Date(2) },
         'totp_secrets/u1': { secret: 'should-go' },
         'totp_sessions/u1': { verified: true, verifiedAt: 1 },
         'trusted_devices/devu1': { uid: 'u1', tokenHash: 'abc', label: 'Chrome on macOS' },
@@ -441,6 +459,10 @@ function world() {
         'raid_daily_caps/u2_2026-10-22_chat': { contributed: 1 },
         'raid_deck_completions/b1_u1_deck': { uid: 'u1', deck: 'deck' },
         'raid_deck_completions/b1_u2_deck': { uid: 'u2', deck: 'deck' },
+        'raid_damage_events/2026-11_u1_chat-1': { uid: 'u1', metric: 'chatMessages' },
+        'raid_damage_events/2026-11_u2_chat-1': { uid: 'u2', metric: 'chatMessages' },
+        'raid_forum_pending/forum-u1': { uid: 'u1', status: 'pending' },
+        'raid_forum_pending/forum-u2': { uid: 'u2', status: 'pending' },
         'action_cooldowns/u1_chat_message': { t: 1 },
         'action_cooldowns/u2_chat_message': { t: 1 },
         'rate_limits/bridge_u1': { n: 1 },
@@ -527,6 +549,12 @@ function auth(uid, extras) {
     execFileSync(process.execPath, ['--check', path.join(root, 'functions', 'src', 'secondFactor.js')], { stdio: 'pipe' });
     execFileSync(process.execPath, ['--check', path.join(root, 'functions', 'src', 'rateLimitSalt.js')], { stdio: 'pipe' });
 
+    test('sats balance leaves out unverified XP', function() {
+        assert.strictEqual(del.satsBalanceOf({ points: 1000, unclaimableXp: 100 }), 90);
+        assert.strictEqual(del.satsBalanceOf({ points: 50, pointsClaimed: 0, unclaimableXp: 100 }), 0);
+        assert.strictEqual(del.satsBalanceOf({ points: 200, pointsDonated: 50, pointsExchanged: 50, unclaimableXp: 20 }), 8);
+    });
+
     test('owner needs a recent sign-in, and only an admin can name another uid', function() {
         const now = 1000 + del.REAUTH_MAX_AGE_SEC;
         assert.strictEqual(del.authorizeDeleteAccount(null, {}, now).code, 'unauthenticated');
@@ -597,6 +625,8 @@ function auth(uid, extras) {
             'avatars/u1/face.png',
             'chat-images/u1/pic.jpg',
             'dm-images/u1/dm.jpg',
+            'dm-images/u1/u1_u2/scoped.png',
+            'dm-images/u2/u1_u2/partner.png',
             'article-images/u1/a.jpg',
             'articles/u1/cover.jpg',
             'irl-events/u1/meetup.jpg',
@@ -625,6 +655,17 @@ function auth(uid, extras) {
         assert.ok(db.commits.every(function(n) { return n <= del.BATCH_LIMIT; }));
 
         assert.strictEqual(db.docs.has('users/u1'), false);
+
+        assert.ok(db.docs.has('tctv_drip_backfill_audit/bf1_u1'), 'backfill audit row is kept');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/bf1_u1').uid, 'deleted');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/bf1_u1').uidMasked, '[deleted]');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/bf1_u1').afterSeconds, 1200);
+        assert.ok(db.docs.has('tctv_drip_backfill_audit/c0ffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01'), 'hashed-id audit row is kept');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/c0ffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01').uid, 'deleted');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/c0ffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01').uidMasked, '[deleted]');
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/c0ffeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee01').afterSeconds, 400);
+        assert.strictEqual(db.docs.get('tctv_drip_backfill_audit/bf1_u2').uid, 'u2');
+        assert.ok(db.docs.has('tctv_drip_backfill_audit/bf1'));
         assert.strictEqual(db.docs.has('telegram_mirror_queue/global_chat__m1'), false);
         assert.ok(db.docs.has('telegram_mirror_queue/global_chat__m2'));
         assert.strictEqual(db.docs.has('telegram_mirror_claims/global_chat__m1'), false);
@@ -678,6 +719,12 @@ function auth(uid, extras) {
         }
 
         assert.strictEqual(db.docs.has('push_tokens/u1'), false);
+        assert.strictEqual(db.docs.has('reset_reminder_subs/u1'), false);
+        assert.strictEqual(db.docs.has('reset_reminder_claims/rr_u1_daily-spin_1'), false);
+        assert.strictEqual(db.docs.has('reset_reminder_claims/rr_u1_weekly-xp_2'), false);
+        assert.ok(db.docs.has('reset_reminder_subs/u2'));
+        assert.ok(db.docs.has('reset_reminder_claims/rr_u2_daily-spin_3'));
+        assert.ok(db.docs.has('reset_reminder_claims/rr_u10_daily-spin_4'));
         assert.strictEqual(db.docs.has('push_tokens/u1/devices/phone'), false);
         assert.strictEqual(db.docs.get('push_tokens/u2').token, 'tok-u2');
         assert.strictEqual(db.docs.get('push_tokens/u2/devices/tablet').token, 'tab-u2');
@@ -689,6 +736,9 @@ function auth(uid, extras) {
         assert.ok(db.docs.has('public_profiles/u2'));
         assert.strictEqual(db.docs.has('username_migrations/u1'), false);
         assert.strictEqual(db.docs.get('username_migrations/u2').from, 'Bob Two');
+        assert.strictEqual(db.docs.has('survey_responses/u1'), false);
+        assert.strictEqual(db.docs.get('survey_responses/u2').answers.q3, 'keep me');
+        assert.strictEqual(db.docs.get('survey_audit/a1').tickets, 25);
         assert.strictEqual(db.docs.has('users/u1'), false);
 
         assert.strictEqual(db.docs.has('forum_posts/p1'), false);
@@ -719,6 +769,8 @@ function auth(uid, extras) {
         assert.ok(db.docs.has('tctv_presence/u2'));
         assert.strictEqual(db.docs.has('tctv_view_days/20261022_u1_main'), false);
         assert.strictEqual(db.docs.has('certs/cert1'), false);
+        assert.strictEqual(db.docs.has('age_confirm_throttle/u1'), false);
+        assert.ok(db.docs.has('age_confirm_throttle/u2'));
         assert.strictEqual(db.docs.has('totp_secrets/u1'), false);
         assert.strictEqual(db.docs.has('totp_sessions/u1'), false);
         assert.strictEqual(db.docs.has('trusted_devices/devu1'), false);
@@ -779,6 +831,10 @@ function auth(uid, extras) {
         assert.strictEqual(db.docs.get('raid_bosses/old/participants/u1').contributed, 1);
         assert.strictEqual(db.docs.has('raid_deck_completions/b1_u1_deck'), false);
         assert.ok(db.docs.has('raid_deck_completions/b1_u2_deck'));
+        assert.strictEqual(db.docs.has('raid_damage_events/2026-11_u1_chat-1'), false);
+        assert.ok(db.docs.has('raid_damage_events/2026-11_u2_chat-1'));
+        assert.strictEqual(db.docs.has('raid_forum_pending/forum-u1'), false);
+        assert.ok(db.docs.has('raid_forum_pending/forum-u2'));
         assert.strictEqual(db.docs.has('shoutout_claims/claim1'), false);
         assert.ok(db.docs.has('shoutout_claims/claim2'));
         assert.strictEqual(db.docs.has('shoutout_limits/forum_u1'), false);
@@ -844,6 +900,11 @@ function auth(uid, extras) {
         assert.strictEqual(bucket.files.has('beats/u1/song.mp3'), false);
         assert.strictEqual(bucket.files.has('avatars/u1/face.png'), false);
         assert.strictEqual(bucket.files.has('chat-images/u1/pic.jpg'), false);
+        // F-004: legacy and conversation-scoped DM images both go.
+        assert.strictEqual(bucket.files.has('dm-images/u1/dm.jpg'), false);
+        assert.strictEqual(bucket.files.has('dm-images/u1/u1_u2/scoped.png'), false);
+        // The partner's own uploads stay (they are the partner's data).
+        assert.ok(bucket.files.has('dm-images/u2/u1_u2/partner.png'));
         assert.ok(bucket.files.has('beats/u2/keep.mp3'));
 
         const chatAfter = JSON.stringify(db.docs.get('global_chat/m1'));
@@ -918,8 +979,9 @@ function auth(uid, extras) {
 
     test('the client calls the server wipe and does not delete Firestore itself', function() {
         const ranking = fs.readFileSync(path.join(root, 'ranking.js'), 'utf8');
-        assert.ok(ranking.includes('z-index:450000'));
-        assert.ok(ranking.includes('z-index:490000'));
+        assert.ok(ranking.includes("var delZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;"));
+        assert.strictEqual(ranking.includes('z-index:450000'), false);
+        assert.ok(ranking.includes('z-index:2200010'));
         assert.ok(ranking.includes('html += accountEmailCardHtml(user)'));
         assert.ok(ranking.includes('html += accountDeleteRowHtml(user)'));
         assert.ok(ranking.includes('id="accountEmailCard"'));
@@ -956,7 +1018,7 @@ function auth(uid, extras) {
         assert.ok(privacy.includes('50 Orange Tickets') === false || privacy.includes('referral') );
         // The reward sentence in the terms is unchanged. Privacy still describes the check.
         const terms = fs.readFileSync(path.join(root, 'terms.html'), 'utf8');
-        assert.ok(terms.includes('The referral reward at Maxi is 50 Orange Tickets for the person who shared the link and 50 Orange Tickets for the referred account.'));
+        assert.ok(terms.includes('The referral reward is 50 Orange Tickets for the person who shared the link and 50 Orange Tickets for the referred account.'));
         assert.ok(terms.includes('Settings includes a referral card with your personal link and a copy button.'));
         assert.strictEqual(terms.includes('You can mark a notice read or delete it'), false);
         assert.ok(terms.includes('You can mark a notice read.'));
@@ -1690,6 +1752,34 @@ function auth(uid, extras) {
         process.env.DELETION_HMAC_SECRET = prev;
     });
 
+    await testAsync('article XP markers stay without the account id, and daily article counters are deleted', async function() {
+        const db = createFakeDb(world());
+        db.docs.set('users/u1/article_publish_days/2026-10-26', { count: 2, uid: 'u1', day: '2026-10-26' });
+        db.docs.set('article_xp/a1', { uid: 'u1', awarded: 30, reason: 'paid', reversed: false });
+        db.docs.set('article_xp/other', { uid: 'u2', awarded: 30, reason: 'paid', reversed: false });
+        const handlers = del.createDeleteAccountHandlers({
+            db: db,
+            bucket: createBucket([]),
+            authApi: okAuth(db),
+            HttpsError: HttpsError,
+            nowSec: function() { return 1000 + del.REAUTH_MAX_AGE_SEC; },
+            nowMs: function() { return 5000; },
+            documentIdField: '__name__',
+            ipSecret: 'unit-secret-article-xp',
+        });
+        await handlers.deleteAccount({}, { auth: auth('u1'), rawRequest: { headers: {} } });
+        assert.strictEqual(db.docs.has('users/u1/article_publish_days/2026-10-26'), false);
+        const marker = db.docs.get('article_xp/a1');
+        assert.ok(marker);
+        assert.strictEqual(marker.uid, '');
+        assert.strictEqual(marker.awarded, 30);
+        assert.strictEqual(marker.reason, 'paid');
+        assert.strictEqual(db.docs.get('article_xp/other').uid, 'u2');
+        const src = fs.readFileSync(path.join(root, 'functions', 'src', 'deleteAccount.js'), 'utf8');
+        assert.ok(src.includes("'article_publish_days'"));
+        assert.ok(src.includes("collection('article_xp').where('uid', '==', uid)"));
+    });
+
     await testAsync('posts other people replied to are anonymized and the rest are deleted', async function() {
         const db = createFakeDb(world());
         db.docs.set('forum_replies/fromBob', { authorId: 'u2', postId: 'p1', body: 'still here', parentReplyId: '' });
@@ -1842,6 +1932,100 @@ function auth(uid, extras) {
         assert.strictEqual(db.docs.get('forum_posts/legacy').authorId, 'deleted');
         assert.ok(db.docs.has('forum_posts/nested/replies/r1'));
         assert.ok(db.docs.has('articles/nestedA/comments/c1'));
+    });
+
+    await testAsync('cert_bonuses and xp_ledger are deleted by name when listCollections is empty', async function() {
+        assert.ok(del.USER_SUBCOLLECTIONS.indexOf('cert_bonuses') !== -1);
+        assert.ok(del.USER_SUBCOLLECTIONS.indexOf('xp_ledger') !== -1);
+        assert.ok(del.CAP_SUBCOLLECTIONS.indexOf('cert_bonuses') === -1);
+        assert.ok(del.CAP_SUBCOLLECTIONS.indexOf('xp_ledger') === -1);
+        assert.ok(del.RETAINED_COLLECTIONS.indexOf('cert_bonuses') === -1);
+        assert.ok(del.RETAINED_COLLECTIONS.indexOf('xp_ledger') === -1);
+        assert.ok(del.RETAINED_COLLECTIONS.indexOf('tctv_drip_backfill_audit') === -1, 'tctv_drip_backfill_audit is not retained');
+
+        const db = createFakeDb({
+            'users/u1': { username: 'Ada', points: 10 },
+            'users/u1/cert_bonuses/prop': { amount: 2100, source: 'cert_bonus' },
+            'users/u1/xp_ledger/cert_bonus_prop': { amount: 2100, source: 'cert_bonus' },
+            'users/u2': { username: 'Bea' },
+            'users/u2/cert_bonuses/prop': { amount: 2100 },
+            'users/u2/xp_ledger/cert_bonus_prop': { amount: 2100 },
+        });
+        db.omitListed = true;
+        const handlers = del.createDeleteAccountHandlers({
+            db: db,
+            bucket: createBucket([]),
+            authApi: okAuth(db),
+            HttpsError: HttpsError,
+            nowSec: function() { return 1000 + del.REAUTH_MAX_AGE_SEC; },
+            nowMs: function() { return 5000; },
+            documentIdField: '__name__',
+            ipSecret: 'unit-secret-cert-ledger',
+        });
+        await handlers.deleteAccount({}, { auth: auth('u1'), rawRequest: { headers: {} } });
+        assert.ok(db.listCalls.indexOf('users/u1') !== -1);
+        assert.strictEqual(db.docs.has('users/u1/cert_bonuses/prop'), false);
+        assert.strictEqual(db.docs.has('users/u1/xp_ledger/cert_bonus_prop'), false);
+        assert.strictEqual(db.docs.has('users/u1'), false);
+        assert.ok(db.docs.has('users/u2/cert_bonuses/prop'));
+        assert.ok(db.docs.has('users/u2/xp_ledger/cert_bonus_prop'));
+    });
+
+    await testAsync('play marks are deleted and award claim uids are anonymized', async function() {
+        const db = createFakeDb({
+            'users/u1': { username: 'Ada', points: 10 },
+            'users/u1/cert_bonuses/prop': { amount: 2100 },
+            'users/u1/xp_ledger/cert_bonus_prop': { amount: 2100 },
+            'beats_play_marks/u1__track1': { uid: 'u1', trackId: 'track1', at: 10 },
+            'beats_play_marks/u1__track2': { uid: 'u1', trackId: 'track2', at: 20 },
+            'beats_play_user/u1': { uid: 'u1', at: 20 },
+            'beats_play_marks/u2__track1': { uid: 'u2', trackId: 'track1', at: 30 },
+            'award_doc_claims/forum_posts__p1': { uid: 'u1', action: 'forum_post' },
+            'award_doc_claims/beats_tracks__t9': { uid: 'u2', action: 'beats_upload' },
+        });
+        db.omitListed = true;
+        const handlers = del.createDeleteAccountHandlers({
+            db: db,
+            bucket: createBucket([]),
+            authApi: okAuth(db),
+            HttpsError: HttpsError,
+            nowSec: function() { return 1000 + del.REAUTH_MAX_AGE_SEC; },
+            nowMs: function() { return 5000; },
+            documentIdField: '__name__',
+            ipSecret: 'unit-secret-play-marks',
+        });
+        await handlers.deleteAccount({}, { auth: auth('u1'), rawRequest: { headers: {} } });
+        assert.strictEqual(db.docs.has('beats_play_marks/u1__track1'), false);
+        assert.strictEqual(db.docs.has('beats_play_marks/u1__track2'), false);
+        assert.strictEqual(db.docs.has('beats_play_user/u1'), false);
+        assert.ok(db.docs.has('beats_play_marks/u2__track1'));
+        assert.ok(db.docs.has('award_doc_claims/forum_posts__p1'));
+        assert.strictEqual(db.docs.get('award_doc_claims/forum_posts__p1').uid, 'deleted');
+        assert.strictEqual(db.docs.get('award_doc_claims/beats_tracks__t9').uid, 'u2');
+        assert.strictEqual(db.docs.has('users/u1/cert_bonuses/prop'), false);
+        assert.strictEqual(db.docs.has('users/u1/xp_ledger/cert_bonus_prop'), false);
+    });
+
+    await testAsync('deleteAccount removes the age_confirm_throttle doc for that uid', async function() {
+        const db = createFakeDb({
+            'users/u1': { username: 'Ada' },
+            'age_confirm_throttle/u1': { uid: 'u1', lastAtMs: 9, expireAt: new Date(10) },
+            'age_confirm_throttle/u2': { uid: 'u2', lastAtMs: 9, expireAt: new Date(10) },
+        });
+        const handlers = del.createDeleteAccountHandlers({
+            db: db,
+            bucket: createBucket([]),
+            authApi: okAuth(db),
+            HttpsError: HttpsError,
+            nowSec: function() { return 1000 + del.REAUTH_MAX_AGE_SEC; },
+            nowMs: function() { return 5000; },
+            documentIdField: '__name__',
+            ipSecret: 'unit-secret-age-throttle',
+        });
+        await handlers.deleteAccount({}, { auth: auth('u1'), rawRequest: { headers: {} } });
+        assert.strictEqual(db.docs.has('age_confirm_throttle/u1'), false);
+        assert.ok(db.docs.has('age_confirm_throttle/u2'));
+        assert.strictEqual(db.docs.has('users/u1'), false);
     });
 
     await testAsync('the hash limit names the sign-in, and the delete overlay scrolls', async function() {
