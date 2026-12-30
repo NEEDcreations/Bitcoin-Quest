@@ -1059,7 +1059,7 @@ window.showUserProfile = function(uid) {
         var _profileBond = (_isPeer && typeof window.peerPartnershipText === 'function') ? window.peerPartnershipText(uid) : '';
         var _peerBtnId = 'peerActionBtn_' + uid;
         var _peerBtn = _isPeer
-            ? '<button id="' + _msgAttr(_peerBtnId) + '" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:default;font-family:inherit;opacity:0.8;">🧡 Peers</button>'
+            ? '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" data-bq-name="' + _msgAttr(uName || 'peer') + '" onclick="window._openPeerKeysFromProfile(this.dataset.bqU1,this.dataset.bqName)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;">🧡 Peers/Keys</button>'
             : '<button id="' + _msgAttr(_peerBtnId) + '" data-bq-u1="' + _msgAttr(uid) + '" onclick="window._sendPeerRequest(this,this.dataset.bqU1)" style="flex:1;padding:9px;background:rgba(249,115,22,0.12);border:1px solid rgba(249,115,22,0.3);border-radius:8px;color:#f97316;font-size:0.82rem;cursor:pointer;font-family:inherit;transition:opacity 0.2s;">🧡 Add Peer</button>';
 
         // Profile frame cosmetic — orange glow border if owned
@@ -1508,7 +1508,7 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
                 await fn({ action: 'accept', targetUid: targetUid });
                 window._myPeers = window._myPeers || new Set();
                 if (typeof window._myPeers.add === 'function') window._myPeers.add(targetUid);
-                btnEl.textContent = '🧡 Peers';
+                window._paintPeerKeysBtn(btnEl, targetUid);
                 if (typeof showToast === 'function') showToast('They already sent you a request, so you are peers now! 🧡');
                 if (typeof checkBadges === 'function') setTimeout(checkBadges, 1500);
                 return;
@@ -1524,6 +1524,48 @@ window._sendPeerRequest = async function(btnEl, targetUid) {
         btnEl.style.background = prev.background || '';
         if (typeof showToast === 'function') showToast(msg);
     }
+};
+
+// Dec 29, 2026 (Phil): once you are peers, the profile Peers button reads
+// "Peers/Keys" and opens the existing send-keys sheet for that peer.
+window._paintPeerKeysBtn = function(btnEl, targetUid) {
+    if (!btnEl) return;
+    btnEl.textContent = '🧡 Peers/Keys';
+    btnEl.disabled = false;
+    btnEl.removeAttribute('data-peer-busy');
+    btnEl.style.cursor = 'pointer';
+    btnEl.style.opacity = '1';
+    btnEl.onclick = function() { window._openPeerKeysFromProfile(targetUid); };
+};
+
+window._openPeerKeysFromProfile = function(uid, name) {
+    if (!uid) return;
+    name = name || (window._peerNames && window._peerNames[uid]) || 'peer';
+    function lift() {
+        // Profiles opened from chat or the leaderboard sit at z-index 530000,
+        // above the default gifting layer, so keep the sheet on top.
+        var picker = document.getElementById('keyPickerOverlay');
+        var profile = document.getElementById('userProfileModal');
+        if (!picker || !profile) return !!picker;
+        var pz = parseInt(profile.style.zIndex, 10) || 400000;
+        var kz = parseInt(picker.style.zIndex, 10) || 0;
+        if (kz <= pz) picker.style.zIndex = String(pz + 2);
+        return true;
+    }
+    function go() {
+        if (typeof window.showKeyPickerForPeer !== 'function') return false;
+        Promise.resolve(window.showKeyPickerForPeer(uid, name)).then(lift, lift);
+        return true;
+    }
+    if (go()) return;
+    if (typeof showToast === 'function') showToast('Loading keys...');
+    var tries = 0;
+    var timer = setInterval(function() {
+        if (go() || ++tries >= 20) {
+            clearInterval(timer);
+            if (tries >= 20 && typeof window.showKeyPickerForPeer !== 'function' && typeof showToast === 'function') showToast('Could not load keys. Try again.');
+        }
+    }, 500);
 };
 
 function profileStat(emoji, value, label) {
