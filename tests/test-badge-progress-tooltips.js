@@ -99,27 +99,75 @@ function makeEnv(opts = {}) {
         get textContent() { return this._text; }
         get parentElement() { return this.parentNode; }
     }
-    function parse(parent, html) {
-        const stack = [parent];
-        const re = /<!--[\s\S]*?-->|<style>[\s\S]*?<\/style>|<\/([a-zA-Z][\w-]*)\s*>|<([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)\s*\/?>|([^<]+|<)/g;
-        let m;
-        while ((m = re.exec(html))) {
-            const top = stack[stack.length - 1];
-            if (m[0].startsWith('<!--')) continue;
-            if (m[0].startsWith('<style')) { const n = new Node('style'); n._text = m[0]; n.parentNode = top; top.children.push(n); continue; }
-            if (m[1]) {
-                for (let i = stack.length - 1; i > 0; i--) if (stack[i].tagName === m[1].toUpperCase()) { stack.length = i; break; }
+    function* tokenize(html) {
+        let i = 0;
+        while (i < html.length) {
+            if (html[i] !== '<') {
+                let end = html.indexOf('<', i);
+                if (end < 0) end = html.length;
+                yield { text: html.slice(i, end) };
+                i = end;
                 continue;
             }
-            if (m[2]) {
-                const n = new Node(m[2]);
+            if (html.startsWith('<!--', i)) {
+                const end = html.indexOf('-->', i + 4);
+                if (end >= 0) { i = end + 3; continue; }
+            }
+            if (html.startsWith('<style>', i)) {
+                const end = html.indexOf('</style>', i + 7);
+                if (end >= 0) {
+                    const stop = end + '</style>'.length;
+                    yield { style: html.slice(i, stop) };
+                    i = stop;
+                    continue;
+                }
+            }
+            let j = i + 1;
+            const closing = html[j] === '/';
+            if (closing) j++;
+            const nameStart = j;
+            if (/[a-zA-Z]/.test(html[j] || '')) {
+                j++;
+                while (j < html.length && /[\w-]/.test(html[j])) j++;
+                const name = html.slice(nameStart, j);
+                const attrStart = j;
+                let quote = null;
+                let valid = j < html.length && (html[j] === '>' || html[j] === '/' || /\s/.test(html[j]));
+                if (valid) {
+                    for (; j < html.length; j++) {
+                        const ch = html[j];
+                        if (quote) { if (ch === quote) quote = null; continue; }
+                        if (ch === '"' || ch === "'") { quote = ch; continue; }
+                        if (ch === '>') {
+                            yield closing ? { close: name } : { open: name, attrs: html.slice(attrStart, j) };
+                            i = j + 1;
+                            break;
+                        }
+                    }
+                    if (j < html.length) continue;
+                }
+            }
+            yield { text: '<' };
+            i++;
+        }
+    }
+    function parse(parent, html) {
+        const stack = [parent];
+        for (const m of tokenize(html)) {
+            const top = stack[stack.length - 1];
+            if (m.style) { const n = new Node('style'); n._text = m.style; n.parentNode = top; top.children.push(n); continue; }
+            if (m.close) {
+                for (let i = stack.length - 1; i > 0; i--) if (stack[i].tagName === m.close.toUpperCase()) { stack.length = i; break; }
+                continue;
+            }
+            if (m.open) {
+                const n = new Node(m.open);
                 const ar = /([^\s=>/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-                let a;
-                while ((a = ar.exec(m[3] || ''))) n.setAttribute(a[1], decode(a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : ''));
+                for (const a of (m.attrs || '').matchAll(ar)) n.setAttribute(a[1], decode(a[2] !== undefined ? a[2] : a[3] !== undefined ? a[3] : a[4] !== undefined ? a[4] : ''));
                 n.parentNode = top; top.children.push(n); stack.push(n);
                 continue;
             }
-            if (m[4]) { const t = new Text(decode(m[4])); t.parentNode = top; top.children.push(t); }
+            if (m.text) { const t = new Text(decode(m.text)); t.parentNode = top; top.children.push(t); }
         }
     }
     function changed() { observers.forEach(o => { o.pending = true; }); }
@@ -340,7 +388,10 @@ test('tooltip text is escaped in attributes and in the rendered tooltip', () => 
     } });
     e.ctx.BADGE_TIER_NAMES[3].name = '<u>Platinum</u>';
     e.render();
-    assert.ok(!/<img|<script|<svg|<b>x|<i>units|<u>/.test(e.box.innerHTML), 'panel contains no injected markup');
+    const injected = ['img', 'script', 'svg', 'b', 'i', 'u'];
+    assert.ok(!e.box.all().some(n => injected.includes(n.tagName.toLowerCase())), 'panel contains no injected markup');
+    const lowerHtml = e.box.innerHTML.toLowerCase();
+    assert.ok(!injected.some(tag => lowerHtml.includes('<' + tag + '>') || lowerHtml.includes('<' + tag + ' ')), 'panel contains no injected markup');
     const row = rowFor(e.box, evil);
     for (const el of [row.querySelector('.pbp-name'), row.querySelector('.pbp-emoji'), row.querySelectorAll('.pbp-t')[3]]) {
         e.hover(el);
