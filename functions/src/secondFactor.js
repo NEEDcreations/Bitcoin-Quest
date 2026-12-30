@@ -570,6 +570,20 @@ function initSecondFactor(deps) {
         return 'totp';
     }
 
+    // Proof-only actions (Dec 17, Phil): the caller must send a fresh
+    // freshProofId from totpStepUp. A raw 6-digit code is refused here and
+    // never reaches acceptTotp or decryptTotpSecret, so these functions do
+    // not need TOTP_ENCRYPTION_KEY bound.
+    const PROOF_ONLY_ACTIONS = {
+        adminAccountLocks: true,
+        adminUnconfirmAge18: true,
+        adminResetAge18: true,
+        adminSetFavorClaims: true,
+        adminFreezeFavorEpoch: true,
+        adminResolveFavorReview: true,
+        claimFavorBlock: true,
+    };
+
     async function requireFreshStepUp(context, action) {
         if (!FRESH_ACTIONS[action]) throw httpError('invalid-argument', 'Unknown action');
         if (!context || !context.auth || !context.auth.uid) {
@@ -588,6 +602,8 @@ function initSecondFactor(deps) {
             const code = context.freshCode || '';
             if (/^[a-f0-9]{32}$/.test(proofId)) {
                 await consumeFreshProof(uid, action, proofId, nowMs);
+            } else if (PROOF_ONLY_ACTIONS[action]) {
+                throw httpError('failed-precondition', 'Verify your authenticator first');
             } else if (/^\d{6}$/.test(code)) {
                 await acceptTotp(uid, code, nowMs);
             } else {
