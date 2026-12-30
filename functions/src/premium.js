@@ -2140,14 +2140,38 @@ function createPremiumHandlers(deps) {
                 // - Missing eventTs once a watermark exists: ignore ('stale') rather than clobbering timestamped state.
                 const sameSub = !r.ent.stripeSubEventSubId || r.ent.stripeSubEventSubId === obj.id;
                 const prevTs = sameSub ? (Number(r.ent.stripeSubEventAt) || 0) : 0;
-                if (prevTs > 0) {
+                // Red Team, Dec 30: a revoke (fraud, dispute, trial reuse) is exempt
+                // from the stale check, so a late revoke still ends Premium now.
+                const ownsEarly = r.ent.stripeSubscriptionId === obj.id || (!!orderId && r.ent.subscriptionOrderId === orderId);
+                const endEarly = ownsEarly ? subscriptionEnd(t, obj, o, r) : null;
+                const isRevoke = !!(endEarly && endEarly.kind === 'revoke');
+                // Same-second tie-break: created, then cancel/delete rank (higher
+                // wins), then event id. A cancel is never flipped back to
+                // auto-renew by another event in the same second.
+                const incomingCancel = t === 'customer.subscription.deleted' || obj.status === 'canceled' || obj.cancel_at_period_end === true;
+                const incomingRank = incomingCancel ? 1 : 0;
+                const incomingId = String((event && event.id) || '');
+                let keepWatermark = false;
+                if (prevTs > 0 && !isRevoke) {
                     if (eventTs === null) return 'stale';
                     if (eventTs < prevTs) return 'stale';
-                    if (eventTs === prevTs && r.ent.autoRenew === false && renewing) return 'stale';
+                    if (eventTs === prevTs) {
+                        const prevRank = sameSub && r.ent.stripeSubEventRank != null ? Number(r.ent.stripeSubEventRank) || 0 : (r.ent.autoRenew === false ? 1 : 0);
+                        if (incomingRank < prevRank) return 'stale';
+                        if (incomingRank === prevRank) {
+                            const prevId = String(r.ent.stripeSubEventId || '');
+                            if (prevId && incomingId <= prevId) return 'stale';
+                            if (!prevId && r.ent.autoRenew === false && renewing) return 'stale';
+                        }
+                    }
                 }
-                if (eventTs !== null) {
+                if (isRevoke && prevTs > 0 && (eventTs === null || eventTs < prevTs)) keepWatermark = true;
+                if (eventTs !== null && !keepWatermark) {
                     r.ent.stripeSubEventAt = eventTs;
                     r.ent.stripeSubEventSubId = obj.id || null;
+                    r.ent.stripeSubEventId = incomingId || null;
+                    r.ent.stripeSubEventType = t;
+                    r.ent.stripeSubEventRank = incomingRank;
                 }
                 const prevStatus = String(r.ent.stripeSubscriptionStatus || '');
                 r.ent.autoRenew = renewing;
