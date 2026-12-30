@@ -1,157 +1,181 @@
-// Global chat: keep history and scroll position when a live snapshot
-// or lazy-load arrives while the user is reading older messages.
-// (Nov 14, 2026)
+// Chat keeps your place. Someone reading older messages is not moved when a new message,
+// a reaction, an earlier page or a late picture changes the list.
+// Runs the real renderChatMessages, live window and load-earlier code on a small layout model.
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
+const H = require('./helpers-markup.js');
+const { test, run } = H.runner();
+const SRC = H.read('global-chat.js');
 
-const src = fs.readFileSync(path.join(__dirname, '..', 'global-chat.js'), 'utf8');
-const start = src.indexOf('// ---- Chat scroll helpers (keep history + don\'t yank the viewport) ----');
-const end = src.indexOf('// ---- Chat scroll helpers end ----');
-assert.ok(start >= 0 && end > start, 'scroll helpers are present in global-chat.js');
-
-const sandbox = {
-    CHAT_INITIAL_SHOW: 20,
-    window: {},
-    document: {
-        getElementById: function() { return null; }
+const ROW = 60, VIEW = 300;
+function chatEl(heights) {
+    const el = H.makeEl('globalChatMessages');
+    let html = '', top = 0, rows = [];
+    const rowH = (id) => heights[id] || ROW;
+    const total = () => rows.reduce((n, id) => n + rowH(id), 0);
+    const clamp = (v) => Math.max(0, Math.min(v, Math.max(0, total() - VIEW)));
+    function rowEl(id) {
+        return {
+            getAttribute: () => id, firstElementChild: null,
+            getBoundingClientRect: () => {
+                let y = 0;
+                for (const r of rows) { if (r === id) break; y += rowH(r); }
+                return { top: y - top, bottom: y - top + rowH(id) };
+            },
+        };
     }
-};
-vm.createContext(sandbox);
-vm.runInContext(
-    'var CHAT_INITIAL_SHOW = 20;\n' +
-    src.slice(start, end) +
-    '\nthis.api = window._chatScroll;',
-    sandbox
-);
-const api = sandbox.api;
-assert.ok(api, 'helpers exported on window._chatScroll');
+    Object.defineProperties(el, {
+        innerHTML: { get: () => html, set: (v) => { html = v; rows = H.readTags(v).filter((t) => t.attrs['data-msg-id']).map((t) => t.attrs['data-msg-id']); top = 0; } },
+        scrollTop: { get: () => top, set: (v) => { top = clamp(v); } },
+        scrollHeight: { get: () => Math.max(total(), VIEW) },
+        clientHeight: { get: () => VIEW },
+    });
+    el.getBoundingClientRect = () => ({ top: 0, bottom: VIEW });
+    el.querySelectorAll = (sel) => sel === '[data-msg-id]' ? rows.map(rowEl) : [];
+    el.querySelector = (sel) => { const m = /data-msg-id="([^"]+)"/.exec(sel); return m && rows.includes(m[1]) ? rowEl(m[1]) : null; };
+    el.rows = () => rows.slice();
+    el.onScreen = (id) => { const r = el.querySelector('[data-msg-id="' + id + '"]'); return r && r.getBoundingClientRect().top; };
+    el.atBottom = () => top === clamp(1e9);
+    return el;
+}
+const msg = (n, uid) => ({ _id: 'm' + n, uid: uid || 'other', name: 'Bea', text: 'hi ' + n, ts: { toMillis: () => n * 1000 } });
+const range = (a, b) => { const o = []; for (let i = a; i <= b; i++) o.push(msg(i)); return o; };
 
-let passed = 0, failed = 0;
-function test(n, f) {
-    try { f(); console.log('✅ ' + n); passed++; }
-    catch (e) { console.log('❌ ' + n + ': ' + e.message); failed++; }
+function load() {
+    const heights = {};
+    const els = { globalChatMessages: chatEl(heights), chatNewMsgPill: H.makeEl('chatNewMsgPill') };
+    const el = els.globalChatMessages;
+    const timers = [];
+    let page = [];
+    let onPage = null;
+    const q = { orderBy: () => q, endBefore: () => q, limitToLast: () => q, get: () => { const p = page.shift() || []; if (onPage) { const f = onPage; onPage = null; f(); } return Promise.resolve({ forEach: (f) => p.forEach((m) => f({ id: m._id, data: () => Object.assign({}, m) })) }); } };
+    const sb = {
+        document: { getElementById: (id) => els[id] || null, createElement: () => H.makeEl('') },
+        console: console, requestAnimationFrame: (f) => { f(); }, setTimeout: (f) => { timers.push(f); return 0; },
+        auth: { currentUser: { uid: 'me' } }, db: { collection: () => q },
+        CHAT_COLLECTION: 'c', CHAT_INITIAL_SHOW: 20, CHAT_LOAD_MORE_COUNT: 20, _chatUsers: {}, IMG_REGEX: /^$/,
+        bqSkipAnnouncement: () => false, timeAgo: () => 'now', formatChatText: (s) => s,
+        isOfficialUpdatesSender: () => false, officialChatBodyMarkup: () => '', attachOfficialChatCtas: () => {}, attachFavorHashCtas: () => {},
+        _factionNameStyle: () => '', showToast: () => {}, localStorage: { getItem: () => null, setItem: () => {} },
+    };
+    sb.window = sb;
+    vm.createContext(sb);
+    vm.runInContext([
+        H.sliceFunction(SRC, 'function esc('),
+        H.sliceBetween(SRC, 'var GC_ID_RE =', 'window._gcBindActions = gcBindActions;'),
+        H.sliceFunction(SRC, 'function _gcSeedMask('),
+        H.sliceFunction(SRC, 'function _gcFindMsgRow('),
+        H.sliceBetween(SRC, '// ---- Chat scroll helpers: keep', '// ---- Chat scroll helpers end ----'),
+        H.sliceFunction(SRC, 'function renderChatMessages('),
+        H.sliceFunction(SRC, 'window.loadEarlierMessages = function('),
+    ].join('\n'), sb);
+    const fire = (type) => (el.listeners[type] || []).forEach((f) => f({}));
+    return {
+        sb, el, heights, pill: els.chatNewMsgPill, pages: (p) => { page = p; }, duringPage: (f) => { onPage = f; },
+        live: (m, fresh) => sb.chatApplyLiveWindow(m, !!fresh),
+        scrollTo: (y) => { el.scrollTop = y; el._loadingMore = true; fire('scroll'); },
+        media: () => fire('load'), timers: () => { while (timers.length) timers.shift()(); },
+    };
 }
 
-function msg(id, ts) { return { _id: String(id), ts: ts, text: 'm' + id }; }
-
-test('stick when already near the bottom (within 80px)', () => {
-    assert.strictEqual(api.STICK_PX, 80);
-    assert.strictEqual(api.shouldStickToBottom(0, {}), true);
-    assert.strictEqual(api.shouldStickToBottom(80, {}), true);
-    assert.strictEqual(api.shouldStickToBottom(81, {}), false);
-    assert.strictEqual(api.shouldStickToBottom(150, {}), false);
+test('opens at the newest message, and again once the panel has settled', () => {
+    const t = load();
+    t.live(range(1, 20), true);
+    assert.ok(t.el.atBottom());
+    t.el.scrollTop = 0; // hidden panel lost its position, no reader scroll
+    t.timers();
+    assert.ok(t.el.atBottom());
 });
 
-test('stick after the user just sent, even if scrolled up', () => {
-    assert.strictEqual(api.shouldStickToBottom(2000, { justSent: true }), true);
-    assert.strictEqual(api.shouldStickToBottom(2000, { justSent: false }), false);
+test('a new message does not move someone reading higher up, and the button counts it', () => {
+    const t = load();
+    t.live(range(1, 20), true); t.scrollTo(300);
+    const before = t.el.onScreen('m7');
+    t.live(range(2, 21));
+    assert.strictEqual(t.el.onScreen('m7'), before);
+    assert.strictEqual(t.pill.textContent, 'New message ↓');
+    t.live(range(3, 22));
+    assert.strictEqual(t.el.onScreen('m7'), before);
+    assert.strictEqual(t.pill.textContent, '2 new messages ↓');
+    assert.strictEqual(t.pill.style.display, 'block');
+    t.sb._jumpToLatestChatMsgs();
+    assert.ok(t.el.atBottom());
+    assert.strictEqual(t.pill.style.display, 'none');
 });
 
-test('stick on first paint before the user has scrolled', () => {
-    assert.strictEqual(api.shouldStickToBottom(999, { firstPaint: true }), true);
-    assert.strictEqual(api.shouldStickToBottom(999, { firstPaint: false }), false);
+test('at the bottom, new messages keep showing', () => {
+    const t = load();
+    t.live(range(1, 20), true); t.scrollTo(1e9);
+    t.live(range(2, 21));
+    assert.ok(t.el.atBottom());
+    assert.strictEqual(t.el.rows().length, 20);
 });
 
-test('restore from bottom keeps the same offset after a prepend', () => {
-    // Visible mid-list: height 2000, top 800, client 400 → fromBottom 800
-    const el = { scrollHeight: 2000, scrollTop: 800, clientHeight: 400 };
-    const fromBottom = api.distanceFromBottom(el);
-    assert.strictEqual(fromBottom, 800);
-    // 20 older messages add 600px at the top
-    el.scrollHeight = 2600;
-    el.scrollTop = 0; // what innerHTML does
-    api.restoreFromBottom(el, fromBottom);
-    assert.strictEqual(el.scrollTop, 1400);
-    assert.strictEqual(api.distanceFromBottom(el), 800);
+test('loaded history survives a new message, and the same message stays on screen', async () => {
+    const t = load();
+    t.live(range(21, 40), true); t.scrollTo(60);
+    const before = t.el.onScreen('m23');
+    t.pages([range(1, 20)]);
+    await t.sb.loadEarlierMessages();
+    assert.strictEqual(t.el.rows().length, 40);
+    assert.strictEqual(t.el.onScreen('m23'), before);
+    t.live(range(22, 41));
+    assert.strictEqual(t.el.rows().length, 41);
+    assert.strictEqual(t.el.rows()[0], 'm1');
+    assert.strictEqual(t.el.onScreen('m23'), before);
 });
 
-test('restore after prepend is equivalent to from-bottom restore at the top', () => {
-    const el = { scrollHeight: 2600, scrollTop: 0, clientHeight: 400 };
-    api.restoreAfterPrepend(el, 2000, 80);
-    assert.strictEqual(el.scrollTop, 680);
+test('a message landing while a page loads leaves no hole', async () => {
+    const t = load();
+    t.live(range(21, 40), true); t.scrollTo(60);
+    t.pages([range(1, 20), range(2, 21)]);
+    t.duringPage(() => t.live(range(22, 41)));
+    await t.sb.loadEarlierMessages();
+    assert.deepStrictEqual(t.el.rows(), range(2, 41).map((m) => m._id));
 });
 
-test('live snapshot merge keeps loaded earlier messages', () => {
-    // User loaded 61-100, then message 101 arrives. Live window is 82-101.
-    const existing = [];
-    for (let i = 61; i <= 100; i++) existing.push(msg(i, i * 1000));
-    const incoming = [];
-    for (let i = 82; i <= 101; i++) incoming.push(msg(i, i * 1000));
-    const merged = api.mergeLiveSnapshot(existing, incoming);
-    assert.strictEqual(merged[0]._id, '61');
-    assert.strictEqual(merged[merged.length - 1]._id, '101');
-    assert.strictEqual(merged.length, 41);
+test('sending a message goes to the bottom, and it stays last before it has a server time', () => {
+    const t = load();
+    t.live(range(1, 20), true); t.scrollTo(120);
+    t.live(range(2, 20).concat({ _id: 'mine', uid: 'me', name: 'Me', text: 'yo', ts: null }));
+    assert.ok(t.el.atBottom());
+    assert.strictEqual(t.el.rows().pop(), 'mine');
 });
 
-test('live snapshot does not grow the unexpanded 20-message window into a leak', () => {
-    const existing = [];
-    for (let i = 81; i <= 100; i++) existing.push(msg(i, i * 1000));
-    const incoming = [];
-    for (let i = 82; i <= 101; i++) incoming.push(msg(i, i * 1000));
-    const merged = api.mergeLiveSnapshot(existing, incoming);
-    assert.strictEqual(api.adjustShowCount(20, 20, merged.length), 20);
-    const capped = api.capUnexpanded(merged, 20);
-    assert.strictEqual(capped.length, 20);
-    assert.strictEqual(capped[0]._id, '82');
-    assert.strictEqual(capped[capped.length - 1]._id, '101');
+test('a failed send and a deleted message leave the list', () => {
+    const t = load();
+    const ex = range(1, 5).concat({ _id: 'ghost', ts: null });
+    const out = t.sb.chatMergeLiveSnapshot(ex, [msg(2), msg(4), msg(5)]);
+    assert.strictEqual(out.msgs.map((m) => m._id).join(), 'm1,m2,m4,m5');
 });
 
-test('capUnexpanded leaves expanded history alone', () => {
-    const merged = [];
-    for (let i = 61; i <= 101; i++) merged.push(msg(i, i * 1000));
-    const kept = api.capUnexpanded(merged, 41);
-    assert.strictEqual(kept.length, 41);
-    assert.strictEqual(kept[0]._id, '61');
+test('after a long disconnect the list restarts at the live window instead of hiding a gap', async () => {
+    const t = load();
+    t.live(range(21, 40), true); t.scrollTo(60);
+    t.pages([range(1, 20)]);
+    await t.sb.loadEarlierMessages();
+    t.sb._chatReachedBeginning = true;
+    t.live(range(101, 120));
+    assert.deepStrictEqual(t.el.rows(), range(101, 120).map((m) => m._id));
+    assert.strictEqual(t.sb._chatReachedBeginning, false);
 });
 
-test('expanded history grows showCount so older messages stay on screen', () => {
-    assert.strictEqual(api.adjustShowCount(40, 40, 41), 41);
-    assert.strictEqual(api.adjustShowCount(40, 40, 40), 40);
+test('a picture that loads late does not move the reader, and the bottom stays the bottom', () => {
+    const t = load();
+    t.live(range(1, 20), true); t.scrollTo(300);
+    t.live(range(2, 21));
+    const before = t.el.onScreen('m7');
+    t.heights.m3 = 240; t.media();
+    assert.strictEqual(t.el.onScreen('m7'), before);
+    t.scrollTo(1e9); t.heights.m21 = 240; t.media();
+    assert.ok(t.el.atBottom());
 });
 
-test('a hard-delete in the live window is dropped, older history is kept', () => {
-    const existing = [msg(1, 1000), msg(2, 2000), msg(3, 3000), msg(4, 4000)];
-    const incoming = [msg(2, 2000), msg(4, 4000)]; // 3 deleted; 1 is older than window
-    const merged = api.mergeLiveSnapshot(existing, incoming);
-    assert.strictEqual(merged.map((m) => m._id).join(','), '1,2,4');
+test('both chat screens have the button, and both live queries use the merge', () => {
+    assert.strictEqual(SRC.split('_chatNewMsgPillHtml() +').length - 1, 2);
+    const l = H.sliceFunction(SRC, 'function startChatListener(');
+    assert.strictEqual(l.split('chatApplyLiveWindow(msgs, fresh)').length - 1, 2);
+    assert.ok(!l.includes('renderChatMessages('));
 });
 
-test('new-at-end count is the tail after the previous last id', () => {
-    const vis = [msg(1, 1), msg(2, 2), msg(3, 3), msg(4, 4)];
-    assert.strictEqual(api.countNewAtEnd('2', vis), 2);
-    assert.strictEqual(api.countNewAtEnd('4', vis), 0);
-    assert.strictEqual(api.countNewAtEnd('missing', vis), 0);
-});
-
-test('snapshot handlers merge instead of replacing _chatAllMsgs', () => {
-    const listener = src.slice(src.indexOf('function startChatListener'), src.indexOf('function renderChatMessages'));
-    const mergeCalls = listener.split('chatMergeLiveSnapshot').length - 1;
-    assert.ok(mergeCalls >= 2, 'both snapshot handlers merge the live window');
-    assert.ok(!/renderChatMessages\(msgs\);/.test(listener), 'raw snapshot msgs are not rendered as a replacement');
-});
-
-test('rebuild restores from-bottom and does not schedule a delayed jump', () => {
-    const render = src.slice(src.indexOf('function renderChatMessages'), src.indexOf('window.loadEarlierMessages'));
-    assert.ok(render.includes('chatRestoreScrollFromBottom(el, fromBottom)'));
-    assert.ok(render.includes('el._applyingScroll = true'));
-    assert.ok(!/setTimeout\(function\(\) \{ el\.scrollTop = el\.scrollHeight; \}/.test(render));
-    assert.ok(render.includes('showChatNewMsgPill'));
-    assert.ok(render.includes('bindChatMediaScroll'));
-});
-
-test('load earlier relies on from-bottom restore, not a delayed scrollTop', () => {
-    const load = src.slice(src.indexOf('window.loadEarlierMessages'), src.indexOf('window.openRaidHub'));
-    assert.ok(!/scrollHeight - oldHeight/.test(load));
-    assert.ok(!/setTimeout\(function\(\) \{\s*el\.scrollTop/.test(load));
-});
-
-test('new-messages pill is in both chat shells', () => {
-    assert.strictEqual((src.split('id="chatNewMsgPill"').length - 1) >= 2, true);
-    assert.ok(src.includes('New messages ↓'));
-    assert.ok(src.includes('window._jumpToLatestChatMsgs'));
-});
-
-console.log(passed + ' passed, ' + failed + ' failed');
-process.exit(failed ? 1 : 0);
+run();

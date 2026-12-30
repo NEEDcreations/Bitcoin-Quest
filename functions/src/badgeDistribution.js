@@ -169,6 +169,9 @@ async function rebuildBadgeDistribution(db, adminSdk, o, log) {
 
     const counts = {};
     const qualifiedCounts = {};
+    // Badge community percentile: how many Maxi players hold each number of
+    // public badges. Key is the badge count, value is the player count.
+    const qualifiedBadgeCountHist = {};
     let totalUsers = 0;
     let qualifiedUsers = 0;
     let activeUsers30d = 0;
@@ -213,6 +216,10 @@ async function rebuildBadgeDistribution(db, adminSdk, o, log) {
                 counts[id] = (counts[id] || 0) + 1;
                 if (qualified) qualifiedCounts[id] = (qualifiedCounts[id] || 0) + 1;
             });
+            if (qualified) {
+                const heldKey = String(held.size);
+                qualifiedBadgeCountHist[heldKey] = (qualifiedBadgeCountHist[heldKey] || 0) + 1;
+            }
         });
         cursor = snap.docs[snap.docs.length - 1];
         if (snap.size < USER_PAGE) break;
@@ -241,6 +248,7 @@ async function rebuildBadgeDistribution(db, adminSdk, o, log) {
         activeUsers30d: activeUsers30d,
         counts: publicCounts,
         qualifiedCounts: publicQualified,
+        qualifiedBadgeCountHist: qualifiedBadgeCountHist,
         catalogVersion: badgeRules.catalog.version || 1,
         updatedAt: adminSdk.firestore.FieldValue.serverTimestamp(),
     };

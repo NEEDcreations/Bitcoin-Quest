@@ -46,6 +46,8 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     adminQueryUsers: { id: 'fn-admin-query-users', extra: [] },
     adminResetSecondFactor: { id: 'fn-admin-reset-second', extra: ['auth'] },
     adminResolveCipherSatsClaim: { id: 'fn-admin-resolve-cipher-claim', extra: [] },
+    adminGetSitewideCaps: { id: 'fn-admin-lookup-user', extra: [] },
+    adminSetSitewideCaps: { id: 'fn-admin-lookup-user', extra: [] },
     adminSetKillSwitch: { id: 'fn-admin-kill-switch', extra: ['backups', 'killSwitchExport', 'authViewer'] },
     killSwitchAutoReturnTick: { id: 'fn-admin-kill-switch', extra: ['backups', 'killSwitchExport', 'authViewer'] },
     adminUnbanUser: { id: 'fn-admin-unban-user', extra: [] },
@@ -53,6 +55,9 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     backfillJoinDates: { id: 'fn-backfill-join-dates', extra: ['auth'] },
     claimCipherSats: { id: 'fn-claim-cipher-sats', extra: ['auth'] },
     claimCipherWin: { id: 'fn-claim-cipher-win', extra: ['auth'] },
+    // Same account and grants as claimCipherWin (NWC_URL + DELETION_HMAC_SECRET):
+    // no new service account or IAM grant for the Favor block claim.
+    claimFavorBlock: { id: 'fn-claim-cipher-win', extra: ['auth'] },
     claimSats: { id: 'fn-claim-sats', extra: ['auth', 'fcm'] },
     confirmAccountLink: { id: 'fn-confirm-account-link', extra: ['auth'] },
     confirmTipSent: { id: 'fn-confirm-tip-sent', extra: ['fcm'] },
@@ -103,6 +108,47 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
 
 const DEFAULT_PROJECT = 'bitcoin-education-archive';
 
+// Holdover: these four TOTP callables still run as the project's default
+// App Engine account (<project>@appspot.gserviceaccount.com) on the listed
+// projects, because their own fn-totp-* accounts were never created there and
+// a deploy that names a missing account fails. Their manifest entries above
+// stay, so runtime-sa-plan.js still plans the accounts for the follow-up move.
+// The holdover keys ONLY on the project id (GCLOUD_PROJECT), which the
+// Firebase CLI sets during function discovery; .env values are not visible
+// there. Staging keeps its own accounts; a like-live QA deploy adds
+// 'bitcoin-quest-staging' to these lists in an uncommitted scratch edit.
+// Secrets are unaffected: each function still binds TOTP_ENCRYPTION_KEY.
+const DEFAULT_SA_HOLDOVER = Object.freeze({
+    totpStepUp: Object.freeze(['bitcoin-education-archive']),
+    totpCheck: Object.freeze(['bitcoin-education-archive']),
+    totpSetup: Object.freeze(['bitcoin-education-archive']),
+    regenerateRecoveryCodes: Object.freeze(['bitcoin-education-archive']),
+});
+
+// Holdover 2 (Dec 10, 2026, Phil's call): these 13 Telegram-mirror, shoutout
+// retractor and raid-boss schedule functions keep running as the live
+// project's default compute account (<number>-compute@developer...), the
+// account they already run as, because their own fn-* accounts were never
+// created on live. Same rules as the TOTP holdover: keyed only on the project
+// id, manifest entries stay so runtime-sa-plan.js still plans the accounts,
+// secrets are unchanged (each still binds TG_BOT_TOKEN), staging keeps its own.
+const LIVE_PROJECT_NUMBERS = Object.freeze({ 'bitcoin-education-archive': '1055248200518' });
+const COMPUTE_SA_HOLDOVER = Object.freeze({
+    flushTelegramMirror: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegram: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
+    onAnnouncementsTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
+    onForumShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
+    onForumShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegram: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegramDeleted: Object.freeze(['bitcoin-education-archive']),
+    onGlobalChatTelegramUpdated: Object.freeze(['bitcoin-education-archive']),
+    onMarketplaceShoutoutDeleted: Object.freeze(['bitcoin-education-archive']),
+    onMarketplaceShoutoutUpdated: Object.freeze(['bitcoin-education-archive']),
+    scheduleRaidBoss: Object.freeze(['bitcoin-education-archive']),
+    scheduleRaidBossCatchup: Object.freeze(['bitcoin-education-archive']),
+});
+
 const EXTRA_ROLES = Object.freeze({
     auth: 'roles/firebaseauth.admin',
     authViewer: 'roles/firebaseauth.viewer',
@@ -119,6 +165,25 @@ function runtimeSa(functionName) {
     return entry.id + '@' + projectId() + '.iam.gserviceaccount.com';
 }
 
+// runtimeSa() plus the holdover above. Still throws for unknown functions.
+function runtimeSaOrDefault(functionName) {
+    const own = runtimeSa(functionName);
+    if (!Object.prototype.hasOwnProperty.call(DEFAULT_SA_HOLDOVER, functionName)) return own;
+    const project = projectId();
+    if (DEFAULT_SA_HOLDOVER[functionName].indexOf(project) === -1) return own;
+    return project + '@appspot.gserviceaccount.com';
+}
+
+// runtimeSa() plus the compute-account holdover above. Throws for unknown functions.
+function runtimeSaOrCompute(functionName) {
+    const own = runtimeSa(functionName);
+    if (!Object.prototype.hasOwnProperty.call(COMPUTE_SA_HOLDOVER, functionName)) return own;
+    const project = projectId();
+    if (COMPUTE_SA_HOLDOVER[functionName].indexOf(project) === -1) return own;
+    if (!Object.prototype.hasOwnProperty.call(LIVE_PROJECT_NUMBERS, project)) return own;
+    return LIVE_PROJECT_NUMBERS[project] + '-compute@developer.gserviceaccount.com';
+}
+
 function projectId() {
     if (process.env.GCLOUD_PROJECT) return process.env.GCLOUD_PROJECT;
     if (process.env.GOOGLE_CLOUD_PROJECT) return process.env.GOOGLE_CLOUD_PROJECT;
@@ -133,4 +198,8 @@ module.exports = {
     RUNTIME_SERVICE_ACCOUNTS: RUNTIME_SERVICE_ACCOUNTS,
     EXTRA_ROLES: EXTRA_ROLES,
     runtimeSa: runtimeSa,
+    runtimeSaOrDefault: runtimeSaOrDefault,
+    DEFAULT_SA_HOLDOVER: DEFAULT_SA_HOLDOVER,
+    runtimeSaOrCompute: runtimeSaOrCompute,
+    COMPUTE_SA_HOLDOVER: COMPUTE_SA_HOLDOVER,
 };
