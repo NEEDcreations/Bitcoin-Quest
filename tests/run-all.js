@@ -29,6 +29,7 @@ const TESTS = [
     { name: 'Chat easter eggs', file: 'test-chat-easter-eggs.js' },
     { name: 'HTML Integrity', file: 'test-html-integrity.js' },
     { name: 'Ads gating and holdout', file: 'test-ads.js' },
+    { name: 'Guest ads after 18+ confirmation', file: 'test-guest-ads-1230.js' },
     { name: 'Auth display snapshot', file: 'test-auth-display.js' },
     { name: 'Fast sign-out', file: 'test-fast-signout.js' },
     { name: 'XP line opens leaderboard', file: 'test-xp-leaderboard-link.js' },
