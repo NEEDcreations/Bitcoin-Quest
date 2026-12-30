@@ -64,7 +64,7 @@ const TYPES = {
             assert.strictEqual(msg.to, 'info.603btc@gmail.com');
             assert.ok(msg.text.indexOf('reporterAAAA1111') === -1 && msg.text.indexOf('reportedBBBB2222') === -1);
             assert.ok(msg.text.indexOf('repo...') !== -1);
-            assert.ok(msg.text.indexOf('Admin queue: https://bitcoineducation.quest/') !== -1);
+            assert.ok(msg.text.indexOf('Admin queue: https://console.firebase.google.com/project/bitcoin-education-archive/firestore/databases/-default-/data/~2Freports') !== -1);
             const snip = msg.text.split('Snippet: ')[1].split('\n')[0];
             assert.ok(snip.length <= 83);
             if (kind === 'guild') assert.ok(snip.indexOf('Bitcoin Quest Mods') !== -1);

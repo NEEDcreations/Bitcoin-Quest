@@ -18,7 +18,9 @@
 
 const SNIPPET_MAX = 80;
 const MAIL_TO = 'info.603btc@gmail.com';
-const ADMIN_QUEUE_LINK = 'https://bitcoineducation.quest/#admin';
+// The app has no in-app reports queue (and #admin is not a route), so link
+// straight to the reports collection in the Firebase console (admin sign-in).
+const ADMIN_QUEUE_LINK = 'https://console.firebase.google.com/project/bitcoin-education-archive/firestore/databases/-default-/data/~2Freports';
 const STATE = 'report_alert_state';
 
 const SOURCE_LABEL = Object.freeze({
