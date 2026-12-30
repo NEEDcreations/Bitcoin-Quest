@@ -1,3 +1,10 @@
+// Attribute escape for ids placed in data-* attributes (handlers read
+// them back from this.dataset, never from inline JS strings).
+function _questsAttr(s) {
+    return String(s == null ? '' : s).replace(/[&<>"'`]/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' }[c];
+    });
+}
 // Difficulty History compact formatters (mobile fit): 44486 -> "44.5k", "2026-06-02" -> "6/2/26"
 function _sfCompactNum(n) {
     n = Number(n) || 0;
@@ -21,7 +28,10 @@ const QUESTION_BANK = {
         { q: "The Whitepaper describes Bitcoin as:", a: "A peer-to-peer electronic cash system", wrong: ["A digital payment network run by banks", "A decentralized global stock exchange", "A decentralized social payment platform"] },
         { q: "What concept does the Whitepaper use to timestamp transactions?", a: "A chain of hashed blocks", wrong: ["A trusted notary system", "A central server clock", "A public key directory"] },
         { q: "The Bitcoin whitepaper solved what previously unsolvable problem?", a: "Digital scarcity without a trusted third party", wrong: ["Instant payments without any processing delays", "Quantum-proof encryption for all financial data", "Free global transfers without any intermediary"] },
-        { q: "What did Satoshi embed in the Genesis Block's coinbase transaction?", a: "A newspaper headline about bank bailouts", wrong: ["A cryptographic puzzle for early miners", "A private note to the early Bitcoin team", "A list of early Bitcoin wallet addresses"] }
+        { q: "What did Satoshi embed in the Genesis Block's coinbase transaction?", a: "A newspaper headline about bank bailouts", wrong: ["A cryptographic puzzle for early miners", "A private note to the early Bitcoin team", "A list of early Bitcoin wallet addresses"] },
+        { q: "How many references are listed at the end of the Bitcoin whitepaper?", a: "8", wrong: ["2", "21", "50"] },
+        { q: "What does the whitepaper's Calculations section estimate?", a: "An attacker's odds of catching up to the honest chain", wrong: ["The total energy the network will use each year", "The final supply of coins after all halvings", "The fee level needed to pay miners long term"] },
+        { q: "Whose b-money proposal is the first reference in the whitepaper?", a: "Wei Dai", wrong: ["Nick Szabo", "Adam Back", "Hal Finney"] }
     ],
     "one-stop-shop": [
         { q: "What is the One-Stop Shop channel for?", a: "A short starter set of the best resources for understanding Bitcoin", wrong: ["A live price ticker for every altcoin", "A custodial exchange for buying bitcoin", "A mining pool signup form"] },
@@ -44,24 +54,23 @@ const QUESTION_BANK = {
     ],
     "scarce": [
         { q: "What is the maximum supply of Bitcoin?", a: "21 million", wrong: ["100 million", "1 billion", "Unlimited"] },
-        { q: "How many Bitcoin are estimated to be lost forever?", a: "2-3 million", wrong: ["4-5 million", "10 million", "Over 500,000"] },
+        { q: "How many Bitcoin are estimated to be lost forever?", a: "Roughly 3 to 4 million", wrong: ["Under 100,000", "About 10 million", "About 15 million"] },
         { q: "Bitcoin's code is:", a: "Open source and auditable by anyone", wrong: ["Proprietary and closed to the public", "Only visible to licensed developers", "Controlled by the core developer team"] },
         { q: "What event cuts Bitcoin's new supply in half?", a: "The halving", wrong: ["The rebase", "The rollback", "The snapback"] },
-        { q: "How often does the halving occur?", a: "Approximately every 4 years", wrong: ["Every two to three years", "Roughly once per decade as defined by Bitcoin consensus rules enforced by all full nodes", "Once every three months as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "How often does the halving occur?", a: "Approximately every 4 years", wrong: ["Every two to three years", "Roughly once per decade", "Once every three months"] },
         { q: "Bitcoin is often compared to which precious metal?", a: "Gold", wrong: ["Silver", "Platinum", "Copper"] },
         { q: "The last Bitcoin will be mined around the year:", a: "2140", wrong: ["2030", "2050", "2025"] },
         { q: "Bitcoin scarcity is enforced by:", a: "Math and code", wrong: ["Government regulations", "A central bank", "Mining companies"] },
-        { q: "What is the smallest unit of Bitcoin called?", a: "A satoshi (0.00000001 BTC)", wrong: ["A millibit (0.001 BTC) as defined by Bitcoin consensus rules enforced by all full nodes", "A nanobit (0.0000001 BTC)", "A microbit (0.000001 BTC)"] },
+        { q: "What is the smallest unit of Bitcoin called?", a: "A satoshi (0.00000001 BTC)", wrong: ["A millibit (0.001 BTC)", "A nanobit (0.0000001 BTC)", "A microbit (0.000001 BTC)"] },
         { q: "How does Bitcoin's stock-to-flow ratio compare to gold after the 2024 halving?", a: "Bitcoin's stock-to-flow surpassed gold's", wrong: ["Gold's stock-to-flow still exceeds Bitcoin's", "Both gold and Bitcoin share the same ratio", "The model only applies to mined commodities"] }
     ],
     "secure": [
-        { q: "Bitcoin has been under attack since gaining significant value around:", a: "2013", wrong: ["2020", "2009", "2017"] },
         { q: "How many potential Bitcoin wallets exist?", a: "2^160", wrong: ["21 million", "A few billion", "2^16"] },
         { q: "Bitcoin's monetary policy is:", a: "Set in stone and immutable", wrong: ["Changed annually by miners", "Voted on by mining pools", "Adjusted for market demand"] },
         { q: "A 51% attack would require:", a: "More computing power than the rest of the network combined", wrong: ["A signed approval from the core Bitcoin development team", "Hacking one of the computers that keeps the Bitcoin ledger", "A valid government authorization and legal court approval"] },
         { q: "Bitcoin has experienced how many hours of downtime since 2013?", a: "Zero", wrong: ["Hundreds", "A few days each year", "One week"] },
         { q: "Bitcoin uses which hashing algorithm?", a: "SHA-256", wrong: ["SHA-512", "Scrypt", "BLAKE2"] },
-        { q: "The cost to attack Bitcoin's network is:", a: "Billions of dollars", wrong: ["A few hundred dollars", "Free as defined by Bitcoin consensus rules enforced by all full nodes", "A few thousand dollars"] },
+        { q: "The cost to attack Bitcoin's network is:", a: "Billions of dollars", wrong: ["A few hundred dollars", "Free", "A few thousand dollars"] },
         { q: "What is Bitcoin's uptime percentage since launch in 2009?", a: "Over 99.98% - virtually no downtime", wrong: ["About 95% uptime since its launch", "Around 80% due to repeated attacks", "Exactly 100% with no downtime at all"] },
         { q: "Why does higher hashrate make Bitcoin more secure?", a: "More computational power means an attacker needs proportionally more resources to overpower the network", wrong: ["More hashing power enables any miner with enough resources to generate Bitcoin beyond the supply limit", "Greater hashrate automatically reduces the time between blocks so transactions settle in under a minute", "Higher hashrate means the network can process more transactions and miners earn significantly more fees"] },
         { q: "What makes a 51% attack on Bitcoin impractical?", a: "The enormous cost of acquiring more mining power than all honest miners combined", wrong: ["Satoshi Nakamoto holds a private master key that allows reversal of any attack", "Governments actively monitor mining pools and prosecute suspicious attacks", "A built-in cryptographic firewall automatically rejects suspicious transactions"] }
@@ -76,7 +85,17 @@ const QUESTION_BANK = {
         { q: "What makes Bitcoin \"sound money\"?", a: "Fixed supply and predictable issuance", wrong: ["Government mandate and legal tender status", "Central bank oversight with regulated supply limits", "Corporate backing and independent third-party reserve audits"] },
         { q: "Which property of money does Bitcoin's 21 million cap satisfy?", a: "Scarcity - it cannot be inflated or debased", wrong: ["Acceptability - it must be accepted by all merchants worldwide", "Portability - it weighs nothing and requires no physical storage", "Fungibility - each coin carries a unique traceable history on-chain"] },
         { q: "Why are satoshis important for Bitcoin as money?", a: "They allow micropayments and make Bitcoin divisible enough for everyday transactions", wrong: ["They were created to let Bitcoin expand its total supply beyond 21 million coins", "They represent a separate altcoin that operates alongside the main Bitcoin network", "They are only valid on Layer 2 networks and cannot be spent in on-chain transactions"] },
-        { q: "What gives Bitcoin its monetary value according to Austrian economics?", a: "Subjective value from its useful properties: scarcity, portability, divisibility, and censorship resistance", wrong: ["Objective intrinsic worth assigned by states through legal tender laws, taxation, and central bank monetary decrees", "Its backing in gold and commodity reserves held by central banks, giving each token a tangible collateral floor", "The total electrical energy consumed in mining, which provides each coin a measurable cost-of-production baseline"] }
+        { q: "What gives Bitcoin its monetary value according to Austrian economics?", a: "Subjective value from its useful properties: scarcity, portability, divisibility, and censorship resistance", wrong: ["Objective intrinsic worth assigned by states through legal tender laws, taxation, and central bank monetary decrees", "Its backing in gold and commodity reserves held by central banks, giving each token a tangible collateral floor", "The total electrical energy consumed in mining, which provides each coin a measurable cost-of-production baseline"] },
+        { q: "Which property means one unit of money is the same as any other unit?", a: "Fungibility", wrong: ["Portability", "Durability", "Divisibility"] },
+        { q: "Which property of money means it doesn't rot or wear out?", a: "Durability", wrong: ["Scarcity", "Fungibility", "Portability"] },
+        { q: "What does it mean for money to be a unit of account?", a: "Prices are measured in it", wrong: ["Banks keep it in vaults", "Miners are paid with it", "Taxes must be paid in it"] },
+        { q: "What was used as money on the island of Yap?", a: "Large stone discs (Rai stones)", wrong: ["Strings of seashells", "Bars of pure copper", "Blocks of sea salt"] },
+        { q: "Why did glass trade beads lose their value as money in West Africa?", a: "Europeans could make them cheaply in huge numbers", wrong: ["Local kings banned their use as money", "They broke too easily to trade", "They were too heavy to carry far"] },
+        { q: "In The Bitcoin Standard, what is salability across time?", a: "How well money holds its value into the future", wrong: ["How easily money moves across borders", "How finely money can be divided up", "How quickly new money can be printed"] },
+        { q: "What is Nick Szabo's essay on the origins of money called?", a: "Shelling Out", wrong: ["Bit Gold", "The God Protocols", "Secure Property Titles"] },
+        { q: "What is hard money?", a: "Money whose supply is hard to increase", wrong: ["Money made only out of metal", "Money that is hard to spend", "Money issued by strong governments"] },
+        { q: "What does debasing a currency mean?", a: "Lowering its value by creating more of it", wrong: ["Paying off a nation's debts", "Moving money into a vault", "Switching to a gold standard"] },
+        { q: "How did Roman emperors debase the denarius?", a: "By putting less silver in each coin", wrong: ["By making each coin larger", "By printing paper notes", "By minting coins in gold"] }
     ],
     "peaceful": [
         { q: "When China banned Bitcoin:", a: "Bitcoin just moved and kept going", wrong: ["Bitcoin immediately shut down across all mining pools worldwide", "Bitcoin's price collapsed all the way to zero permanently", "All miners erased the source code and abandoned the network"] },
@@ -95,11 +114,9 @@ const QUESTION_BANK = {
         { q: "Bitcoin's growth pattern resembles:", a: "A J-shaped curve", wrong: ["A straight trend line", "A symmetric bell curve", "A long flat plateau"] },
         { q: "Bitcoin is said to change you by:", a: "Lowering your time preference", wrong: ["Making you overnight very wealthy", "Increasing your urge to spend today", "Having no real effect on behavior"] },
         { q: "Bitcoin's market dominance refers to:", a: "Its share of total cryptocurrency market cap", wrong: ["The total number of active users across all its wallets", "The average speed at which it confirms new transactions", "The maximum data size allowed in each individual block"] },
-        { q: "Bitcoin's ∞/21M meme represents:", a: "All the world's wealth eventually stored in a 21M coin supply", wrong: ["Bitcoin has no hard supply cap and new coins are issued indefinitely", "An unlimited number of users each receive equal daily block rewards", "There are countless competing blockchains all processing the same payments"] },
-        { q: "Bitcoin is considered dominant because:", a: "It has the strongest network effect and security", wrong: ["It launched first and was available at the very lowest price", "A coalition of central banks officially selected it as a reserve", "It has more programmable smart contract features than competitors"] },
+        { q: "Bitcoin is considered dominant because:", a: "It has the strongest network effect and security", wrong: ["It is the fastest and cheapest network to use", "A coalition of central banks officially selected it as a reserve", "It has more programmable smart contract features than competitors"] },
         { q: "What is the \"Lindy effect\" as applied to Bitcoin's dominance?", a: "The longer Bitcoin survives and grows, the more likely it is to continue dominating", wrong: ["Old legacy technology always fails eventually as newer and faster alternatives emerge to replace it", "Bitcoin's market dominance naturally decreases each year as newer competing chains attract more users", "The Lindy effect only applies to physical goods with a tangible form factor, not to digital protocols"] },
         { q: "Why do network effects favor Bitcoin over altcoins?", a: "More users, miners, developers, and infrastructure create a self-reinforcing cycle that's hard for competitors to match", wrong: ["Bitcoin simply had the largest early marketing budget, backed by venture capital and high-profile celebrity endorsements", "Altcoins are prohibited in most jurisdictions, which prevents them from attracting developers and institutional capital", "Network effects apply only to social media platforms and cannot meaningfully transfer to monetary networks like Bitcoin"] },
-        { q: "What does Bitcoin's \"dominance\" metric measure?", a: "Bitcoin's share of total cryptocurrency market capitalization", wrong: ["The total number of Bitcoin full nodes relative to all altcoin nodes combined", "Bitcoin's fraction of all global cryptocurrency mining hash rate output", "The percentage of worldwide merchants and retailers currently accepting Bitcoin"] },
         { q: "Why has no altcoin overtaken Bitcoin despite thousands of attempts?", a: "Bitcoin's first-mover advantage, network effects, decentralization, and brand recognition create an insurmountable moat", wrong: ["Governments around the world have enacted laws specifically designed to protect Bitcoin and block altcoin competition", "All alternative cryptocurrencies are deliberate scams built on copied code with no genuine utility or use case", "Satoshi Nakamoto retains secret admin access and uses it to prevent any competing hard fork from gaining traction"] }
     ],
     "use-cases": [
@@ -121,7 +138,7 @@ const QUESTION_BANK = {
         { q: "A mining pool is:", a: "A group of miners combining computing power", wrong: ["A shared server for pooling and distributing rewards", "A single powerful dedicated mining computer", "A government-regulated mining operation facility"] },
         { q: "ASIC miners are:", a: "Specialized hardware designed only for mining", wrong: ["Standard laptops with mining software installed", "Gaming computers adapted for mining operations", "Smartphones modified with extra processing power"] },
         { q: "What prevents miners from cheating?", a: "Other nodes verify their work", wrong: ["An honor system among all miners", "Government oversight prevents it", "Nothing prevents cheating miners"] },
-        { q: "What milestone did Bitcoin hash rate reach in September 2025?", a: "1 Zettahash per second", wrong: ["500 Exahash per second", "10 Petahash per second", "100 Terahash per second"], timeSensitive: true },
+        { q: "In September 2025, Bitcoin's hash rate first reached about:", a: "1 Zettahash per second", wrong: ["500 Exahash per second", "10 Petahash per second", "100 Terahash per second"], timeSensitive: true },
         { q: "Pleb Pool and Atlas Pool are examples of:", a: "Solo Bitcoin mining pools", wrong: ["Bitcoin Lightning wallets", "Centralized Bitcoin exchanges", "Hardware-based cold wallets"] },
         { q: "D-Central Technologies specializes in:", a: "Home mining equipment and support", wrong: ["Bitcoin day trading and arbitrage", "Lightning routing and channel management", "Hardware cold storage and backup"] },
         { q: "Constellation Heating combines mining with:", a: "Heating swimming pools", wrong: ["Cooling server data centers", "Generating wind power", "Installing solar panels"] },
@@ -143,7 +160,19 @@ const QUESTION_BANK = {
         { q: "What typically happens to less efficient miners shortly after a Bitcoin halving?", a: "They become unprofitable and may shut down", wrong: ["They automatically receive double the reward", "Their hash rate doubles to compensate", "They permanently switch to mining altcoins"] },
         { q: "What is the typical operational lifespan of an ASIC miner before it becomes obsolete?", a: "Approximately 3 to 5 years", wrong: ["About 6 months on average", "Over 20 years with maintenance", "Exactly one halving cycle"] },
         { q: "What is the breakeven electricity cost for Bitcoin mining?", a: "The kWh price where revenue equals costs", wrong: ["A fixed rate set by Bitcoin core developers", "The average global electricity cost across regions", "The minimum wattage needed to run one ASIC miner"] },
-        { q: "As block subsidies decrease over time, what must replace them to incentivize miners?", a: "Transaction fees paid by users", wrong: ["Government subsidies for miners", "Increased mining difficulty", "New coins from hard forks as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "As block subsidies decrease over time, what must replace them to incentivize miners?", a: "Transaction fees paid by users", wrong: ["Government subsidies for miners", "Increased mining difficulty", "New coins from hard forks"] },
+        { q: "What is the first transaction in every block called?", a: "The coinbase transaction", wrong: ["The genesis transaction", "The fee transaction", "The header transaction"] },
+        { q: "How many blocks must pass before newly mined coins can be spent?", a: "100 blocks", wrong: ["6 blocks", "10 blocks", "1,000 blocks"] },
+        { q: "What exactly does a miner hash when searching for a block?", a: "The block header", wrong: ["The entire blockchain", "Every wallet's balance", "The previous block's coinbase"] },
+        { q: "To be valid, a block's hash must be:", a: "Below the current target", wrong: ["Above the current target", "Exactly equal to the target", "The reverse of the last hash"] },
+        { q: "What is solo mining?", a: "Mining alone and keeping the full reward if you win", wrong: ["Mining with a single ASIC inside a large pool", "Mining only during cheap off-peak hours", "Mining with no electricity at all"] },
+        { q: "What does FPPS stand for in mining pool payouts?", a: "Full Pay Per Share", wrong: ["Fast Proof Payment System", "Fixed Pool Profit Split", "First Paid Per Session"] },
+        { q: "What does building a block template decide?", a: "Which transactions go into the block", wrong: ["Who receives the next halving", "How big the subsidy is", "Which nodes may connect"] },
+        { q: "What is an empty block?", a: "A block with only the coinbase transaction", wrong: ["A block with no header at all", "A block that pays no reward", "A block the network rejected"] },
+        { q: "What is immersion cooling for ASIC miners?", a: "Submerging miners in a non-conductive liquid", wrong: ["Cooling miners with ice from glaciers", "Running miners only during the night", "Keeping miners inside a home freezer"] },
+        { q: "What is curtailment in Bitcoin mining?", a: "Turning miners off when the grid needs power", wrong: ["Splitting a block reward between pools", "Lowering the difficulty by hand", "Selling mining hardware early"] },
+        { q: "What is aftermarket ASIC firmware like Braiins OS used for?", a: "Tuning a miner's speed and efficiency", wrong: ["Storing your seed phrase safely", "Running a Lightning node", "Creating coins without hashing"] },
+        { q: "What does TH/s mean in mining?", a: "Trillions of hashes per second", wrong: ["Thousands of hashes per second", "Millions of hashes per second", "Trillions of blocks per second"] }
     ],
     "nodes": [
         { q: "Running a node lets you:", a: "Verify transactions independently", wrong: ["Mine new Bitcoin from the network", "Print digital money from your node", "Control the entire Bitcoin network"] },
@@ -170,7 +199,19 @@ const QUESTION_BANK = {
         { q: "What is btcd?", a: "An alternative Bitcoin full node written in Go", wrong: ["A Bitcoin desktop wallet application for storing and sending funds", "A command-line mining tool for optimizing Bitcoin hash rate output", "A developer testing and simulation framework built for Bitcoin Core"] },
         { q: "What are reproducible builds in the context of Bitcoin Core?", a: "Anyone can compile source and get an identical binary", wrong: ["A feature that lets Bitcoin Core silently update itself automatically", "A method to quickly restore a node's data from an encrypted backup", "A technique to compile Bitcoin Core faster on recently released CPUs"] },
         { q: "What is Guix used for in Bitcoin Core development?", a: "A build system for reproducible, verifiable builds", wrong: ["A graphical dashboard for running and monitoring a Bitcoin node", "A security auditing tool for scanning code for vulnerabilities", "A package manager for downloading and installing Bitcoin wallets"] },
-        { q: "Why is it important to be able to build Bitcoin Core from source?", a: "To verify the code and ensure your binary matches it", wrong: ["Because official pre-built binary releases are not publicly available", "To unlock access to hidden or beta developer-only features in the code", "Because compiling from source produces a more optimized and faster node"] }
+        { q: "Why is it important to be able to build Bitcoin Core from source?", a: "To verify the code and ensure your binary matches it", wrong: ["Because official pre-built binary releases are not publicly available", "To unlock access to hidden or beta developer-only features in the code", "Because compiling from source produces a more optimized and faster node"] },
+        { q: "What is Bitcoin Core's default network port on mainnet?", a: "8333", wrong: ["8080", "443", "3000"] },
+        { q: "What does the assumevalid setting do in Bitcoin Core?", a: "Skips old signature checks to speed up the first sync", wrong: ["Lets miners validate blocks for your node", "Lets your node skip downloading old blocks", "Accepts any transaction without checking it"] },
+        { q: "What is Bitcoin Knots?", a: "Alternative node software based on Bitcoin Core", wrong: ["A Lightning wallet app for phones", "A hardware wallet made in Europe", "A large Bitcoin mining pool"] },
+        { q: "Why do many node runners connect through Tor?", a: "To hide their IP address", wrong: ["To download blocks faster", "To earn bitcoin rewards", "To skip validating blocks"] },
+        { q: "Do Bitcoin full nodes earn rewards for running?", a: "No, people run them to verify for themselves", wrong: ["Yes, one satoshi for every block", "Yes, a share of all transaction fees", "Yes, after one full year online"] },
+        { q: "Umbrel, Start9 and RaspiBlitz are all:", a: "Software for running a home Bitcoin node", wrong: ["Large Bitcoin mining pools", "Centralized Bitcoin exchanges", "Hardware wallet brands"] },
+        { q: "What does your node do with a block that breaks the rules?", a: "Rejects it, even if miners made it", wrong: ["Accepts it if most miners did", "Fixes the block and passes it on", "Saves it as a backup chain"] },
+        { q: "What is stored in Bitcoin Core's chainstate folder?", a: "The current set of unspent outputs (UTXO set)", wrong: ["A backup copy of your seed phrase", "A list of peer IP addresses", "A log of past mining rewards"] },
+        { q: "What does Bitcoin Core's blocksonly mode do?", a: "Stops relaying unconfirmed transactions to save data", wrong: ["Downloads only block headers to save disk space", "Lets the node mine its own blocks with no pool", "Stores only your own wallet transactions on disk"] },
+        { q: "Why does connecting your wallet to your own node help privacy?", a: "Your addresses aren't revealed to someone else's server", wrong: ["Your transactions are removed from the blockchain", "Your coins become completely untraceable", "Your transactions no longer need any fees"] },
+        { q: "What does BIP324 (v2 transport) encrypt?", a: "Traffic between Bitcoin nodes", wrong: ["Your wallet's seed phrase", "Blocks stored on your disk", "Lightning payment invoices"] },
+        { q: "What does the command bitcoin-cli getblockcount return?", a: "How many blocks your node has", wrong: ["Your current wallet balance", "How many peers are connected", "The current network fee rate"] }
     ],
     "pow-vs-pos": [
         { q: "Bitcoin uses which consensus mechanism?", a: "Proof of Work", wrong: ["Proof of Stake", "Proof of Authority", "Proof of Space"] },
@@ -181,14 +222,14 @@ const QUESTION_BANK = {
         { q: "Proof of Work was chosen because:", a: "It provides unforgeable costliness", wrong: ["It was the cheapest and simplest option available", "Satoshi had no viable alternatives to consider", "A government mandate specifically required its use"] },
         { q: "What real-world resource does Proof of Work consume that Proof of Stake does not?", a: "Energy (electricity used for computation)", wrong: ["Hard drive storage space and disk capacity", "Internet bandwidth and network data transfer", "RAM memory and active processor compute cycles"] },
         { q: "What is the \"nothing at stake\" problem in Proof of Stake?", a: "Validators can sign multiple competing chain forks at no cost, weakening consensus", wrong: ["Validators immediately lose all their staked tokens each time they try to validate a block", "There is absolutely no block reward ever offered to validators in any Proof of Stake system", "Validators are required to purchase and maintain expensive specialized mining hardware rigs"] },
-        { q: "Why do PoW proponents argue it provides stronger security guarantees?", a: "Attacking PoW requires massive ongoing real-world energy expenditure that can't be faked", wrong: ["PoW is more secure because the developer ecosystem is larger and more diversely distributed globally", "PoW confirms transactions much faster, making it harder for attackers to reorganize recent chain history", "PoW has accumulated more battle-testing over its longer history, making its security assumptions well-verified"] },
+        { q: "Why do PoW proponents argue it provides stronger security guarantees?", a: "Attacking PoW requires massive ongoing real-world energy expenditure that can't be faked", wrong: ["PoW is more secure because the developer ecosystem is larger and more diversely distributed globally", "PoW confirms transactions much faster, making it harder for attackers to reorganize recent chain history", "PoW lets the original developers reverse any attack by publishing an emergency software patch"] },
         { q: "How does Proof of Stake differ from Proof of Work in block producer selection?", a: "PoS selects validators based on the amount of coins they lock up, while PoW requires solving computational puzzles", wrong: ["PoS uses a lottery where validators purchase entry tickets with fiat money to win block production rights", "PoW always awards blocks to whichever miner owns the most hardware, making both systems functionally equivalent", "Both systems rely on the same underlying random selection process; only the energy cost of participation differs"] },
         { q: "Why do Bitcoin advocates argue Proof-of-Work is a stronger security foundation than Proof-of-Stake?", a: "PoW links digital security to real-world energy expenditure — you cannot fake or virtualize the physical cost of mining blocks", wrong: ["PoW uses more electricity, which signals that all participants are financially committed to the network's long-term success", "PoW produces a public record of miner identities so the community can penalize dishonest participants after any attack occurs", "PoW requires specialized hardware purchases that effectively deanonymize miners, creating legal accountability for any attack"] },
         { q: "How are validators selected to produce blocks in a Proof-of-Stake system?", a: "Validators are chosen based on the size of their token stake; those with more tokens staked gain proportionally more block rights", wrong: ["Validators are elected by token-holder votes each epoch and then share block rewards equally with their supporting voters", "Validators are selected by a verifiable random function with absolutely no weighting by stake size or prior token holdings", "Validators are chosen by a committee of existing validators who review each candidate's historical performance and uptime record"] },
         { q: "What is the \"nothing at stake\" problem that affects naive Proof-of-Stake designs?", a: "Validators can vote on multiple competing chain forks simultaneously at zero cost because no real resource is being consumed", wrong: ["Validators can pledge the same tokens to multiple chains at once because there is no on-chain registry of all staked assets", "Validators have no incentive to stay online because the penalty for downtime costs less than the reward for staying connected", "New participants can't accumulate stake because established validators monopolize block production without expending any resources"] },
         { q: "When did Ethereum complete its switch from Proof-of-Work to Proof-of-Stake consensus?", a: "September 2022, in an event called \"The Merge\" that replaced Ethereum's PoW mining with a Proof-of-Stake validator set", wrong: ["March 2021, when the Ethereum Foundation completed deployment of the Beacon Chain mainnet consensus upgrade on schedule", "December 2023, when Ethereum's final sharding upgrade replaced the remaining PoW elements with Proof-of-Stake validation", "June 2020, when Ethereum 2.0 Phase 0 launched and the Proof-of-Work chain was simultaneously deprecated in the upgrade"] },
         { q: "How do the thresholds for a successful attack differ between Bitcoin's PoW and a typical PoS network?", a: "A Bitcoin 51% attack requires over half of total global hashrate; a typical PoS attack requires acquiring over 33% of staked tokens", wrong: ["A PoW attack requires 67% of mining power while PoS needs only 10% of staked capital, making PoS actually more attack-resistant", "Both systems require exactly 51% of their respective resources; the cost difference depends solely on the current token price", "PoW is attacked by controlling 25% of ASIC manufacturers; PoS requires 51% of staked tokens for an equivalent disruption"] },
-        { q: "Does Proof-of-Stake slashing fully resolve the security weaknesses inherent in stake-based consensus?", a: "No — slashing punishes detectable misbehavior but cannot prevent long-range attacks where an attacker rewrites old chain history", wrong: ["Yes — slashing penalizes all forms of validator dishonesty and provides demonstrably stronger security guarantees than PoW mining", "Yes — slashing combined with finality gadgets eliminates all known attack vectors including long-range history rewriting attacks", "No — slashing creates severe centralization pressure by making it prohibitively risky for small validators to run nodes at all"] },
+        { q: "Does Proof-of-Stake slashing fully resolve the security weaknesses inherent in stake-based consensus?", a: "No — slashing punishes detectable misbehavior but cannot prevent long-range attacks where an attacker rewrites old chain history", wrong: ["Yes — slashing penalizes all forms of validator dishonesty and provides demonstrably stronger security guarantees than PoW mining", "Yes — slashing combined with finality gadgets eliminates all known attack vectors including long-range history rewriting attacks", "No — slashing only works on test networks and has never been used on a live PoS chain"] },
         { q: "What was Bitcoin's approximate network hashrate in the 2024–2025 timeframe?", a: "Over 700 exahashes per second (EH/s)", wrong: ["Over 100 exahashes per second (EH/s), a figure comparable to Ethereum's peak PoW hashrate just before The Merge in 2022", "Approximately 200 terahashes per second (TH/s), reflecting the dominance of next-generation 7nm ASIC mining hardware farms", "Around 500 petahashes per second (PH/s), representing roughly 40% annual growth sustained since the May 2020 halving event"] },
         { q: "How does access to Bitcoin mining compare to participation in Proof-of-Stake validation?", a: "Anyone with hardware and cheap electricity can mine Bitcoin; PoS compounds advantages for those who already hold large wealth", wrong: ["Bitcoin mining requires a license from the Bitcoin Foundation; PoS is fully open to anyone willing to make a small token deposit", "Both systems offer equivalent access barriers; entry cost is roughly comparable between mining rigs and major PoS token deposits", "PoS is far more accessible because anyone can stake tiny amounts; Bitcoin mining requires millions of dollars minimum investment"] },
         { q: "What is the fundamental difference in the nature of costs between PoW and PoS security models?", a: "PoW requires external real-world energy cost to attack; PoS only requires internal tokens the attacker may already own and hold", wrong: ["PoW security comes from miner coordination costs; PoS security relies on smart contract audits and formal verification proofs", "PoW security depends on hardware scarcity; PoS security relies entirely on the irreversibility of slashing penalties post-attack", "PoW costs are paid by miners and passed to users through fees; PoS costs are socialized across all token holders proportionally"] }
@@ -196,7 +237,7 @@ const QUESTION_BANK = {
     "layer-2-lightning": [
         { q: "Lightning is which layer of Bitcoin?", a: "Layer 2", wrong: ["Layer 1", "Layer 3", "Layer 0"] },
         { q: "Lightning uses what for privacy?", a: "Onion routing", wrong: ["GPS tracking", "Public ledger", "Email verification"] },
-        { q: "Opening a Lightning channel is like:", a: "Opening a bar tab", wrong: ["Buying a car as defined by Bitcoin consensus rules enforced by all full nodes", "Getting a loan", "Opening a bank account"] },
+        { q: "Opening a Lightning channel is like:", a: "Opening a bar tab", wrong: ["Buying a car", "Getting a loan", "Opening a bank account"] },
         { q: "Lightning transactions are:", a: "Nearly instant and very cheap", wrong: ["Slow and costly like on-chain transactions", "Free to use but take many hours to settle", "Only available for large-value transfers"] },
         { q: "Lightning channels are settled on:", a: "The Bitcoin base layer", wrong: ["The Ethereum mainnet", "A parallel sidechain", "A centralized bank ledger"] },
         { q: "Lightning enables:", a: "Micropayments as small as 1 satoshi", wrong: ["Only large transactions above 0.01 BTC", "Only fiat-backed stablecoin payments", "Only cross-border international payments"] },
@@ -216,8 +257,8 @@ const QUESTION_BANK = {
         { q: "What are channel factories in the Lightning Network?", a: "Opening many channels among multiple parties in one on-chain transaction", wrong: ["Physical facilities where Lightning network nodes are manufactured", "Automated systems that create channels based on user demand levels", "Software that converts on-chain wallets into Lightning-ready wallets"] },
         { q: "What is liquidity management on the Lightning Network?", a: "Balancing inbound and outbound capacity to reliably route payments", wrong: ["Converting Lightning Bitcoin back to regular on-chain Bitcoin", "Managing the total circulating supply of Bitcoin on Lightning", "Keeping Lightning nodes continuously connected to the internet"] },
         { q: "What is channel rebalancing on Lightning?", a: "Moving funds between your own channels to redistribute liquidity", wrong: ["Closing and reopening channels with updated funding parameters", "Resetting all channel state back to the initial funding amount", "Transferring full channel ownership to a different Lightning node"] },
-        { q: "What is a Lightning Service Provider (LSP)?", a: "A service offering liquidity and channel management for easy onboarding", wrong: ["An internet service provider that specializes in Bitcoin traffic", "A government-licensed operator required to run Lightning nodes as defined by Bitcoin consensus rules enforced by all full nodes", "A cloud service that mines Bitcoin using collected Lightning fees"] },
-        { q: "What are zero-conf channels on Lightning?", a: "Channels usable immediately without waiting for on-chain confirmation", wrong: ["Channels that require zero Bitcoin as a deposit to open them as defined by Bitcoin consensus rules enforced by all full nodes", "Channels that provide completely zero-fee routing for payments", "Channels that are permanent and cannot be closed once opened as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What is a Lightning Service Provider (LSP)?", a: "A service offering liquidity and channel management for easy onboarding", wrong: ["An internet service provider that specializes in Bitcoin traffic", "A government-licensed operator required to run Lightning nodes", "A cloud service that mines Bitcoin using collected Lightning fees"] },
+        { q: "What are zero-conf channels on Lightning?", a: "Channels usable immediately without waiting for on-chain confirmation", wrong: ["Channels that require zero Bitcoin as a deposit to open them", "Channels that provide completely zero-fee routing for payments", "Channels that are permanent and cannot be closed once opened"] },
         { q: "How do Lightning routing nodes earn revenue?", a: "By charging small fees for forwarding payments through their channels", wrong: ["By mining new Bitcoin blocks on the Lightning Network's second-layer chain", "By collecting a fixed percentage of all Lightning transactions worldwide", "By selling their channel topology and routing data to network analytics firms"] },
         { q: "What is the fundamental on-chain mechanism that makes Lightning Network payment channels possible?", a: "Two parties lock funds in a 2-of-2 multisig UTXO on-chain, then exchange signed balance updates off-chain without broadcasting", wrong: ["Two parties create a shared custodial wallet hosted by a Lightning Service Provider who settles batches periodically on-chain", "Two parties send micropayments through a trusted routing hub that accumulates them and settles on-chain once per day", "Two parties lock funds with a single-signature escrow contract and route payments outward through Lightning Service Providers"] },
         { q: "What cryptographic primitive enables trustless multi-hop routing through intermediate Lightning Network nodes?", a: "HTLCs (Hash Time-Locked Contracts): payment releases when the recipient reveals a preimage, or refunds after a timeout expires", wrong: ["Schnorr threshold signatures: three-of-five quorums authorize each hop and prevent intermediate nodes from stealing funds", "Zero-knowledge proofs: each routing node proves it forwarded funds without learning the source or destination of the payment", "Pedersen commitments: each hop commits to the forwarded amount and reveals it only after the full route successfully completes"] },
@@ -228,11 +269,23 @@ const QUESTION_BANK = {
         { q: "What is LNURL and what categories of interaction does it enable in Lightning wallets?", a: "LNURL is a set of HTTP-based protocols enabling QR-driven Lightning interactions: pay-to-link, withdraw, and auth flows", wrong: ["LNURL is a Bitcoin Improvement Proposal defining a universal address format for cross-chain Lightning payment routing globally", "LNURL is a routing protocol that enables Lightning nodes to discover the lowest-fee multi-hop path to any global destination", "LNURL is a Lightning wallet sync standard that replicates channel states across multiple devices belonging to one user"] },
         { q: "What is a Lightning Network \"force-close\" and what protection exists against fraud after one is broadcast?", a: "A unilateral broadcast of the last signed channel state; a CSV timelock gives the counterparty time to contest any cheating attempt", wrong: ["A force-close is a cooperative mutual settlement where both parties co-sign an on-chain transaction dividing the balance evenly", "A force-close triggers automatic reimbursement to both parties from the Lightning Service Provider's dedicated insurance fund", "A force-close broadcasts a penalty transaction that burns the cheating party's funds and credits the honest party in full"] },
         { q: "How does Lightning Network improve payment privacy compared to base-layer Bitcoin transactions?", a: "Lightning payments are not recorded on-chain at all; only channel open and close transactions appear in the public ledger", wrong: ["Lightning uses stealth addresses so each payment routes to a freshly generated one-time destination hiding the recipient identity", "Lightning payments are logged on a private sidechain visible only to the two channel partners and their direct routing nodes", "Lightning improves privacy because routing nodes are legally required to delete all payment records within 24 hours of routing"] },
-        { q: "How does Lightning Network's theoretical transaction throughput compare to Bitcoin's base layer?", a: "Lightning can theoretically handle millions of transactions per second at near-zero cost; base layer manages only about 7 TPS", wrong: ["Lightning handles up to 1,000 TPS with current node software; the base layer handles ~7 TPS but provides stronger settlement finality", "Lightning doubles effective base-layer capacity to about 14 TPS; the primary advantage is lower fees rather than raw throughput", "Lightning processes up to 100,000 TPS in ideal conditions with capacity bounded by the weakest routing node's available bandwidth"] }
+        { q: "How does Lightning Network's theoretical transaction throughput compare to Bitcoin's base layer?", a: "Lightning can theoretically handle millions of transactions per second at near-zero cost; base layer manages only about 7 TPS", wrong: ["Lightning handles up to 1,000 TPS with current node software; the base layer handles ~7 TPS but provides stronger settlement finality", "Lightning doubles effective base-layer capacity to about 14 TPS; the primary advantage is lower fees rather than raw throughput", "Lightning processes up to 100,000 TPS in ideal conditions with capacity bounded by the weakest routing node's available bandwidth"] },
+        { q: "What is a BOLT in the Lightning Network?", a: "A Lightning specification document", wrong: ["A brand of Lightning wallet", "A unit for Lightning fees", "A type of hardware wallet"] },
+        { q: "What does a Lightning watchtower do?", a: "Watches for cheating while you're offline", wrong: ["Mines Lightning blocks", "Sets fees for the whole network", "Backs up your seed phrase"] },
+        { q: "What happens if someone broadcasts an old channel state to cheat?", a: "Their partner can claim all the channel funds", wrong: ["The network deletes the channel", "Both sides get a full refund", "Miners split the channel funds"] },
+        { q: "What is outbound liquidity on Lightning?", a: "The amount you can send through your channels", wrong: ["Bitcoin waiting in the mempool", "Fees you earn from routing", "Funds held at your exchange"] },
+        { q: "What is a Lightning Address?", a: "An email-style ID like name@domain.com for getting paid", wrong: ["A Bitcoin address that starts with the letters ln", "The IP address of a Lightning routing node", "A special seed phrase used only for Lightning"] },
+        { q: "What is the preimage in a Lightning payment?", a: "The secret that proves the payment was made", wrong: ["The QR code printed on an invoice", "The fee paid to open the channel", "The nickname of the sender's node"] },
+        { q: "What is a cooperative channel close?", a: "Both sides agree and settle on-chain together", wrong: ["One side disappears and the other waits", "A miner closes the channel for a fee", "The channel is deleted with no transaction"] },
+        { q: "Why must you wait after a force-close before spending your funds?", a: "So the other side has time to dispute cheating", wrong: ["So miners can audit the channel", "Because Lightning closes on weekends", "So the bitcoin price can settle"] },
+        { q: "What is a private (unannounced) Lightning channel?", a: "A channel not advertised to the network", wrong: ["A channel that charges no fees", "A channel that can never close", "A channel run by a bank"] },
+        { q: "Which company develops Core Lightning (CLN)?", a: "Blockstream", wrong: ["Lightning Labs", "ACINQ", "Spiral"] },
+        { q: "Which company develops the LND Lightning implementation?", a: "Lightning Labs", wrong: ["Blockstream", "ACINQ", "Strike"] },
+        { q: "Which company builds the Eclair implementation and the Phoenix wallet?", a: "ACINQ", wrong: ["Lightning Labs", "Blockstream", "Strike"] }
     ],
     "self-custody": [
         { q: "\"Not your keys, not your...\"", a: "Bitcoin", wrong: ["Wallet", "Password", "Account"] },
-        { q: "The most secure long-term storage is:", a: "Hardware wallet", wrong: ["Exchange account", "Phone app as defined by Bitcoin consensus rules enforced by all full nodes", "Email attachment"] },
+        { q: "The most secure long-term storage is:", a: "Hardware wallet", wrong: ["Exchange account", "Phone app", "Email attachment"] },
         { q: "A seed phrase is typically:", a: "12 or 24 words that recover your wallet", wrong: ["A 6-digit PIN code used to log into your exchange", "A QR code generated by your wallet application", "A long alphanumeric code tied to your online account"] },
         { q: "You should store your seed phrase:", a: "On paper or metal in a secure location", wrong: ["Encrypted and saved to a secure cloud storage service", "Inside a password manager app installed on your device", "Memorized and never physically recorded anywhere at all"] },
         { q: "Multi-sig means:", a: "Multiple keys required to authorize a transaction", wrong: ["Multiple Bitcoin addresses combined into one shared wallet", "Multiple approval requests issued from a single private key", "Multiple separate blockchains cooperating to confirm a payment"] },
@@ -250,12 +303,26 @@ const QUESTION_BANK = {
         { q: "What is a passphrase (25th word) in Bitcoin seed phrase security?", a: "An extra user-chosen word that generates an entirely different wallet", wrong: ["The numeric PIN you enter to unlock and access your hardware wallet device", "A backup phrase your wallet manufacturer generates and assigns when you register the device", "An encryption key that your wallet software uses to protect its locally stored transaction data"] },
         { q: "Why is geographic distribution important for Bitcoin seed phrase storage?", a: "It protects against localized disasters destroying all backup copies at once", wrong: ["It speeds up wallet sync by routing connections through the nearest available Bitcoin nodes", "It is required by law as a financial compliance measure in most major regulatory jurisdictions", "It mathematically strengthens the entropy and randomness of your generated seed phrase"] },
         { q: "What is a dead man's switch in Bitcoin inheritance planning?", a: "A mechanism that triggers key release if the owner fails to check in", wrong: ["A physical switch on hardware wallets that wipes them if tampered", "A transaction that auto-sends all Bitcoin to a burn address on a timer", "A self-destruct feature built directly into the Bitcoin Core software"] },
-        { q: "What is the biggest risk of not having a Bitcoin inheritance plan?", a: "Your Bitcoin could be permanently lost since no one else has the keys", wrong: ["The government will automatically seize all of your Bitcoin holdings", "Your Bitcoin gets redistributed among other active network participants", "Your Bitcoin will steadily lose value without an actively managed wallet"] }
+        { q: "What is the biggest risk of not having a Bitcoin inheritance plan?", a: "Your Bitcoin could be permanently lost since no one else has the keys", wrong: ["The government will automatically seize all of your Bitcoin holdings", "Your Bitcoin gets redistributed among other active network participants", "Your Bitcoin will steadily lose value without an actively managed wallet"] },
+        { q: "What is a seed phrase also commonly called?", a: "A recovery phrase", wrong: ["A wallet address", "A transaction ID", "A public key"] },
+        { q: "If someone learns your seed phrase, what can they do?", a: "Take all the bitcoin in that wallet", wrong: ["Only view your wallet balance", "Only receive bitcoin for you", "Nothing unless they know your PIN"] },
+        { q: "Why should you never type your seed phrase into a website?", a: "The site could steal it and empty your wallet", wrong: ["It makes the website load more slowly", "It changes all of your wallet addresses", "It cancels your pending transactions"] },
+        { q: "In a 2-of-3 multisig wallet, how many keys are needed to spend?", a: "Any 2 of the 3 keys", wrong: ["All 3 of the keys", "Just 1 of the keys", "2 keys plus a bank's approval"] },
+        { q: "What is a main benefit of a 2-of-3 multisig setup?", a: "Losing one key doesn't lose your bitcoin", wrong: ["Transactions confirm instantly", "Fees are always zero", "Your balance is hidden on-chain"] },
+        { q: "What should you check on a hardware wallet's screen before signing?", a: "The address and amount you're sending", wrong: ["Your bank account balance", "Today's bitcoin price", "The next block's miner"] },
+        { q: "What is a test transaction in self-custody?", a: "Sending a small amount first to check the setup", wrong: ["A fake transaction that never confirms", "A payment made on a demo website", "A transaction signed by two banks"] },
+        { q: "Why test restoring a wallet from its seed before sending it real funds?", a: "To make sure the backup actually works", wrong: ["To make the wallet's fees lower", "To register the wallet with miners", "To speed up the first deposit"] },
+        { q: "What happens if you enter a BIP39 passphrase with a typo?", a: "A different, empty wallet opens", wrong: ["The device locks forever", "The seed is erased", "Your wallet opens anyway"] },
+        { q: "What is a custodial wallet?", a: "One where a company holds the keys for you", wrong: ["One stored on a metal backup plate", "One that only you can ever access", "One that runs its own full node"] },
+        { q: "What is the checksum in a BIP39 seed phrase for?", a: "Catching mistakes in the words", wrong: ["Encrypting the wallet balance", "Choosing which coins to spend", "Setting the transaction fee"] },
+        { q: "Why is keeping a photo of your seed phrase on your phone risky?", a: "Cloud backups or malware could expose it", wrong: ["Photos make the seed phrase expire", "Phones can't store the words safely in order", "Taking a photo changes the seed's words"] },
+        { q: "What is a timelocked backup key in an inheritance plan?", a: "A key that can spend only after a set date", wrong: ["A key that unlocks when the price rises", "A key that pays heirs at every halving", "A key that deletes coins if unused"] },
+        { q: "What should you do with a secondhand hardware wallet?", a: "Reset it and create a brand-new seed", wrong: ["Use the seed that came in the box", "Register it with the original seller", "Keep the seller's PIN and seed"] }
     ],
     "privacy-nonkyc": [
         { q: "KYC stands for:", a: "Know Your Customer", wrong: ["Keep Your Coins", "Keys You Control", "Knowledge Yields Crypto"] },
         { q: "CoinJoin is used for:", a: "Mixing transactions for privacy", wrong: ["Combining outputs to reduce on-chain fees", "Merging separate wallet balances into one", "Batching payments to speed up confirmations"] },
-        { q: "Non-KYC Bitcoin means:", a: "Bitcoin acquired without identity verification", wrong: ["Bitcoin purchased using anonymous prepaid or gift cards", "Bitcoin held in wallets with no recorded exchange history", "Bitcoin flagged by compliance tools as potentially high risk"] },
+        { q: "Non-KYC Bitcoin means:", a: "Bitcoin acquired without identity verification", wrong: ["Bitcoin bought only on licensed US exchanges", "Bitcoin held in wallets with no recorded exchange history", "Bitcoin flagged by compliance tools as potentially high risk"] },
         { q: "Bitcoin's blockchain is:", a: "Public - anyone can see transactions", wrong: ["Private and securely encrypted on the chain", "Visible only to miners and full node operators", "Hidden and accessible only to direct participants"] },
         { q: "Why do some people prefer non-KYC Bitcoin?", a: "To maintain financial privacy", wrong: ["To avoid paying taxes on gains", "To access lower-priced Bitcoin deals", "To bypass spending limits on exchanges"] },
         { q: "A Bitcoin address should ideally be:", a: "Used only once for privacy", wrong: ["Reused freely for all transactions", "Shared with all trading counterparties", "Saved and reused permanently in your wallet"] },
@@ -264,42 +331,57 @@ const QUESTION_BANK = {
         { q: "What is a \"Dust Attack\"?", a: "Tiny amounts of BTC sent to addresses to track the owner's movement", wrong: ["A spam attack used to flood the mempool with thousands of unspendable small transactions", "A hardware failure that causes miners to repeatedly broadcast corrupted block data to peers", "Accidentally wiping your wallet's private keys during a routine software update process"] },
         { q: "\"WabiSabi\" and \"Whirlpool\" are types of:", a: "CoinJoin coordination protocols", wrong: ["Layer 2 Bitcoin payment routing solutions", "Standardized Bitcoin address generation formats", "Open-source hardware wallet firmware projects"] },
         { q: "KYC (Know Your Customer) in Bitcoin refers to:", a: "Identity verification required by regulated exchanges", wrong: ["A cryptographic method used to sign and verify Bitcoin transactions", "A consensus mechanism adopted by proof-of-stake blockchain networks", "A popular open-source Bitcoin wallet available on mobile and desktop"] },
-        { q: "Why do some Bitcoiners prefer non-KYC acquisition?", a: "To protect financial privacy and avoid linking identity to Bitcoin holdings", wrong: ["Because peer-to-peer trades typically have lower fees and faster settlement than exchanges", "Because KYC-linked Bitcoin can be frozen or seized by financial regulators at any time", "Because mining your own Bitcoin is always more profitable than buying it on any exchange"] },
+        { q: "Why do some Bitcoiners prefer non-KYC acquisition?", a: "To protect financial privacy and avoid linking identity to Bitcoin holdings", wrong: ["Because peer-to-peer trades typically have lower fees and faster settlement than exchanges", "Because KYC exchanges always charge double the normal network fee", "Because mining your own Bitcoin is always more profitable than buying it on any exchange"] },
         { q: "What is \"address reuse\" and why is it a privacy concern?", a: "Using the same Bitcoin address multiple times lets observers link all those transactions to one entity", wrong: ["Repeatedly reusing the same address causes automated compliance systems to flag your wallet for review", "Reusing a Bitcoin address forces the wallet to charge increased miner fees on every subsequent transaction", "Bitcoin addresses are programmed to expire after a single use and will reject all future incoming payments"] },
         { q: "What does \"non-KYC Bitcoin\" mean?", a: "Bitcoin acquired without providing identity documents, such as through peer-to-peer trades or mining", wrong: ["Bitcoin purchased from exchanges before mandatory government identity verification requirements existed", "Bitcoin mined at home on consumer-grade hardware before large industrial mining farms took over the network", "Bitcoin held in a self-custodied hardware wallet that has never interacted with any registered exchange platform"] },
         { q: "What is a PayJoin (P2EP) transaction?", a: "Both sender and receiver contribute inputs, obscuring who paid whom", wrong: ["A payment where both parties contribute equal amounts and split the total transaction cost evenly", "A transaction format that requires two sequential block confirmations before it is fully settled", "A collaborative mining payout where two pools split the block reward proportionally by hash rate"] },
         { q: "What are Silent Payments (BIP 352)?", a: "One static address generates a unique on-chain address per payment", wrong: ["Transactions that are hidden from the public mempool entirely", "Payments delayed until network activity drops to low levels", "A method to send Bitcoin without paying any transaction fees"] },
-        { q: "What is the Boltzmann entropy score used for in Bitcoin privacy?", a: "Measuring ambiguity of a transaction's input-output linkages", wrong: ["Calculating the thermodynamic energy cost of a transaction", "Rating the randomness quality of a wallet's seed phrase", "Scoring how quickly a transaction will get confirmed as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What is the Boltzmann entropy score used for in Bitcoin privacy?", a: "Measuring ambiguity of a transaction's input-output linkages", wrong: ["Calculating the thermodynamic energy cost of a transaction", "Rating the randomness quality of a wallet's seed phrase", "Scoring how quickly a transaction will get confirmed"] },
         { q: "What does Whirlpool do for Bitcoin privacy?", a: "Mixes UTXOs via CoinJoin to break transaction history links", wrong: ["Provides a VPN service designed specifically for Bitcoin nodes", "Encrypts Bitcoin transactions end-to-end before broadcast", "Runs a privacy coin layer on top of the Bitcoin blockchain"] },
-        { q: "What is CoinSwap and how does it differ from CoinJoin?", a: "Uses atomic swaps so mixing is invisible on-chain, unlike CoinJoin", wrong: ["Converts Bitcoin to privacy coins and back for mixing purposes", "Is faster but provides less privacy protection than CoinJoin", "Requires a trusted third party while CoinJoin does not need one"] }
+        { q: "What is CoinSwap and how does it differ from CoinJoin?", a: "Uses atomic swaps so mixing is invisible on-chain, unlike CoinJoin", wrong: ["Converts Bitcoin to privacy coins and back for mixing purposes", "Is faster but provides less privacy protection than CoinJoin", "Requires a trusted third party while CoinJoin does not need one"] },
+        { q: "What is the common-input-ownership heuristic?", a: "Assuming all inputs in a transaction belong to one person", wrong: ["Assuming every output in a transaction is change", "Assuming every wallet was created from one seed", "Assuming miners own all the transaction inputs"] },
+        { q: "What is change in a Bitcoin transaction?", a: "Leftover bitcoin sent back to your own wallet", wrong: ["A fee paid to the miner", "A refund from an exchange", "New coins created by the network"] },
+        { q: "Why can change outputs hurt privacy?", a: "Observers may guess which output is still yours", wrong: ["Change outputs are labeled with your name", "Change outputs can never be spent again", "Change outputs make your fees public"] },
+        { q: "What is chain analysis?", a: "Tracing payments by studying the public blockchain", wrong: ["Mining blocks one after another in a chain", "Checking a seed phrase's checksum", "Testing new node software for bugs"] },
+        { q: "Why does using Tor with your wallet help privacy?", a: "It hides your IP address from servers and peers", wrong: ["It removes your transactions from the chain", "It makes every transaction fee free", "It encrypts the seed phrase on your phone"] },
+        { q: "What does labeling your UTXOs help you do?", a: "Remember where coins came from before spending", wrong: ["Make each of your coins worth more", "Hide your coins from the blockchain", "Get your transactions confirmed faster"] },
+        { q: "Which BIP defines a standard format for exporting wallet labels?", a: "BIP 329", wrong: ["BIP 32", "BIP 39", "BIP 84"] },
+        { q: "What is toxic change from a CoinJoin?", a: "Unmixed leftover coins that can link back to you", wrong: ["Coins that are illegal to hold anywhere", "Coins too small to ever pay a fee", "Coins that burn after one year"] },
+        { q: "Why is buying bitcoin peer-to-peer for cash more private than an exchange?", a: "No ID document is tied to the coins", wrong: ["The coins become invisible on-chain", "There are never any fees involved", "The seller's node hides the payment"] },
+        { q: "What is Bisq?", a: "A decentralized peer-to-peer exchange app", wrong: ["A pool for home Bitcoin miners", "A hardware wallet for Bitcoin", "A Lightning routing node service"] },
+        { q: "Which CoinJoin protocol does Wasabi Wallet use?", a: "WabiSabi", wrong: ["Whirlpool", "JoinMarket", "CoinSwap"] },
+        { q: "Why does spending KYC and non-KYC coins together hurt privacy?", a: "It links the non-KYC coins to your identity", wrong: ["It doubles the transaction fee", "It makes the transaction invalid", "It reveals your seed phrase"] }
     ],
     "problems-of-money": [
         { q: "Why is inflation described as a \"hidden tax\"?", a: "It silently erodes the purchasing power of savings without a formal vote", wrong: ["It is an unofficial surcharge added by central banks on top of existing income taxes", "Banks secretly deposit hidden service fees into government accounts disguised as price rises", "Only people in the highest tax bracket are actually subject to the effects of inflation"] },
         { q: "Fractional reserve banking means:", a: "Banks hold only a fraction of deposits", wrong: ["Banks must hold all deposits as full cash reserves", "Banks lend only from their own shareholder equity", "Banks are barred from investing any customer deposits"] },
         { q: "Inflation is often called:", a: "A hidden tax on savings", wrong: ["A government bonus for savers", "A stimulus for wage growth", "A tool to strengthen currency"] },
         { q: "Fiat currency is backed by:", a: "Government decree and trust", wrong: ["Gold held in reserve vaults", "Federal deposit insurance funds", "Commodity reserves and bonds"] },
-        { q: "The US dollar has lost what percentage of purchasing power since 1913?", a: "Over 96%", wrong: ["About 10%", "None as defined by Bitcoin consensus rules enforced by all full nodes", "About 50%"] },
+        { q: "The US dollar has lost what percentage of purchasing power since 1913?", a: "Over 96%", wrong: ["About 10%", "None", "About 50%"] },
         { q: "Money printing causes:", a: "Devaluation of existing currency", wrong: ["Increased purchasing power for citizens", "Higher savings yields for depositors", "Economic growth and a stronger currency"] },
         { q: "Sound money historically meant:", a: "Money that couldn't be easily debased", wrong: ["Money backed by government commodity reserves", "Currency issued only by state-chartered institutions", "Money that held value only through centrally set law"] },
         { q: "The Cantillon Effect describes how:", a: "Those closest to new money benefit most from inflation", wrong: ["Early Bitcoin adopters profit most from each halving cycle", "Commercial banks absorb the losses from excess money creation", "Gold prices automatically rise in response to money printing"] },
-        { q: "ShadowStats.com tracks:", a: "Real inflation rates vs official government numbers", wrong: ["Alternative consumer price metrics compared to CPI baselines", "Housing price trends versus central bank interest rate changes", "Unemployment statistics as reported by competing data agencies"] },
+        { q: "ShadowStats.com tracks:", a: "Real inflation rates vs official government numbers", wrong: ["Daily Bitcoin trading volumes on major exchanges", "Housing price trends versus central bank interest rate changes", "Unemployment statistics as reported by competing data agencies"] },
         { q: "\"The Four Horsemen\" documentary (2013) exposes:", a: "The fiat monetary system scam", wrong: ["The collapse of pension funds and retirement savings", "How governments manipulate economic data and statistics", "The risks of corporate monopolies and unchecked market power"] },
         { q: "\"Nixon Shock\" in 1971 refers to:", a: "The US ending the dollar's convertibility into gold", wrong: ["The launch of the first government-issued digital currency", "The collapse of major US stock markets and widespread bank failures", "The founding of the Federal Reserve as the central banking authority"] },
-        { q: "Gresham's Law states that:", a: "\"Bad money drives out good money\"", wrong: ["\"Bitcoin will replace fiat\" as defined by Bitcoin consensus rules enforced by all full nodes", "\"Gold is always better than silver\"", "\"Taxes are voluntary\" as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Gresham's Law states that:", a: "\"Bad money drives out good money\"", wrong: ["\"Bitcoin will replace fiat\"", "\"Gold is always better than silver\"", "\"Taxes are voluntary\""] },
         { q: "What happened in 1971?", a: "Nixon ended the gold standard, allowing unlimited fiat money printing", wrong: ["Satoshi Nakamoto published the Bitcoin whitepaper under a pseudonym", "The first commercial digital computer was demonstrated at a US university", "The European Economic Community introduced a shared continental currency"] },
         { q: "Inflation is often called a \"hidden tax\" because:", a: "It silently erodes the purchasing power of your savings", wrong: ["The IRS taxes Bitcoin capital gains at an undisclosed rate", "Banks charge account maintenance fees that are never disclosed", "Governments secretly deduct inflation levies from wage payments"] },
-        { q: "What is seigniorage?", a: "The profit a government makes by issuing currency that costs less to produce than its face value", wrong: ["A special tax levied on gold and silver mining operations by the state treasury as defined by Bitcoin consensus rules enforced by all full nodes", "The interest income a central government earns by lending funds to commercial banks as defined by Bitcoin consensus rules enforced by all full nodes", "The administrative fee that central banks charge for processing all interbank transfers"] },
-        { q: "The Cantillon Effect describes how newly printed money benefits those closest to its creation. Who benefits MOST from money printing?", a: "Banks and the politically connected who receive new money first", wrong: ["Average workers who receive higher wages from inflation as defined by Bitcoin consensus rules enforced by all full nodes", "Retirees on fixed incomes who get cost-of-living adjustments", "Small business owners who can raise their prices immediately"] },
+        { q: "What is seigniorage?", a: "The profit a government makes by issuing currency that costs less to produce than its face value", wrong: ["A special tax levied on gold and silver mining operations by the state treasury", "The interest income a central government earns by lending funds to commercial banks", "The administrative fee that central banks charge for processing all interbank transfers"] },
+        { q: "The Cantillon Effect describes how newly printed money benefits those closest to its creation. Who benefits MOST from money printing?", a: "Banks and the politically connected who receive new money first", wrong: ["Average workers who receive higher wages from inflation", "Retirees on fixed incomes who get cost-of-living adjustments", "Small business owners who can raise their prices immediately"] },
         { q: "What is Quantitative Easing (QE)?", a: "A central bank creating new money to buy bonds, expanding supply", wrong: ["A method of reducing government debt by printing less money", "A technique for making international trade easier between nations", "A system where banks lend to each other at zero percent interest"] },
         { q: "What is the \"repo market\" and why does it matter for understanding fiat fragility?", a: "Overnight lending market using bonds as collateral - its 2019 crisis exposed systemic fragility", wrong: ["A marketplace where banks sell repossessed properties and vehicles directly to investors", "A government repository that audits and stores physical gold and foreign currency reserves", "A database system where central banks track and reconcile all cross-border financial transfers"] },
         { q: "What is the \"Eurodollar system\"?", a: "US dollars held and created by banks outside the US, forming a shadow system", wrong: ["The official exchange mechanism that converts Euros into Dollars at European bank desks", "A European Central Bank program designed to eventually replace the Dollar with the Euro", "A cryptocurrency stablecoin project backed equally by Euros and US Dollars in reserve"] },
-        { q: "What does the decline of the \"petrodollar\" system mean for global finance?", a: "Oil nations moving away from dollar pricing weakens its reserve status", wrong: ["Major oil companies are converting their energy infrastructure to Bitcoin mining operations", "The decline of petrodollar demand means crude oil is rapidly losing its economic value", "European nations are now contractually forced to purchase all imported oil using gold"] }
+        { q: "What does the decline of the \"petrodollar\" system mean for global finance?", a: "Oil nations moving away from dollar pricing weakens its reserve status", wrong: ["Major oil companies are converting their energy infrastructure to Bitcoin mining operations", "The decline of petrodollar demand means crude oil is rapidly losing its economic value", "European nations are now contractually forced to purchase all imported oil using gold"] },
+        { q: "Hyperinflation is classically defined as prices rising more than:", a: "50% in a single month", wrong: ["2% in a single year", "10% in a single year", "5% in a single month"] },
+        { q: "In 2009, Zimbabwe issued a single banknote worth how many Zimbabwe dollars?", a: "100 trillion", wrong: ["100 million", "100 billion", "1 quadrillion"] },
+        { q: "What yearly inflation rate does the US Federal Reserve target?", a: "About 2%", wrong: ["0%", "About 10%", "About 5%"] }
     ],
     "investment-strategy": [
         { q: "DCA stands for:", a: "Dollar Cost Averaging", wrong: ["Digital Currency Account", "Decentralized Crypto Asset", "Direct Coin Access"] },
         { q: "A common Bitcoin investment strategy is:", a: "Buy regularly and hold long-term", wrong: ["Trade actively based on daily price signals", "Sell your holdings on a fixed weekly schedule", "Only purchase Bitcoin when it hits all-time highs"] },
         { q: "HODL originated from:", a: "A misspelled forum post saying \"I AM HODLING\"", wrong: ["A strategy term coined in a financial textbook on investing", "An acronym introduced in a government savings policy document", "A banking industry term for long-term certificate deposit accounts"] },
-        { q: "Bitcoin's 4-year cycle is often tied to:", a: "The halving events", wrong: ["US elections as defined by Bitcoin consensus rules enforced by all full nodes", "Solar cycles as defined by Bitcoin consensus rules enforced by all full nodes", "Stock market seasons"] },
+        { q: "Bitcoin's 4-year cycle is often tied to:", a: "The halving events", wrong: ["US elections", "Solar cycles", "Stock market seasons"] },
         { q: "The best time to buy Bitcoin according to Bitcoiners is:", a: "Always - time in the market beats timing the market", wrong: ["Only when the price dips below its 200-day moving average", "During January to benefit from known seasonal price patterns", "Only after major corrections of at least 30% from recent highs"] },
         { q: "Stacking sats means:", a: "Accumulating small amounts of Bitcoin over time", wrong: ["Holding Bitcoin across multiple custodial exchange accounts", "Building a collection of hardware wallets for extra redundancy", "Running Lightning nodes to earn small routing fee payments"] },
         { q: "The biggest drawdown in Bitcoin history was:", a: "94% decline from about $32 (June 2011) to about $2 (November 2011)", wrong: ["85% drop from $19,700 down to $3,100 across late 2018", "80% decline from $69,000 to $13,800 during calendar year 2022", "73% crash from $65,000 to $17,500 between June and December 2022"] },
@@ -318,7 +400,7 @@ const QUESTION_BANK = {
         { q: "Why is cost basis tracking important for Bitcoin investors?", a: "Each purchase creates a separate tax lot needed for capital gains calculations", wrong: ["Cost basis is only required for Bitcoin custodied at licensed exchange platforms", "The IRS uses a flat tax rate on all Bitcoin regardless of what you paid for it", "Cost basis is irrelevant since Bitcoin is officially treated as foreign currency"] }
     ],
     "cryptography": [
-        { q: "Why did Satoshi choose the secp256k1 elliptic curve for Bitcoin instead of the more widely used NIST P-256?", a: "secp256k1's parameters have no known backdoor; NIST P-256's constants were generated through an opaque process lacking transparency", wrong: ["secp256k1 produces shorter 48-byte signatures versus NIST P-256's 72-byte signatures, saving meaningful space per transaction", "secp256k1 was the only elliptic curve with an existing open-source implementation available when Bitcoin was being actively developed", "secp256k1 enables faster signature verification on commodity CPUs, which was critical for Satoshi's constrained 2009 launch timeline"] },
+        { q: "What is a commonly cited reason Bitcoiners trust secp256k1 more than NIST P-256?", a: "secp256k1's parameters have no known backdoor; NIST P-256's constants were generated through an opaque process lacking transparency", wrong: ["secp256k1 produces shorter 48-byte signatures versus NIST P-256's 72-byte signatures, saving meaningful space per transaction", "secp256k1 was the only elliptic curve with an existing open-source implementation available when Bitcoin was being actively developed", "secp256k1 enables faster signature verification on commodity CPUs, which was critical for Satoshi's constrained 2009 launch timeline"] },
         { q: "Which digital signature algorithm did Bitcoin use to authorize transactions before the Taproot upgrade activated?", a: "ECDSA (Elliptic Curve Digital Signature Algorithm) was used to sign and authorize all Bitcoin transactions before Taproot activated", wrong: ["EdDSA (Edwards-curve Digital Signature Algorithm), a Schnorr-based variant used widely across modern cryptography since the 1990s", "RSA-2048, which was replaced by ECDSA in a 2012 BIP update to reduce transaction signature size and improve overall verification speed", "DSA (Digital Signature Algorithm), the original NIST standard adapted for Bitcoin's secp256k1 elliptic curve in the genesis block"] },
         { q: "What is the key mathematical property of Schnorr signatures that makes them especially valuable for Bitcoin?", a: "Schnorr signatures are linear and additive — multiple parties' signatures can be aggregated into one compact signature via MuSig", wrong: ["Schnorr signatures are 256 bytes shorter than equivalent ECDSA signatures, significantly reducing the on-chain footprint of all transactions", "Schnorr signatures operate on a different elliptic curve that is provably harder to attack than the secp256k1 curve used by ECDSA", "Schnorr signatures are non-deterministic by design, which prevents the timing-based side-channel attacks that can affect ECDSA"] },
         { q: "What are the key security properties of the SHA-256 hash function as used in Bitcoin?", a: "256-bit fixed output, deterministic, pre-image resistant, and avalanche effect: one changed input bit completely alters the output", wrong: ["128-bit variable output, probabilistic, collision-resistant only, designed for high speed on the hardware-accelerated Bitcoin ASICs", "512-bit fixed output, deterministic, fully reversible using the corresponding private key, and exhibits a strong avalanche effect", "256-bit fixed output, non-deterministic due to an internal random salt, collision-resistant only, and tied to the secp256k1 curve"] },
@@ -337,14 +419,18 @@ const QUESTION_BANK = {
         { q: "What is MuSig2 in Bitcoin?", a: "A Schnorr-based multi-sig scheme producing one standard-looking signature", wrong: ["A second version of Bitcoin's block-streaming protocol used between all full nodes", "A next-generation mining algorithm designed to replace SHA-256 in a future protocol fork", "A Lightning Network routing protocol optimized for two-hop payment channel paths"] },
         { q: "What are adaptor signatures used for in Bitcoin?", a: "Conditional payments where signing reveals a secret value", wrong: ["Upgrading old Script paths to be compatible with Taproot transaction outputs", "Allowing multiple parties to jointly co-sign a single Bitcoin transaction", "Adding Turing-complete logic to Bitcoin Script through extended opcodes"] },
         { q: "What is a Pedersen commitment?", a: "A commitment that hides a value while allowing math verification", wrong: ["A legal pledge between Bitcoin developers to preserve protocol backward compatibility", "A specific fee amount committed and locked inside each block's transactions", "A formal promise from miners to always enforce current network consensus rules"] },
-        { q: "What is the current status of zero-knowledge proofs on Bitcoin?", a: "Being explored via projects like BitVM and validity rollups", wrong: ["Fully implemented in Bitcoin Core since the Taproot upgrade", "Impossible on Bitcoin due to fundamental Script limitations", "Removed from Bitcoin in 2015 due to critical security risks"] }
+        { q: "As of 2025, how were zero-knowledge proofs being brought to Bitcoin?", a: "Being explored via projects like BitVM and validity rollups", wrong: ["Fully implemented in Bitcoin Core since the Taproot upgrade", "Impossible on Bitcoin due to fundamental Script limitations", "Removed from Bitcoin in 2015 due to critical security risks"] , timeSensitive: true },
+        { q: "How long is the hash that RIPEMD-160 produces?", a: "160 bits", wrong: ["256 bits", "512 bits", "64 bits"] },
+        { q: "What is a hash collision?", a: "Two different inputs with the same hash", wrong: ["Two blocks found at the same time", "Two signatures on one transaction", "Two nodes sharing one IP address"] },
+        { q: "How many times is SHA-256 applied when hashing a block header?", a: "Twice (double SHA-256)", wrong: ["Once", "Four times", "Sixteen times"] },
+        { q: "What does Bech32 address encoding include to catch mistakes?", a: "A checksum that detects typos", wrong: ["A password for the address", "An expiry date for the address", "A built-in transaction fee"] }
     ],
     "regulation": [
         { q: "Bitcoin's response to bans has been:", a: "Moving to friendlier jurisdictions", wrong: ["Shutting down all operations worldwide", "Complying with every new law passed", "Becoming illegal in all countries forever"] },
-        { q: "El Salvador made Bitcoin:", a: "Legal tender in 2021", wrong: ["Illegal to hold in 2020", "A classified state asset", "Available only to tourists"], timeSensitive: true },
+        { q: "El Salvador made Bitcoin:", a: "Legal tender in 2021 (rolled back in 2025)", wrong: ["Illegal to hold in 2020", "A classified state asset", "Available only to tourists"], timeSensitive: true },
         { q: "Bitcoin regulation varies by:", a: "Country - each has different rules", wrong: ["No country has any Bitcoin rules at all", "One universal global law governs it", "The Bitcoin code sets its own rules"] },
         { q: "A Bitcoin ETF allows:", a: "Traditional investors to get Bitcoin exposure through stock markets", wrong: ["Any person to receive free Bitcoin as a government-issued daily dividend", "Government agencies to operate and directly control Bitcoin mining facilities", "Central banks to print and issue new Bitcoin in response to investor demand"] },
-        { q: "The SEC has classified Bitcoin as:", a: "A commodity, not a security", wrong: ["A security similar to stocks", "A foreign currency like euros", "An illegal financial instrument"] },
+        { q: "Which US regulator has treated Bitcoin as a commodity?", a: "The CFTC", wrong: ["The FDIC", "The Federal Reserve", "The US Mint"] },
         { q: "What is a \"Self-Custody\" regulation attempt?", a: "Rules that try to force users to use custodial services", wrong: ["Laws guaranteeing free Bitcoin payouts to all registered citizens", "Safety regulations covering electricity use by Bitcoin mining operations", "Maximum price controls on how much Bitcoin can legally be worth"] },
         { q: "Can a government effectively ban Bitcoin?", a: "They can restrict fiat on-ramps but cannot stop peer-to-peer transactions", wrong: ["Yes - a country that cuts all internet access can permanently shut down Bitcoin", "Yes - every node operator can be identified by IP address and then shut down", "No country has ever proposed or enacted any formal restriction on Bitcoin"] },
         { q: "China has banned Bitcoin mining multiple times, yet:", a: "Miners relocated and the network hash rate recovered within months", wrong: ["Bitcoin permanently lost over 50% of its value and never recovered", "All Chinese-held Bitcoin was confiscated by government authorities", "The Bitcoin network went entirely offline for several weeks afterward"] },
@@ -354,7 +440,7 @@ const QUESTION_BANK = {
         { q: "What is the Howey Test and how does it apply to Bitcoin?", a: "A legal test for securities - Bitcoin fails to qualify since it has no central enterprise", wrong: ["A technical test blockchain researchers use to measure a network's degree of decentralization", "Bitcoin passes the Howey Test, which is why the SEC classifies it as a regulated security", "An IRS formula used to determine the applicable capital gains tax rate on crypto disposals"] },
         { q: "What is the \"Travel Rule\" in cryptocurrency regulation?", a: "A FATF rule requiring institutions to share sender/receiver identity above a threshold", wrong: ["A rule restricting Bitcoin transfers to recipients within the sender's own home country", "A requirement that Bitcoin miners register the physical location of all their mining hardware", "A law prohibiting people from carrying hardware wallets across any international border crossing"] },
         { q: "What is the FATF and why is it significant for Bitcoin privacy?", a: "An international body pushing KYC/AML standards that threaten self-custodial privacy", wrong: ["A global mining consortium that coordinates hash rate and difficulty adjustment standards", "A nonprofit promoting Bitcoin adoption and financial inclusion in the developing world", "A technology standards body focused on improving Bitcoin transaction processing speed"] },
-        { q: "How have US states approached Bitcoin regulation differently from the federal government?", a: "Several states passed pro-Bitcoin laws like reserve bills and transmitter exemptions", wrong: ["All 50 states enforce identical cryptocurrency regulations matching federal law", "States are constitutionally prohibited from creating crypto-related legislation", "Most states have banned Bitcoin mining operations due to energy concerns as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "How have US states approached Bitcoin regulation differently from the federal government?", a: "Several states passed pro-Bitcoin laws like reserve bills and transmitter exemptions", wrong: ["All 50 states enforce identical cryptocurrency regulations matching federal law", "States are constitutionally prohibited from creating crypto-related legislation", "Most states have banned Bitcoin mining operations due to energy concerns"] }
     ],
     "energy": [
         { q: "Bitcoin mining and energy:", a: "Promotes renewable energy and uses wasted energy", wrong: ["Relies entirely on coal and fossil fuel energy sources", "Consumes all input energy without producing any useful output", "Runs on no electricity and generates its own internal power"] },
@@ -363,7 +449,7 @@ const QUESTION_BANK = {
         { q: "Bitcoin mining can help stabilize:", a: "Electrical grids by acting as a flexible load", wrong: ["Financial markets by absorbing excess liquidity costs", "Global internet speeds by distributing network traffic", "National economies by generating significant tax revenue"] },
         { q: "Compared to traditional banking, Bitcoin's energy use is:", a: "Debatable but often comparable or less", wrong: ["Far higher, consuming roughly 100 times more power", "Essentially zero, as nodes share idle renewable capacity", "Precisely equal by international regulatory requirement"] },
         { q: "Methane flaring and Bitcoin mining:", a: "Miners can capture and use flared gas productively", wrong: ["Flaring and Bitcoin mining are completely unrelated industries", "Bitcoin mining operations significantly increase local methane flaring", "All Bitcoin mining is powered entirely by captured flared gas"] },
-        { q: "Bitcoin mining primarily uses which type of energy?", a: "A large and growing share", wrong: ["Primarily coal and natural gas, making it highly polluting", "Entirely nuclear energy sourced from dedicated power plants", "Solar panels mounted directly onto the physical mining hardware"] },
+        { q: "Bitcoin mining primarily uses which type of energy?", a: "About half from sustainable sources, often stranded or wasted energy", wrong: ["Primarily coal and natural gas, making it highly polluting", "Entirely nuclear energy sourced from dedicated power plants", "Solar panels mounted directly onto the physical mining hardware"] , timeSensitive: true },
         { q: "Bitcoin mining can actually help the environment by:", a: "Monetizing flared methane that would otherwise be released into the atmosphere", wrong: ["Reducing total global electricity demand through more efficient transaction processing", "Generating new renewable energy as a byproduct of the computational hashing process", "Cooling local environments through large-scale heat exchange and water evaporation systems"] },
         { q: "How do Bitcoin miners contribute to grid stability?", a: "They can instantly power down during peak demand, acting as flexible load that balances the grid", wrong: ["They generate surplus electricity by recovering heat from mining hardware and exporting it back to the grid", "They replace traditional power plants by acting as distributed energy generation nodes across local grids", "They are legally required to operate only during low-demand off-peak hours under formal grid usage agreements"] },
         { q: "What share of Bitcoin mining used sustainable energy (renewables plus nuclear) in Cambridge's 2025 survey?", a: "About 52%", wrong: ["About 5%", "About 100%", "About 10%"] }
@@ -372,13 +458,15 @@ const QUESTION_BANK = {
         { q: "Changes to Bitcoin Core require:", a: "Careful testing and peer review", wrong: ["Approval from a single trusted lead developer", "A majority vote from participating corporations", "Official regulatory permission from a government body"] },
         { q: "What is a Bitcoin Improvement Proposal (BIP)?", a: "A formal document proposing changes or standards for the Bitcoin protocol", wrong: ["A mandatory software update all Bitcoin nodes must immediately install", "A formal funding request submitted by miners to the Bitcoin Foundation", "A signed petition from major exchanges required before protocol changes occur"] },
         { q: "Anyone can:", a: "Read, review, and propose changes to Bitcoin's code", wrong: ["Freely modify Bitcoin's consensus rules without peer review", "Delete recorded blockchain history to correct discovered errors", "Issue new coins or increase the fixed 21 million supply cap"] },
-        { q: "A BIP is:", a: "A Bitcoin Improvement Proposal", wrong: ["A Bitcoin Investment Plan as defined by Bitcoin consensus rules enforced by all full nodes", "A Block Information Protocol", "A Banking Integration Process"] },
-        { q: "Bitcoin's code repository is hosted on:", a: "GitHub", wrong: ["Facebook", "A secret server", "The dark web"] }
+        { q: "A BIP is:", a: "A Bitcoin Improvement Proposal", wrong: ["A Bitcoin Investment Plan", "A Block Information Protocol", "A Banking Integration Process"] },
+        { q: "Bitcoin's code repository is hosted on:", a: "GitHub", wrong: ["Facebook", "A secret server", "The dark web"] },
+        { q: "In which year was Bitcoin's source code first released?", a: "2009", wrong: ["2007", "2011", "2013"] },
+        { q: "What is consensus code in Bitcoin Core?", a: "The rules every node must agree on", wrong: ["The code for the wallet's look", "The code that sets the price", "The code for the project website"] }
     ],
     "blockchain-timechain": [
-        { q: "A new Bitcoin block is produced approximately every:", a: "10 minutes", wrong: ["1 second", "1 hour as defined by Bitcoin consensus rules enforced by all full nodes", "1 day as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "A new Bitcoin block is produced approximately every:", a: "10 minutes", wrong: ["1 second", "1 hour", "1 day"] },
         { q: "Each block contains:", a: "A list of transactions and a reference to the previous block", wrong: ["A single transaction along with the miner's identification details", "Compressed image files that visually represent each coin transfer", "Encrypted email addresses linked to each registered wallet holder"] },
-        { q: "The blockchain is often called:", a: "An immutable ledger", wrong: ["A cloud server as defined by Bitcoin consensus rules enforced by all full nodes", "A website as defined by Bitcoin consensus rules enforced by all full nodes", "A database that can be edited"] },
+        { q: "The blockchain is often called:", a: "An immutable ledger", wrong: ["A cloud server", "A website", "A database that can be edited"] },
         { q: "Satoshi originally called it:", a: "A timechain", wrong: ["A blockchain", "A datachain", "A coinchain"] },
         { q: "The Genesis Block contains a message about:", a: "A newspaper headline about bank bailouts", wrong: ["A step-by-step recipe embedded as a tribute to early cypherpunks", "A love letter written by Satoshi addressed to future generations", "A coded stock market tip referencing a major technology company IPO"] },
         { q: "Block height refers to:", a: "The sequential number of a block in the chain", wrong: ["The physical height of the server rack that stores the block", "The total storage size of a block measured in kilobytes", "The current difficulty level required to mine a valid block"] },
@@ -402,28 +490,36 @@ const QUESTION_BANK = {
         { q: "Bitcoin is often compared to:", a: "Digital gold", wrong: ["Digital silver", "Digital stocks", "Digital bonds"] },
         { q: "The Bitcoin network is sometimes compared to:", a: "The internet protocol (TCP/IP)", wrong: ["A single popular website on the internet", "A private encrypted telephone voice call", "A cable television broadcasting channel"] },
         { q: "Holding Bitcoin is compared to:", a: "Holding property in cyberspace", wrong: ["Renting a digital movie through a streaming app", "Subscribing to a recurring monthly online service", "Opening a savings account at a traditional bank"] },
-        { q: "Nick Szabo's pre-Bitcoin proposal for digital scarce money was called:", a: "Bit Gold", wrong: ["Digital Cash", "E-Gold", "Digi-Buck"] }
+        { q: "Nick Szabo's pre-Bitcoin proposal for digital scarce money was called:", a: "Bit Gold", wrong: ["Digital Cash", "E-Gold", "Digi-Buck"] },
+        { q: "In the Bitcoin-is-like-email analogy, your Bitcoin address is like:", a: "Your email address", wrong: ["Your email password", "Your inbox folder", "Your internet provider"] },
+        { q: "A seed phrase is often compared to:", a: "A master key to all your coins", wrong: ["Your account username", "A receipt for a payment", "A bank's routing number"] }
     ],
     "byzantine_generals__problem": [
         { q: "The Byzantine Generals Problem is about:", a: "Reaching agreement when some participants may be dishonest", wrong: ["Coordinating siege tactics across multiple castle walls with limited messengers", "Tracking the value and secure movement of physical gold bullion between allies", "Delivering encrypted military messages securely across hostile enemy territory"] },
         { q: "Bitcoin solved the Byzantine Generals Problem using:", a: "Proof of Work consensus", wrong: ["Delegated voting by peers", "A trusted coordinator node", "Public key encryption alone"] },
         { q: "In the analogy, the generals need to:", a: "Coordinate an attack without a trusted messenger", wrong: ["Build a defensive wall around the city without sharing blueprints", "Trade supplies with each other without meeting in person", "Sign a peace treaty by sending letters through enemy territory"] },
-        { q: "Before Bitcoin, the Byzantine Generals Problem was considered:", a: "Unsolvable in a trustless digital environment", wrong: ["A trivial problem solved by any standard encryption library", "An outdated concept that modern networking had made obsolete", "Fully resolved by existing public key infrastructure systems"] },
-        { q: "The Byzantine Generals Problem asks how dispersed parties can reach consensus without trusting each other. What mechanism did Bitcoin invent to solve this?", a: "Nakamoto Consensus (proof-of-work + longest chain)", wrong: ["Delegated voting by a supermajority of elected validator nodes", "A centralized coordinator server that timestamps all messages", "Proof of stake with randomized leader selection each round"] }
+        { q: "Before Bitcoin, the Byzantine Generals Problem was considered:", a: "Unsolved for open networks where anyone can join anonymously", wrong: ["A trivial problem solved by any standard encryption library", "An outdated concept that modern networking had made obsolete", "Fully resolved by existing public key infrastructure systems"] },
+        { q: "The Byzantine Generals Problem asks how dispersed parties can reach consensus without trusting each other. What mechanism did Bitcoin invent to solve this?", a: "Nakamoto Consensus (proof-of-work + longest chain)", wrong: ["Delegated voting by a supermajority of elected validator nodes", "A centralized coordinator server that timestamps all messages", "Proof of stake with randomized leader selection each round"] },
+        { q: "Who described the Byzantine Generals Problem in a 1982 paper?", a: "Lamport, Shostak and Pease", wrong: ["Diffie and Hellman", "Rivest, Shamir and Adleman", "Back and Finney"] },
+        { q: "In the analogy, what do the traitorous generals stand for?", a: "Dishonest or faulty participants", wrong: ["Miners who go offline", "Users who lose their keys", "Nodes that connect through Tor"] }
     ],
     "game_theory": [
         { q: "Bitcoin's incentive structure uses:", a: "Game theory to align participants", wrong: ["Legal penalties and fines to deter cheaters", "Signed contracts enforceable in court", "Social trust among known community members"] },
         { q: "Miners are incentivized to be honest because:", a: "Cheating costs more than playing by the rules", wrong: ["They are required to sign legal agreements before mining", "Government regulators audit and monitor their operations", "The protocol distributes rewards equally regardless of effort"] },
         { q: "Nash Equilibrium in Bitcoin means:", a: "No participant benefits from changing their strategy alone", wrong: ["Every miner must contribute exactly equal computational power", "Bitcoin's exchange rate stays stable regardless of supply changes", "All nodes in the network must run identical hardware and software"] },
         { q: "The prisoner's dilemma relates to Bitcoin because:", a: "Cooperation is more profitable than defection", wrong: ["Miners who break the rules get permanently banned by the network", "Bitcoin transactions require approval from a central authority", "All participants are legally bound to follow the open protocol"] },
-        { q: "What game theory concept explains why Bitcoin miners are incentivized to stay honest rather than attack the network?", a: "Nash equilibrium - attacking costs more than honest mining", wrong: ["Prisoner's dilemma - miners always defect when reward is higher", "Zero-sum dynamics - every hash one miner gains another miner loses", "Pareto efficiency - all miners simultaneously maximize their profits"] }
+        { q: "What game theory concept explains why Bitcoin miners are incentivized to stay honest rather than attack the network?", a: "Nash equilibrium - attacking costs more than honest mining", wrong: ["Prisoner's dilemma - miners always defect when reward is higher", "Zero-sum dynamics - every hash one miner gains another miner loses", "Pareto efficiency - all miners simultaneously maximize their profits"] },
+        { q: "What would a miner holding lots of bitcoin hurt by attacking the network?", a: "The value of their own coins and hardware", wrong: ["Their right to vote on upgrades", "Their node's IP address", "Their exchange account rating"] },
+        { q: "Per the whitepaper, an attacker with most of the CPU power should find it more profitable to:", a: "Follow the rules and earn new coins", wrong: ["Steal back their past payments", "Shut down the whole network", "Print extra coins for themselves"] }
     ],
     "elevator_pitches": [
         { q: "A good Bitcoin elevator pitch should be:", a: "Simple and compelling in under a minute", wrong: ["A thorough two-hour technical deep-dive seminar", "Focused entirely on recent price chart performance", "As jargon-heavy and technically complex as possible"] },
         { q: "When explaining Bitcoin to beginners, start with:", a: "The problem it solves (broken money)", wrong: ["How mining hardware and hashing algorithms work", "Cryptographic signatures and merkle tree structures", "Exchange fees and how to pick the right trading pair"] },
         { q: "The simplest Bitcoin pitch is often:", a: "Digital money that no one can print or confiscate", wrong: ["A get-rich-quick asset designed for speculative investors", "A rewards point system for making internet purchases", "A new digital bank for borderless online payments"] },
         { q: "How would you explain Bitcoin to a complete newcomer in one sentence?", a: "A digital form of money that no government or company can print, freeze, or control", wrong: ["A speculative digital asset whose price rises whenever institutional investors decide to buy in", "A digital payment card for online purchases that bypasses banks but still relies on card networks", "An interest-bearing savings account that uses blockchain technology to offer returns above banks"] },
-        { q: "What is the most important feature for Bitcoin newcomers to understand first?", a: "Nobody can confiscate or freeze your bitcoin if you hold your own keys", wrong: ["The price tends to appreciate over time, making it a superior long-term investment strategy", "It functions like anonymous cash and leaves absolutely no traceable record on any public ledger", "Sending bitcoin anywhere in the world is always instant and completely free of any transaction fees"] }
+        { q: "What is the most important feature for Bitcoin newcomers to understand first?", a: "Nobody can confiscate or freeze your bitcoin if you hold your own keys", wrong: ["The price tends to appreciate over time, making it a superior long-term investment strategy", "It functions like anonymous cash and leaves absolutely no traceable record on any public ledger", "Sending bitcoin anywhere in the world is always instant and completely free of any transaction fees"] },
+        { q: "Which short phrase sums up Bitcoin's supply in a pitch?", a: "Only 21 million will ever exist", wrong: ["New coins are printed daily", "Supply grows 2% every year", "Banks decide the supply"] },
+        { q: "Which one-liner sums up self-custody?", a: "Hold your own keys, own your own money", wrong: ["Let your bank hold it all for you", "Share your keys with close friends", "Keep your coins on any exchange"] }
     ],
     "taproot": [
         { q: "Taproot is a Bitcoin:", a: "Upgrade that improves privacy and smart contracts", wrong: ["A new altcoin forked from the main Bitcoin network", "A faster proof-of-work mining algorithm for Bitcoin", "A regulated exchange platform built on Bitcoin rails"] },
@@ -432,7 +528,7 @@ const QUESTION_BANK = {
         { q: "Taproot improves:", a: "Privacy, efficiency, and smart contract capabilities", wrong: ["Mining speed, network latency, and hardware throughput only", "Block size limits, hash rate targets, and fee market dynamics", "Transaction fees, confirmation times, and dust output thresholds"] },
         { q: "What type of signature scheme did Taproot introduce to Bitcoin?", a: "Schnorr signatures", wrong: ["RSA digital signatures", "ECDSA ring signatures", "BLS aggregate signatures"] },
         { q: "Taproot improves Bitcoin by:", a: "Enhancing privacy, efficiency, and smart contract capabilities using Schnorr signatures", wrong: ["Increasing the maximum coin supply beyond 21 million by unlocking additional miner reward multipliers", "Eliminating the need for proof-of-work mining by switching to a validator-based staking consensus model", "Making every Bitcoin transaction fully anonymous and untraceable by permanently obscuring all addresses"] },
-        { q: "When was the Taproot upgrade activated on Bitcoin?", a: "November 2021 at block 709,632", wrong: ["August 2017 at block 481,824", "January 2009 at block 0 as defined by Bitcoin consensus rules enforced by all full nodes", "April 2024 at block 840,000"] },
+        { q: "When was the Taproot upgrade activated on Bitcoin?", a: "November 2021 at block 709,632", wrong: ["August 2017 at block 481,824", "January 2009 at block 0", "April 2024 at block 840,000"] },
         { q: "What is MAST (Merkelized Abstract Syntax Trees) in Taproot?", a: "A structure that reveals only the executed spending condition, hiding unused conditions for privacy", wrong: ["A replacement mining algorithm for SHA-256 that speeds up proof-of-work block production on Bitcoin", "A Lightning channel variant that uses hashed time-lock contracts to route payments across multiple hops", "An off-chain database system that caches smart contract execution state between on-chain settlements"] },
         { q: "How does Taproot improve multi-signature transactions?", a: "Schnorr signatures allow multiple signers to produce a single compact signature indistinguishable from a regular one", wrong: ["Taproot fully removes the requirement for multiple signatures by automatically converting all multi-sig scripts to single-key spends", "Each participant's signature is stored in a separate dedicated block on-chain so validators can independently verify each signer later", "All signing parties are required to be simultaneously online so the coordinator node can collect and aggregate approval keys in real time"] },
         { q: "What is Tapscript?", a: "An updated version of Bitcoin Script that enables new opcodes and improved scripting with Taproot", wrong: ["A standalone programming language for writing and deploying new altcoin smart contracts on external sidechains", "A developer command-line utility for submitting and reviewing proposed consensus patches to the Bitcoin Core client", "The dedicated scripting engine used exclusively by the Lightning Network to enforce payment channel closing conditions"] }
@@ -442,7 +538,7 @@ const QUESTION_BANK = {
         { q: "Bitcoin scales primarily through:", a: "Layer 2 solutions like Lightning", wrong: ["Larger base-chain block sizes", "Removing the block size limit", "Faster hardware on full nodes"] },
         { q: "The block size limit exists to:", a: "Keep node requirements low and maintain decentralization", wrong: ["Artificially cap network growth so that adoption stays small", "Allow miners to collect higher fees on every completely full block", "Restrict daily throughput so that only high-value users get priority"] },
         { q: "The Blocksize Wars were about:", a: "Whether to increase block size or use Layer 2", wrong: ["Whether Bitcoin mining rewards were economically sustainable", "Who holds the legal rights to the Bitcoin name and trademark", "Which cryptocurrency exchange should be the official BTC venue"] },
-        { q: "Bitcoin's block size is limited to approximately:", a: "1-4 MB (with SegWit)", wrong: ["100 MB as defined by Bitcoin consensus rules enforced by all full nodes", "Unlimited - it grows with demand", "1 KB as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Bitcoin's block size is limited to approximately:", a: "1-4 MB (with SegWit)", wrong: ["100 MB", "Unlimited - it grows with demand", "1 KB"] },
         { q: "What did SegWit (Segregated Witness) do for Bitcoin scalability?", a: "Separated signature data from transaction data, effectively increasing block capacity to ~2 MB equivalent", wrong: ["Raised the raw block size limit from 1 MB to 2 MB by modifying the block header format in the base protocol", "Removed all block size restrictions so that miners could freely include as many transactions as they desired", "Migrated all transaction validation to a parallel sidechain that batch-settles its state back to mainchain regularly"] },
         { q: "What is transaction batching?", a: "Combining multiple payments into a single on-chain transaction to save block space and fees", wrong: ["Sending the same transaction repeatedly to different nodes to guarantee reliable and confirmed network delivery", "Organizing all pending mempool transactions by the sender's country before miners include them in a block", "Holding all pending payments in a queue and submitting them only after the current block has reached full capacity"] },
         { q: "Why did the Bitcoin community reject simply raising the block size limit?", a: "Larger blocks increase node operating costs, risking centralization and reducing censorship resistance", wrong: ["Larger blocks would make Bitcoin easier for governments to track and censor transactions globally", "Satoshi deliberately designed the 1 MB cap as permanent and warned against ever raising it", "Larger blocks would speed transactions so much that the mining difficulty algorithm would break"] },
@@ -454,21 +550,27 @@ const QUESTION_BANK = {
         { q: "A UTXO is like:", a: "A specific bill in your wallet that you spend whole", wrong: ["A running total of all your Bitcoin deposits and withdrawals", "A credit line assigned to your Bitcoin address by the network", "A numbered entry in your wallet's shared account balance ledger"] },
         { q: "When you spend a UTXO:", a: "It's consumed entirely and change is returned as a new UTXO", wrong: ["Only the amount you spend is deducted while the remainder stays in the same output", "It stays locked in your wallet until the recipient confirms they received the funds", "It temporarily freezes on the blockchain and is unlocked after miner confirmation"] },
         { q: "UTXO management matters for:", a: "Privacy and minimizing future transaction fees", wrong: ["Maximizing mining rewards and block confirmation speed", "Speeding up network sync and reducing total block creation time", "Lowering full node hardware requirements and long-term storage"] },
-        { q: "What is a UTXO in Bitcoin?", a: "Unspent Transaction Output - the amount of bitcoin remaining after a transaction", wrong: ["A Unified Transaction Order — a queue of pending transactions awaiting block inclusion", "A mining reward token given to validators each time they confirm a new Bitcoin block", "A Unique Transaction Origin — the digital address marker attached to each outgoing payment"] }
+        { q: "What is a UTXO in Bitcoin?", a: "Unspent Transaction Output - bitcoin you received that hasn't been spent yet", wrong: ["A Unified Transaction Order — a queue of pending transactions awaiting block inclusion", "A mining reward token given to validators each time they confirm a new Bitcoin block", "A Unique Transaction Origin — the digital address marker attached to each outgoing payment"] },
+        { q: "Can one transaction spend several UTXOs at once?", a: "Yes, it can combine many inputs", wrong: ["No, only one per transaction", "Only if they came from miners", "Only on the Lightning Network"] },
+        { q: "What is a transaction input?", a: "A reference to a UTXO being spent", wrong: ["The fee paid to the miner", "The address receiving coins", "The block that confirms it"] }
     ],
     "dust": [
         { q: "Bitcoin \"dust\" is:", a: "An amount too small to spend because the fee exceeds the value", wrong: ["Bitcoin permanently deleted from supply when a private key is irreversibly lost", "Leftover chain data that full nodes must periodically clear to stay synchronized", "A regulatory label for bitcoin amounts below minimum legal reporting thresholds"] },
         { q: "Dust attacks are used to:", a: "Track and deanonymize wallet owners", wrong: ["Steal bitcoin directly from targeted wallets", "Flood the mempool and slow down mining confirmations", "Create fake addresses to inflate the UTXO set artificially"] },
         { q: "To avoid dust issues:", a: "Consolidate small UTXOs when fees are low", wrong: ["Delete all UTXOs that fall below the current dust limit", "Stop accepting any incoming Bitcoin payments entirely", "Move all Bitcoin to an exchange custodial wallet instead"] },
         { q: "What is a \"dust attack\" in Bitcoin?", a: "Sending tiny amounts of bitcoin to wallets to track and de-anonymize users", wrong: ["Flooding the network with oversized transactions to delay block confirmations for everyone", "Static electricity buildup that physically damages Bitcoin ASIC mining hardware over time", "A software bug in Bitcoin Core that lets malicious miners insert unauthorized fake outputs"] },
-        { q: "Why should users consolidate small UTXOs when fees are low?", a: "To reduce future transaction costs, as each UTXO adds to transaction size", wrong: ["To increase bitcoin's market value by permanently reducing the circulating supply", "To improve wallet privacy by merging all addresses into a single combined identifier", "To qualify for mining rewards that are only paid to wallets holding fewer UTXOs"] }
+        { q: "Why should users consolidate small UTXOs when fees are low?", a: "To reduce future transaction costs, as each UTXO adds to transaction size", wrong: ["To increase bitcoin's market value by permanently reducing the circulating supply", "To improve wallet privacy by merging all addresses into a single combined identifier", "To qualify for mining rewards that are only paid to wallets holding fewer UTXOs"] },
+        { q: "What is the dust limit in Bitcoin Core?", a: "The smallest output nodes relay by default", wrong: ["The largest block a node will accept", "The lowest fee any miner accepts", "The smallest amount a wallet shows"] },
+        { q: "What should you do with dust sent by a stranger?", a: "Don't spend it with your other coins", wrong: ["Send it back right away", "Combine it with all your coins", "Post its address online"] }
     ],
     "rbf": [
         { q: "RBF stands for:", a: "Replace-By-Fee", wrong: ["Really Big Fee", "Rapid Block Finality", "Return Bitcoin Fast"] },
-        { q: "RBF allows you to:", a: "Bump a stuck transaction's fee to speed confirmation", wrong: ["Cancel any unconfirmed transaction and reclaim the full amount sent", "Send Bitcoin without paying fees during low-traffic mempool periods", "Mine your own blocks to confirm your transactions ahead of the queue"] },
+        { q: "RBF allows you to:", a: "Bump a stuck transaction's fee to speed confirmation", wrong: ["Reverse a payment that already has six confirmations", "Send Bitcoin without paying fees during low-traffic mempool periods", "Mine your own blocks to confirm your transactions ahead of the queue"] },
         { q: "RBF is useful when:", a: "Your transaction is stuck because the fee was too low", wrong: ["You want to speed up your node's sync with the broader Bitcoin network", "Your wallet software version is outdated and needs a full security update", "You want to swap your Bitcoin for a lower-fee altcoin at a better rate"] },
         { q: "What does RBF (Replace-by-Fee) allow users to do?", a: "Replace an unconfirmed transaction with a higher-fee version", wrong: ["Reverse a confirmed transaction by broadcasting a corrected replacement", "Increase their bitcoin balance by reclaiming fees from prior failed transactions", "Prevent double-spending by locking a transaction the moment it hits the mempool"] },
-        { q: "What is CPFP (Child Pays for Parent) used for?", a: "Accelerating confirmation by spending an unconfirmed output with a high-fee transaction", wrong: ["Splitting a parent transaction's bitcoin equally across multiple child receiving addresses", "Creating a new child wallet that inherits all pending unconfirmed outputs from the parent", "Shrinking the byte size of a parent transaction by compressing it with a child signature"] }
+        { q: "What is CPFP (Child Pays for Parent) used for?", a: "Accelerating confirmation by spending an unconfirmed output with a high-fee transaction", wrong: ["Splitting a parent transaction's bitcoin equally across multiple child receiving addresses", "Creating a new child wallet that inherits all pending unconfirmed outputs from the parent", "Shrinking the byte size of a parent transaction by compressing it with a child signature"] },
+        { q: "What is full RBF?", a: "Nodes letting any unconfirmed transaction be replaced", wrong: ["Replacing transactions that are already confirmed", "Doubling every transaction fee by default", "Turning off fees for small payments"] },
+        { q: "Which Bitcoin Core version made full RBF the default?", a: "Version 28.0", wrong: ["Version 0.1", "Version 0.12", "Version 22.0"] }
     ],
     "time_preference": [
         { q: "Low time preference means:", a: "Saving for the future instead of spending now", wrong: ["Spending all your money as quickly as you earn it", "Not worrying about money or future financial needs at all", "Day trading assets constantly to maximize short-term returns"] },
@@ -519,7 +621,7 @@ const QUESTION_BANK = {
         { q: "\"The Bitcoin Standard\" by Saifedean Ammous primarily argues:", a: "Bitcoin is the hardest money ever invented and will replace fiat", wrong: ["Bitcoin is innovative but remains too volatile to ever function as reliable money", "Bitcoin is useful as an asset class but was never designed to replace government fiat", "Governments will regulate Bitcoin into irrelevance before it can seriously threaten fiat"] },
         { q: "Gigi's \"21 Lessons\" is structured around:", a: "21 philosophical, economic, and technical lessons learned from Bitcoin", wrong: ["A 21-day step-by-step plan for complete beginners to start investing in Bitcoin", "Profiles of the 21 wealthiest early Bitcoin adopters and their investing strategies", "An analysis of 21 altcoin failures and what they reveal about the cryptocurrency market"] },
         { q: "Who wrote \"The Bitcoin Standard\"?", a: "Saifedean Ammous", wrong: ["Andreas Antonopoulos", "Satoshi Nakamoto", "Michael Saylor"] },
-        { q: "What book by Jimmy Song teaches Bitcoin programming and development?", a: "Programming Bitcoin", wrong: ["The Bitcoin Standard", "Digital Gold as defined by Bitcoin consensus rules enforced by all full nodes", "Cryptoassets as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What book by Jimmy Song teaches Bitcoin programming and development?", a: "Programming Bitcoin", wrong: ["The Bitcoin Standard", "Digital Gold", "Cryptoassets"] },
         { q: "What book by Lyn Alden provides a broad investment perspective including Bitcoin?", a: "Broken Money", wrong: ["The Bitcoin Standard", "Digital Gold", "The Internet of Money"] },
         { q: "What is \"The Blocksize War\" by Jonathan Bier about?", a: "The history of Bitcoin's scaling debate, SegWit activation, and the BCH fork", wrong: ["A technical guide to optimizing block size parameters and improving Bitcoin mining efficiency", "A historical account of the Ethereum versus Bitcoin rivalry and the subsequent rise of DeFi", "A fictional thriller about competing mining cartels fighting for control of the global blockchain"] }
     ],
@@ -529,32 +631,31 @@ const QUESTION_BANK = {
         { q: "\"Bitcoin has no intrinsic value\" ignores:", a: "Its network security, scarcity, and utility", wrong: ["Its government backing and central bank reserve status", "The value assigned to it by global commodity futures exchanges", "Its ability to be redeemed for physical precious metals on demand"] },
         { q: "\"Bitcoin is too volatile\" ignores:", a: "Its long-term upward trend and decreasing volatility over time", wrong: ["That traditional equities have historically shown far higher volatility than Bitcoin", "That gold experienced equivalent price swings before becoming a widely accepted store of value", "Historical data showing major fiat currencies fluctuate more than Bitcoin across multi-year periods"] },
         { q: "\"Bitcoin wastes energy\" ignores:", a: "Its use of stranded/renewable energy and the value it secures", wrong: ["That conventional banking infrastructure consumes far more total energy than all Bitcoin miners combined", "Studies showing that Bitcoin mining energy use is fully offset by purchased renewable energy certificates", "That all proof-of-work mining is legally required to run on certified excess renewable power from grids"] },
-        { q: "How do Bitcoiners respond to \"Bitcoin is too volatile to be money\"?", a: "Every 4-year period has been profitable and volatility decreases over time", wrong: ["They concede that Bitcoin's price swings make it unsuitable as a reliable medium of daily exchange", "They argue volatility only appears because of speculative trading and fully disappears with mass adoption", "They claim Bitcoin miners actively stabilize the price by adjusting the block reward at key price levels"] },
         { q: "Why is the claim \"quantum computers will break Bitcoin\" misleading?", a: "Such computers don't exist yet and Bitcoin can upgrade before they do", wrong: ["Bitcoin already uses quantum-resistant encryption algorithms by default", "Quantum computers are proven to actually strengthen Bitcoin's network security", "Satoshi specifically designed Bitcoin to be immune to all future computing advances"] },
         { q: "What is the rebuttal to \"Tether (USDT) props up Bitcoin's price\"?", a: "Bitcoin grew for years before Tether and kept rising through its controversies", wrong: ["Tether holds 100% of its cash reserves in Bitcoin and annual audits confirm this", "Bitcoin's price is determined solely by the energy cost required to mine each coin", "Tether was created alongside Bitcoin by Satoshi as an integrated stable reserve layer"] },
         { q: "Why is \"Bitcoin is a pyramid scheme\" factually wrong?", a: "It has no company, no CEO, no return promises, and no recruitment profits", wrong: ["Because early adopters are guaranteed investment returns directly by the protocol", "Because Satoshi Nakamoto still privately operates the foundation behind Bitcoin", "Because the Bitcoin protocol automatically pays dividends to all long-term holders"] },
         { q: "What is the strongest argument against \"governments will ban Bitcoin\"?", a: "China banned it multiple times yet it kept growing, and the US approved ETFs", wrong: ["Governments lack reliable tools to actually monitor or intercept Bitcoin activity", "International law explicitly prevents any nation from restricting digital currencies", "Bitcoin's protocol automatically disables itself in any country that formally bans it"] }
     ],
     "satoshi-nakamoto": [
-        { q: "Satoshi Nakamoto:", a: "Stepped down and disappeared", wrong: ["Is currently the CEO of Bitcoin", "Was arrested as defined by Bitcoin consensus rules enforced by all full nodes", "Sold all Bitcoin as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Satoshi Nakamoto:", a: "Stepped down and disappeared", wrong: ["Is currently the CEO of Bitcoin", "Was arrested", "Sold all Bitcoin"] },
         { q: "Satoshi's last known communication was around:", a: "2011", wrong: ["2020", "2015", "2009"] },
         { q: "Satoshi's Bitcoin holdings are estimated at:", a: "About 1 million BTC that have never moved", wrong: ["None at all - Satoshi deliberately never mined any Bitcoin", "Roughly 100 BTC earned only from the very first blocks", "The entire 21 million BTC supply was pre-mined by Satoshi"] },
         { q: "Satoshi's disappearance is seen as:", a: "A feature - it made Bitcoin truly decentralized", wrong: ["A critical bug that severely weakened Bitcoin's ongoing development", "A deliberate crime committed to avoid paying taxes on Bitcoin profits", "A planned marketing strategy designed to generate media attention and hype"] },
         { q: "Satoshi's true identity is:", a: "Unknown - it could be one person or a group", wrong: ["Confirmed to be Elon Musk based on an FBI forensic investigation", "Identified as a retired CIA analyst operating under a government alias", "Revealed to be a sitting US President who acted under strict secrecy"] },
         { q: "Why is it important that Satoshi Nakamoto disappeared?", a: "Bitcoin has no leader who can be arrested, corrupted, or pressured", wrong: ["Because Satoshi was actively being sought by law enforcement for financial crimes", "So they could secretly continue accumulating Bitcoin without drawing public scrutiny", "Because the entire codebase was considered complete and required absolutely no further work"] },
         { q: "What evidence suggests Satoshi Nakamoto was likely one person rather than a team?", a: "Consistent writing style, coding patterns, and posting times across years of activity", wrong: ["A signed public confession that was posted and later quietly deleted from the Bitcoin Talk forum", "DNA and fingerprint evidence discovered on hardware used to run the original Bitcoin node", "A classified government investigation that officially confirmed Satoshi was a single known individual"] },
-        { q: "When did Satoshi Nakamoto stop posting publicly?", a: "Around December 2010, with a final known post in April 2011", wrong: ["In January 2009, just a few days after the Bitcoin network first went live", "They never fully stopped and are widely believed to still post anonymously today", "Around mid-2015 during the peak of the heated block size scaling debate"] },
+        { q: "When did Satoshi Nakamoto stop posting publicly?", a: "Around December 2010, with final known emails in April 2011", wrong: ["In January 2009, just a few days after the Bitcoin network first went live", "They never fully stopped and are widely believed to still post anonymously today", "Around mid-2015 during the peak of the heated block size scaling debate"] },
         { q: "How many Bitcoin did Satoshi Nakamoto reportedly mine?", a: "Approximately 1 million BTC based on analysis of early mining patterns", wrong: ["Exactly 21 million BTC, since Satoshi pre-mined the entire fixed total supply", "Zero BTC in total, as Satoshi deliberately chose never to mine any coins at all", "Roughly 100 BTC earned exclusively by mining only the original genesis block"] },
         { q: "What famous message did Satoshi embed in the Bitcoin genesis block?", a: "\"The Times 03/Jan/2009 Chancellor on brink of second bailout for banks\"", wrong: ["\"Hello World - the Bitcoin network is now live and open to the entire world\"", "\"In cryptography we trust - a peer to peer electronic cash system begins today\"", "\"The revolution will not be centralized - the age of digital cash is now upon us\""] }
     ],
     "history": [
         { q: "The Bitcoin Genesis Block was mined in:", a: "January 2009", wrong: ["October 2008", "June 2010", "December 2007"] },
-        { q: "The first real-world Bitcoin transaction was:", a: "10,000 BTC for two pizzas", wrong: ["5,000 BTC traded for a used car", "1,000 BTC paid for a small house", "50 BTC spent on a single cup of coffee"] },
+        { q: "The first widely known purchase of physical goods with Bitcoin was:", a: "10,000 BTC for two pizzas", wrong: ["5,000 BTC traded for a used car", "1,000 BTC paid for a small house", "50 BTC spent on a single cup of coffee"] },
         { q: "Bitcoin Pizza Day is celebrated on:", a: "May 22", wrong: ["January 3", "October 31", "December 25"] },
         { q: "Mt. Gox was:", a: "An early Bitcoin exchange that was hacked and collapsed", wrong: ["A Bitcoin mining pool that collapsed after a prolonged drop in hash rates", "A widely used Bitcoin hardware wallet that was later discovered to have a critical flaw", "A regulatory agency established in Japan to oversee early cryptocurrency exchanges"] },
         { q: "The first Bitcoin block is called:", a: "The Genesis Block (Block 0)", wrong: ["The Alpha Block (Block 1)", "The Satoshi Block (Block 1)", "The Origin Block (Block 0)"] },
         { q: "Hal Finney received:", a: "The first Bitcoin transaction from Satoshi", wrong: ["The very last Bitcoin that will ever be mined around 2140", "An official government commendation for contributions to digital currency", "The exclusive worldwide rights to the Bitcoin name and trademark"] },
-        { q: "Laszlo's famous pizza order was called from:", a: "London (Laszlo was in Florida)", wrong: ["New York City (Laszlo was based there at the time)", "San Francisco (the call was placed by a local volunteer)", "Tokyo (Laszlo was living in Japan at the time)"] },
+        { q: "Where were Laszlo's famous Bitcoin pizzas delivered?", a: "Jacksonville, Florida", wrong: ["London, England", "San Francisco, California", "Tokyo, Japan"] },
         { q: "The Bitcoin Wiki has been online since:", a: "2010", wrong: ["2015", "2009", "2013"] },
         { q: "Tim Draper is known in Bitcoin for:", a: "Buying seized Silk Road Bitcoin at US Marshals auction", wrong: ["Founding and developing the Lightning Network off-chain payment protocol", "Writing and publishing the original Bitcoin whitepaper anonymously in 2008", "Mining and signing Bitcoin's original genesis block alongside Satoshi Nakamoto"] },
         { q: "The \"Lightning Torch\" was:", a: "A Lightning payment passed between notable Bitcoiners", wrong: ["A competitive global Bitcoin mining event offering prizes to the fastest miners", "A popular open-source hardware wallet for storing Bitcoin securely offline", "A well-known documentary film about Bitcoin's early rise and key pioneers"] },
@@ -562,70 +663,82 @@ const QUESTION_BANK = {
         { q: "What year did the Silk Road marketplace get seized?", a: "2013", wrong: ["2011", "2015", "2017"] },
         { q: "How many Bitcoins were exchanged for two pizzas on Bitcoin Pizza Day?", a: "10,000 BTC", wrong: ["1,000 BTC", "100,000 BTC", "1,000,000 BTC"] },
         { q: "What was the main conflict of the Blocksize War?", a: "Whether to increase block size limit", wrong: ["Whether to switch Bitcoin to proof of stake", "Whether to add mandatory privacy features to Bitcoin", "Whether to change Bitcoin's fixed halving schedule"] },
-        { q: "What was SegWit2x?", a: "Failed agreement to double block size after SegWit", wrong: ["A completed upgrade that raised the block size limit to 2MB permanently", "A brand new proof-of-work mining algorithm proposed to replace SHA-256", "An independent second layer payment network designed to scale Bitcoin"] }
+        { q: "What was SegWit2x?", a: "Failed agreement to double block size after SegWit", wrong: ["A completed upgrade that raised the block size limit to 2MB permanently", "A brand new proof-of-work mining algorithm proposed to replace SHA-256", "An independent second layer payment network designed to scale Bitcoin"] },
+        { q: "When was the bitcoin.org domain registered?", a: "August 18, 2008", wrong: ["January 3, 2009", "October 31, 2008", "May 22, 2010"] },
+        { q: "What version number was the first Bitcoin software release?", a: "Version 0.1", wrong: ["Version 1.0", "Version 2.0", "Version 0.9"] },
+        { q: "In August 2010, a bug let someone create about how many bitcoin?", a: "About 184 billion", wrong: ["About 21 million", "About 1 million", "About 50,000"] },
+        { q: "How was the August 2010 value overflow bug handled?", a: "A fix shipped and the bad block was replaced within hours", wrong: ["The extra coins were left in circulation forever", "Satoshi refunded every user by hand", "The network was shut down for a whole month"] },
+        { q: "What happened at block 210,000 in November 2012?", a: "The first halving, from 50 to 25 BTC", wrong: ["The first difficulty adjustment", "SegWit was activated", "Taproot was activated"] },
+        { q: "What caused Bitcoin's March 2013 chain split?", a: "A bug between two Bitcoin software versions", wrong: ["A hard fork that created Bitcoin Cash", "A 51% attack by a single mining pool", "The first halving of the block reward"] },
+        { q: "In which year did SegWit activate?", a: "2017", wrong: ["2015", "2019", "2021"] },
+        { q: "What did Satoshi hand to Gavin Andresen in April 2011?", a: "The network alert key", wrong: ["Satoshi's mined coins", "The bitcoin.org domain", "The genesis block key"] },
+        { q: "In 2014, the US IRS said bitcoin should be taxed as:", a: "Property", wrong: ["Foreign currency", "Collectible art", "Gambling winnings"] },
+        { q: "When did the first US spot Bitcoin ETFs start trading?", a: "January 2024", wrong: ["January 2021", "October 2017", "June 2019"] },
+        { q: "Where was the original Bitcoin forum hosted before bitcointalk.org?", a: "On bitcoin.org", wrong: ["On Reddit", "On Usenet", "On Facebook"] },
+        { q: "Who became Bitcoin's lead developer after Satoshi stepped away?", a: "Gavin Andresen", wrong: ["Hal Finney", "Mike Hearn", "Adam Back"] }
     ],
     "_general": [
         { q: "One Bitcoin equals how many satoshis?", a: "100,000,000 (one hundred million)", wrong: ["1,000,000 (exactly one million)", "10,000,000 (exactly ten million)", "1,000,000,000 (exactly one billion)"] },
         { q: "Bitcoin was launched in which year?", a: "2009", wrong: ["2008", "2010", "2012"] },
         { q: "Bitcoin transactions are recorded on:", a: "A public distributed ledger", wrong: ["A private encrypted server", "A shared central bank database", "A secure chain of verified email receipts"] },
         { q: "Who can send you Bitcoin?", a: "Anyone who knows your address", wrong: ["Only your linked bank or licensed exchange", "Only users who have completed KYC verification", "Only people located in your same country"] },
-        { q: "Bitcoin operates on:", a: "24/7, 365 days a year", wrong: ["Banking hours only", "Weekdays only as defined by Bitcoin consensus rules enforced by all full nodes", "It shuts down for maintenance"] },
-        { q: "The total number of Bitcoins that will ever exist is:", a: "Exactly 21 million", wrong: ["Unlimited supply", "Exactly 100 million", "It changes every year"] },
+        { q: "Bitcoin operates on:", a: "24/7, 365 days a year", wrong: ["Banking hours only", "Weekdays only", "It shuts down for maintenance"] },
+        { q: "The total number of Bitcoins that will ever exist is:", a: "Just under 21 million", wrong: ["Unlimited supply", "Exactly 100 million", "It changes every year"] },
         { q: "Bitcoin is often abbreviated as:", a: "BTC", wrong: ["BTN", "BCN", "BIT"] },
         { q: "A Bitcoin wallet stores:", a: "Private keys, not actual Bitcoin", wrong: ["Physical coins minted per transaction", "Actual digital Bitcoin file tokens", "Visual QR code images of your Bitcoin"] },
-        { q: "To receive Bitcoin you need:", a: "A Bitcoin address", wrong: ["A bank account", "A social security number", "A credit card as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "To receive Bitcoin you need:", a: "A Bitcoin address", wrong: ["A bank account", "A social security number", "A credit card"] },
         { q: "The Bitcoin network is maintained by:", a: "Thousands of volunteers running nodes worldwide", wrong: ["A nonprofit foundation based in California with a global paid staff", "The United Nations through its digital finance regulatory oversight body", "A single powerful supercomputer managed by the core development team"] },
         { q: "Bitcoin confirmation time depends on:", a: "Network congestion and fee paid", wrong: ["The time of day the transaction is sent", "Your local internet or WiFi connection speed", "The specific country or jurisdiction you are in"] },
         { q: "A mempool is:", a: "Where unconfirmed transactions wait to be included in a block", wrong: ["A shared pool where miners combine resources to find new blocks faster", "A type of hardware wallet used to store Bitcoin and keys securely offline", "A centralized exchange platform where users buy and trade digital assets"] },
         { q: "Bitcoin difficulty adjustment ensures:", a: "Blocks are found roughly every 10 minutes regardless of hash power", wrong: ["Bitcoin prices remain stable and predictable within a controlled trading range", "Every miner earns an identical block reward regardless of their hash rate contributed", "All Bitcoin transactions automatically become free once the network reaches full size"] },
-        { q: "SegWit stands for:", a: "Segregated Witness", wrong: ["Secure Widget as defined by Bitcoin consensus rules enforced by all full nodes", "Sequential Witness", "Segment Width as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "A Bitcoin address starts with:", a: "1, 3, or bc1", wrong: ["0x, as specified in the original Bitcoin whitepaper released in 2008", "BTC, as specified in the original Bitcoin whitepaper released in 2008", "Any letter"] },
-        { q: "The Lightning Network whitepaper was published by:", a: "Joseph Poon and Thaddeus Dryja", wrong: ["Satoshi Nakamoto, as specified in the original Bitcoin whitepaper released in 2008", "Vitalik Buterin, as specified in the original Bitcoin whitepaper released in 2008", "Elon Musk, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Bitcoin hash rate measures:", a: "The total computing power securing the network", wrong: ["Transaction speed, as specified in the original Bitcoin whitepaper released in 2008", "Number of users, as specified in the original Bitcoin whitepaper released in 2008", "Price changes, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "A nonce in mining is:", a: "A number miners change to find a valid block hash", wrong: ["A type of fee, as specified in the original Bitcoin whitepaper released in 2008", "A wallet address, as specified in the original Bitcoin whitepaper released in 2008", "A block reward, as specified in the original Bitcoin whitepaper released in 2008"] },
+        { q: "SegWit stands for:", a: "Segregated Witness", wrong: ["Secure Widget", "Sequential Witness", "Segment Width"] },
+        { q: "A Bitcoin address starts with:", a: "1, 3, or bc1", wrong: ["0x", "BTC", "Any letter"] },
+        { q: "Bitcoin hash rate measures:", a: "The total computing power securing the network", wrong: ["The number of transactions sent per second", "The number of people who own bitcoin", "How fast the bitcoin price is changing"] },
+        { q: "A nonce in mining is:", a: "A number miners change to find a valid block hash", wrong: ["A small fee miners pay to join a pool", "A wallet address that receives the reward", "A code that unlocks the block reward"] },
         { q: "The term \"NGMI\" in Bitcoin culture means:", a: "Not Gonna Make It", wrong: ["New Global Money Index", "Next Generation Mining Interface", "Network Growth Metric Indicator"] },
-        { q: "Hyperbitcoinization refers to:", a: "Mass voluntary adoption of Bitcoin as money", wrong: ["A Bitcoin price crash, as specified in the original Bitcoin whitepaper released in 2008", "A mining difficulty spike, as specified in the original Bitcoin whitepaper released in 2008", "A new altcoin launch, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Strike, Cash App, and River are all:", a: "Apps that let you buy Bitcoin", wrong: ["Mining pools, as specified in the original Bitcoin whitepaper released in 2008", "Altcoins, as specified in the original Bitcoin whitepaper released in 2008", "Bitcoin forks, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Nostr is:", a: "A decentralized social protocol popular in the Bitcoin community", wrong: ["A mining algorithm, as specified in the original Bitcoin whitepaper released in 2008", "A Bitcoin fork, as specified in the original Bitcoin whitepaper released in 2008", "An exchange, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "The phrase \"fix the money, fix the world\" means:", a: "Sound money leads to better societal outcomes", wrong: ["Print more money, as specified in the original Bitcoin whitepaper released in 2008", "Ban all currencies, as specified in the original Bitcoin whitepaper released in 2008", "Use only credit cards, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "A timelock in Bitcoin allows:", a: "Locking funds until a specific block height or time", wrong: ["Freezing the blockchain, as specified in the original Bitcoin whitepaper released in 2008", "Stopping mining, as specified in the original Bitcoin whitepaper released in 2008", "Deleting transactions, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Block reward plus transaction fees equals:", a: "The total miner revenue per block", wrong: ["The Bitcoin price, as specified in the original Bitcoin whitepaper released in 2008", "The network speed, as specified in the original Bitcoin whitepaper released in 2008", "The difficulty level, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Ordinals on Bitcoin are:", a: "A way to inscribe data on individual satoshis", wrong: ["A ranking system for miners, as specified in the original Bitcoin whitepaper released in 2008", "A type of wallet, as specified in the original Bitcoin whitepaper released in 2008", "A government regulation, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "A paper wallet is:", a: "A printed private key for cold storage", wrong: ["A paper receipt from an ATM as defined by Bitcoin consensus rules enforced by all full nodes", "A bank statement, as specified in the original Bitcoin whitepaper released in 2008", "A type of fiat currency, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "The Lightning Network can theoretically handle:", a: "Millions of transactions per second", wrong: ["7 per second, as specified in the original Bitcoin whitepaper released in 2008", "100 per second, as specified in the original Bitcoin whitepaper released in 2008", "1 per minute, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "A watch-only wallet lets you:", a: "Monitor a balance without being able to spend", wrong: ["Mine Bitcoin, as specified in the original Bitcoin whitepaper released in 2008", "Create new coins, as specified in the original Bitcoin whitepaper released in 2008", "Edit the blockchain, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Pleb is a term of endearment in Bitcoin meaning:", a: "An everyday Bitcoiner, not wealthy but committed", wrong: ["A professional trader, as specified in the original Bitcoin whitepaper released in 2008", "A mining executive, as specified in the original Bitcoin whitepaper released in 2008", "A government official, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "What is the total number of satoshis that will ever exist?", a: "2.1 quadrillion (2,100,000,000,000,000)", wrong: ["21 million, as specified in the original Bitcoin whitepaper released in 2008", "100 billion, as specified in the original Bitcoin whitepaper released in 2008", "21 quadrillion, as specified in the original Bitcoin whitepaper released in 2008"] },
+        { q: "Hyperbitcoinization refers to:", a: "Mass voluntary adoption of Bitcoin as money", wrong: ["A sudden crash in the price of Bitcoin", "A spike in mining difficulty after a halving", "A new altcoin that copies Bitcoin's code"] },
+        { q: "Strike, Cash App, and River are all:", a: "Apps that let you buy Bitcoin", wrong: ["Bitcoin mining pools for home miners", "Altcoins built on top of Bitcoin", "Bitcoin forks with bigger blocks"] },
+        { q: "Nostr is:", a: "A decentralized social protocol popular in the Bitcoin community", wrong: ["A mining algorithm used by Bitcoin pools", "A Bitcoin fork with faster block times", "A centralized exchange for trading sats"] },
+        { q: "The phrase \"fix the money, fix the world\" means:", a: "Sound money leads to better societal outcomes", wrong: ["Printing more money will fix the economy", "Banning all currencies will end poverty", "Credit cards should replace cash everywhere"] },
+        { q: "A timelock in Bitcoin allows:", a: "Locking funds until a specific block height or time", wrong: ["Freezing the whole blockchain for upgrades", "Stopping miners from adding new blocks", "Deleting old transactions to save space"] },
+        { q: "Block reward plus transaction fees equals:", a: "The total miner revenue per block", wrong: ["The price of one bitcoin on exchanges", "The speed of the Bitcoin network", "The current mining difficulty level"] },
+        { q: "Ordinals on Bitcoin are:", a: "A way to inscribe data on individual satoshis", wrong: ["A ranking system for the largest miners", "A type of hardware wallet for collectors", "A government rule for taxing bitcoin"] },
+        { q: "A paper wallet is:", a: "A printed private key for cold storage", wrong: ["A paper receipt from an ATM", "A bank statement", "A type of fiat currency"] },
+        { q: "The Lightning Network can theoretically handle:", a: "Millions of transactions per second", wrong: ["About 7 transactions per second", "About 100 transactions per second", "About 1 transaction per minute"] },
+        { q: "A watch-only wallet lets you:", a: "Monitor a balance without being able to spend", wrong: ["Mine new bitcoin from your phone", "Create new coins without mining", "Edit past entries on the blockchain"] },
+        { q: "Pleb is a term of endearment in Bitcoin meaning:", a: "An everyday Bitcoiner, not wealthy but committed", wrong: ["A professional trader with a big fund", "An executive at a large mining company", "A government official who regulates crypto"] },
+        { q: "What is the total number of satoshis that will ever exist?", a: "2.1 quadrillion (2,100,000,000,000,000)", wrong: ["21 million (21,000,000)", "100 billion (100,000,000,000)", "21 quadrillion (21,000,000,000,000,000)"] },
         { q: "Bitcoin's first published exchange rate (October 2009) was roughly:", a: "1,309 BTC per US dollar", wrong: ["1 BTC per US dollar", "100 BTC per US dollar", "0.01 BTC per US dollar"] },
-        { q: "The first Bitcoin exchange rate was established at approximately:", a: "$0.00099 per BTC (less than one penny)", wrong: ["$1.00", "$0.10", "$100"] },
-        { q: "Dollar-cost averaging (DCA) into Bitcoin means:", a: "Buying a fixed amount regularly regardless of price", wrong: ["Borrowing dollars to buy Bitcoin all at once as defined by Bitcoin consensus rules enforced by all full nodes", "Selling Bitcoin when the dollar strengthens as defined by Bitcoin consensus rules enforced by all full nodes", "Converting Bitcoin profits back into dollars as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "The phrase \"Not your keys, not your coins\" warns against:", a: "Keeping Bitcoin on exchanges where you don't control the private keys", wrong: ["Using physical Bitcoin coins instead of digital, as specified in the original Bitcoin whitepaper released in 2008", "Sharing your public key with other people, as specified in the original Bitcoin whitepaper released in 2008", "Using hardware wallets instead of software, as specified in the original Bitcoin whitepaper released in 2008"] }
+        { q: "The first Bitcoin exchange rate was established at approximately:", a: "About $0.00076 per BTC", wrong: ["About $0.76 per BTC", "About $0.10 per BTC", "About $1.00 per BTC"] },
+        { q: "Dollar-cost averaging (DCA) into Bitcoin means:", a: "Buying a fixed amount regularly regardless of price", wrong: ["Borrowing dollars to buy Bitcoin all at once", "Selling Bitcoin when the dollar strengthens", "Converting Bitcoin profits back into dollars"] },
+        { q: "The phrase \"Not your keys, not your coins\" warns against:", a: "Keeping Bitcoin on exchanges where you don't control the private keys", wrong: ["Using physical Bitcoin coins instead of digital", "Sharing your public key with other people", "Using hardware wallets instead of software"] }
     ],
     "risks__threats__attack_vectors__weaknes": [
-        { q: "Which Bitcoin address type is better for quantum resistance?", a: "SegWit (bc1q) because Taproot exposes the public key", wrong: ["Taproot (bc1p), as specified in the original Bitcoin whitepaper released in 2008", "Legacy (1...), as specified in the original Bitcoin whitepaper released in 2008", "All are equally vulnerable, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "BIP 360 proposes:", a: "Pay to Quantum Resistant Hash", wrong: ["Bigger blocks, as specified in the original Bitcoin whitepaper released in 2008", "Faster mining, as specified in the original Bitcoin whitepaper released in 2008", "New altcoin support, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Why is a 51% attack economically irrational against Bitcoin?", a: "The cost of acquiring that hash rate would far exceed any attainable reward", wrong: ["Because Bitcoin's code blocks it automatically, as specified in the original Bitcoin whitepaper released in 2008", "Because Satoshi holds 51% of hash rate as a safeguard as defined by Bitcoin consensus rules enforced by all full nodes", "Because 51% of miners have agreed never to attack, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "What can a successful 51% attacker actually do to Bitcoin?", a: "Double-spend their own recent transactions and block some new transactions", wrong: ["Create new Bitcoin out of thin air beyond the 21M cap as defined by Bitcoin consensus rules enforced by all full nodes", "Steal coins from other users' wallets, as specified in the original Bitcoin whitepaper released in 2008", "Delete the entire blockchain history, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Quantum computing threatens Bitcoin by potentially:", a: "Breaking ECDSA signatures used to authorize spending", wrong: ["Mining all remaining Bitcoin in seconds as defined by Bitcoin consensus rules enforced by all full nodes", "Deleting the entire blockchain, as specified in the original Bitcoin whitepaper released in 2008", "Creating unlimited new Bitcoin addresses as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "Which Bitcoin address type is better for quantum resistance?", a: "SegWit (bc1q) because Taproot exposes the public key", wrong: ["Taproot (bc1p), because it uses Schnorr", "Legacy (1...), because it is the oldest type", "Nested SegWit (3...), because it wraps scripts"] },
+        { q: "BIP 360 proposes a new output type mainly to protect Bitcoin from:", a: "Future quantum computers", wrong: ["Larger block sizes", "Spam inscriptions", "Faster ASIC mining"] , timeSensitive: true },
+        { q: "Why is a 51% attack economically irrational against Bitcoin?", a: "The cost of acquiring that hash rate would far exceed any attainable reward", wrong: ["Because Bitcoin's code blocks it automatically", "Because Satoshi holds 51% of hash rate as a safeguard", "Because 51% of miners have agreed never to attack"] },
+        { q: "What can a successful 51% attacker actually do to Bitcoin?", a: "Double-spend their own recent transactions and block some new transactions", wrong: ["Create new Bitcoin out of thin air beyond the 21M cap", "Steal coins from other users' wallets", "Delete the entire blockchain history"] },
+        { q: "Quantum computing threatens Bitcoin by potentially:", a: "Breaking ECDSA signatures used to authorize spending", wrong: ["Mining all remaining Bitcoin in seconds", "Deleting the entire blockchain", "Creating unlimited new Bitcoin addresses"] },
+        { q: "What is a $5 wrench attack?", a: "Forcing someone to hand over keys with threats", wrong: ["A cheap hack that breaks mining hardware", "A bug in old wallet software", "A sudden fee spike on Lightning"] },
+        { q: "What is a phishing attack on Bitcoin users?", a: "A fake site or message that tricks you into giving up keys", wrong: ["A miner who holds back blocks to gain an edge", "A sudden spike in network transaction fees", "A chain split caused by a software bug"] },
+        { q: "What is a supply chain attack on a hardware wallet?", a: "Tampering with the device before it reaches you", wrong: ["Raising the price of hardware wallets", "Buying up every wallet in stock", "Copying a wallet maker's logo"] }
     ],
     "evidence-against-alts": [
-        { q: "Ethereum's original sale page reveals that ETH was:", a: "Pre-sold as a security to fund development", wrong: ["Mined fairly like Bitcoin, as specified in the original Bitcoin whitepaper released in 2008", "Distributed equally, as specified in the original Bitcoin whitepaper released in 2008", "Created by Satoshi, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "What fundamental difference exists between Bitcoin and altcoins regarding decentralization?", a: "Altcoin founders often hold large pre-mines or centralized control", wrong: ["Altcoins are too cheap, as specified in the original Bitcoin whitepaper released in 2008", "Bitcoin has better marketing, as specified in the original Bitcoin whitepaper released in 2008", "Altcoins use different blockchains, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Why do Bitcoiners say \"there is no second best\"?", a: "No other crypto achieves Bitcoin's decentralization, security, and immutability", wrong: ["Bitcoin was the first, so it automatically wins, as specified in the original Bitcoin whitepaper released in 2008", "The SEC has declared all other cryptos illegal, as specified in the original Bitcoin whitepaper released in 2008", "Satoshi patented the blockchain concept, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "What is a \"pre-mine\" and why is it concerning?", a: "Founders allocate coins to themselves before public launch - unfair distribution", wrong: ["A technique to speed up transaction processing, as specified in the original Bitcoin whitepaper released in 2008", "A security measure that protects the network, as specified in the original Bitcoin whitepaper released in 2008", "A method of testing the blockchain before launch, as specified in the original Bitcoin whitepaper released in 2008"] },
-        { q: "Most altcoins are considered securities because:", a: "They have identifiable teams profiting from token sales with promises of returns", wrong: ["They use proof-of-stake consensus, which regulators treat as interest paid by an enterprise", "The SEC automatically registers any digital asset listed on a US-based trading platform", "They are listed and traded on traditional stock exchange platforms alongside conventional equities"] },
+        { q: "Ethereum's original sale page reveals that ETH was:", a: "Pre-sold to the public in 2014 before launch", wrong: ["Mined fairly from day one like Bitcoin", "Given away equally to every early user", "Created and mined by Satoshi Nakamoto"] },
+        { q: "What fundamental difference exists between Bitcoin and altcoins regarding decentralization?", a: "Altcoin founders often hold large pre-mines or centralized control", wrong: ["Altcoins are cheaper per coin, so they attract fewer buyers", "Bitcoin simply spent more money on marketing than altcoins", "Altcoins run on separate blockchains instead of Bitcoin's"] },
+        { q: "Why do Bitcoiners say \"there is no second best\"?", a: "No other crypto achieves Bitcoin's decentralization, security, and immutability", wrong: ["Bitcoin was first, so it automatically wins forever", "The SEC has declared all other cryptocurrencies illegal", "Satoshi patented the blockchain so no one can copy it"] },
+        { q: "What is a \"pre-mine\" and why is it concerning?", a: "Founders allocate coins to themselves before public launch - unfair distribution", wrong: ["A technique to speed up transactions before a token launches", "A security step that protects the network from early attacks", "A test run of the blockchain that is deleted before launch"] },
+        { q: "Why do critics argue many altcoins are securities?", a: "They have identifiable teams profiting from token sales with promises of returns", wrong: ["They use proof-of-stake consensus, which regulators treat as interest paid by an enterprise", "The SEC automatically registers any digital asset listed on a US-based trading platform", "They are listed and traded on traditional stock exchange platforms alongside conventional equities"] },
         { q: "What is a \"premine\" and why is it a red flag for altcoins?", a: "Founders create and keep tokens before public launch, giving insiders an unfair edge", wrong: ["A premine is a security scanning process that protects new blockchains from early 51% hashrate attacks", "A premine means the full codebase was professionally audited before release, a widely accepted practice", "A premine is when validators confirm the genesis block transactions without receiving any block reward"] },
         { q: "Why are many altcoin tokens considered securities under US law?", a: "They pass the Howey Test - buyers expect profits from a centralized team's efforts", wrong: ["The SEC automatically classifies every digital token asset as a regulated investment security", "Any token actively traded on a licensed cryptocurrency exchange is legally classified as a security", "Only tokens with market caps exceeding one billion dollars are large enough to formally qualify as securities"] },
         { q: "What is \"VC token dumping\" in the altcoin market?", a: "VCs invest early at a discount, then sell their tokens on retail investors at launch", wrong: ["VCs donate their early-discounted token allocations to nonprofit charitable organizations after launch", "VCs permanently lock their allocated tokens inside smart contracts to demonstrate long-term commitment", "VCs convert their discounted token positions into grants that fund open-source protocol development"] },
         { q: "Why do Bitcoiners argue that \"decentralized governance tokens\" are an oxymoron?", a: "Token voting concentrates power with whales and VCs, recreating inequality", wrong: ["Governance tokens are far too technically complex to implement secure on-chain voting", "Bitcoin already uses internal governance tokens to coordinate votes on protocol upgrades", "Governance tokens have been declared illegal financial instruments in most global jurisdictions"] },
         { q: "What key evidence do Bitcoiners cite about Ethereum's centralization?", a: "A massive premine to insiders, repeated monetary policy changes, and known leadership", wrong: ["Ethereum runs on a centralized server cluster secretly managed by Vitalik Buterin and his core team", "Ethereum transactions require explicit approval from government financial regulators before confirming", "Ethereum currently has far fewer active global nodes than a typical mid-sized enterprise cloud database"] },
         { q: "How was Ethereum's initial token supply structured at its 2014 crowdsale?", a: "About 72 million ETH were created at launch: 60 million sold in the crowdsale and about 12 million kept for early contributors and the foundation", wrong: ["All 72 million ETH were sold in a fully public fair launch with zero allocation reserved for the founding team or investors", "Roughly 20 million ETH were pre-mined with the remainder distributed through a public sale open to any retail investor globally", "100 million ETH were created and divided equally: one third to founders, one third to an R&D reserve, one third to the public"] },
-        { q: "What does research reveal about the infrastructure running Ethereum's validator nodes?", a: "About 61% of Ethereum nodes run in cloud data centers; AWS alone hosts roughly 25% making centralization a severe concern", wrong: ["Only about 15% of Ethereum nodes run in the cloud; the vast majority are home validators run by individual stakers globally", "Nearly 95% of Ethereum nodes run on dedicated bare-metal servers; cloud hosting is actively discouraged by the foundation", "Roughly 40% of nodes are cloud-hosted, a level considered acceptable within Ethereum's published decentralization targets"] },
-        { q: "What action did Ethereum take after the DAO hack in 2016, and what principle did it violate?", a: "Ethereum rolled back its blockchain to reverse the hack, proving its \"code is law\" and immutability claims were overrideable", wrong: ["Ethereum implemented a smart contract patch to freeze hacker funds without altering any already-confirmed on-chain state", "Ethereum hard forked to add new security rules but preserved all historical transactions, maintaining full ledger immutability", "Ethereum's core developers sued the attacker in Swiss court and recovered the funds without touching or altering the chain"] },
+        { q: "What action did Ethereum take after the DAO hack in 2016, and what principle did it violate?", a: "It hard forked to move the stolen funds to a recovery contract, overriding its 'code is law' claim", wrong: ["Ethereum implemented a smart contract patch to freeze hacker funds without altering any already-confirmed on-chain state", "Ethereum hard forked to add new security rules but preserved all historical transactions, maintaining full ledger immutability", "Ethereum's core developers sued the attacker in Swiss court and recovered the funds without touching or altering the chain"] },
         { q: "What are the key concerns about XRP's token distribution and Ripple's legal status?", a: "Ripple pre-created ~100 billion XRP, controls its scheduled release, and was sued by the SEC for an unregistered securities offering", wrong: ["XRP has a capped supply of 21 million tokens like Bitcoin, but Ripple Labs retains permanent veto power over all protocol upgrades", "Ripple distributed XRP through open mining but faces legal challenges because its founders hold United States banking licenses", "XRP has no maximum supply cap and Ripple can mint new tokens freely; the SEC sued over undisclosed token minting activities"] },
         { q: "What is notable about Solana's track record of network availability since its mainnet launch?", a: "It has had several major outages, including one in September 2021 that lasted about 17 hours", wrong: ["Solana has maintained a perfect uptime record since launch thanks to its Proof-of-History consensus and strong validator incentives", "Solana experienced one brief 2-hour outage in 2021 that was rapidly resolved via a coordinated validator restart procedure", "Solana's network undergoes scheduled maintenance windows twice per year, which critics sometimes mischaracterize as full outages"] },
         { q: "Why can't a competing cryptocurrency simply copy Bitcoin's open-source code and achieve equivalent security and value?", a: "Code is easily copied but network effects are not: Bitcoin's liquidity, hashrate security, deep trust, and developer talent are irreplaceable", wrong: ["Bitcoin's source code is proprietary and legally protected under copyright law, making direct copying a violation of intellectual property", "Bitcoin's cryptographic algorithms are patented by the Satoshi Nakamoto estate, preventing any fork from using SHA-256 legitimately", "Bitcoin's code can be copied but all resulting forks must share the original UTXO set, preventing any fork from bootstrapping independently"] },
-        { q: "What has happened to nearly all altcoins throughout Bitcoin's history when evaluated in BTC-denominated terms?", a: "Over 99% of altcoins ever launched have declined toward zero when priced against Bitcoin, regardless of their initial hype cycles", wrong: ["About 50% of altcoins outperform Bitcoin over five-year windows; the rest decline, making broad diversification a rational strategy", "Altcoins have collectively outperformed Bitcoin since 2017 on a volume-weighted basis when adjusted for total market capitalization", "Roughly 30% of altcoins launched before 2018 still trade above their original ICO price when measured in BTC-denominated terms"] },
         { q: "What happened to TradeLens, the shipping blockchain built by IBM and Maersk?", a: "It was shut down in 2023 after failing to win enough industry adoption", wrong: ["It became the main settlement layer for global container shipping", "It was merged into the Lightning Network to settle freight payments", "It was sold to a central bank and relaunched as a national CBDC"] },
         { q: "What makes Bitcoin's origin uniquely different from every other major cryptocurrency ever launched?", a: "Bitcoin has an \"immaculate conception\": no founder enrichment, no premine, no ICO, and an anonymous creator who then disappeared", wrong: ["Bitcoin is unique because its consensus rules have never changed since genesis; no other network has achieved this full stability", "Bitcoin's origin is unique because it was launched by a publicly known academic team who donated all profits back to a foundation", "Bitcoin is the only cryptocurrency launched before 2015 that still runs its original completely unmodified consensus algorithm"] },
         { q: "Why does launching a new Proof-of-Work coin present a fundamental and unavoidable security problem?", a: "Any new PoW chain starts with near-zero hashrate, meaning an attacker with modest hardware could 51% attack it from day one", wrong: ["New PoW coins are insecure because ASIC manufacturers refuse to supply hardware to chains below the 1 EH/s threshold hashrate", "New PoW chains are vulnerable because they must use Bitcoin's SHA-256 algorithm, enabling cheap merged mining attack exploits", "Launching a new PoW coin requires regulatory approval in most countries, creating legal barriers that deter legitimate honest miners"] }
@@ -634,15 +747,19 @@ const QUESTION_BANK = {
         { q: "Bitcoin's scripting language has supported smart contracts:", a: "Since the beginning - Bitcoin always had them", wrong: ["Only after the Taproot soft fork was activated on the network in late 2021", "Only after SegWit was activated and deployed on the main Bitcoin network in 2017", "Never - Bitcoin's intentional design explicitly prohibits all smart contract logic"] },
         { q: "OP_RETURN is used in Bitcoin to:", a: "Embed small amounts of data in transactions", wrong: ["Automatically return unspent Bitcoin change back to the original sending address", "Cancel or reverse pending unconfirmed transactions waiting in the mempool queue", "Accelerate block confirmation times for high-fee-rate priority Bitcoin transactions"] },
         { q: "What is Bitcoin\\'s native scripting language called?", a: "Bitcoin Script", wrong: ["Solidity Script", "Python Script", "EVM Bytecode"] },
-        { q: "What does OP_RETURN allow users to do on Bitcoin?", a: "Embed up to 80 bytes of arbitrary data in a transaction", wrong: ["Execute Ethereum-style Turing-complete smart contract logic directly on-chain", "Alter or update a Bitcoin transaction's output amounts after it was broadcast", "Issue and distribute new Bitcoin-backed tokens or colored coin asset classes"] },
-        { q: "What are DLCs (Discreet Log Contracts) on Bitcoin?", a: "Smart contracts that settle based on external oracle data without revealing details", wrong: ["Encrypted private key backups distributed across transaction log files for disaster recovery", "Special developer debugging tools that trace and profile contract execution steps on testnet", "Decentralized peer-to-peer lending agreements that execute natively on the Ethereum blockchain"] }
+        { q: "What does OP_RETURN allow users to do on Bitcoin?", a: "Embed a small amount of arbitrary data in an output that can never be spent", wrong: ["Execute Ethereum-style Turing-complete smart contract logic directly on-chain", "Alter or update a Bitcoin transaction's output amounts after it was broadcast", "Issue and distribute new Bitcoin-backed tokens or colored coin asset classes"] },
+        { q: "What are DLCs (Discreet Log Contracts) on Bitcoin?", a: "Smart contracts that settle based on external oracle data without revealing details", wrong: ["Encrypted private key backups distributed across transaction log files for disaster recovery", "Special developer debugging tools that trace and profile contract execution steps on testnet", "Decentralized peer-to-peer lending agreements that execute natively on the Ethereum blockchain"] },
+        { q: "Which simple smart contract has Bitcoin supported from early on?", a: "Multisignature spending", wrong: ["On-chain token swaps", "Automated lending pools", "Turing-complete apps"] },
+        { q: "What is a Bitcoin escrow contract?", a: "A 2-of-3 multisig with a neutral third party", wrong: ["A bank holding coins on your behalf", "Coins locked until the price rises", "A token issued by an exchange"] }
     ],
     "chaumian-mints": [
         { q: "Cashu is an implementation of:", a: "Chaumian ecash on Bitcoin/Lightning", wrong: ["An independent proof-of-work blockchain", "An Ethereum-based altcoin token protocol", "A memory-hard Bitcoin mining algorithm"] },
         { q: "Who invented the blind signature technology used in Chaumian eCash?", a: "David Chaum in 1982", wrong: ["Satoshi Nakamoto in 2008", "Adam Back in 1997", "Hal Finney in 2004"] },
         { q: "What modern Bitcoin layer implements Chaumian eCash for minting privacy-preserving tokens?", a: "Cashu and Fedimint protocols", wrong: ["The Lightning Network layer", "The Liquid sidechain network", "Ethereum's ERC-20 token system"] },
         { q: "Cashu is:", a: "An ecash protocol built on Bitcoin using Chaumian blind signatures", wrong: ["A competing proof-of-stake cryptocurrency designed to challenge Bitcoin's role in payments", "A hardware wallet manufacturer that specializes in cold-storage security for Bitcoin holders", "A type of open-source Bitcoin mining pool software used to coordinate distributed hashrate"] },
-        { q: "What are \"blind signatures\" in ecash?", a: "The mint signs tokens without knowing which user they belong to", wrong: ["Signatures that automatically expire and become cryptographically invalid after exactly 24 hours", "A technique for signing blockchain transactions without needing the user's own private key", "Cryptographic proofs that can only be verified and validated by government-approved authorities"] }
+        { q: "What are \"blind signatures\" in ecash?", a: "The mint signs tokens without knowing which user they belong to", wrong: ["Signatures that automatically expire and become cryptographically invalid after exactly 24 hours", "A technique for signing blockchain transactions without needing the user's own private key", "Cryptographic proofs that can only be verified and validated by government-approved authorities"] },
+        { q: "What must users of a Chaumian ecash mint trust?", a: "That the mint won't run off with the bitcoin", wrong: ["That miners will confirm each token", "That every token can be traced", "That the mint knows who they are"] },
+        { q: "What is a main privacy benefit of Chaumian ecash?", a: "The mint can't see who pays whom", wrong: ["Payments are all recorded on-chain", "Every user is verified with ID", "Fees are always zero"] }
     ],
     "swag-merch": [
         { q: "BTCAccepted.org helps you find:", a: "Businesses that accept Bitcoin payments", wrong: ["Bitcoin mining pools and hashrate marketplaces", "Lightning node operators and payment routing hubs", "Altcoin and stablecoin spot exchange platforms"] },
@@ -655,25 +772,26 @@ const QUESTION_BANK = {
         { q: "PPQ.ai lets you use AI models and pay with:", a: "Bitcoin per prompt - no subscription needed", wrong: ["Monthly recurring credit card subscription billing", "Ethereum gas fees via a MetaMask browser extension", "Free access to models supported by targeted display ads"] },
         { q: "Angor is a platform for:", a: "Non-custodial Bitcoin crowdfunding", wrong: ["Hosted cloud Bitcoin mining pool services", "On-chain coin mixing for transaction privacy", "Consumer-grade cold-storage hardware wallet sales"] },
         { q: "What website provides real-time visualization of the Bitcoin mempool?", a: "mempool.space", wrong: ["blockchain.com", "coinmarketcap.com", "bitcoincharts.com"] },
-        { q: "What full node implementation is the most widely used for running Bitcoin?", a: "Bitcoin Core", wrong: ["Bitcoin Cash", "Ethereum Classic", "Ripple Node"] }
+        { q: "What full node implementation is the most widely used for running Bitcoin?", a: "Bitcoin Core", wrong: ["Bitcoin Cash", "Ethereum Classic", "Ripple Node"] },
+        { q: "What is a block explorer?", a: "A website for looking up blocks and transactions", wrong: ["A wallet for storing your private keys", "A dashboard for running a mining pool", "An app for running a Lightning node"] },
+        { q: "What is BTCPay Server?", a: "Free, self-hosted software for accepting bitcoin", wrong: ["A custodial exchange for buying bitcoin", "A large Bitcoin mining pool", "A hardware wallet brand"] }
     ],
     "games": [
         { q: "Timechain Arcade offers:", a: "Free Bitcoin-themed video games", wrong: ["Bitcoin cloud mining rental services", "Automated crypto portfolio trading tools", "Plug-and-play Bitcoin hardware wallet devices"] },
         { q: "CanYouBeatBitcoin.com is:", a: "An investing simulator comparing your picks to Bitcoin", wrong: ["A live mining difficulty recalculation tool for professional Bitcoin miners", "A self-custodial Bitcoin and Lightning Network mobile wallet application", "An automated algorithmic trading bot for Bitcoin and altcoin spot markets"] },
         { q: "What type of Bitcoin games reward players with satoshis?", a: "Play-to-earn Lightning games", wrong: ["Casino-style Bitcoin gambling sites", "Console role-playing video games", "Free mobile games monetized by banner ads"] },
-        { q: "What popular Bitcoin trivia app lets users earn sats for answering questions?", a: "THNDR Games (like Bitcoin Bounce, Bitcoin Bay)", wrong: ["Fortnite (which added sats reward drops in a 2022 seasonal battle pass)", "Candy Crush Saga (which partnered with Lightning Network to pay out winners)", "Minecraft (which features a Lightning sats plugin for Bitcoin-paying servers)"] },
+        { q: "Which game studio makes mobile games that pay players in sats?", a: "THNDR Games", wrong: ["Epic Games", "Rovio", "Supercell"] },
         { q: "What is Zebedee known for in the Bitcoin gaming space?", a: "A platform enabling Lightning payments in games", wrong: ["A producer of specialized ASIC Bitcoin mining hardware rigs", "A centralized altcoin and stablecoin spot exchange platform", "An Ethereum NFT marketplace for trading in-game digital collectibles"] }
     ],
     "difficulty-adjustment": [
         { q: "How often does Bitcoin's difficulty adjustment occur?", a: "Every 2,016 blocks (approximately 2 weeks)", wrong: ["Every 1,008 blocks (approximately 1 week)", "Every 4,032 blocks (approximately 1 month)", "Every 144 blocks (approximately 1 day)"] },
         { q: "What does the difficulty adjustment ensure?", a: "Blocks are found roughly every 10 minutes regardless of hash power changes", wrong: ["Transaction fees stay constant regardless of how many transactions fill each block", "Mining rewards automatically increase whenever total network hash rate grows", "Block size scales automatically in response to changes in total hash power"] },
-        { q: "Bitcoin's difficulty adjusts every:", a: "2,016 blocks (roughly every 2 weeks)", wrong: ["Every single block as defined by Bitcoin consensus rules enforced by all full nodes", "Once per year as defined by Bitcoin consensus rules enforced by all full nodes", "Every 210,000 blocks (at each halving)"] },
+        { q: "Bitcoin's difficulty adjusts every:", a: "2,016 blocks (roughly every 2 weeks)", wrong: ["Every single block", "Once per year", "Every 210,000 blocks (at each halving)"] },
         { q: "If miners leave the network, difficulty adjustment:", a: "Lowers the difficulty so blocks are found at the target rate", wrong: ["Increases difficulty so remaining miners must work harder to find blocks", "Has no effect, as blocks simply take longer to find each time", "Automatically doubles the block subsidy to lure miners back"] },
         { q: "The target time between Bitcoin blocks is approximately:", a: "10 minutes", wrong: ["5 minutes", "60 minutes", "30 seconds"] },
-        { q: "What algorithm does Bitcoin use for difficulty adjustment?", a: "Direct calculation based on actual vs target time", wrong: ["PID controller algorithm with feedback loops", "Neural network prediction of future hash rate", "Moving average of recent hash rate samples as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What algorithm does Bitcoin use for difficulty adjustment?", a: "Direct calculation based on actual vs target time", wrong: ["PID controller algorithm with feedback loops", "Neural network prediction of future hash rate", "Moving average of recent hash rate samples"] },
         { q: "How many blocks is the difficulty retarget period?", a: "2,016 blocks", wrong: ["1,008 blocks", "4,032 blocks", "10,080 blocks"] },
-        { q: "What causes hash rate oscillation between mining pools?", a: "Miners chasing short-term luck variance", wrong: ["Scheduled Bitcoin Core software update cycles", "Daily difficulty adjustment recalculations", "Network communication delays between nodes"] },
-        { q: "What variance measure describes pool mining luck?", a: "Statistical variance around expected block discovery", wrong: ["Fixed reward percentage distributed to miners as defined by Bitcoin consensus rules enforced by all full nodes", "Difficulty share ratio across pool participants", "Network propagation delay between peer nodes as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What variance measure describes pool mining luck?", a: "Statistical variance around expected block discovery", wrong: ["Fixed reward percentage distributed to miners", "Difficulty share ratio across pool participants", "Network propagation delay between peer nodes"] },
         { q: "How long does a difficulty epoch typically last?", a: "Approximately 2 weeks", wrong: ["Exactly seven days long", "Approximately one month", "Approximately four days"] }
     ],
     "nostr": [
@@ -681,14 +799,19 @@ const QUESTION_BANK = {
         { q: "What makes Nostr unique from typical social media?", a: "Your identity is uncensorable and no single entity controls the platform", wrong: ["It automatically pays users in Bitcoin proportional to the engagement they receive", "It functions exclusively on mobile devices with no desktop interface available", "It requires government-issued identity verification before any content can be published"] },
         { q: "What is a NIP in the Nostr ecosystem?", a: "A Nostr Implementation Possibility - a protocol specification for how clients and relays behave", wrong: ["A Nostr Identity Protocol mapping public keys to verified human-readable display names", "A standardised end-to-end encryption layer that secures private messages between Nostr users", "A subscription fee structure charged by premium relay operators for publishing user events"] },
         { q: "Nostr uses cryptographic keys to:", a: "Allow users to own their identity without a central authority", wrong: ["Earn new coins by mining blocks on the Nostr blockchain ledger", "Encrypt all relay messages so that only the sender can read them", "Create verifiable smart contracts between any two Nostr users"] },
-        { q: "How is Nostr connected to Bitcoin?", a: "Many clients integrate Lightning for tips and payments", wrong: ["Nostr events are written directly into Bitcoin blocks", "You must own some Bitcoin to create a Nostr account", "Nostr relays help verify Bitcoin transactions as well"] }
+        { q: "How is Nostr connected to Bitcoin?", a: "Many clients integrate Lightning for tips and payments", wrong: ["Nostr events are written directly into Bitcoin blocks", "You must own some Bitcoin to create a Nostr account", "Nostr relays help verify Bitcoin transactions as well"] },
+        { q: "What is an npub in Nostr?", a: "Your public key, shared like a username", wrong: ["Your private key for signing posts", "The address of a paid relay", "A Lightning invoice for tips"] },
+        { q: "What is an nsec in Nostr?", a: "Your secret private key", wrong: ["Your public display name", "The address of a relay", "A public note you posted"] },
+        { q: "What is a zap on Nostr?", a: "A Lightning tip attached to a post", wrong: ["A deleted post", "A ban from a relay", "A repost to every relay"] }
     ],
     "network_effects": [
         { q: "Bitcoin's network effect means:", a: "Each new user increases the value and utility for all existing users", wrong: ["The internet gets faster and more resilient as each new node joins", "Mining gets easier and cheaper for all participants as the network expands", "Transaction fees trend toward zero as competition between miners increases"] },
         { q: "Why is Bitcoin's network effect considered a strong moat?", a: "It creates a self-reinforcing cycle of liquidity, security, and adoption that competitors cannot easily replicate", wrong: ["Because international patents protect Bitcoin, preventing competitors from replicating its fundamental structure", "Because government policy explicitly protects Bitcoin's market position against all competing cryptocurrency networks", "Because Bitcoin uses proprietary encryption that makes it impossible for any competitor to successfully fork its code"] },
-        { q: "What economic principle explains Bitcoin\\'s value increasing as more people use it?", a: "Metcalfe\\'s Law - network value proportional to connected users squared", wrong: ["Moore\\'s Law, as specified in the original Bitcoin whitepaper released in 2008", "Murphy\\'s Law, as specified in the original Bitcoin whitepaper released in 2008", "Pareto Principle, as specified in the original Bitcoin whitepaper released in 2008"] },
+        { q: "What economic principle explains Bitcoin\\'s value increasing as more people use it?", a: "Metcalfe\\'s Law - network value proportional to connected users squared", wrong: ["Moore's Law - computer chips double in power every two years", "Murphy's Law - anything that can go wrong will go wrong", "Pareto Principle - 80% of results come from 20% of causes"] },
         { q: "Metcalfe's Law applied to Bitcoin suggests:", a: "Its value grows proportionally to the square of its users", wrong: ["The price will always increase linearly with total users", "Only the first users receive any real financial benefit", "Network effects only apply to social media platforms"] },
-        { q: "What is the flywheel effect in Bitcoin adoption?", a: "More users attract more developers, merchants, and infrastructure, which attracts even more users", wrong: ["Mining becomes progressively easier as each additional user contributes hash power to the network", "Transaction fees steadily fall toward zero as more miners and users compete within the growing network", "Bitcoin's price always rises directly whenever more users create wallets and start transacting"] }
+        { q: "What is the flywheel effect in Bitcoin adoption?", a: "More users attract more developers, merchants, and infrastructure, which attracts even more users", wrong: ["Mining becomes progressively easier as each additional user contributes hash power to the network", "Transaction fees steadily fall toward zero as more miners and users compete within the growing network", "Bitcoin's price always rises directly whenever more users create wallets and start transacting"] },
+        { q: "Why does deeper liquidity strengthen a money's network effect?", a: "Large trades move the price less", wrong: ["Fees go up for everyone", "Blocks get bigger", "Mining gets easier"] },
+        { q: "What is a Schelling point in the context of money?", a: "A natural default people pick without coordinating", wrong: ["A price target set by central banks", "The block height of the next halving", "A mining difficulty milestone"] }
     ],
     "governance": [
         { q: "Bitcoin governance is best described as:", a: "Rough consensus among users, developers, miners, and node operators", wrong: ["A chief executive officer at the Bitcoin Foundation makes all key decisions", "Miners vote on all proposed protocol changes and their votes are binding", "A central Bitcoin Foundation sets and enforces all protocol-level rules"] },
@@ -697,7 +820,7 @@ const QUESTION_BANK = {
         { q: "How is Bitcoin governed?", a: "Through rough consensus among users, developers, miners, and node operators", wrong: ["By a board of directors at the official Bitcoin Foundation headquarters", "Through proxy shareholder voting, similar to how a public corporation operates", "By whoever owns the most Bitcoin, as majority ownership grants protocol rights"] },
         { q: "A BIP (Bitcoin Improvement Proposal) is:", a: "A formal document proposing changes to Bitcoin's protocol or processes", wrong: ["A mandatory update which all full nodes must install to remain in consensus", "A formal financial investment in Bitcoin's ongoing core protocol development", "A bug report submitted to the Bitcoin Core support team for urgent review"] },
         { q: "Who can submit a Bitcoin Improvement Proposal (BIP)?", a: "Anyone in the Bitcoin community", wrong: ["Only Bitcoin Core maintainers", "Only miners with enough hash rate", "Only officially registered developers"] },
-        { q: "What activation method does BIP 9 use?", a: "Miner signaling with version bits during a defined window", wrong: ["Node operators vote directly without miner input as defined by Bitcoin consensus rules enforced by all full nodes", "Core developers set a flag day with no miner input as defined by Bitcoin consensus rules enforced by all full nodes", "Miners and the SEC jointly approve the activation as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What activation method does BIP 9 use?", a: "Miner signaling with version bits during a defined window", wrong: ["Node operators vote directly without miner input", "Core developers set a flag day with no miner input", "Miners and the SEC jointly approve the activation"] },
         { q: "BIP 8 improves on BIP 9 by adding what option?", a: "A \"lock-in on timeout\" (LOT=true) that forces activation even without miner majority", wrong: ["A mandatory 95% node upgrade threshold that must be met before version bit signaling", "An emergency pause mechanism letting any single mining pool block the activation", "A two-thirds supermajority developer vote required before version bit signaling begins"] },
         { q: "What does UASF stand for?", a: "User-Activated Soft Fork", wrong: ["Unified Active Soft Fork", "Universal Auto Soft Fork", "User Approval Soft Fork"] },
         { q: "What was Speedy Trial used for in Bitcoin?", a: "Taproot activation with a shortened signaling period", wrong: ["SegWit activation with extended miner coordination", "Lightning Network deployment across mainnet nodes", "Difficulty adjustment algorithm changes and updates"] }
@@ -707,21 +830,24 @@ const QUESTION_BANK = {
         { q: "Alex Gladstein advocates for Bitcoin because:", a: "It empowers people living under authoritarian regimes with financial freedom", wrong: ["It makes buying stocks much easier for everyday investors in wealthy nations", "It replaces the need for traditional banks for all citizens in wealthy countries", "It was specifically designed as a protest instrument against monetary systems"] },
         { q: "How has Bitcoin helped activists in authoritarian regimes?", a: "By enabling uncensorable fundraising and protecting wealth from seizure", wrong: ["By hiding their identity completely and anonymizing all transactions", "By earning guaranteed interest through Bitcoin-integrated savings accounts", "By creating new digital currencies that circumvent government monetary controls"] },
         { q: "How does Bitcoin help people under authoritarian regimes?", a: "It provides censorship-resistant money that governments cannot freeze", wrong: ["It automatically reports suspicious transactions to financial authorities", "It requires government-issued identity verification before any transaction", "It only functions correctly in stable democratic countries worldwide"] },
-        { q: "Alex Gladstein of the Human Rights Foundation argues that:", a: "Bitcoin is the most important tool for financial freedom globally", wrong: ["Only wealthy developed nations can meaningfully benefit from Bitcoin", "Bitcoin should be controlled by established human rights organizations", "Proof of Stake is better for human rights than Proof of Work"] }
+        { q: "Alex Gladstein of the Human Rights Foundation argues that:", a: "Bitcoin is the most important tool for financial freedom globally", wrong: ["Only wealthy developed nations can meaningfully benefit from Bitcoin", "Bitcoin should be controlled by established human rights organizations", "Proof of Stake is better for human rights than Proof of Work"] },
+        { q: "Which organization runs the Oslo Freedom Forum?", a: "The Human Rights Foundation", wrong: ["Amnesty International", "The United Nations", "The Bitcoin Foundation"] },
+        { q: "Why does censorship resistance matter for activists?", a: "No company can block their donations", wrong: ["It makes their coins grow faster", "It lets them print their own money", "It hides their name from friends"] }
     ],
     "market_cap": [
         { q: "Bitcoin's market cap is calculated by:", a: "Current price multiplied by total coins in circulation", wrong: ["Total daily transaction volume across all global exchanges", "Number of active wallets times their average Bitcoin balance", "Total mining revenue multiplied by the current block height"] },
         { q: "Why can Bitcoin's market cap potentially exceed gold's?", a: "Bitcoin is more portable, divisible, verifiable, and scarce than gold", wrong: ["Bitcoin transactions are faster and carry lower fees than physical gold trading", "Bitcoin is backed by a global reserve fund that guarantees its long-term value", "Bitcoin's mining process ensures a steady new supply making it superior to gold"] },
         { q: "What metric compares Bitcoin\\'s market value to all other cryptocurrencies combined?", a: "Bitcoin Dominance Index", wrong: ["Crypto Dominance Score", "Digital Asset Share Index", "Total Market Value Ratio"] },
-        { q: "Bitcoin's market capitalization represents:", a: "The total value of all existing Bitcoin at the current price", wrong: ["The maximum number of Bitcoin coins that will ever be created by mining", "The total amount of money spent on Bitcoin mining hardware globally", "The sum of all Bitcoin transactions recorded on the blockchain annually"] },
-        { q: "If Bitcoin captured gold's market cap, each coin would be worth approximately:", a: "Over $1 million a coin", wrong: ["Around $100,000", "Close to $200,000", "Up to $50,000"], timeSensitive: true }
+        { q: "Bitcoin's market capitalization represents:", a: "The total value of all existing Bitcoin at the current price", wrong: ["The maximum number of Bitcoin coins that will ever be created by mining", "The total amount of money spent on Bitcoin mining hardware globally", "The sum of all Bitcoin transactions recorded on the blockchain annually"] }
     ],
     "the_future": [
         { q: "What hypothetical event do Bitcoiners call \"hyperbitcoinization\"?", a: "A voluntary tipping point where Bitcoin displaces fiat as the world's dominant money", wrong: ["A coordinated government transition where nations simultaneously adopt a Bitcoin standard", "A planned protocol upgrade that makes Bitcoin the only globally compatible payment rail", "A forced redenomination where central banks exchange fiat reserves for Bitcoin at par"] },
         { q: "Bitcoin is described as 'generational wealth' because:", a: "Its fixed supply and growing adoption may increase its value over decades", wrong: ["Only family members can legally inherit and access a deceased holder's Bitcoin wallet", "Bitcoin wallets automatically expire and reset to zero after 25 years of inactivity", "Central banks officially guarantee Bitcoin's face value for 100 years as a reserve asset"] },
         { q: "What is the \"digital scarcity\" argument for Bitcoin's long-term value?", a: "Unlike any prior asset, Bitcoin's supply cap is enforced by math rather than human institutions", wrong: ["Unlike gold, Bitcoin's scarcity is irrelevant because its supply can be subdivided without any limit", "Bitcoin's value derives from a government-backed reserve fund, similar to how gold underpins fiat money", "Since digital files can always be perfectly copied, Bitcoin cannot achieve true or lasting economic scarcity"] },
         { q: "What happens when the last Bitcoin is mined (~2140)?", a: "Miners will be compensated solely through transaction fees", wrong: ["The Bitcoin network will gradually shut down due to the complete absence of block rewards", "A governance vote will unlock and release an additional 21 million coins for continued mining", "Mining rigs will continue to process transactions but miners will receive absolutely no compensation"] },
-        { q: "Who coined the term \"hyperbitcoinization\"?", a: "Daniel Krawisz in a 2014 Nakamoto Institute essay", wrong: ["Satoshi Nakamoto in the original 2008 Bitcoin whitepaper published online", "Michael Saylor during a widely viewed 2020 MicroStrategy investor presentation", "Andreas Antonopoulos in his widely read book Mastering Bitcoin second edition"] }
+        { q: "Who coined the term \"hyperbitcoinization\"?", a: "Daniel Krawisz in a 2014 Nakamoto Institute essay", wrong: ["Satoshi Nakamoto in the original 2008 Bitcoin whitepaper published online", "Michael Saylor during a widely viewed 2020 MicroStrategy investor presentation", "Andreas Antonopoulos in his widely read book Mastering Bitcoin second edition"] },
+        { q: "After the 2028 halving, what will the block subsidy be?", a: "1.5625 BTC", wrong: ["3.125 BTC", "0.78125 BTC", "6.25 BTC"] },
+        { q: "OP_CTV and OP_CAT are both part of which family of upgrade ideas?", a: "Covenants", wrong: ["Bigger blocks", "Proof of stake", "Tail emission"] }
     ],
     "orange-pilling": [
         { q: "'Orange-pilling' someone means:", a: "Convincing them to understand and adopt Bitcoin", wrong: ["Selling them a diversified portfolio of altcoin investments", "Sending them a small amount of free Bitcoin directly to their wallet", "Registering them for an account on a centralized cryptocurrency exchange"] },
@@ -733,7 +859,7 @@ const QUESTION_BANK = {
         { q: "What is \"progressive disclosure\" when introducing someone to Bitcoin?", a: "Starting with simple concepts they care about, then going deeper", wrong: ["Showing them Bitcoin's full transaction history from genesis", "Revealing your entire Bitcoin portfolio to build their trust", "Disclosing all of Bitcoin's technical flaws upfront to seem honest"] },
         { q: "When orange-pilling family members, what is generally the most effective approach?", a: "Focus on what they care about - savings, retirement, their future", wrong: ["Send them a lengthy three-hour technical podcast covering Bitcoin mining and cryptographic hashing", "Purchase Bitcoin on their behalf without asking first and present it as a surprise financial gift", "Bring the topic up at every family gathering until they eventually agree with your position on Bitcoin"] },
         { q: "What is one of the biggest mistakes people make when trying to orange-pill someone?", a: "Information overload - dumping too much detail at once", wrong: ["Being too patient and waiting for them to ask questions", "Starting with how Bitcoin helps people in other countries", "Recommending they read a book about the history of money"] },
-        { q: "Which book is widely considered the best starting point for orange-pilling someone interested in economics and sound money?", a: "The Bitcoin Standard by Saifedean Ammous", wrong: ["Mastering Bitcoin by Andreas Antonopoulos", "Programming Bitcoin by Jimmy Song as defined by Bitcoin consensus rules enforced by all full nodes", "The Blocksize War by Jonathan Bier as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "Which book is widely considered the best starting point for orange-pilling someone interested in economics and sound money?", a: "The Bitcoin Standard by Saifedean Ammous", wrong: ["Mastering Bitcoin by Andreas Antonopoulos", "Programming Bitcoin by Jimmy Song", "The Blocksize War by Jonathan Bier"] }
     ],
     "maximalism": [
         { q: "Bitcoin maximalism is the belief that:", a: "Bitcoin is the only cryptocurrency that truly matters as sound money", wrong: ["You should invest your entire net worth in Bitcoin at every available opportunity", "Bitcoin's technology should completely replace the entire global financial infrastructure", "Bitcoin was specifically designed to be used exclusively by professional software developers"] },
@@ -752,28 +878,35 @@ const QUESTION_BANK = {
         { q: "Contributing to Bitcoin open source requires:", a: "Anyone can propose changes - no permission needed", wrong: ["A formal computer science degree from an accredited and recognized university", "Official written approval submitted to and granted by the Bitcoin Foundation", "A paid annual developer license issued by the Bitcoin Core organization"] },
         { q: "Who is considered Bitcoin\\'s lead maintainer as of recent years?", a: "There is no formal leader; Bitcoin Core has multiple maintainers", wrong: ["Satoshi Nakamoto, who continues to guide development quietly under an anonymous pseudonym", "Vitalik Buterin, who oversees several major blockchain codebases including Bitcoin Core", "Elon Musk, whose vocal public support grants him widely recognized informal authority over Bitcoin"] },
         { q: "What organization has historically funded Bitcoin Core development?", a: "MIT Digital Currency Initiative, Chaincode Labs, Brink, Spiral", wrong: ["World Bank and United Nations joint digital finance development division", "Federal Reserve's fintech research and digital payment systems innovation unit", "Goldman Sachs and JPMorgan's jointly managed cryptocurrency development fund"] },
-        { q: "Which version control system hosts Bitcoin Core's source code?", a: "Git", wrong: ["SVN", "Mercurial", "Bazaar"] }
+        { q: "Which version control system hosts Bitcoin Core's source code?", a: "Git", wrong: ["SVN", "Mercurial", "Bazaar"] },
+        { q: "Pieter Wuille co-authored which two major Bitcoin upgrades?", a: "SegWit and Taproot", wrong: ["Lightning and Liquid", "Ordinals and BRC-20", "Bitcoin Cash and BSV"] },
+        { q: "OpenSats and Brink both:", a: "Fund open-source Bitcoin developers", wrong: ["Run large Bitcoin mining pools", "Sell Bitcoin hardware wallets", "Operate Bitcoin exchanges"] }
     ],
     "ham_radio": [
         { q: "Bitcoin transactions can be sent via ham radio, which means:", a: "Bitcoin can work without an internet connection", wrong: ["Bitcoin nodes require a dedicated satellite dish to receive block data", "Only licensed Bitcoin miners are permitted to broadcast transactions by radio", "Transactions sent over radio waves are processed entirely without any network fee"] },
         { q: "How can Bitcoin transactions be sent without internet?", a: "Via ham radio operators broadcasting signed transactions", wrong: ["Via physical mail containing paper-printed encrypted transaction codes", "Via standard telephone voice calls encoded with audio signal sequences", "Via satellite television broadcasts restricted to licensed subscriber dishes"] },
-        { q: "What mesh network protocol has been used to broadcast Bitcoin transactions?", a: "Blockstream Satellite and goTenna mesh networks", wrong: ["Standard Bluetooth Classic radio frequency mesh protocol", "Near-field NFC contactless payment relay broadcast system", "Zigbee low-power home automation wireless mesh network"] },
-        { q: "What is the benefit of Bitcoin over ham radio?", a: "Censorship resistance even when governments shut down internet", wrong: ["Significantly faster data transmission speeds than standard fiber optic connections", "Much lower Bitcoin transaction fees compared to routing through normal internet relays", "Superior performance when transferring large data files over very long geographic distances"] },
-        { q: "Who demonstrated sending Bitcoin via ham radio in 2019?", a: "Rodolfo Novak co-founder of Coinkite", wrong: ["Andreas Antonopoulos Bitcoin educator", "Nick Szabo creator of the Bit Gold idea", "Adam Back CEO of Blockstream company"] }
+        { q: "Which two projects have been used to send Bitcoin data without regular internet access?", a: "Blockstream Satellite and goTenna mesh networks", wrong: ["Standard Bluetooth Classic radio frequency mesh protocol", "Near-field NFC contactless payment relay broadcast system", "Zigbee low-power home automation wireless mesh network"] },
+        { q: "What is the benefit of sending Bitcoin over ham radio?", a: "Censorship resistance even when governments shut down internet", wrong: ["Significantly faster data transmission speeds than standard fiber optic connections", "Much lower Bitcoin transaction fees compared to routing through normal internet relays", "Superior performance when transferring large data files over very long geographic distances"] },
+        { q: "Who demonstrated sending Bitcoin via ham radio in 2019?", a: "Rodolfo Novak co-founder of Coinkite", wrong: ["Andreas Antonopoulos Bitcoin educator", "Nick Szabo creator of the Bit Gold idea", "Adam Back CEO of Blockstream company"] },
+        { q: "What do you need to transmit on ham radio bands in most countries?", a: "An amateur radio license", wrong: ["A Bitcoin full node", "A bank account", "A Lightning channel"] },
+        { q: "Why are Bitcoin transactions sent over US ham radio signed but not encrypted?", a: "Amateur radio rules ban encrypting messages", wrong: ["Radios can't send numbers or letters", "Bitcoin data is far too large to encrypt", "Satellites block encrypted signals"] }
     ],
     "lightning_node": [
         { q: "Running a Lightning node allows you to:", a: "Route payments and earn fees while supporting the network", wrong: ["Increase your hashrate and earn larger Bitcoin block rewards", "Generate new Bitcoin directly without needing proof-of-work", "Send anonymous transactions bypassing any network payment routing"] },
         { q: "What is a Lightning node?", a: "Software that routes payments on the Lightning Network using payment channels", wrong: ["A dedicated hardware device that plugs directly into the Bitcoin mainchain", "A specialized mining rig that processes Lightning Network computational tasks", "A centralized server that exchanges run to settle off-chain Bitcoin balances"] },
         { q: "What do node operators lock up to open payment channels?", a: "Bitcoin as liquidity for routing payments", wrong: ["Wrapped Ether tokens as collateral for channel liquidity", "Fiat currency held in a custodial bank account", "Proof-of-work computing power via mining hardware"] },
         { q: "What fee do Lightning routing nodes typically charge?", a: "Routing fees measured in milli-satoshis (very small fraction of a cent)", wrong: ["A flat percentage of one percent applied to each full transaction amount", "A fixed five dollar charge assessed on every individual Lightning payment", "No fees are allowed since all routing is provided as a free community service"] },
-        { q: "What is inbound liquidity for a Lightning node?", a: "The ability to receive payments based on funds others have locked with you", wrong: ["Funds transferred directly from your bank account into a Lightning channel", "Block rewards earned by miners that flow automatically into payment channels", "Profits generated from automated trading on a centralized exchange platform"] }
+        { q: "What is inbound liquidity for a Lightning node?", a: "The ability to receive payments based on funds others have locked with you", wrong: ["Funds transferred directly from your bank account into a Lightning channel", "Block rewards earned by miners that flow automatically into payment channels", "Profits generated from automated trading on a centralized exchange platform"] },
+        { q: "What is a Lightning node's alias?", a: "A public nickname for the node", wrong: ["The node's private key", "A channel's balance", "A fee paid to peers"] },
+        { q: "Why back up the static channel backup (SCB) file in LND?", a: "It helps recover funds if your node dies", wrong: ["It makes payments go faster", "It lowers your routing fees", "It hides your node from peers"] }
     ],
     "stablecoins": [
         { q: "Stablecoins in the Bitcoin ecosystem are typically:", a: "Tokens pegged to fiat currency values, sometimes built on Bitcoin layers", wrong: ["A special block subsidy paid to miners who meet the current difficulty target", "Bitcoin units whose price is locked by the protocol so it cannot fluctuate", "Central bank digital currencies issued by governments as a cash replacement"] },
-        { q: "What backs the majority of USDT (Tether)?", a: "Commercial paper, cash equivalents, and other reserves (historically controversial)", wrong: ["One hundred percent US Treasury bonds held in a fully audited government escrow", "Physical gold bullion stored in Swiss vaults providing full one-to-one backing", "Bitcoin held in cold storage wallets providing direct crypto-native collateral"] },
         { q: "What major risk do centralized stablecoins pose?", a: "Issuer can freeze funds or fail to maintain peg", wrong: ["Mining them requires excessive computational power", "Transaction fees make small payments impractical", "Private key loss leaves users with no recourse"] },
         { q: "What caused USDC to depeg temporarily in March 2023?", a: "Exposure to failed Silicon Valley Bank", wrong: ["A Bitcoin price drop below key support levels", "A Lightning Network critical bug was discovered", "Reports of Satoshi Nakamoto selling his coins"] },
-        { q: "Stablecoins are NOT a threat to Bitcoin because:", a: "They are centralized IOUs that can be frozen, while Bitcoin is permissionless", wrong: ["Stablecoins use the same decentralized proof-of-work technology that Bitcoin uses", "Bitcoin automatically converts into stablecoins during market crashes to protect value", "Stablecoins already have a larger total market capitalization than all Bitcoin"] }
+        { q: "Stablecoins are NOT a threat to Bitcoin because:", a: "They are centralized IOUs that can be frozen, while Bitcoin is permissionless", wrong: ["Stablecoins use the same decentralized proof-of-work technology that Bitcoin uses", "Bitcoin automatically converts into stablecoins during market crashes to protect value", "Stablecoins already have a larger total market capitalization than all Bitcoin"] },
+        { q: "What does it mean when a stablecoin depegs?", a: "Its price drifts away from its target, like $1", wrong: ["It moves to a different blockchain", "Its issuing company goes public", "Its total supply becomes capped"] },
+        { q: "Which stablecoin first launched on Bitcoin's Omni Layer in 2014?", a: "Tether (USDT)", wrong: ["USDC", "DAI", "PayPal USD"] }
     ],
     "consensus": [
         { q: "Bitcoin consensus means:", a: "All nodes agree on the state of the blockchain without a central authority", wrong: ["All Bitcoin holders vote on transactions and the majority outcome is accepted", "Miners single-handedly decide which transactions are valid without node verification", "Government regulators review and approve each block before it joins the chain"] },
@@ -783,44 +916,54 @@ const QUESTION_BANK = {
         { q: "What happens if two miners find a valid block at nearly the same time?", a: "A temporary fork occurs and resolves when the next block is found", wrong: ["Both competing blocks are permanently accepted and merged into the blockchain", "The entire network automatically pauses until all nodes vote to resolve it", "The block from the longest-running mining node always takes priority"] },
         { q: "What does finality mean in Nakamoto Consensus?", a: "Reversals become exponentially harder with each confirmation", wrong: ["Transactions are instantly irreversible once broadcast to the first node", "Miners periodically vote to confirm finality for each individual transaction", "The longest chain is guaranteed to be correct and can never be altered"] },
         { q: "What are orphan blocks in Bitcoin?", a: "Valid blocks not included in the main chain", wrong: ["Invalid blocks rejected by network nodes", "Blocks that contain zero transactions inside", "Alternative variants of the genesis block"] },
-        { q: "What is selfish mining in Bitcoin?", a: "Withholding found blocks to gain unfair advantage", wrong: ["Mining solo without joining any mining pool as defined by Bitcoin consensus rules enforced by all full nodes", "Using only renewable energy sources for mining", "Deliberately refusing to validate any transactions"] },
+        { q: "What is selfish mining in Bitcoin?", a: "Withholding found blocks to gain unfair advantage", wrong: ["Mining solo without joining any mining pool", "Using only renewable energy sources for mining", "Deliberately refusing to validate any transactions"] },
         { q: "What is the typical Bitcoin block propagation time?", a: "1-10 seconds globally", wrong: ["About 60 seconds on average", "Nearly instantaneous at all times", "Approximately 10 full minutes"] },
-        { q: "What was the FIBRE network designed to improve?", a: "Block propagation speed between miners", wrong: ["Lightning Network payment routing as defined by Bitcoin consensus rules enforced by all full nodes", "Wallet synchronization with nodes as defined by Bitcoin consensus rules enforced by all full nodes", "Mining difficulty adjustment calculations"] }
+        { q: "What was the FIBRE network designed to improve?", a: "Block propagation speed between miners", wrong: ["Lightning Network payment routing", "Wallet synchronization with nodes", "Mining difficulty adjustment calculations"] }
     ],
     "open_source": [
         { q: "Bitcoin being open source means:", a: "Anyone can read, audit, and propose changes to the code", wrong: ["The source code is private but free to download and run by anyone", "Only developers pre-approved by the core team can view the source code", "It simply means mining Bitcoin costs nothing in electricity or hardware"] },
-        { q: "What license is Bitcoin Core released under?", a: "MIT License (open source)", wrong: ["Proprietary commercial license", "GPL v3 only as defined by Bitcoin consensus rules enforced by all full nodes", "Patent-encumbered license"] },
+        { q: "What license is Bitcoin Core released under?", a: "MIT License (open source)", wrong: ["Proprietary commercial license", "GPL v3 only", "Patent-encumbered license"] },
         { q: "How can anyone contribute to Bitcoin Core?", a: "Submit pull requests on GitHub after code review", wrong: ["Pay a required developer fee to the Bitcoin Foundation for access", "Get a job at a bank that operates Bitcoin infrastructure nodes", "Apply for an official open source contributor license from the team"] },
         { q: "What is the purpose of code review in Bitcoin development?", a: "To catch bugs and security issues before deployment", wrong: ["To slow down the development process and ensure additional caution", "To charge developers a submission fee for contributing their patches", "To restrict source code visibility and keep it hidden from attackers"] },
-        { q: "Why is peer review critical in Bitcoin Core development?", a: "It catches bugs and vulnerabilities before they reach production, since changes affect billions in value", wrong: ["It is simply a legal formality mandated by the MIT open source license with no real security benefit", "Only a single reviewer is required to approve even minor patches that touch critical consensus code", "Peer review is unnecessary overhead that slows development without adding any meaningful security value"] }
+        { q: "Why is peer review critical in Bitcoin Core development?", a: "It catches bugs and vulnerabilities before they reach production, since changes affect billions in value", wrong: ["It is simply a legal formality mandated by the MIT open source license with no real security benefit", "Only a single reviewer is required to approve even minor patches that touch critical consensus code", "Peer review is unnecessary overhead that slows development without adding any meaningful security value"] },
+        { q: "What does forking a code repository mean?", a: "Copying it to make your own version", wrong: ["Deleting old code from it", "Merging two blockchains", "Locking the code from edits"] },
+        { q: "What is a pull request?", a: "A proposed code change for review", wrong: ["A request to download coins", "A bug found in the code", "A fee paid to developers"] }
     ],
     "coin_mixing_coinjoin_coin_control_utxo": [
         { q: "CoinJoin improves privacy by:", a: "Combining multiple users' transactions so individual spending is hard to trace", wrong: ["Encrypting all blockchain transactions so their details are hidden from viewers", "Permanently deleting transaction history from the public blockchain record", "Inserting decoy transactions into blocks to confuse blockchain surveillance tools"] },
         { q: "What is CoinJoin?", a: "A privacy technique combining multiple users\\' transactions to break heuristics", wrong: ["A digital token specifically designed to enable anonymous coin mixing services", "A proprietary hardware wallet feature that encrypts transactions before broadcast", "A standard exchange withdrawal option that obscures the origin of transaction funds"] },
         { q: "What does coin control allow Bitcoin users to do?", a: "Manually select which UTXOs to spend in a transaction", wrong: ["Adjust the Bitcoin exchange rate displayed within your wallet software", "Set the mining difficulty to reduce your node's energy consumption", "Set the transaction confirmation speed across the whole network"] },
         { q: "What privacy benefit does proper UTXO management provide?", a: "Preventing address clustering and transaction graph analysis", wrong: ["Increasing block rewards paid to miners for processing each new block", "Reducing the transaction fees you pay to miners per network transfer", "Speeding up how quickly your transactions receive their confirmations"] },
-        { q: "What is \"coin control\" in a Bitcoin wallet?", a: "The ability to manually select which UTXOs to spend in a transaction for better privacy", wrong: ["A government-mandated compliance program that monitors all Bitcoin spending for regulation", "An exchange software setting that limits how much Bitcoin a user can purchase per day", "A mining protocol feature that controls how frequently new blocks can be produced"] }
+        { q: "What is \"coin control\" in a Bitcoin wallet?", a: "The ability to manually select which UTXOs to spend in a transaction for better privacy", wrong: ["A government-mandated compliance program that monitors all Bitcoin spending for regulation", "An exchange software setting that limits how much Bitcoin a user can purchase per day", "A mining protocol feature that controls how frequently new blocks can be produced"] },
+        { q: "Who proposed CoinJoin in 2013?", a: "Gregory Maxwell", wrong: ["Adam Back", "Peter Todd", "Hal Finney"] },
+        { q: "Does a CoinJoin require handing your coins to someone?", a: "No, each user signs only their own inputs", wrong: ["Yes, a coordinator holds them", "Yes, a bank holds them", "Yes, miners hold them"] }
     ],
     "environment___energy": [
-        { q: "Bitcoin mining's relationship with renewable energy is:", a: "Miners actively seek cheap renewable and stranded energy, incentivizing green energy development", wrong: ["Miners are forced by government regulation to exclusively use coal-powered electricity", "Renewable sources lack sufficient power density and reliability to support mining operations", "Bitcoin mining has no connection to the broader global energy market whatsoever as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Bitcoin mining's relationship with renewable energy is:", a: "Miners actively seek cheap renewable and stranded energy, incentivizing green energy development", wrong: ["Miners are forced by government regulation to exclusively use coal-powered electricity", "Renewable sources lack sufficient power density and reliability to support mining operations", "Bitcoin mining has no connection to the broader global energy market whatsoever"] },
         { q: "What percentage of Bitcoin mining comes from renewable energy (estimates)?", a: "About half, counting renewables plus nuclear (Cambridge, 2025)", wrong: ["Zero percent, since all mining relies entirely on coal-fired power plants", "One hundred percent clean energy, as all miners have fully committed to green power", "Under ten percent because fossil fuels remain far cheaper than any renewable source"] },
         { q: "What is \"stranded energy\" in Bitcoin mining?", a: "Energy that would otherwise go to waste due to lack of transmission infrastructure", wrong: ["Excess electricity from broken or malfunctioning solar panels at remote farm sites", "Power left unused in large lithium battery banks that can no longer be discharged", "Natural gas burned in industrial heating systems that is then converted to electricity"] },
         { q: "How does Bitcoin mining help stabilize electrical grids?", a: "Miners can rapidly reduce load during peak demand (demand response)", wrong: ["By storing surplus electricity in large on-site battery arrays for future reuse", "By donating a portion of their mining profits to local electrical utility companies", "By funding construction of additional coal-fired baseload power plants in nearby areas"] },
-        { q: "What common criticism about Bitcoin energy use is often misrepresented?", a: "Per-transaction energy cost (Bitcoin uses same energy regardless of transaction count)", wrong: ["Carbon emissions per kilowatt-hour (most Bitcoin miners exclusively rely on fossil fuel grids)", "Total annual electricity compared to countries (mining consumes more than some European nations)", "Heat waste per mining farm (miners deliberately produce useless heat as a fundamental design flaw)"] }
+        { q: "What common criticism about Bitcoin energy use is often misrepresented?", a: "Per-transaction energy cost (Bitcoin uses same energy regardless of transaction count)", wrong: ["Carbon emissions per kilowatt-hour (most Bitcoin miners exclusively rely on fossil fuel grids)", "Total annual electricity compared to countries (mining consumes more than some European nations)", "Heat waste per mining farm (miners deliberately produce useless heat as a fundamental design flaw)"] },
+        { q: "What is flared gas?", a: "Natural gas burned off at oil wells", wrong: ["Gas stored for winter heating", "Gas used to cool ASIC miners", "Gas sold to city power plants"] },
+        { q: "Which single energy source supplied the most Bitcoin mining in Cambridge's 2025 survey?", a: "Natural gas", wrong: ["Coal", "Solar", "Nuclear"] }
     ],
     "austrian_school_of_economics": [
         { q: "The Austrian School of Economics relates to Bitcoin because:", a: "It advocates for sound money with limited supply, which Bitcoin embodies", wrong: ["It was founded in Vienna to support government-managed monetary and central banking systems", "It promotes central bank intervention and price controls to stabilize the broader economy", "It predicts that private assets like Bitcoin will collapse without sovereign price support"] },
-        { q: "Which Austrian economist emphasized the importance of sound money and criticized fiat?", a: "Ludwig von Mises and Friedrich Hayek", wrong: ["John Maynard Keynes and Paul Samuelson", "Milton Friedman and Anna Jacobson Schwartz", "Karl Marx and Friedrich Engels as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Which Austrian economists emphasized the importance of sound money and criticized fiat?", a: "Ludwig von Mises and Friedrich Hayek", wrong: ["John Maynard Keynes and Paul Samuelson", "Milton Friedman and Anna Jacobson Schwartz", "Karl Marx and Friedrich Engels"] },
         { q: "The Austrian School of Economics emphasizes:", a: "Sound money, free markets, and the dangers of central banking", wrong: ["Government control of money supply and all centralized economic planning", "The view that managed inflation is necessary and beneficial for long-run growth", "The idea that central banks should print money freely to stimulate aggregate demand"] },
-        { q: "Who wrote \"The Theory of Money and Credit\"?", a: "Ludwig von Mises", wrong: ["John Maynard Keynes", "Paul Krugman as defined by Bitcoin consensus rules enforced by all full nodes", "Adam Smith as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "Saifedean Ammous' book \"The Bitcoin Standard\" argues that Bitcoin is the best form of money because:", a: "It is the hardest money ever created — no authority can inflate its supply", wrong: ["It provides higher investment returns than gold over any comparable 10-year period", "It is the only payment network capable of achieving true instant global settlement", "A global coalition of central banks has adopted it as their primary reserve asset"] }
+        { q: "Who wrote \"The Theory of Money and Credit\"?", a: "Ludwig von Mises", wrong: ["John Maynard Keynes", "Paul Krugman", "Adam Smith"] },
+        { q: "Saifedean Ammous' book \"The Bitcoin Standard\" argues that Bitcoin is the best form of money because:", a: "It is the hardest money ever created — no authority can inflate its supply", wrong: ["It provides higher investment returns than gold over any comparable 10-year period", "It is the only payment network capable of achieving true instant global settlement", "A global coalition of central banks has adopted it as their primary reserve asset"] },
+        { q: "Who is considered the founder of the Austrian School?", a: "Carl Menger", wrong: ["Adam Smith", "John Maynard Keynes", "Karl Marx"] },
+        { q: "Which 1871 book by Carl Menger started the Austrian School?", a: "Principles of Economics", wrong: ["Human Action", "The Road to Serfdom", "Das Kapital"] }
     ],
     "lindy_effect": [
-        { q: "The term \"Lindy Effect\" was coined and popularized in its modern form by:", a: "Nassim Nicholas Taleb in his 2012 book Antifragile", wrong: ["Satoshi Nakamoto in the Bitcoin whitepaper as defined by Bitcoin consensus rules enforced by all full nodes", "Albert Goldman originally in 1964 as defined by Bitcoin consensus rules enforced by all full nodes", "Benoît Mandelbrot in The Fractal Geometry of Nature"] },
+        { q: "Which author popularized the modern 'Lindy Effect' in his 2012 book Antifragile?", a: "Nassim Nicholas Taleb in his 2012 book Antifragile", wrong: ["Nick Szabo in his essay Shelling Out", "Daniel Kahneman in Thinking, Fast and Slow", "Benoît Mandelbrot in The Fractal Geometry of Nature"] },
         { q: "What is the Lindy Effect?", a: "The longer something survives, the longer its remaining life expectancy", wrong: ["A statistical model measuring how quickly Bitcoin mining difficulty adjusts to hash rate", "A type of cryptographic hash function used to verify Bitcoin block headers on-chain", "An industry certification that labels hardware wallet firmware as officially secure"] },
         { q: "The Lindy Effect applies to non-perishable things. Which of these would it NOT apply to?", a: "A human being - biological organisms have decreasing life expectancy with age", wrong: ["Bitcoin, which has survived and strengthened over 15+ years of relentless stress-testing", "The concept of sound money, which has persisted across thousands of years of civilisation", "The C++ programming language, widely used on critical systems since the early 1980s"] },
         { q: "What concept is closely related to Lindy Effect in Bitcoin?", a: "Antifragility - stress makes the system stronger", wrong: ["Network effects - more adopters exponentially raise a coin's value", "Reflexivity - rising prices reinforce further adoption and belief", "Mean reversion - assets always drift back to their long-run average"] },
-        { q: "Why is Bitcoin's 15+ year survival significant for the Lindy Effect?", a: "Demonstrates resilience to attacks, bugs, and regulatory pressure", wrong: ["Proves the codebase is now too rigid and entrenched to accept meaningful future upgrades", "Makes it technically obsolete compared to newer blockchain protocols built after 2018", "Shows that its energy consumption has compounded past any level that society can sustain"] }
+        { q: "Why is Bitcoin's 15+ year survival significant for the Lindy Effect?", a: "Demonstrates resilience to attacks, bugs, and regulatory pressure", wrong: ["Proves the codebase is now too rigid and entrenched to accept meaningful future upgrades", "Makes it technically obsolete compared to newer blockchain protocols built after 2018", "Shows that its energy consumption has compounded past any level that society can sustain"] },
+        { q: "Under the Lindy Effect, a book in print for 100 years is expected to last about:", a: "Another 100 years", wrong: ["One more year", "Ten more years", "It's about to vanish"] },
+        { q: "Why doesn't the Lindy Effect apply to a carton of milk?", a: "It spoils as it ages", wrong: ["It is too cheap", "It is too heavy", "It is too popular"] }
     ],
     "softwar": [
         { q: "Jason Lowery's Softwar thesis argues that:", a: "Proof-of-work is a form of digital power projection analogous to military power in the physical world", wrong: ["Bitcoin mining hardware can be weaponized to disable foreign financial networks and enemy critical infrastructure", "Software-defined systems will eventually replace all conventional military hardware, rendering standing armies obsolete", "Bitcoin was secretly developed by the US Department of Defense as a covert mechanism to fund classified cyber operations"] },
@@ -831,7 +974,7 @@ const QUESTION_BANK = {
         { q: "What military rank is Jason Lowery?", a: "Major", wrong: ["Colonel", "Lieutenant", "Captain"] },
         { q: "What university did Jason Lowery work with on his thesis?", a: "MIT", wrong: ["Harvard", "Stanford", "Caltech"] },
         { q: "According to Softwar, what does proof of work project?", a: "Physical power through cyberspace", wrong: ["Financial return on invested capital", "Social consensus through majority voting", "Network bandwidth and transaction throughput"] },
-        { q: "How does Softwar view Bitcoin for nation-states?", a: "A strategic defense technology", wrong: ["A replacement for fiat currency", "A consumer payment system as defined by Bitcoin consensus rules enforced by all full nodes", "An unregulated security asset"] },
+        { q: "How does Softwar view Bitcoin for nation-states?", a: "A strategic defense technology", wrong: ["A replacement for fiat currency", "A consumer payment system", "An unregulated security asset"] },
         { q: "What energy concept is central to the Softwar thesis?", a: "Using energy to secure cyberspace property", wrong: ["Lowering energy costs to maximize mining profitability margins", "Shifting all global mining operations toward renewable energy sources", "Profiting from arbitrage across regional electricity price differentials"] }
     ],
     "sidechains": [
@@ -839,14 +982,16 @@ const QUESTION_BANK = {
         { q: "What is the Liquid Network?", a: "A federated sidechain enabling faster confidential Bitcoin transactions", wrong: ["An Ethereum layer-2 scaling solution enabling fast and private ERC-20 token swaps", "A cooperative mining pool where participants combine hash rate for smoother block rewards", "An air-gapped hardware device that signs Bitcoin transactions offline using secure enclaves"] },
         { q: "What is RSK (Rootstock)?", a: "A Bitcoin sidechain supporting smart contracts with merged mining", wrong: ["A major centralized cryptocurrency exchange and custody platform based in Russia", "A tamper-resistant hardware device for securely storing Bitcoin and crypto private keys", "A custodial Lightning wallet application designed for easy mobile Bitcoin payments"] },
         { q: "How are assets secured when moving to a sidechain?", a: "Through a federated peg locking bitcoin on mainchain", wrong: ["By permanently destroying bitcoin in a verifiable on-chain burn transaction", "By delegating full custody to a single centralized bridge institution", "No formal security exists since sidechains operate entirely independently"] },
-        { q: "What is a downside of federated sidechains compared to Bitcoin mainchain?", a: "Less decentralization due to reliance on federation members", wrong: ["Higher transaction fees due to additional cross-chain bridging overhead costs", "Slower block confirmation times than the Bitcoin mainchain baseline speed", "No support for scripting languages or any programmable smart contract logic"] }
+        { q: "What is a downside of federated sidechains compared to Bitcoin mainchain?", a: "Less decentralization due to reliance on federation members", wrong: ["Higher transaction fees due to additional cross-chain bridging overhead costs", "Slower block confirmation times than the Bitcoin mainchain baseline speed", "No support for scripting languages or any programmable smart contract logic"] },
+        { q: "What is a two-way peg?", a: "Moving BTC to a sidechain and back", wrong: ["Swapping BTC for US dollars", "Opening two Lightning channels", "Splitting one coin in half"] },
+        { q: "What is L-BTC?", a: "Bitcoin on the Liquid sidechain", wrong: ["Bitcoin on Lightning", "A Litecoin-backed token", "A share in a Bitcoin ETF"] }
     ],
     "submarine_swap": [
         { q: "A submarine swap allows you to:", a: "Exchange on-chain Bitcoin for Lightning Bitcoin (or vice versa) trustlessly", wrong: ["Mine Bitcoin using specialised deep-sea cooling rigs for better thermal efficiency", "Send Bitcoin transactions without the internet using a mesh radio relay network", "Convert Bitcoin into Ethereum through a cross-chain atomic bridge smart contract"] },
         { q: "Why is it called a \"submarine\" swap?", a: "On-chain is \"above water\" and Lightning off-chain is \"below water\" - you swap between the two", wrong: ["The swap conceals funds below the blockchain visible layer before resurfacing on-chain", "On-chain funds are submerged in a time-locked escrow vault beneath the mempool layer", "The name comes from the HTLC diving beneath regular channel capacity during the swap"] },
         { q: "What enables submarine swaps to be trustless?", a: "HTLCs (Hash Time Locked Contracts)", wrong: ["Centralized exchange custodial holding services", "Bank wire settlement and confirmation process", "Social media identity verification systems"] },
         { q: "What problem do submarine swaps solve?", a: "Moving funds between on-chain and Lightning without closing channels", wrong: ["Automatically rebalancing mining pool difficulty when large hash rate enters or exits", "Stabilising the exchange rate between on-chain BTC and Lightning-denominated sats", "Recovering wallet access when a user loses their hardware device or written seed phrase"] },
-        { q: "Alex Bosworth and Olaoluwa Osuntokun created submarine swaps while at which company?", a: "Lightning Labs", wrong: ["Blockstream", "Chaincode Labs", "River Financial"] },
+        { q: "Which developer is best known for creating submarine swaps?", a: "Alex Bosworth", wrong: ["Joseph Poon", "Peter Todd", "Christian Decker"] },
         { q: "What is a Loop Out in Lightning?", a: "Moving funds from Lightning back to on-chain", wrong: ["Opening a new outbound Lightning payment channel", "Receiving additional inbound Lightning payment capacity", "Closing all existing active payment channels at once"] },
         { q: "What is Boltz Exchange known for?", a: "Trustless on-chain and Lightning swaps", wrong: ["Running a proof-of-work Bitcoin mining pool", "Operating a custodial centralized exchange", "Selling proprietary Bitcoin hardware wallets"] },
         { q: "What makes submarine swaps trustless?", a: "Atomic hash time-locked contracts", wrong: ["Multi-signature federated escrow wallets", "Trusted third-party intermediary verification", "Proof of stake validator consensus rules"] },
@@ -858,33 +1003,41 @@ const QUESTION_BANK = {
         { q: "What does it mean that Bitcoin is \"supranational\" money?", a: "It operates beyond any single nation's jurisdiction or control", wrong: ["It is jointly governed by a coalition of United Nations member states", "Only licensed financial institutions and governments are permitted to use it", "It requires international banking licenses from the BIS to legally operate"] },
         { q: "Bitcoin settlement finality means:", a: "Once confirmed, transactions cannot be reversed", wrong: ["Transactions can be disputed within 30 days", "A central authority must approve each transaction", "Only miners can verify if a transaction is final"] },
         { q: "Which of these best demonstrates Bitcoin's supranational nature?", a: "A citizen of any country can hold Bitcoin without a bank or government permission", wrong: ["The United Nations officially declared Bitcoin legal tender for all member nations in 2021", "All Bitcoin miners are legally required to register with their national financial regulators", "Cross-border Bitcoin transfers require a valid SWIFT banking code to be processed successfully"] },
-        { q: "What makes Bitcoin different from national currencies like the dollar or euro?", a: "No central bank can print more or manipulate its supply", wrong: ["It is backed by physical gold reserves held in US Treasury vaults", "It requires explicit government authorization for every transaction", "It can only function within licensed and regulated online platforms"] }
+        { q: "What makes Bitcoin different from national currencies like the dollar or euro?", a: "No central bank can print more or manipulate its supply", wrong: ["It is backed by physical gold reserves held in US Treasury vaults", "It requires explicit government authorization for every transaction", "It can only function within licensed and regulated online platforms"] },
+        { q: "Can a government change Bitcoin's 21 million limit by passing a law?", a: "No, the rules are enforced by node software", wrong: ["Yes, by passing a national law", "Yes, with approval from the UN", "Yes, through an IMF agreement"] },
+        { q: "Why is Bitcoin called borderless money?", a: "It works the same in every country", wrong: ["It is banned in every country", "It needs a passport to use", "It changes value at borders"] }
     ],
     "organic": [
-        { q: "Bitcoin grew organically because:", a: "It had no pre-mine, no ICO, and no marketing budget", wrong: ["A major corporation funded its development as defined by Bitcoin consensus rules enforced by all full nodes", "Governments agreed to adopt it simultaneously", "Social media algorithms promoted it automatically"] },
-        { q: "What makes Bitcoin's distribution unique among cryptocurrencies?", a: "Fair launch - no coins were pre-allocated to founders", wrong: ["Satoshi kept 50% of all coins before launch as defined by Bitcoin consensus rules enforced by all full nodes", "Venture capitalists funded the initial distribution", "Coins were distributed based on national GDP as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Bitcoin grew organically because:", a: "It had no pre-mine, no ICO, and no marketing budget", wrong: ["A major corporation funded its development", "Governments agreed to adopt it simultaneously", "Social media algorithms promoted it automatically"] },
+        { q: "What makes Bitcoin's distribution unique among cryptocurrencies?", a: "Fair launch - no coins were pre-allocated to founders", wrong: ["Satoshi kept 50% of all coins before launch", "Venture capitalists funded the initial distribution", "Coins were distributed based on national GDP"] },
         { q: "How has Bitcoin grown without traditional marketing?", a: "Through grassroots adoption and word-of-mouth from users", wrong: ["Through massive multi-million dollar advertising campaigns across media", "Through celebrity endorsements and paid influencer marketing deals", "Through government subsidies and partnerships with central banks"] },
         { q: "What drives Bitcoin\\'s organic adoption in developing countries?", a: "Real need for inflation protection and remittance savings", wrong: ["Central bank mandates requiring citizens to hold Bitcoin reserves", "Corporate marketing campaigns funded by Silicon Valley venture firms", "Mandatory school curriculum programs teaching Bitcoin to all students"] },
-        { q: "What is the role of Bitcoin\\'s open source community?", a: "Volunteer developers contribute code without corporate hierarchy", wrong: ["Paid employees of the Bitcoin Foundation who control all protocol decisions", "They receive government salaries and grants to maintain the network", "They own a large reserve of bitcoins used to fund development work"] }
+        { q: "What is the role of Bitcoin\\'s open source community?", a: "Volunteer developers contribute code without corporate hierarchy", wrong: ["Paid employees of the Bitcoin Foundation who control all protocol decisions", "They receive government salaries and grants to maintain the network", "They own a large reserve of bitcoins used to fund development work"] },
+        { q: "How did Bitcoin's first users usually get coins?", a: "By mining on their own computers", wrong: ["By buying them on big exchanges", "Through a public token sale", "From a government airdrop"] },
+        { q: "How was Bitcoin's first software release announced?", a: "By Satoshi on the Cryptography mailing list", wrong: ["In a paid press release to news outlets", "In a TV ad during a sports game", "On a billboard in Silicon Valley"] }
     ],
     "programmable": [
         { q: "Bitcoin Script is intentionally limited because:", a: "Simplicity reduces attack surface and increases security", wrong: ["Satoshi lacked the programming skills needed to build a more complex system", "The blockchain physically cannot store or process complex instructions", "It was designed as a temporary placeholder intended to be fully upgraded"] },
         { q: "What does \"Turing-incomplete\" mean for Bitcoin Script?", a: "It cannot run arbitrary programs or infinite loops", wrong: ["It cannot process any transactions at all without external validation", "It requires a separate computer to verify and execute each script", "It can only handle one transaction per block due to stack memory limits"] },
         { q: "What makes Bitcoin programmable money?", a: "Bitcoin Script enables conditional spending and smart contracts", wrong: ["Only licensed banks and financial institutions can write Bitcoin scripts", "It executes Python code directly on nodes using a built-in interpreter", "A central team of approved programmers controls all transaction logic"] },
         { q: "What are timelocks in Bitcoin?", a: "Conditions preventing spending until a specific time or block height", wrong: ["Physical locks built into hardware wallets that prevent unauthorized access", "Password requirements set by exchanges to restrict withdrawal timing", "Banking hours restrictions preventing Bitcoin transfers outside business hours"] },
-        { q: "What is a multisig (multi-signature) transaction?", a: "Requires multiple private keys to authorize spending", wrong: ["Multiple separate transactions that are combined into a single payment", "Multiple miners required to confirm and validate a single transaction", "Multiple exchanges that must approve and relay the transaction together"] }
+        { q: "What is a multisig (multi-signature) transaction?", a: "Requires multiple private keys to authorize spending", wrong: ["Multiple separate transactions that are combined into a single payment", "Multiple miners required to confirm and validate a single transaction", "Multiple exchanges that must approve and relay the transaction together"] },
+        { q: "What kind of language is Bitcoin Script?", a: "A simple stack-based language", wrong: ["A version of Java", "A version of Python", "A version of Solidity"] },
+        { q: "What does a timelock like CLTV let you program?", a: "Coins that can't move until a set time", wrong: ["Coins that move every single day", "Coins that grow in value over time", "Coins that can never be sent"] }
     ],
     "ordinals": [
         { q: "Bitcoin Ordinals allow:", a: "Inscribing data (images, text) directly on individual satoshis", wrong: ["Creating new programmable tokens on top of the Bitcoin base layer", "Speeding up transaction confirmation times by batching multiple payments", "Reducing the total circulating supply of Bitcoin through burn mechanisms"] },
         { q: "Why are Ordinals controversial in the Bitcoin community?", a: "They increase block space demand and fees for financial transactions", wrong: ["They permanently alter the 21 million supply cap by creating new satoshis", "They require a contentious hard fork to implement, risking a chain split", "They give miners exclusive control over which transactions get confirmed"] },
         { q: "What are Bitcoin Ordinals?", a: "A numbering system for satoshis enabling inscription of arbitrary data", wrong: ["A type of altcoin token built on a separate sidechain alongside Bitcoin", "A new mining algorithm designed to replace the proof-of-work consensus system", "A specialized Lightning Network channel type used for streaming micropayments"] },
         { q: "What controversial use case emerged from Ordinals?", a: "BRC-20 tokens creating fungible tokens on Bitcoin", wrong: ["Instant payment settlement bypassing the mempool fee market entirely", "Hardware wallet security features using Ordinal-tracked satoshi keys", "Private key encryption schemes using data inscribed on satoshis"] },
-        { q: "What is the debate around Ordinals inscriptions?", a: "They use block space, potentially raising fees for regular transactions", wrong: ["They exploit Bitcoin Script vulnerabilities to transfer funds from wallets", "They embed malicious executable code that can compromise full nodes", "They prevent mining from working by overloading nodes with inscription data"] }
+        { q: "What is the debate around Ordinals inscriptions?", a: "They use block space, potentially raising fees for regular transactions", wrong: ["They exploit Bitcoin Script vulnerabilities to transfer funds from wallets", "They embed malicious executable code that can compromise full nodes", "They prevent mining from working by overloading nodes with inscription data"] },
+        { q: "When did the Ordinals protocol launch on Bitcoin mainnet?", a: "January 2023", wrong: ["January 2021", "January 2019", "January 2025"] },
+        { q: "What are Runes on Bitcoin?", a: "A fungible token protocol by Casey Rodarmor", wrong: ["A new mining algorithm for home miners", "A Lightning wallet for mobile phones", "A hardware wallet made in Europe"] }
     ],
     "geopolitics___macroeconomics": [
         { q: "Why is Bitcoin relevant to geopolitics?", a: "It provides a neutral monetary system outside any nation's control", wrong: ["Major governments collectively control Bitcoin's code through an international treaty", "Bitcoin mining is only legal in a small handful of G20-member countries", "The United Nations actively regulates and monitors Bitcoin's international transfers"] },
         { q: "What is the \"petrodollar\" system?", a: "Oil is priced in US dollars, forcing global demand for the dollar", wrong: ["A type of digital currency that is fully backed by physical oil reserves", "A Bitcoin mining technique that relies exclusively on petroleum-powered generation", "A special tax imposed on all Bitcoin transactions by major oil-producing nations"] },
-        { q: "Which country was the first to adopt Bitcoin as legal tender?", a: "El Salvador in September 2021", wrong: ["The United States in early 2022", "Japan in November 2020 as defined by Bitcoin consensus rules enforced by all full nodes", "Germany in December 2019 as defined by Bitcoin consensus rules enforced by all full nodes"], timeSensitive: true },
+        { q: "Which country was the first to adopt Bitcoin as legal tender?", a: "El Salvador in September 2021 (reversed in 2025)", wrong: ["The United States in early 2022", "Japan in November 2020", "Germany in December 2019"], timeSensitive: true },
         { q: "How do sanctions-evading nations view Bitcoin?", a: "As a way to circumvent SWIFT restrictions and frozen reserves", wrong: ["As a serious threat to local currency stability and existing capital controls", "As a covert US surveillance tool designed to track all foreign transactions", "As illegal under international law and actively banned by all sanctioned regimes"] },
         { q: "What macro trend drives Bitcoin adoption during inflation?", a: "Currency debasement making bitcoin\\'s fixed supply attractive", wrong: ["Lower interest rates on Bitcoin savings accounts offered by regulated exchanges", "Government subsidies distributed to citizens who hold verified Bitcoin savings", "Strict bank account requirements that push unbanked users toward digital assets"] },
         { q: "What is the BRICS de-dollarization movement and how does it relate to Bitcoin?", a: "BRICS nations are reducing dollar dependence, creating demand for neutral reserves like Bitcoin", wrong: ["BRICS nations jointly launched a Bitcoin mining pool to dominate block production and earn seigniorage", "BRICS nations have collectively banned Bitcoin to shield their central bank digital currencies from competition", "BRICS de-dollarization is complete because all five member nations have officially adopted Bitcoin as legal tender"] },
@@ -897,12 +1050,12 @@ const QUESTION_BANK = {
         { q: "Bitcoin OP_CODES are:", a: "Instructions in Bitcoin's scripting language that define spending conditions", wrong: ["Numerical error codes automatically returned to the sender when a transaction fails validation", "Standardized codes used to transmit data and coordinate operations between competing mining pools", "Secret backdoor commands embedded by Bitcoin core developers for emergency network maintenance"] },
         { q: "OP_RETURN allows:", a: "Embedding small amounts of arbitrary data in the blockchain", wrong: ["Reversing a confirmed transaction and refunding bitcoin to the original sender", "Returning stolen or lost Bitcoin to its rightful owner through a scripted rollback", "Dynamically increasing the block size limit when sustained network demand is high"] },
         { q: "What is OP_CHECKSIG in Bitcoin Script?", a: "Verifies a digital signature against a public key", wrong: ["Creates new bitcoins by triggering a scheduled coinbase reward mechanism", "Encrypts the full transaction data before broadcasting it to the network", "Connects nodes automatically to approved mining pools for transaction validation"] },
-        { q: "What was the OP_RETURN controversy?", a: "Its limit was reduced to prevent blockchain bloat from non-financial data", wrong: ["It was exploited by attackers to secretly drain funds from major custodial exchanges", "A bug in OP_RETURN was discovered that allowed malicious miners to create unlimited bitcoins", "An early OP_RETURN implementation bug halted all network transactions for several days"] },
+        { q: "What was the OP_RETURN controversy?", a: "Bitcoin Core v30 (2025) raised its default OP_RETURN limit, sparking debate over non-financial data", wrong: ["It was exploited by attackers to secretly drain funds from major custodial exchanges", "A bug in OP_RETURN was discovered that allowed malicious miners to create unlimited bitcoins", "An early OP_RETURN implementation bug halted all network transactions for several days"] },
         { q: "What did Taproot enable for Bitcoin opcodes?", a: "More flexible scripting through Schnorr signatures and Merkle branches", wrong: ["Removal of all previous legacy script types and their replacement with simpler code", "Full compatibility with Ethereum-style smart contracts through a cross-chain bridge opcode", "Centralized approval of all new scripts by an elected committee of Bitcoin core developers"] },
         { q: "What would OP_CAT enable if re-enabled?", a: "Concatenation of data values in script", wrong: ["Comparison of timestamp values across multiple simultaneous script branches", "Multiplication of two numeric values within a single stack script operation", "Direct verification of cryptographic signatures placed anywhere on the stack"] },
         { q: "What does OP_CHECKSIGFROMSTACK verify?", a: "Arbitrary message signatures on the stack", wrong: ["Only standard transaction signatures derived from predefined ECDSA keypairs", "Block header signatures that are submitted by miners to claim their block rewards", "Lightning Network commitment signatures used for off-chain channel balance updates"] },
         { q: "What is Simplicity designed for in Bitcoin?", a: "Formal verification of smart contracts", wrong: ["Faster transaction processing speeds", "Simplified user wallet address formats", "Reduced on-chain footprint of block data"] },
-        { q: "What is a major limitation of Bitcoin Script?", a: "No loops or complex control flow", wrong: ["Maximum of 100 opcodes per script", "Cannot handle any signatures as defined by Bitcoin consensus rules enforced by all full nodes", "Requires active internet access"] },
+        { q: "What is a major limitation of Bitcoin Script?", a: "No loops or complex control flow", wrong: ["Maximum of 100 opcodes per script", "Cannot handle any signatures", "Requires active internet access"] },
         { q: "Which script type was introduced with Taproot?", a: "P2TR (Pay to Taproot)", wrong: ["P2SH (Pay to Script Hash)", "P2WSH (Pay to Witness Script)", "P2PKH (Pay to Pub Key Hash)"] }
     ],
     "public_key_vs_private_key": [
@@ -910,14 +1063,18 @@ const QUESTION_BANK = {
         { q: "If someone has your private key, they can:", a: "Spend all the Bitcoin controlled by that key", wrong: ["Only read and view your full transaction history", "Reset your wallet password and lock you out", "Create new Bitcoin out of thin air freely"] },
         { q: "What is the relationship between private and public keys?", a: "Public keys are derived from private keys via one-way cryptographic function", wrong: ["Private keys are distributed publicly so any node can verify transactions", "Public keys encrypt the private key using symmetric cryptographic methods", "They are mathematically identical values stored in just different formats"] },
         { q: "What should you do with your private keys?", a: "Keep them secret and secure, never share with anyone", wrong: ["Publish them openly online for community verification", "Email them to exchanges for secure account recovery", "Print them on merchandise to promote Bitcoin adoption"] },
-        { q: "What is the purpose of a public key?", a: "To receive bitcoin and verify signatures without revealing the private key", wrong: ["To spend and send bitcoin to others without requiring any additional keys", "To mine new blocks on the network and collect the associated block reward", "To generate and derive the matching private key through mathematical means"] }
+        { q: "What is the purpose of a public key?", a: "To receive bitcoin and verify signatures without revealing the private key", wrong: ["To spend and send bitcoin to others without requiring any additional keys", "To mine new blocks on the network and collect the associated block reward", "To generate and derive the matching private key through mathematical means"] },
+        { q: "Which key is used to create a digital signature?", a: "The private key", wrong: ["The public key", "The address", "The block hash"] },
+        { q: "How long is a Bitcoin private key?", a: "256 bits", wrong: ["64 bits", "128 bits", "1,024 bits"] }
     ],
     "transaction_fees": [
-        { q: "Bitcoin transaction fees are determined by:", a: "The size of the transaction in virtual bytes (vbytes) and current network demand", wrong: ["A fixed percentage of the total amount sent in each transaction", "The total number of bitcoin units being sent in the transaction", "The geographic distance between the sender and recipient addresses"] },
+        { q: "Bitcoin transaction fees are determined by:", a: "The size of the transaction in vbytes and current network demand", wrong: ["A fixed percentage of the total amount sent in each transaction", "The total number of bitcoin units being sent in the transaction", "The geographic distance between the sender and recipient addresses"] },
         { q: "When the mempool is full:", a: "Transactions with higher fees get confirmed first", wrong: ["All transactions are rejected until the mempool clears", "The block size limit is automatically increased", "Transaction fees are fully refunded to all senders"] },
-        { q: "What determines Bitcoin transaction fees?", a: "Transaction size in virtual bytes (vbytes) and current network demand (mempool congestion)", wrong: ["The total transaction amount in bitcoin sent to the recipient address", "The sender's account reputation and transaction history with miners", "Government regulatory requirements and compliance fees imposed on nodes"] },
+        { q: "What determines Bitcoin transaction fees?", a: "Transaction size in vbytes and current network demand (mempool congestion)", wrong: ["The total transaction amount in bitcoin sent to the recipient address", "The sender's account reputation and transaction history with miners", "Government regulatory requirements and compliance fees imposed on nodes"] },
         { q: "What is the mempool?", a: "A waiting area for unconfirmed transactions held by nodes", wrong: ["A mining hardware pool where miners jointly operate equipment", "A decentralized cryptocurrency exchange for peer-to-peer trading", "A type of hardware Bitcoin wallet for offline secure storage"] },
-        { q: "Why do fees spike during network congestion?", a: "Users compete for limited block space by bidding higher fees", wrong: ["Miners arbitrarily raise fee requirements during busy periods", "Bitcoin exchanges charge extra fees during periods of peak usage", "The Bitcoin supply shrinks due to an accelerated halving schedule"] }
+        { q: "Why do fees spike during network congestion?", a: "Users compete for limited block space by bidding higher fees", wrong: ["Miners arbitrarily raise fee requirements during busy periods", "Bitcoin exchanges charge extra fees during periods of peak usage", "The Bitcoin supply shrinks due to an accelerated halving schedule"] },
+        { q: "What unit are Bitcoin fee rates usually shown in?", a: "Satoshis per vbyte (sat/vB)", wrong: ["Dollars per transaction", "BTC per hour", "Satoshis per block"] },
+        { q: "Why does a transaction with many inputs cost more in fees?", a: "It takes up more block space", wrong: ["Miners charge per recipient", "Each input pays a fixed tax", "It needs more confirmations"] }
     ],
     "philosophy": [
         { q: "\"Don't trust, verify\" means:", a: "Run your own node to independently verify all Bitcoin rules", wrong: ["Never use Bitcoin because its security model cannot be trusted", "Only trust exchanges that are licensed and government-regulated", "Always verify your identity before making any Bitcoin transaction"] },
@@ -932,14 +1089,16 @@ const QUESTION_BANK = {
         { q: "What was Hal Finney's famous contribution to Bitcoin?", a: "Received the first Bitcoin transaction from Satoshi", wrong: ["Co-authored the original Bitcoin whitepaper with Satoshi", "Invented the SHA-256 hashing algorithm for Bitcoin mining", "Launched the very first Bitcoin exchange for public trading"] }
     ],
     "halving": [
+        { q: "After the April 2024 halving, what did the block reward drop to?", a: "3.125 BTC per block", wrong: ["6.25 BTC per block", "1.5625 BTC per block", "50 BTC per block"], timeSensitive: true },
         { q: "The Bitcoin halving occurs every:", a: "210,000 blocks (approximately every 4 years)", wrong: ["Once every calendar year, on or around January 3rd", "Every 100,000 blocks mined on the network", "Whenever the market price of Bitcoin doubles in value"] },
-        { q: "After the 2024 halving, the block reward is:", a: "3.125 BTC per block", wrong: ["6.25 BTC per block", "1.5625 BTC per block", "50 BTC per block"], timeSensitive: true },
         { q: "The halving is significant because it:", a: "Mathematically enforces Bitcoin's decreasing supply issuance", wrong: ["Doubles the total circulating supply of Bitcoin in the market", "Reduces the number of active miners by half temporarily", "Changes Bitcoin's proof-of-work consensus mechanism entirely"] },
         { q: "What happens during a Bitcoin halving?", a: "Block reward paid to miners is cut in half", wrong: ["Transaction fees are automatically doubled for users", "The total circulating supply of Bitcoin doubles", "The Bitcoin mining difficulty level also halves"] },
-        { q: "When will the final bitcoin be mined?", a: "Around year 2140 when all 21 million are issued", wrong: ["Around year 2025 when the block subsidy drops to zero", "Around year 2040 at the current pace of new block mining", "Mining never ends because rewards continue indefinitely"] }
+        { q: "When will the final bitcoin be mined?", a: "Around year 2140 when all 21 million are issued", wrong: ["Around year 2025 when the block subsidy drops to zero", "Around year 2040 at the current pace of new block mining", "Mining never ends because rewards continue indefinitely"] },
+        { q: "What was the block reward when Bitcoin launched in 2009?", a: "50 BTC", wrong: ["25 BTC", "100 BTC", "12.5 BTC"] },
+        { q: "In which year did the halving to 6.25 BTC happen?", a: "2020", wrong: ["2016", "2018", "2022"] }
     ],
     "bitcoin_vs_real_estate": [
-        { q: "What are the inflation-adjusted annual returns of US real estate over a full century?", a: "Approximately 0–2% real annual returns after accounting for inflation, far below the impressive nominal figures typically advertised by the industry", wrong: ["Approximately 6–8% real annual returns after inflation, making residential property the most reliable long-term wealth preservation asset available", "Approximately 4–5% real annual returns after inflation, driven primarily by land scarcity in growing metropolitan and coastal urban areas", "Approximately 3–4% real annual returns after inflation, compounding consistently across all US regional markets over every significant historical period"] },
+        { q: "Over the past century, roughly how much have US home prices risen per year after inflation?", a: "About 0–2% per year", wrong: ["About 6–8% per year", "About 4–5% per year", "About 10–12% per year"] },
         { q: "What ongoing costs does real estate ownership typically impose on investors?", a: "1–4% of property value annually in maintenance costs alone, plus additional property taxes, insurance premiums, and management fees on top of that", wrong: ["Less than 0.5% of property value annually, making residential real estate the most cost-efficient long-term store of value among all asset classes", "Exactly 2% of property value annually, standardized by industry actuarial formulas and applied uniformly across all residential property types", "5–10% of property value annually for commercial properties only; well-maintained residential homes carry negligible operating costs once fully paid off"] },
         { q: "How does Bitcoin's liquidity compare to real estate when investors need to exit a position?", a: "Bitcoin trades 24/7 globally with settlement in minutes; real estate typically requires 30–90 days to sell and incurs 5–10% in transaction costs", wrong: ["Real estate sells faster than Bitcoin in most markets because institutional buyers routinely complete off-market transactions within 48 business hours", "Both assets have similar liquidity profiles since Bitcoin's extreme volatility makes it practically impossible to exit large positions at fair market value", "Bitcoin and real estate carry comparable transaction costs since major crypto exchanges charge 5–7% fees on high-value liquidation orders"] },
         { q: "How does real estate use leverage, and what risk does that introduce?", a: "Real estate commonly uses mortgage leverage to amplify gains, but this equally amplifies losses during price downturns and can wipe out equity entirely", wrong: ["Real estate leverage is capped by regulation at 20% of property value, making catastrophic leveraged losses virtually impossible under normal conditions", "Real estate leverage always benefits owners long-term because national property values have never declined over any rolling 10-year historical period", "Leverage risk applies only to commercial real estate; owner-occupied residential mortgages are federally insured against any significant loss of principal"] },
@@ -947,35 +1106,42 @@ const QUESTION_BANK = {
         { q: "How does Bitcoin differ from real estate when it comes to government seizure risk?", a: "Property can be seized through eminent domain, tax liens, or civil forfeiture by governments; properly secured self-custodied Bitcoin cannot be confiscated", wrong: ["Both assets are equally vulnerable to government seizure since courts can subpoena Bitcoin private keys the same way they can seize titled property", "Real estate is better protected from seizure than Bitcoin because constitutional property rights provide stronger legal safeguards against government confiscation", "Bitcoin is more vulnerable to seizure than real estate since regulated exchanges are required to freeze accounts and comply with government asset orders"] },
         { q: "How does Bitcoin's divisibility compare to real estate for investors with limited capital?", a: "Bitcoin is divisible down to 1 satoshi (0.00000001 BTC), allowing fractional purchases at any size; you cannot sell 0.01% of a house to raise cash", wrong: ["Real estate through REITs is more divisible than Bitcoin, which enforces a minimum practical transaction size of 0.001 BTC on most networks", "Both assets are equally accessible to small investors since modern fractional ownership platforms let people buy proportional shares of any property", "Real estate is more accessible to capital-constrained investors because government programs allow property acquisition with as little as 1% down payment"] },
         { q: "How does Bitcoin's geographic risk profile differ from that of real estate?", a: "Real estate values depend entirely on local economies and geography; Bitcoin is a global asset uncorrelated with any specific regional market or jurisdiction", wrong: ["Bitcoin and real estate are highly correlated hard assets that both respond identically to global CPI data, Federal Reserve rate changes, and currency debasement cycles", "Bitcoin actually carries more geographic concentration risk than real estate because the majority of all mining activity is located in just two or three countries", "Major global-city real estate markets are largely uncorrelated with local economic conditions and behave identically to fully global assets like commodity futures"] },
-        { q: "How has Bitcoin performed relative to real estate over any 4-year or longer holding period?", a: "Bitcoin has outperformed real estate by an enormous margin over every 4-year or longer holding period across its entire existence as an asset class", wrong: ["Real estate has consistently outperformed Bitcoin on a risk-adjusted basis over 4-year holding periods due to its substantially lower price volatility", "Bitcoin and real estate have delivered nearly identical total returns over 4-year periods once leverage, tax benefits, and rental income are properly included", "Bitcoin has outperformed real estate only in exceptional bull market cycles; most 4-year holding period comparisons show highly mixed and inconclusive results"] },
         { q: "What happened to real estate values during hyperinflation in countries like Venezuela, Zimbabwe, and Lebanon?", a: "Real estate also lost value in hard money terms during hyperinflation across Venezuela, Zimbabwe, and Lebanon; Bitcoin preserved purchasing power for those who held it", wrong: ["Real estate proved to be the most reliable inflation hedge in Venezuela and Zimbabwe, consistently outperforming gold, foreign currency, and every other measured asset class", "Real estate fully retained its value in all documented hyperinflationary environments, since physical property cannot be devalued by money printing or currency collapse", "Real estate outperformed Bitcoin in hyperinflationary countries because local governments banned cryptocurrency exchanges and blocked all digital asset transactions"] }
     ],
     "bitvm": [
-        { q: "What does BitVM enable on Bitcoin without requiring a protocol change?", a: "Arbitrary computation verification through fraud proofs", wrong: ["Turing-complete smart contracts executed by miners", "On-chain virtual machine execution like the EVM as defined by Bitcoin consensus rules enforced by all full nodes", "Zero-knowledge proof generation inside Bitcoin Script"] },
+        { q: "What does BitVM enable on Bitcoin without requiring a protocol change?", a: "Arbitrary computation verification through fraud proofs", wrong: ["Turing-complete smart contracts executed by miners", "On-chain virtual machine execution like the EVM", "Zero-knowledge proof generation inside Bitcoin Script"] },
         { q: "BitVM uses which computational model to verify off-chain computation?", a: "An optimistic model with prover claims and verifier challenges", wrong: ["A zero-knowledge model where proofs are posted each block", "A consensus model where all nodes re-execute computation", "A federated model where trusted signers attest to results"] },
         { q: "In BitVM, what is the fundamental logic gate used to represent any computable function?", a: "NAND gates", wrong: ["AND gates", "XOR gates", "NOR gates"] },
         { q: "Who proposed the original BitVM whitepaper?", a: "Robin Linus", wrong: ["Peter Todd", "Jeremy Rubin", "Andrew Poelstra"] },
-        { q: "How does BitVM2 improve upon the original BitVM design?", a: "It reduces on-chain transactions needed for dispute resolution", wrong: ["It adds Turing-complete execution directly on the base layer", "It eliminates the need for any verifier role in the protocol", "It requires a Bitcoin soft fork to enable several needed opcodes"] }
+        { q: "How does BitVM2 improve upon the original BitVM design?", a: "It reduces on-chain transactions needed for dispute resolution", wrong: ["It adds Turing-complete execution directly on the base layer", "It eliminates the need for any verifier role in the protocol", "It requires a Bitcoin soft fork to enable several needed opcodes"] },
+        { q: "In BitVM, what happens if a prover makes a false claim?", a: "A verifier can prove fraud and claim the deposit", wrong: ["The block containing it is deleted", "Miners vote to undo the claim", "Nothing can be done about it"] },
+        { q: "Does BitVM need a soft fork to work?", a: "No, it works with today's Bitcoin rules", wrong: ["Yes, it needs OP_CAT first", "Yes, it needs a hard fork", "Yes, it needs bigger blocks"] }
     ],
     "block_time-block-size": [
         { q: "Why did Satoshi choose approximately 10 minutes for Bitcoin's target block time?", a: "It balances throughput with time needed for global block propagation", wrong: ["It was arbitrary with no real technical justification behind it", "Faster blocks would make mining unprofitable due to power costs", "It matches the average time needed for international wire transfers"] },
         { q: "What is the difference between block weight and block size in Bitcoin?", a: "Weight counts witness bytes at a discount versus non-witness bytes", wrong: ["Block weight and block size are identical with different names", "Block weight measures computational effort to validate a block", "Block weight only applies to Lightning Network transactions"] },
         { q: "What is the maximum block weight allowed by Bitcoin's consensus rules?", a: "4 million weight units (4 MWU)", wrong: ["1 megabyte of raw data", "8 million weight units (8 MWU)", "2 million weight units (2 MWU)"] },
-        { q: "Why does SegWit give witness data a discount in the block weight calculation?", a: "Witness data costs less for nodes to process, incentivizing adoption", wrong: ["Witness data is encrypted and takes up less physical storage", "The discount was a political compromise with no technical basis", "Witness data is stored temporarily then deleted after 100 blocks"] },
-        { q: "What is \"blockspace economics\" in Bitcoin?", a: "The fee market where users bid for limited space in each block", wrong: ["A government program subsidizing mining in renewable energy zones", "The cost of running a full node in electricity and bandwidth", "A pricing model used for Lightning Network channel capacity"] }
+        { q: "Why does SegWit give witness data a discount in the block weight calculation?", a: "Witness data doesn't add to the UTXO set, so it costs nodes less long-term", wrong: ["Witness data is encrypted and takes up less physical storage", "The discount was a political compromise with no technical basis", "Witness data is stored temporarily then deleted after 100 blocks"] },
+        { q: "What is \"blockspace economics\" in Bitcoin?", a: "The fee market where users bid for limited space in each block", wrong: ["A government program subsidizing mining in renewable energy zones", "The cost of running a full node in electricity and bandwidth", "A pricing model used for Lightning Network channel capacity"] },
+        { q: "Since SegWit, the block limit is measured in:", a: "Weight units", wrong: ["Megabytes only", "Transactions per block", "Seconds per block"] },
+        { q: "Why is a block sometimes found in under a minute?", a: "Mining is random, so block times vary", wrong: ["Miners schedule some fast blocks", "The difficulty resets every hour", "Fast blocks are invalid anyway"] }
     ],
     "burn_bitcoin": [
-        { q: "What is the maximum amount of data that can be stored in an OP_RETURN output?", a: "80 bytes", wrong: ["40 bytes", "160 bytes", "1000 bytes"] },
+        { q: "What was Bitcoin Core's default OP_RETURN data limit before version 30?", a: "80 bytes", wrong: ["40 bytes", "160 bytes", "1000 bytes"] },
         { q: "What does it mean for Bitcoin to be provably unspendable through OP_RETURN?", a: "The output has no valid script path to spend it", wrong: ["It requires a special private key to spend", "It can only be spent after 100 confirmations", "It is temporarily locked until a timelock expires"] },
         { q: "Roughly how many Bitcoin are estimated to be permanently lost or burned?", a: "Between 3-4 million BTC", wrong: ["Less than 1 million BTC", "Over 10 million BTC", "Exactly 1 million BTC"] },
-        { q: "What is proof of burn in the context of cryptocurrency?", a: "Demonstrating coins were sent to an unspendable address", wrong: ["Mining blocks without ever receiving any block rewards", "Permanently deleting the private keys associated with a wallet", "Sending coins to a wallet address belonging to a person who has died"] }
+        { q: "What is proof of burn in the context of cryptocurrency?", a: "Demonstrating coins were sent to an unspendable address", wrong: ["Mining blocks without ever receiving any block rewards", "Permanently deleting the private keys associated with a wallet", "Sending coins to a wallet address belonging to a person who has died"] },
+        { q: "Why does sending bitcoin to an OP_RETURN output burn it?", a: "That output can never be spent", wrong: ["It returns to the miner", "It goes to Satoshi's wallet", "It's refunded after a year"] },
+        { q: "Does burning bitcoin lead to new coins being created to replace it?", a: "No, burned coins are simply out of use", wrong: ["Yes, new coins replace them", "Yes, after the next halving", "Yes, miners re-mint them"] }
     ],
     "ctv-covenants": [
         { q: "What does BIP-119 (CheckTemplateVerify) allow a Bitcoin output to do?", a: "Commit to a specific future transaction template for spending", wrong: ["Execute arbitrary smart contract code when it is spent", "Lock funds until a specific block height has been reached", "Require multiple signatures from different keys to spend"] },
         { q: "What is a \"covenant\" in the context of Bitcoin?", a: "A restriction on how a UTXO can be spent in the future", wrong: ["A multisig arrangement between federation member nodes", "A legal agreement between Lightning channel counterparties", "A time-locked contract that expires after a set period"] },
         { q: "What Bitcoin use case does CTV enable through \"congestion control\"?", a: "Batching many payments into one transaction claimable later", wrong: ["Auto-adjusting fees based on current mempool congestion", "Throttling transactions a wallet can send within a block", "Limiting block size during periods of high network load"] },
         { q: "What is OP_VAULT designed to provide using covenants?", a: "Time-delayed withdrawals with an emergency clawback option", wrong: ["A decentralized exchange built for trustless atomic swaps", "Cold storage that auto-moves funds to hardware wallets", "Multi-party escrow designed for marketplace transactions"] },
-        { q: "Why are covenants considered controversial by some Bitcoiners?", a: "They could enable coin censorship or spending blacklists", wrong: ["They require a hard fork that would split the network", "They make all transactions public and remove user privacy", "They increase block size beyond what nodes can handle"] }
+        { q: "Why are covenants considered controversial by some Bitcoiners?", a: "They could enable coin censorship or spending blacklists", wrong: ["They require a hard fork that would split the network", "They make all transactions public and remove user privacy", "They increase block size beyond what nodes can handle"] },
+        { q: "Who authored BIP 119 (CTV)?", a: "Jeremy Rubin", wrong: ["Pieter Wuille", "Robin Linus", "Gregory Maxwell"] },
+        { q: "What does a vault covenant mainly protect against?", a: "Key theft, by adding a delay to withdrawals", wrong: ["High fees, by batching many payments", "Lost seeds, by storing them online", "Price drops, by locking the coin's value"] }
     ],
     "cycles": [
         { q: "What drives Bitcoin's historically observed ~4-year market cycle?", a: "The halving, which cuts new supply in half every ~4 years", wrong: ["The theory that each mining difficulty cycle gets shorter as ASIC hardware improves each year", "A proposal from core developers to extend the halving interval from four years to eight years", "The idea that Bitcoin transaction confirmation times increase significantly with each passing year"] },
@@ -989,14 +1155,18 @@ const QUESTION_BANK = {
         { q: "In the derivation path m/84'/0'/0'/0/0, what does the \"84\" represent?", a: "BIP-84, the Native SegWit (bech32) address standard", wrong: ["The year 1984 when public key crypto was standardized", "The 84th account stored inside this particular wallet", "The total number of addresses that can be derived"] },
         { q: "Which BIP defines the derivation path standard for Taproot (bc1p) addresses?", a: "BIP-86", wrong: ["BIP-84", "BIP-49", "BIP-44"] },
         { q: "Why is sharing an xpub (extended public key) a privacy concern?", a: "It lets anyone see all addresses and balances from that account", wrong: ["It allows someone to spend your Bitcoin without the private key", "It broadcasts your seed phrase to every node on the network", "It reveals your real-world name and identity on the blockchain"] },
-        { q: "What is the \"gap limit\" in HD wallet address discovery?", a: "How many consecutive unused addresses are checked before stopping", wrong: ["The maximum number of addresses a wallet can generate total", "The required time delay between each new address generation in a wallet", "The minimum allowed gap between two UTXOs when building a transaction"] }
+        { q: "What is the \"gap limit\" in HD wallet address discovery?", a: "How many consecutive unused addresses are checked before stopping", wrong: ["The maximum number of addresses a wallet can generate total", "The required time delay between each new address generation in a wallet", "The minimum allowed gap between two UTXOs when building a transaction"] },
+        { q: "In a path like m/84'/0'/0', what does the apostrophe mean?", a: "Hardened derivation", wrong: ["A typo in the path", "A watch-only key", "A Lightning key"] },
+        { q: "Which BIP defines paths for nested SegWit addresses starting with 3?", a: "BIP 49", wrong: ["BIP 84", "BIP 86", "BIP 141"] }
     ],
     "dlcs": [
         { q: "In a Discreet Log Contract (DLC), what role does an oracle play?", a: "It signs a real-world outcome that determines how the contract pays out", wrong: ["It holds the funds in escrow until both parties agree on the result", "It executes smart contract code on a sidechain to settle the bet", "It mines the specific transaction that settles the contract on-chain"] },
         { q: "What cryptographic technique makes DLCs \"discreet\" - invisible to the oracle?", a: "Adaptor signatures that use the oracle's attestation privately", wrong: ["Zero-knowledge proofs that hide the contract from participants", "Ring signatures that mix the contract with unrelated transactions", "Homomorphic encryption that processes data without decrypting it"] },
         { q: "What is a common real-world use case for Discreet Log Contracts?", a: "Financial derivatives and betting settled by price or event data", wrong: ["Decentralized file storage using the Bitcoin network as a backend", "Privacy-preserving identity verification on the Bitcoin blockchain", "Automated market making for Lightning Network liquidity pools"] },
         { q: "Why is the oracle in a DLC considered more trustworthy than traditional smart contract oracles?", a: "The oracle doesn't know the contract exists or what depends on it", wrong: ["The oracle stakes Bitcoin collateral that is slashed if it lies", "Multiple oracles must all agree before any payout can occur", "The oracle runs inside a trusted execution environment on-chain"] },
-        { q: "DLC.Link enables Discreet Log Contracts to be used primarily for what purpose?", a: "Bridging Bitcoin as collateral into DeFi without giving up custody", wrong: ["Mining pool payout distribution based on individual hash rate", "Decentralized name registration powered by the Bitcoin base layer", "Cross-chain atomic swaps between Bitcoin and Ethereum directly"] }
+        { q: "DLC.Link enables Discreet Log Contracts to be used primarily for what purpose?", a: "Bridging Bitcoin as collateral into DeFi without giving up custody", wrong: ["Mining pool payout distribution based on individual hash rate", "Decentralized name registration powered by the Bitcoin base layer", "Cross-chain atomic swaps between Bitcoin and Ethereum directly"] },
+        { q: "Who first proposed Discreet Log Contracts?", a: "Thaddeus Dryja", wrong: ["Joseph Poon", "Peter Todd", "Adam Back"] },
+        { q: "In which year was the Discreet Log Contracts paper published?", a: "2017", wrong: ["2009", "2013", "2021"] }
     ],
     "dollar-bitcoin_milkshake_theory": [
         { q: "Who originated the \"Dollar Milkshake Theory\"?", a: "Brent Johnson of Santiago Capital", wrong: ["Luke Gromen of Forest for the Trees", "Lyn Alden of Lyn Alden Investment Strategy", "Michael Saylor of MicroStrategy"] },
@@ -1010,7 +1180,9 @@ const QUESTION_BANK = {
         { q: "What is \"Bitcoin Beach\" and why is it significant to El Salvador's Bitcoin story?", a: "El Zonte - a village that built a grassroots Bitcoin economy before the national law", wrong: ["A luxury resort in San Salvador that exclusively accepts Bitcoin payments", "A government-built tourist attraction designed to promote Bitcoin adoption", "A cryptocurrency exchange headquartered on the Salvadoran coastal region"] },
         { q: "What was President Bukele's core strategy behind making Bitcoin legal tender?", a: "Financial inclusion for the unbanked, foreign investment, and cheaper remittances", wrong: ["Replacing the US dollar entirely with Bitcoin as El Salvador's sole legal currency", "Mining Bitcoin at industrial scale using El Salvador's largely untapped natural oil reserves", "Creating a government-controlled national cryptocurrency designed to replace Bitcoin"], timeSensitive: true },
         { q: "How did the World Bank and IMF respond to El Salvador's Bitcoin law?", a: "They pushed back - the World Bank refused help and the IMF warned of risks", wrong: ["Both organizations fully endorsed and helped fund the entire initiative", "The IMF designed and helped build the Chivo wallet infrastructure", "The World Bank provided a $500 million loan specifically for adoption"] },
-        { q: "How did Lightning Network adoption benefit El Salvador's economy?", a: "It enabled fast, near-free payments and remittances, cutting out costly services", wrong: ["Lightning was not used - only on-chain Bitcoin transactions were supported", "Lightning made transactions faster but significantly more expensive overall", "El Salvador banned Lightning in favor of on-chain-only Bitcoin payments"] }
+        { q: "How did Lightning Network adoption benefit El Salvador's economy?", a: "It enabled fast, near-free payments and remittances, cutting out costly services", wrong: ["Lightning was not used - only on-chain Bitcoin transactions were supported", "Lightning made transactions faster but significantly more expensive overall", "El Salvador banned Lightning in favor of on-chain-only Bitcoin payments"] },
+        { q: "What did El Salvador's 2021 Bitcoin Law require businesses to do?", a: "Accept bitcoin as payment", wrong: ["Pay all their taxes in gold", "Stop using US dollars", "Mine bitcoin on site"] },
+        { q: "What kind of energy did El Salvador use to mine bitcoin at a volcano?", a: "Geothermal energy", wrong: ["Solar energy", "Wind energy", "Tidal energy"] }
     ],
     "extension-blocks": [
         { q: "What are extension blocks in Bitcoin?", a: "Additional block space running alongside the main chain without changing it", wrong: ["Larger blocks created by increasing the block size limit via a hard fork", "Blocks reserved exclusively for Lightning Network channel operations", "Compressed blocks that store only transaction hashes to save space"] },
@@ -1021,90 +1193,114 @@ const QUESTION_BANK = {
     ],
     "feedback_loops": [
         { q: "What is the price-hashrate-security feedback loop in Bitcoin?", a: "Higher price attracts miners, boosting hashrate, security, and confidence in a rising cycle", wrong: ["Higher price causes miners to shut down equipment due to overheating, reducing hashrate and network stability", "Hashrate and Bitcoin price are completely independent variables with no meaningful statistical connection", "Security drops sharply as price rises because more sophisticated hackers are financially motivated to attack"] },
-        { q: "How does the adoption-liquidity-utility feedback loop work in Bitcoin?", a: "More users deepen liquidity, making Bitcoin more useful, which attracts even more users", wrong: ["The Lindy Effect means Bitcoin becomes progressively less reliable as its codebase ages and technical debt grows", "Older technology always gets replaced by newer innovations eventually, so the Lindy Effect actually hurts Bitcoin", "The Lindy Effect only applies to physical objects and printed books, not digital protocols or software systems"] },
-        { q: "How does the Lindy Effect create a reinforcing feedback loop for Bitcoin?", a: "Each day Bitcoin survives boosts confidence in its longevity, drawing more adoption", wrong: ["Reflexivity means Bitcoin's price always reflects its true fundamental value without emotional distortion", "It describes the tendency of Bitcoin to always revert to a fixed long-run equilibrium price over time", "Reflexivity is a mining optimization technique that increases block production speed during difficulty periods"] },
-        { q: "What is reflexivity in the context of Bitcoin market cycles?", a: "Perceptions influence fundamentals, which reinforce perceptions, creating self-amplifying cycles", wrong: ["Bitcoin has only one feedback loop but that single loop happens to be extremely strong during bull markets", "Bitcoin's feedback loops are actually weaker than traditional markets because they lack institutional backstops", "Feedback loops only function during bull markets and reverse direction completely and instantly during bear phases"] },
-        { q: "Why are Bitcoin's feedback loops considered among the most powerful in economics?", a: "Multiple self-reinforcing loops in price, hashrate, adoption, and security amplify together", wrong: ["Bitcoin has only one feedback loop but it happens to be extremely strong as defined by Bitcoin consensus rules enforced by all full nodes", "Bitcoin's feedback loops are actually weak compared to traditional market loops as defined by Bitcoin consensus rules enforced by all full nodes", "Feedback loops only work in bull markets and reverse completely in bear runs as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "How does the adoption-liquidity-utility feedback loop work in Bitcoin?", a: "More users deepen liquidity, making Bitcoin more useful, which attracts even more users", wrong: ["More users raise fees until Bitcoin becomes too expensive to use", "More liquidity makes mining harder, which pushes users away", "Each new user lowers the value of every existing user's coins"] },
+        { q: "How does the Lindy Effect create a reinforcing feedback loop for Bitcoin?", a: "Each day Bitcoin survives boosts confidence in its longevity, drawing more adoption", wrong: ["Each day Bitcoin survives makes a sudden failure more likely", "The Lindy Effect resets to zero after every halving", "The Lindy Effect only applies to physical goods, not software"] },
+        { q: "What is reflexivity in the context of Bitcoin market cycles?", a: "Perceptions influence fundamentals, which reinforce perceptions, creating self-amplifying cycles", wrong: ["Prices always reflect true value with no emotional distortion", "Markets always revert to one fixed long-run price", "A mining trick that speeds up block production"] },
+        { q: "Why are Bitcoin's feedback loops considered among the most powerful in economics?", a: "Multiple self-reinforcing loops in price, hashrate, adoption, and security amplify together", wrong: ["Bitcoin has only one feedback loop but it happens to be extremely strong", "Bitcoin's feedback loops are actually weak compared to traditional market loops", "Feedback loops only work in bull markets and reverse completely in bear runs"] },
+        { q: "In Bitcoin's security loop, what does more hashrate do?", a: "Makes attacks more costly", wrong: ["Lowers the coin supply", "Speeds up block times", "Raises fees for everyone"] },
+        { q: "How does the difficulty adjustment work as a balancing feedback loop?", a: "It pulls block times back toward 10 minutes", wrong: ["It pushes transaction fees ever higher", "It doubles rewards when miners leave", "It moves the next halving closer"] }
     ],
     "first_principles": [
         { q: "What does \"first principles thinking\" mean when applied to Bitcoin?", a: "Breaking money down to fundamental properties and reasoning up from there", wrong: ["Bitcoin was simply the first cryptocurrency launched, so it wins by historical default over all later altcoins", "Altcoins are effectively illegal in most jurisdictions, so Bitcoin is the only legally compliant option available", "Bitcoin has the best-funded marketing team and strongest global brand recognition beating all cryptocurrency rivals"] },
-        { q: "Which philosopher is most associated with the first principles method of reasoning from fundamental truths?", a: "Aristotle", wrong: ["Plato, as specified in the original Bitcoin whitepaper released in 2008", "Socrates", "Descartes"] },
+        { q: "Which philosopher is most associated with the first principles method of reasoning from fundamental truths?", a: "Aristotle", wrong: ["Plato", "Socrates", "Descartes"] },
         { q: "When reasoning from first principles about what makes good money, which set of properties matters most?", a: "Scarcity, portability, durability, divisibility, and fungibility", wrong: ["Government backing, legal enforcement, and central bank control", "Physical weight, aesthetic beauty, and historical tradition", "Ease of printing, widespread banking, and inflation targeting"] },
         { q: "First principles thinking reveals what fundamental connection between energy and money?", a: "Money should represent stored energy - unforgeable costliness gives it value", wrong: ["Money has no relationship to energy since it is purely a social construct", "Only physical commodities can serve as money because they contain atoms", "Energy is irrelevant to money if a government declares it legal tender"] },
-        { q: "Why does first principles reasoning tend to lead people toward Bitcoin rather than altcoins?", a: "Bitcoin best satisfies the fundamental properties of sound money from first principles", wrong: ["Bitcoin was the first cryptocurrency so it wins by default over altcoins as defined by Bitcoin consensus rules enforced by all full nodes", "Altcoins are illegal in most countries so Bitcoin is the only legal option as defined by Bitcoin consensus rules enforced by all full nodes", "Bitcoin has the best marketing team and strongest brand awareness overall as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "Why does first principles reasoning tend to lead people toward Bitcoin rather than altcoins?", a: "Bitcoin best satisfies the fundamental properties of sound money from first principles", wrong: ["Bitcoin was the first cryptocurrency so it wins by default over altcoins", "Altcoins are illegal in most countries so Bitcoin is the only legal option", "Bitcoin has the best marketing team and strongest brand awareness overall"] },
+        { q: "Which is a first-principles question about money?", a: "What properties should good money have?", wrong: ["Which coin went up most today?", "What do celebrities recommend?", "Which app looks the nicest?"] },
+        { q: "What does reasoning by analogy mean, in contrast to first principles?", a: "Copying what others already do", wrong: ["Breaking a problem into basics", "Testing every idea with math", "Ignoring all past examples"] }
     ],
     "foss": [
-        { q: "What type of software license does Bitcoin Core use?", a: "MIT License", wrong: ["GPL v3 as defined by Bitcoin consensus rules enforced by all full nodes", "Apache License 2.0", "Creative Commons"] },
-        { q: "Why is it important that Bitcoin Core is free and open-source software (FOSS)?", a: "Anyone can audit the code to verify no backdoors or hidden rules exist", wrong: ["It makes Bitcoin free to use with zero transaction fees for users", "It allows developers to create unlimited Bitcoin through the code", "It means no one actually needs to run the Bitcoin software as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What type of software license does Bitcoin Core use?", a: "MIT License", wrong: ["GPL v3", "Apache License 2.0", "Creative Commons"] },
+        { q: "Why is it important that Bitcoin Core is free and open-source software (FOSS)?", a: "Anyone can audit the code to verify no backdoors or hidden rules exist", wrong: ["It makes Bitcoin free to use with zero transaction fees for users", "It allows developers to create unlimited Bitcoin through the code", "It means no one actually needs to run the Bitcoin software"] },
         { q: "What is the Guix build system used for in Bitcoin Core?", a: "Producing reproducible, auditable binaries so anyone can verify the software", wrong: ["Automatically deploying Bitcoin Core updates to all nodes across the network", "Managing the peer-review and merge workflow for Bitcoin Core pull requests", "Cross-compiling Bitcoin Core binaries optimised for different CPU architectures"] },
-        { q: "\"Linus's Law\" states that \"given enough eyeballs, all bugs are shallow.\" How does this apply to Bitcoin?", a: "Thousands of developers review Bitcoin's code, so vulnerabilities get found and fixed faster", wrong: ["Linux servers are the only machines capable of running Bitcoin full nodes properly", "Linus Torvalds personally reviews and audits every Bitcoin Core release himself as defined by Bitcoin consensus rules enforced by all full nodes", "Bitcoin can only run on open-source operating systems like Linux and FreeBSD as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "Why does open-source matter specifically for money/monetary software like Bitcoin?", a: "Users must verify the rules of their money - no hidden inflation or secret changes", wrong: ["Open-source software is always faster and more efficient than proprietary code", "It allows banks to freely copy Bitcoin and make their own branded version", "It makes Bitcoin significantly easier for governments to regulate and control"] }
+        { q: "\"Linus's Law\" states that \"given enough eyeballs, all bugs are shallow.\" How does this apply to Bitcoin?", a: "Many independent developers review Bitcoin's code, so bugs get found and fixed faster", wrong: ["Linux servers are the only machines capable of running Bitcoin full nodes properly", "Linus Torvalds personally reviews and audits every Bitcoin Core release himself", "Bitcoin can only run on open-source operating systems like Linux and FreeBSD"] },
+        { q: "Why does open-source matter specifically for money/monetary software like Bitcoin?", a: "Users must verify the rules of their money - no hidden inflation or secret changes", wrong: ["Open-source software is always faster and more efficient than proprietary code", "It allows banks to freely copy Bitcoin and make their own branded version", "It makes Bitcoin significantly easier for governments to regulate and control"] },
+        { q: "What does the F in FOSS stand for?", a: "Free", wrong: ["Fast", "Funded", "Federal"] },
+        { q: "What does the MIT License let people do with code?", a: "Use, copy and modify it", wrong: ["Use it only at MIT", "Use it only for free projects", "Use it only with a paid license"] }
     ],
     "hardware": [
-        { q: "What makes the Coldcard hardware wallet stand out among Bitcoin hardware wallets?", a: "It's air-gapped, Bitcoin-only, and supports NFC signing", wrong: ["It supports thousands of altcoins and NFTs as defined by Bitcoin consensus rules enforced by all full nodes", "It connects directly to the internet for speed as defined by Bitcoin consensus rules enforced by all full nodes", "It's the cheapest hardware wallet available as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What is a PSBT (Partially Signed Bitcoin Transaction) and why is it important for hardware wallets?", a: "A format for building transactions on one device and signing on another", wrong: ["A tamper-resistant chip that secures the Wi-Fi connection between the hardware wallet and the signing app", "A specialized processing component that accelerates cryptographic signing and transaction speed on the device", "An embedded GPS module that tracks the physical location of the hardware wallet for remote recovery purposes"] },
-        { q: "What is SeedSigner?", a: "A DIY, open-source, air-gapped wallet built on a Raspberry Pi", wrong: ["The wallet is hermetically sealed inside a vacuum chamber to prevent physical tampering by sophisticated attackers", "The wallet uses low-earth-orbit satellite uplinks instead of Wi-Fi to broadcast transactions anonymously", "The hardware wallet can only be safely operated outdoors away from electronics that could intercept its signals"] },
-        { q: "What is a \"secure element\" chip in hardware wallets?", a: "A tamper-resistant chip that stores keys and blocks extraction", wrong: ["A chip that connects the wallet to Wi-Fi securely as defined by Bitcoin consensus rules enforced by all full nodes", "A component that speeds up transaction processing as defined by Bitcoin consensus rules enforced by all full nodes", "A GPS module that tracks the wallet for recovery as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What does \"air-gapped\" mean when describing a hardware wallet like Coldcard or Foundation Passport?", a: "It never connects to internet - data moves via SD card, QR, or NFC", wrong: ["The wallet is sealed in a vacuum to prevent tampering as defined by Bitcoin consensus rules enforced by all full nodes", "The wallet uses satellite connections instead of Wi-Fi as defined by Bitcoin consensus rules enforced by all full nodes", "The wallet can only be used outdoors for security as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "What makes the Coldcard hardware wallet stand out among Bitcoin hardware wallets?", a: "It's air-gapped, Bitcoin-only, and supports NFC signing", wrong: ["It supports thousands of altcoins and NFTs", "It connects directly to the internet for speed", "It's the cheapest hardware wallet available"] },
+        { q: "What is a PSBT (Partially Signed Bitcoin Transaction) and why is it important for hardware wallets?", a: "A format for building transactions on one device and signing on another", wrong: ["A tamper-proof chip that stores your private keys", "A special address that hides who the receiver is", "A Lightning invoice that expires after a single use"] },
+        { q: "What is SeedSigner?", a: "A DIY, open-source, air-gapped wallet built on a Raspberry Pi", wrong: ["A Ledger hardware wallet with a secure touchscreen", "A mobile app that backs up seed phrases to the cloud", "A home mining device that runs on a Raspberry Pi"] },
+        { q: "What is a \"secure element\" chip in hardware wallets?", a: "A tamper-resistant chip that stores keys and blocks extraction", wrong: ["A chip that connects the wallet to Wi-Fi securely", "A component that speeds up transaction processing", "A GPS module that tracks the wallet for recovery"] },
+        { q: "What does \"air-gapped\" mean when describing a hardware wallet like Coldcard or Foundation Passport?", a: "It never connects to internet - data moves via SD card, QR, or NFC", wrong: ["The wallet is sealed in a vacuum to prevent tampering", "The wallet uses satellite connections instead of Wi-Fi", "The wallet can only be used outdoors for security"] },
+        { q: "Which signing device is stateless and keeps no keys between uses?", a: "SeedSigner", wrong: ["Ledger Nano", "Trezor Model T", "BitBox02"] },
+        { q: "What is a SeedQR?", a: "A QR code that encodes your seed phrase", wrong: ["A QR code for a Lightning invoice", "A QR code for a receive address", "A QR code for a firmware update"] }
     ],
     "improved_incentive_structure": [
-        { q: "How does Bitcoin \"fix broken incentives\" in the current monetary system?", a: "By removing money printing, it forces honest accounting and ends inflation of debt", wrong: ["It gives governments better tools to manage the economy, as specified in the original Bitcoin whitepaper released in 2008", "It doesn't change incentives - just moves them to digital, as specified in the original Bitcoin whitepaper released in 2008", "It fixes incentives by making all transactions government-traceable as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What does \"low time preference society\" mean in the context of a Bitcoin standard?", a: "People plan long-term and save more because their money gains value over time", wrong: ["Proof of work distributes equal amounts of Bitcoin automatically to every registered person on Earth", "Early miners received special privileged allocation rates that new miners joining the network cannot access", "Proof of work distributes Bitcoin proportionally based on geographic location and regional energy costs"] },
-        { q: "Why is proof of work considered a \"fair distribution\" mechanism for new Bitcoin?", a: "Anyone can mine by spending real energy - no pre-mines or insider allocations", wrong: ["Sound money discourages saving because appreciating money becomes too valuable to spend on any investments", "Individual investment behavior stays statistically identical regardless of whether the monetary system inflates", "Sound money causes universal hoarding behavior that starves businesses of capital and collapses the economy"] },
-        { q: "How does sound money (like Bitcoin) change savings and investment behavior?", a: "People save more and only invest in projects with real returns above deflation", wrong: ["Fiat money incentivizes excessive saving over spending because the currency retains value across decades", "Fiat money contains no broken incentives and functions exactly as economists designed it to work long-term", "Bitcoin creates identical borrow-over-save incentives since interest rates still exist in a Bitcoin economy"] },
-        { q: "What broken incentive does fiat money create that Bitcoin eliminates?", a: "Fiat rewards borrowing over saving because inflation erodes purchasing power", wrong: ["Fiat incentivizes too much saving, which Bitcoin fixes as defined by Bitcoin consensus rules enforced by all full nodes", "Fiat money has no broken incentives - it works as designed as defined by Bitcoin consensus rules enforced by all full nodes", "Bitcoin creates the same borrow incentive since rates exist as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "How does Bitcoin \"fix broken incentives\" in the current monetary system?", a: "By removing money printing, it forces honest accounting and ends inflation of debt", wrong: ["It gives governments better tools to manage the economy", "It doesn't change incentives - just moves them to digital", "It fixes incentives by making all transactions government-traceable"] },
+        { q: "What does \"low time preference society\" mean in the context of a Bitcoin standard?", a: "People plan long-term and save more because their money gains value over time", wrong: ["People spend faster because prices always rise", "People borrow more because saving is punished", "People stop planning because money loses value"] },
+        { q: "Why is proof of work considered a \"fair distribution\" mechanism for new Bitcoin?", a: "Anyone can mine by spending real energy - no pre-mines or insider allocations", wrong: ["Coins are handed out equally to every registered person", "Early miners got special rates that new miners can't get", "Coins are assigned based on each country's energy costs"] },
+        { q: "How does sound money (like Bitcoin) change savings and investment behavior?", a: "People save more and only invest in projects with real returns above deflation", wrong: ["People save less because money is worth less each year", "Savings and investment behavior don't change at all", "People stop investing in anything and hoard every coin"] },
+        { q: "What broken incentive does fiat money create that Bitcoin eliminates?", a: "Fiat rewards borrowing over saving because inflation erodes purchasing power", wrong: ["Fiat incentivizes too much saving, which Bitcoin fixes", "Fiat money has no broken incentives - it works as designed", "Bitcoin creates the same borrow incentive since rates exist"] },
+        { q: "Why do miners want to include high-fee transactions?", a: "They keep the fees", wrong: ["The protocol fines them otherwise", "Users vote them out otherwise", "It keeps their hardware cooler"] },
+        { q: "On a Bitcoin standard, why couldn't governments pay debts by printing money?", a: "No one can create more bitcoin", wrong: ["Bitcoin bans all government loans", "Miners cap government spending", "Taxes must be paid only in sats"] }
     ],
     "laws_of_thermodynamics": [
-        { q: "How does the First Law of Thermodynamics (conservation of energy) relate to Bitcoin mining?", a: "Miners convert electricity into computational work securing the ledger", wrong: ["Bitcoin mining creates energy from nothing to power the network", "The First Law means Bitcoin can only exist in cold climates as defined by Bitcoin consensus rules enforced by all full nodes", "Energy is destroyed during mining, explaining the high usage as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What does \"unforgeable costliness\" mean in Bitcoin's thermodynamic context?", a: "Real energy must be spent to produce Bitcoin and this cost can't be faked", wrong: ["Bitcoin fundamentally violates the Second Law by creating economic value and order from computationally nothing", "Entropy has no meaningful connection to digital ledger systems like Bitcoin running on transistor-based hardware", "The Second Law implies Bitcoin's network will inevitably reach maximum entropy and permanently stop functioning"] },
-        { q: "How does the Second Law of Thermodynamics (entropy always increases) connect to Bitcoin?", a: "Proof of work creates order in the ledger by increasing entropy via energy use", wrong: ["Maxwell's Demon is the historical codename for the first Bitcoin mining software written by Satoshi Nakamoto", "It describes a theoretical advanced AI attack that could take over mining and reorganize the blockchain at will", "It refers to the apparent randomness of Bitcoin price movements being analogous to Brownian particle motion"] },
-        { q: "Why do some physicists describe proof of work as \"thermodynamic security\"?", a: "Reversing the chain would require re-spending all the energy that built it", wrong: ["Because Bitcoin mining rigs get very hot during operation as defined by Bitcoin consensus rules enforced by all full nodes", "Because proof of work requires cooling systems to function as defined by Bitcoin consensus rules enforced by all full nodes", "Because thermodynamic equations are used to set transaction fees as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What is the \"Maxwell's Demon\" analogy sometimes applied to Bitcoin?", a: "You can't sort molecules or secure a ledger without real energy expenditure", wrong: ["Maxwell's Demon is the name of the first Bitcoin mining software as defined by Bitcoin consensus rules enforced by all full nodes", "It describes a theoretical AI attack that takes over the network as defined by Bitcoin consensus rules enforced by all full nodes", "It refers to Bitcoin price randomness being like particle motion as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "How does the First Law of Thermodynamics (conservation of energy) relate to Bitcoin mining?", a: "Miners convert electricity into computational work securing the ledger", wrong: ["Bitcoin mining creates energy from nothing to power the network", "The First Law means Bitcoin can only exist in cold climates", "Energy is destroyed during mining, explaining the high usage"] },
+        { q: "What does \"unforgeable costliness\" mean in Bitcoin's thermodynamic context?", a: "Real energy must be spent to produce Bitcoin and this cost can't be faked", wrong: ["Anyone can create new bitcoin for free with enough code", "Bitcoin's value comes from a government energy subsidy", "Mining costs are refunded once a block is confirmed"] },
+        { q: "How does the Second Law of Thermodynamics (entropy always increases) connect to Bitcoin?", a: "Proof of work creates order in the ledger by increasing entropy via energy use", wrong: ["Mining reverses entropy, so it creates free energy", "Entropy has no connection to digital ledgers at all", "The Second Law means Bitcoin's supply must keep growing"] },
+        { q: "Why do some physicists describe proof of work as \"thermodynamic security\"?", a: "Reversing the chain would require re-spending all the energy that built it", wrong: ["Because Bitcoin mining rigs get very hot during operation", "Because proof of work requires cooling systems to function", "Because thermodynamic equations are used to set transaction fees"] },
+        { q: "What is the \"Maxwell's Demon\" analogy sometimes applied to Bitcoin?", a: "You can't sort molecules or secure a ledger without real energy expenditure", wrong: ["Maxwell's Demon is the name of the first Bitcoin mining software", "It describes a theoretical AI attack that takes over the network", "It refers to Bitcoin price randomness being like particle motion"] },
+        { q: "What does the First Law of Thermodynamics say?", a: "Energy can't be created or destroyed", wrong: ["Entropy always decreases over time", "Heat flows from cold to hot", "Energy doubles every cycle"] },
+        { q: "Where does nearly all the electricity used by an ASIC end up?", a: "As heat", wrong: ["As stored bitcoin", "As light", "As sound"] }
     ],
     "layer-3-sidechains": [
         { q: "How does the Liquid Network secure its two-way peg to Bitcoin?", a: "Through a federation of functionaries managing the peg via multisig", wrong: ["Through merge-mining where Bitcoin miners also validate Liquid", "Through a trustless smart contract deployed on Bitcoin's base layer", "Through proof-of-stake consensus among Liquid token holder nodes"] },
         { q: "How does RSK (Rootstock) secure its sidechain?", a: "Through merge-mining where Bitcoin miners also validate RSK blocks", wrong: ["Through a federation of trusted companies that collectively sign", "Through proof-of-stake where RSK token holders vote on blocks", "Through BitVM fraud proofs posted to Bitcoin's main base layer"] },
         { q: "What consensus mechanism does Stacks use to connect to Bitcoin?", a: "Proof of Transfer (PoX), where miners spend BTC to produce blocks", wrong: ["Proof of Work using the same SHA-256 algorithm as Bitcoin mining", "Delegated Proof of Stake with community-elected block producers", "Proof of Authority using a fixed and permissioned validator set"] },
         { q: "What are drivechains (BIP-300) designed to enable?", a: "Permissionless sidechains with miner-voted withdrawals to mainchain", wrong: ["Faster block times on Bitcoin by reducing difficulty adjustment", "A new Lightning channel type that skips on-chain funding steps", "Decentralized mining pools that auto-distribute block rewards"] },
-        { q: "What is the primary security concern with federated sidechains like Liquid?", a: "Users must trust federation members not to collude and steal funds", wrong: ["The sidechain can reverse Bitcoin base layer transactions at will", "Federated sidechains consume more energy than Bitcoin's proof-of-work", "The federation has the power to change Bitcoin's 21 million cap"] }
+        { q: "What is the primary security concern with federated sidechains like Liquid?", a: "Users must trust federation members not to collude and steal funds", wrong: ["The sidechain can reverse Bitcoin base layer transactions at will", "Federated sidechains consume more energy than Bitcoin's proof-of-work", "The federation has the power to change Bitcoin's 21 million cap"] },
+        { q: "About how often is a block made on the Liquid Network?", a: "Every minute", wrong: ["Every 10 minutes", "Every hour", "Every second"] },
+        { q: "What do Confidential Transactions on Liquid hide?", a: "The amounts being sent", wrong: ["The sender's IP address", "That a transaction happened", "The block height"] }
     ],
     "ordinals_inscriptions": [
-        { q: "Who proposed the Ordinal Theory for Bitcoin?", a: "Casey Rodarmor", wrong: ["Adam Back as defined by Bitcoin consensus rules enforced by all full nodes", "Pieter Wuille", "Satoshi Nakamoto"] },
-        { q: "How are individual satoshis numbered in Ordinal Theory?", a: "Sequentially based on mining order", wrong: ["Randomly assigned by the network", "By their transaction ID hash as defined by Bitcoin consensus rules enforced by all full nodes", "By the receiving wallet address"] },
-        { q: "What do inscriptions attach to specific satoshis?", a: "Arbitrary data like images or text", wrong: ["Private keys for spending them", "Their full transaction history", "Multisig spending conditions as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Who proposed the Ordinal Theory for Bitcoin?", a: "Casey Rodarmor", wrong: ["Adam Back", "Pieter Wuille", "Satoshi Nakamoto"] },
+        { q: "How are individual satoshis numbered in Ordinal Theory?", a: "Sequentially based on mining order", wrong: ["Randomly assigned by the network", "By their transaction ID hash", "By the receiving wallet address"] },
+        { q: "What do inscriptions attach to specific satoshis?", a: "Arbitrary data like images or text", wrong: ["Private keys for spending them", "Their full transaction history", "Multisig spending conditions"] },
         { q: "What token standard emerged from Ordinals functionality?", a: "BRC-20", wrong: ["ERC-20", "RGB", "Omni Layer"] },
-        { q: "What was a major criticism of Ordinals regarding block space?", a: "They use limited block space for non-monetary data", wrong: ["They significantly reduce mining reward amounts", "They break Bitcoin's core consensus rules as defined by Bitcoin consensus rules enforced by all full nodes", "They allow theft of other users' funds as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "What was a major criticism of Ordinals regarding block space?", a: "They use limited block space for non-monetary data", wrong: ["They significantly reduce mining reward amounts", "They break Bitcoin's core consensus rules", "They allow theft of other users' funds"] },
+        { q: "Where is an inscription's content stored in a Bitcoin transaction?", a: "In the witness data of a Taproot input", wrong: ["In the block header of the block", "In a separate OP_RETURN output only", "On an outside server run by the creator"] },
+        { q: "What is a rare sat in Ordinal theory?", a: "A satoshi from a notable block, like a halving", wrong: ["A satoshi that can never be spent by anyone", "A satoshi the protocol says is worth more", "A satoshi that only Satoshi Nakamoto mined"] }
     ],
     "rollups": [
-        { q: "What is a validity rollup on Bitcoin?", a: "A system that bundles off-chain transactions and posts a ZK proof to Bitcoin", wrong: ["A sidechain that copies Bitcoin's consensus rules exactly as written", "A Lightning Network channel that batches together multiple payments", "A mining pool feature that combines block templates from miners as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What is a validity rollup on Bitcoin?", a: "A system that bundles off-chain transactions and posts a ZK proof to Bitcoin", wrong: ["A sidechain that copies Bitcoin's consensus rules exactly as written", "A Lightning Network channel that batches together multiple payments", "A mining pool feature that combines block templates from miners"] },
         { q: "How do sovereign rollups differ from validity rollups?", a: "Users verify rollup state themselves rather than relying on the base layer", wrong: ["Sovereign rollups use a central authority; validity rollups are decentralized", "Sovereign rollups use proof-of-stake; validity rollups use proof-of-work", "Sovereign rollups are limited to only seven transactions per second"] },
         { q: "How could BitVM enable rollups on Bitcoin?", a: "By allowing fraud proofs to verify rollup state without needing new opcodes", wrong: ["By adding a Turing-complete VM directly into Bitcoin's consensus layer", "By creating a dedicated sidechain specifically for validating rollup data", "By replacing Bitcoin's existing Script language with Solidity contracts"] },
         { q: "How do Bitcoin rollups differ from sidechains?", a: "Rollups post proofs or data to Bitcoin, inheriting its security guarantees", wrong: ["Rollups use a separate token for gas while sidechains use native BTC", "Rollups need a federation of signers while sidechains are fully trustless", "Rollups are faster than sidechains but limited to simple transfers only"] },
-        { q: "What is the main trust assumption difference between a validity rollup and an optimistic rollup?", a: "Validity rollups prove correctness upfront; optimistic rollups assume it until challenged", wrong: ["Validity rollups trust a federation of signers; optimistic rollups trust miners", "Validity rollups need a soft fork to work; optimistic rollups work on Bitcoin today", "Validity rollups are run centrally; optimistic rollups are always fully decentralized"] }
+        { q: "What is the main trust assumption difference between a validity rollup and an optimistic rollup?", a: "Validity rollups prove correctness upfront; optimistic rollups assume it until challenged", wrong: ["Validity rollups trust a federation of signers; optimistic rollups trust miners", "Validity rollups need a soft fork to work; optimistic rollups work on Bitcoin today", "Validity rollups are run centrally; optimistic rollups are always fully decentralized"] },
+        { q: "What does a rollup roll up?", a: "Many transactions into one batch", wrong: ["Old blocks into one file", "Many wallets into one", "All fees into one fee"] },
+        { q: "What is a fraud proof in an optimistic rollup?", a: "Evidence that a posted state is wrong", wrong: ["A signed ID from the rollup team", "A proof that mining work was done", "A receipt that a fee was paid"] }
     ],
     "spv": [
         { q: "What does SPV (Simplified Payment Verification) allow a lightweight client to do?", a: "Verify transaction inclusion using block headers and Merkle proofs", wrong: ["Mine full Bitcoin blocks competitively using only minimal and low-powered mobile computing resources", "Broadcast and send transactions to the mempool without paying any required network fees to miners", "Run a complete archival full node on a budget mobile phone with extremely limited storage capacity"] },
         { q: "What privacy problem did the original SPV bloom filters (BIP-37) have?", a: "They leaked which addresses the wallet cared about to the server", wrong: ["SPV clients are receive-only and cannot initiate or sign outgoing Bitcoin transactions to any address", "SPV clients are required to pay significantly higher transaction fees than users running full verification nodes", "SPV clients are restricted to connecting to only a single trusted peer node at any given point in time"] },
         { q: "What do BIP-157 and BIP-158 (compact block filters) improve over bloom filters?", a: "Clients download pre-computed filters without revealing their addresses", wrong: ["They compress the entire blockchain into a single downloadable file", "They allow nodes to verify transactions without any network access", "They replace Merkle proofs with zero-knowledge proofs for speed"] },
-        { q: "What is Neutrino in the context of Bitcoin light clients?", a: "A light client protocol using BIP-157/158 compact block filters", wrong: ["A privacy coin built as a Bitcoin sidechain project as defined by Bitcoin consensus rules enforced by all full nodes", "A mining algorithm designed for mobile phone hardware as defined by Bitcoin consensus rules enforced by all full nodes", "A wallet that runs a full node in the cloud for you as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What is the main security tradeoff of SPV compared to running a full node?", a: "SPV clients trust miners produce valid blocks without full verification", wrong: ["SPV clients cannot receive Bitcoin, they can only send it as defined by Bitcoin consensus rules enforced by all full nodes", "SPV clients must pay higher transaction fees than full nodes as defined by Bitcoin consensus rules enforced by all full nodes", "SPV clients can only connect to one peer node at a time as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "What is Neutrino in the context of Bitcoin light clients?", a: "A light client protocol using BIP-157/158 compact block filters", wrong: ["A privacy coin built as a Bitcoin sidechain project", "A mining algorithm designed for mobile phone hardware", "A wallet that runs a full node in the cloud for you"] },
+        { q: "What is the main security tradeoff of SPV compared to running a full node?", a: "SPV clients trust miners produce valid blocks without full verification", wrong: ["SPV clients cannot receive Bitcoin, they can only send it", "SPV clients must pay higher transaction fees than full nodes", "SPV clients can only connect to one peer node at a time"] },
+        { q: "Which section of the Bitcoin whitepaper describes SPV?", a: "Section 8, Simplified Payment Verification", wrong: ["Section 1, Introduction", "Section 4, Proof-of-Work", "Section 11, Calculations of attacks"] },
+        { q: "How big is a Bitcoin block header?", a: "80 bytes", wrong: ["1 megabyte", "32 bytes", "4 kilobytes"] }
     ],
     "tail_emission": [
-        { q: "What is \"tail emission\" in the context of cryptocurrency monetary policy?", a: "A small perpetual block reward ensuring miners always get some subsidy", wrong: ["The final Bitcoin expected to be mined around the year 2140 as defined by Bitcoin consensus rules enforced by all full nodes", "The process of burning unsold Bitcoin to reduce total supply as defined by Bitcoin consensus rules enforced by all full nodes", "A mechanism that increases block rewards over time for miners as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What is \"tail emission\" in the context of cryptocurrency monetary policy?", a: "A small perpetual block reward ensuring miners always get some subsidy", wrong: ["The final Bitcoin expected to be mined around the year 2140", "The process of burning unsold Bitcoin to reduce total supply", "A mechanism that increases block rewards over time for miners"] },
         { q: "Which major cryptocurrency implements tail emission as part of its monetary policy?", a: "Monero, with a permanent minimum reward of 0.6 XMR per block", wrong: ["Bitcoin, which added tail emission in the Taproot upgrade", "Ethereum, which introduced it during the merge to proof of stake", "Litecoin, which activated it after its third halving event"] },
         { q: "What concern about Bitcoin's long-term security does the tail emission debate address?", a: "Whether fees alone can incentivize miners after block rewards end", wrong: ["Whether Bitcoin's encryption can withstand quantum computers", "Whether the 21 million supply cap should be raised over time", "Whether nodes will have enough storage for the growing chain"] },
-        { q: "What is the main argument AGAINST adding tail emission to Bitcoin?", a: "It would break the 21 million cap and destroy sound money credibility", wrong: ["Tail emission would make mining too profitable and attract too many", "It would speed up transaction confirmation times excessively as defined by Bitcoin consensus rules enforced by all full nodes", "Tail emission is technically impossible to implement on Bitcoin"] },
-        { q: "What is the \"fee market sufficiency\" argument against the need for tail emission?", a: "Growing adoption and scarce block space will naturally raise fee revenue", wrong: ["Miners will voluntarily work for free because they believe in Bitcoin", "The government will subsidize mining to keep the network running", "New Bitcoin will be discovered on the network like finding new gold"] }
+        { q: "What is the main argument AGAINST adding tail emission to Bitcoin?", a: "It would break the 21 million cap and destroy sound money credibility", wrong: ["Tail emission would make mining too profitable and attract too many", "It would speed up transaction confirmation times excessively", "Tail emission is technically impossible to implement on Bitcoin"] },
+        { q: "What is the \"fee market sufficiency\" argument against the need for tail emission?", a: "Growing adoption and scarce block space will naturally raise fee revenue", wrong: ["Miners will voluntarily work for free because they believe in Bitcoin", "The government will subsidize mining to keep the network running", "New Bitcoin will be discovered on the network like finding new gold"] },
+        { q: "Would adding tail emission to Bitcoin need a hard fork?", a: "Yes, it changes the supply rules", wrong: ["No, miners can just turn it on", "No, it's already scheduled", "No, wallets would add it"] },
+        { q: "What do tail emission supporters say it guarantees?", a: "A permanent minimum reward for miners", wrong: ["A fixed price for every coin", "Zero transaction fees forever", "Faster block times for users"] }
     ],
     "vbyte": [
-        { q: "What is a virtual byte (vbyte) in Bitcoin?", a: "A unit where 1 vbyte equals 4 weight units, used for fee calculation", wrong: ["A compressed byte format that reduces transaction size by 75%", "The amount of data a Bitcoin node can process per second as defined by Bitcoin consensus rules enforced by all full nodes", "A unit measuring the electricity cost of validating transactions"] },
+        { q: "What is a virtual byte (vbyte) in Bitcoin?", a: "A unit where 1 vbyte equals 4 weight units, used for fee calculation", wrong: ["A compressed byte format that reduces transaction size by 75%", "The amount of data a Bitcoin node can process per second", "A unit measuring the electricity cost of validating transactions"] },
         { q: "How did SegWit change the way Bitcoin transaction fees are calculated?", a: "Fees use weight units or vbytes, giving witness data a discount", wrong: ["SegWit made all transactions free for the first year after launch", "SegWit replaced fee priority with a first-come-first-served queue", "SegWit doubled the base fee rate for all transaction types"] },
         { q: "What is the witness discount ratio in SegWit?", a: "Witness data costs 1 weight unit per byte; non-witness costs 4", wrong: ["Witness data is free; non-witness data costs 2 weight units", "Both witness and non-witness data cost 2 weight units per byte", "Witness data costs 3 weight units; non-witness data costs 4"] },
-        { q: "Why is understanding vbytes important for optimizing Bitcoin transaction costs?", a: "Using SegWit addresses moves data into the discounted witness section", wrong: ["Vbytes determine how many confirmations a transaction needs as defined by Bitcoin consensus rules enforced by all full nodes", "Using fewer vbytes increases the mining reward for the block as defined by Bitcoin consensus rules enforced by all full nodes", "Transactions with more vbytes get higher priority in mempool as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "A typical single-input, single-output SegWit transaction is approximately how many vbytes?", a: "About 110 vbytes", wrong: ["About 500 vbytes", "About 10 vbytes", "About 1,000 vbytes"] }
+        { q: "Why is understanding vbytes important for optimizing Bitcoin transaction costs?", a: "Using SegWit addresses moves data into the discounted witness section", wrong: ["Vbytes determine how many confirmations a transaction needs", "Using fewer vbytes increases the mining reward for the block", "Transactions with more vbytes get higher priority in mempool"] },
+        { q: "A typical single-input, single-output SegWit transaction is approximately how many vbytes?", a: "About 110 vbytes", wrong: ["About 500 vbytes", "About 10 vbytes", "About 1,000 vbytes"] },
+        { q: "A transaction weighing 400 weight units is how many vbytes?", a: "100 vbytes", wrong: ["400 vbytes", "1,600 vbytes", "40 vbytes"] },
+        { q: "Which address types usually make the cheapest single-key spends?", a: "Taproot or native SegWit (bc1)", wrong: ["Legacy addresses starting with 1", "Nested SegWit starting with 3", "Bare multisig outputs"] }
     ],
     "austrian_economics": [
-        { q: "What did Ludwig von Mises formalize in \"Human Action\" (1949)?", a: "Praxeology — the study of purposeful human action under scarcity, establishing economics as a deductive science of individual choice", wrong: ["A measured preference for investments offering rapid compounding returns rather than gradual wealth accumulation as defined by Bitcoin consensus rules enforced by all full nodes", "An economic condition where rising inflation expectations push consumers to purchase goods before prices climb as defined by Bitcoin consensus rules enforced by all full nodes", "A deliberate investment strategy of holding only liquid assets to preserve maximum optionality and flexibility as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What did Ludwig von Mises formalize in \"Human Action\" (1949)?", a: "Praxeology, the study of purposeful human action", wrong: ["Modern Monetary Theory and deficit spending", "The labor theory of value and class conflict", "Keynesian demand management by governments"] },
         { q: "What was Hayek's core argument in \"The Use of Knowledge in Society\" (1945)?", a: "Prices are decentralized information signals encoding dispersed local knowledge that no central planner could ever collect or replicate", wrong: ["Wages are collective bargaining outcomes that government intervention can optimize to achieve full employment across all economic sectors", "Capital is best allocated by expert technocrats who can model aggregate market behavior using national statistical databases", "Markets fail to coordinate information efficiently whenever monopolies or asymmetric information distort the natural price discovery process"] },
         { q: "What did Hayek propose in \"Denationalization of Money\" (1976)?", a: "Competing private currencies issued outside government control", wrong: ["A global reserve currency jointly managed by central banks under an international treaty with binding monetary supply rules", "A commodity basket standard linking currency values to weighted indices of gold, silver, and key agricultural commodity prices", "Full public ownership of the money supply administered by democratically elected monetary boards with transparent policy rules"] },
         { q: "According to Austrian Business Cycle Theory, what causes boom-bust cycles?", a: "Artificially low central bank interest rates that encourage malinvestment and unsustainable credit expansion, inevitably followed by a painful bust", wrong: ["Excessive consumer spending fueled by rising wages that outpaces underlying productivity growth in the manufacturing and services sectors", "Trade imbalances caused by currency manipulation that distort the natural flow of global capital across national borders and industries", "Monopolistic corporate pricing that suppresses marketplace competition and prevents efficient capital reallocation across the broader economy"] },
@@ -1113,7 +1309,7 @@ const QUESTION_BANK = {
         { q: "What is the Cantillon Effect in monetary economics?", a: "Newly created money benefits those who receive it first — banks and government contractors — before rising prices erode everyone else's purchasing power", wrong: ["Currency devaluation benefits exporters first by making their goods cheaper abroad, before domestic wage growth fully catches up to new price levels", "Tax cuts benefit large corporations first because they can immediately reinvest capital gains before smaller firms or wage earners see any benefit", "Interest rate reductions benefit institutional borrowers first since they can refinance cheaply before retail lending rates are fully adjusted downward"] },
         { q: "How did Hayek and Keynes fundamentally disagree about recessions?", a: "Keynes argued government spending cures recessions; Hayek argued forced stimulus generates malinvestment that makes the inevitable correction far worse", wrong: ["Keynes supported a gold-backed currency to anchor inflation expectations; Hayek argued fiat money was essential for flexible countercyclical policy", "Keynes blamed monopolistic corporations for downturns; Hayek argued recessions stemmed purely from insufficient consumer spending and weak aggregate demand", "Keynes viewed free markets as naturally self-correcting over time; Hayek argued central bank intervention was essential to stabilize employment and output"] },
         { q: "How did Saifedean Ammous connect Austrian economics to Bitcoin in \"The Bitcoin Standard\"?", a: "He applied Mises and Hayek's sound money theory directly to Bitcoin, arguing it restores low time preference and the hard money properties lost under fiat", wrong: ["He applied Keynesian demand-side economics to argue Bitcoin's fixed supply would prevent deflationary spirals in modern post-industrial economies", "He adapted Modern Monetary Theory to show Bitcoin's decentralized issuance could replace central bank open market operations in a digital economy", "He combined behavioral economics with game theory to prove Bitcoin would inevitably displace fiat through pure network adoption incentives"] },
-        { q: "What is \"high time preference\" in Austrian economic terms?", a: "A strong preference for present consumption over future saving, leading to debt-fueled spending, short-term thinking, and underinvestment in capital formation", wrong: ["A preference for investments with rapid compounding returns rather than patient accumulation of slower long-term capital appreciation strategies", "An economic condition where rising inflation expectations cause consumers to accelerate purchases before prices increase any further as defined by Bitcoin consensus rules enforced by all full nodes", "A deliberate preference for holding liquid assets to preserve maximum optionality in periods of high economic and market uncertainty as defined by Bitcoin consensus rules enforced by all full nodes"] }
+        { q: "What is \"high time preference\" in Austrian economic terms?", a: "A strong preference for present consumption over future saving, leading to debt-fueled spending, short-term thinking, and underinvestment in capital formation", wrong: ["A preference for investments with rapid compounding returns rather than patient accumulation of slower long-term capital appreciation strategies", "An economic condition where rising inflation expectations cause consumers to accelerate purchases before prices increase any further", "A deliberate preference for holding liquid assets to preserve maximum optionality in periods of high economic and market uncertainty"] }
     ],
     "gold_standard_history": [
         { q: "What characterized the Classical Gold Standard era from roughly 1870 to 1914?", a: "44 years of remarkable price stability, subdued long-run inflation, and a long-term investment culture that financed and enabled the Industrial Revolution", wrong: ["44 years of recurring deflationary collapses and economic stagnation caused by the rigid link between currency and a slowly growing physical gold supply", "Frequent currency crises triggered by large gold discoveries in California and South Africa that constantly disrupted global price stability and trade", "A period of rising inflation and sovereign debt caused by British imperial expansion and surging demand for commodities in colonial territories"] },
@@ -1131,54 +1327,51 @@ const QUESTION_BANK = {
         { q: "What did Eric Hughes declare in \"A Cypherpunk's Manifesto\" (1993)?", a: "\"Privacy is necessary for an open society in the electronic age... We must defend our own privacy if we expect to have any.\"", wrong: ["\"Encryption is a weapon of the people... The state's monopoly on surveillance must be broken by making cryptography universally available and free.\"", "\"Anonymity is the foundation of all digital freedom... Any government that surveils its citizens without consent has permanently forfeited its legitimacy.\"", "\"Code is the new law... Those who control cryptographic infrastructure ultimately control the rights and freedoms of citizens in the digital age.\""] },
         { q: "Where did Satoshi Nakamoto first publish the Bitcoin whitepaper on October 31, 2008?", a: "The Cryptography mailing list (metzdowd.com)", wrong: ["The Cypherpunks mailing list", "The BitcoinTalk forum", "A Usenet newsgroup"] },
         { q: "What was Adam Back's technical contribution that directly shaped Bitcoin's design?", a: "He invented Hashcash in 1997 — a proof-of-work system directly cited in the Bitcoin whitepaper that became the foundation of Bitcoin's mining mechanism", wrong: ["He created the Merkle tree data structure in 1994 that Bitcoin uses to efficiently organize and cryptographically verify transaction data inside each block", "He developed the elliptic curve digital signature algorithm that Bitcoin uses to cryptographically authenticate ownership and authorize every transaction", "He invented the SHA-256 hashing algorithm in 1995 that Bitcoin relies on to secure its proof-of-work calculations and generate transaction identifiers"] },
-        { q: "Who was Hal Finney and what was his historic role in Bitcoin's earliest days?", a: "He received the first Bitcoin transaction from Satoshi (block 170), ran the second node, created RPOW in 2004, and died of ALS in 2014 with his brain cryonically preserved", wrong: ["He authored the cryptographic foundations of the original Bitcoin whitepaper before Satoshi transformed them into a fully operational peer-to-peer payment system", "He mined the genesis block alongside Satoshi and ran Bitcoin's first public exchange, converting BTC into USD for the earliest adopters of the network as defined by Bitcoin consensus rules enforced by all full nodes", "He ran Bitcoin's first currency exchange and facilitated the landmark pizza transaction, the first documented real-world commercial use of Bitcoin as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "Why do many researchers suspect Nick Szabo is Satoshi Nakamoto?", a: "He coined the term \"smart contracts\" in 1994 and created bit gold in 1998 — a Bitcoin direct predecessor featuring similar proof-of-work and digital scarcity mechanics", wrong: ["He registered bitcoin.org before the whitepaper's release and was the only known cypherpunk with sufficient C++ expertise to write the original client", "His writing style matched the Bitcoin whitepaper with 99% confidence according to multiple independent linguistic forensic analysis studies published in 2013", "He confirmed in a 2019 podcast interview that he was \"deeply involved in Bitcoin's conceptual design\" without explicitly claiming sole authorship of the protocol"] },
-        { q: "What was Wei Dai's contribution to digital cash, and how is he honored in crypto today?", a: "He created b-money in 1998, the first proposal for anonymous distributed electronic cash directly cited by Satoshi; Ethereum's smallest unit, the \"wei,\" is named after him", wrong: ["He invented the zero-knowledge proof protocol in 1992 underlying Ethereum's privacy layer; the \"gwei\" denomination honors his foundational cryptographic contribution", "He designed the distributed hash table architecture in 1997 that directly inspired Bitcoin's peer-to-peer network topology and decentralized node discovery protocol", "He created e-gold in 1996, the first operational digital gold currency system, and MakerDAO's \"dai\" stablecoin was named in honor of his legacy as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "Who was Hal Finney and what was his historic role in Bitcoin's earliest days?", a: "He received the first Bitcoin transaction from Satoshi (block 170), created RPOW in 2004, and was cryopreserved after dying of ALS in 2014", wrong: ["He authored the cryptographic foundations of the original Bitcoin whitepaper before Satoshi transformed them into a fully operational peer-to-peer payment system", "He mined the genesis block alongside Satoshi and ran Bitcoin's first public exchange, converting BTC into USD for the earliest adopters of the network", "He ran Bitcoin's first currency exchange and facilitated the landmark pizza transaction, the first documented real-world commercial use of Bitcoin"] },
+        { q: "Why do many researchers suspect Nick Szabo is Satoshi Nakamoto?", a: "He coined the term \"smart contracts\" in 1994 and created bit gold in 1998 — a Bitcoin direct predecessor featuring similar proof-of-work and digital scarcity mechanics", wrong: ["He registered bitcoin.org before the whitepaper's release", "He was paid by Satoshi to review Bitcoin's first code", "He confirmed in a 2019 podcast interview that he was Satoshi"] },
+        { q: "What was Wei Dai's contribution to digital cash, and how is he honored in crypto today?", a: "He created b-money in 1998, the first proposal for anonymous distributed electronic cash directly cited by Satoshi; Ethereum's smallest unit, the \"wei,\" is named after him", wrong: ["He invented the zero-knowledge proof protocol in 1992 underlying Ethereum's privacy layer; the \"gwei\" denomination honors his foundational cryptographic contribution", "He designed the distributed hash table architecture in 1997 that directly inspired Bitcoin's peer-to-peer network topology and decentralized node discovery protocol", "He created e-gold in 1996, the first operational digital gold currency system, and MakerDAO's \"dai\" stablecoin was named in honor of his legacy"] },
         { q: "What did Timothy May argue in his \"Crypto-Anarchist Manifesto\" written in 1988?", a: "Cryptography would make governments unable to tax or regulate digital communications, enabling untraceable anonymous transactions and entirely new free markets", wrong: ["Encryption would enable investigative journalists to safely transmit whistleblower documents across borders, fundamentally reforming government accountability worldwide", "Public-key cryptography would make government-issued identity documents and passports completely obsolete within two decades of widespread civilian adoption", "Digital cash systems would eliminate banking fees for ordinary citizens and redistribute trillions in financial industry profits directly to technology developers"] },
         { q: "What is Len Sassaman's unusual and permanent connection to the Bitcoin blockchain?", a: "He was a cypherpunk cryptographer who died in July 2011 shortly after Satoshi went dark; his obituary was permanently encoded into the Bitcoin blockchain as tribute", wrong: ["He merged Satoshi's final code commits before the creator went dark in 2011, making him the last developer to interact officially with the original Bitcoin client", "He operated the longest-running Bitcoin full node during the first year of the network, and his node identifier was encoded in the metadata of block 21,000", "He contributed the peer-to-peer networking module to the original Bitcoin client, and his PGP public key is permanently embedded inside the genesis block's coinbase script"] },
         { q: "What happened in the US government's investigation of Phil Zimmermann over PGP?", a: "He was investigated for 'exporting munitions,' but the case was dropped in 1996", wrong: ["He was convicted and served two years in federal prison", "He settled by handing PGP's source code to the NSA", "He was fined and banned from writing crypto software"] },
-        { q: "What was Julian Assange's connection to the cypherpunk movement and to Bitcoin's early adoption?", a: "Assange was a cypherpunk mailing list subscriber when Satoshi published the whitepaper in 2008; WikiLeaks later became one of Bitcoin's first major organizational adopters", wrong: ["Assange personally corresponded with Satoshi throughout 2009 to coordinate WikiLeaks's launch of a dedicated anonymous Bitcoin donation infrastructure for sources", "Assange co-authored the \"Cypherpunks\" book with Jacob Appelbaum in 2012, which became a widely cited foundational text within the early Bitcoin community", "Assange was a contributing Bitcoin developer before founding WikiLeaks, writing the anonymous transaction routing code that appeared in client version 0.2"] }
+        { q: "What was Julian Assange's connection to the cypherpunk movement and to Bitcoin's early adoption?", a: "Assange was active on the Cypherpunks mailing list in the 1990s; WikiLeaks began accepting Bitcoin donations in 2011", wrong: ["Assange personally corresponded with Satoshi throughout 2009 to coordinate WikiLeaks's launch of a dedicated anonymous Bitcoin donation infrastructure for sources", "Assange co-authored the \"Cypherpunks\" book with Jacob Appelbaum in 2012, which became a widely cited foundational text within the early Bitcoin community", "Assange was a contributing Bitcoin developer before founding WikiLeaks, writing the anonymous transaction routing code that appeared in client version 0.2"] }
     ],
     "satoshi_nakamoto_deep": [
         { q: "How many posts did Satoshi Nakamoto make on the BitcoinTalk forum before going silent?", a: "Exactly 575 documented posts on the BitcoinTalk forum before Satoshi went dark in late 2010 and early 2011, handing off to Gavin Andresen", wrong: ["Approximately 3,200 posts across BitcoinTalk and the Cypherpunks mailing list before formally transferring all authority and repository access to Gavin Andresen", "Around 1,100 public posts on BitcoinTalk, plus hundreds of private direct messages to core developers that were later partially leaked online", "Fewer than 100 public posts total, since Satoshi strongly preferred communicating through private encrypted email rather than open public forum discussions"] },
         { q: "What is considered significant about Satoshi's self-reported birthday of April 5, 1975?", a: "April 5 is the date of FDR's 1933 Executive Order 6102 confiscating gold, and 1975 is the year Americans regained the legal right to own gold again", wrong: ["April 5 is the date Satoshi registered bitcoin.org in 2008, and 1975 is the year Whitfield Diffie and Martin Hellman published the public-key cryptography paper", "April 5 is the date of the first confirmed Bitcoin transaction in 2009, and 1975 marks the founding of the first academic digital money research consortium", "April 5 was chosen as a random privacy-preserving date, and 1975 simply reflects the year the cypherpunk movement's core philosophical foundations were established"] },
-        { q: "What is notable about how Satoshi Nakamoto managed Bitcoin addresses for privacy?", a: "Satoshi maintained over 22,000 documented unique addresses and reportedly never reused a single one, demonstrating perfect on-chain privacy hygiene throughout", wrong: ["Satoshi used a single master address for all early mining rewards to simplify personal accounting, then rotated to new addresses only after 2010", "Satoshi reused addresses intentionally to signal authenticity to early users, maintaining fewer than 50 documented unique addresses across all activity", "Satoshi's addresses followed a deterministic pattern researchers cracked in 2013, successfully mapping every early mining reward back to a single master wallet"] },
         { q: "What did Satoshi write to Mike Hearn in April 2011?", a: "\"I have moved on to other things. It is in good hands with Gavin and everyone.\"", wrong: ["\"The system is working as intended. Never add features without thorough peer review, and always keep the codebase minimal and fully auditable.\"", "\"Please do not attempt to contact me again. Bitcoin must stand entirely on its own without any individual being perceived as its leader.\"", "\"Protect the 21 million supply cap above all else. Any proposal to alter total issuance must be permanently and unconditionally rejected.\""] },
-        { q: "What surprising feature was hidden inside Satoshi's original Bitcoin source code?", a: "The unfinished beginnings of an online poker game were embedded within the original approximately 31,000 lines of C++ source code", wrong: ["A built-in decentralized exchange for direct peer-to-peer currency swaps without intermediaries, which was deliberately stripped out before the 2009 launch", "An early DNS-based identity system allowing users to cryptographically link human-readable usernames to their Bitcoin addresses across the network", "A complete payment channel prototype closely resembling the Lightning Network that Satoshi implemented fully but deliberately disabled before the January 2009 launch"] },
+        { q: "What surprising feature was hidden inside Satoshi's original Bitcoin source code?", a: "The unfinished beginnings of an online poker game", wrong: ["A built-in decentralized exchange for direct peer-to-peer currency swaps without intermediaries, which was deliberately stripped out before the 2009 launch", "An early DNS-based identity system allowing users to cryptographically link human-readable usernames to their Bitcoin addresses across the network", "A complete payment channel prototype closely resembling the Lightning Network that Satoshi implemented fully but deliberately disabled before the January 2009 launch"] },
         { q: "What does Satoshi's registration of netcoin.org reveal about the project's late development?", a: "Satoshi registered netcoin.org one day before bitcoin.org, strongly suggesting the project's final name was still undecided until very late in development", wrong: ["Satoshi registered netcoin.org as a deliberate decoy domain to mislead corporate legal teams that were monitoring digital currency development for patent filings", "Netcoin.org was registered by Hal Finney on Satoshi's behalf as a geographic mirror for distributing the whitepaper outside of US legal jurisdiction", "The netcoin.org registration proves Satoshi initially envisioned a narrower online payment network before expanding the scope to a full decentralized monetary system"] },
         { q: "How did the pre-launch Bitcoin parameters differ from the version released in January 2009?", a: "Pre-launch Bitcoin used 15-minute block times and 30-day difficulty adjustments; these were changed to 10-minute blocks and a 2-week difficulty window before launch", wrong: ["Pre-launch Bitcoin used 1-minute block times and 24-hour difficulty adjustments; these were deliberately slowed to improve stability and prevent network spam", "The original technical parameters matched the final launch version exactly; no substantive changes were made between the whitepaper publication and the software release", "Pre-launch Bitcoin had no automatic difficulty adjustment at all; the 2-week adjustment period was proposed by Hal Finney and added during the first year of operation"] },
-        { q: "What is notable about the approximately 1 million Bitcoin Satoshi mined in the early days?", a: "Satoshi mined roughly 1 million BTC using a deliberately limited single-threaded miner to avoid dominating the network, and none of these coins have ever moved", wrong: ["Satoshi mined approximately 1 million BTC but transferred the majority to a multi-signature escrow wallet controlled by the Bitcoin Foundation before going dark in 2011", "Satoshi mined approximately 1 million BTC and quietly liquidated about half of them during the 2013 bull run to fund ongoing anonymous development work", "Satoshi's early mining totaled only around 50,000 BTC; the widely cited 1 million figure is a persistent myth based on demonstrably flawed blockchain analysis methods"] },
+        { q: "What is notable about the approximately 1 million Bitcoin Satoshi mined in the early days?", a: "Satoshi is estimated to have mined about 1 million BTC in 2009–2010, and none of those coins have ever moved", wrong: ["Satoshi mined approximately 1 million BTC but transferred the majority to a multi-signature escrow wallet controlled by the Bitcoin Foundation before going dark in 2011", "Satoshi mined approximately 1 million BTC and quietly liquidated about half of them during the 2013 bull run to fund ongoing anonymous development work", "Satoshi's early mining totaled only around 50,000 BTC; the widely cited 1 million figure is a persistent myth based on demonstrably flawed blockchain analysis methods"] },
         { q: "What happens to Bitcoin that fans send to the original Genesis Block address as tribute?", a: "They can only be spent with the genesis address key, which has never been used", wrong: ["They are automatically destroyed, lowering the 21 million cap", "They are returned to the sender after 100 blocks", "They go into a reserve fund run by Bitcoin Core maintainers"] }
     ],
     "books_deep": [
-        { q: "Which book did Michael Saylor credit as most impactful in MicroStrategy's decision to adopt Bitcoin?", a: "The Bitcoin Standard by Saifedean Ammous", wrong: ["The Fiat Standard by Saifedean Ammous", "Gradually Then Suddenly by Parker Lewis", "Broken Money by Lyn Alden, as specified in the original Bitcoin whitepaper released in 2008"] },
+        { q: "Which book did Michael Saylor credit as most impactful in MicroStrategy's decision to adopt Bitcoin?", a: "The Bitcoin Standard by Saifedean Ammous", wrong: ["The Fiat Standard by Saifedean Ammous", "Gradually Then Suddenly by Parker Lewis", "Broken Money by Lyn Alden"] },
         { q: "In \"The Bitcoin Standard,\" what economic concept measures the ratio of above-ground supply to annual production?", a: "Stock-to-Flow ratio", wrong: ["Purchasing power parity index", "Time preference discount rate", "Monetary velocity multiplier"] },
-        { q: "What is the subtitle of Saifedean Ammous's second book, \"The Fiat Standard\"?", a: "The Debt Slavery Alternative to Human Civilization", wrong: ["The Hidden Tax on Every Holder of Currency as defined by Bitcoin consensus rules enforced by all full nodes", "How Central Banks Destroyed the Modern World", "A Monetary History of the Post-Gold Era as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "In \"21 Lessons,\" DerGigi describes Bitcoin's origin as having no founder still in control, no premine, and no ICO — he calls this Bitcoin's what?", a: "Immaculate conception", wrong: ["Genesis paradox as defined by Bitcoin consensus rules enforced by all full nodes", "Sovereign neutrality principle", "Trustless bootstrap event"] },
+        { q: "What is the subtitle of Saifedean Ammous's second book, \"The Fiat Standard\"?", a: "The Debt Slavery Alternative to Human Civilization", wrong: ["The Hidden Tax on Every Holder of Currency", "How Central Banks Destroyed the Modern World", "A Monetary History of the Post-Gold Era"] },
+        { q: "In \"21 Lessons,\" DerGigi describes Bitcoin's origin as having no founder still in control, no premine, and no ICO — he calls this Bitcoin's what?", a: "Immaculate conception", wrong: ["Genesis paradox", "Sovereign neutrality principle", "Trustless bootstrap event"] },
         { q: "In \"Gradually, Then Suddenly,\" Parker Lewis argues Bitcoin cannot be copied because of what, not because the code is proprietary?", a: "Bitcoin's network effects make a copy worthless from day one", wrong: ["Bitcoin's mining hardware creates a prohibitive barrier to entry for copycats", "Bitcoin's regulatory approval cannot be duplicated by any fork or altcoin", "Bitcoin's cryptographic proof-of-work algorithm is patented and legally protected"] },
         { q: "Jason Lowery's \"Softwar\" was submitted as an MIT thesis. What novel claim does it make about Bitcoin's proof-of-work?", a: "PoW is a form of non-lethal power projection allowing nations to compete via hashrate instead of violence", wrong: ["PoW is an energy accounting system that proves Bitcoin's value in physical thermodynamic terms", "PoW functions as a diplomatic signaling mechanism that deters state-level cyberattacks on infrastructure", "PoW creates a decentralized arms-control treaty enforced by thermodynamics rather than international law"] },
         { q: "According to Vijay Boyapati's \"The Bullish Case for Bitcoin,\" what is the correct order of Bitcoin's monetization stages?", a: "Collectible → store of value → medium of exchange → unit of account", wrong: ["Store of value → collectible → medium of exchange → unit of account", "Medium of exchange → store of value → unit of account → collectible", "Collectible → medium of exchange → store of value → unit of account"] },
-        { q: "Nik Bhatia's \"Layered Money\" argues that monetary layers built atop Bitcoin — like Lightning — are a natural evolution. What historical precedent does he trace this pattern through?", a: "The monetary hierarchy from gold to central bank notes to commercial bank deposits through history", wrong: ["The progression from barter to commodity money to bills of exchange in medieval Europe as defined by Bitcoin consensus rules enforced by all full nodes", "The development of the Federal Reserve system from private clearinghouses after the Panic of 1907", "The transition from the classical gold standard to the Bretton Woods dollar-gold exchange system"] },
+        { q: "Nik Bhatia's \"Layered Money\" argues that monetary layers built atop Bitcoin — like Lightning — are a natural evolution. What historical precedent does he trace this pattern through?", a: "The monetary hierarchy from gold to central bank notes to commercial bank deposits through history", wrong: ["The progression from barter to commodity money to bills of exchange in medieval Europe", "The development of the Federal Reserve system from private clearinghouses after the Panic of 1907", "The transition from the classical gold standard to the Bretton Woods dollar-gold exchange system"] },
         { q: "Jonathan Bier's \"The Blocksize War\" documents the 2015–2017 governance battle. What broader lesson does it demonstrate about who ultimately controls Bitcoin's protocol?", a: "Economic nodes and users — not miners — hold final power over which consensus rules Bitcoin enforces", wrong: ["Core developers hold final power because miners must adopt whatever client they release to the network", "Miners hold final power because they can always reorganize the chain and override node-level rules", "Large exchanges hold final power because they determine which version of Bitcoin earns the ticker symbol"] },
         { q: "Lyn Alden's \"Broken Money\" is primarily a macro case for Bitcoin. What does she identify as the core structural flaw in the current monetary system?", a: "The dollar-based reserve system built after 1971 creates persistent debt growth and destroys savings over time", wrong: ["The Federal Reserve's dual mandate forces it to create inflation to meet employment targets indefinitely", "Commercial banks' fractional reserve lending multiplies currency beyond any anchor to productive activity", "Government deficit spending requires continuous monetization that no neutral reserve asset can currently absorb"] }
     ],
     "human_rights_deep": [
         { q: "Alex Gladstein of the Human Rights Foundation wrote \"Check Your Financial Privilege.\" What percentage of people does he say live in liberal democracies with stable reserve currencies?", a: "Only about 13% of the global population", wrong: ["Only about 28% of the global population", "Roughly half — about 49% of the global population", "Approximately 34% of the global population"] },
         { q: "When Nigeria's central bank banned banks from servicing crypto exchanges in 2021, what happened to peer-to-peer Bitcoin trading volumes?", a: "They surged to the highest levels in Africa as Nigerians routed around the ban", wrong: ["They collapsed by over 80% as citizens feared criminal prosecution for trading", "They remained flat because most Nigerians were unaware of hardware wallet alternatives", "They shifted entirely to stablecoins, with Bitcoin trading volumes dropping to near zero"] },
-        { q: "In Venezuela's hyperinflation crisis, what was the typical fee range that families lost when sending remittances through traditional wire and cash services?", a: "20–40% of the total transfer in fees and unfavorable exchange rates", wrong: ["5–10% of the total transfer in fees and unfavorable exchange rates", "50–70% of the total transfer in fees and currency conversion losses", "10–15% of the total transfer in fees and exchange rate spreads"] },
         { q: "During the 2019–2020 Lebanese banking crisis, how did the situation differ for Bitcoin holders versus bank depositors?", a: "Banks froze depositor accounts entirely, while Bitcoin holders retained full, unobstructed access to their funds", wrong: ["Bitcoin holders saw their funds seized by Lebanese authorities, while bank depositors received partial access", "Both groups faced equal restrictions, as Lebanese courts extended banking freezes to crypto wallets", "Bank depositors could withdraw up to $400 per week, while Bitcoin holders faced blockchain-level withdrawal limits"] },
         { q: "In Taliban-controlled Afghanistan, what specific financial freedom does Bitcoin on a mobile phone enable for women?", a: "Women legally barred from holding bank accounts can control their own money without requiring male permission or a bank", wrong: ["Women can receive international aid disbursements that Taliban officials cannot intercept or redirect to male relatives", "Women can pay for goods anonymously, preventing Taliban tracking of purchases deemed un-Islamic by local authorities", "Women can earn wages in Bitcoin from foreign employers, bypassing Taliban labor laws restricting female employment"] },
         { q: "During the 2022 Canadian trucker convoy protests, what happened to the GoFundMe campaign, and how did the Bitcoin alternative compare in size?", a: "GoFundMe froze about $10 million; Bitcoin donors gave about 21 BTC (roughly $1 million)", wrong: ["GoFundMe froze $3 million in donations; Bitcoin campaigns raised approximately $7 million which could not be frozen", "GoFundMe froze $25 million in donations; Bitcoin campaigns raised approximately $4 million which could not be frozen", "GoFundMe froze $10 million in donations; Bitcoin campaigns raised approximately $4 million which was later seized"] },
-        { q: "In 2010, WikiLeaks was financially blockaded — Visa, Mastercard, and PayPal all cut off donations under US government pressure. What did this event demonstrate about Bitcoin?", a: "Bitcoin was completely immune to the blockade, allowing WikiLeaks to continue receiving donations without any payment processor", wrong: ["Bitcoin donations to WikiLeaks were blocked by exchanges cooperating with US Treasury demands at the network layer", "Bitcoin provided a brief alternative but was later traced by the NSA, leading to arrests of major WikiLeaks donors", "Bitcoin exposure forced WikiLeaks to pause fundraising temporarily due to volatility making donation values unpredictable"] },
-        { q: "How many adults worldwide are estimated to lack a bank account, and what does Bitcoin's mobile-first design offer them?", a: "About 1.4 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", wrong: ["About 500 million unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 3 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 800 million unbanked adults can access Bitcoin-based financial services using only a mobile phone"] },
-        { q: "In Cuba, what financial problem does Bitcoin solve for diaspora families sending money home?", a: "It eliminates the 10%+ fees charged by Western Union and other remittance services for transfers to Cuba", wrong: ["It bypasses the US embargo by routing transfers through Bitcoin exchanges outside Western financial networks", "It prevents Cuban authorities from seizing transfers that exceed government-set remittance caps per household", "It allows Cuban recipients to hold value that cannot be confiscated during government mandated currency conversions"] }
+        { q: "In 2010, WikiLeaks was financially blockaded — Visa, Mastercard, and PayPal all cut off donations under US government pressure. What did this event demonstrate about Bitcoin?", a: "It showed the need for donations no payment company can block; WikiLeaks began accepting Bitcoin in 2011", wrong: ["Bitcoin donations to WikiLeaks were blocked by exchanges cooperating with US Treasury demands at the network layer", "Bitcoin provided a brief alternative but was later traced by the NSA, leading to arrests of major WikiLeaks donors", "Bitcoin exposure forced WikiLeaks to pause fundraising temporarily due to volatility making donation values unpredictable"] },
+        { q: "About how many adults worldwide lacked a bank account in the World Bank's 2021 survey, and what does Bitcoin offer them?", a: "About 1.4 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", wrong: ["About 500 million unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 3 billion unbanked adults can access Bitcoin-based financial services using only a mobile phone", "About 800 million unbanked adults can access Bitcoin-based financial services using only a mobile phone"] }
     ],
     "cbdc": [
         { q: "What does CBDC stand for, and what is its most fundamental difference from Bitcoin?", a: "Central Bank Digital Currency — it is centrally controlled by government, unlike Bitcoin which has no central issuer", wrong: ["Crypto-Backed Digital Contract — it requires collateral backing unlike Bitcoin which is backed only by decentralized consensus", "Cross-Border Digital Currency — it is designed for international trade unlike Bitcoin which was designed for domestic payments", "Central Bank Distributed Coin — it uses distributed ledger technology unlike Bitcoin which uses a single-node blockchain"] },
         { q: "What is one programmability feature of CBDCs that no physical cash or Bitcoin can ever impose on a user?", a: "Expiry dates that cause the money to disappear from your account if not spent within a set time period", wrong: ["Verification requirements that confirm every transaction is spent on government-approved goods and services only", "Mandatory conversion into physical cash if not used for digital transactions within a quarterly spending window", "Automatic tax withholding on all transactions above a threshold set by the treasury at the time of payment"] },
-        { q: "China's digital yuan (e-CNY) is one of the most advanced CBDC deployments. How has it been distributed and monitored?", a: "It has been used in government benefit payments and all transactions are monitored in real time by Chinese authorities", wrong: ["It has been distributed exclusively through commercial banks and monitored only for transactions exceeding 50,000 yuan", "It runs on a private blockchain shared with approved banks, with full transaction privacy from government surveyors", "It has been issued only to state employees as salary, with transaction data retained only for anti-fraud purposes"] },
+        { q: "China's digital yuan (e-CNY) is one of the most advanced CBDC deployments. How has it been distributed and monitored?", a: "It has been used for benefit payments, and its 'controllable anonymity' design lets authorities see transaction data", wrong: ["It has been distributed exclusively through commercial banks and monitored only for transactions exceeding 50,000 yuan", "It runs on a private blockchain shared with approved banks, with full transaction privacy from government surveyors", "It has been issued only to state employees as salary, with transaction data retained only for anti-fraud purposes"] },
         { q: "How could a CBDC theoretically implement negative interest rates in a way that physical cash makes impossible?", a: "The government could directly reduce account balances over time to penalize saving and force consumer spending", wrong: ["The government could block transactions with foreign merchants to concentrate spending within the domestic economy", "The government could require merchants to charge surcharges on CBDC payments relative to digital yuan alternatives", "The government could convert idle CBDC balances into government bonds automatically after 90 days without spending"] },
-        { q: "Privacy advocates have called CBDCs \"panopticon money.\" What does this metaphor mean in practice?", a: "Every purchase is tracked and visible to authorities — no transaction can be anonymous like cash transactions currently are", wrong: ["All financial data is visible to a network of multinational banks and corporations rather than just the government issuer", "CBDC balances are displayed publicly on a blockchain explorer, removing all financial privacy from citizens as defined by Bitcoin consensus rules enforced by all full nodes", "The government can see transaction patterns across all users but cannot identify specific individuals behind purchases"] },
+        { q: "Privacy advocates have called CBDCs \"panopticon money.\" What does this metaphor mean in practice?", a: "Every purchase is tracked and visible to authorities — no transaction can be anonymous like cash transactions currently are", wrong: ["All financial data is visible to a network of multinational banks and corporations rather than just the government issuer", "CBDC balances are displayed publicly on a blockchain explorer, removing all financial privacy from citizens", "The government can see transaction patterns across all users but cannot identify specific individuals behind purchases"] },
         { q: "When Nigeria launched one of the world's first CBDCs — the eNaira in 2021 — what happened to public adoption?", a: "Adoption was extremely low, with citizens preferring cash and Bitcoin over the government's digital currency", wrong: ["Adoption was very high in urban areas but failed in rural regions where smartphone penetration is below 20%", "Adoption was forced above 60% when the government imposed penalties on businesses refusing eNaira payments", "Adoption was moderate but froze after the central bank suspended the eNaira following a technical hack in 2022"] },
         { q: "How does a CBDC differ from ordinary digital bank money in terms of government control over individual accounts?", a: "With a CBDC the government controls the ledger directly, enabling confiscation without going through a bank as intermediary", wrong: ["With a CBDC users earn interest set by the central bank directly, bypassing commercial bank interest rate decisions entirely", "With a CBDC government transfers are instant and fee-free, but commercial transactions still pass through bank clearing systems", "With a CBDC citizens interact with a public ledger they can audit, unlike traditional bank accounts that are privately held"] },
         { q: "How many central banks globally were actively researching or developing CBDC programs as of the mid-2020s?", a: "Over 130 central banks were actively exploring or developing CBDC programs", wrong: ["About 40 central banks were actively exploring or developing CBDC programs", "Over 200 central banks were actively exploring or developing CBDC programs", "Approximately 80 central banks were actively exploring or developing CBDC programs"] },
@@ -1187,24 +1380,24 @@ const QUESTION_BANK = {
     ],
     "block_size_wars": [
         { q: "What was the central technical debate in the Blocksize War of 2015–2017?", a: "Whether to increase Bitcoin's block size limit to fit more transactions per block for on-chain scaling", wrong: ["Whether to replace Bitcoin's SHA-256 proof-of-work algorithm with a memory-hard alternative to reduce miner centralization", "Whether to implement a second script language alongside Bitcoin Script to support smart contract functionality on-chain", "Whether to increase the total Bitcoin supply cap from 21 million to accommodate growing global payment demand"] },
-        { q: "What was the \"big blocker\" argument for raising the block size limit?", a: "Larger blocks would allow more on-chain transactions, keeping fees low and enabling Bitcoin to scale as a global payment system", wrong: ["Larger blocks would make mining more profitable, incentivizing more miners and increasing Bitcoin's overall network security", "Larger blocks would reduce orphan block rates, making the chain more stable and resistant to selfish mining attacks", "Larger blocks would decrease blockchain download times by batching more data per round-trip during initial sync as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What was the core \"small blocker\" concern about raising the block size limit?", a: "Larger blocks would make running a full node too expensive, concentrating Bitcoin verification among large miners and data centers", wrong: ["Larger blocks would slow transaction propagation globally, allowing well-connected miners to dominate block production", "Larger blocks would require a hard fork that could be exploited by adversarial states to attack Bitcoin's consensus layer", "Larger blocks would reduce the fee market needed to sustain miners after the block subsidy eventually reaches zero as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What was the \"big blocker\" argument for raising the block size limit?", a: "Larger blocks would allow more on-chain transactions, keeping fees low and enabling Bitcoin to scale as a global payment system", wrong: ["Larger blocks would make mining more profitable, incentivizing more miners and increasing Bitcoin's overall network security", "Larger blocks would reduce orphan block rates, making the chain more stable and resistant to selfish mining attacks", "Larger blocks would decrease blockchain download times by batching more data per round-trip during initial sync"] },
+        { q: "What was the core \"small blocker\" concern about raising the block size limit?", a: "Larger blocks would make running a full node too expensive, concentrating Bitcoin verification among large miners and data centers", wrong: ["Larger blocks would slow transaction propagation globally, allowing well-connected miners to dominate block production", "Larger blocks would require a hard fork that could be exploited by adversarial states to attack Bitcoin's consensus layer", "Larger blocks would reduce the fee market needed to sustain miners after the block subsidy eventually reaches zero"] },
         { q: "What was BIP148 (UASF) and why was it historically significant?", a: "It was a User-Activated Soft Fork where node operators threatened to reject non-SegWit blocks — users directly forced miners to comply", wrong: ["It was a miner-activated upgrade proposal that required 95% hash power signaling before SegWit could activate on mainnet", "It was a protocol patch that fixed the transaction malleability bug independently of SegWit, resolving the scaling debate peacefully", "It was a compromise proposal combining a 2 MB block size increase with the SegWit witness discount in a single hard fork"] },
         { q: "What did SegWit (BIP141) actually do to Bitcoin's effective block capacity?", a: "It increased effective capacity to approximately 2–4 MB by applying a discount to signature (witness) data without a hard fork", wrong: ["It increased effective capacity to exactly 8 MB by separating transaction data from signatures in a full hard fork upgrade", "It doubled raw on-chain TPS by compressing transaction data with a new serialization format in a backward-compatible upgrade", "It increased effective capacity to approximately 1.5 MB by removing redundant script opcodes from the transaction format"] },
         { q: "What was the New York Agreement (SegWit2x) and what happened to it?", a: "A 2017 deal between miners and businesses to activate SegWit then hard fork to 2 MB blocks — it was ultimately rejected and abandoned", wrong: ["A 2016 deal between Core developers and exchanges to freeze block size at 1 MB permanently in exchange for Lightning funding", "A 2017 proposal to move Bitcoin to a proof-of-stake system signed by major mining pools; it collapsed after a Chinese mining ban", "A 2015 agreement between Blockstream and major miners to develop SegWit in exchange for their opposition to competing clients"] },
         { q: "Bitcoin Cash (BCH) was created on August 1, 2017. Who were the two most prominent figures leading the big-block faction that forked off?", a: "Roger Ver (\"Bitcoin Jesus\") and Jihan Wu of Bitmain, the dominant mining hardware manufacturer", wrong: ["Gavin Andresen and Mike Hearn, the original Bitcoin Core developers who departed over the governance dispute", "Charlie Lee and Craig Wright, who disagreed on block size before Craig later launched Bitcoin SV as a separate fork", "Vitalik Buterin and Brian Armstrong, who favored higher-throughput chains compatible with Ethereum's transaction model"] },
-        { q: "What did the outcome of the Blocksize War prove about the power structure in Bitcoin's governance?", a: "Miners cannot override the economic nodes — exchanges, businesses, and users running full nodes hold final authority over consensus rules", wrong: ["Core developers hold veto power over any upgrade because miners must route block templates through their reference code as defined by Bitcoin consensus rules enforced by all full nodes", "Large institutional holders effectively control protocol direction by threatening to sell if unfavorable forks succeed on the market", "Mining pools hold governance power because they can reorganize the blockchain to reverse any soft fork that harms profitability"] },
+        { q: "What did the outcome of the Blocksize War prove about the power structure in Bitcoin's governance?", a: "Miners cannot override the economic nodes — exchanges, businesses, and users running full nodes hold final authority over consensus rules", wrong: ["Core developers hold veto power over any upgrade because miners must route block templates through their reference code", "Large institutional holders effectively control protocol direction by threatening to sell if unfavorable forks succeed on the market", "Mining pools hold governance power because they can reorganize the blockchain to reverse any soft fork that harms profitability"] },
         { q: "Which book is considered the definitive account of the Blocksize War and who wrote it?", a: "\"The Blocksize War\" by Jonathan Bier, which documents the full 2015–2017 governance battle in detail", wrong: ["\"Digital Gold\" by Nathaniel Popper, which documents the governance battle alongside early Bitcoin adoption stories", "\"The Bitcoin Standard\" by Saifedean Ammous, which includes a full chapter on the governance crisis and its resolution", "\"Cryptoassets\" by Chris Burniske and Jack Tatar, which covers the fork wars across Bitcoin, Ethereum, and other protocols"] },
         { q: "What is the broader lesson Bitcoin historians draw from the Blocksize War about contentious protocol changes?", a: "Bitcoin's governance is uniquely robust because controversial changes are extremely difficult to force through without broad consensus", wrong: ["Bitcoin's governance is dangerously slow because improvements like SegWit took two years longer than technically necessary to deploy", "Bitcoin's governance proves that miners always win long-term disputes because they control the hash power securing the chain", "Bitcoin's governance shows that off-chain political agreements like the New York Agreement are the most effective scaling path"] }
     ],
     "mtgox": [
-        { q: "What does the name \"Mt. Gox\" actually stand for, and what was the platform before it became a Bitcoin exchange?", a: "Magic: The Gathering Online Exchange — it was originally a card trading site repurposed for Bitcoin in 2010", wrong: ["Creditors waited approximately 5 years; distributions began in 2019 and were paid entirely in fiat currency at original dollar values", "Creditors waited approximately 7 years; distributions began in 2021 and were settled in USDT stablecoins rather than Bitcoin", "Creditors waited approximately 10 years; distributions began in 2024 but all Bitcoin was converted to cash at bankruptcy-era prices"] },
-        { q: "At its peak in 2013, what share of all global Bitcoin transactions passed through Mt. Gox?", a: "Over 70% of all global Bitcoin transactions were processed through Mt. Gox at its peak", wrong: ["Over 90% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Approximately 40% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Roughly 55% of all global Bitcoin transactions were processed through Mt. Gox at its peak"] },
+        { q: "What does the name \"Mt. Gox\" actually stand for, and what was the platform before it became a Bitcoin exchange?", a: "Magic: The Gathering Online Exchange — it was originally a card trading site repurposed for Bitcoin in 2010", wrong: ["Mining Operations Global Exchange — originally a mining pool", "Market Order Exchange — originally a stock trading site", "Mount Gox — named after a mountain near Tokyo"] },
+        { q: "At its peak in 2013, about what share of global Bitcoin exchange trading went through Mt. Gox?", a: "Over 70% of all global Bitcoin transactions were processed through Mt. Gox at its peak", wrong: ["Over 90% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Approximately 40% of all global Bitcoin transactions were processed through Mt. Gox at its peak", "Roughly 55% of all global Bitcoin transactions were processed through Mt. Gox at its peak"] },
         { q: "When Mt. Gox collapsed in February 2014, how many BTC did it announce had been lost, and how many were later found internally?", a: "Mt. Gox reported ~850,000 BTC lost; approximately 200,000 BTC were later discovered in old wallets and recovered", wrong: ["Mt. Gox reported ~650,000 BTC lost; approximately 150,000 BTC were later discovered in cold storage and recovered", "Mt. Gox reported ~1.2 million BTC lost; approximately 350,000 BTC were later discovered during bankruptcy proceedings", "Mt. Gox reported ~850,000 BTC lost; none were ever recovered as all coins were immediately laundered by the attackers"] },
         { q: "What were the two root causes that allowed Mt. Gox to be drained of Bitcoin over a period of years?", a: "Theft of its hot wallet keys starting in 2011, combined with poor bookkeeping and no audits", wrong: ["A private key leak on the public GitHub repository combined with a social engineering attack on the core server team", "Insider theft by a rogue employee combined with a zero-day exploit in the OpenSSL library used for wallet encryption", "A 51% attack on the Bitcoin network combined with poor hot wallet security that left most funds in an online server"] },
         { q: "What crime was Mt. Gox CEO Mark Karpeles ultimately convicted of in Japan?", a: "Data manipulation — he was convicted of falsifying electronic records but acquitted of embezzlement", wrong: ["Theft and embezzlement — he was convicted of directly moving customer Bitcoin to personal wallets for his own enrichment", "Securities fraud — he was convicted of issuing false statements about exchange reserves to prevent a bank run", "Money laundering — he was convicted of funneling customer funds through shell companies registered in France and Japan"] },
-        { q: "What phrase, now a cornerstone of Bitcoin culture, emerged directly from the lessons of the Mt. Gox collapse?", a: "\"Not your keys, not your coins\" — the principle that only self-custody guarantees ownership of your Bitcoin", wrong: ["\"Proof of reserves or proof of fraud\" — the principle that exchanges must publish verifiable on-chain reserve attestations", "\"Run your own node, trust no one\" — the principle that verifying the chain yourself is the only true form of sovereignty", "\"Cold storage or capitulation\" — the principle that any Bitcoin left on an exchange is a loan you may never get back"] },
-        { q: "How long did Mt. Gox creditors wait for repayment, and what was notable about the form the repayment took?", a: "Creditors waited approximately 10 years; distributions began in 2024 and were paid in BTC worth far more in dollar terms than original claims", wrong: ["Creditors waited approximately 5 years; distributions began in 2019 and were paid in Japanese yen at 2014 Bitcoin valuations as defined by Bitcoin consensus rules enforced by all full nodes", "Creditors waited approximately 7 years; distributions began in 2021 and were partially repaid in BCH following the 2017 fork as defined by Bitcoin consensus rules enforced by all full nodes", "Creditors waited approximately 10 years; distributions began in 2024 but were paid only in fiat at 2014 prices per court order"] },
+        { q: "What phrase became a rallying cry for self-custody after the Mt. Gox collapse?", a: "\"Not your keys, not your coins\" — the principle that only self-custody guarantees ownership of your Bitcoin", wrong: ["\"Proof of reserves or proof of fraud\" — the principle that exchanges must publish verifiable on-chain reserve attestations", "\"Run your own node, trust no one\" — the principle that verifying the chain yourself is the only true form of sovereignty", "\"Cold storage or capitulation\" — the principle that any Bitcoin left on an exchange is a loan you may never get back"] },
+        { q: "How long did Mt. Gox creditors wait for repayment, and what was notable about the form the repayment took?", a: "Creditors waited approximately 10 years; distributions began in 2024 and were paid in BTC worth far more in dollar terms than original claims", wrong: ["Creditors waited approximately 5 years; distributions began in 2019 and were paid in Japanese yen at 2014 Bitcoin valuations", "Creditors waited approximately 7 years; distributions began in 2021 and were partially repaid in BCH following the 2017 fork", "Creditors waited approximately 10 years; distributions began in 2024 but were paid only in fiat at 2014 prices per court order"] },
         { q: "How did Bitcoin's price respond to the Mt. Gox collapse in early 2014, and how long did recovery take?", a: "Bitcoin dropped from roughly $800 to roughly $350 and took nearly 3 years to reclaim its pre-Mt. Gox price", wrong: ["Bitcoin dropped from roughly $1,200 to roughly $150 and took nearly 5 years to reclaim its pre-Mt. Gox price", "Bitcoin dropped from roughly $800 to roughly $600 and recovered within 6 months as markets shrugged off the exchange failure", "Bitcoin dropped from roughly $500 to roughly $50 and took over 4 years to reclaim its pre-collapse all-time high"] },
         { q: "What lasting contribution to Bitcoin's security culture did the Mt. Gox failure accelerate?", a: "It drove rapid development of hardware wallets and normalized self-custody as the standard practice for holding Bitcoin", wrong: ["It accelerated the development of proof-of-reserve auditing standards that all major exchanges now publish quarterly", "It prompted the creation of the Bitcoin Foundation to lobby for exchange insurance requirements in major jurisdictions", "It caused Bitcoin developers to implement mandatory withdrawal delays on-protocol to prevent rapid theft from online wallets"] },
         { q: "Despite being the largest exchange failure in crypto history, what did the Mt. Gox debacle definitively prove about the Bitcoin protocol itself?", a: "The Bitcoin protocol was never compromised — it was Mt. Gox's internal systems that were hacked, not the Bitcoin network", wrong: ["The Bitcoin protocol's transaction malleability bug was the root cause, proving base layer security vulnerabilities are existential", "The Bitcoin protocol survived only because developers issued an emergency patch within 48 hours of the malleability exploit", "The Bitcoin protocol was briefly compromised but miners voluntarily reorganized the chain to restore 200,000 stolen coins"] }
@@ -1215,31 +1408,31 @@ const QUESTION_BANK = {
         { q: "Who co-founded Bitmain, the dominant ASIC manufacturer?", a: "Jihan Wu and Micree Zhan", wrong: ["Roger Ver and Charlie Lee", "Adam Back and Greg Maxwell", "Hal Finney and Nick Szabo"] },
         { q: "What is the efficiency metric used to measure ASIC mining performance?", a: "Joules per terahash (J/TH)", wrong: ["Kilowatts per gigahash (kW/GH)", "Watts per megahash (W/MH)", "Terahash per kilowatt-hour (TH/kWh)"] },
         { q: "Approximately what hash rate does the open-source Bitaxe home miner achieve?", a: "Roughly 0.5 to 1.5 TH/s", wrong: ["Roughly 50 to 150 TH/s", "Roughly 5 to 15 PH/s", "Roughly 5 to 15 MH/s"] },
+        { q: "What notable event happened with a Bitaxe miner in July 2024?", a: "A Bitaxe solo-mined block 853,742, beating roughly 1-in-a-million daily odds", wrong: ["A Bitaxe achieved a world record hash rate of 10 TH/s for a home device", "A Bitaxe was the first open-source device submitted to a major mining pool", "A Bitaxe operator won a class-action lawsuit against an ASIC manufacturer"] },
         { q: "Why can ASICs not be repurposed once Bitcoin mining becomes unprofitable?", a: "They are application-specific and can only run the SHA-256 algorithm", wrong: ["They require proprietary firmware that prevents other software from running", "Their cooling systems are designed exclusively for Bitcoin network voltage requirements", "They use encrypted memory modules that are locked to Bitcoin pool credentials"] },
         { q: "Which early Bitcoin miner was also known as a prolific GPU miner around 2010–2011?", a: "Laszlo Hanyecz (the Bitcoin Pizza guy)", wrong: ["Hal Finney, who mined the first transaction from Satoshi", "Roger Ver, who mined the first blocks on Bitcoin testnet", "Nick Szabo, who later sold his GPU rigs to fund Bit Gold research"] },
         { q: "How are some miners repurposing the waste heat from ASIC rigs?", a: "Heating homes, greenhouses, and swimming pools", wrong: ["Powering adjacent data centers through thermoelectric generators", "Generating steam to drive small turbines for on-site electricity recovery", "Pre-heating industrial boilers to reduce natural gas consumption at factories"] }
     ],
     "mining_economics": [
-        { q: "What is \"hashprice\" in Bitcoin mining economics?", a: "Revenue earned per unit of hashrate per day, usually expressed in $/TH/day", wrong: ["The market price of a new ASIC miner measured in USD per terahash of rated capacity", "The electricity cost required to produce one terahash of mining output per hour", "The break-even Bitcoin price at which a miner's marginal cost equals block reward value"] },
         { q: "What electricity cost range do large-scale miners typically target to remain competitive?", a: "$0.02–$0.05 per kWh", wrong: ["$0.08–$0.12 per kWh", "$0.10–$0.15 per kWh", "$0.01–$0.02 per kWh"] },
         { q: "What percentage of a Bitcoin miner's operating costs does energy typically represent?", a: "60–80% of total operating costs", wrong: ["20–35% of total operating costs", "40–55% of total operating costs", "85–95% of total operating costs"] },
-        { q: "What is the \"security budget\" debate in Bitcoin mining?", a: "Whether transaction fees will be sufficient to incentivize miners after block subsidies approach zero", wrong: ["Whether mining pool operators should be required to hold a reserve of BTC as collateral as defined by Bitcoin consensus rules enforced by all full nodes", "Whether governments can legally tax mining revenue without undermining network security as defined by Bitcoin consensus rules enforced by all full nodes", "Whether energy costs will eventually make proof-of-work mining economically impossible as defined by Bitcoin consensus rules enforced by all full nodes"] },
-        { q: "What is the typical mining pool fee that pools charge for shared mining rewards?", a: "Around 1–2% of earned rewards", wrong: ["Around 5–10% of earned rewards", "Around 0.1–0.25% of earned rewards", "Around 3–5% of earned rewards"] },
-        { q: "How does Bitcoin's difficulty adjustment maintain the ~10-minute block time?", a: "It recalibrates every 2,016 blocks to keep average block time near 10 minutes regardless of hashrate changes", wrong: ["It automatically throttles miners' submission rate if blocks are found faster than every 9 minutes", "It uses a rolling 144-block average to smoothly adjust the proof-of-work target every day as defined by Bitcoin consensus rules enforced by all full nodes", "It resets the target difficulty at each block based on the hash of the previous block header as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What is the \"security budget\" debate in Bitcoin mining?", a: "Whether transaction fees will be sufficient to incentivize miners after block subsidies approach zero", wrong: ["Whether mining pool operators should be required to hold a reserve of BTC as collateral", "Whether governments can legally tax mining revenue without undermining network security", "Whether energy costs will eventually make proof-of-work mining economically impossible"] },
+        { q: "What is the typical mining pool fee that pools charge for shared mining rewards?", a: "Usually a few percent (roughly 1–4%)", wrong: ["Around 20–30% of earned rewards", "Around 50% or more of rewards", "Nothing, pool fees are banned by protocol"] },
+        { q: "How does Bitcoin's difficulty adjustment maintain the ~10-minute block time?", a: "It recalibrates every 2,016 blocks to keep average block time near 10 minutes regardless of hashrate changes", wrong: ["It automatically throttles miners' submission rate if blocks are found faster than every 9 minutes", "It uses a rolling 144-block average to smoothly adjust the proof-of-work target every day", "It resets the target difficulty at each block based on the hash of the previous block header"] },
         { q: "Approximately how much energy does Bitcoin consume annually?", a: "About 150 TWh per year", wrong: ["About 50 TWh per year", "About 500 TWh per year", "About 1,000 TWh per year"] },
         { q: "What proportion of Bitcoin mining is estimated to use renewable energy sources?", a: "About half, counting renewables plus nuclear (Cambridge, 2025)", wrong: ["About 10–15% is estimated to come from renewable sources", "About 25–30% is estimated to come from renewable sources", "About 75–80% is estimated to come from renewable sources"] },
         { q: "Why do transaction fees become proportionally more important after each halving?", a: "The block subsidy is cut in half, so fees make up a larger share of total miner revenue", wrong: ["More transactions are broadcast after each halving due to increased Bitcoin adoption and price", "Mining difficulty resets after each halving, temporarily increasing the fee market competitiveness", "ASIC efficiency improvements slow after halvings, raising the cost basis miners must recover"] }
     ],
     "taproot_assets": [
-        { q: "What company developed the Taproot Assets protocol?", a: "Lightning Labs", wrong: ["They can automatically convert local fiat currency to Bitcoin at the best available exchange rate with no fees", "They can access zero-fee remittance payment corridors by routing transactions through sovereign node operators", "They can participate in DeFi yield farming protocols directly without ever leaving the Bitcoin network layer"] },
+        { q: "What company developed the Taproot Assets protocol?", a: "Lightning Labs", wrong: ["Blockstream", "Chaincode Labs", "Spiral"] },
         { q: "What was the original name of the Taproot Assets protocol before it was renamed?", a: "Taro", wrong: ["Omni", "Fabric", "Sapio"] },
         { q: "Where does the actual asset data live in the Taproot Assets protocol?", a: "Off-chain, with cryptographic proofs committed on-chain via Taproot", wrong: ["Fully on-chain inside OP_RETURN outputs attached to each UTXO", "In a federated sidechain pegged to the Bitcoin mainchain via a two-way peg", "Distributed across Lightning Network gossip messages anchored by node signatures"] },
         { q: "What Bitcoin upgrade was a technical prerequisite for the Taproot Assets protocol?", a: "Taproot (BIP341/342), which introduced MAST and tapscript commitment structures", wrong: ["SegWit (BIP141), which introduced the witness discount and fixed transaction malleability", "CheckSequenceVerify (BIP112), which introduced relative timelocks for channel safety", "P2SH (BIP16), which introduced hash-locked scripts and multi-signature spending conditions"] },
-        { q: "What key benefit does Taproot Assets offer to users in high-inflation countries?", a: "They can hold USD-pegged stablecoins and transact over Lightning while inheriting Bitcoin's security", wrong: ["They can convert local currency to BTC automatically at the best available exchange rate", "They can access zero-fee remittance corridors by routing through sovereign node operators", "They can participate in DeFi yield protocols without leaving the Bitcoin network stack as defined by Bitcoin consensus rules enforced by all full nodes"] },
+        { q: "What key benefit does Taproot Assets offer to users in high-inflation countries?", a: "They can hold USD-pegged stablecoins and transact over Lightning while inheriting Bitcoin's security", wrong: ["They can convert local currency to BTC automatically at the best available exchange rate", "They can access zero-fee remittance corridors by routing through sovereign node operators", "They can participate in DeFi yield protocols without leaving the Bitcoin network stack"] },
         { q: "When did Taproot Assets launch on Bitcoin mainnet?", a: "Late 2023", wrong: ["Early 2021, shortly after the Taproot soft fork activated", "Mid 2022, following a year-long testnet deployment by Lightning Labs", "Early 2024, alongside the Bitcoin halving block at height 840,000"] },
         { q: "How does edge routing work in a Taproot Assets Lightning payment?", a: "Intermediate routing nodes handle only BTC; the final recipient receives the Taproot Asset", wrong: ["Every routing node must hold the specific Taproot Asset being transferred along the path", "Taproot Asset payments are split into BTC-equivalent shards that each routing node recombines", "The sender converts the asset to BTC at the first hop and the receiver converts back at the last hop"] },
         { q: "How does Taproot Assets differ from Ethereum ERC-20 tokens?", a: "Taproot Assets inherit Bitcoin's security and require no separate smart contract execution environment", wrong: ["Taproot Assets use a layer-2 virtual machine that runs alongside the Bitcoin script interpreter", "Taproot Assets require validator nodes to stake BTC as a bond to attest to correct asset issuance", "Taproot Assets rely on zero-knowledge rollups posted to Bitcoin rather than on-chain contract state"] },
-        { q: "What data structure does Taproot Assets use to commit asset state to Bitcoin?", a: "Merkle trees committed inside Taproot's MAST structure", wrong: ["Verkle trees embedded in the SegWit witness field of Bitcoin transactions", "Sparse Merkle tries anchored via OP_RETURN outputs to each Bitcoin block", "Patricia tries stored in Lightning channel state and settled during channel closure"] },
+        { q: "What data structure does Taproot Assets use to commit asset state to Bitcoin?", a: "Merkle-sum sparse Merkle trees committed in a Taproot output", wrong: ["Verkle trees embedded in the SegWit witness", "Hash chains stored in OP_RETURN outputs", "Patricia tries stored in Lightning channels"] },
         { q: "What type of assets can be issued using the Taproot Assets protocol?", a: "Fixed-supply tokens, reissuable stablecoins, and other custom asset types", wrong: ["Only non-fungible tokens representing unique Bitcoin UTXOs with inscribed metadata", "Only fiat-pegged stablecoins backed by proof-of-reserve attestations from custodians", "Only wrapped versions of existing ERC-20 tokens bridged from Ethereum via atomic swaps"] }
     ],
     "op_codes_bitcoin": [
@@ -1247,7 +1440,7 @@ const QUESTION_BANK = {
         { q: "What Bitcoin scripting language property prevents infinite loops and ensures termination?", a: "Bitcoin Script is non-Turing-complete with no loops or recursion", wrong: ["Bitcoin Script has a hard gas limit that terminates execution after a fixed number of opcodes", "Bitcoin Script requires all scripts to be pre-registered in a whitelist of approved templates", "Bitcoin Script uses a time-boxed interpreter that terminates any script exceeding 10 milliseconds"] },
         { q: "What does OP_RETURN do in Bitcoin Script?", a: "Marks an output as permanently unspendable and allows arbitrary data to be embedded", wrong: ["Returns the top stack value to the calling script as an exit code for conditional branches", "Refunds the transaction fee to the sender if the script fails to execute successfully", "Terminates script execution early and marks the transaction as valid without further checks"] },
         { q: "What is OP_CHECKLOCKTIMEVERIFY (CLTV) commonly used for?", a: "Locking coins until a specified block height or Unix timestamp, used in Lightning HTLCs", wrong: ["Verifying that a transaction was signed before a certain block height to prevent replay attacks", "Checking whether a block timestamp is within a valid range to prevent time-warp exploits", "Requiring that spending transactions include a minimum number of confirmations before being valid"] },
-        { q: "What is OP_CHECKSEQUENCEVERIFY (CSV) and how does it differ from CLTV?", a: "A relative timelock locking a coin for N blocks after the UTXO was created, unlike CLTV's absolute lock", wrong: ["An absolute timelock identical to CLTV but measured in seconds rather than block heights as defined by Bitcoin consensus rules enforced by all full nodes", "A relative fee check ensuring a transaction pays at least N satoshis per byte before being relayed", "A sequence number validator that confirms inputs are signed with the correct nSequence bitmask"] },
+        { q: "What is OP_CHECKSEQUENCEVERIFY (CSV) and how does it differ from CLTV?", a: "A relative timelock locking a coin for N blocks after the UTXO was created, unlike CLTV's absolute lock", wrong: ["An absolute timelock identical to CLTV but measured in seconds rather than block heights", "A relative fee check ensuring a transaction pays at least N satoshis per byte before being relayed", "A sequence number validator that confirms inputs are signed with the correct nSequence bitmask"] },
         { q: "Why was OP_CAT originally disabled in Bitcoin Script?", a: "Satoshi disabled it as a precaution against potential vulnerabilities and memory exhaustion attacks", wrong: ["Miners voted to disable it in 2011 to prevent concatenation-based denial-of-service on full nodes", "The BIP process rejected OP_CAT because it duplicated functionality already covered by OP_SUBSTR", "Core developers disabled it during the 2013 database fork to reduce script complexity mid-crisis"] },
         { q: "What capability would re-enabling OP_CAT provide to Bitcoin Script?", a: "Covenants, ZK proof verification on-chain, vaults, and expanded smart contract functionality", wrong: ["Turing-complete execution, allowing arbitrary programs to run inside Bitcoin transactions", "Native cross-chain atomic swaps without requiring hash time-locked contracts or pre-images", "Dynamic fee adjustment inside scripts, allowing self-amending transactions based on mempool state"] },
         { q: "What is BitVM and who proposed it?", a: "A system by Robin Linus enabling Turing-complete computation via optimistic execution and fraud proofs", wrong: ["A formal verification framework by Andrew Poelstra for proving Bitcoin script correctness at compile time", "A proposed opcode suite by Jeremy Rubin enabling covenants and recursive transaction templates natively", "A sidechain design by Adam Back using Bitcoin opcodes for confidential transaction verification"] },
@@ -1713,7 +1906,7 @@ function playWarriorDrum() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -2033,10 +2226,8 @@ async function submitQuest() {
             await db.collection('users').doc(auth.currentUser.uid).update({
                 completedQuests: firebase.firestore.FieldValue.arrayUnion(currentQuest.id)
             });
-            // Increment global quest completion counter
-            db.collection('stats').doc('global').set({
-                questsCompleted: firebase.firestore.FieldValue.increment(1)
-            }, { merge: true }).catch(function() {});
+            // Community stats (#6): the server trigger onUserQuestCompleted counts each
+            // completion, so the browser no longer adds its own +1 to questsCompleted.
         }
     } catch(e) { console.error('Quest completion sync failed:', e); }
 
@@ -2066,6 +2257,21 @@ async function submitQuest() {
     const inner = document.getElementById('questInner');
     if (inner) inner.scrollTo({ top: 0, behavior: 'smooth' });
 
+    // Same "Show What You've Earned!" button at the bottom, under question 5
+    // (the submit/skip buttons are hidden by now). Same class, style and handler as the top one.
+    const reviewQuestions = document.querySelector('.quest-questions');
+    if (reviewQuestions && reviewQuestions.parentNode && !document.getElementById('questEarnedBtnBottom')) {
+        const bottomBtn = document.createElement('button');
+        bottomBtn.type = 'button';
+        bottomBtn.className = 'quest-done';
+        bottomBtn.id = 'questEarnedBtnBottom';
+        bottomBtn.setAttribute('onclick', 'showQuestFinalResults()');
+        bottomBtn.style.marginTop = '16px';
+        bottomBtn.style.marginBottom = '8px';
+        bottomBtn.textContent = "Show What You've Earned! \u2192";
+        reviewQuestions.parentNode.insertBefore(bottomBtn, reviewQuestions.nextSibling);
+    }
+
     // Also show a quick results toast for visibility
     if (typeof showToast === 'function') showToast(msg);
 }
@@ -2074,7 +2280,7 @@ function playHooraySound() {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (typeof audioEnabled !== 'undefined' && !audioEnabled) return;
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         const vol = typeof audioVolume !== 'undefined' ? audioVolume : 0.5;
         const now = ctx.currentTime;
 
@@ -2162,6 +2368,11 @@ function showQuestFinalResults() {
     // Hide the questions
     const questionsDiv = document.querySelector('.quest-questions');
     if (questionsDiv) questionsDiv.style.display = 'none';
+
+    // Remove the bottom "Show What You've Earned!" button too (the top one goes away
+    // when the header is replaced below), so no stale button is left behind.
+    const bottomEarnedBtn = document.getElementById('questEarnedBtnBottom');
+    if (bottomEarnedBtn && bottomEarnedBtn.parentNode) bottomEarnedBtn.parentNode.removeChild(bottomEarnedBtn);
 
     // Resolve a topic to recommend (for null/general quests, pick a random popular topic)
     var recChannel = _resolveQuestChannel(currentQuest ? currentQuest.topicKey : null);
@@ -2663,7 +2874,7 @@ function _renderFavorTab(body) {
                 '<td style=""></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalBlocks">…</span></td>' +
                 '<td style="text-align:right;font-weight:700;color:var(--text-muted);"><span id="sfTotalHashes">…</span></td>' +
-                '<td style=""></td>' +
+                '<td style="text-align:right;font-weight:700;color:var(--text-muted);white-space:nowrap;"><span id="sfTotalLuck">…</span></td>' +
             '</tr>';
         var _nextEpoch = (typeof window !== 'undefined' && Math.floor(Number(window.SF_DIFFICULTY_NEXT_RETARGET_EPOCH))) || 0;
         var _nextTxt = '<div style="margin-top:6px;font-size:0.68rem;color:var(--text-faint);">Next difficulty adjustment: ' +
@@ -3113,7 +3324,97 @@ function _renderPBHTML(val) {
 // Live listener on satoshiFavor/current — updates current-period hashes + luck in real time
 var _difficultyCurrentUnsub = null;
 
-function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockCounts) {
+// Block counts per period (from the winner query, or the saved copy until it returns) and a
+// repaint hook. The hashes listener starts at once; luck fills in when the counts land.
+var _sfDhCounts = null;
+var _sfDhRepaint = null;
+var SF_DH_CACHE_KEY = 'bq_sf_dh_cache_v1';
+var _sfDhCacheAt = 0;
+
+function _sfDhTargetStats(data) {
+    var out = {};
+    Object.keys(data || {}).forEach(function(k) {
+        var v = Number(data[k]);
+        if (/^target_[0-9.]+$/.test(k) && v >= 0 && isFinite(v)) out[k] = v;
+    });
+    return out;
+}
+// Last known values from the previous visit, so a returning player never waits on "...".
+function _sfDhCacheRead(rows) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) return null;
+        var counts = null;
+        if (Array.isArray(o.counts) && o.counts.length === rows) {
+            counts = o.counts.map(function(n) { n = Number(n); return n > 0 && isFinite(n) ? Math.floor(n) : 0; });
+        }
+        return { counts: counts, stats: (o.stats && typeof o.stats === 'object') ? _sfDhTargetStats(o.stats) : null };
+    } catch (e) { return null; }
+}
+function _sfDhCacheWrite(rows, patch) {
+    try {
+        var o = JSON.parse(localStorage.getItem(SF_DH_CACHE_KEY) || 'null');
+        if (!o || o.rows !== rows) o = { rows: rows };
+        Object.keys(patch).forEach(function(k) { o[k] = patch[k]; });
+        localStorage.setItem(SF_DH_CACHE_KEY, JSON.stringify(o));
+    } catch (e) {}
+}
+// Blocks cells for every row plus the running total.
+function _sfDhPaintBlocks(dh, counts) {
+    var totalBlocks = 0;
+    dh.forEach(function(row, i) {
+        var el = document.getElementById('sfBlocksRow' + i);
+        var n = counts[i] || 0;
+        if (el) el.textContent = n.toString();
+        totalBlocks += n;
+    });
+    var totalBlocksEl = document.getElementById('sfTotalBlocks');
+    if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
+}
+
+// Overall luck for the Total row: the same formula as each row,
+// (expected hashes for the blocks found) / (actual hashes) * 100, summed over every
+// period whose hashes are known. Returns null when there is nothing to divide.
+function _sfDhOverallLuck(parts) {
+    var hashes = 0;
+    var expected = 0;
+    (parts || []).forEach(function(p) {
+        var h = Number(p && p.hashes);
+        var e = Number(p && p.expected);
+        if (!(h > 0) || !isFinite(h)) return;
+        hashes += h;
+        if (e > 0 && isFinite(e)) expected += e;
+    });
+    if (!(hashes > 0) || !(expected > 0)) return null;
+    return expected / hashes * 100;
+}
+// Expected hashes for one row: a frozen luck value wins (it is what the row shows),
+// otherwise blocks x (100,000,000 / target), the formula the live rows use.
+function _sfDhExpectedHashes(row, hashes, blocks) {
+    var h = Number(hashes) || 0;
+    if (row && row.luck != null && isFinite(parseFloat(row.luck))) return parseFloat(row.luck) / 100 * h;
+    var t = Number(row && row.target);
+    var b = Number(blocks) || 0;
+    if (!(t > 0) || !(b > 0)) return 0;
+    return b * (100000000 / t);
+}
+function _sfDhPaintTotalLuck(lv) {
+    var el = document.getElementById('sfTotalLuck');
+    if (!el) return;
+    if (lv == null || !isFinite(lv)) {
+        el.textContent = '\u2014';
+        el.style.color = 'var(--text-faint)';
+        return;
+    }
+    el.textContent = lv.toFixed(1) + '%';
+    el.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+}
+if (typeof window !== 'undefined') {
+    window._sfDhOverallLuck = _sfDhOverallLuck;
+    window._sfDhExpectedHashes = _sfDhExpectedHashes;
+}
+
+function _startDifficultyCurrentListener(seedStats) {
     if (typeof db === 'undefined') return;
     if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
     var _dh = (typeof window !== 'undefined' && window.SF_DIFFICULTY_HISTORY) || [];
@@ -3124,63 +3425,96 @@ function _startDifficultyCurrentListener(blocksFoundForCurrentPeriod, pastBlockC
     // statsTarget overrides target for difficultyStats key lookup
     // (used when deployed function lags behind a difficulty change and writes to old key)
     var curTarget = curRow.statsTarget || curRow.target;
+    var lastDoc = null;
+
+    function paint(doc) {
+        if (!document.getElementById('sfDifficultyHistoryBody')) {
+            // Table gone, clean up
+            if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
+            _sfDhRepaint = null;
+            return;
+        }
+        var data = doc.exists ? doc.data() : {};
+        var counts = _sfDhCounts;
+        var haveCounts = Array.isArray(counts);
+        var blocksFoundForCurrentPeriod = haveCounts ? (counts[currentIdx] || 0) : 0;
+        // Read cumulative hashes for current difficulty target from the dedicated stats doc.
+        // Subtract eraHashOffset if set, which handles cases where the same target value existed
+        // in a prior period (e.g. 10,000 in July AND August).
+        var rawEraHashes = data['target_' + curTarget] || 0;
+        var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
+        var eraHashes = Math.max(0, rawEraHashes - offset);
+        var hashEl = document.getElementById('sfHashesRow' + currentIdx);
+        if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
+
+        // Past rows without frozen hashes (liveStats) read the per-target counter,
+        // when that target value appears only once in the history.
+        var _tCount = {};
+        _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
+        var pastHashSum = 0;
+        var luckParts = [];
+        for (var _pi = 0; _pi < currentIdx; _pi++) {
+            var _row = _dh[_pi];
+            if (_row.hashes != null) {
+                pastHashSum += _row.hashes;
+                luckParts.push({ hashes: _row.hashes, expected: _sfDhExpectedHashes(_row, _row.hashes, haveCounts ? counts[_pi] : 0) });
+                continue;
+            }
+            if (!_row.liveStats) continue;
+            var _hEl = document.getElementById('sfHashesRow' + _pi);
+            var _lEl = document.getElementById('sfLuckRow' + _pi);
+            var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
+            if (_raw == null) { if (_hEl) _hEl.textContent = '\u2014'; if (_lEl) _lEl.textContent = '\u2014'; continue; }
+            var _h = Math.max(0, Number(_raw) || 0);
+            pastHashSum += _h;
+            if (_hEl) _hEl.textContent = _sfCompactNum(_h);
+            var _b = (haveCounts && counts[_pi]) || 0;
+            luckParts.push({ hashes: _h, expected: _sfDhExpectedHashes({ target: _row.target }, _h, _b) });
+            if (_lEl && haveCounts) {
+                if (!_h || !_b) { _lEl.textContent = '\u2014'; _lEl.style.color = 'var(--text-faint)'; }
+                else {
+                    var _lv = _b * (100000000 / _row.target) / _h * 100;
+                    _lEl.textContent = _lv.toFixed(1) + '%';
+                    _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
+                }
+            }
+        }
+        var totalHashEl = document.getElementById('sfTotalHashes');
+        if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
+        if (haveCounts) {
+            luckParts.push({ hashes: eraHashes, expected: _sfDhExpectedHashes({ target: curRow.target }, eraHashes, blocksFoundForCurrentPeriod) });
+            _sfDhPaintTotalLuck(_sfDhOverallLuck(luckParts));
+        }
+
+        var luckEl = document.getElementById('sfLuckRow' + currentIdx);
+        if (!luckEl || !haveCounts) return;
+        if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
+            luckEl.textContent = '\u2014';
+            luckEl.style.color = 'var(--text-faint)';
+        } else {
+            var expectedPerBlock = 100000000 / curRow.target;
+            var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
+            luckEl.textContent = lv.toFixed(1) + '%';
+            luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+        }
+    }
+    _sfDhRepaint = function() { if (lastDoc) paint(lastDoc); };
+
+    // Saved values from the last visit paint first; the live snapshot replaces them.
+    if (seedStats) {
+        lastDoc = { exists: true, data: function() { return seedStats; } };
+        paint(lastDoc);
+    }
+
     // Listen to difficultyStats (separate doc that only ever receives merge+increment, never overwritten)
     _difficultyCurrentUnsub = db.collection('satoshiFavor').doc('difficultyStats')
         .onSnapshot(function(doc) {
-            if (!document.getElementById('sfDifficultyHistoryBody')) {
-                // Table gone — clean up
-                if (_difficultyCurrentUnsub) { _difficultyCurrentUnsub(); _difficultyCurrentUnsub = null; }
-                return;
-            }
-            var data = doc.exists ? doc.data() : {};
-            // Read cumulative hashes for current difficulty target from the dedicated stats doc.
-            // Subtract eraHashOffset if set — handles cases where the same target value existed
-            // in a prior period (e.g. 10,000 in July AND August).
-            var rawEraHashes = data['target_' + curTarget] || 0;
-            var offset = (curRow.eraHashOffset != null) ? curRow.eraHashOffset : 0;
-            var eraHashes = Math.max(0, rawEraHashes - offset);
-            var hashEl = document.getElementById('sfHashesRow' + currentIdx);
-            if (hashEl) hashEl.textContent = _sfCompactNum(eraHashes);
-
-            // Past rows without frozen hashes (liveStats) read the per-target counter,
-            // when that target value appears only once in the history.
-            var _tCount = {};
-            _dh.forEach(function(r) { _tCount[r.target] = (_tCount[r.target] || 0) + 1; });
-            var pastHashSum = 0;
-            for (var _pi = 0; _pi < currentIdx; _pi++) {
-                var _row = _dh[_pi];
-                if (_row.hashes != null) { pastHashSum += _row.hashes; continue; }
-                if (!_row.liveStats) continue;
-                var _hEl = document.getElementById('sfHashesRow' + _pi);
-                var _lEl = document.getElementById('sfLuckRow' + _pi);
-                var _raw = _tCount[_row.target] === 1 ? data['target_' + _row.target] : null;
-                if (_raw == null) { if (_hEl) _hEl.textContent = '—'; if (_lEl) _lEl.textContent = '—'; continue; }
-                var _h = Math.max(0, Number(_raw) || 0);
-                pastHashSum += _h;
-                if (_hEl) _hEl.textContent = _sfCompactNum(_h);
-                var _b = (pastBlockCounts && pastBlockCounts[_pi]) || 0;
-                if (_lEl) {
-                    if (!_h || !_b) { _lEl.textContent = '—'; _lEl.style.color = 'var(--text-faint)'; }
-                    else {
-                        var _lv = _b * (100000000 / _row.target) / _h * 100;
-                        _lEl.textContent = _lv.toFixed(1) + '%';
-                        _lEl.style.color = _lv >= 100 ? '#22c55e' : '#ef4444';
-                    }
-                }
-            }
-            var totalHashEl = document.getElementById('sfTotalHashes');
-            if (totalHashEl) totalHashEl.textContent = _sfCompactNum(pastHashSum + eraHashes);
-
-            var luckEl = document.getElementById('sfLuckRow' + currentIdx);
-            if (!luckEl) return;
-            if (eraHashes === 0 || blocksFoundForCurrentPeriod === 0) {
-                luckEl.textContent = '—';
-                luckEl.style.color = 'var(--text-faint)';
-            } else {
-                var expectedPerBlock = 100000000 / curRow.target;
-                var lv = (blocksFoundForCurrentPeriod * expectedPerBlock / eraHashes * 100);
-                luckEl.textContent = lv.toFixed(1) + '%';
-                luckEl.style.color = lv >= 100 ? '#22c55e' : '#ef4444';
+            lastDoc = doc;
+            paint(doc);
+            var now = Date.now();
+            if (doc.exists && now - _sfDhCacheAt > 5000) {
+                _sfDhCacheAt = now;
+                _sfDhCacheWrite(_dh.length, { stats: _sfDhTargetStats(doc.data()) });
             }
         }, function() {
             var hashEl = document.getElementById('sfHashesRow' + currentIdx);
@@ -3266,6 +3600,13 @@ function _loadDifficultyHistoryBlocks() {
         return result;
     }
 
+    // Paint the last known counts and hashes first, then start the live hashes + luck
+    // listener right away. It no longer waits for the winner query below.
+    var cached = _sfDhCacheRead(_dh.length);
+    _sfDhCounts = (cached && cached.counts) ? cached.counts : null;
+    if (_sfDhCounts) _sfDhPaintBlocks(_dh, _sfDhCounts);
+    _startDifficultyCurrentListener(cached && cached.stats);
+
     // Query all winner hashes to get block counts per difficulty period
     // Use timestamp ranges so repeated targets (e.g. 10,000 in July and August) are counted separately
     db.collection('satoshiFavor').doc('current').collection('hashes')
@@ -3278,27 +3619,103 @@ function _loadDifficultyHistoryBlocks() {
                 counts[_sfAssignDifficultyPeriod(_dh, doc.data())]++;
             });
 
-            // Update Blocks cells for all rows + running total
-            var totalBlocks = 0;
-            _dh.forEach(function(row, i) {
-                var el = document.getElementById('sfBlocksRow' + i);
-                var n = counts[i] || 0;
-                if (el) el.textContent = n.toString();
-                totalBlocks += n;
-            });
-            var totalBlocksEl = document.getElementById('sfTotalBlocks');
-            if (totalBlocksEl) totalBlocksEl.textContent = totalBlocks.toString();
-
-            // Start live listener on current doc for hashes + luck (uses eraHashes field)
-            var curBlocksFound = currentIdx >= 0 ? (counts[currentIdx] || 0) : 0;
-            _startDifficultyCurrentListener(curBlocksFound, counts);
+            // Update Blocks cells for all rows + running total, save them for the next visit,
+            // then let the already running listener refresh luck with the real counts.
+            _sfDhCounts = counts;
+            _sfDhCacheWrite(_dh.length, { counts: counts });
+            _sfDhPaintBlocks(_dh, counts);
+            if (typeof _sfDhRepaint === 'function') _sfDhRepaint();
         })
         .catch(function() {
+            if (_sfDhCounts) return; // keep the saved counts on screen
             _dh.forEach(function(_, i) {
                 var el = document.getElementById('sfBlocksRow' + i);
                 if (el) el.textContent = '?';
             });
         });
+}
+
+// ---- Last SF Window hashers list (Dec 20, 2026) ----
+// Phil: show who hashed in the last SF window and their total hashes, most to least.
+// Display only: reads satoshiFavor/lastWindow.hashers (written by the server after
+// the window closes). Shows no list until the server has written one.
+function _sfHasherNameMissing(name) {
+    if (typeof _sfStoredNameMissing === 'function') return _sfStoredNameMissing(name);
+    var t = String(name == null ? '' : name).trim();
+    return !/^[A-Za-z0-9_\-.]{3,20}$/.test(t) || /^(anon|anonymous)$/i.test(t);
+}
+function _sfSortLastWindowHashers(list) {
+    var rows = [];
+    (Array.isArray(list) ? list : []).forEach(function(h) {
+        if (!h || typeof h !== 'object') return;
+        var n = Number(h.hashes);
+        if (!isFinite(n) || n <= 0) return;
+        var name = _sfHasherNameMissing(h.username) ? null : String(h.username).trim();
+        rows.push({ uid: typeof h.uid === 'string' ? h.uid : '', username: name, hashes: Math.floor(n) });
+    });
+    rows.sort(function(a, b) {
+        if (b.hashes !== a.hashes) return b.hashes - a.hashes;
+        var an = (a.username || '').toLowerCase(), bn = (b.username || '').toLowerCase();
+        if (!an !== !bn) return an ? -1 : 1;
+        if (an !== bn) return an < bn ? -1 : 1;
+        return a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0;
+    });
+    return rows;
+}
+function _sfEscHtml(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(s);
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// Returns '' when there is nothing to show (no usable rows).
+function _sfRenderLastWindowHashers(list, opts) {
+    opts = opts || {};
+    var rows = _sfSortLastWindowHashers(list);
+    if (!rows.length) {
+        if (opts.emptyWindow) {
+            return '<div data-sf-hashers="empty" style="margin-top:8px;padding:6px 10px;background:var(--bg-side);border-radius:8px;font-size:0.72rem;color:var(--text-faint);text-align:center;">No one hashed in this window.</div>';
+        }
+        return '';
+    }
+    var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
+    var total = Number(opts.hasherCount) > rows.length ? Number(opts.hasherCount) : rows.length;
+    var html = '<div data-sf-hashers style="margin-top:8px;background:var(--bg-side);border-radius:8px;padding:8px 10px;">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">' +
+            '<span style="font-size:0.65rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;letter-spacing:1px;">\u26CF\uFE0F Hashers this window</span>' +
+            '<span style="font-size:0.65rem;color:var(--text-faint);">' + total.toLocaleString() + (total === 1 ? ' hasher' : ' hashers') + '</span>' +
+        '</div>' +
+        '<div data-sf-hashers-list role="list" style="max-height:220px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;">';
+    rows.forEach(function(h, i) {
+        var rank = i + 1;
+        var medal = rank === 1 ? '\uD83E\uDD47' : rank === 2 ? '\uD83E\uDD48' : rank === 3 ? '\uD83E\uDD49' : '#' + rank;
+        var isMe = !!(myUid && h.uid && h.uid === myUid);
+        var safeUid = String(h.uid || '').replace(/[^A-Za-z0-9_-]/g, '');
+        var display = h.username ? '@' + _sfEscHtml(h.username) : 'Anon';
+        var nameStyle = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.76rem;font-weight:700;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';';
+        var click = '';
+        if (safeUid) {
+            click = ' onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + safeUid + '\')" data-profile-uid="' + safeUid + '"' + (h.username ? '' : ' data-blank-name="1"');
+            nameStyle += 'cursor:pointer;';
+        }
+        html += '<div role="listitem" data-sf-hasher-row style="display:flex;align-items:center;gap:8px;padding:4px 6px;border-radius:6px;' + (isMe ? 'background:rgba(247,147,26,0.12);' : '') + '">' +
+            '<span style="font-size:0.74rem;min-width:24px;text-align:center;color:var(--text-muted);">' + medal + '</span>' +
+            '<span' + click + ' style="' + nameStyle + '">' + display + '</span>' +
+            '<span style="font-size:0.74rem;font-family:monospace;font-weight:700;white-space:nowrap;color:' + (isMe ? '#f7931a' : 'var(--text)') + ';">' + h.hashes.toLocaleString() + (h.hashes === 1 ? ' hash' : ' hashes') + '</span>' +
+        '</div>';
+    });
+    html += '</div>';
+    if (total > rows.length) {
+        html += '<div style="margin-top:4px;font-size:0.65rem;color:var(--text-faint);text-align:center;">Showing top ' + rows.length.toLocaleString() + ' of ' + total.toLocaleString() + '</div>';
+    }
+    html += '</div>';
+    return html;
+}
+function _sfFillLastWindowHashers(slot, d) {
+    if (!slot) return;
+    // The server adds hashers[] shortly after each window closes. Until then show no
+    // list; never count hash records here (every open card would re-read the window).
+    if (!Array.isArray(d.hashers)) return;
+    slot.innerHTML = _sfRenderLastWindowHashers(d.hashers, { hasherCount: d.hasherCount, emptyWindow: Number(d.totalHashes || 0) === 0 });
+    if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(slot);
 }
 
 var _lastWindowUnsub = null;
@@ -3345,7 +3762,7 @@ function _loadLastSFWindow() {
                 lookupAttr = ' data-profile-uid="' + escapeHtml(w.uid) + '" data-blank-name="1"';
             }
             if (w.uid) {
-                clickHandler = 'onclick="if(typeof showUserProfile===\'function\')showUserProfile(\''+escapeHtml(w.uid)+'\')"';
+                clickHandler = 'data-bq-a1="' + _questsAttr(w.uid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)"';
                 baseStyle += 'cursor:pointer;text-decoration:underline;text-decoration-style:dotted;';
             } else if (w.username) {
                 var _safeName = escapeHtml(w.username).replace(/\\/g, '').replace(/['"<>]/g, '');
@@ -3377,10 +3794,12 @@ function _loadLastSFWindow() {
                 '</div>' +
             '</div>' +
             winnerBanner +
+            '<div id="lastSFWindowHashers"></div>' +
             '<div style="margin-top:8px;font-size:0.7rem;color:var(--text-faint);">' +
                 '\u23F1\uFE0F ' + durMin + ' min window \u00b7 ended ' + dateStr + ' ' + timeStr +
             '</div>';
         if (typeof window.patchBlankProfileNames === 'function') window.patchBlankProfileNames(el);
+        try { _sfFillLastWindowHashers(document.getElementById('lastSFWindowHashers'), d); } catch (e) {}
         // Legacy: if any winner has no username, try topHashes lookup
         if (hadWinner && allWinners.some(function(w) { return !w.username; }) && typeof db !== 'undefined') {
             db.collection('satoshiFavor').doc('topHashes').get().then(function(thDoc) {
@@ -3585,6 +4004,8 @@ function _loadPoolEpoch() {
     }
     function _sfDoClaim(winId, epochNum, btn, blockNum) {
         if (!winId || typeof firebase === 'undefined' || !firebase.functions) return;
+        // Sats need a confirmed 18+ answer. Re-shows the age prompt when it is not.
+        if (typeof window.bqSatsAge18Check === 'function' && !window.bqSatsAge18Check((typeof currentUser !== 'undefined' ? currentUser : null))) return;
         if (btn) { btn.disabled = true; btn.textContent = 'Paying\u2026'; }
         // Only { epoch, block } go to the server. It decides who won from its own records.
         var payload = { epoch: epochNum, block: blockNum };
@@ -3615,7 +4036,8 @@ function _loadPoolEpoch() {
                 }
                 _sfClaimByEpoch[epochNum] = list;
             }
-            if (typeof showToast === 'function') showToast(d.success ? '\u26a1 Favor sats sent!' : (d.error || 'Claim failed. Your block is saved.'));
+            var _ageAsked = !d.success && typeof window.bqSatsAge18Handle === 'function' && window.bqSatsAge18Handle(d, (typeof currentUser !== 'undefined' ? currentUser : null));
+            if (!_ageAsked && typeof showToast === 'function') showToast(d.success ? '\u26a1 Favor sats sent!' : (d.error || 'Claim failed. Your block is saved.'));
             if (!d.success && btn) { btn.disabled = false; btn.textContent = '\u26a1 Claim'; }
             var inner = document.getElementById('sfPoolEpochInner');
             if (inner && inner._sfRepaint) inner._sfRepaint();
@@ -3888,8 +4310,10 @@ function _closeQuestScreen() {
         window._qhPopHandler = null;
     }
     if (window.location.hash === '#questhub') {
-        try { history.replaceState({ home: true }, '', (window._qhReturnPath || '/')); } catch (e) {}
-        if (typeof goHome === 'function') goHome(true);
+        var ret = window._qhReturnPath || '/';
+        var stayOnTctv = !!(document.body && document.body.classList.contains('tctv-active')) || window._tctvActive === true || /#(?:timechain-tv|tv)(?:\/|$|\?)/i.test(ret);
+        try { history.replaceState(stayOnTctv ? { page: 'timechain-tv' } : { home: true }, '', ret); } catch (e) {}
+        if (!stayOnTctv && typeof goHome === 'function') goHome(true);
     }
 }
 
@@ -3900,32 +4324,52 @@ function _ensureQuestScreen() {
 
     var overlay = document.createElement('div');
     overlay.id = 'questHubOverlay';
+    var narrow = window.innerWidth <= 430;
     var align = window.innerWidth <= 900 ? 'flex-start' : 'center';
-    var pad = window.innerWidth <= 900 ? '12px 12px 140px' : '20px';
-    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:100000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
+    var pad = narrow ? '56px 12px 140px' : (window.innerWidth <= 900 ? '12px 12px 140px' : '20px');
+    overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.88);z-index:300000;display:flex;align-items:' + align + ';justify-content:center;backdrop-filter:blur(5px);padding:' + pad + ';box-sizing:border-box;animation:nachoPop 0.25s ease;overflow-y:auto;-webkit-overflow-scrolling:touch;';
     overlay.onclick = function(e) {
         if (e.target === overlay && !window._flexJustCompleted) _closeQuestScreen();
     };
 
     var modal = document.createElement('div');
+    modal.id = 'questHubModal';
     var maxH = window.innerWidth <= 900 ? 'calc(100vh - 140px)' : '85vh';
-    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:520px;max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;';
+    modal.style.cssText = 'background:var(--bg-side,#141425);border:1px solid var(--border);width:100%;max-width:' + (narrow ? 'none' : '520px') + ';max-height:' + maxH + ';border-radius:24px;overflow:hidden;display:flex;flex-direction:column;position:relative;box-sizing:border-box;';
 
     var header = document.createElement('div');
     header.id = 'questHubHeader';
-    header.style.cssText = 'padding:20px 24px 0;flex-shrink:0;';
+    header.style.cssText = narrow ? 'padding:16px 12px 0;flex-shrink:0;' : 'padding:20px 24px 0;flex-shrink:0;';
     header.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:12px;">' +
         '<h2 id="questHubTitle" style="margin:0;color:var(--heading);font-size:1.3rem;">' + _questScreenTitle(window._questHubTab) + '</h2>' +
         '<button type="button" aria-label="Close" onclick="if(window._closeQuestScreen)window._closeQuestScreen()" style="background:none;border:none;color:var(--text-muted);font-size:1.5rem;cursor:pointer;padding:4px;">✕</button></div>';
 
     var body = document.createElement('div');
     body.id = 'questHubBody';
-    body.style.cssText = 'padding:0 24px 24px;overflow-y:auto;flex:1;';
+    body.style.cssText = narrow ? 'padding:0 0 16px;overflow-y:auto;flex:1;box-sizing:border-box;' : 'padding:0 24px 24px;overflow-y:auto;flex:1;box-sizing:border-box;';
 
     modal.appendChild(header);
     modal.appendChild(body);
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+    if (!document.getElementById('questHubResponsiveCss')) {
+        var qhCss = document.createElement('style');
+        qhCss.id = 'questHubResponsiveCss';
+        qhCss.textContent =
+            '#questHubOverlay,#questHubModal,#questHubBody{box-sizing:border-box;}' +
+            '@media (max-width:430px){' +
+            '#questHubOverlay{flex-direction:column!important;align-items:stretch!important;padding:56px 12px 140px!important;box-sizing:border-box!important;}' +
+            '#questHubModal{flex:1 1 100%!important;min-width:0!important;width:100%!important;max-width:none!important;box-sizing:border-box!important;}' +
+            '#questHubOverlay>[data-mini-share]{position:absolute!important;top:8px!important;right:12px!important;z-index:2;min-width:44px;min-height:44px;flex:none;}' +
+            '#questHubHeader{padding:16px 12px 0!important;}' +
+            '#questHubBody{padding:0 0 16px!important;}' +
+            '#questHubBody .flex-card{padding-left:0;padding-right:0;}' +
+            '#questHubBody .flex-card>:not(.cf-wrap){padding-left:12px;padding-right:12px;box-sizing:border-box;}' +
+            '#questHubBody .cf-wrap{width:100%;max-width:none;margin:0 auto;}' +
+            '#questHubBody .cf-board{width:100%;}' +
+            '}';
+        document.head.appendChild(qhCss);
+    }
 
     window._qhReturnPath = window.location.pathname + (window.location.hash !== '#questhub' ? window.location.hash : '');
     if (window.location.hash !== '#questhub') {
@@ -4256,6 +4700,23 @@ function _nookLoadCatalog() {
     } catch (e) { window._nookCatalogLoading = false; }
 }
 
+function _nookShopSortKey(name, isBundle) {
+    var n = String(name || '');
+    var base = n.replace(/^\d+\s*[x×]\s+/i, '');
+    return base.toLowerCase() + '\0' + (isBundle ? '1' : '0') + '\0' + n.toLowerCase();
+}
+function _nookShopSort(items) {
+    return (items || []).slice().sort(function(a, b) {
+        var ka = _nookShopSortKey(a.name, a.bundle);
+        var kb = _nookShopSortKey(b.name, b.bundle);
+        if (ka < kb) return -1;
+        if (ka > kb) return 1;
+        return 0;
+    });
+}
+window._nookShopSortKey = _nookShopSortKey;
+window._nookShopSort = _nookShopSort;
+
 function _renderNookShop() {
     _nookLoadCatalog();
     var el = document.getElementById('nookTabContent');
@@ -4297,54 +4758,51 @@ function _renderNookShop() {
 
     var html = xpPanel;
 
-    // ─── Consumables ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Consumables ───</div>';
+    // Shop items A–Z (bundles stay with their base item). XP/Ticket exchange
+    // stays above this list; the monthly raffle stays below Cosmetics.
+    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Shop ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
-    html += itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy'));
-    html += itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle'));
-    html += itemRow('⚡','Hash Booster','+100 instant hashes, no cooldown. Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy'))
-    html += itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle'));
-    html += itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy'));
-    html += itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle'));
+    var shopRows = [];
+    function addShopRow(name, isBundle, rowHtml) {
+        shopRows.push({ name: name, bundle: !!isBundle, html: rowHtml });
+    }
+
+    addShopRow('Streak Freeze', false, itemRow('🧊','Streak Freeze','Auto-used to protect your streak. Hold up to 10.',_nookPrice('streak_freeze'),buyBtn('streak_freeze',_nookPrice('streak_freeze'),1,'Buy')));
+    addShopRow('3× Streak Freezes', true, itemRow('🧊','3× Streak Freezes','Bundle deal. Hold up to 10.',_nookPrice('streak_freeze_3'),buyBtn('streak_freeze_3',_nookPrice('streak_freeze_3'),1,'Bundle')));
+    addShopRow('Hash Booster', false, itemRow('⚡','Hash Booster','+100 cooldown-free hashes (tap Hash in Satoshi\'s Favor with no rate limit). Activate from Inventory during an open SF window. Up to 10 a day.',_nookPrice('hash_booster'),buyBtn('hash_booster',_nookPrice('hash_booster'),1,'Buy')));
+    addShopRow('3× Hash Boosters', true, itemRow('⚡','3× Hash Boosters','NEW · Bundle of 3. Counts toward the 10 a day limit.',_nookPrice('hash_booster_3'),buyBtn('hash_booster_3',_nookPrice('hash_booster_3'),1,'Bundle')));
+    addShopRow('Hint Token', false, itemRow('🧠','Hint Token','Eliminate a wrong answer in any quiz',_nookPrice('hint_token'),buyBtn('hint_token',_nookPrice('hint_token'),1,'Buy')));
+    addShopRow('5× Hint Tokens', true, itemRow('🧠','5× Hint Tokens','Bundle deal',_nookPrice('hint_token_5'),buyBtn('hint_token_5',_nookPrice('hint_token_5'),1,'Bundle')));
     var dxUntil = (typeof window._doubleXpUntilMs === 'function') ? window._doubleXpUntilMs(u) : 0;
     var dxLeft = dxUntil > Date.now() ? Math.ceil((dxUntil - Date.now()) / 60000) : 0;
     var dxLabel = dxLeft > 0 ? ('Extend +60 min (' + dxLeft + ' min left)') : 'Buy';
-    html += itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel))
-    html += itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy'));
-    html += itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy'))
-    html += itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle'));
-    html += '</div>';
-
-    // ─── Mining Upgrades ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── ⛏️ Mining Upgrades ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Double XP (60 min)', false, itemRow('🎯','Double XP (60 min)','2× XP for 1 hour. Buying again adds another hour, up to 6 hours ahead.',_nookPrice('double_xp'),buyBtn('double_xp',_nookPrice('double_xp'),1,dxLabel)));
+    addShopRow('Double XP (3 hours)', false, itemRow('🎯','Double XP (3 hours)','NEW · 3 hours of 2× XP in one go. Stacks up to 6 hours ahead.',_nookPrice('double_xp_3h'),buyBtn('double_xp_3h',_nookPrice('double_xp_3h'),1,'Buy')));
+    addShopRow('Bonus Spin', false, itemRow('🎰','Bonus Spin','Extra spin on the daily wheel. Up to 5 a day.',_nookPrice('bonus_spin'),buyBtn('bonus_spin',_nookPrice('bonus_spin'),1,'Buy')));
+    addShopRow('3× Bonus Spins', true, itemRow('🎰','3× Bonus Spins','NEW · Bundle of 3. Counts toward the 5 a day limit.',_nookPrice('bonus_spin_3'),buyBtn('bonus_spin_3',_nookPrice('bonus_spin_3'),1,'Bundle')));
     var rigCharges = u.secondRigCharges || 0;
     var rigBtnHtml = (rigCharges > 0
         ? '<span style="font-size:0.72rem;color:#22c55e;font-weight:700;margin-right:6px;">' + rigCharges + ' charge' + (rigCharges !== 1 ? 's' : '') + ' left</span>'
         : '') + buyBtn('second_rig', _nookPrice('second_rig'), 1, 'Buy');
-    html += itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml);
-    html += itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle'));
+    addShopRow('Second Mining Rig', false, itemRow('⚡', 'Second Mining Rig', 'Unlocks Hash #2 button for one SF window. Hold up to 10 charges.', _nookPrice('second_rig'), rigBtnHtml));
+    addShopRow('3× Second Mining Rig', true, itemRow('⚡', '3× Second Mining Rig', 'NEW · 3 charges for 3 SF windows.', _nookPrice('second_rig_3'), buyBtn('second_rig_3', _nookPrice('second_rig_3'), 1, 'Bundle')));
     var spamHeld = u.spamHasherCharges || 0;
-    html += itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
-        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy'));
-    html += '</div>';
-
-    // ─── Gifts ───
-    html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── 🎁 Gifting ───</div>';
-    html += '<div style="display:flex;flex-direction:column;gap:6px;">';
+    addShopRow('Spam Hasher', false, itemRow('🌪️', 'Spam Hasher', 'NEW · Lifts the per-minute hash limit for one whole SF window, up to 60 hashes a minute per rig. Activate from Inventory while a window is open. It ends when the window closes. Hold 1, up to 4 a month.', _nookPrice('spam_hasher'),
+        spamHeld > 0 ? '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">In Inventory</div>' : buyBtn('spam_hasher', _nookPrice('spam_hasher'), 1, 'Buy')));
     var giftOwnsGiftBag = ownedCosmetics.indexOf('gift_bag') !== -1;
     if (giftOwnsGiftBag) {
-        html += itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', '');
+        addShopRow('Gift Bag', false, itemRow('🎒', 'Gift Bag', 'A keepsake from the shop. No longer sold.', '✓', '<div style="padding:5px 10px;background:rgba(34,197,94,0.1);border:1px solid #22c55e;border-radius:8px;font-size:0.75rem;color:#22c55e;font-weight:700;margin-top:4px;">Owned ✓</div>').replace('<!--EXTRA_HTML-->', ''));
     }
-    html += '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
+    addShopRow('Keys & locked ciphers', false, '<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card-bg,#1a1a2e);border:1px solid var(--border);border-radius:12px;">' +
         '<div style="font-size:1.4rem;">🔑</div>' +
         '<div style="flex:1;min-width:0;"><div style="font-size:0.85rem;font-weight:700;color:var(--heading);">Keys &amp; locked ciphers</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);">Open gifts as the wheel gives them. Matching keys and ciphers are in Inventory. If a peer opens a cipher with your key, you both win the same prize.</div></div>' +
         '<button onclick="window._nookSubTab=\'inventory\';if(typeof _renderNookSubTabs===\'function\')_renderNookSubTabs();" style="padding:7px 14px;border-radius:8px;border:1px solid #f7931a;background:rgba(247,147,26,0.1);color:#f7931a;font-size:0.78rem;font-weight:700;cursor:pointer;font-family:inherit;">Open Inventory</button>' +
-    '</div>';
+    '</div>');
+    _nookShopSort(shopRows).forEach(function(row) { html += row.html; });
     html += '</div>';
 
-    // ─── Cosmetics ───
+    // ─── Cosmetics (ABC) ───
     html += '<div style="font-size:0.72rem;font-weight:800;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin:14px 0 8px;">─── Cosmetics (Permanent) ───</div>';
     html += '<div style="display:flex;flex-direction:column;gap:6px;">';
     var cosmetics = [
@@ -4353,6 +4811,7 @@ function _renderNookShop() {
         { id:'pinned_badge', icon:'📌', name:'Pinned Badge', desc:'Showcase a permanent achievement badge', cost:_nookPrice('pinned_badge') },
         { id:'nacho_skin_nook', icon:'🦌', name:'Exclusive Nacho Skin', desc:'Rare Nacho avatar — Nook exclusive!', cost:_nookPrice('nacho_skin_nook') },
     ];
+    cosmetics = _nookShopSort(cosmetics);
     cosmetics.forEach(function(c) {
         var owned = ownedCosmetics.indexOf(c.id) !== -1;
         var btnHtml = owned
@@ -4394,6 +4853,7 @@ function _renderNookShop() {
         '<div style="font-size:0.72rem;color:#f7931a;font-weight:800;margin-top:2px;">⚡ Prize: 21,000 sats</div>' +
         '<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;">Your entries this month: <strong style="color:#eab308;">' + raffleEntries + '</strong></div>' +
         '<div id="_raffleCommTotal" style="font-size:0.72rem;color:var(--text-muted);margin-top:2px;"><span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span> Community entries this month: ...</div>' +
+        '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">No purchase necessary. <a href="/raffle-rules.html" target="_blank" rel="noopener" style="color:#f7931a;text-decoration:underline;">Official Rules</a></div>' +
         '</div>' +
         '<div style="text-align:right;flex-shrink:0;">' +
         '<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;"><input type="number" id="raffleQtyInput" min="1" max="10" value="1" oninput="window._updateRaffleCost()" style="width:52px;padding:4px 6px;background:var(--input-bg,rgba(255,255,255,0.05));border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.8rem;font-weight:700;text-align:center;font-family:inherit;" /><span id="raffleCostLabel" style="font-size:0.75rem;color:#f7931a;font-weight:800;">10 <span style="display:inline-block;background:#f7931a;color:#fff;border-radius:4px;padding:1px 5px;font-size:0.7em;font-weight:900;letter-spacing:0.03em;vertical-align:middle;line-height:1.5;">TKT</span></span></div>' +
@@ -4540,7 +5000,7 @@ function _renderNookInventoryContent(el) {
     // Hash Boosters
     html += invRow('⚡', 'Hash Boosters', hashBoosters,
         '<button onclick="_nookActivateHashBooster(this)" style="margin-top:4px;padding:5px 12px;background:linear-gradient(135deg,#f7931a,#ea580c);border:none;border-radius:8px;color:#fff;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Activate</button>',
-        'Tap Activate during an open SF window. Grants 100 hashes with NO cooldown — hammer away! Normal rate limit resumes after.');
+        'Tap Activate during an open SF window to load 100 cooldown-free hashes — tap Hash with no rate limit until they\'re used.');
 
     // Hint Tokens
     html += invRow('🧠', 'Hint Tokens', hintTokens,
@@ -4647,7 +5107,8 @@ window._nookActivateHashBooster = function(btnEl) {
                 currentUser.hashBoosters = d.hashBoosters;
                 currentUser.hashBoosterHashes = d.hashBoosterHashes;
             }
-            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! 100 instant hashes ready — no cooldown until they\'re gone!');
+            if (typeof window._sfUpdateBoosterUI === 'function') window._sfUpdateBoosterUI();
+            if (typeof showToast === 'function') showToast('⚡ Hash Booster activated! ' + (d.hashBoosterHashes || 100) + ' cooldown-free hashes ready — tap Hash in Satoshi\'s Favor with no rate limit!');
             _renderNookSubTabs();
         }
     }).catch(function(err) {
@@ -4708,6 +5169,22 @@ window._nookActivateDoubleXP = function(btnEl) {
     });
 };
 
+// Use can be tapped in Inventory or the Quest Hub, which may sit far above the
+// wheel's 110000 (450000 from Settings, 480000+ over a gift screen). Lift the
+// wheel over whichever is open; the screen under it is still there on close.
+function _raiseSpinOverOpenLayers() {
+    var modal = document.getElementById('spinModal');
+    if (!modal) return;
+    var top = 110000;
+    ['questHubOverlay', 'inventorySheetOverlay', 'postSpinGiftOverlay'].forEach(function(id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var z = parseInt(window.getComputedStyle(el).zIndex, 10);
+        if (z >= top) top = z + 2;
+    });
+    modal.style.zIndex = String(top);
+}
+
 window._nookUseBonusSpin = function(btnEl) {
     if (!btnEl) return;
     btnEl.disabled = true;
@@ -4726,6 +5203,7 @@ window._nookUseBonusSpin = function(btnEl) {
                 if (typeof showSpinWheel === 'function') {
                     window._bonusSpinActive = true;
                     showSpinWheel();
+                    _raiseSpinOverOpenLayers();
                 }
             }, 400);
         }
@@ -4785,6 +5263,10 @@ function _renderNookHistory() {
 
 // ── CITADEL TAB ──
 function _renderCitadelTab(body) {
+    // Citadel Spark launch view (citadel-spark.js); time-gated to Sat Nov 28, 2026, 12:00 AM ET.
+    if (window.CitadelSpark && typeof window.CitadelSpark.renderTab === 'function') {
+        try { if (window.CitadelSpark.renderTab(body)) return; } catch (e) { console.warn('[CitadelSpark]', e); }
+    }
     body.innerHTML =
         '<div style="text-align:center;padding:32px 16px;">' +
         '<div style="font-size:3rem;margin-bottom:16px;">🏰</div>' +
@@ -4891,7 +5373,7 @@ function _patchCharityRecent() {
         }
         var nameHtml = isAnon
             ? '<span style="' + nameStyle + '">' + esc(d.username || 'Anonymous') + '</span>'
-            : '<span style="' + nameStyle + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + esc(d.uid) + '\')" title="View profile">' + esc(d.username || 'Anonymous') + '</span>';
+            : '<span style="' + nameStyle + '" data-bq-a1="' + _questsAttr(d.uid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" title="View profile">' + esc(d.username || 'Anonymous') + '</span>';
         html += '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:0.82rem;">' +
             '<span style="display:flex;align-items:center;gap:5px;">' + factionLabel + ' ' + nameHtml + '</span>' +
             '<span style="color:#ef4444;font-weight:700;">+' + (d.amount || 0).toLocaleString() + ' XP</span>' +
@@ -5612,11 +6094,11 @@ function _renderTriviaTab(body, optimisticVote) {
             var bg = isCorrect ? 'rgba(34,197,94,0.15)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.15)' : 'var(--card-bg,#1a1a2e)');
             var border = isCorrect ? '#22c55e' : (wasChosen && !isCorrect ? '#ef4444' : 'var(--border)');
             var icon = isCorrect ? '✅' : (wasChosen && !isCorrect ? '❌' : '');
-            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;opacity:' + (isCorrect || wasChosen ? '1' : '0.5') + ';position:relative;overflow:hidden;">' +
+            html += '<div style="padding:12px 16px;background:' + bg + ';border:2px solid ' + border + ';border-radius:12px;color:var(--text);font-size:0.85rem;font-weight:600;display:flex;align-items:center;gap:10px;position:relative;overflow:hidden;">' +
                 '<div id="triviaBar_' + i + '" style="position:absolute;left:0;top:0;bottom:0;width:0;background:' + (isCorrect ? 'rgba(34,197,94,0.1)' : (wasChosen && !isCorrect ? 'rgba(239,68,68,0.1)' : 'rgba(255,255,255,0.03)')) + ';transition:width 0.6s ease-out;border-radius:10px;"></div>' +
                 '<span style="min-width:22px;height:22px;border-radius:50%;border:2px solid ' + border + ';display:flex;align-items:center;justify-content:center;font-size:0.65rem;font-weight:800;color:var(--text-faint);position:relative;z-index:1;">' + String.fromCharCode(65 + i) + '</span>' +
-                '<span style="position:relative;z-index:1;flex:1;">' + optText + '</span>' +
-                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text-muted);font-weight:700;min-width:36px;text-align:right;"></span>' +
+                '<span style="position:relative;z-index:1;flex:1;min-width:0;overflow-wrap:anywhere;' + (isCorrect || wasChosen ? '' : 'opacity:0.75;') + '">' + optText + '</span>' +
+                '<span id="triviaPct_' + i + '" style="position:relative;z-index:1;margin-left:auto;font-size:0.75rem;color:var(--text);font-weight:700;min-width:36px;white-space:nowrap;text-align:right;"></span>' +
                 (icon ? '<span style="position:relative;z-index:1;">' + icon + '</span>' : '') +
             '</div>';
         } else {
@@ -6108,6 +6590,19 @@ function _drawPollResults(body, htmlPrefix, poll, votes, total, chosen) {
 window._pollVoteReady = false;
 window._pollVoteReadyTimer = null;
 
+// Display only. The vote, the count, and any XP still come from the server.
+function _markPollSaving(btn) {
+    if (!btn) return null;
+    btn.style.opacity = '1';
+    btn.style.borderColor = '#f7931a';
+    var note = document.createElement('span');
+    note.id = 'pollSaving';
+    note.textContent = 'saving\u2026';
+    note.style.cssText = 'margin-left:auto;font-size:0.75rem;font-weight:800;color:var(--text);white-space:nowrap;';
+    btn.appendChild(note);
+    return note;
+}
+
 window.pollVote = function(chosenIdx) {
     // Reject calls that arrive before the delayed button render has settled
     if (!window._pollVoteReady || window._pollSubmitting) return;
@@ -6124,6 +6619,8 @@ window.pollVote = function(chosenIdx) {
     // Disable buttons immediately to prevent double-tap
     var pollBtns = document.querySelectorAll('#pollOptions button');
     pollBtns.forEach(function(b) { b.disabled = true; b.style.opacity = '0.5'; b.style.cursor = 'default'; });
+    // Show which answer was tapped while the server records the vote.
+    var savingNote = _markPollSaving(pollBtns[chosenIdx]);
 
     var pollId = (p.id ? p.id + '_' + todayKey : 'poll_day_' + todayKey);
     var uid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
@@ -6168,7 +6665,8 @@ window.pollVote = function(chosenIdx) {
                 window._pollAwaitingWrite = false;
                 console.error('[POLL] Vote failed:', e);
                 if (typeof showToast === 'function') showToast('⚠️ Vote failed - try again', 3000);
-                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; });
+                if (savingNote && savingNote.parentNode) savingNote.parentNode.removeChild(savingNote);
+                pollBtns.forEach(function(b) { b.disabled = false; b.style.opacity = '1'; b.style.cursor = 'pointer'; b.style.borderColor = 'var(--border)'; });
                 window._pollVoteReady = true;
             });
         } else {
@@ -6202,10 +6700,35 @@ window._cleanupRaidBoss = function() {
     window._raidHistoryLoading = false;
 };
 
+// The attack clip and Nacho pop-up live in raid-presentation.js.
+// Fetch it when the Raid tab opens or when a hit lands, not on first paint.
+window._ensureRaidPresentation = function (done) {
+    if (typeof done !== 'function') done = function () {};
+    if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+    var src = '/raid-presentation.js?v=20261210_v2860';
+    var existing = document.querySelector('script[data-raid-presentation="1"]');
+    if (existing) {
+        if (window.raidBossAttackHtml && window.raidNachoOnDamage) { done(); return; }
+        existing.addEventListener('load', done);
+        existing.addEventListener('error', done);
+        return;
+    }
+    var s = document.createElement('script');
+    s.src = src;
+    s.async = false;
+    s.setAttribute('data-raid-presentation', '1');
+    s.onload = done;
+    s.onerror = done;
+    (document.head || document.documentElement).appendChild(s);
+};
+
 function _renderRaidTab(body) {
     body.innerHTML = '<div id="raidBossContent" style="text-align:center;color:var(--text-muted);padding:20px;">' +
         '<div style="font-size:2rem;margin-bottom:8px;">⏳</div>Loading Raid Boss...</div>';
-    window._loadRaidBoss();
+    window._ensureRaidPresentation(function () {
+        if (!document.getElementById('raidBossContent')) return;
+        window._loadRaidBoss();
+    });
 }
 
 window._loadRaidBoss = function() {
@@ -6327,6 +6850,7 @@ var RAID_BOSS_IMAGES = {
     'XP-Hoarder': 'https://assets.bitcoineducation.quest/images/raid-bosses/xp-hoarder.png',
     'Poll-Patroller': 'https://assets.bitcoineducation.quest/images/raid-bosses/poll-patroller.png',
     'Chat-Charger': 'https://assets.bitcoineducation.quest/images/raid-bosses/chat-charger.png',
+    'Cipher-Cracker': 'https://assets.bitcoineducation.quest/images/raid-bosses/cipher-cracker.png',
     'Badge-Builder': 'https://assets.bitcoineducation.quest/images/raid-bosses/badge-builder.png',
     'Streak-Sage': 'https://assets.bitcoineducation.quest/images/raid-bosses/streak-sage.png',
     'Topic-Explorer': 'https://assets.bitcoineducation.quest/images/raid-bosses/topic-explorer.png',
@@ -6337,7 +6861,7 @@ var RAID_BOSS_IMAGES = {
 };
 
 function _getRaidBossImage(boss) {
-    return (boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '';
+    return _smallRaidBossImage((boss && (boss.image || RAID_BOSS_IMAGES[boss.name])) || '');
 }
 
 function _raidEsc(value) {
@@ -6346,6 +6870,18 @@ function _raidEsc(value) {
     return text.replace(/[&<>"']/g, function (ch) {
         return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
     });
+}
+
+// The original boss pictures are 1024px PNGs of 0.5 to 2 MB each, shown at 72
+// to 260px. Known bosses use the 560px WebP copies in /raid-bosses/ (36 to 68
+// KB). Any other picture is used as given.
+function _smallRaidBossImage(url) {
+    for (var name in RAID_BOSS_IMAGES) {
+        if (RAID_BOSS_IMAGES[name] === url) {
+            return '/raid-bosses/' + url.slice(url.lastIndexOf('/') + 1).replace(/\.png$/, '.webp');
+        }
+    }
+    return url;
 }
 
 function _raidAttr(value) {
@@ -6389,6 +6925,7 @@ function _raidHistoryImageHtml(row) {
     var name = _raidEsc(row.name || 'Boss');
     var emoji = (row.emoji && String(row.emoji).length <= 8 && !/[<>&]/.test(row.emoji)) ? row.emoji : '👾';
     var url = (row.image && /^https:\/\//.test(row.image)) ? row.image : (RAID_BOSS_IMAGES[row.name] || '');
+    url = _smallRaidBossImage(url);
     var frame = '<div style="width:72px;height:72px;border-radius:14px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:rgba(139,92,246,0.12);border:2px solid rgba(139,92,246,0.35);font-size:1.8rem;position:relative;overflow:hidden;">' + emoji;
     if (url) {
         frame += '<img src="' + _raidEsc(url) + '" alt="' + name + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;" onerror="this.style.display=\'none\'">';
@@ -6666,7 +7203,20 @@ function _renderRaidBossCard(container, boss) {
     var target = stats.maxHp;
     var bossName = typeof escapeHtml === 'function' ? escapeHtml(boss.name || 'Raid Boss') : (boss.name || 'Raid Boss');
     var bossDesc = typeof escapeHtml === 'function' ? escapeHtml(boss.description || '') : (boss.description || '');
-    var activeImgHtml = bossImage ? '<img src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    // Video src stays empty until raidMountAttackClips runs below, and only
+    // for a boss that has a clip. Reduced motion and everyone else keep the still.
+    var activeImgHtml = '';
+    if (window.raidBossAttackHtml) {
+        activeImgHtml = window.raidBossAttackHtml(boss, {
+            poster: bossImage,
+            alt: boss.name || 'Raid Boss',
+            reducedMotion: window.raidPrefersReducedMotion ? window.raidPrefersReducedMotion() : false,
+            mount: false
+        });
+    }
+    if (!activeImgHtml) {
+        activeImgHtml = bossImage ? '<img class="raid-boss-still" src="' + bossImage + '" alt="' + bossName + '" style="width:140px;height:140px;border-radius:16px;object-fit:cover;border:2px solid rgba(139,92,246,0.4);margin-bottom:12px;box-shadow:0 0 20px rgba(139,92,246,0.3);">' : '<div style="font-size:2.5rem;margin-bottom:8px;">' + _raidSafeEmoji(boss) + '</div>';
+    }
     var hpMeter = '';
     if (stats.hasMax) {
         hpMeter = '<div style="display:flex;justify-content:space-between;margin-bottom:6px;">' +
@@ -6714,6 +7264,9 @@ function _renderRaidBossCard(container, boss) {
             '<div id="raidParticipants" style="display:flex;flex-direction:column;gap:4px;max-height:200px;overflow-y:auto;">Loading...</div>' +
         '</div>' +
     '</div>';
+
+    // The raid tab is open. Attach the clip now; the home card never reaches this.
+    if (window.raidMountAttackClips) window.raidMountAttackClips(container);
 
     // Add shimmer animation
     if (!document.getElementById('raidShimmerStyle')) {
@@ -6767,6 +7320,8 @@ function _listenRaidParticipants(bossId) {
         .onSnapshot(function(snapshot) {
             var el = document.getElementById('raidParticipants');
             if (!el) return;
+            el.style.opacity = '';
+            el.removeAttribute('aria-busy');
             if (snapshot.empty) {
                 el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">No raiders yet - be the first! ⚔️</div>';
                 return;
@@ -6785,7 +7340,7 @@ function _listenRaidParticipants(bossId) {
                 pieces.push('<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:' + (isMe ? 'rgba(139,92,246,0.1)' : 'var(--card-bg,#1a1a2e)') + ';border:1px solid ' + (isMe ? 'rgba(139,92,246,0.3)' : 'var(--border)') + ';border-radius:10px;">' +
                     '<div style="display:flex;align-items:center;gap:8px;">' +
                         '<span style="font-size:0.8rem;min-width:24px;">' + rankIcon + '</span>' +
-                        '<span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + _pUid + '\')" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
+                        '<span data-bq-a1="' + _questsAttr(_pUid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
                     '</div>' +
                     '<span style="font-size:0.78rem;font-weight:800;color:#8b5cf6;font-variant-numeric:tabular-nums;">' + contributed.toLocaleString() + ' dmg</span>' +
                 '</div>');
@@ -6851,7 +7406,7 @@ window._toggleRaidDamageDealers = function() {
                 pieces.push('<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:' + (isMe ? 'rgba(139,92,246,0.1)' : 'var(--card-bg,#1a1a2e)') + ';border:1px solid ' + (isMe ? 'rgba(139,92,246,0.3)' : 'var(--border)') + ';border-radius:10px;margin-bottom:4px;">' +
                     '<div style="display:flex;align-items:center;gap:8px;">' +
                         '<span style="font-size:0.8rem;min-width:24px;">' + rankIcon + '</span>' +
-                        '<span onclick="if(typeof showUserProfile===\'function\')showUserProfile(\'' + pUid + '\')" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
+                        '<span data-bq-a1="' + _questsAttr(pUid) + '" onclick="if(typeof showUserProfile===\'function\')showUserProfile(this.dataset.bqA1)" style="font-size:0.82rem;font-weight:' + (isMe ? '800' : '600') + ';color:' + (isMe ? '#8b5cf6' : '#6366f1') + ';cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;">' + displayName + (isMe ? ' (you)' : '') + '</span>' +
                     '</div>' +
                     '<span style="font-size:0.78rem;font-weight:800;color:#8b5cf6;font-variant-numeric:tabular-nums;">' + contributed.toLocaleString() + ' dmg</span>' +
                 '</div>');
@@ -6868,8 +7423,20 @@ window._toggleRaidDamageDealers = function() {
 window._raidActiveTab = 'current';
 window._raidAllTimeUnsub = null;
 
+// Last rendered rows per raid sub-tab ('current' / 'alltime'), painted
+// immediately on tab switch before the background refresh.
+window._raidTabRowsCache = window._raidTabRowsCache || {};
+function _raidRememberTabRows(tab) {
+    var el = document.getElementById('raidParticipants');
+    if (!el) return;
+    var html = el.innerHTML || '';
+    if (!html.trim() || html.trim() === 'Loading...') return;
+    window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'] = html;
+}
+
 window._switchRaidTab = function(tab) {
     if (tab === window._raidActiveTab) return;
+    _raidRememberTabRows(window._raidActiveTab);
     window._raidActiveTab = tab;
     var tabCur = document.getElementById('raidTabCurrent');
     var tabAll = document.getElementById('raidTabAllTime');
@@ -6882,7 +7449,16 @@ window._switchRaidTab = function(tab) {
         tabAll.style.color = tab === 'alltime' ? '#8b5cf6' : 'var(--text-faint)';
     }
     var el = document.getElementById('raidParticipants');
-    if (el) el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+    var cachedRows = window._raidTabRowsCache[tab === 'alltime' ? 'alltime' : 'current'];
+    if (el) {
+        if (cachedRows) {
+            el.innerHTML = cachedRows;
+            el.style.opacity = '0.7';
+            el.setAttribute('aria-busy', 'true');
+        } else {
+            el.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:12px;">Loading...</div>';
+        }
+    }
 
     if (tab === 'current') {
         // Stop all-time listener, re-enable current boss listener
@@ -6943,7 +7519,11 @@ function _listenAllTimeRaiders() {
     if (!el) return;
     var spec = (window.LB_BOARDS && window.LB_BOARDS.raid) || { key: 'raid', docId: 'lb_raid_alltime', intervalMs: 15 * 60 * 1000 };
     var cached = typeof window._lbSnapRead === 'function' ? window._lbSnapRead(spec.docId) : null;
-    if (cached && window._raidActiveTab === 'alltime') el.innerHTML = _raidAllTimeHtml(cached);
+    if (cached && window._raidActiveTab === 'alltime') {
+        el.innerHTML = _raidAllTimeHtml(cached);
+        el.style.opacity = '';
+        el.removeAttribute('aria-busy');
+    }
     var fresh = cached && typeof window._lbSnapFresh === 'function' && window._lbSnapFresh(cached, spec.intervalMs);
     if (fresh) return;
     var token = {};
@@ -6954,6 +7534,8 @@ function _listenAllTimeRaiders() {
         var box = document.getElementById('raidParticipants');
         if (!box || window._raidActiveTab !== 'alltime') return;
         box.innerHTML = _raidAllTimeHtml(doc || cached || { rows: [] });
+        box.style.opacity = '';
+        box.removeAttribute('aria-busy');
         window._raidAllTimeUnsub = null;
     }).catch(function (err) {
         console.error('[RAID] All-time raiders snapshot error:', err);
@@ -6984,7 +7566,7 @@ var RAID_GUIDANCE = {
     'tctvWatchDays':      { action: 'Finish the daily Timechain TV watch.', nav: 'tctv', unitLabel: 'Timechain TV watch day (1/day)', unitAmt: 1 },
     'referralsPaid':      { action: 'Invite a friend who earns 2,140 points outside the Scholar exam. Self-invites do not count.', nav: 'home', unitLabel: 'qualified referral', unitAmt: 1 },
     'articlesPublished':  { action: 'Publish a substantial, original article. The server counts it after 24 hours if it is still up. Posts and articles share a cap of 2 a day.', nav: 'forum', unitLabel: 'article published (max 2/day)', unitAmt: 1 },
-    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in the Leaderboard 🏆', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
+    'badgesEarned':       { action: 'Earn badges to deal damage! Find them in Badges & Progress 🏅', nav: 'badges', unitLabel: 'badge earned',          unitAmt: 1   },
     'streakUsers':        { action: 'Hit a 7-day daily visit streak to deal damage!',         nav: 'home',            unitLabel: '7-day streak milestone',     unitAmt: 1   },
     'uniqueTopicsVisited':{ action: "Visit learning topics you haven't read yet (up to 3/day count)!", nav: 'home',  unitLabel: 'new topic visited (max 3/day)', unitAmt: 1 },
     'tipsSent':           { action: 'Send Lightning tips to deal damage!',                    nav: 'home',            unitLabel: 'Lightning tip sent',         unitAmt: 1   },
@@ -7054,37 +7636,10 @@ window._contributeRaidNav = function() {
     if (overlay) overlay.remove();
 
     if (guidance.nav === 'badges') {
-        // Open leaderboard and scroll to badges section
-        if (typeof toggleLeaderboard === 'function') {
-            var lb = document.getElementById('leaderboard');
-            // If leaderboard is already open, close it first so toggleLeaderboard reopens fresh
-            if (lb && lb.classList.contains('open')) {
-                lb.classList.remove('open');
-                var _fab = document.getElementById('lbFloatBtn');
-                if (_fab) _fab.style.display = 'flex';
-            }
-            toggleLeaderboard();
-            // Scroll to badges section after leaderboard loads
-            setTimeout(function() {
-                var lb2 = document.getElementById('leaderboard');
-                if (!lb2) return;
-                // Find the "Your Badges" heading
-                var headings = lb2.querySelectorAll('h4');
-                for (var i = 0; i < headings.length; i++) {
-                    if (headings[i].textContent.indexOf('Badge') !== -1) {
-                        headings[i].scrollIntoView({ behavior: 'smooth', block: 'start' });
-                        // Flash highlight
-                        var parent = headings[i].parentElement;
-                        if (parent) {
-                            parent.style.transition = 'box-shadow 0.3s';
-                            parent.style.boxShadow = '0 0 20px rgba(247,147,26,0.5)';
-                            setTimeout(function() { parent.style.boxShadow = ''; }, 2000);
-                        }
-                        break;
-                    }
-                }
-            }, 800);
-        }
+        // Dec 26, 2026: badges moved out of the Leaderboard into the player's own Badges & Progress.
+        var overlayB = document.getElementById('questHubOverlay');
+        if (overlayB) overlayB.remove();
+        if (typeof window.openMyBadges === 'function') window.openMyBadges();
     } else if (guidance.nav === 'chat') {
         if (typeof toggleChatOverlay === 'function') toggleChatOverlay();
     } else if (guidance.nav === 'tctv') {
@@ -7231,6 +7786,16 @@ window._raidContribute = function(metric, amount, detail) {
                 }
                 // Patch HP bar in real-time from response — works from any tab
                 if (r.data.success && r.data.damage > 0) {
+                    var _hitBoss = window._currentRaidBoss;
+                    var _hitResult = { current: r.data.current, target: r.data.target, damage: r.data.damage, success: true };
+                    var _hitPoster = (typeof _getRaidBossImage === 'function') ? _getRaidBossImage(_hitBoss) : (_hitBoss && _hitBoss.image);
+                    if (window._ensureRaidPresentation) {
+                        window._ensureRaidPresentation(function () {
+                            if (window.raidNachoOnDamage) {
+                                window.raidNachoOnDamage({ boss: _hitBoss, result: _hitResult, poster: _hitPoster });
+                            }
+                        });
+                    }
                     var _cur = r.data.current || 0;
                     var _tgt = r.data.target || (window._currentRaidBoss && (window._currentRaidBoss.target || window._currentRaidBoss.targetHP)) || 0;
                     var _stats = window.raidBossStats({ current: _cur, target: _tgt });
@@ -7420,7 +7985,7 @@ function _flexGetAllTimeCount(actionId) {
     return (s[actionId] && s[actionId].total) || 0;
 }
 
-function _flexMarkDone(actionId, onDone) {
+function _flexMarkDone(actionId, onDone, extra) {
     if (_flexDoneToday(actionId)) return;
     var s = _flexGetState();
     if (!s[actionId]) s[actionId] = { total: 0 };
@@ -7430,7 +7995,7 @@ function _flexMarkDone(actionId, onDone) {
     var action = FLEX_ACTIONS.find(function(a) { return a.id === actionId; });
     var award = null;
     if (action && typeof awardPoints === 'function') {
-        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, { actionKey: 'flex_action', flexActionId: actionId });
+        award = awardPoints(action.pts, '💪 FLEX: ' + action.name, null, null, null, null, Object.assign({}, extra || {}, { actionKey: 'flex_action', flexActionId: actionId }));
     }
     if (award && typeof award.then === 'function') {
         award.then(function (result) {
@@ -7442,6 +8007,14 @@ function _flexMarkDone(actionId, onDone) {
             if (typeof data.flexFullDays === 'number') window._flexFullDays = data.flexFullDays;
             if (data.flexDayComplete) _flexClaimDayRewards(data);
             if (typeof window._paintFlexHubGoal === 'function') window._paintFlexHubGoal();
+            // Merge badge ids/counters from the callable result (and an
+            // optimistic Checkmate increment when the result has none) so
+            // an open Arena modal updates without waiting on a server get.
+            // Keep the get as a backup; it cannot overwrite a newer paint.
+            if (typeof window.applyBadgeAwardResult === 'function') {
+                window.applyBadgeAwardResult(data, { chessMate: !!(extra && extra.chessMove) });
+            }
+            if (typeof window.refreshOpenBadgeTiers === 'function') window.refreshOpenBadgeTiers();
         }).catch(function () {});
     }
     // Persist lifetime total to Firestore so it survives localStorage wipes
@@ -8059,12 +8632,14 @@ function _renderFlexInteraction(action) {
     }
     if (action.type === 'chess') {
         var _cpuzzle = _chessDailyPuzzle(action.id);
-        return '<div id="chess-wrap-' + action.id + '" data-id="' + action.id + '" style="text-align:center;">' +
-            '<div style="font-size:0.65rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint);margin-bottom:6px;">' + (_cpuzzle.label || 'Checkmate in 1') + ' · tap a piece, then its square</div>' +
-            '<div id="chess-board-' + action.id + '" style="display:inline-block;border:2px solid var(--border);border-radius:4px;overflow:hidden;"></div>' +
-            '<div id="chess-msg-' + action.id + '" style="font-size:0.75rem;font-weight:700;margin-top:6px;min-height:18px;"></div>' +
-            '<div style="font-size:0.65rem;color:var(--text-faint);margin-top:4px;">Tap a piece, then tap where it goes</div>' +
-            '<button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')" style="margin-top:8px;padding:6px 12px;font-size:0.7rem;">Flip board</button>' +
+        var _cturn = _cpuzzle.turn === 'b' ? 'Black' : 'White';
+        return '<div id="chess-wrap-' + action.id + '" class="cf-wrap" data-id="' + action.id + '">' +
+            '<div class="cf-head"><span class="cf-turn" style="background:' + (_cpuzzle.turn === 'b' ? '#151515' : '#fff') + ';"></span>Mate in 1 · ' + _cturn + ' to move</div>' +
+            '<div id="chess-board-' + action.id + '" class="cf-board" role="grid" aria-label="Chess board"></div>' +
+            '<div id="chess-promo-' + action.id + '" class="cf-promo" style="display:none;" aria-label="Choose a promotion piece"></div>' +
+            '<div id="chess-msg-' + action.id + '" class="cf-msg" aria-live="polite"></div>' +
+            '<div class="cf-tip">Tap a piece, then tap where it goes. Any checkmating move counts.</div>' +
+            '<div class="cf-row"><button type="button" class="flex-btn" id="chess-flip-' + action.id + '" onclick="_chessToggleFlip(\'' + action.id + '\')">Flip board</button></div>' +
             '</div>';
     }
     if (action.type === 'blackjack') {
@@ -8818,493 +9393,791 @@ window._flexPatternPick = function(btn) {
     }
 };
 
-// ---- Chess checkmate-in-1 puzzles ----
-// Source: Lichess Open Puzzle Database (database.lichess.org)
-// All puzzles: white to move, verified mateIn1 tag, no promotions, no castling.
-// Puzzle IDs reference https://lichess.org/training/<id>
-var CHESS_PUZZLES = [
-    // lichess.org/training/000rZ
-    { id:'p01', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/001gi
-    { id:'p02', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/001pC
-    { id:'p03', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"h3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/001wb
-    { id:'p04', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"g6","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/002CP
-    { id:'p05', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{"from":"g6","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/002HE
-    { id:'p06', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{"from":"b8","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002Q2
-    { id:'p07', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/002vV
-    { id:'p08', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{"from":"a1","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/003IX
-    { id:'p09', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{"from":"e4","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/003YF
-    { id:'p10', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/004JD
-    { id:'p11', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{"from":"a3","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/004WZ
-    { id:'p12', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{"from":"c6","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/004yJ
-    { id:'p13', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/005wJ
-    { id:'p14', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"c7","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/005x9
-    { id:'p15', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{"from":"e2","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00656
-    { id:'p16', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/007AH
-    { id:'p17', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"c6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/007HB
-    { id:'p18', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/008LD
-    { id:'p19', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{"from":"f3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/008cl
-    { id:'p20', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"h5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009L0
-    { id:'p21', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{"from":"c1","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/009bn
-    { id:'p22', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/009eX
-    { id:'p23', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{"from":"f4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/009fH
-    { id:'p24', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{"from":"d4","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00A9Q
-    { id:'p25', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{"from":"e4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00B2k
-    { id:'p26', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00BQD
-    { id:'p27', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Bm8
-    { id:'p28', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00C7m
-    { id:'p29', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{"from":"b4","to":"h4"}, hint:'Find checkmate' },
-    // lichess.org/training/00C8Y
-    { id:'p30', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"g5","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00DPQ
-    { id:'p31', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{"from":"g3","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00DWo
-    { id:'p32', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e4","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Dlt
-    { id:'p33', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"d3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00EDa
-    { id:'p34', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{"from":"g5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EUB
-    { id:'p35', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{"from":"d6","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00EWi
-    { id:'p36', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{"from":"f6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00EdH
-    { id:'p37', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Enl
-    { id:'p38', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"c2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00FH6
-    { id:'p39', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{"from":"h5","to":"g3"}, hint:'Find checkmate' },
-    // lichess.org/training/00FaB
-    { id:'p40', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d5","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00G0z
-    { id:'p41', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00GoO
-    { id:'p42', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00H9n
-    { id:'p43', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00HHN
-    { id:'p44', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HPz
-    { id:'p45', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{"from":"c6","to":"c5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hk4
-    { id:'p46', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"b2","to":"c1"}, hint:'Find checkmate' },
-    // lichess.org/training/00HnR
-    { id:'p47', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"a8","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00Hut
-    { id:'p48', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{"from":"a5","to":"c3"}, hint:'Find checkmate' },
-    // lichess.org/training/00IPp
-    { id:'p49', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{"from":"e3","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00KYE
-    { id:'p50', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LUZ
-    { id:'p51', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{"from":"h4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00LWX
-    { id:'p52', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{"from":"c8","to":"c2"}, hint:'Find checkmate' },
-    // lichess.org/training/00O2z
-    { id:'p53', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{"from":"h5","to":"h3"}, hint:'Find checkmate' },
-    // lichess.org/training/00QBx
-    { id:'p54', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{"from":"e3","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00QOp
-    { id:'p55', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{"from":"e7","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QY3
-    { id:'p56', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{"from":"h3","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00QZV
-    { id:'p57', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{"from":"f5","to":"f1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Qqp
-    { id:'p58', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{"from":"h2","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00R0m
-    { id:'p59', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{"from":"a4","to":"e4"}, hint:'Find checkmate' },
-    // lichess.org/training/00RoG
-    { id:'p60', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{"from":"g4","to":"g1"}, hint:'Find checkmate' },
-    // lichess.org/training/00SOy
-    { id:'p61', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{"from":"h4","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00V59
-    { id:'p62', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"d6","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00VIe
-    { id:'p63', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{"from":"a2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00ViT
-    { id:'p64', label:'Mate in 1 — Black to move', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{"from":"g7","to":"g5"}, hint:'Find checkmate' },
-    // lichess.org/training/00Vv9
-    { id:'p65', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{"from":"b2","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00WAp
-    { id:'p66', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{"from":"f3","to":"h1"}, hint:'Find checkmate' },
-    // lichess.org/training/00X5a
-    { id:'p67', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{"from":"d5","to":"h5"}, hint:'Find checkmate' },
-    // lichess.org/training/00X66
-    { id:'p68', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xiu
-    { id:'p69', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{"from":"h4","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Xn1
-    { id:'p70', label:'Mate in 1 — Black to move', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{"from":"d8","to":"d1"}, hint:'Find checkmate' },
-    // lichess.org/training/00Yfi
-    { id:'p71', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{"from":"e6","to":"f5"}, hint:'Find checkmate' },
-    // lichess.org/training/00YqR
-    { id:'p72', label:'Mate in 1 — Black to move', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{"from":"h5","to":"f3"}, hint:'Find checkmate' },
-    // lichess.org/training/00ad3
-    { id:'p73', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"e5","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00b58
-    { id:'p74', label:'Mate in 1 — Black to move', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{"from":"c7","to":"h2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bJi
-    { id:'p75', label:'Mate in 1 — Black to move', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{"from":"h2","to":"d2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bSy
-    { id:'p76', label:'Mate in 1 — Black to move', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{"from":"e8","to":"e1"}, hint:'Find checkmate' },
-    // lichess.org/training/00beo
-    { id:'p77', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{"from":"g6","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00bzC
-    { id:'p78', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{"from":"h3","to":"g2"}, hint:'Find checkmate' },
-    // lichess.org/training/00c0D
-    { id:'p79', label:'Mate in 1 — Black to move', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{"from":"g4","to":"f2"}, hint:'Find checkmate' },
-    // lichess.org/training/00cZ4
-    { id:'p80', label:'Mate in 1 — Black to move', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{"from":"f4","to":"h2"}, hint:'Find checkmate' }
-];
+// ---- Chess Flex: mate-in-one puzzles ----
+// Engine and puzzle list come from functions/src/chessFlex.js (the server uses
+// the same file to check a solve). Do not edit the block below by hand; run
+// node functions/scripts/sync-chess-flex.js after changing chessFlex.js.
+// <chess-flex-engine>
+var ChessFlex = (function () {
+    var FILES = 'abcdefgh';
+    var PROMOS = ['Q', 'R', 'B', 'N'];
+    var KNIGHT = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+    var KING = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var DIAG = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+    var ORTHO = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-
-
-
-
-// Note: hints only shown after a wrong attempt, not on initial load
-
-var _CHESS_FILES = ['a','b','c','d','e','f','g','h'];
-var _CHESS_RANKS = ['8','7','6','5','4','3','2','1']; // top-to-bottom display
-
-var _CHESS_GLYPHS = {
-    wK:'\u2654', wQ:'\u2655', wR:'\u2656', wB:'\u2657', wN:'\u2658', wP:'\u2659',
-    bK:'\u265a', bQ:'\u265b', bR:'\u265c', bB:'\u265d', bN:'\u265e', bP:'\u265f'
-};
-
-
-// ---- Chess rules helper (mate-in-1 Flex puzzles) ----
-function _chessSqXY(sq) {
-    return [_CHESS_FILES.indexOf(sq[0]), parseInt(sq[1], 10) - 1];
-}
-function _chessXYSq(x, y) {
-    if (x < 0 || x > 7 || y < 0 || y > 7) return null;
-    return _CHESS_FILES[x] + (y + 1);
-}
-function _chessFindKing(pieces, color) {
-    var want = color + 'K';
-    for (var sq in pieces) { if (pieces[sq] === want) return sq; }
-    return null;
-}
-function _chessRayHits(pieces, from, color, deltas, oneStep) {
-    var xy = _chessSqXY(from), hits = [];
-    for (var d = 0; d < deltas.length; d++) {
-        var dx = deltas[d][0], dy = deltas[d][1];
-        var x = xy[0] + dx, y = xy[1] + dy;
-        while (x >= 0 && x <= 7 && y >= 0 && y <= 7) {
-            var sq = _chessXYSq(x, y);
-            var occ = pieces[sq];
-            if (occ) {
-                if (occ[0] !== color) hits.push(sq);
-                break;
-            }
-            hits.push(sq);
-            if (oneStep) break;
-            x += dx; y += dy;
-        }
+    function sqXY(sq) {
+        if (typeof sq !== 'string' || sq.length !== 2) return null;
+        var x = FILES.indexOf(sq[0]), y = sq.charCodeAt(1) - 49;
+        if (x < 0 || y < 0 || y > 7) return null;
+        return [x, y];
     }
-    return hits;
-}
-function _chessAttacksFrom(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from), out = [];
-        for (var i = 0; i < 2; i++) {
-            var sq = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (sq && pieces[sq] && pieces[sq][0] !== color) out.push(sq);
+    function xySq(x, y) {
+        if (x < 0 || x > 7 || y < 0 || y > 7) return null;
+        return FILES[x] + (y + 1);
+    }
+    function other(c) { return c === 'w' ? 'b' : 'w'; }
+    function copyPieces(p) {
+        var o = {};
+        for (var k in p) if (Object.prototype.hasOwnProperty.call(p, k)) o[k] = p[k];
+        return o;
+    }
+    function findKing(pieces, color) {
+        for (var sq in pieces) if (pieces[sq] === color + 'K') return sq;
+        return null;
+    }
+
+    // Is square sq attacked by any piece of color byColor?
+    function attacked(pieces, sq, byColor) {
+        var xy = sqXY(sq);
+        if (!xy) return false;
+        var x = xy[0], y = xy[1], i, s, p;
+        // Pawns: a white pawn on (x±1, y-1) attacks (x, y).
+        var py = byColor === 'w' ? y - 1 : y + 1;
+        for (i = -1; i <= 1; i += 2) {
+            s = xySq(x + i, py);
+            if (s && pieces[s] === byColor + 'P') return true;
+        }
+        for (i = 0; i < 8; i++) {
+            s = xySq(x + KNIGHT[i][0], y + KNIGHT[i][1]);
+            if (s && pieces[s] === byColor + 'N') return true;
+            s = xySq(x + KING[i][0], y + KING[i][1]);
+            if (s && pieces[s] === byColor + 'K') return true;
+        }
+        function ray(dirs, kinds) {
+            for (var d = 0; d < dirs.length; d++) {
+                var cx = x + dirs[d][0], cy = y + dirs[d][1];
+                while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                    p = pieces[xySq(cx, cy)];
+                    if (p) {
+                        if (p[0] === byColor && kinds.indexOf(p[1]) !== -1) return true;
+                        break;
+                    }
+                    cx += dirs[d][0]; cy += dirs[d][1];
+                }
+            }
+            return false;
+        }
+        return ray(DIAG, 'BQ') || ray(ORTHO, 'RQ');
+    }
+
+    function inCheck(pos, color) {
+        var k = findKing(pos.pieces, color);
+        return !k || attacked(pos.pieces, k, other(color));
+    }
+
+    function pseudoMoves(pos, from) {
+        var pieces = pos.pieces, p = pieces[from], out = [];
+        if (!p || p[0] !== pos.turn) return out;
+        var color = p[0], type = p[1], xy = sqXY(from), x = xy[0], y = xy[1], i, s;
+        function add(to, flag) {
+            var ty = sqXY(to)[1];
+            if (type === 'P' && (ty === 7 || ty === 0)) {
+                for (var q = 0; q < PROMOS.length; q++) out.push({ from: from, to: to, promo: PROMOS[q], flag: flag || '' });
+            } else {
+                out.push({ from: from, to: to, promo: '', flag: flag || '' });
+            }
+        }
+        if (type === 'P') {
+            var dir = color === 'w' ? 1 : -1, start = color === 'w' ? 1 : 6;
+            var one = xySq(x, y + dir);
+            if (one && !pieces[one]) {
+                add(one);
+                var two = xySq(x, y + 2 * dir);
+                if (y === start && two && !pieces[two]) add(two, 'double');
+            }
+            for (i = -1; i <= 1; i += 2) {
+                s = xySq(x + i, y + dir);
+                if (!s) continue;
+                if (pieces[s] && pieces[s][0] !== color) add(s);
+                else if (!pieces[s] && pos.ep === s) add(s, 'ep');
+            }
+            return out;
+        }
+        if (type === 'N' || type === 'K') {
+            var steps = type === 'N' ? KNIGHT : KING;
+            for (i = 0; i < 8; i++) {
+                s = xySq(x + steps[i][0], y + steps[i][1]);
+                if (s && (!pieces[s] || pieces[s][0] !== color)) add(s);
+            }
+            if (type === 'K') castles(pos, from, out);
+            return out;
+        }
+        var dirs = type === 'B' ? DIAG : type === 'R' ? ORTHO : DIAG.concat(ORTHO);
+        for (var d = 0; d < dirs.length; d++) {
+            var cx = x + dirs[d][0], cy = y + dirs[d][1];
+            while (cx >= 0 && cx <= 7 && cy >= 0 && cy <= 7) {
+                s = xySq(cx, cy);
+                if (pieces[s]) {
+                    if (pieces[s][0] !== color) add(s);
+                    break;
+                }
+                add(s);
+                cx += dirs[d][0]; cy += dirs[d][1];
+            }
         }
         return out;
     }
-    if (type === 'N') return _chessRayHits(pieces, from, color, [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]], true);
-    if (type === 'K') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], true);
-    if (type === 'B') return _chessRayHits(pieces, from, color, [[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    if (type === 'R') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1]], false);
-    if (type === 'Q') return _chessRayHits(pieces, from, color, [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]], false);
-    return [];
-}
-function _chessIsAttacked(pieces, sq, byColor) {
-    for (var from in pieces) {
-        if (pieces[from][0] !== byColor) continue;
-        var hits = _chessAttacksFrom(pieces, from);
-        if (hits.indexOf(sq) !== -1) return true;
-    }
-    return false;
-}
-function _chessLegalDests(pieces, from) {
-    var p = pieces[from];
-    if (!p) return [];
-    var color = p[0], type = p[1], dests = [];
-    if (type === 'P') {
-        var dir = color === 'w' ? 1 : -1;
-        var xy = _chessSqXY(from);
-        var one = _chessXYSq(xy[0], xy[1] + dir);
-        if (one && !pieces[one]) dests.push(one);
-        if ((color === 'w' && xy[1] === 1) || (color === 'b' && xy[1] === 6)) {
-            var two = _chessXYSq(xy[0], xy[1] + 2 * dir);
-            if (one && !pieces[one] && two && !pieces[two]) dests.push(two);
+
+    function castles(pos, from, out) {
+        var rights = pos.castling || '', color = pos.turn, pieces = pos.pieces;
+        var rank = color === 'w' ? '1' : '8', enemy = other(color);
+        if (from !== 'e' + rank || pieces[from] !== color + 'K') return;
+        if (attacked(pieces, from, enemy)) return;
+        var sides = [
+            { flag: color === 'w' ? 'K' : 'k', rook: 'h', empty: ['f', 'g'], safe: ['f', 'g'], to: 'g' },
+            { flag: color === 'w' ? 'Q' : 'q', rook: 'a', empty: ['b', 'c', 'd'], safe: ['d', 'c'], to: 'c' }
+        ];
+        for (var i = 0; i < sides.length; i++) {
+            var sd = sides[i], ok = rights.indexOf(sd.flag) !== -1 && pieces[sd.rook + rank] === color + 'R';
+            for (var e = 0; ok && e < sd.empty.length; e++) if (pieces[sd.empty[e] + rank]) ok = false;
+            for (var f = 0; ok && f < sd.safe.length; f++) if (attacked(pieces, sd.safe[f] + rank, enemy)) ok = false;
+            if (ok) out.push({ from: from, to: sd.to + rank, promo: '', flag: 'castle' });
         }
-        for (var i = 0; i < 2; i++) {
-            var cap = _chessXYSq(xy[0] + (i ? 1 : -1), xy[1] + dir);
-            if (cap && pieces[cap] && pieces[cap][0] !== color) dests.push(cap);
+    }
+
+    // Play a move (assumed pseudo-legal) and return the new position.
+    function apply(pos, mv) {
+        var pieces = copyPieces(pos.pieces), p = pieces[mv.from], color = p[0];
+        var fxy = sqXY(mv.from), txy = sqXY(mv.to);
+        delete pieces[mv.from];
+        if (mv.flag === 'ep') delete pieces[xySq(txy[0], fxy[1])];
+        pieces[mv.to] = mv.promo ? color + mv.promo : p;
+        if (mv.flag === 'castle') {
+            var rank = mv.to[1], kingSide = mv.to[0] === 'g';
+            var rFrom = (kingSide ? 'h' : 'a') + rank, rTo = (kingSide ? 'f' : 'd') + rank;
+            pieces[rTo] = pieces[rFrom];
+            delete pieces[rFrom];
         }
-    } else {
-        dests = _chessAttacksFrom(pieces, from);
+        var rights = pos.castling || '';
+        if (p[1] === 'K') rights = rights.replace(color === 'w' ? /[KQ]/g : /[kq]/g, '');
+        [['a1', 'Q'], ['h1', 'K'], ['a8', 'q'], ['h8', 'k']].forEach(function (c) {
+            if (mv.from === c[0] || mv.to === c[0]) rights = rights.replace(c[1], '');
+        });
+        return {
+            pieces: pieces,
+            turn: other(color),
+            castling: rights,
+            ep: mv.flag === 'double' ? xySq(fxy[0], (fxy[1] + txy[1]) / 2) : null
+        };
     }
-    var out = [];
-    for (var d = 0; d < dests.length; d++) {
-        var to = dests[d];
-        if (pieces[to] && pieces[to][0] === color) continue;
-        var next = Object.assign({}, pieces);
-        delete next[from];
-        next[to] = p;
-        var k = _chessFindKing(next, color);
-        if (!k) continue;
-        if (!_chessIsAttacked(next, k, color === 'w' ? 'b' : 'w')) out.push(to);
+
+    function legalMoves(pos, from) {
+        var froms = from ? [from] : Object.keys(pos.pieces), out = [];
+        for (var i = 0; i < froms.length; i++) {
+            var list = pseudoMoves(pos, froms[i]);
+            for (var j = 0; j < list.length; j++) {
+                if (!inCheck(apply(pos, list[j]), pos.turn)) out.push(list[j]);
+            }
+        }
+        return out;
     }
-    return out;
-}
-function _chessInCheck(pieces, color) {
-    var k = _chessFindKing(pieces, color);
-    if (!k) return true;
-    return _chessIsAttacked(pieces, k, color === 'w' ? 'b' : 'w');
-}
-function _chessIsMate(pieces, colorToMove) {
-    if (!_chessInCheck(pieces, colorToMove)) return false;
-    for (var from in pieces) {
-        if (pieces[from][0] !== colorToMove) continue;
-        if (_chessLegalDests(pieces, from).length) return false;
+
+    function isCheckmate(pos) {
+        return inCheck(pos, pos.turn) && legalMoves(pos).length === 0;
     }
-    return true;
+
+    function positionOf(puzzle) {
+        return {
+            pieces: copyPieces(puzzle.pieces || {}),
+            turn: puzzle.turn === 'b' ? 'b' : 'w',
+            castling: puzzle.castling || '',
+            ep: puzzle.ep || null
+        };
+    }
+
+    function moveKey(mv) { return mv.from + mv.to + (mv.promo ? mv.promo.toLowerCase() : ''); }
+
+    // Every legal move that checkmates, as from/to/promo objects.
+    function matingMoves(puzzle) {
+        var pos = positionOf(puzzle);
+        return legalMoves(pos).filter(function (mv) { return isCheckmate(apply(pos, mv)); });
+    }
+
+    // Find the legal move matching from/to (and promo when the pawn promotes).
+    function findMove(puzzle, from, to, promo) {
+        var want = String(promo || '').toUpperCase();
+        var list = legalMoves(positionOf(puzzle), from);
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].to !== to) continue;
+            if (list[i].promo) {
+                if (list[i].promo !== want) continue;
+            } else if (want) {
+                continue;
+            }
+            return list[i];
+        }
+        return null;
+    }
+
+    // The puzzle assigned to this user on this 5 AM UTC offset day.
+    // Same hash the client uses; no secret, so the board can pick it locally.
+    function dailyPuzzle(day, uid, salt) {
+        if (!PUZZLES.length) return null;
+        var d = String(day || '') + String(uid || '') + String(salt || 'lightning_chess');
+        var h = 0;
+        for (var i = 0; i < d.length; i++) { h = (Math.imul(31, h) + d.charCodeAt(i)) | 0; }
+        return PUZZLES[Math.abs(h) % PUZZLES.length];
+    }
+
+    function isMatingMove(puzzle, from, to, promo) {
+        var mv = findMove(puzzle, from, to, promo);
+        if (!mv) return false;
+        return isCheckmate(apply(positionOf(puzzle), mv));
+    }
+
+    // Structural checks plus "has at least one mate in one".
+    function validate(puzzle) {
+        var errors = [], pos = positionOf(puzzle), counts = { wK: 0, bK: 0 };
+        for (var sq in pos.pieces) {
+            var pc = pos.pieces[sq];
+            if (!sqXY(sq)) errors.push('bad square ' + sq);
+            if (!/^[wb][KQRBNP]$/.test(pc)) errors.push('bad piece ' + pc + ' on ' + sq);
+            if (pc === 'wK' || pc === 'bK') counts[pc]++;
+            if (pc && pc[1] === 'P' && (sq[1] === '1' || sq[1] === '8')) errors.push('pawn on back rank ' + sq);
+        }
+        if (counts.wK !== 1 || counts.bK !== 1) errors.push('needs exactly one king per side');
+        if (!errors.length && inCheck(pos, other(pos.turn))) errors.push('side not to move is in check');
+        var mates = errors.length ? [] : matingMoves(puzzle).map(moveKey);
+        if (!errors.length && !mates.length) errors.push('no mate in one');
+        if (!errors.length && puzzle.solution && mates.indexOf(puzzle.solution.from + puzzle.solution.to + (puzzle.solution.promo || '').toLowerCase()) === -1) {
+            errors.push('stored answer is not a mate');
+        }
+        return { id: puzzle.id, ok: errors.length === 0, errors: errors, mates: mates };
+    }
+
+    // Puzzle ids p01-p80 have long been listed as 0-XP entries in the badge
+    // catalog (buildBadgeCatalog scans quests.js for id: '...'). Newer puzzles
+    // quote the key ('id':) so the catalog does not grow phantom badges.
+    var PUZZLES = [
+        // lichess.org/training/000rZ
+        { id:'p01', turn:'b', pieces:{"c8":"bK","d8":"bR","f8":"bB","h8":"bR","a7":"bP","c7":"bP","f7":"bP","g7":"bP","c6":"bP","d6":"bQ","e6":"wN","h5":"bP","g4":"bN","c3":"wN","d3":"wP","e3":"wB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/001gi
+        { id:'p02', turn:'b', pieces:{"a8":"wN","h8":"bR","b7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","c6":"bN","d6":"bP","a5":"bB","e5":"bP","e4":"wP","g4":"bB","a3":"wN","c3":"wQ","a2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/001pC
+        { id:'p03', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e5":"bP","f5":"wP","g5":"wB","h4":"wN","c3":"wP","d3":"wP","h3":"bN","a2":"wP","b2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'h3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/001wb
+        { id:'p04', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bB","d7":"bP","f7":"bP","g7":"bP","h7":"bP","b6":"bB","g6":"bQ","b5":"wQ","e5":"wP","c3":"wN","d3":"wP","f3":"wP","g3":"wP","a2":"wP","b2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'g6',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/002CP
+        { id:'p05', turn:'b', pieces:{"a8":"bR","g8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","e6":"bP","g6":"bQ","e5":"bP","d4":"bN","a3":"wP","e3":"wQ","g3":"wP","b2":"wP","c2":"wP","h2":"wP","c1":"wK","d1":"wR","f1":"wR"}, solution:{from:'g6',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/002HE
+        { id:'p06', turn:'b', pieces:{"b8":"bQ","c8":"bR","f8":"bR","g8":"bK","b7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","b6":"wB","e6":"bP","g6":"bN","h5":"bN","c4":"wP","e4":"wP","b3":"wQ","e3":"wN","f3":"wP","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wK","g2":"wP","h2":"bB","d1":"wR","f1":"wR"}, solution:{from:'b8',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002Q2
+        { id:'p07', turn:'b', pieces:{"h8":"bK","a7":"bP","f7":"wR","h7":"bP","d6":"bP","h6":"wB","c5":"bP","d5":"wN","f5":"bN","c4":"wP","d4":"bB","e4":"wB","g4":"bB","d3":"wP","g3":"wP","a2":"wP","e2":"bR","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/002vV
+        { id:'p08', turn:'b', pieces:{"g7":"bK","b6":"wR","h6":"bP","f5":"bP","h5":"wP","f4":"wP","h4":"wK","g3":"wP","a1":"bR"}, solution:{from:'a1',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/003IX
+        { id:'p09', turn:'b', pieces:{"d7":"bP","e7":"bK","a6":"wR","b5":"wR","e5":"wP","f5":"wK","h5":"bP","c4":"wP","d4":"wP","e4":"bN","g4":"bR"}, solution:{from:'e4',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/003YF
+        { id:'p10', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bP","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","c5":"bB","d5":"wP","e5":"bP","c4":"wP","e4":"wP","f4":"wB","h4":"bQ","a3":"wP","c3":"wN","f3":"wB","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/004JD
+        { id:'p11', turn:'b', pieces:{"d8":"bR","a7":"wR","c6":"bP","a5":"bP","c5":"wP","f5":"bP","b4":"bP","g4":"bK","a3":"bN","b3":"wP","e3":"wK","a2":"wP","e2":"wN","f2":"wP"}, solution:{from:'a3',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/004WZ
+        { id:'p12', turn:'b', pieces:{"a8":"bR","h8":"bK","b7":"bB","f7":"bP","g7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","h6":"bP","c5":"bP","a4":"wP","c4":"wB","b3":"wP","c3":"wN","h3":"wQ","c2":"wP","e2":"wR","f2":"wP","h2":"wP","a1":"wR","g1":"wK"}, solution:{from:'c6',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/004yJ
+        { id:'p13', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","b7":"bB","c7":"bP","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","e6":"bP","f6":"bN","c5":"wP","e5":"wN","d3":"wB","a2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/005wJ
+        { id:'p14', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"bP","c7":"bQ","d7":"wN","f7":"bP","g7":"bP","h7":"bP","e6":"bP","f6":"bN","b5":"wQ","f5":"bB","d4":"wP","a2":"wP","b2":"wP","e2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'c7',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/005x9
+        { id:'p15', turn:'b', pieces:{"a8":"bR","c8":"bB","e8":"bK","f8":"bB","h8":"wQ","a7":"bP","b7":"bP","c7":"bP","h7":"bP","g6":"bP","h6":"wB","d5":"wP","c4":"bP","d4":"bN","a2":"wP","b2":"wP","c2":"wP","e2":"bQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wK","h1":"wR"}, solution:{from:'e2',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00656
+        { id:'p16', turn:'b', pieces:{"h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bK","g7":"bP","c6":"bN","d6":"bB","f6":"bP","g6":"bP","d5":"bP","h5":"bR","d4":"wP","g4":"wP","c3":"wP","d3":"wQ","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h5',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/007AH
+        { id:'p17', turn:'b', pieces:{"d8":"bR","f8":"bN","b7":"bB","c7":"bP","e7":"bB","f7":"bK","g7":"bP","h7":"bP","a6":"bP","c6":"bQ","f6":"bN","b5":"bP","d4":"wP","a3":"wP","c3":"wN","g3":"wB","b2":"wP","c2":"wP","e2":"wQ","f2":"wP","g2":"wP","h2":"wP","a1":"wR","e1":"wR","g1":"wK"}, solution:{from:'c6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/007HB
+        { id:'p18', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bQ","g8":"bK","a7":"bP","b7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bB","d5":"bP","f5":"wB","c4":"wP","d4":"wN","b3":"wQ","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","h1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/008LD
+        { id:'p19', turn:'b', pieces:{"g7":"bP","h7":"bP","g6":"bK","f5":"bP","g5":"wN","f4":"wP","f3":"bR","g3":"wP","h3":"bB","e2":"wR","h2":"wP","g1":"wK"}, solution:{from:'f3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/008cl
+        { id:'p20', turn:'b', pieces:{"a8":"bR","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","h7":"bP","c6":"bN","e6":"bP","f6":"bP","h5":"bQ","c4":"wP","d4":"wN","g4":"wP","c3":"wB","d3":"wP","g3":"bB","a2":"wP","b2":"wP","e2":"wB","g2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'h5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009L0
+        { id:'p21', turn:'b', pieces:{"g8":"bK","a7":"bP","b7":"bB","e7":"bR","g7":"bP","h7":"wN","b6":"bN","g6":"wB","h6":"bP","d5":"bP","b4":"wP","e4":"bP","f4":"wR","a3":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"bR","d1":"wR","g1":"wK"}, solution:{from:'c1',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/009bn
+        { id:'p22', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bR","a7":"bP","b7":"bP","c7":"bB","f7":"bP","g7":"bP","h7":"bP","d6":"bQ","e6":"wN","f6":"bN","d5":"bP","g5":"wB","a4":"wP","c3":"wP","f3":"wQ","h3":"wP","b2":"wP","c2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/009eX
+        { id:'p23', turn:'b', pieces:{"c8":"bR","g8":"bK","h7":"bP","g6":"bQ","a5":"bP","c5":"wN","d5":"bP","a4":"wQ","b4":"bP","e4":"bP","f4":"bR","a3":"wP","f3":"wP","b2":"wP","c2":"wR","f2":"wP","h2":"wK","g1":"wR"}, solution:{from:'f4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/009fH
+        { id:'p24', turn:'b', pieces:{"a8":"bR","b8":"bN","e8":"bK","f8":"bB","h8":"bR","a7":"bP","b7":"wQ","e7":"bP","f7":"bP","g7":"bP","h7":"bP","c6":"bP","f6":"bN","d4":"bQ","g4":"bB","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","e1":"wK","f1":"wB","g1":"wN","h1":"wR"}, solution:{from:'d4',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00A9Q
+        { id:'p25', turn:'b', pieces:{"c8":"bR","d8":"bQ","f8":"bR","g8":"bK","b7":"bP","f7":"bP","h7":"bP","a6":"bP","c6":"bP","d6":"bN","g6":"bP","a5":"wP","c5":"wN","d5":"bP","b4":"wP","d4":"wP","e4":"bN","f4":"wP","e3":"wP","f2":"wP","g2":"wB","h2":"wP","a1":"wR","c1":"wQ","g1":"wR","h1":"wK"}, solution:{from:'e4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00B2k
+        { id:'p26', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","c7":"bP","g7":"bP","h7":"bP","b6":"bP","d6":"bP","e6":"bP","g5":"wB","c4":"wP","d4":"wP","e4":"bP","h4":"bQ","d3":"wB","e3":"wP","h3":"wP","a2":"wP","b2":"wP","f2":"wP","a1":"wR","d1":"wQ","e1":"wK","g1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00BQD
+        { id:'p27', turn:'b', pieces:{"e8":"bR","d7":"wR","f7":"bP","g7":"bK","h7":"bP","g6":"bP","b5":"wP","b4":"bB","f3":"wB","b2":"wP","d2":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Bm8
+        { id:'p28', turn:'b', pieces:{"g7":"bK","h7":"bP","e6":"bB","g6":"bQ","b5":"bP","b4":"wP","c4":"bP","d4":"wP","e4":"wN","h4":"wQ","c3":"wP","e3":"wP","a2":"bR","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00C7m
+        { id:'p29', turn:'b', pieces:{"f7":"bK","b6":"wP","g6":"wR","h6":"wK","g5":"wP","b4":"bR"}, solution:{from:'b4',to:'h4'}, hint:'Find checkmate' },
+        // lichess.org/training/00C8Y
+        { id:'p30', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","f7":"bP","h7":"bP","d6":"bP","g6":"wP","h6":"bB","e5":"bP","g5":"bQ","d4":"bP","e4":"wQ","f3":"wN","a2":"wP","b2":"wP","c2":"wP","e2":"wP","f2":"wP","g2":"wP","a1":"wR","b1":"wN","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'g5',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00DPQ
+        { id:'p31', turn:'b', pieces:{"c8":"bK","h8":"bR","a7":"bP","b7":"bP","f7":"bP","g7":"bP","e6":"bP","f6":"bN","c5":"bN","d5":"bP","g5":"bP","b3":"wB","d3":"wP","f3":"wP","g3":"bQ","a2":"wP","b2":"wP","c2":"wP","d2":"wN","h2":"wR","a1":"wR","d1":"wQ","h1":"wK"}, solution:{from:'g3',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00DWo
+        { id:'p32', turn:'b', pieces:{"a8":"bB","f8":"bB","h8":"bR","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bP","b5":"bP","e5":"bP","d4":"wP","e4":"bQ","a3":"wN","e3":"wB","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e4',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Dlt
+        { id:'p33', turn:'b', pieces:{"a8":"bR","e8":"bK","f8":"bB","h8":"bR","a7":"bP","f7":"bP","g7":"bP","a6":"bB","c6":"bP","h6":"bP","a5":"bN","e5":"bP","f5":"wQ","e4":"wN","c3":"wN","d3":"bQ","a2":"wP","b2":"wP","d2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'d3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00EDa
+        { id:'p34', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"bP","e7":"bN","f7":"bP","h7":"bP","d6":"wP","g6":"bP","h6":"wP","b5":"wN","g5":"bQ","c4":"wB","d4":"wP","f4":"bN","a2":"wP","b2":"wP","c2":"wP","g2":"wP","a1":"wR","c1":"wB","d1":"wQ","g1":"wK","h1":"wR"}, solution:{from:'g5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EUB
+        { id:'p35', turn:'b', pieces:{"d8":"bR","f8":"bK","h8":"bR","f7":"bP","h7":"bP","a6":"bB","d6":"bQ","f6":"bP","a5":"wP","e5":"bP","a4":"wB","b4":"bP","e4":"wP","c3":"wN","f3":"wP","d2":"wQ","g2":"wP","h2":"wP","b1":"wR","e1":"wK","h1":"wR"}, solution:{from:'d6',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00EWi
+        { id:'p36', turn:'b', pieces:{"f6":"bP","g6":"bK","h6":"bP","b5":"wR","c5":"wP","b4":"wP","f4":"wP","g4":"wK","h4":"wP","a3":"bR"}, solution:{from:'f6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00EdH
+        { id:'p37', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","b6":"bP","e6":"bP","d5":"bQ","d4":"wN","c3":"wP","h3":"wP","a2":"wP","b2":"wP","c2":"wQ","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Enl
+        { id:'p38', turn:'b', pieces:{"c8":"bK","d8":"bR","b7":"bP","c7":"bP","a6":"bP","c6":"bB","h6":"wR","c5":"wP","d5":"bP","e5":"wP","d4":"wB","g4":"bP","c3":"wP","e3":"wQ","g3":"wP","h3":"bP","a2":"wP","b2":"wP","c2":"bQ","h2":"wP","f1":"wR","g1":"wK"}, solution:{from:'c2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00FH6
+        { id:'p39', turn:'b', pieces:{"a8":"bR","h8":"bR","b7":"bQ","e7":"bB","f7":"bP","g7":"bK","h6":"bP","a5":"bP","c5":"bP","e5":"bP","f5":"wP","g5":"bP","h5":"bN","a4":"wP","b4":"bP","e4":"wP","g4":"bN","h4":"wP","b3":"wP","d3":"wB","f3":"wN","b2":"wB","c2":"wP","g2":"wP","d1":"wR","e1":"wR","g1":"wQ","h1":"wK"}, solution:{from:'h5',to:'g3'}, hint:'Find checkmate' },
+        // lichess.org/training/00FaB
+        { id:'p40', turn:'b', pieces:{"c8":"bK","f8":"bB","g8":"bN","a7":"bP","b7":"bP","c7":"bP","f7":"wN","g7":"bR","h7":"bP","c6":"bB","e6":"bP","d5":"bQ","g5":"wB","h5":"wQ","c3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d5',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00G0z
+        { id:'p41', turn:'b', pieces:{"a8":"wQ","f8":"bN","h8":"bK","a7":"bP","d7":"bB","g7":"bP","h7":"bP","d6":"bB","c5":"bP","e4":"wN","f4":"bQ","c3":"wP","d3":"bN","h3":"wP","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","c1":"wB","f1":"wR","g1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00GoO
+        { id:'p42', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bR","g8":"bK","a7":"bP","b7":"bP","c7":"bB","c6":"bP","h6":"bP","c5":"wP","d5":"bP","e5":"bQ","f5":"bP","g5":"bP","b4":"wP","c3":"wN","d3":"wB","e3":"wP","a2":"wP","f2":"wP","g2":"wP","h2":"wP","c1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00H9n
+        { id:'p43', turn:'b', pieces:{"h8":"bK","g7":"bP","e5":"bP","a4":"wP","b4":"bP","d4":"wQ","b3":"wP","f3":"bB","h3":"bQ","g2":"wP","f1":"wR","g1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00HHN
+        { id:'p44', turn:'b', pieces:{"e8":"bR","h8":"bK","a7":"bP","f7":"wR","h7":"bP","b6":"bP","c5":"bP","c4":"wP","b3":"wP","g3":"wR","a2":"bR","g2":"wP","h2":"wP","c1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HPz
+        { id:'p45', turn:'b', pieces:{"g8":"bR","h7":"bP","c6":"bP","d6":"bK","f6":"bP","a5":"wP","d5":"bP","a4":"wP","d4":"wK","e4":"bB","f4":"wP","c3":"wN","e3":"wP","f2":"wR","h2":"wP"}, solution:{from:'c6',to:'c5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hk4
+        { id:'p46', turn:'b', pieces:{"f8":"bR","g8":"bK","a7":"bP","f7":"bP","g7":"bP","h7":"bP","e6":"bP","b5":"wQ","b4":"wP","d4":"wB","e4":"wN","g4":"bB","a2":"wP","b2":"bQ","f2":"wP","g2":"wP","h2":"wP","c1":"wR","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'b2',to:'c1'}, hint:'Find checkmate' },
+        // lichess.org/training/00HnR
+        { id:'p47', turn:'b', pieces:{"a8":"bQ","g8":"bK","h8":"bR","a7":"bP","f7":"bP","e6":"bB","g6":"bP","e5":"wB","h5":"bP","f4":"bN","c3":"wP","a2":"wP","c2":"wQ","f2":"wP","g2":"wP","h2":"wP","d1":"wR","f1":"wR","g1":"wK"}, solution:{from:'a8',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00Hut
+        { id:'p48', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","e7":"bP","g7":"bB","h7":"bP","d6":"bP","g6":"bP","a5":"bQ","c5":"bP","d5":"wP","f5":"wP","e4":"wQ","f4":"wP","e3":"wB","b2":"bP","c2":"wK","h2":"wP","b1":"wB","d1":"wR","h1":"wR"}, solution:{from:'a5',to:'c3'}, hint:'Find checkmate' },
+        // lichess.org/training/00IPp
+        { id:'p49', turn:'b', pieces:{"e8":"wQ","g7":"bP","h7":"bK","a6":"bP","e6":"bP","h6":"bP","f5":"wP","b4":"bP","d4":"wP","e3":"bQ","h3":"wP","c2":"wB","e2":"bN","h2":"wB","h1":"wK"}, solution:{from:'e3',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00KYE
+        { id:'p50', turn:'b', pieces:{"a8":"bR","c8":"bB","f8":"bK","h8":"bR","a7":"bP","b7":"bP","g7":"bP","c6":"bP","d6":"bQ","g6":"bP","d5":"bP","d4":"wQ","b3":"wN","a2":"wP","b2":"wP","c2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LUZ
+        { id:'p51', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","g8":"bN","h8":"bR","b7":"bP","c7":"bP","d7":"bP","f7":"bP","g7":"bP","h7":"bP","a5":"bP","c5":"bB","d5":"wP","e5":"bP","e4":"wP","h4":"bQ","c3":"wP","d3":"wB","f3":"wN","a2":"wP","b2":"wP","f2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","d1":"wQ","e1":"wK","h1":"wR"}, solution:{from:'h4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00LWX
+        { id:'p52', turn:'b', pieces:{"c8":"bR","h8":"bK","f7":"bP","e6":"bP","f6":"wN","g6":"bP","g5":"wP","h5":"bP","a4":"bQ","b4":"wQ","h4":"wP","h3":"bR","c2":"wP","b1":"wR","c1":"wK","d1":"wN"}, solution:{from:'c8',to:'c2'}, hint:'Find checkmate' },
+        // lichess.org/training/00O2z
+        { id:'p53', turn:'b', pieces:{"a8":"bR","h8":"bR","c7":"bP","d7":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","c6":"bN","d6":"bP","b5":"bP","c5":"bB","d5":"wB","e5":"bP","f5":"wN","h5":"bQ","e4":"wP","g4":"bB","f3":"wN","g3":"wK","a2":"wP","b2":"wP","c2":"wP","d2":"wP","f2":"wP","g2":"wR","a1":"wR","c1":"wB","d1":"wQ"}, solution:{from:'h5',to:'h3'}, hint:'Find checkmate' },
+        // lichess.org/training/00QBx
+        { id:'p54', turn:'b', pieces:{"a8":"bR","b8":"bN","d8":"bQ","e8":"bK","h8":"bR","a7":"bP","b7":"bB","f7":"bP","g7":"bP","h7":"bP","f6":"bN","c5":"bB","c3":"wN","e3":"bP","g3":"wP","a2":"wP","b2":"wP","d2":"wP","e2":"wP","f2":"wP","g2":"wN","h2":"wP","a1":"wR","c1":"wB","d1":"wQ","e1":"wK","f1":"wB","h1":"wR"}, solution:{from:'e3',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00QOp
+        { id:'p55', turn:'b', pieces:{"e8":"bR","a7":"bP","b7":"bP","e7":"bR","f7":"bK","g7":"bP","c6":"bP","a5":"wP","d5":"bP","g5":"bP","h5":"wP","a4":"wR","f4":"bB","g4":"wP","c3":"wN","d3":"wQ","b2":"wP","c2":"wP","f2":"wP","d1":"wK","e1":"wR"}, solution:{from:'e7',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QY3
+        { id:'p56', turn:'b', pieces:{"c8":"bK","g8":"bR","a7":"bP","b7":"bP","h7":"bP","e6":"bP","c5":"bP","f5":"bP","c4":"wP","a3":"wP","f3":"wP","h3":"bQ","b2":"wP","c2":"wQ","e2":"wR","h2":"wR","h1":"wK"}, solution:{from:'h3',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00QZV
+        { id:'p57', turn:'b', pieces:{"a8":"bR","c8":"bB","d8":"bK","a7":"bP","b7":"bP","c7":"bP","d7":"bP","h7":"bP","c6":"bN","c5":"bB","e5":"bP","f5":"bR","g5":"wN","b3":"wB","a2":"wP","b2":"wP","c2":"wP","d2":"wP","g2":"wP","h2":"wP","a1":"wR","b1":"wN","c1":"wB","f1":"wR","h1":"wK"}, solution:{from:'f5',to:'f1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Qqp
+        { id:'p58', turn:'b', pieces:{"g8":"bK","e7":"wP","a6":"bP","g6":"bP","c3":"wP","g3":"wP","h3":"wP","b2":"bR","h2":"bR","a1":"wR","e1":"wR","f1":"wK"}, solution:{from:'h2',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00R0m
+        { id:'p59', turn:'b', pieces:{"e7":"bK","h7":"bP","a6":"wQ","c6":"bP","e6":"bP","a5":"bP","d5":"bP","e5":"wP","g5":"bR","a4":"bQ","a3":"wP","f3":"wK","h3":"wP","b2":"wP","f2":"wP","c1":"wR","f1":"wR"}, solution:{from:'a4',to:'e4'}, hint:'Find checkmate' },
+        // lichess.org/training/00RoG
+        { id:'p60', turn:'b', pieces:{"c8":"bK","d8":"bR","g8":"bN","h8":"bR","a7":"bP","b7":"bP","e7":"bN","f7":"bP","g7":"bP","h7":"bP","c6":"bP","d6":"bP","c5":"bB","f5":"wP","g5":"wP","e4":"wN","f4":"wP","g4":"bQ","d3":"wB","f3":"wR","h3":"wP","a2":"wP","b2":"wP","c2":"wP","a1":"wR","d1":"wQ","e1":"wB","h1":"wK"}, solution:{from:'g4',to:'g1'}, hint:'Find checkmate' },
+        // lichess.org/training/00SOy
+        { id:'p61', turn:'b', pieces:{"g8":"bK","g7":"bB","a6":"bP","c6":"wQ","e6":"bP","h6":"bP","b5":"bP","c5":"wN","h5":"bR","d4":"wP","h4":"bQ","c3":"wP","a2":"wP","f2":"wP","g2":"wP","b1":"wR","e1":"wR","g1":"wK"}, solution:{from:'h4',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00V59
+        { id:'p62', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","f8":"bR","g8":"bK","f7":"bP","g7":"bP","h7":"bP","a6":"bP","d6":"bQ","b5":"bP","d5":"wP","c4":"bP","d4":"wN","g4":"bN","c3":"wN","a2":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","a1":"wR","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'d6',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00VIe
+        { id:'p63', turn:'b', pieces:{"a5":"wP","h5":"bP","c3":"wR","d3":"bN","e3":"bK","a2":"bR","d1":"wK","e1":"wN"}, solution:{from:'a2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00ViT
+        { id:'p64', turn:'b', pieces:{"g8":"bK","f7":"bP","g7":"bP","e6":"bP","f6":"wP","h6":"bP","b5":"bP","d5":"bB","e5":"wP","b4":"wP","d4":"wP","f4":"wK","g4":"wP","b3":"bR","d2":"wB","f2":"wR","h2":"wP"}, solution:{from:'g7',to:'g5'}, hint:'Find checkmate' },
+        // lichess.org/training/00Vv9
+        { id:'p65', turn:'b', pieces:{"f8":"bR","h8":"bK","a7":"bP","b7":"bP","g7":"bP","h7":"bP","f6":"bR","d5":"wN","e5":"wQ","d4":"wP","f3":"bP","g3":"wN","a2":"wP","b2":"bQ","h2":"wP","c1":"wR","f1":"wR","h1":"wK"}, solution:{from:'b2',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00WAp
+        { id:'p66', turn:'b', pieces:{"a8":"bR","g8":"bK","e7":"bP","h7":"bP","a6":"bP","g6":"bP","b5":"bP","d5":"bB","g5":"wQ","c4":"bP","a3":"wP","f3":"bQ","b2":"wP","f2":"wP","a1":"wR","d1":"wR","g1":"wK","h1":"wN"}, solution:{from:'f3',to:'h1'}, hint:'Find checkmate' },
+        // lichess.org/training/00X5a
+        { id:'p67', turn:'b', pieces:{"d8":"wN","h8":"bK","a7":"bP","b7":"wQ","h7":"bP","e6":"bP","g6":"bP","d5":"bQ","c3":"bB","e3":"wP","g3":"wP","h3":"wK","a2":"wP","e2":"wR","f2":"wP","h2":"wP","e1":"bN"}, solution:{from:'d5',to:'h5'}, hint:'Find checkmate' },
+        // lichess.org/training/00X66
+        { id:'p68', turn:'b', pieces:{"e8":"bR","g8":"bK","g7":"bP","h7":"bP","b6":"wR","f6":"bP","a5":"wP","b4":"wP","d4":"bP","f4":"wB","c3":"bB","h3":"wP","f2":"wP","g2":"wP","f1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xiu
+        { id:'p69', turn:'b', pieces:{"a7":"bP","b7":"bP","f7":"wQ","h7":"bP","b6":"bN","e6":"wB","g6":"bP","h6":"bK","f4":"wP","g4":"wP","h4":"bQ","h3":"wP","a2":"wP","b2":"wP","c2":"wP","c1":"wK"}, solution:{from:'h4',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Xn1
+        { id:'p70', turn:'b', pieces:{"d8":"bR","g8":"bK","f7":"bP","g7":"bP","c6":"bP","g6":"bN","h6":"bP","c5":"bB","a4":"wN","b4":"bP","e4":"wP","g4":"bB","b3":"wB","g3":"wB","b2":"wP","c2":"wP","g2":"wP","h2":"wP","e1":"wK","f1":"wR"}, solution:{from:'d8',to:'d1'}, hint:'Find checkmate' },
+        // lichess.org/training/00Yfi
+        { id:'p71', turn:'b', pieces:{"b8":"wQ","f7":"bP","h7":"bK","e6":"bB","g6":"bP","h6":"bP","f5":"wB","d4":"bP","g4":"wK","h4":"wP","g3":"wP","a2":"wP","e2":"wR","f1":"bR"}, solution:{from:'e6',to:'f5'}, hint:'Find checkmate' },
+        // lichess.org/training/00YqR
+        { id:'p72', turn:'b', pieces:{"f8":"bK","a7":"bP","c7":"bP","h7":"wQ","b6":"bP","c6":"wP","d6":"bP","e6":"wB","f6":"bP","c5":"bQ","d5":"wP","h5":"bB","c3":"wP","a2":"wP","h2":"wP","h1":"wK"}, solution:{from:'h5',to:'f3'}, hint:'Find checkmate' },
+        // lichess.org/training/00ad3
+        { id:'p73', turn:'b', pieces:{"c8":"bK","d8":"bR","h8":"bR","a7":"bP","b7":"bP","c7":"bP","f7":"bP","c6":"bN","d6":"bB","f6":"bN","h6":"bP","e5":"bQ","g5":"bP","a4":"wQ","c4":"wN","c3":"wP","e3":"wB","a2":"wP","b2":"wP","e2":"wN","f2":"wP","g2":"wP","h2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'e5',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00b58
+        { id:'p74', turn:'b', pieces:{"e8":"bK","h8":"bR","b7":"bB","c7":"bQ","f7":"bP","g7":"bB","e6":"bP","b5":"bP","g5":"bP","c4":"bP","d4":"wN","a3":"wR","b2":"wP","e2":"wB","f2":"wP","g2":"wP","h2":"wP","d1":"wQ","f1":"wR","g1":"wK"}, solution:{from:'c7',to:'h2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bJi
+        { id:'p75', turn:'b', pieces:{"h8":"bK","b7":"bP","e7":"wR","a6":"bP","e6":"wN","d5":"bP","c4":"bN","c3":"wP","d3":"wK","a2":"wP","b2":"wP","h2":"bR"}, solution:{from:'h2',to:'d2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bSy
+        { id:'p76', turn:'b', pieces:{"b8":"bK","c8":"bR","e8":"bR","b7":"bP","c7":"bP","h7":"bP","a6":"bP","d6":"bB","g6":"bP","d5":"wN","f5":"bP","a4":"wP","d3":"wP","f3":"wQ","h3":"wP","c2":"wR","f2":"wP","g2":"wP","e1":"wR","g1":"wK"}, solution:{from:'e8',to:'e1'}, hint:'Find checkmate' },
+        // lichess.org/training/00beo
+        { id:'p77', turn:'b', pieces:{"a8":"bR","f8":"bR","g8":"bK","a7":"bP","b7":"bB","d7":"wQ","g7":"bP","h7":"bP","b6":"bP","e6":"bP","g6":"bQ","c5":"bB","c4":"wP","a3":"wP","c3":"wN","e3":"wB","h3":"wP","b2":"wP","e2":"wB","f2":"wP","g2":"wP","a1":"wR","f1":"wR","g1":"wK"}, solution:{from:'g6',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00bzC
+        { id:'p78', turn:'b', pieces:{"a8":"bR","c8":"bR","g8":"bK","c7":"bP","g7":"bP","a6":"bP","d6":"bP","h6":"bP","a5":"wP","b5":"bP","d5":"wP","e5":"bP","e4":"wP","d3":"wP","f3":"bP","h3":"bQ","a2":"wR","c2":"wQ","f2":"wP","h2":"wN","e1":"wR","h1":"wK"}, solution:{from:'h3',to:'g2'}, hint:'Find checkmate' },
+        // lichess.org/training/00c0D
+        { id:'p79', turn:'b', pieces:{"a8":"bR","b8":"bN","c8":"bB","e8":"bK","h8":"bR","a7":"bP","b7":"bP","c7":"wB","f7":"bP","d5":"bP","g5":"bP","d4":"wQ","g4":"bN","h4":"bP","c3":"wN","f3":"wN","h3":"wK","a2":"wP","b2":"wP","c2":"wP","e2":"wB","g2":"wP","h2":"wP","a1":"wR","h1":"wR"}, solution:{from:'g4',to:'f2'}, hint:'Find checkmate' },
+        // lichess.org/training/00cZ4
+        { id:'p80', turn:'b', pieces:{"c7":"wR","g6":"bP","h6":"bK","a5":"bP","e5":"bP","h5":"bP","e4":"wN","f4":"bQ","f3":"bN","h3":"wP","a2":"wP","f2":"wR","g2":"wP","h1":"wK"}, solution:{from:'f4',to:'h2'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): back-rank mate
+        { 'id':'p81', turn:'w', pieces:{"g8":"bK","f7":"bP","g7":"bP","h7":"bP","a1":"wR","f2":"wP","g2":"wP","h2":"wP","g1":"wK"}, solution:{from:'a1',to:'a8'}, hint:'Find checkmate' },
+        // Added Dec 2 2026 (white to move): promotion mate, queen or rook both mate
+        { 'id':'p82', turn:'w', pieces:{"h8":"bK","f7":"wP","g6":"wK"}, solution:{from:'f7',to:'f8',promo:'q'} },
+        // Added Dec 2 2026 (white to move): smothered mate
+        { 'id':'p83', turn:'w', pieces:{"h8":"bK","g8":"bR","g7":"bP","h7":"bP","g5":"wN","a1":"wK"}, solution:{from:'g5',to:'f7'}, hint:'Find checkmate' }
+    ];
+
+    var BY_ID = {};
+    for (var pi = 0; pi < PUZZLES.length; pi++) BY_ID[PUZZLES[pi].id] = PUZZLES[pi];
+
+    function puzzleById(id) {
+        return Object.prototype.hasOwnProperty.call(BY_ID, String(id)) ? BY_ID[String(id)] : null;
+    }
+
+    return {
+        PUZZLES: PUZZLES,
+        puzzleById: puzzleById,
+        positionOf: positionOf,
+        legalMoves: legalMoves,
+        apply: apply,
+        inCheck: inCheck,
+        isCheckmate: isCheckmate,
+        matingMoves: matingMoves,
+        findMove: findMove,
+        isMatingMove: isMatingMove,
+        moveKey: moveKey,
+        validate: validate,
+        dailyPuzzle: dailyPuzzle,
+        sqXY: sqXY,
+        xySq: xySq
+    };
+})();
+// </chess-flex-engine>
+
+var CHESS_PUZZLES = ChessFlex.PUZZLES;
+
+// Solid glyphs for both colors (colored by CSS) with U+FE0E so phones draw
+// text, not the emoji pawn, and every square keeps the same size.
+var _CHESS_GLYPHS = { K:'\u265a\ufe0e', Q:'\u265b\ufe0e', R:'\u265c\ufe0e', B:'\u265d\ufe0e', N:'\u265e\ufe0e', P:'\u265f\ufe0e' };
+var _CHESS_NAMES = { K:'king', Q:'queen', R:'rook', B:'bishop', N:'knight', P:'pawn' };
+var _CHESS_PROMO_ORDER = ['Q', 'R', 'B', 'N'];
+
+function _chessCss() {
+    if (document.getElementById('chessFlexCss')) return;
+    var st = document.createElement('style');
+    st.id = 'chessFlexCss';
+    st.textContent =
+        '.cf-wrap{width:100%;max-width:400px;margin:0 auto;text-align:center;}' +
+        '@media (max-width:430px){.cf-wrap{max-width:none;}}' +
+        '.cf-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));grid-template-rows:repeat(8,minmax(0,1fr));width:100%;aspect-ratio:1/1;margin:0 auto;border:2px solid var(--border,#444);border-radius:6px;overflow:hidden;box-sizing:border-box;touch-action:manipulation;user-select:none;-webkit-user-select:none;}' +
+        '.cf-sq{position:relative;display:flex;align-items:center;justify-content:center;min-width:0;min-height:0;width:100%;height:100%;padding:0;margin:0;border:0;border-radius:0;font:inherit;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;outline:none;}' +
+        '.cf-sq:focus-visible{box-shadow:inset 0 0 0 3px #3b82f6;}' +
+        '.cf-l{background:#f0d9b5;}.cf-d{background:#b58863;}' +
+        '.cf-last.cf-l{background:#f6e27a;}.cf-last.cf-d{background:#d9b94a;}' +
+        '.cf-sel{box-shadow:inset 0 0 0 4px #f7931a;}' +
+        '.cf-check{background:radial-gradient(circle,#ef4444 0%,rgba(239,68,68,.55) 45%,transparent 75%),#b58863;}' +
+        '.cf-dest::after{content:"";position:absolute;left:35%;top:35%;width:30%;height:30%;border-radius:50%;background:rgba(22,101,52,.5);pointer-events:none;}' +
+        '.cf-cap::after{content:"";position:absolute;inset:4%;border-radius:50%;border:4px solid rgba(22,101,52,.55);box-sizing:border-box;pointer-events:none;}' +
+        '.cf-hint{box-shadow:inset 0 0 0 4px #22c55e;}' +
+        '.cf-own{touch-action:none;}' +
+        '.cf-pc.cf-drag{position:relative;z-index:5;transition:none;}' +
+        '.cf-pc{font-size:min(8vw,36px);pointer-events:none;font-family:"Segoe UI Symbol","Noto Sans Symbols 2","Noto Sans Symbols","DejaVu Sans","Arial Unicode MS",serif;font-variant-emoji:text;}' +
+        '.cf-w{color:#fff;-webkit-text-stroke:1px #222;text-shadow:0 1px 2px rgba(0,0,0,.6);}' +
+        '.cf-b{color:#151515;}' +
+        '.cf-co{position:absolute;font-size:9px;font-weight:700;line-height:1;pointer-events:none;opacity:.8;}' +
+        '.cf-l .cf-co{color:#b58863;}.cf-d .cf-co{color:#f0d9b5;}' +
+        '.cf-rk{top:2px;left:2px;}.cf-fl{bottom:2px;right:3px;}' +
+        '.cf-head{font-size:.7rem;text-transform:uppercase;letter-spacing:1px;color:var(--text-faint,#999);margin-bottom:6px;}' +
+        '.cf-turn{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid #666;margin-right:6px;vertical-align:-1px;}' +
+        '.cf-msg{font-size:.8rem;font-weight:700;margin-top:8px;min-height:20px;}' +
+        '.cf-tip{font-size:.7rem;color:var(--text-faint,#999);margin-top:4px;}' +
+        '.cf-row{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap;}' +
+        '.cf-row .flex-btn{min-height:44px;padding:8px 14px;font-size:.75rem;}' +
+        '.cf-promo{display:flex;gap:8px;justify-content:center;margin-top:8px;}' +
+        '.cf-promo button{width:52px;height:52px;border-radius:10px;border:2px solid var(--accent,#f7931a);background:#f0d9b5;cursor:pointer;padding:0;}' +
+        '.cf-promo .cf-pc{font-size:34px;}';
+    document.head.appendChild(st);
 }
-function _chessApply(pieces, from, to) {
-    var next = Object.assign({}, pieces);
-    var p = next[from];
-    delete next[from];
-    next[to] = p;
-    return next;
-}
-function _chessIsMatingMove(pieces, turn, from, to) {
-    var p = pieces[from];
-    if (!p || p[0] !== turn) return false;
-    if (_chessLegalDests(pieces, from).indexOf(to) === -1) return false;
-    var after = _chessApply(pieces, from, to);
-    return _chessIsMate(after, turn === 'b' ? 'w' : 'b');
+
+function _chessUid() {
+    try {
+        if (typeof auth !== 'undefined' && auth && auth.currentUser) return auth.currentUser.uid || '';
+    } catch (e) {}
+    return '';
 }
 
 function _chessDailyPuzzle(actionId) {
-    var seed = _flexDailySeed(actionId + '_chess');
-    return CHESS_PUZZLES[Math.abs(seed) % CHESS_PUZZLES.length];
+    // Same assignment the server checks: offset day + signed-in user.
+    var salt = (actionId || 'lightning') + '_chess';
+    return ChessFlex.dailyPuzzle(_flexTodayKey(), _chessUid(), salt);
+}
+
+// Kept for callers and tests: true when from→to (and promo) is a legal mate.
+function _chessIsMatingMove(pieces, turn, from, to, promo) {
+    return ChessFlex.isMatingMove({ pieces: pieces, turn: turn }, from, to, promo);
+}
+
+function _chessState(id) {
+    var wrap = document.getElementById('chess-wrap-' + id);
+    if (!wrap) return null;
+    var uid = _chessUid();
+    if (wrap._chess && wrap._chess.uid !== uid) wrap._chess = null;
+    if (!wrap._chess) {
+        var puzzle = _chessDailyPuzzle(id);
+        wrap._chess = {
+            puzzle: puzzle,
+            uid: uid,
+            pieces: Object.assign({}, puzzle.pieces),
+            selected: null,
+            legal: [],
+            flip: puzzle.turn === 'b',
+            last: null,
+            pending: null,
+            misses: 0,
+            hint: null,
+            solved: false,
+            busy: false
+        };
+    }
+    return wrap._chess;
+}
+
+function _chessSqLabel(sq, piece) {
+    if (!piece) return sq + ', empty';
+    return sq + ', ' + (piece[0] === 'w' ? 'white ' : 'black ') + _CHESS_NAMES[piece[1]];
 }
 
 function _chessRender(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    var selected = wrap._chessSelected || null;
-    var legal = wrap._chessLegal || [];
-    var pieces = Object.assign({}, puzzle.pieces);
-    if (wrap._chessPieces) pieces = wrap._chessPieces;
-    var flip = (typeof wrap._chessFlip === 'boolean') ? wrap._chessFlip : (puzzle.turn === 'b');
-    wrap._chessFlip = flip;
-    var ranks = flip ? ['1','2','3','4','5','6','7','8'] : _CHESS_RANKS.slice();
-    var files = flip ? _CHESS_FILES.slice().reverse() : _CHESS_FILES.slice();
-
-    var html = '<table style="border-collapse:collapse;margin:0 auto;user-select:none;touch-action:none;"><tbody>';
-    ranks.forEach(function(rank) {
-        html += '<tr>';
-        files.forEach(function(file) {
-            var sq = file + rank;
-            var fi = _CHESS_FILES.indexOf(file);
-            var ri = 8 - parseInt(rank, 10);
-            var light = (fi + ri) % 2 === 0;
-            var bg = selected === sq ? '#f7931a' :
-                     (legal.indexOf(sq) !== -1 ? (light ? '#cdd26a' : '#aaa23a') :
-                     (light ? '#f0d9b5' : '#b58863'));
-            var piece = pieces[sq];
-            var glyph = piece ? _CHESS_GLYPHS[piece] : '';
-            var color = piece ? (piece[0]==='w' ? '#fff' : '#000') : 'transparent';
-            var shadow = piece && piece[0]==='w' ? 'text-shadow:0 1px 2px rgba(0,0,0,0.8);' : '';
-            html += '<td data-sq="' + sq + '" style="width:40px;height:40px;text-align:center;vertical-align:middle;background:' + bg + ';font-size:1.55rem;line-height:40px;cursor:pointer;-webkit-tap-highlight-color:transparent;"><span style="color:' + color + ';' + shadow + 'pointer-events:none;">' + glyph + '</span></td>';
-        });
-        html += '</tr>';
-    });
-    html += '</tbody></table>';
+    var st = _chessState(id);
     var board = document.getElementById('chess-board-' + id);
-    if (board) board.innerHTML = html;
-
+    if (!st || !board) return;
+    _chessCss();
+    var turn = st.puzzle.turn;
+    var checkSq = null;
+    if (st.solved) {
+        var loser = turn === 'w' ? 'b' : 'w';
+        for (var k in st.pieces) if (st.pieces[k] === loser + 'K') checkSq = k;
+    }
+    var dests = {};
+    st.legal.forEach(function (mv) { dests[mv.to] = true; });
+    var html = '';
+    for (var r = 0; r < 8; r++) {
+        for (var c = 0; c < 8; c++) {
+            var x = st.flip ? 7 - c : c, y = st.flip ? r : 7 - r;
+            var sq = ChessFlex.xySq(x, y);
+            var piece = st.pieces[sq];
+            var cls = 'cf-sq ' + ((x + y) % 2 === 0 ? 'cf-d' : 'cf-l');
+            if (st.last && (st.last.from === sq || st.last.to === sq)) cls += ' cf-last';
+            if (st.selected === sq) cls += ' cf-sel';
+            if (st.hint === sq) cls += ' cf-hint';
+            if (checkSq === sq) cls += ' cf-check';
+            if (dests[sq]) cls += piece ? ' cf-cap' : ' cf-dest';
+            if (piece && piece[0] === turn && !st.solved) cls += ' cf-own';
+            html += '<button type="button" class="' + cls + '" data-sq="' + sq + '" aria-label="' + _chessSqLabel(sq, piece) + '"' + (st.solved ? ' disabled' : '') + '>';
+            if (c === 0) html += '<span class="cf-co cf-rk">' + (y + 1) + '</span>';
+            if (r === 7) html += '<span class="cf-co cf-fl">' + 'abcdefgh'[x] + '</span>';
+            if (piece) html += '<span class="cf-pc ' + (piece[0] === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[piece[1]] + '</span>';
+            html += '</button>';
+        }
+    }
+    board.innerHTML = html;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (promo) {
+        if (st.pending) {
+            promo.style.display = 'flex';
+            promo.innerHTML = _CHESS_PROMO_ORDER.map(function (p) {
+                return '<button type="button" data-promo="' + p + '" aria-label="Promote to ' + _CHESS_NAMES[p] + '"><span class="cf-pc ' + (turn === 'w' ? 'cf-w' : 'cf-b') + '">' + _CHESS_GLYPHS[p] + '</span></button>';
+            }).join('');
+        } else {
+            promo.style.display = 'none';
+            promo.innerHTML = '';
+        }
+    }
     _chessWireBoard(id);
+}
+
+function _chessSelect(id, sq) {
+    var st = _chessState(id);
+    if (!st || st.solved || st.busy || !sq) return;
+    var piece = st.pieces[sq];
+    var turn = st.puzzle.turn;
+    if (st.pending) { st.pending = null; }
+    if (st.selected && st.selected !== sq) {
+        var moves = st.legal.filter(function (mv) { return mv.to === sq; });
+        if (moves.length) {
+            var from = st.selected;
+            st.selected = null;
+            st.legal = [];
+            if (moves[0].promo) {
+                st.pending = { from: from, to: sq };
+                _chessRender(id);
+                return;
+            }
+            _chessTryMove(id, from, sq, '');
+            return;
+        }
+    }
+    if (piece && piece[0] === turn && st.selected !== sq) {
+        st.selected = sq;
+        st.legal = ChessFlex.legalMoves({ pieces: st.pieces, turn: turn, castling: st.puzzle.castling || '', ep: st.puzzle.ep || null }, sq);
+        if (!st.legal.length) _chessSay(id, 'That piece has no legal moves.', 'var(--text-muted)');
+    } else {
+        st.selected = null;
+        st.legal = [];
+    }
+    _chessRender(id);
 }
 
 function _chessWireBoard(id) {
     var board = document.getElementById('chess-board-' + id);
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!board || !wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    if (!wrap._chessPieces) wrap._chessPieces = Object.assign({}, puzzle.pieces);
-
-    // Replace the board node so each render starts with clean listeners
-    var fresh = board.cloneNode(true);
-    board.parentNode.replaceChild(fresh, board);
-    board = fresh;
-
-    function sqOf(td) { return td ? td.getAttribute('data-sq') : null; }
-    function tdFromEvent(e) {
-        var el = e.target;
-        while (el && el.tagName !== 'TD') el = el.parentElement;
-        return el;
+    var promo = document.getElementById('chess-promo-' + id);
+    if (!board || board._chessWired) return;
+    board._chessWired = true;
+    function sqAt(el) {
+        while (el && el !== board && !(el.getAttribute && el.getAttribute('data-sq'))) el = el.parentNode;
+        return el && el !== board && el.getAttribute ? el.getAttribute('data-sq') : null;
     }
-
-    function onSelect(sq) {
-        if (!sq) return;
-        var piece = wrap._chessPieces[sq];
-        var movingColor = puzzle.turn || 'w';
-        if (piece && piece[0] === movingColor) {
-            wrap._chessSelected = sq;
-            wrap._chessLegal = _chessLegalDests(wrap._chessPieces, sq);
-            _chessRender(id);
-            return;
-        }
-        if (wrap._chessSelected && wrap._chessLegal && wrap._chessLegal.indexOf(sq) !== -1) {
-            var from = wrap._chessSelected;
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessTryMove(id, from, sq);
-            return;
-        }
-        // Tap empty/enemy with no legal target: clear selection
-        if (wrap._chessSelected) {
-            wrap._chessSelected = null;
-            wrap._chessLegal = null;
-            _chessRender(id);
-        }
-    }
-
-    board.addEventListener('click', function(e) {
-        var td = tdFromEvent(e);
-        if (!td) return;
-        onSelect(sqOf(td));
+    board.addEventListener('click', function (e) {
+        if (board._chessDragged) { board._chessDragged = false; return; }
+        _chessSelect(id, sqAt(e.target));
     });
-
-    // Touch: treat as tap-to-move (more reliable than drag on phones)
-    var touchSq = null, touchMoved = false, touchX = 0, touchY = 0;
-    board.addEventListener('touchstart', function(e) {
-        var t = e.touches[0];
-        touchX = t.clientX; touchY = t.clientY; touchMoved = false;
-        var el = document.elementFromPoint(t.clientX, t.clientY);
-        var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-        touchSq = sqOf(td);
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchmove', function(e) {
-        var t = e.touches[0];
-        if (Math.abs(t.clientX - touchX) > 12 || Math.abs(t.clientY - touchY) > 12) touchMoved = true;
-        e.preventDefault();
-    }, {passive: false});
-    board.addEventListener('touchend', function(e) {
-        e.preventDefault();
-        if (touchMoved) {
-            // Allow short drag onto a destination square
-            var t = e.changedTouches[0];
-            var el = document.elementFromPoint(t.clientX, t.clientY);
-            var td = el; while (td && td.tagName !== 'TD') td = td.parentElement;
-            var toSq = sqOf(td);
-            if (touchSq && toSq && touchSq !== toSq) {
-                wrap._chessSelected = touchSq;
-                wrap._chessLegal = _chessLegalDests(wrap._chessPieces, touchSq);
-                onSelect(toSq);
-            }
-        } else if (touchSq) {
-            onSelect(touchSq);
+    // Drag: the piece follows the pointer (mouse or touch), snaps to a legal
+    // square on release and slides back otherwise. Taps still work. Only your
+    // own pieces take the touch (touch-action:none), so the page still scrolls
+    // from empty squares and the other side's pieces.
+    var drag = null;
+    function pieceEl(sq) {
+        return board.querySelector('[data-sq="' + sq + '"] .cf-pc');
+    }
+    function dropDrag() {
+        if (drag && drag.el) { drag.el.classList.remove('cf-drag'); drag.el.style.transform = ''; }
+        drag = null;
+    }
+    board.addEventListener('pointerdown', function (e) {
+        var st = _chessState(id);
+        var sq = sqAt(e.target);
+        drag = null;
+        if (!st || st.solved || st.busy || !sq || !st.pieces[sq] || st.pieces[sq][0] !== st.puzzle.turn) return;
+        drag = { sq: sq, x: e.clientX, y: e.clientY, el: null };
+        try { board.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    board.addEventListener('pointermove', function (e) {
+        if (!drag) return;
+        var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.el) {
+            if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
+            var st = _chessState(id);
+            if (st && st.selected !== drag.sq) _chessSelect(id, drag.sq);
+            drag.el = pieceEl(drag.sq);
+            if (!drag.el) { drag = null; return; }
+            drag.el.classList.add('cf-drag');
         }
-        touchSq = null;
-    }, {passive: false});
+        drag.el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    });
+    board.addEventListener('pointercancel', dropDrag);
+    board.addEventListener('pointerup', function (e) {
+        if (!drag) return;
+        var from = drag.sq, moved = !!drag.el, el = drag.el;
+        drag = null;
+        var hit = document.elementFromPoint(e.clientX, e.clientY);
+        var upSq = hit && board.contains(hit) ? sqAt(hit) : null;
+        if (!upSq || upSq === from) {
+            if (moved) {
+                board._chessDragged = true;
+                setTimeout(function () { board._chessDragged = false; }, 0);
+                el.classList.remove('cf-drag');
+                el.style.transition = 'transform .15s ease';
+                el.style.transform = '';
+            }
+            return;
+        }
+        var st = _chessState(id);
+        if (!st) return;
+        board._chessDragged = true;
+        setTimeout(function () { board._chessDragged = false; }, 0);
+        if (st.selected !== from) _chessSelect(id, from);
+        var legal = st.legal.some(function (mv) { return mv.to === upSq; });
+        if (!legal && el && el.isConnected) {
+            // Illegal square: slide back and keep the piece selected.
+            el.classList.remove('cf-drag');
+            el.style.transition = 'transform .15s ease';
+            el.style.transform = '';
+            return;
+        }
+        _chessSelect(id, upSq);
+    });
+    if (promo) {
+        promo.addEventListener('click', function (e) {
+            var el = e.target;
+            while (el && el !== promo && !(el.getAttribute && el.getAttribute('data-promo'))) el = el.parentNode;
+            var p = el && el !== promo ? el.getAttribute('data-promo') : null;
+            var st = _chessState(id);
+            if (!p || !st || !st.pending) return;
+            var mv = st.pending;
+            st.pending = null;
+            _chessTryMove(id, mv.from, mv.to, p);
+        });
+    }
 }
 
-function _chessTryMove(id, from, to) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
+function _chessSay(id, text, color) {
     var msgEl = document.getElementById('chess-msg-' + id);
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.style.color = color || 'var(--text-muted)';
+}
+
+function _chessTryMove(id, from, to, promo) {
+    var st = _chessState(id);
+    if (!st || st.solved) return;
+    var puzzle = st.puzzle;
     var turn = puzzle.turn || 'w';
-    var pieces = wrap._chessPieces || puzzle.pieces;
-    var isCorrect = _chessIsMatingMove(pieces, turn, from, to);
-    // Still accept the authored solution if the light engine ever disagrees
-    if (!isCorrect && from === puzzle.solution.from && to === puzzle.solution.to) isCorrect = true;
-    if (isCorrect) {
-        wrap._chessPieces[to] = wrap._chessPieces[from];
-        delete wrap._chessPieces[from];
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        _chessRender(id);
-        var winGlyph = (turn === 'b') ? '\u265a' : '\u2654';
-        if (msgEl) { msgEl.textContent = winGlyph + ' Checkmate! +5 XP'; msgEl.style.color = '#22c55e'; }
-        setTimeout(function() { _flexMarkDone(id, function() { _flexCardSuccess(id); }); }, 600);
-    } else {
-        var legal = _chessLegalDests(pieces, from);
-        if (msgEl) {
-            msgEl.textContent = legal.indexOf(to) === -1 ? 'That move is not legal — try again!' : 'Not checkmate — try again!';
-            msgEl.style.color = '#ef4444';
-        }
-        wrap._chessPieces = Object.assign({}, puzzle.pieces);
-        wrap._chessSelected = null;
-        wrap._chessLegal = null;
-        var board = document.getElementById('chess-board-' + id);
-        if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function() { board.style.animation = ''; }, 400); }
-        setTimeout(function() {
-            _chessRender(id);
-            if (msgEl) { msgEl.textContent = puzzle.hint ? 'Hint: ' + puzzle.hint : 'Find the checkmate in one move.'; msgEl.style.color = 'var(--text-muted)'; }
-        }, 450);
+    var legal = ChessFlex.findMove(puzzle, from, to, promo);
+    var isCorrect = !!legal && ChessFlex.isMatingMove(puzzle, from, to, promo);
+    var pos = ChessFlex.positionOf(puzzle);
+    if (legal) {
+        st.pieces = ChessFlex.apply(pos, legal).pieces;
+        st.last = { from: from, to: to };
     }
+    st.selected = null;
+    st.legal = [];
+    if (isCorrect) {
+        st.solved = true;
+        st.hint = null;
+        _chessRender(id);
+        _chessSay(id, (turn === 'b' ? '\u265a\ufe0e' : '\u2654\ufe0e') + ' Checkmate! +5 XP', '#22c55e');
+        var claim = { chessMove: { puzzleId: puzzle.id, from: from, to: to, promo: promo ? String(promo).toLowerCase() : '' } };
+        setTimeout(function () { _flexMarkDone(id, function () { _flexCardSuccess(id); }, claim); }, 900);
+        return;
+    }
+    st.misses++;
+    st.busy = true;
+    _chessRender(id);
+    var check = legal && ChessFlex.inCheck(ChessFlex.apply(pos, legal), turn === 'w' ? 'b' : 'w');
+    _chessSay(id, !legal ? 'That move is not legal. Try again!' : (check ? 'Check, but the king can escape. Try again!' : 'Not checkmate. Try again!'), '#ef4444');
+    var board = document.getElementById('chess-board-' + id);
+    if (board) { board.style.animation = 'flexShake 0.4s'; setTimeout(function () { board.style.animation = ''; }, 400); }
+    setTimeout(function () {
+        st.busy = false;
+        st.pieces = Object.assign({}, puzzle.pieces);
+        st.last = null;
+        // After two misses, outline the piece that delivers mate.
+        if (st.misses >= 2) {
+            var mates = ChessFlex.matingMoves(puzzle);
+            if (mates.length) st.hint = mates[0].from;
+        }
+        _chessRender(id);
+        _chessSay(id, st.hint ? 'Hint: the outlined piece gives checkmate.' : 'Look for a check that leaves the king no escape.', 'var(--text-muted)');
+    }, 900);
 }
 
 function _chessToggleFlip(id) {
-    var wrap = document.getElementById('chess-wrap-' + id);
-    if (!wrap) return;
-    wrap._chessFlip = !(wrap._chessFlip === true);
-    wrap._chessSelected = null;
-    wrap._chessLegal = null;
+    var st = _chessState(id);
+    if (!st) return;
+    st.flip = !st.flip;
+    st.selected = null;
+    st.legal = [];
     _chessRender(id);
 }
 
 function _chessStart(id) {
     var wrap = document.getElementById('chess-wrap-' + id);
     if (!wrap) return;
-    var puzzle = _chessDailyPuzzle(id);
-    wrap._chessPieces = Object.assign({}, puzzle.pieces);
-    wrap._chessSelected = null;
+    wrap._chess = null;
+    var st = _chessState(id);
     _chessRender(id);
-    var msgEl = document.getElementById('chess-msg-' + id);
-    // hint shown only after wrong move, not on load
+    _chessSay(id, (st.puzzle.turn === 'b' ? 'Black' : 'White') + ' to move. Find checkmate in one.', 'var(--text-muted)');
 }
 
 function _flexWireInteractions() {
@@ -9920,7 +10793,9 @@ window._showPinnedBadgeSelector = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'pinnedBadgeSelectorOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var currentPinned = typeof currentUser !== 'undefined' && currentUser ? (currentUser.pinnedBadgeId || '') : '';
@@ -9977,7 +10852,9 @@ window._showChatFlairPicker = function() {
 
     var overlay = document.createElement('div');
     overlay.id = 'chatFlairPickerOverlay';
-    overlay.style.cssText = 'position:fixed;inset:0;z-index:490000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+    // Settings can open this picker, so it has to sit above Settings.
+    var pickerZ = (typeof window._bqAboveModalsZ === 'function') ? window._bqAboveModalsZ(2100010) : 2100010;
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:' + pickerZ + ';background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.onclick = function(e) { if (e.target === overlay) overlay.remove(); };
 
     var gridHtml = '<div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:16px 0;">';

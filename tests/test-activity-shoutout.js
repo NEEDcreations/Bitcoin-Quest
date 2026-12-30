@@ -289,6 +289,38 @@ test('slurs, spam, and scam titles are not announced', function() {
     assert.strictEqual(ok.post, true);
 });
 
+test('N22: a seed phrase or a locked author is not shouted out', function() {
+    const phrase = 'abandon ability able about above absent absorb abstract absurd abuse access accident';
+    const seeded = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem({ title: phrase }), user: user(),
+    });
+    assert.strictEqual(seeded.post, false);
+    assert.strictEqual(seeded.reason, 'seed');
+    assert.ok(!seeded.text || String(seeded.text).indexOf('abandon') === -1);
+    const flagged = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem({ seedBlocked: true, title: 'A normal title' }), user: user(),
+    });
+    assert.strictEqual(flagged.reason, 'seed');
+    const locked = planActivityShoutout({
+        kind: 'forum', id: 'post1', uid: 'uid_phil',
+        item: forumItem(), user: user(), accountLocked: true,
+    });
+    assert.strictEqual(locked.reason, 'locked');
+    const listing = planActivityShoutout({
+        kind: 'marketplace', id: 'list1', uid: 'uid_phil',
+        item: listingItem({ title: phrase }), user: user(),
+    });
+    assert.strictEqual(listing.post, false);
+    assert.strictEqual(listing.reason, 'seed');
+    const listingLock = planActivityShoutout({
+        kind: 'marketplace', id: 'list1', uid: 'uid_phil',
+        item: listingItem({ seedBlocked: true }), user: user(),
+    });
+    assert.strictEqual(listingLock.reason, 'seed');
+});
+
 test('replies, hidden listings, and banned accounts are skipped', function() {
     assert.strictEqual(planActivityShoutout({
         kind: 'forum', id: 'post1', uid: 'uid_phil',

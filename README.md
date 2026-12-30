@@ -40,8 +40,8 @@ Install Node.js 22 (the Functions runtime and the dev workflow both use 22) and 
 git clone https://github.com/NEEDcreations/Bitcoin_Education_Archive.git
 cd Bitcoin_Education_Archive
 git config core.hooksPath githooks
-npm ci --prefix functions
-npm ci --prefix tests/rules
+npm ci --ignore-scripts --prefix functions
+npm ci --ignore-scripts --prefix tests/rules
 node tests/test-syntax.js
 ```
 
@@ -56,6 +56,8 @@ To click through the UI, serve the repo root with any static file server. That p
 `bash build.sh` rebuilds `bundle.js` after you edit a bundled source. It expects `terser` on your PATH. If minification fails, the script keeps an unminified bundle. Files `build.sh` concatenates:
 
 `channel_index.js`, `utils.js`, `raid-hp.js`, `badges.catalog.js`, `badge-search.js`, `badges.js`, `tickets.js`, `engagement.js`, `nacho-live.js`, `nacho.js`, `nacho-engage.js`, `nacho-closet.js`, `forum.js`, `marketplace.js`, `messaging.js`, `features.js`, `mobile-ux.js`, `bitcoin-dashboard.js`, `usermap.js`, `app.js`, `topic-discussions.js`, `ux-patches.js`, `quest-defer.js`.
+
+`irl-sync.js` is built from `irl-sync.js.src`, outside the bundle: `terser irl-sync.js.src --format quote_style=3 | sed -z 's/\n$//' > irl-sync.js`. `tests/test-irl-sync-source.js` checks that the two match.
 
 ## Project layout
 
