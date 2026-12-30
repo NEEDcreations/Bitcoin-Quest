@@ -883,10 +883,13 @@ test('wiring: the NWC pay call carries only the invoice; staging mock can add hi
     assert.ok(core.checkRouteFees(none, 4190).ok && core.routeHintFeeMsat(none, 4190000).paths === 0);
 });
 
-test('admin approve payout functions are not exported, so they cannot be redeployed', function () {
+test('admin approve payout: old Favor approve stays unexported; faction approve is exported only behind the step-up', function () {
     const idx = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
     assert.ok(!/exports\.adminApproveFavorPayout\b/.test(idx));
-    assert.ok(!/exports\.adminApproveFactionPayout\b/.test(idx));
+    const jobs = fs.readFileSync(path.join(root, 'functions/src/factionRaceJobs.js'), 'utf8');
+    const body = jobs.slice(jobs.indexOf('const adminApproveFactionPayout'), jobs.indexOf('return { onFactionTotalsWritten'));
+    assert.ok(/await stepUp\(data, context\);/.test(body));
+    assert.ok(/requireAdminStepUp\(sf\.stamp\(data, context\), 'adminApproveFactionPayout'\)/.test(jobs));
 });
 
 // ---------- Spam/Abuse #311 fixes ----------

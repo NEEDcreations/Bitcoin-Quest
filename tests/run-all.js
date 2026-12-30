@@ -19,6 +19,7 @@ const TESTS = [
     { name: 'Faction race balance', file: 'test-faction-balance.js' },
     { name: 'Private faction member counts', file: 'test-faction-members-private.js' },
     { name: 'Faction race prizes', file: 'test-faction-race-prizes.js' },
+    { name: 'Faction payout fresh admin step-up', file: 'test-faction-payout-stepup.js' },
     { name: 'Lightning fee', file: 'test-ln-fee.js' },
     { name: '5-tier badges', file: 'test-badge-tiers.js' },
     { name: 'Chess Flex (mate in one)', file: 'test-chess-flex.js' },

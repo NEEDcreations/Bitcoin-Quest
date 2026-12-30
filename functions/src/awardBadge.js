@@ -303,6 +303,8 @@ async function awardBadge(db, adminSdk, uid, rawBadgeId, opts) {
                 faction: faction,
                 pointsAdded: 1,
                 factionPoints: race.points,
+                // Which race these points belong to. Missing on older rows = race1.
+                raceId: require('./factionRacePrizes').raceIdOf(totals),
             });
             const totalsWrite = { lastUpdated: adminSdk.firestore.FieldValue.serverTimestamp() };
             totalsWrite[field] = Math.round(((Number(totals[field]) || 0) + race.points) * 100) / 100;
