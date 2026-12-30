@@ -35,8 +35,8 @@
     var NOTE_ID = 'bqLapsedWinback';
 
     var TITLE = 'Welcome back';
-    var BODY_BEFORE = 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
-    var BODY_AFTER = 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
+    var BODY_BEFORE = 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Players with a verified email can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
+    var BODY_AFTER = 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Players with a verified email can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.';
 
     var KIDS_AGE_BANDS = ['under13', 'minor', 'child', 'kids', 'kid'];
     var KIDS_LABELS = ['kids', 'kid', 'child', 'family-child', 'minor'];
@@ -404,7 +404,7 @@
             logTap('play');
             closeNote();
             try {
-                if (typeof window.openTodayQuest === 'function') window.openTodayQuest();
+                if (typeof window.openTodayQuest === 'function') window.openTodayQuest('quiz');
                 else if (typeof window.openDailyQuests === 'function') window.openDailyQuests();
             } catch (e) {}
         };

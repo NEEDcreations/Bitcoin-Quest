@@ -425,7 +425,7 @@ window.nachoPlaySound = function(type) {
     if (typeof canPlaySound === 'function' && !canPlaySound()) return;
     if (!nachoSoundEnabled) return;
     try {
-        var ctx = new (window.AudioContext || window.webkitAudioContext)();
+        var ctx = (typeof window.getSharedAudioContext === 'function' ? window.getSharedAudioContext() : (window._sharedAudioCtx && window._sharedAudioCtx.state !== 'closed' ? window._sharedAudioCtx : (window._sharedAudioCtx = new (window.AudioContext || window.webkitAudioContext)()))); if (!ctx) return; if (ctx.state !== 'running' && typeof ctx.resume === 'function') { var _rp = ctx.resume(); if (_rp && _rp.catch) _rp.catch(function(){}); }
         var osc = ctx.createOscillator();
         var gain = ctx.createGain();
         osc.connect(gain);

@@ -138,10 +138,16 @@ test('after Jan 3, launch not live: one showing not used up, later shown once la
     const iOwn = src.indexOf('ownsVisit = true;');
     assert.ok(iShow > 0 && iMark > iShow && iOwn > iShow, 'markSeen and ownsVisit come after the show check');
 });
+test('"Play today\'s quest" opens the quiz tab, even before quests.js has loaded', () => {
+    const SRC = fs.readFileSync(path.join(__dirname, '..', 'lapsed-winback.js'), 'utf8');
+    assert.ok(SRC.includes("window.openTodayQuest('quiz')"));
+    assert.ok(!SRC.includes('window.openTodayQuest()'));
+});
+
 test('copy matches the spec', () => {
     assert.strictEqual(w.TITLE, 'Welcome back');
-    assert.strictEqual(w.BODY_BEFORE, 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
-    assert.strictEqual(w.BODY_AFTER, 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Anyone can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
+    assert.strictEqual(w.BODY_BEFORE, 'Your XP, badges and progress are saved. Citadel Spark opens January 3, when you can start collecting Citadel parts. Players with a verified email can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
+    assert.strictEqual(w.BODY_AFTER, 'Your XP, badges and progress are saved. Citadel Spark is open. Start collecting Citadel parts. Players with a verified email can collect the basic parts. Premium unlocks the bigger ones. Most parts take OrangeTix earned through real play. Building opens later.');
 });
 
 test('once only: seen on this device', () => {
