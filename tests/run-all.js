@@ -301,6 +301,8 @@ const TESTS = [
     { name: 'Kill switch rules (offline writes)', file: 'rules/kill-switch-rules.js' },
     { name: 'SF block-claim rules', file: 'rules/sf-block-claims-rules.js' },
     { name: 'Raid bosses', file: 'test-raid-boss.js' },
+    { name: 'Report mail', file: 'test-report-mail.js' },
+    { name: 'Report rules', file: 'rules/report-rules.js' },
     { name: 'Certification bonus', file: 'test-cert-bonus.js' },
     { name: 'Scholar exam draw', file: 'test-scholar-draw.js' },
     { name: 'Scholar answer key stays off the client', file: 'test-scholar-answer-key.js' },
