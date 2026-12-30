@@ -14,6 +14,124 @@ var MAX_MSGS_DISPLAY = 100; // Fetch from Firestore
 // Telegram forwarding is the server onCreate mirror. The client does not post.
 var CHAT_INITIAL_SHOW = 20; // Render initially (reduced to save Firestore reads)
 var CHAT_LOAD_MORE_COUNT = 20; // Per "load more" batch
+// ---- Chat scroll helpers: keep loaded history, never move someone who is reading ----
+var CHAT_STICK_PX = 80; // this close to the bottom counts as "at the newest message"
+
+function chatMsgTime(m) {
+    if (!m || m.ts == null) return 0;
+    if (typeof m.ts.toMillis === 'function') return m.ts.toMillis();
+    var t = typeof m.ts === 'number' ? m.ts : new Date(m.ts).getTime();
+    return isNaN(t) ? 0 : t;
+}
+
+function chatNearBottom(el) {
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= CHAT_STICK_PX;
+}
+
+// The live window is the truth from its oldest message onward. Older messages the
+// reader loaded are kept in front of it. Order is never re-sorted: a message that was
+// just sent has no server time yet and Firestore already puts it last.
+// No shared message means there is a gap between the two (or a fresh start), so only
+// the live window is used and earlier pages load again on demand.
+function chatMergeLiveSnapshot(existing, incoming) {
+    var ids = {}, oldest = Infinity, overlap = false, kept = [], i, t;
+    for (i = 0; i < incoming.length; i++) {
+        ids[incoming[i]._id] = true;
+        t = chatMsgTime(incoming[i]);
+        if (t && t < oldest) oldest = t;
+    }
+    for (i = 0; i < existing.length; i++) {
+        if (ids[existing[i]._id]) { overlap = true; continue; }
+        t = chatMsgTime(existing[i]);
+        if (t && t < oldest) kept.push(existing[i]);
+    }
+    if (!overlap) return { msgs: incoming, reset: true };
+    return { msgs: kept.concat(incoming), reset: false };
+}
+
+function chatApplyLiveWindow(incoming, fresh) {
+    var prev = fresh ? [] : (window._chatAllMsgs || []);
+    var next = chatMergeLiveSnapshot(prev, incoming);
+    var msgs = next.msgs;
+    if (next.reset) {
+        window._chatShowCount = 0;
+        window._chatReachedBeginning = false;
+    } else if (window._chatShowCount > CHAT_INITIAL_SHOW) {
+        window._chatShowCount += Math.max(0, msgs.length - prev.length);
+    } else if (msgs.length > CHAT_INITIAL_SHOW) {
+        // Nobody loaded history, so stay at the small window.
+        msgs = msgs.slice(-CHAT_INITIAL_SHOW);
+        window._chatReachedBeginning = false;
+    }
+    renderChatMessages(msgs);
+}
+
+// Where each message on screen sits, so the same one can be put back after a rebuild.
+function chatReadAnchor(el) {
+    var box = el.getBoundingClientRect();
+    var rows = el.querySelectorAll('[data-msg-id]');
+    var out = [];
+    for (var i = 0; i < rows.length; i++) {
+        var r = rows[i].getBoundingClientRect();
+        if (r.bottom <= box.top) continue;
+        if (r.top >= box.bottom) break;
+        out.push({ id: rows[i].getAttribute('data-msg-id'), top: r.top - box.top });
+    }
+    return out;
+}
+
+function chatSetScroll(el, top) {
+    el._applyingScroll = true;
+    el.scrollTop = top;
+    var tick = (el._applyTick = (el._applyTick || 0) + 1);
+    var done = function() { if (el._applyTick === tick) el._applyingScroll = false; };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(done);
+    else setTimeout(done, 32);
+}
+
+function chatRestoreAnchor(el, anchor) {
+    var boxTop = el.getBoundingClientRect().top;
+    for (var i = 0; anchor && i < anchor.length; i++) {
+        var row = _gcFindMsgRow(el, anchor[i].id);
+        if (!row) continue;
+        chatSetScroll(el, el.scrollTop + (row.getBoundingClientRect().top - boxTop) - anchor[i].top);
+        return true;
+    }
+    return false;
+}
+
+function chatCountNewAtEnd(prevLastId, msgs) {
+    for (var i = msgs.length - 1; prevLastId && i >= 0; i--) {
+        if (msgs[i]._id === prevLastId) return msgs.length - 1 - i;
+    }
+    return 0;
+}
+
+function chatSetNewPill(el, count) {
+    el._newCount = count;
+    var pill = document.getElementById('chatNewMsgPill');
+    if (!pill) return;
+    pill.textContent = count > 1 ? count + ' new messages ↓' : 'New message ↓';
+    pill.style.display = count > 0 ? 'block' : 'none';
+}
+
+function chatStickToBottom(el) {
+    el._stick = true;
+    el._anchor = null;
+    chatSetScroll(el, el.scrollHeight);
+    chatSetNewPill(el, 0);
+}
+
+window._jumpToLatestChatMsgs = function() {
+    var el = document.getElementById('globalChatMessages');
+    if (el) chatStickToBottom(el);
+};
+
+function _chatNewMsgPillHtml() {
+    return '<button type="button" id="chatNewMsgPill" onclick="window._jumpToLatestChatMsgs()" style="display:none;position:absolute;left:50%;transform:translateX(-50%);bottom:8px;z-index:8;min-height:44px;padding:8px 16px;border:none;border-radius:22px;background:var(--accent);color:#fff;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;box-shadow:0 2px 8px rgba(0,0,0,0.35);white-space:nowrap;touch-action:manipulation;">New message ↓</button>';
+}
+// ---- Chat scroll helpers end ----
+
 var _chatUnsub = null;
 var _annUnsub = null; // announcements live listener
 
@@ -570,8 +688,11 @@ function renderGlobalChat() {
 
     content.innerHTML =
         _djNowPlayingSlotHtml() +
+        '<div id="globalChatScrollWrap" style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">' +
         '<div id="globalChatMessages" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:12px 16px;display:flex;flex-direction:column;gap:6px;min-height:0;">' +
             '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.75rem;">Loading chat...</div>' +
+        '</div>' +
+        _chatNewMsgPillHtml() +
         '</div>' +
         '<div style="flex-shrink:0;padding:10px 16px;border-top:1px solid var(--border);background:var(--bg-side);">' +
             (hasUsername ?
@@ -649,6 +770,7 @@ function startChatListener() {
     }
 
     window._chatShowCount = 0; // Reset on fresh load
+    var fresh = true; // the first snapshot replaces whatever an earlier listener left
     _startPinListener(); // start pin banner listener
     // Use orderBy('ts','asc') + limitToLast(N) so Firestore returns the N most recent
     // messages in chronological order (oldest first, newest last). This means:
@@ -667,7 +789,8 @@ function startChatListener() {
                 msgs.push(d);
             });
             // msgs is already oldest→newest — no reverse needed
-            renderChatMessages(msgs);
+            chatApplyLiveWindow(msgs, fresh);
+            fresh = false;
         }, function(err) {
             // Fallback: query without the isNachoAuto filter (index may not exist yet)
             console.warn('[CHAT] Filtered query failed, falling back:', err.message);
@@ -683,7 +806,8 @@ function startChatListener() {
                         if (!d.isNachoAuto) msgs.push(d);
                     });
                     // already oldest→newest
-                    renderChatMessages(msgs);
+                    chatApplyLiveWindow(msgs, fresh);
+                    fresh = false;
                 }, function(err2) {
                     console.error('[CHAT] Listener error:', err2);
                     var el = document.getElementById('globalChatMessages');
@@ -695,7 +819,7 @@ function startChatListener() {
 window._chatAllMsgs = [];
 window._chatShowCount = 0;
 
-function renderChatMessages(msgs) {
+function renderChatMessages(msgs, keepPlace) {
     var el = document.getElementById('globalChatMessages');
     if (!el) return;
     gcBindActions(el);
@@ -715,7 +839,13 @@ function renderChatMessages(msgs) {
 
     var myUid = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : null;
     var isAdmin = myUid && window._isAdminClaim === true;
-    var wasAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+    // Go to the newest message on first paint, when already there, or when the newest
+    // one was just sent from here. Anyone reading higher up stays where they are.
+    var last = msgs[msgs.length - 1];
+    var arrived = chatCountNewAtEnd(el._lastMsgId, msgs);
+    var stick = !keepPlace && (!el._userScrolled || chatNearBottom(el) || !!(arrived && myUid && last.uid === myUid));
+    var anchor = stick ? null : chatReadAnchor(el);
+    el._lastMsgId = last ? last._id : null;
 
     if (msgs.length === 0) {
         el.innerHTML = '<div style="text-align:center;padding:40px 20px;"><div style="font-size:2rem;margin-bottom:8px;">🌍</div><div style="color:var(--text-muted);font-size:0.85rem;">No messages yet. Be the first to say something!</div></div>';
@@ -856,19 +986,30 @@ function renderChatMessages(msgs) {
     attachFavorHashCtas(el, visibleMsgs);
     if (_savedBanner) el.insertBefore(_savedBanner, el.firstChild);
 
-    // Auto-scroll to bottom if user was near bottom
-    if (wasAtBottom) {
-        setTimeout(function() { el.scrollTop = el.scrollHeight; }, 50);
-    }
-    // Always scroll to bottom on first render (no user scroll yet)
-    if (!el._userScrolled) {
-        setTimeout(function() { el.scrollTop = el.scrollHeight; }, 100);
+    if (stick) {
+        chatStickToBottom(el);
+        // The panel can still be sliding in on first paint, so settle once more.
+        if (!el._userScrolled) setTimeout(function() { if (!el._userScrolled) chatStickToBottom(el); }, 100);
+    } else {
+        el._stick = false;
+        el._anchor = anchor;
+        chatRestoreAnchor(el, anchor);
+        if (arrived) chatSetNewPill(el, (el._newCount || 0) + arrived);
     }
     if (!el._scrollListenerAdded) {
         el._scrollListenerAdded = true;
         el._loadingMore = false;
+        // Pictures and GIFs get their height after the rebuild. Hold the same place.
+        el.addEventListener('load', function() {
+            if (el._stick) chatStickToBottom(el);
+            else if (el._anchor) chatRestoreAnchor(el, el._anchor);
+        }, true);
         el.addEventListener('scroll', function() {
+            if (el._applyingScroll) return;
             el._userScrolled = true;
+            el._anchor = null;
+            el._stick = chatNearBottom(el);
+            if (el._stick && el._newCount) chatSetNewPill(el, 0);
             // Auto-load earlier messages when scrolled near top
             if (el.scrollTop < 80 && !el._loadingMore && !window._chatReachedBeginning && typeof loadEarlierMessages === 'function') {
                 var btn = document.getElementById('chatLoadMore');
@@ -889,8 +1030,6 @@ window.loadEarlierMessages = function() {
     if (!window._chatAllMsgs || window._chatAllMsgs.length === 0) return Promise.resolve();
     var oldest = window._chatAllMsgs[0];
     if (!oldest || !oldest.ts) return Promise.resolve();
-    var el = document.getElementById('globalChatMessages');
-    var oldHeight = el ? el.scrollHeight : 0;
 
     // With asc ordering + limitToLast, "earlier" messages are those BEFORE the oldest
     // we currently have. Use endBefore(oldest.ts) + limitToLast to page backward.
@@ -906,16 +1045,14 @@ window.loadEarlierMessages = function() {
                 older.push(d);
             });
             // snap is already oldest→newest — no reverse needed
+            // If a live update moved the start of the list while this loaded, this page no
+            // longer lines up with it. Load again from the new start instead.
+            var first = window._chatAllMsgs[0];
+            if (first && first._id !== oldest._id) return window.loadEarlierMessages();
             if (older.length > 0) {
                 window._chatAllMsgs = older.concat(window._chatAllMsgs);
                 window._chatShowCount = window._chatAllMsgs.length;
-                renderChatMessages(window._chatAllMsgs);
-                // Preserve scroll position
-                if (el) {
-                    setTimeout(function() {
-                        el.scrollTop = el.scrollHeight - oldHeight;
-                    }, 50);
-                }
+                renderChatMessages(window._chatAllMsgs, true); // same message stays on screen
             } else {
                 window._chatReachedBeginning = true;
                 if (btn) btn.innerHTML = '— Beginning of chat —';
@@ -2559,8 +2696,11 @@ function renderOverlayChat() {
 
     body.innerHTML = tabHtml +
         _djNowPlayingSlotHtml() +
+        '<div id="globalChatScrollWrap" style="position:relative;flex:1;min-height:0;display:flex;flex-direction:column;">' +
         '<div id="globalChatMessages" style="flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-height:0;">' +
             '<div style="text-align:center;padding:20px;color:var(--text-faint);font-size:0.75rem;">Loading chat...</div>' +
+        '</div>' +
+        _chatNewMsgPillHtml() +
         '</div>' +
         '<div style="flex-shrink:0;padding:8px 14px;border-top:1px solid var(--border);background:var(--bg-side);">' +
             (hasUsername ?

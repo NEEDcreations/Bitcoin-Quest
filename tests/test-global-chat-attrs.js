@@ -73,6 +73,7 @@ function load() {
         H.sliceBetween(SRC, 'var GC_ID_RE =', 'window._gcBindActions = gcBindActions;'),
         H.sliceFunction(SRC, 'function _gcSeedMask('),
         H.sliceFunction(SRC, 'function attachFavorHashCtas('),
+        H.sliceBetween(SRC, '// ---- Chat scroll helpers: keep', '// ---- Chat scroll helpers end ----'),
         H.sliceFunction(SRC, 'function renderChatMessages('),
         H.sliceFunction(SRC, 'function showDJBar('),
         H.sliceBetween(SRC, '// One tip hook for the DJ bar.', 'window._bqDJBarTipPending = null;\n}'),
