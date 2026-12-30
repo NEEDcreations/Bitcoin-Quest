@@ -3463,7 +3463,8 @@ window.beatsShowArtistPage = function(uid) {
             '</div>' : '') +
             // Action buttons
             '<div style="display:flex;gap:8px;margin-bottom:20px;">' +
-                ((u.lightningAddress || u.lightning) ? '<button data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsTipArtistFromPage(this.dataset.bqT1)" style="flex:1;padding:12px;background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#eab308;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">⚡ Tip Artist</button>' : '') +
+                // Player profiles never carry the address, so every artist with an account gets the button.
+                ((hasAppProfile ? !isOwner : (u.lightningAddress || u.lightning)) ? '<button data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsTipArtistFromPage(this.dataset.bqT1)" style="flex:1;padding:12px;background:rgba(234,179,8,0.1);border:1px solid rgba(234,179,8,0.3);color:#eab308;border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">⚡ Tip Artist</button>' : '') +
                 (isV4V && (ad.wavlakeUrl || ad.sourceUrl) ? '<a href="' + escapeHtml(sanitizeUrl(ad.wavlakeUrl || ad.sourceUrl || '')) + '" target="_blank" rel="noopener" style="flex:1;padding:12px;background:var(--card-bg);border:1px solid var(--border);color:var(--text);border-radius:10px;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px;">🌐 Artist Page</a>' : '') +
             '</div>' +
             // Discography — grouped by album, then singles

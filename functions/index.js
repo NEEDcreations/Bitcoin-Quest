@@ -6034,6 +6034,7 @@ exports.onUserDocCreated = onDocumentCreated('users/{uid}', async (event) => {
 // Synced by trigger on every user doc write.
 // Contains ONLY fields safe to expose to any signed-in user.
 // PII (email, known_ips, fingerprint, lightningAddress, nostr, etc.) is never copied.
+// Tips look the Lightning Address up on the server (src/tipService.js).
 // ============================================================
 const PUBLIC_PROFILE_FIELDS = [
     'username', 'username_lower', 'usernameMigratedFrom', 'displayName', 'profilePic', 'faction',
@@ -6050,8 +6051,6 @@ const PUBLIC_PROFILE_FIELDS = [
     'raidDamageAllTime', 'raidDamageThisMonth',
     'predictions', 'plebNumber',
     'lastSeen', 'isOnline', 'ghostMode',
-    'lightningAddress',   // display-only; tip button uses this
-    'lightning',           // alias saved by older clients; tip lookup checks both
     'created', 'createdAt',
     'earnedHidden',
     'peerCount', // peer network size (peers array stays server-only)
@@ -7725,7 +7724,7 @@ exports.searchUsers = functionsV1.https.onCall(async (data, context) => {
     const query = ((data.query || '').trim()).toLowerCase();
     if (!query || query.length < 2) return { users: [], hasMore: false };
 
-    const pageSize = parseInt(data.pageSize) || 10;
+    const pageSize = Math.min(50, Math.max(1, parseInt(data.pageSize) || 10));
     const afterRank = parseInt(data.afterRank) || 0;
 
     // ── Run both queries in parallel for speed ──────────────────────────────

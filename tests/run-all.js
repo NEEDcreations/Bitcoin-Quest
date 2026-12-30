@@ -26,6 +26,7 @@ const TESTS = [
     { name: 'Spark Citizen badges', file: 'test-spark-citizen.js' },
     { name: 'Explore the channel of the day', file: 'test-explore-topic.js' },
     { name: 'Nov 4 batch', file: 'test-nov4-batch.js' },
+    { name: 'Lightning Address privacy', file: 'test-lightning-privacy.js' },
     { name: 'Chat easter eggs', file: 'test-chat-easter-eggs.js' },
     { name: 'HTML Integrity', file: 'test-html-integrity.js' },
     { name: 'Ads gating and holdout', file: 'test-ads.js' },
