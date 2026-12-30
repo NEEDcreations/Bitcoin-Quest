@@ -67,9 +67,14 @@ async function onArticleReplyCreated(db, data, eventId) {
     return adjust(db, 'articles', data && data.articleId, 1, eventId);
 }
 
+async function onArticleReplyDeleted(db, data, eventId) {
+    return adjust(db, 'articles', data && data.articleId, -1, eventId);
+}
+
 module.exports = {
     isTopicCopy: isTopicCopy,
     onForumReplyCreated: onForumReplyCreated,
     onForumReplyDeleted: onForumReplyDeleted,
     onArticleReplyCreated: onArticleReplyCreated,
+    onArticleReplyDeleted: onArticleReplyDeleted,
 };
