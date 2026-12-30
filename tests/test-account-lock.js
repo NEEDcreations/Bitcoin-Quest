@@ -235,6 +235,18 @@ function noSeedAnywhere(store) {
         noSeedAnywhere(w.db.store);
     });
 
+    await test('guild chat seed: message removed, sender locked, incident filed', async function () {
+        const w = world({ seed: { 'guilds/gx1/messages/m1': { uid: 'bobUid0002', name: 'crewman_stencil', role: 'member', text: V24 } } });
+        const ref = w.db.collection('guilds').doc('gx1').collection('messages').doc('m1');
+        await w.server.handleMessage({ channel: 'guild_chat', ref: ref, data: w.db.store['guilds/gx1/messages/m1'], senderUid: 'bobUid0002', ids: ['gx1', 'm1'] });
+        assert.ok(!w.db.store['guilds/gx1/messages/m1'], 'deleted after the lock');
+        assert.ok(w.db.store['account_locks/bobUid0002']);
+        const inc = w.db.store['security_incidents/seed_guild_chat_gx1_m1'];
+        assert.ok(inc, 'incident row');
+        assert.strictEqual(inc.wordCount, 24);
+        noSeedAnywhere(w.db.store);
+    });
+
     await test('a reply quoting a real seed message locks the account that posted the reply, not the original author', async function () {
         const w = world({ dm: true, seed: {
             'global_chat/orig0001': { uid: 'bobUid0002', text: V12 },
@@ -1258,7 +1270,9 @@ function noSeedAnywhere(store) {
         // Push previews and the Telegram mirror never carry a seed phrase.
         assert.ok(/seedHit \? 'New message'/.test(src));
         // N7/N9: every guard trigger runs under the retry cutoff; the preview trigger passes both times.
-        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 15);
+        // 16 with the guild chat guard (onGuildChatSeedGuard, guilds/{guildId}/messages/{msgId}).
+        assert.strictEqual((src.match(/retry: true \}, _seedGuardRetry\(async \(event\) => \{/g) || []).length, 16);
+        assert.ok(/exports\.onGuildChatSeedGuard = onDocumentCreated\(\{ document: 'guilds\/\{guildId\}\/messages\/\{msgId\}', retry: true \}/.test(src));
         assert.ok(/latestMessageAtMs: latestMessageAtMs,\s+atMs: _seedGuardUpdateMs\(after\)/.test(src));
         assert.ok(/A possible seed phrase is never mirrored/.test(src));
     });
