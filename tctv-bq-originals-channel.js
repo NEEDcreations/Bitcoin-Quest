@@ -1,5 +1,5 @@
 // Timechain TV channel 22: BQ Originals. Premium only. Jan 3, 2027 rollout.
-// Plays the ch22 catalog (YouTube stand-ins now, Cloudflare Stream once streamUid is set).
+// Plays only Cloudflare Stream entries from the ch22 catalog (Phil, Dec 30, 2026).
 // Entitlement: the #322 users/{uid}.premium mirror (premium.active), or the admin claim.
 // Kid accounts and kid/classroom student seats get no access; the paying adult
 // on a Family or Classroom plan does (Phil, Dec 17, 2026).
@@ -9,7 +9,6 @@
     var STATION_ID = 'bq-originals';
     var STATION_NAME = 'BQ Originals';
     var STREAM_IFRAME_BASE = 'https://iframe.videodelivery.net/';
-    var YT_EMBED_BASE = 'https://www.youtube-nocookie.com/embed/';
     var POLL_MS = 1000;
     var pollTimer = null;
     var lastUnlocked = null;
@@ -207,8 +206,8 @@
 
     function asVideoFromCatalog(entry) {
         var cat = catalogApi();
-        var source = cat ? cat.playbackSource(entry) : (entry.streamUid ? 'stream' : (entry.youtubeId ? 'youtube' : ''));
-        var id = cat ? cat.playbackId(entry) : (entry.streamUid || entry.youtubeId || '');
+        var source = cat ? cat.playbackSource(entry) : (entry.streamUid ? 'stream' : '');
+        var id = entry.streamUid ? String(entry.streamUid) : '';
         var dur = Math.floor(Number(entry.durationSeconds != null ? entry.durationSeconds : entry.duration) || 0);
         return {
             id: String(id),
@@ -216,7 +215,7 @@
             title: entry.title ? String(entry.title) : STATION_NAME,
             duration: dur > 0 ? dur : 1,
             source: source,
-            youtubeId: entry.youtubeId ? String(entry.youtubeId) : '',
+            youtubeId: '',
             streamUid: entry.streamUid ? String(entry.streamUid) : '',
             captionsDefaultOff: !!entry.captionsDefaultOff,
             captionsVtt: entry.captionsVtt ? String(entry.captionsVtt) : '',
@@ -231,7 +230,11 @@
         if (cat && typeof cat.playable === 'function') {
             var list = cat.playable();
             var out = [];
-            for (var i = 0; i < list.length; i++) out.push(asVideoFromCatalog(list[i]));
+            for (var i = 0; i < list.length; i++) {
+                if (!list[i]) continue;
+                var v = asVideoFromCatalog(list[i]);
+                if (allowedInState(v)) out.push(v);
+            }
             return out;
         }
         var api = root._tctvOriginals;
@@ -244,11 +247,9 @@
     }
 
     // Kept as the public catalog-to-station mapper used by tests and fillCatalog.
-    // Premium-only (or unknown) state: only hosted (Stream) items are listed or played.
+    // Both access states list and play only hosted (Stream) items.
     function allowedInState(v) {
-        if (!v) return false;
-        if (accessOpen()) return true;
-        return v.source === 'stream';
+        return !!v && v.source === 'stream' && typeof v.streamUid === 'string' && !!v.streamUid.trim();
     }
 
     function originalsAsVideos() {
@@ -461,9 +462,8 @@
     }
 
     function remount(video) {
-        if (!video) return;
-        if (video.source === 'youtube') mountYoutube(video);
-        else mountOriginal(video);
+        if (!allowedInState(video)) return;
+        mountOriginal(video);
     }
 
     function attachFrame(video, iframe) {
@@ -484,6 +484,7 @@
     }
 
     function mountOriginal(video, offset) {
+        if (!allowedInState(video)) return;
         hideLock();
         hideEmpty();
         var wrap = videoWrap();
@@ -503,33 +504,10 @@
         }
     }
 
-    function mountYoutube(video) {
-        hideLock();
-        hideEmpty();
-        var wrap = videoWrap();
-        if (!wrap || !video || !video.id) return;
-        stopPlayback();
-        var iframe = document.createElement('iframe');
-        var id = video.youtubeId || video.id;
-        var cc = captionsEnabledFor(video) ? '1' : '0';
-        var origin = '';
-        try { origin = encodeURIComponent(root.location && root.location.origin ? root.location.origin : ''); } catch (e) {}
-        iframe.src = YT_EMBED_BASE + encodeURIComponent(id) +
-            '?autoplay=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&cc_load_policy=' + cc +
-            (origin ? '&origin=' + origin : '');
-        attachFrame(video, iframe);
-        playingVideo = video;
-        root._tctvCurrentSource = 'youtube';
-        root._tctvCurrentVideoId = id;
-        root._tctvYtPlayer = iframe;
-    }
-
     function mountVideo(video) {
-        if (!video) return;
         if (!allowedInState(video)) return;
         captionsOn = null;
-        if (video.source === 'youtube') mountYoutube(video);
-        else mountOriginal(video);
+        mountOriginal(video);
     }
 
     function maybeEnded(data) {
@@ -566,6 +544,12 @@
             return;
         }
         var video = nextShuffled(videos);
+        if (!allowedInState(video)) {
+            resetSession();
+            stopPlayback();
+            showEmpty();
+            return;
+        }
         mountVideo(video);
     }
 

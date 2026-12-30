@@ -1,5 +1,6 @@
 // Timechain TV channel 22 "BQ Originals" catalog.
 // streamUid is empty until Rufus uploads the file to Cloudflare Stream.
+// Channel 22 plays only Cloudflare Stream entries (Phil, Dec 30, 2026). Legacy YouTube ids remain only as metadata.
 // Cross and its clips CR-1..CR-3: music cleared (Phil, Dec 17, 2026).
 // Do not put YouTube ids in tctv-originals.js (that allowlist is Stream-only, for watch credit).
 (function (root) {
@@ -7,6 +8,96 @@
 
     // captionsVtt paths are relative to /home/box/shared/quest-tube/premium-channel/
     var ENTRIES = [
+        {
+            id: "bq-originals-01",
+            title: "What Bitcoin Is, and the Whitepaper",
+            durationSeconds: 635,
+            kind: "full",
+            sourceBot: "Timechain TV",
+            parentId: "",
+            parentTitle: "",
+            youtubeId: "",
+            streamUid: "",
+            captionsVtt: "",
+            captionsDefaultOff: false,
+            aspect: "16:9",
+            titleProvisional: false,
+            rightsPending: false,
+            publishedAt: "",
+            visibility: "unpublished"
+        },
+        {
+            id: "bq-originals-02",
+            title: "21 Million, and Why Bitcoin Only",
+            durationSeconds: 674,
+            kind: "full",
+            sourceBot: "Timechain TV",
+            parentId: "",
+            parentTitle: "",
+            youtubeId: "",
+            streamUid: "",
+            captionsVtt: "",
+            captionsDefaultOff: false,
+            aspect: "16:9",
+            titleProvisional: false,
+            rightsPending: false,
+            publishedAt: "",
+            visibility: "unpublished"
+        },
+        {
+            id: "bq-originals-03",
+            title: "Nodes Check the Rules; Mining Secures Them",
+            durationSeconds: 621,
+            kind: "full",
+            sourceBot: "Timechain TV",
+            parentId: "",
+            parentTitle: "",
+            youtubeId: "",
+            streamUid: "",
+            captionsVtt: "",
+            captionsDefaultOff: false,
+            aspect: "16:9",
+            titleProvisional: false,
+            rightsPending: false,
+            publishedAt: "",
+            visibility: "unpublished"
+        },
+        {
+            id: "bq-originals-04",
+            title: "Lightning, and How a Lightning Node Works",
+            durationSeconds: 634,
+            kind: "full",
+            sourceBot: "Timechain TV",
+            parentId: "",
+            parentTitle: "",
+            youtubeId: "",
+            streamUid: "",
+            captionsVtt: "",
+            captionsDefaultOff: false,
+            aspect: "16:9",
+            titleProvisional: false,
+            rightsPending: false,
+            publishedAt: "",
+            visibility: "unpublished"
+        },
+        {
+            id: "bq-originals-05",
+            title: "Hold Your Own Keys, and Privacy",
+            durationSeconds: 655,
+            kind: "full",
+            sourceBot: "Timechain TV",
+            parentId: "",
+            parentTitle: "",
+            youtubeId: "",
+            streamUid: "",
+            captionsVtt: "",
+            captionsDefaultOff: false,
+            aspect: "16:9",
+            titleProvisional: false,
+            rightsPending: false,
+            publishedAt: "",
+            visibility: "unpublished"
+        },
         {
             id: "start-here",
             title: "Bitcoin Quest Start Here: Your First Week Guide (XP, Sats, Tickets & More)",
@@ -641,16 +732,13 @@
 
     function playbackSource(entry) {
         if (!entry) return '';
-        if (entry.streamUid) return 'stream';
-        if (entry.youtubeId) return 'youtube';
+        if (!entry.rightsPending && typeof entry.streamUid === 'string' && entry.streamUid.trim()) return 'stream';
         return '';
     }
 
     function playbackId(entry) {
         if (!entry) return '';
-        if (entry.streamUid) return String(entry.streamUid);
-        if (entry.youtubeId) return String(entry.youtubeId);
-        return '';
+        return playbackSource(entry) === 'stream' ? entry.streamUid : '';
     }
 
     function isPlayable(entry) {

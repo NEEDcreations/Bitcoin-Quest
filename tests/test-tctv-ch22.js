@@ -245,8 +245,8 @@ test('deep links can resolve bq-originals as station 22', function () {
 
 test('sw.js is untouched (Rufus assigns SW versions) and the new scripts are loaded', function () {
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261217_ch22'));
-    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261217_ch22'));
+    assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_hosted'));
+    assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_hosted'));
     // Catalog loads before the channel script.
     assert.ok(html.indexOf('tctv-ch22-catalog.js') < html.indexOf('tctv-bq-originals-channel.js'));
     assert.ok(/const CACHE_NAME = 'btc-archive-v\d+'/.test(sw));
@@ -302,14 +302,80 @@ test('the entitlement helper matches utils.js isPremium() from #322', function (
 });
 
 
-test('the built-in catalog lists 21 clips with empty Stream placeholders and 9 playable YouTube fulls', function () {
+const EXPECTED_ORIGINALS = [
+    ['bq-originals-01', 'What Bitcoin Is, and the Whitepaper', 635],
+    ['bq-originals-02', '21 Million, and Why Bitcoin Only', 674],
+    ['bq-originals-03', 'Nodes Check the Rules; Mining Secures Them', 621],
+    ['bq-originals-04', 'Lightning, and How a Lightning Node Works', 634],
+    ['bq-originals-05', 'Hold Your Own Keys, and Privacy', 655]
+];
+
+function hostedFixture() {
+    // In-memory test ids only; the shipped catalog gets real ids after upload.
+    const cat = loadCatalog();
+    EXPECTED_ORIGINALS.forEach(function (row, i) {
+        const e = cat.ENTRIES.find(function (x) { return x.id === row[0]; });
+        if (!e.streamUid) e.streamUid = 'test-stream-original-' + (i + 1);
+    });
+    return cat;
+}
+
+function channelDom() {
+    const nodes = {};
+    function make() {
+        return {
+            style: {}, children: [],
+            setAttribute: function () {}, getAttribute: function () { return null; },
+            removeAttribute: function () {}, addEventListener: function () {},
+            appendChild: function (c) {
+                c.parentNode = this;
+                this.children.push(c);
+                if (c.id) nodes[c.id] = c;
+                return c;
+            },
+            removeChild: function (c) {
+                this.children = this.children.filter(function (x) { return x !== c; });
+                if (nodes[c.id] === c) delete nodes[c.id];
+                c.parentNode = null;
+            }
+        };
+    }
+    nodes['tctv-video-container'] = make();
+    return {
+        nodes: nodes,
+        getElementById: function (id) { return nodes[id] || null; },
+        querySelector: function () { return null; },
+        querySelectorAll: function () { return []; },
+        createElement: make, addEventListener: function () {},
+        head: make(), body: make(), documentElement: make()
+    };
+}
+
+test('the five new Originals are listed with their titles and durations', function () {
+    const cat = loadCatalog();
+    const added = cat.list().filter(function (e) { return /^bq-originals-0[1-5]$/.test(e.id); });
+    assert.deepStrictEqual(Array.from(added, function (e) { return [e.id, e.title, e.durationSeconds]; }), EXPECTED_ORIGINALS);
+    added.forEach(function (e) {
+        assert.strictEqual(e.kind, 'full');
+        assert.strictEqual(e.youtubeId, '');
+        assert.strictEqual(e.rightsPending, false);
+        assert.strictEqual(e.aspect, '16:9');
+    });
+    // Until Cloudflare Stream is enabled none is uploaded. Once upload starts, all five are required.
+    const uploaded = added.filter(function (e) { return e.streamUid; });
+    assert.ok(uploaded.length === 0 || uploaded.length === 5, 'all five Originals must be uploaded together');
+    uploaded.forEach(function (e) { assert.match(e.streamUid, /^[a-f0-9]{32}$/); });
+    assert.strictEqual(new Set(uploaded.map(function (e) { return e.streamUid; })).size, uploaded.length);
+});
+
+test('the built-in catalog retains older entries and plays only hosted videos', function () {
     const cat = loadCatalog();
     const all = cat.list();
     const clips = all.filter(function (e) { return e.kind === 'clip'; });
     const fulls = all.filter(function (e) { return e.kind === 'full'; });
-    assert.strictEqual(all.length, 35);
+    assert.strictEqual(all.length, 40);
     assert.strictEqual(clips.length, 21);
-    assert.strictEqual(fulls.length, 14);
+    assert.strictEqual(fulls.length, 19);
     clips.forEach(function (c) {
         assert.strictEqual(c.streamUid, '', c.id + ' must wait for a Stream id');
         assert.strictEqual(c.youtubeId, '');
@@ -318,38 +384,69 @@ test('the built-in catalog lists 21 clips with empty Stream placeholders and 9 p
         assert.ok(c.captionsVtt.indexOf('clips/') === 0);
         assert.strictEqual(c.aspect, '9:16');
     });
-    const playable = cat.playable();
-    assert.strictEqual(playable.length, 9);
-    playable.forEach(function (e) {
-        assert.strictEqual(e.kind, 'full');
-        assert.ok(e.youtubeId);
-        assert.strictEqual(e.streamUid, '');
-        assert.strictEqual(cat.playbackSource(e), 'youtube');
-        assert.strictEqual(cat.playbackId(e), e.youtubeId);
+    assert.deepStrictEqual(Array.from(cat.playable(), function (e) { return e.id; }),
+        Array.from(all).filter(function (e) { return e.streamUid && !e.rightsPending; }).map(function (e) { return e.id; }));
+    cat.playable().forEach(function (e) {
+        assert.strictEqual(cat.playbackSource(e), 'stream');
+        assert.strictEqual(cat.playbackId(e), e.streamUid);
     });
+    all.filter(function (e) { return e.youtubeId && !e.streamUid; }).forEach(function (e) {
+        assert.strictEqual(cat.isPlayable(e), false, e.id);
+        assert.strictEqual(cat.playbackSource(e), '');
+        assert.strictEqual(cat.playbackId(e), '');
+    });
+    assert.strictEqual(cat.isPlayable({ streamUid: 'pending-stream', rightsPending: true }), false);
     const off = clips.filter(function (c) { return c.captionsDefaultOff; }).map(function (c) { return c.id; }).sort();
     assert.strictEqual(off.join(','), 'DR-1,ES-1,FT-1,SF-1,SH-1,SH-2,SH-3,YL-1');
     const pending = all.filter(function (e) { return e.rightsPending; }).map(function (e) { return e.id; }).sort();
     assert.strictEqual(pending.join(','), 'YL-1,yellow-style-meme-short');
 });
 
-test('the channel does not copy videos from the YouTube station catalog in timechain-tv.js', function () {
-    const cat = loadCatalog();
-    const ids = cat.playable().map(function (e) { return e.youtubeId; });
-    assert.ok(!ids.includes('feIzSQK8kiA'));
-    assert.ok(!ids.includes('hSlcy29ETjQ'));
-    assert.ok(!ids.includes('XwMiBkh_svE'));
-    const sb = loadApi({ currentUser: { premium: { active: true } }, loadCatalog: true });
+test('the channel plays five hosted Originals and never YouTube', function () {
+    const dom = channelDom();
+    const current = loadCatalog();
+    const api = current.playable().length ? current : hostedFixture();
+    const sb = loadApi({ currentUser: { premium: { active: true } }, catalogApi: api, document: dom });
     const videos = sb._tctvCh22.originalsAsVideos();
-    assert.strictEqual(videos.length, 9);
+    assert.strictEqual(videos.length, 5);
+    assert.deepStrictEqual(Array.from(videos, function (v) { return v.catalogId; }).sort(), EXPECTED_ORIGINALS.map(function (e) { return e[0]; }));
     videos.forEach(function (v) {
-        assert.strictEqual(v.source, 'youtube');
-        assert.ok(v.youtubeId);
+        assert.strictEqual(v.source, 'stream');
+        assert.strictEqual(v.id, v.streamUid);
+        assert.strictEqual(v.youtubeId, '');
+    });
+    const played = new Set();
+    for (let i = 0; i < 5; i++) {
+        sb._tctvCh22.onTune(null, null, false);
+        const src = dom.nodes['tctv-player'].src;
+        assert.ok(src.startsWith('https://iframe.videodelivery.net/'), src);
+        assert.ok(src.includes('defaultTextTrack=en'));
+        played.add(src);
+    }
+    assert.strictEqual(played.size, 5);
+    assert.ok(!/youtube(-nocookie)?\.com\/embed|mountYoutube|YT_EMBED_BASE/.test(ch22));
+});
+
+test('with no hosted entries the channel shows the coming soon card, including for a stale YouTube list', function () {
+    const cat = loadCatalog();
+    cat.ENTRIES.forEach(function (e) { e.streamUid = ''; });
+    const stale = cat.list().filter(function (e) { return e.youtubeId; }).map(function (e) {
+        return { id: e.youtubeId, source: 'youtube', youtubeId: e.youtubeId, streamUid: '' };
+    });
+    assert.ok(stale.length > 0);
+    [null, { videos: stale }].forEach(function (station) {
+        const dom = channelDom();
+        const sb = loadApi({ currentUser: { premium: { active: true } }, catalogApi: cat, document: dom });
+        assert.strictEqual(sb._tctvCh22.originalsAsVideos().length, 0);
+        sb._tctvCh22.onTune(station, null, false);
+        assert.strictEqual(dom.nodes['tctv-player'], undefined);
+        assert.strictEqual(dom.nodes['tctv-ch22-empty'].textContent, 'BQ Originals are coming soon.');
+        assert.strictEqual(dom.nodes['tctv-ch22-empty'].hidden, false);
     });
 });
 
 test('a fresh shuffle keeps every item and avoids an immediate repeat', function () {
-    const cat = loadCatalog();
+    const cat = hostedFixture();
     const items = cat.playable();
     const seenFirst = {};
     for (var n = 0; n < 40; n++) {

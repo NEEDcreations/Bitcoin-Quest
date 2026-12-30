@@ -150,14 +150,14 @@ async function atest(name, fn) {
         assert.ok(ids.every((s) => s === 'stream'), 'only hosted items: ' + ids.join(','));
     });
 
-    await atest('client open: a free viewer can watch, YouTube items are listed, channel is not marked Premium', async function () {
+    await atest('client open: a free viewer can watch only hosted items, channel is not marked Premium', async function () {
         const c = client({ answer: 'open' });
         await tick(); await tick();
         assert.deepStrictEqual(c.calls, ['tctvCh22Access']);
         assert.strictEqual(c.api.isUnlocked(), true);
         assert.strictEqual(c.api.onLockedChannel(), false);
         const sources = c.api.originalsAsVideos().map((v) => v.source).sort();
-        assert.strictEqual(sources.join(','), 'stream,youtube,youtube');
+        assert.strictEqual(sources.join(','), 'stream');
         assert.strictEqual(c.sb._stations[0].premium, false, 'station not marked Premium');
     });
 
@@ -192,11 +192,11 @@ async function atest(name, fn) {
         assert.strictEqual(free.api.isUnlocked(), false);
     });
 
-    await atest('client switching: open then premium drops YouTube items and locks a free viewer', async function () {
+    await atest('client switching: open then premium keeps hosted items and locks a free viewer', async function () {
         const c = client({ answer: 'open' });
         await tick(); await tick();
         assert.strictEqual(c.api.isUnlocked(), true);
-        assert.strictEqual(c.api.originalsAsVideos().length, 3);
+        assert.strictEqual(c.api.originalsAsVideos().length, 1);
         c.setAnswer('premium');
         assert.strictEqual(typeof c.api.refreshAccess, 'function');
         c.api.refreshAccess();
@@ -207,7 +207,7 @@ async function atest(name, fn) {
         c.api.refreshAccess();
         await tick(); await tick();
         assert.strictEqual(c.api.isUnlocked(), true, 'free viewer can watch after switch back to open');
-        assert.strictEqual(c.api.originalsAsVideos().length, 3);
+        assert.strictEqual(c.api.originalsAsVideos().length, 1);
     });
 
     await atest('client cannot set the state itself', async function () {
@@ -220,6 +220,17 @@ async function atest(name, fn) {
         assert.strictEqual(c.api.originalsAsVideos().filter((v) => v.source === 'youtube').length, 0);
         const src = read('tctv-bq-originals-channel.js');
         assert.ok(!/localStorage[^\n]*[Aa]ccess|location\.(search|hash)[^\n]*[Aa]ccess/.test(src), 'no client storage or URL override');
+    });
+
+    await atest('client open: stale YouTube videos never play when no hosted videos exist', async function () {
+        const c = client({ answer: 'open' });
+        await tick(); await tick();
+        c.sb._tctvCh22Catalog.playable = function () { return CATALOG.filter(function (e) { return !e.streamUid; }); };
+        c.api.onTune({ videos: [{ id: '2X-cUn5JuAk', source: 'youtube', youtubeId: '2X-cUn5JuAk', streamUid: '' }] }, null, false);
+        assert.strictEqual(c.api.isUnlocked(), true);
+        assert.strictEqual(c.api.originalsAsVideos().length, 0);
+        assert.strictEqual(c.nodes['tctv-player'], undefined);
+        assert.notStrictEqual(c.sb._tctvCurrentSource, 'youtube');
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
