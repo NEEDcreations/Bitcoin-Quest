@@ -3492,11 +3492,101 @@ test('Card-only launch: on the live project bitcoin stays closed even if setting
     }
 });
 
+
+test('Subscription event ordering: old active event after cancel is ignored, newer applies, duplicates idempotent', async function () {
+    const a = setup();
+    const out = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('u1'));
+    assert.strictEqual((await stripePost(a, completed(out.orderId, 'cs_ord_1'))).body.outcome, 'granted');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, true);
+
+    // 1. Newer cancel arrives at t=2000 -> autoRenew becomes false.
+    const cancelEv = {
+        id: 'evt_ord_cancel_2000',
+        type: 'customer.subscription.updated',
+        created: 2000,
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: true, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, cancelEv)).body.outcome, 'not_renewing');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').stripeSubEventAt, 2000);
+
+    // 2. Duplicate delivery of the same cancel event id is idempotent.
+    assert.strictEqual((await stripePost(a, cancelEv)).body.outcome, 'duplicate');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+
+    // 3. Older active event (created=1900 < 2000) arriving late is ignored; autoRenew stays false.
+    const oldActive = {
+        id: 'evt_ord_active_1900',
+        type: 'customer.subscription.updated',
+        created: 1900,
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: false, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, oldActive)).body.outcome, 'stale');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').stripeSubEventAt, 2000);
+    // Re-delivering the same stale event id is idempotent ('duplicate').
+    assert.strictEqual((await stripePost(a, oldActive)).body.outcome, 'duplicate');
+
+    // 4. Same-second tie (created=2000) trying to re-enable autoRenew after cancel is ignored.
+    const tiedActive = {
+        id: 'evt_ord_tied_active_2000',
+        type: 'customer.subscription.updated',
+        created: 2000,
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: false, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, tiedActive)).body.outcome, 'stale');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+
+    // 5. Missing timestamp after a watermarked event is ignored.
+    const noTsActive = {
+        id: 'evt_ord_nots',
+        type: 'customer.subscription.updated',
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: false, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, noTsActive)).body.outcome, 'stale');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+
+    // 6. Newer un-cancel event (created=2100 > 2000) applies and advances watermark.
+    const newerActive = {
+        id: 'evt_ord_active_2100',
+        type: 'customer.subscription.updated',
+        created: 2100,
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: false, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, newerActive)).body.outcome, 'renewing');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, true);
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').stripeSubEventAt, 2100);
+
+    // 7. Same-second tie (created=2100) that cancels/deletes DOES apply (fail-closed toward cancel).
+    const tiedCancel = {
+        id: 'evt_ord_tied_cancel_2100',
+        type: 'customer.subscription.deleted',
+        created: 2100,
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'canceled', metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, tiedCancel)).body.outcome, 'not_renewing');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').autoRenew, false);
+
+    // 8. Fallback to subscription.updated when event.created is omitted.
+    const updatedFallback = {
+        id: 'evt_ord_sub_updated_2200',
+        type: 'customer.subscription.updated',
+        livemode: false,
+        data: { object: { id: 'sub_1', status: 'active', cancel_at_period_end: false, updated: 2200, metadata: { orderId: out.orderId } } },
+    };
+    assert.strictEqual((await stripePost(a, updatedFallback)).body.outcome, 'renewing');
+    assert.strictEqual(a.db.store.get('premium_entitlements/u1').stripeSubEventAt, 2200);
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }
         catch (e) { failed++; console.log('❌ ' + t.name + ': ' + (e && e.stack || e)); }
     }
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
-    process.exit(failed ? 1 : 0);
-})();

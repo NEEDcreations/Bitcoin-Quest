@@ -2050,6 +2050,12 @@ function createPremiumHandlers(deps) {
 
         if (t === 'customer.subscription.updated' || t === 'customer.subscription.deleted') {
             const orderId = String((obj.metadata && obj.metadata.orderId) || '');
+            // Ordering timestamp (Unix seconds): prefer Stripe event.created, fall back to subscription.updated.
+            const rawCreated = Number(event && event.created);
+            const rawUpdated = Number(obj && obj.updated);
+            const eventTs = (Number.isFinite(rawCreated) && rawCreated > 0)
+                ? rawCreated
+                : ((Number.isFinite(rawUpdated) && rawUpdated > 0) ? rawUpdated : null);
             const outcome = await once(key, orderId || null, async function (tx, r) {
                 const o = r.order;
                 if (!o || o.provider !== 'stripe' || !r.entRef || (r.ent.stripeSubscriptionId && r.ent.stripeSubscriptionId !== obj.id)) return 'ignored';
@@ -2062,6 +2068,21 @@ function createPremiumHandlers(deps) {
                     return 'not_renewing';
                 }
                 const renewing = t !== 'customer.subscription.deleted' && obj.cancel_at_period_end !== true && (obj.status === 'active' || obj.status === 'trialing');
+                // Out-of-order protection scoped to this subscription id:
+                // - Older eventTs (< stored watermark): ignore ('stale') so an old active event after a cancel cannot re-enable autoRenew.
+                // - Same-second tie (=== stored watermark): fail closed toward cancel (ignore if already non-renewing and incoming would turn autoRenew on; allow cancel/delete).
+                // - Missing eventTs once a watermark exists: ignore ('stale') rather than clobbering timestamped state.
+                const sameSub = !r.ent.stripeSubEventSubId || r.ent.stripeSubEventSubId === obj.id;
+                const prevTs = sameSub ? (Number(r.ent.stripeSubEventAt) || 0) : 0;
+                if (prevTs > 0) {
+                    if (eventTs === null) return 'stale';
+                    if (eventTs < prevTs) return 'stale';
+                    if (eventTs === prevTs && r.ent.autoRenew === false && renewing) return 'stale';
+                }
+                if (eventTs !== null) {
+                    r.ent.stripeSubEventAt = eventTs;
+                    r.ent.stripeSubEventSubId = obj.id || null;
+                }
                 r.ent.autoRenew = renewing;
                 r.ent.stripeSubscriptionStatus = String(obj.status || '');
                 const owns = r.ent.stripeSubscriptionId === obj.id || (!!orderId && r.ent.subscriptionOrderId === orderId);
