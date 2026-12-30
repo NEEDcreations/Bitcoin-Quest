@@ -10290,6 +10290,8 @@ exports.claimPremiumAllowance = premiumFns.claimPremiumAllowance;
 exports.premiumStripeWebhook = premiumFns.premiumStripeWebhook;
 // Not exported where BTCPay is off (staging until its store exists).
 if (premiumFns.premiumBtcpayWebhook) exports.premiumBtcpayWebhook = premiumFns.premiumBtcpayWebhook;
+if (premiumFns.premiumBtcpayPoll) exports.premiumBtcpayPoll = premiumFns.premiumBtcpayPoll;
+if (premiumFns.checkPremiumBitcoinPayment) exports.checkPremiumBitcoinPayment = premiumFns.checkPremiumBitcoinPayment;
 exports.premiumExpirySweep = premiumFns.premiumExpirySweep;
 exports.adminRevokePremium = premiumFns.adminRevokePremium;
 

@@ -83,6 +83,9 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     onUserReferral: { id: 'fn-on-user-referral', extra: ['auth', 'fcm'] },
     payQualifiedReferrals: { id: 'fn-pay-qualified-referrals', extra: ['auth', 'fcm'] },
     premiumBtcpayWebhook: { id: 'fn-premium-btcpay-webhook', extra: [] },
+    // Bitcoin poll + buyer check: own accounts, same BTCPay secrets as checkout (Dec 30, 2026).
+    premiumBtcpayPoll: { id: 'fn-premium-btcpay-poll', extra: [] },
+    checkPremiumBitcoinPayment: { id: 'fn-premium-btc-check', extra: [] },
     premiumPublicCheckout: { id: 'fn-premium-public-checkout', extra: [] },
     premiumStripeWebhook: { id: 'fn-premium-stripe-webhook', extra: [] },
     prepareEmailChange: { id: 'fn-prepare-email-change', extra: ['auth'] },

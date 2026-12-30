@@ -100,6 +100,7 @@ const STRIPE_API = 'https://api.stripe.com';
 const STRIPE_TOLERANCE_SEC = 300;
 const STRIPE_CHECKOUT_MINUTES = 31; // Stripe minimum is 30, plus a 1-minute margin.
 const BTCPAY_INVOICE_MINUTES = 15;
+const BTCPAY_POLL_RUN_LIMIT = 50;
 const HOLD_GRACE_MS = 5 * 60 * 1000;
 const SUB_GRACE_MS = 3 * 24 * 3600 * 1000;
 const CARD_SUB_PREPAID_WINDOW_MS = 3 * 24 * 3600 * 1000;
@@ -1422,6 +1423,7 @@ function createPremiumHandlers(deps) {
         if (r.ent.autoRenew === true && r.ent.stripeSubscriptionId) {
             review(tx, 'founders_with_active_subscription', { orderId: orderId, uid: r.uid, stripeSubscriptionId: r.ent.stripeSubscriptionId }, r.nowMs);
         }
+        markPaidProof(r, providerRef);
         setStart(r, r.order);
         r.ent.founders = true;
         r.ent.foundersOrderId = orderId;
@@ -1431,7 +1433,16 @@ function createPremiumHandlers(deps) {
         return 'granted';
     }
 
+    // Paid-invoice proof, same fields the card invoice path writes
+    // (firstPaidInvoiceAtMs / firstPaidInvoiceId). Prepaid (bitcoin or one-time
+    // card) and Founders' grants are paid purchases, so they record it too.
+    function markPaidProof(r, providerRef) {
+        r.ent.firstPaidInvoiceAtMs = Number(r.ent.firstPaidInvoiceAtMs) || r.nowMs;
+        r.ent.firstPaidInvoiceId = r.ent.firstPaidInvoiceId || providerRef || null;
+    }
+
     function grantPrepaid(tx, r, orderId, providerRef, extraPatch) {
+        markPaidProof(r, providerRef);
         setStart(r, r.order);
         const from = Math.max(r.nowMs, Number(r.order.startsAtMs) || 0, Number(r.ent.prepaidUntilMs) || 0);
         r.ent.prepaidUntilMs = pricing.addMonths(from, Number(r.order.termMonths) || 0);
@@ -2324,29 +2335,23 @@ function createPremiumHandlers(deps) {
         }
     }
 
-    // ---- BTCPay webhook
-    async function handleBtcpayEvent(body) {
-        if (!body || typeof body.type !== 'string' || typeof body.invoiceId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(body.invoiceId)) {
-            return { status: 400, outcome: 'bad_event' };
-        }
-        const c = btcpayCfg();
-        if (body.storeId !== c.store) return { status: 400, outcome: 'wrong_store' };
-        const key = 'btcpay_' + body.invoiceId + '_' + body.type;
-        const t = body.type;
-
-        if (t === 'InvoiceSettled') {
-            const inv = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(body.invoiceId));
+    // Settles one BTCPay invoice after re-reading it (and how it was paid) from
+    // the BTCPay API. Shared by the signed webhook and the server-side poll, so
+    // both apply the same checks and the same once-only event marker.
+    async function confirmBtcpaySettlement(invoiceId) {
+        const key = 'btcpay_' + invoiceId + '_InvoiceSettled';
+            const inv = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(invoiceId));
             const orderId = String((inv && inv.metadata && inv.metadata.orderId) || '');
             // Lightning only: re-read how it was paid. Any payment on a
             // non-Lightning method (on-chain) goes to review, no grant.
-            const pms = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(body.invoiceId) + '/payment-methods');
+            const pms = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(invoiceId) + '/payment-methods');
             const offRail = nonLightningPayments(pms);
             const proof = lightningSettlement(pms);
             const testMode = mode() === 'test';
             const outcome = await once(key, orderId || null, async function (tx, r) {
                 const o = r.order;
-                if (!o || o.provider !== 'btcpay' || o.providerInvoiceId !== inv.id || inv.id !== body.invoiceId || !r.entRef) {
-                    review(tx, 'btcpay_unknown_order', { orderId: orderId || null, invoiceId: body.invoiceId }, r.nowMs);
+                if (!o || o.provider !== 'btcpay' || o.providerInvoiceId !== inv.id || inv.id !== invoiceId || !r.entRef) {
+                    review(tx, 'btcpay_unknown_order', { orderId: orderId || null, invoiceId: invoiceId }, r.nowMs);
                     return 'review';
                 }
                 if (o.status === 'paid') return 'already_paid';
@@ -2380,7 +2385,19 @@ function createPremiumHandlers(deps) {
                 return grantPrepaid(tx, r, orderId, inv.id, settleAudit);
             });
             return { status: 200, outcome: outcome };
+    }
+
+    // ---- BTCPay webhook
+    async function handleBtcpayEvent(body) {
+        if (!body || typeof body.type !== 'string' || typeof body.invoiceId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(body.invoiceId)) {
+            return { status: 400, outcome: 'bad_event' };
         }
+        const c = btcpayCfg();
+        if (body.storeId !== c.store) return { status: 400, outcome: 'wrong_store' };
+        const key = 'btcpay_' + body.invoiceId + '_' + body.type;
+        const t = body.type;
+
+        if (t === 'InvoiceSettled') return confirmBtcpaySettlement(body.invoiceId);
 
         if (t === 'InvoiceExpired' || t === 'InvoiceInvalid') {
             const orderId = String((body.metadata && body.metadata.orderId) || '');
@@ -2412,6 +2429,99 @@ function createPremiumHandlers(deps) {
             log('btcpay webhook error', { type: body && body.type, err: String(e && e.message || e) });
             res.status(500).send('retry');
         }
+    }
+
+    // ---- BTCPay poll (backup for missed or delayed webhooks; Dec 30, 2026)
+    // Home-hosted BTCPay can be down or lose a webhook delivery. The poll
+    // re-reads each open bitcoin order's invoice from the BTCPay API and runs
+    // the same settlement checks as the webhook. It never trusts the client.
+    const BTCPAY_POLL_MAX_AGE_MS = 48 * 3600000;
+    const BTCPAY_POLL_LIMIT = 50;
+
+    async function pollBtcpayOrder(orderId, o) {
+        const invoiceId = o.providerInvoiceId;
+        if (typeof invoiceId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(invoiceId)) return 'no_invoice';
+        const inv = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(invoiceId));
+        if (!inv || inv.id !== invoiceId) return 'not_found';
+        const st = String(inv.status || '');
+        if (st === 'Settled') {
+            const out = await confirmBtcpaySettlement(invoiceId);
+            return (out && out.outcome) || 'unknown';
+        }
+        if (st === 'Expired' || st === 'Invalid') {
+            if (o.status === 'pending') await releaseOrder(orderId, st === 'Expired' ? 'expired' : 'invalid', now());
+            return st.toLowerCase();
+        }
+        return 'waiting';
+    }
+
+    // A paid bitcoin order whose invoice BTCPay later marks Invalid goes to
+    // manual review. Premium is not removed automatically (bitcoin payments are
+    // final; an admin decides with adminRevokePremium).
+    async function reviewInvalidPaidBtcpay() {
+        const since = now() - 7 * 86400000;
+        const q = await db.collection(COL.orders).where('paidAtMs', '>=', since).limit(300).get();
+        let n = 0;
+        for (const d of q.docs) {
+            const o = d.data();
+            if (o.provider !== 'btcpay' || o.status !== 'paid' || o.invalidCheckedAtMs) continue;
+            if (typeof o.providerInvoiceId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(o.providerInvoiceId)) continue;
+            let inv;
+            try { inv = await btcpayRequest('GET', '/invoices/' + encodeURIComponent(o.providerInvoiceId)); } catch (e) { continue; }
+            if (inv && inv.status === 'Invalid') {
+                await db.runTransaction(async function (tx) {
+                    const cur = await tx.get(d.ref);
+                    if (!cur.exists || cur.data().status !== 'paid' || cur.data().invalidCheckedAtMs) return;
+                    review(tx, 'btcpay_paid_invoice_invalid', { orderId: d.id, uid: o.uid || null, invoiceId: o.providerInvoiceId }, now());
+                    tx.update(d.ref, { invalidCheckedAtMs: now(), reviewReason: 'btcpay_paid_invoice_invalid' });
+                });
+                n++;
+            }
+        }
+        return n;
+    }
+
+    async function reconcileBtcpayOrders(limit) {
+        if (btcpayOff(process.env)) return { skipped: 'btcpay_off' };
+        try { mode(); btcpayCfg(); } catch (e) { return { skipped: 'btcpay_config' }; }
+        const nowMs = now();
+        const q = await db.collection(COL.orders).where('createdAtMs', '>=', nowMs - BTCPAY_POLL_MAX_AGE_MS).limit(500).get();
+        const todo = q.docs.filter(function (d) {
+            const o = d.data();
+            return o.provider === 'btcpay' && (o.status === 'pending' || o.status === 'expired' || o.status === 'invalid') && typeof o.providerInvoiceId === 'string';
+        }).slice(0, limit || BTCPAY_POLL_LIMIT);
+        const outcomes = {};
+        for (const d of todo) {
+            let out;
+            try { out = await pollBtcpayOrder(d.id, d.data()); } catch (e) { out = 'error'; log('btcpay poll error', { orderId: d.id, err: String(e && e.message || e) }); }
+            outcomes[out] = (outcomes[out] || 0) + 1;
+        }
+        let invalidPaid = 0;
+        try { invalidPaid = await reviewInvalidPaidBtcpay(); } catch (e) { log('btcpay paid-invalid check error', { err: String(e && e.message || e) }); }
+        return { checked: todo.length, outcomes: outcomes, invalidPaid: invalidPaid };
+    }
+
+    // Signed-in buyer asks "did my bitcoin payment go through?" after returning
+    // from BTCPay. Input is only our orderId; the answer comes from BTCPay.
+    async function checkPremiumBitcoinPayment(data, context) {
+        const auth = requireUser(context);
+        mode();
+        if (btcpayOff(process.env)) throw fail('failed-precondition', 'Bitcoin checkout is not open yet.', 'lightning_closed');
+        const orderId = data && typeof data.orderId === 'string' && /^[A-Za-z0-9_-]{6,128}$/.test(data.orderId) ? data.orderId : null;
+        if (!orderId) throw fail('invalid-argument', 'orderId required', 'bad_order');
+        const snap = await ref(COL.orders, orderId).get();
+        const o = snap.exists ? snap.data() : null;
+        if (!o || o.provider !== 'btcpay' || o.uid !== auth.uid) throw fail('not-found', 'Order not found.', 'no_order');
+        let outcome = o.status;
+        if (o.status !== 'paid' && o.status !== 'review') {
+            try { outcome = await pollBtcpayOrder(orderId, o); } catch (e) {
+                log('btcpay check error', { orderId: orderId, err: String(e && e.message || e) });
+                outcome = 'unavailable';
+            }
+        }
+        const after = await ref(COL.orders, orderId).get();
+        const status = after.exists ? after.data().status : o.status;
+        return { orderId: orderId, status: status, paid: status === 'paid', outcome: outcome };
     }
 
     // ---- Billing portal
@@ -2786,6 +2896,8 @@ function createPremiumHandlers(deps) {
         btcpayWebhook: btcpayWebhook,
         handleStripeEvent: handleStripeEvent,
         handleBtcpayEvent: handleBtcpayEvent,
+        reconcileBtcpayOrders: reconcileBtcpayOrders,
+        checkPremiumBitcoinPayment: checkPremiumBitcoinPayment,
         releaseOrder: releaseOrder,
         sweepExpired: sweepExpired,
         adminRevokePremium: adminRevokePremium,
@@ -2871,6 +2983,20 @@ function bindPremium(functionsV1, deps) {
         secrets: [s.BTCPAY_API_KEY, s.BTCPAY_WEBHOOK_SECRET, s.BTCPAY_URL, s.BTCPAY_STORE_ID],
         serviceAccount: runtimeSa('premiumBtcpayWebhook'),
     }).https.onRequest(handlers.btcpayWebhook);
+    const premiumBtcpayPoll = !btcOn ? null : functionsV1.runWith({
+        timeoutSeconds: 300,
+        secrets: btc,
+        serviceAccount: runtimeSa('premiumBtcpayPoll'),
+    }).pubsub.schedule('every 5 minutes').timeZone('UTC').onRun(async function () {
+        const out = await handlers.reconcileBtcpayOrders(BTCPAY_POLL_RUN_LIMIT);
+        if (out && out.checked) console.warn('[premium] btcpay poll', out);
+    });
+    const checkPremiumBitcoinPayment = !btcOn ? null : functionsV1.runWith({
+        enforceAppCheck: true,
+        timeoutSeconds: 30,
+        secrets: btc,
+        serviceAccount: runtimeSa('checkPremiumBitcoinPayment'),
+    }).https.onCall(handlers.checkPremiumBitcoinPayment);
     // Admin-only (admin claim + fresh 2FA step-up). Not deployed until Phil OKs.
     const adminRevokePremium = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30 }).https.onCall(handlers.adminRevokePremium);
     const premiumExpirySweep = functionsV1.pubsub.schedule('every 60 minutes').timeZone('UTC').onRun(async function () {
@@ -2885,6 +3011,8 @@ function bindPremium(functionsV1, deps) {
         claimPremiumAllowance: claimPremiumAllowance,
         premiumStripeWebhook: premiumStripeWebhook,
         premiumBtcpayWebhook: btcOn ? premiumBtcpayWebhook : undefined,
+        premiumBtcpayPoll: btcOn ? premiumBtcpayPoll : undefined,
+        checkPremiumBitcoinPayment: btcOn ? checkPremiumBitcoinPayment : undefined,
         premiumExpirySweep: premiumExpirySweep,
         adminRevokePremium: adminRevokePremium,
     };

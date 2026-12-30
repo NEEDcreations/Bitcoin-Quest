@@ -3492,6 +3492,137 @@ test('Card-only launch: on the live project bitcoin stays closed even if setting
     }
 });
 
+// ---- Bitcoin poll, buyer check and paid-invoice proof (Dec 30, 2026, feat/premium-btc-1230)
+async function btcOrder(a, uid, plan) {
+    const o = await a.h.createPremiumCheckout(plan === 'months' ? { plan: 'months', rail: 'lightning', months: 1 } : { plan: plan || 'yearly', rail: 'lightning' }, ctx(uid || 'old'));
+    return { orderId: o.orderId, inv: a.db.store.get('premium_orders/' + o.orderId).providerInvoiceId };
+}
+
+test('BTC 1230: bitcoin prepaid grant records firstPaidInvoiceAtMs/Id like the card path', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    a.btcInvoices[b.inv].status = 'Settled';
+    assert.strictEqual((await btcPost(a, { type: 'InvoiceSettled', invoiceId: b.inv, storeId: 'StoreABC12345' })).body.outcome, 'granted');
+    const e = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(e.firstPaidInvoiceAtMs, T0);
+    assert.strictEqual(e.firstPaidInvoiceId, b.inv);
+    assert.strictEqual(a.db.store.get('users/old').premium.cardPaidProven, true);
+});
+
+test('BTC 1230: Founders bitcoin grant records the paid-invoice proof', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'founders');
+    a.btcInvoices[b.inv].status = 'Settled';
+    assert.strictEqual((await btcPost(a, { type: 'InvoiceSettled', invoiceId: b.inv, storeId: 'StoreABC12345' })).body.outcome, 'granted');
+    const e = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(e.founders, true);
+    assert.strictEqual(e.firstPaidInvoiceAtMs, T0);
+});
+
+test('BTC 1230: poll grants a settled invoice when the webhook never arrived, once only', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'yearly');
+    a.btcInvoices[b.inv].status = 'Settled';
+    const r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.outcomes.granted, 1, JSON.stringify(r1));
+    const e = a.db.store.get('premium_entitlements/old');
+    assert.strictEqual(e.prepaidUntilMs, pricing.addMonths(T0, 12));
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'paid');
+    const until = e.prepaidUntilMs;
+    // Late webhook for the same invoice: duplicate, no second grant.
+    assert.strictEqual((await btcPost(a, { type: 'InvoiceSettled', invoiceId: b.inv, storeId: 'StoreABC12345' })).body.outcome, 'duplicate');
+    await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(a.db.store.get('premium_entitlements/old').prepaidUntilMs, until);
+});
+
+test('BTC 1230: poll applies the webhook checks (no Lightning payment goes to review, nothing granted)', async function () {
+    const a = setup({ btcPms: { Inv00000001: [{ paymentMethodId: 'BTC-LN', amount: '0.0001', payments: [] }] } });
+    const b = await btcOrder(a, 'old', 'yearly');
+    a.btcInvoices[b.inv].status = 'Settled';
+    const r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.outcomes.review, 1, JSON.stringify(r1));
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'review');
+    assert.ok(!a.db.store.get('premium_entitlements/old'));
+});
+
+test('BTC 1230: poll releases an expired unpaid invoice and leaves a new one waiting', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'yearly');
+    let r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.outcomes.waiting, 1, JSON.stringify(r1));
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'pending');
+    a.btcInvoices[b.inv].status = 'Expired';
+    r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.outcomes.expired, 1, JSON.stringify(r1));
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'expired');
+    assert.ok(!a.db.store.get('premium_entitlements/old'));
+});
+
+test('BTC 1230: a settled invoice still grants after the order was released as expired (webhook lost)', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    await a.h.releaseOrder(b.orderId, 'expired', T0);
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'expired');
+    a.btcInvoices[b.inv].status = 'Settled';
+    const r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.outcomes.granted, 1, JSON.stringify(r1));
+    assert.strictEqual(a.db.store.get('premium_orders/' + b.orderId).status, 'paid');
+});
+
+test('BTC 1230: poll sends a paid bitcoin order whose invoice became Invalid to review, keeps Premium', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    a.btcInvoices[b.inv].status = 'Settled';
+    await btcPost(a, { type: 'InvoiceSettled', invoiceId: b.inv, storeId: 'StoreABC12345' });
+    a.btcInvoices[b.inv].status = 'Invalid';
+    const r1 = await a.h.reconcileBtcpayOrders();
+    assert.strictEqual(r1.invalidPaid, 1, JSON.stringify(r1));
+    const reviews = Array.from(a.db.store.entries()).filter(function (x) { return x[0].indexOf('premium_review/') === 0 && x[1].reason === 'btcpay_paid_invoice_invalid'; });
+    assert.strictEqual(reviews.length, 1);
+    assert.strictEqual(a.db.store.get('premium_entitlements/old').active, true);
+    assert.strictEqual((await a.h.reconcileBtcpayOrders()).invalidPaid, 0, 'review written once');
+});
+
+test('BTC 1230: buyer check re-reads BTCPay, only for the buyer\'s own bitcoin order', async function () {
+    const a = setup();
+    const b = await btcOrder(a, 'old', 'months');
+    let r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
+    assert.strictEqual(r.paid, false);
+    assert.strictEqual(r.outcome, 'waiting');
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('new')), 'no_order');
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, {}), 'signed_out');
+    await rejects(a.h.checkPremiumBitcoinPayment({ orderId: '../x' }, ctx('old')), 'bad_order');
+    // Client claiming payment changes nothing.
+    r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId, paid: true, status: 'Settled' }, ctx('old'));
+    assert.strictEqual(r.paid, false);
+    assert.ok(!a.db.store.get('premium_entitlements/old'));
+    a.btcInvoices[b.inv].status = 'Settled';
+    r = await a.h.checkPremiumBitcoinPayment({ orderId: b.orderId }, ctx('old'));
+    assert.strictEqual(r.paid, true);
+    assert.strictEqual(r.status, 'paid');
+});
+
+test('BTC 1230: poll and buyer check stay off while BTCPay is off (card-only launch)', async function () {
+    const prevP = process.env.GCLOUD_PROJECT;
+    const prevB = process.env.PREMIUM_BTCPAY;
+    try {
+        delete process.env.PREMIUM_BTCPAY;
+        process.env.GCLOUD_PROJECT = 'bitcoin-education-archive';
+        const a = setup({ projectId: 'bitcoin-education-archive', env: { STRIPE_SECRET_KEY: 'sk_' + 'live_' + 'z'.repeat(24) } });
+        assert.strictEqual((await a.h.reconcileBtcpayOrders()).skipped, 'btcpay_off');
+        const fv1 = require(require.resolve('firebase-functions/v1', { paths: [path.join(__dirname, '..', 'functions')] }));
+        const bound = premium.bindPremium(fv1, { db: {}, admin: {} });
+        assert.strictEqual(bound.premiumBtcpayPoll, undefined);
+        assert.strictEqual(bound.checkPremiumBitcoinPayment, undefined);
+        process.env.PREMIUM_BTCPAY = 'on';
+        const on = premium.bindPremium(fv1, { db: {}, admin: {} });
+        assert.ok(on.premiumBtcpayPoll && on.checkPremiumBitcoinPayment);
+    } finally {
+        if (prevP === undefined) delete process.env.GCLOUD_PROJECT; else process.env.GCLOUD_PROJECT = prevP;
+        if (prevB === undefined) delete process.env.PREMIUM_BTCPAY; else process.env.PREMIUM_BTCPAY = prevB;
+    }
+});
+
 (async function () {
     for (const t of queue) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }
