@@ -39,6 +39,9 @@ function maskId(id) {
 function snippet(text, max) {
     const s = String(text || '')
         .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]')
+        .replace(/\b(?:https?:\/\/|www\.)\S+/gi, '[link]')
+        .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|xyz|me|app|co|info|biz|quest|dev|gg|ly|to|link)\b(?:\/\S*)?/gi, '[link]')
+        .replace(/\+?\d[\d\s().-]{5,}\d/g, function (m) { return (m.replace(/\D/g, '').length >= 7) ? '[phone]' : m; })
         .replace(/[\u0000-\u001F]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
@@ -94,38 +97,122 @@ function buildAlertEmail(r, reportId) {
     };
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const PER_REPORTER_EMAILS_PER_DAY = 5;
+const GLOBAL_EMAILS_PER_HOUR = 20;
+const GLOBAL_DOC = '_global';
+
+function hourOf(ms) { return Math.floor(ms / HOUR_MS); }
+
+function buildDigestEmail(n, hour) {
+    const lines = [
+        n + ' more reports, see the queue.',
+        'Individual alert emails are paused for this hour because the alert limit was reached.',
+        'Admin queue: ' + ADMIN_QUEUE_LINK,
+    ];
+    return {
+        to: MAIL_TO,
+        subject: 'Report digest: ' + n + ' more reports',
+        text: lines.join('\n'),
+        html: '<div style="font-family:sans-serif">' + lines.map(function (l) { return '<p>' + escHtml(l) + '</p>'; }).join('') + '</div>',
+        hour: hour,
+    };
+}
+
 function createReportAlerts(deps) {
     const d = deps || {};
     const db = d.db;
     const sendMail = d.sendMail;
     const nowMs = typeof d.nowMs === 'function' ? d.nowMs : function () { return Date.now(); };
 
+    function dataOf(snap) { return snap && snap.exists ? (snap.data() || {}) : null; }
+
     // Returns { sent: true } or { sent: false, reason }.
+    // Caps: 5 alert emails per reporter per day and 20 per hour overall.
+    // Past a cap the report is counted for that hour's digest, and at most one
+    // digest email goes out per hour. Counters move in one transaction with
+    // the per-report marker. A failed send is recorded and not retried.
     async function onReportCreated(event) {
         const snap = event && event.data;
         if (!snap) return { sent: false, reason: 'no_data' };
         const reportId = String((event.params && event.params.reportId) || snap.id || '');
         if (!reportId || reportId.indexOf('/') !== -1) return { sent: false, reason: 'bad_id' };
         const r = (typeof snap.data === 'function' ? snap.data() : null) || {};
+        const reporter = typeof r.reporterUid === 'string' && r.reporterUid && r.reporterUid.indexOf('/') === -1 ? r.reporterUid : '_unknown';
         const stateRef = db.collection(STATE).doc(reportId);
-        let claimed = false;
+        const globalRef = db.collection(STATE).doc(GLOBAL_DOC);
+        const reporterRef = db.collection(STATE).doc('_reporter_' + reporter);
+        let plan = null;
         await db.runTransaction(async function (t) {
-            claimed = false;
+            plan = null;
             const st = await t.get(stateRef);
             if (st && st.exists) return;
-            t.set(stateRef, { status: 'claimed', atMs: nowMs() });
-            claimed = true;
+            const g = dataOf(await t.get(globalRef)) || {};
+            const rp = dataOf(await t.get(reporterRef)) || {};
+            const now = nowMs();
+            const hour = hourOf(now);
+            const sends = [];
+            const next = {
+                hour: hour,
+                hourCount: g.hour === hour && typeof g.hourCount === 'number' ? g.hourCount : 0,
+                digestHour: typeof g.digestHour === 'number' ? g.digestHour : null,
+                digestCount: typeof g.digestCount === 'number' ? g.digestCount : 0,
+                digestSent: g.digestSent === true,
+            };
+            // A digest left unsent from an earlier hour goes out once now.
+            if (next.digestHour !== null && next.digestHour < hour && next.digestCount > 0 && !next.digestSent) {
+                sends.push({ kind: 'digest', n: next.digestCount, hour: next.digestHour });
+                next.digestSent = true;
+            }
+            if (next.digestHour !== hour && !(next.digestHour !== null && next.digestHour > hour)) {
+                next.digestHour = hour;
+                next.digestCount = 0;
+                next.digestSent = false;
+            }
+            const dayStart = typeof rp.dayStartMs === 'number' ? rp.dayStartMs : now;
+            let dayCount = typeof rp.dayCount === 'number' ? rp.dayCount : 0;
+            let newDayStart = dayStart;
+            if (now - dayStart >= DAY_MS) { newDayStart = now; dayCount = 0; }
+            const allowed = dayCount < PER_REPORTER_EMAILS_PER_DAY && next.hourCount < GLOBAL_EMAILS_PER_HOUR;
+            let status = 'capped';
+            if (allowed) {
+                status = 'claimed';
+                next.hourCount += 1;
+                dayCount += 1;
+                sends.push({ kind: 'alert' });
+            } else if (next.digestHour === hour) {
+                next.digestCount += 1;
+                if (!next.digestSent) {
+                    next.digestSent = true;
+                    sends.push({ kind: 'digest', n: next.digestCount, hour: hour });
+                }
+            }
+            t.set(stateRef, { status: status, atMs: now });
+            t.set(globalRef, next);
+            t.set(reporterRef, { dayStartMs: newDayStart, dayCount: dayCount });
+            plan = { allowed: allowed, sends: sends };
         });
-        if (!claimed) return { sent: false, reason: 'duplicate' };
-        try {
-            await sendMail(buildAlertEmail(r, reportId));
-        } catch (e) {
-            try { await stateRef.set({ status: 'failed', atMs: nowMs() }); } catch (e2) { /* marker stays claimed */ }
-            console.error('[reportAlerts] alert mail failed');
-            return { sent: false, reason: 'send_failed' };
+        if (!plan) return { sent: false, reason: 'duplicate' };
+        let sentAlert = false;
+        let failed = false;
+        let digestSent = false;
+        for (let i = 0; i < plan.sends.length; i++) {
+            const job = plan.sends[i];
+            try {
+                await sendMail(job.kind === 'alert' ? buildAlertEmail(r, reportId) : buildDigestEmail(job.n, job.hour));
+                if (job.kind === 'alert') sentAlert = true; else digestSent = true;
+            } catch (e) {
+                failed = true;
+                console.error('[reportAlerts] alert mail failed');
+            }
         }
-        try { await stateRef.set({ status: 'sent', atMs: nowMs() }); } catch (e) { /* already sent */ }
-        return { sent: true };
+        if (plan.allowed) {
+            try { await stateRef.set({ status: failed && !sentAlert ? 'failed' : 'sent', atMs: nowMs() }); } catch (e) { /* already handled */ }
+        }
+        if (sentAlert) return { sent: true, digest: digestSent };
+        if (!plan.allowed) return { sent: false, reason: 'capped', digest: digestSent };
+        return { sent: false, reason: 'send_failed' };
     }
 
     return { onReportCreated: onReportCreated };
@@ -139,4 +226,7 @@ module.exports = {
     snippet: snippet,
     buildAlertEmail: buildAlertEmail,
     createReportAlerts: createReportAlerts,
+    buildDigestEmail: buildDigestEmail,
+    PER_REPORTER_EMAILS_PER_DAY: PER_REPORTER_EMAILS_PER_DAY,
+    GLOBAL_EMAILS_PER_HOUR: GLOBAL_EMAILS_PER_HOUR,
 };

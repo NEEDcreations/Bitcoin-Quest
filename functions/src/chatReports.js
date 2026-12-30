@@ -15,7 +15,10 @@
 
 const REPORT_REASONS = Object.freeze(['spam', 'scam', 'harassment', 'inappropriate', 'impersonation', 'cheating', 'other']);
 const REPORTS_PER_HOUR = 10;
+const REPORTS_PER_DAY = 10;
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const DEDUPE_MS = DAY_MS;
 const CONTEXT_MESSAGES = 25;
 const NOTE_MAX = 300;
 const SNIPPET_MAX = 80;
@@ -95,12 +98,34 @@ function cleanNote(raw) {
 function rateRef(db, uid) { return db.collection('rate_limits').doc('report_' + uid); }
 
 // Plan the rate charge from the row read inside the transaction.
+// Hourly window (10/hour) plus a daily window (10/day) on the same row.
 function planReportRate(cur, now) {
     let start = cur && typeof cur.windowStartMs === 'number' ? cur.windowStartMs : now;
     let count = cur && typeof cur.count === 'number' ? cur.count : 0;
     if (!cur || now - start >= HOUR_MS) { start = now; count = 0; }
-    if (count >= REPORTS_PER_HOUR) return { ok: false };
-    return { ok: true, windowStartMs: start, count: count + 1 };
+    let dayStart = cur && typeof cur.dayStartMs === 'number' ? cur.dayStartMs : now;
+    let dayCount = cur && typeof cur.dayCount === 'number' ? cur.dayCount : 0;
+    if (!cur || now - dayStart >= DAY_MS) { dayStart = now; dayCount = 0; }
+    if (count >= REPORTS_PER_HOUR || dayCount >= REPORTS_PER_DAY) return { ok: false };
+    return { ok: true, windowStartMs: start, count: count + 1, dayStartMs: dayStart, dayCount: dayCount + 1 };
+}
+
+// The rate row to write after a planned charge.
+function rateRow(plan, expireAt) {
+    return { windowStartMs: plan.windowStartMs, count: plan.count, dayStartMs: plan.dayStartMs, dayCount: plan.dayCount, expireAt: expireAt };
+}
+
+// One report per reporter and target (message, guild field or profile) per
+// 24 hours. The marker is server only.
+function dedupeRef(db, uid, target) {
+    const key = (String(uid) + '__' + String(target)).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 1200);
+    return db.collection('report_dedupe').doc(key);
+}
+function dedupeActive(cur, now) {
+    return !!(cur && typeof cur.atMs === 'number' && now - cur.atMs < DEDUPE_MS);
+}
+function dedupeRow(uid, now, expireAt) {
+    return { reporterUid: uid, atMs: now, expireAt: expireAt };
 }
 
 function contextOf(docs) {
@@ -139,6 +164,11 @@ function notification(report, reportId, stamp) {
 module.exports = {
     REPORT_REASONS: REPORT_REASONS,
     REPORTS_PER_HOUR: REPORTS_PER_HOUR,
+    REPORTS_PER_DAY: REPORTS_PER_DAY,
+    rateRow: rateRow,
+    dedupeRef: dedupeRef,
+    dedupeActive: dedupeActive,
+    dedupeRow: dedupeRow,
     CONTEXT_MESSAGES: CONTEXT_MESSAGES,
     SNIPPET_MAX: SNIPPET_MAX,
     MAIL_TO: MAIL_TO,

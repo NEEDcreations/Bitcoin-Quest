@@ -91,6 +91,67 @@ const TYPES = {
         assert.ok(mail.text.indexOf('abcdef123') === -1);
     });
 
+    await test('M1b flood: one reporter gets at most 5 alert emails a day, then one digest for the hour', async function () {
+        const m = memDb();
+        const sent = [];
+        let clock = Date.UTC(2027, 0, 4, 10, 5, 0);
+        const h = alerts.createReportAlerts({ db: m.db, nowMs: function () { return clock; }, sendMail: async function (msg) { sent.push(msg); } });
+        for (let i = 0; i < 40; i++) {
+            await h.onReportCreated(event('flood_' + i, Object.assign({}, TYPES.profile, { reportedUid: 'target' + i })));
+            clock += 1000;
+        }
+        const indiv = sent.filter(function (x) { return x.subject.indexOf('New report') === 0; });
+        const digest = sent.filter(function (x) { return x.subject.indexOf('Report digest') === 0; });
+        assert.strictEqual(indiv.length, 5, 'individual ' + indiv.length);
+        assert.strictEqual(digest.length, 1, 'digest ' + digest.length);
+        assert.ok(/more reports, see the queue/.test(digest[0].text));
+        assert.strictEqual(digest[0].to, 'info.603btc@gmail.com');
+        // Next hour: still capped for the day, one more digest at most.
+        clock += 60 * 60 * 1000;
+        for (let i = 0; i < 5; i++) await h.onReportCreated(event('flood_next_' + i, TYPES.profile));
+        assert.strictEqual(sent.filter(function (x) { return x.subject.indexOf('New report') === 0; }).length, 5);
+        assert.strictEqual(sent.filter(function (x) { return x.subject.indexOf('Report digest') === 0; }).length, 2);
+        // Next day: alerts resume.
+        clock += 24 * 60 * 60 * 1000;
+        await h.onReportCreated(event('flood_day2', TYPES.profile));
+        assert.strictEqual(sent.filter(function (x) { return x.subject.indexOf('New report') === 0; }).length, 6);
+    });
+
+    await test('M1b global cap: 20 alert emails an hour across reporters, then one digest', async function () {
+        const m = memDb();
+        const sent = [];
+        const clock = Date.UTC(2027, 0, 4, 12, 0, 0);
+        const h = alerts.createReportAlerts({ db: m.db, nowMs: function () { return clock; }, sendMail: async function (msg) { sent.push(msg); } });
+        for (let i = 0; i < 35; i++) {
+            await h.onReportCreated(event('glob_' + i, Object.assign({}, TYPES.faction_chat, { reporterUid: 'reporter_' + i })));
+        }
+        assert.strictEqual(sent.filter(function (x) { return x.subject.indexOf('New report') === 0; }).length, 20);
+        assert.strictEqual(sent.filter(function (x) { return x.subject.indexOf('Report digest') === 0; }).length, 1);
+        // A duplicate delivery of a capped report changes nothing.
+        await h.onReportCreated(event('glob_30', TYPES.faction_chat));
+        assert.strictEqual(sent.length, 21);
+    });
+
+    await test('M1b a failed digest send is not retried', async function () {
+        const m = memDb();
+        let calls = 0;
+        const clock = Date.UTC(2027, 0, 4, 12, 0, 0);
+        const h = alerts.createReportAlerts({ db: m.db, nowMs: function () { return clock; }, sendMail: async function (msg) {
+            calls++;
+            if (msg.subject.indexOf('Report digest') === 0) throw new Error('smtp down');
+        } });
+        for (let i = 0; i < 8; i++) await h.onReportCreated(event('fail_' + i, TYPES.profile));
+        assert.strictEqual(calls, 6);
+    });
+
+    await test('L4 snippet strips phone numbers and links as well as emails', function () {
+        const out = alerts.snippet('call 603-555-0142 or +1 (603) 555 0142 see https://evil.example/x www.bad.com bob@example.com');
+        assert.ok(out.indexOf('555') === -1, out);
+        assert.ok(out.indexOf('evil.example') === -1 && out.indexOf('bad.com') === -1, out);
+        assert.ok(out.indexOf('bob@example.com') === -1, out);
+        assert.ok(alerts.snippet('won 21 sats in 2026').indexOf('21 sats') !== -1);
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     if (failed) process.exit(1);
 })().catch(function (e) { console.error(e); process.exit(1); });

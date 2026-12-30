@@ -153,22 +153,38 @@ const BLOCKED_NAME_TEXT = "That guild name isn't available. Please pick another.
 // whole word only, so names like "Modern" stay allowed.
 const BLOCKED_GUILD_ANYWHERE = Object.freeze(['bitcoinquest', 'bitcoineducation', '603btc', 'needcreations'].map(foldName));
 const BLOCKED_GUILD_WORDS = Object.freeze(['mod', 'mods'].map(foldName));
+// Letters and digits only, before leet folding, so punctuation such as "!"
+// (which foldName reads as "i") cannot hide a blocked word: "mod!" -> "mod".
+function stripName(name) {
+    let s = String(name || '');
+    try { s = s.normalize('NFKD'); } catch (e) {}
+    return s.replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+}
 function isBlockedGuildName(name) {
     const s = String(name || '');
-    const folded = foldName(s);
-    for (let i = 0; i < BLOCKED_GUILD_ANYWHERE.length; i++) {
-        if (folded.indexOf(BLOCKED_GUILD_ANYWHERE[i]) !== -1) return true;
+    const stripped = stripName(s);
+    const forms = [foldName(s), foldName(stripped)];
+    for (let k = 0; k < forms.length; k++) {
+        const folded = forms[k];
+        for (let i = 0; i < BLOCKED_GUILD_ANYWHERE.length; i++) {
+            if (folded.indexOf(BLOCKED_GUILD_ANYWHERE[i]) !== -1) return true;
+        }
+        if (BLOCKED_GUILD_WORDS.indexOf(folded) !== -1) return true;
     }
     // Words split on spaces; punctuation inside a word is dropped, so
-    // "m.o.d" and "m-o-d" read as "mod".
-    const words = s.split(/\s+/);
-    for (let i = 0; i < words.length; i++) {
-        if (BLOCKED_GUILD_WORDS.indexOf(foldName(words[i])) !== -1) return true;
+    // "m.o.d" and "m-o-d" read as "mod". Checked on the raw name and on the
+    // punctuation-stripped name.
+    const lists = [s.split(/\s+/), stripped.split(/\s+/)];
+    for (let k = 0; k < lists.length; k++) {
+        const words = lists[k];
+        for (let i = 0; i < words.length; i++) {
+            if (BLOCKED_GUILD_WORDS.indexOf(foldName(words[i])) !== -1) return true;
+        }
+        // Single letters spaced out: "m o d".
+        const letters = words.filter(function (w) { return foldName(w).length === 1; }).map(foldName).join('');
+        if (letters && BLOCKED_GUILD_WORDS.indexOf(letters) !== -1) return true;
     }
-    // Single letters spaced out: "m o d".
-    const letters = words.filter(function (w) { return foldName(w).length === 1; }).map(foldName).join('');
-    if (letters && BLOCKED_GUILD_WORDS.indexOf(letters) !== -1) return true;
-    return BLOCKED_GUILD_WORDS.indexOf(folded) !== -1;
+    return false;
 }
 
 // Field validators. Each returns { ok, value, reason }.
@@ -305,6 +321,14 @@ function createGuildHandlers(deps) {
         if (token.admin === true) return true;
         if (STAGING_PROJECTS[projectId]) return true;
         return nowMs() >= LAUNCH_MS;
+    }
+
+    function requireSignedIn(context) {
+        if (!context || !context.auth || !context.auth.uid) throw fail('unauthenticated', 'Must be signed in.');
+        const token = context.auth.token || {};
+        const fb = token.firebase || {};
+        if (fb.sign_in_provider === 'anonymous') throw fail('permission-denied', 'Account required.');
+        return context.auth.uid;
     }
 
     function requireCaller(context) {
@@ -642,6 +666,7 @@ function createGuildHandlers(deps) {
             });
             t.update(g.ref, { hidden: true, name: HIDDEN_NAME, symbol: HIDDEN_SYMBOL, description: HIDDEN_DESC, updatedAt: stamp() });
             docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: HIDDEN_NAME, guildSymbol: HIDDEN_SYMBOL }); });
+            t.create(audit().doc(), { guildId: gid, faction: g.data.faction, uid: uid, role: 'admin', action: 'hide', at: stamp(), atMs: now });
         });
         return { ok: true };
     }
@@ -649,7 +674,9 @@ function createGuildHandlers(deps) {
     async function actUnhide(uid, data, context) {
         if (!isAdminCtx(context)) throw fail('permission-denied', 'Moderators only.');
         const gid = requireId(data.guildId, 'guild');
+        let nameKept = false;
         await db.runTransaction(async function (t) {
+            nameKept = false;
             const g = await readGuild(t, gid);
             assertActive(g);
             if (g.data.hidden !== true) return;
@@ -658,15 +685,75 @@ function createGuildHandlers(deps) {
             const inv = await t.get(invites().where('guildId', '==', gid).limit(MAX_INVITES_PER_GUILD + 1));
             const req = await t.get(requests().where('guildId', '==', gid).limit(MAX_REQUESTS_PER_GUILD + 1));
             const name = mod && typeof mod.name === 'string' ? mod.name : g.data.name;
+            const nameKey = (mod && mod.nameKey) || foldName(name);
             const symbol = mod && mod.symbol ? mod.symbol : g.data.symbol;
             const description = mod && typeof mod.description === 'string' ? mod.description : '';
-            t.update(g.ref, {
-                hidden: false, name: name, nameKey: (mod && mod.nameKey) || foldName(name), symbol: symbol, description: description, updatedAt: stamp(),
+            // The saved name may have been taken by another guild meanwhile.
+            const nameRef = names().doc(g.data.faction + '__' + nameKey);
+            const res = snapData(await t.get(nameRef));
+            nameKept = !!(res && res.guildId && res.guildId !== gid);
+            const now = nowMs();
+            if (nameKept) {
+                t.update(g.ref, {
+                    hidden: false, name: HIDDEN_NAME, nameKey: foldName(HIDDEN_NAME), symbol: symbol, description: description, updatedAt: stamp(),
+                });
+                docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: HIDDEN_NAME, guildSymbol: symbol }); });
+                // Keep the saved original so staff can rename it.
+                t.set(modRef, { guildId: gid, name: name, nameKey: nameKey, symbol: symbol, description: description, namePending: true }, { merge: true });
+            } else {
+                if (!res) t.set(nameRef, { guildId: gid, faction: g.data.faction, createdAt: stamp() });
+                t.update(g.ref, {
+                    hidden: false, name: name, nameKey: nameKey, symbol: symbol, description: description, updatedAt: stamp(),
+                });
+                docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: name, guildSymbol: symbol }); });
+                t.delete(modRef);
+            }
+            t.create(audit().doc(), {
+                guildId: gid, faction: g.data.faction, uid: uid, role: 'admin', action: 'unhide', nameKept: nameKept, at: stamp(), atMs: now,
             });
-            docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: name, guildSymbol: symbol }); });
-            t.delete(modRef);
         });
-        return { ok: true };
+        if (nameKept) {
+            return { ok: true, nameKept: true, message: 'Unhidden, but the saved name is now used by another guild. The placeholder name stays until the guild picks a new name.' };
+        }
+        return { ok: true, nameKept: false };
+    }
+
+    // Profile report. Written only by the server, with the shared per-player
+    // report limit (10/hour and 10/day) and one report per reporter and
+    // profile per 24 hours.
+    async function actReportProfile(uid, data) {
+        const target = typeof data.reportedUid === 'string' ? data.reportedUid.trim() : '';
+        if (!target || target.length > 128 || target.indexOf('/') !== -1) throw fail('invalid-argument', 'Invalid player.');
+        if (target === uid) throw fail('invalid-argument', 'You cannot report yourself.');
+        const reason = chatReports.cleanReason(data.reason, fail);
+        let reportId = '';
+        await db.runTransaction(async function (t) {
+            const userSnap = await t.get(db.collection('users').doc(uid));
+            const lockSnap = await t.get(db.collection('account_locks').doc(uid));
+            const targetSnap = await t.get(db.collection('users').doc(target));
+            const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const ddRef = chatReports.dedupeRef(db, uid, 'profile_' + target);
+            const ddSnap = await t.get(ddRef);
+            const u = snapData(userSnap);
+            const lock = snapData(lockSnap);
+            if (!u) throw fail('not-found', 'Account not found.');
+            if (u.banned === true || u.ban_reason) throw fail('permission-denied', 'This account cannot send reports.');
+            if (lock && lock.locked === true) throw fail('permission-denied', 'This account is locked. Contact support.');
+            const now = nowMs();
+            if (chatReports.dedupeActive(snapData(ddSnap), now)) throw fail('already-exists', 'Already reported');
+            const plan = chatReports.planReportRate(snapData(rateSnap), now);
+            if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            const tu = snapData(targetSnap) || {};
+            const ref = db.collection('reports').doc();
+            reportId = ref.id;
+            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
+            t.set(ddRef, chatReports.dedupeRow(uid, now, expireAt(now + 24 * 60 * 60 * 1000 + 60000)));
+            t.set(ref, chatReports.baseReport({
+                reportedUid: target, reportedName: safeUsername(tu),
+                reporterUid: uid, reporterName: safeUsername(u), reason: reason, note: chatReports.cleanNote(data.note),
+            }, now, stamp()));
+        });
+        return { reported: true, reportId: reportId };
     }
 
     // Report a guild's name, symbol or description: existing reports
@@ -685,13 +772,17 @@ function createGuildHandlers(deps) {
             if (g.data.faction !== String(c.user.faction || '')) throw fail('permission-denied', 'You can only report guilds in your faction.');
             const mod = g.data.hidden === true ? (snapData(await t.get(moderation().doc(gid))) || {}) : null;
             const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const ddRef = chatReports.dedupeRef(db, uid, 'guild_' + gid + '_' + field);
+            const ddSnap = await t.get(ddRef);
             const now = nowMs();
+            if (chatReports.dedupeActive(snapData(ddSnap), now)) throw fail('already-exists', 'Already reported');
             const plan = chatReports.planReportRate(snapData(rateSnap), now);
             if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            t.set(ddRef, chatReports.dedupeRow(uid, now, expireAt(now + 24 * 60 * 60 * 1000 + 60000)));
             const shown = mod || g.data;
             const ref = db.collection('reports').doc();
             reportId = ref.id;
-            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
             t.set(ref, chatReports.baseReport({
                 source: 'guild', guildId: gid, guildField: field, faction: String(g.data.faction || ''),
                 guildName: String(shown.name || ''), guildSymbol: String(shown.symbol || ''), guildDescription: String(shown.description || ''),
@@ -724,9 +815,13 @@ function createGuildHandlers(deps) {
             let ctx = [];
             try { ctx = chatReports.contextOf(docsOf(await t.get(msgs.orderBy('atMs', 'desc').limit(chatReports.CONTEXT_MESSAGES)))); } catch (e) { ctx = []; }
             const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const ddRef = chatReports.dedupeRef(db, uid, 'guildmsg_' + gid + '_' + mid);
+            const ddSnap = await t.get(ddRef);
             const now = nowMs();
+            if (chatReports.dedupeActive(snapData(ddSnap), now)) throw fail('already-exists', 'Already reported');
             const plan = chatReports.planReportRate(snapData(rateSnap), now);
             if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            t.set(ddRef, chatReports.dedupeRow(uid, now, expireAt(now + 24 * 60 * 60 * 1000 + 60000)));
             const ref = db.collection('reports').doc();
             reportId = ref.id;
             snippetText = typeof m.text === 'string' ? m.text : '';
@@ -737,7 +832,7 @@ function createGuildHandlers(deps) {
                 reporterUid: uid, reporterName: safeUsername(c.user), reason: reason, note: chatReports.cleanNote(data.note),
                 messageText: snippetText.slice(0, MSG_MAX), contextMessages: ctx, contextCount: ctx.length,
             }, now, stamp());
-            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(chatReports.rateRef(db, uid), chatReports.rateRow(plan, expireAt(Math.max(plan.windowStartMs + 60 * 60 * 1000, plan.dayStartMs + 24 * 60 * 60 * 1000) + 60000)));
             t.set(ref, saved);
             t.set(db.collection('admin_notifications').doc(), chatReports.notification(saved, ref.id, stamp()));
         });
@@ -766,6 +861,7 @@ function createGuildHandlers(deps) {
             const staff = role === ROLE_LEADER || role === ROLE_OFFICER;
             if (!own && !staff) throw fail('permission-denied', 'Only the Leader or an Officer can remove that message.');
             if (!own && m.role === 'admin') throw fail('permission-denied', 'Only an admin can remove that message.');
+            if (!own && role === ROLE_OFFICER && m.role === ROLE_LEADER) throw fail('permission-denied', 'Only the Leader can remove that message.');
             const copyRef = deletedCopies().doc(gid + '__' + mid);
             const exists = !!(await t.get(copyRef)).exists;
             const now = nowMs();
@@ -1259,6 +1355,7 @@ function createGuildHandlers(deps) {
         edit: actEdit,
         hide: function (uid, d, context) { return actHide(uid, d, context); },
         unhide: function (uid, d, context) { return actUnhide(uid, d, context); },
+        reportProfile: actReportProfile,
         reportGuild: actReportGuild,
         reportMessage: actReportMessage,
         deleteMessage: actDeleteMessage,
@@ -1278,6 +1375,13 @@ function createGuildHandlers(deps) {
     };
 
     async function guildAction(data, context) {
+        const body0 = data && typeof data === 'object' ? data : {};
+        if (body0.action === 'reportProfile') {
+            // Profile reports are not part of the guild launch, so no launch gate.
+            const puid = requireSignedIn(context);
+            if (await isOffline()) throw fail('unavailable', 'The app is in maintenance. Try again soon.');
+            return actReportProfile(puid, body0, context);
+        }
         const uid = requireCaller(context);
         const body = data && typeof data === 'object' ? data : {};
         const action = typeof body.action === 'string' ? body.action : '';
