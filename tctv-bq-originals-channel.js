@@ -8,8 +8,28 @@
 
     var STATION_ID = 'bq-originals';
     var STATION_NAME = 'BQ Originals';
+    // Media host comes from config: window.CH22_MEDIA_CONFIG.origin, set in
+    // firebase-config.js (live host) and rewritten to the staging media host by
+    // scripts/build-staging.sh. On a staging page, a missing config or the live
+    // host means no media host, so no signed link is accepted.
+    var LIVE_MEDIA_ORIGIN = 'https://media.bitcoineducation.quest';
+    var STAGING_MEDIA_ORIGIN = 'https://media-staging.bitcoineducation.quest';
+    function isStagingPage() {
+        var host = root.location ? String(root.location.hostname || '').toLowerCase() : '';
+        return host === 'dev.bitcoineducation.quest' || host === 'bq-staging.pages.dev' || /\.bq-staging\.pages\.dev$/.test(host);
+    }
+    function mediaOrigin() {
+        var cfg = root.CH22_MEDIA_CONFIG;
+        var origin = cfg && typeof cfg.origin === 'string' ? cfg.origin.replace(/\/+$/, '') : '';
+        if (isStagingPage()) return origin === STAGING_MEDIA_ORIGIN ? origin : '';
+        if (!origin) return LIVE_MEDIA_ORIGIN;
+        return /^https:\/\/[a-z0-9.-]+$/.test(origin) ? origin : '';
+    }
+
     function isMediaUrl(url, extension) {
-        var prefix = 'https://media.bitcoineducation.quest/';
+        var origin = mediaOrigin();
+        if (!origin) return false;
+        var prefix = origin + '/';
         if (typeof url !== 'string' || url.indexOf(prefix) !== 0 || url.indexOf('..') !== -1) return false;
         var rest = url.slice(prefix.length);
         return /^[A-Za-z0-9_.\/-]+$/.test(rest) && rest.slice(-extension.length) === extension;
@@ -516,7 +536,9 @@
     var MAX_ERROR_REFRESHES = 3;
 
     function isSignedMediaUrl(url, extension) {
-        var prefix = 'https://media.bitcoineducation.quest/o/';
+        var origin = mediaOrigin();
+        if (!origin) return false;
+        var prefix = origin + '/o/';
         if (typeof url !== 'string' || url.indexOf(prefix) !== 0) return false;
         var m = /^([0-9a-f]{32})\.(mp4|vtt|srt)\?exp=([0-9]{9,11})&sig=([0-9a-f]{64})$/.exec(url.slice(prefix.length));
         return !!m && ('.' + m[2]) === extension;
@@ -969,7 +991,7 @@
     var api = {
         STATION_ID: STATION_ID,
         STATION_NAME: STATION_NAME,
-        MEDIA_BASE: 'https://media.bitcoineducation.quest/',
+        get MEDIA_BASE() { var o = mediaOrigin(); return o ? o + '/' : ''; },
         isUnlocked: isUnlocked,
         isVisible: isVisible,
         isLaunched: isLaunched,

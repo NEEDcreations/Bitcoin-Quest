@@ -9,3 +9,7 @@ var FIREBASE_CONFIG = {
     appId: "1:1055248200518:web:6c6d64a5ee78e19bfbeb47"
 };
 if (typeof window !== "undefined") window.FIREBASE_CONFIG = FIREBASE_CONFIG;
+// Channel 22 signed media host (public, not a secret). scripts/build-staging.sh
+// rewrites this to the staging media host in the staging build only.
+var CH22_MEDIA_CONFIG = { origin: "https://media.bitcoineducation.quest" };
+if (typeof window !== "undefined") window.CH22_MEDIA_CONFIG = CH22_MEDIA_CONFIG;

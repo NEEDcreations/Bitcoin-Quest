@@ -12,6 +12,35 @@
 const crypto = require('crypto');
 
 const MEDIA_ORIGIN = 'https://media.bitcoineducation.quest';
+const STAGING_PROJECT = 'bitcoin-quest-staging';
+const STAGING_MEDIA_ORIGIN = 'https://media-staging.bitcoineducation.quest';
+const ORIGIN_RE = /^https:\/\/[a-z0-9.-]+$/;
+
+function currentProjectId() {
+    if (process.env.GCLOUD_PROJECT) return process.env.GCLOUD_PROJECT;
+    if (process.env.GCP_PROJECT) return process.env.GCP_PROJECT;
+    try {
+        const cfg = JSON.parse(process.env.FIREBASE_CONFIG || '{}');
+        if (cfg && typeof cfg.projectId === 'string') return cfg.projectId;
+    } catch (e) { /* no config */ }
+    return '';
+}
+
+// Media host comes from config (CH22_MEDIA_ORIGIN), never from the caller.
+// Live (CH22_MEDIA_ORIGIN unset): the live media host, as before.
+// Staging project: CH22_MEDIA_ORIGIN is required and must be the staging media
+// host. Missing, malformed, or the live host means no links are signed.
+function mediaOrigin(env, projectId) {
+    const e = env || process.env;
+    const pid = typeof projectId === 'string' ? projectId : currentProjectId();
+    const configured = typeof e.CH22_MEDIA_ORIGIN === 'string' ? e.CH22_MEDIA_ORIGIN.trim().replace(/\/+$/, '') : '';
+    if (pid === STAGING_PROJECT) {
+        if (configured !== STAGING_MEDIA_ORIGIN) return '';
+        return configured;
+    }
+    if (!configured) return MEDIA_ORIGIN;
+    return ORIGIN_RE.test(configured) ? configured : '';
+}
 const TOKEN_TTL_SECONDS = 15 * 60; // Red Team: links expire within minutes.
 const MAX_TTL_SECONDS = 20 * 60; // verifier refuses tokens minted further out
 const CLOCK_SKEW_SECONDS = 30;
@@ -44,7 +73,9 @@ function signMediaUrl(secret, key, nowMs, ttlSeconds) {
     const ttl = Math.min(Math.max(1, Math.floor(ttlSeconds || TOKEN_TTL_SECONDS)), TOKEN_TTL_SECONDS);
     const exp = Math.floor((typeof nowMs === 'number' ? nowMs : Date.now()) / 1000) + ttl;
     const sig = hmacHex(secret, signingString('/' + k, exp));
-    return MEDIA_ORIGIN + '/' + k + '?exp=' + exp + '&sig=' + sig;
+    const origin = mediaOrigin();
+    if (!origin) return '';
+    return origin + '/' + k + '?exp=' + exp + '&sig=' + sig;
 }
 
 function safeEqualHex(a, b) {
@@ -74,6 +105,9 @@ function verifyMediaToken(secret, pathname, params, nowMs) {
 
 module.exports = {
     MEDIA_ORIGIN,
+    STAGING_MEDIA_ORIGIN,
+    STAGING_PROJECT,
+    mediaOrigin,
     TOKEN_TTL_SECONDS,
     MAX_TTL_SECONDS,
     CLOCK_SKEW_SECONDS,

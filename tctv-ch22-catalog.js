@@ -735,8 +735,23 @@
         }
     ];
 
+    // Same config rule as tctv-bq-originals-channel.js: the media host comes
+    // from window.CH22_MEDIA_CONFIG.origin. Staging pages accept only the
+    // staging media host.
+    function mediaOrigin() {
+        var cfg = root.CH22_MEDIA_CONFIG;
+        var origin = cfg && typeof cfg.origin === 'string' ? cfg.origin.replace(/\/+$/, '') : '';
+        var host = root.location ? String(root.location.hostname || '').toLowerCase() : '';
+        var staging = host === 'dev.bitcoineducation.quest' || host === 'bq-staging.pages.dev' || /\.bq-staging\.pages\.dev$/.test(host);
+        if (staging) return origin === 'https://media-staging.bitcoineducation.quest' ? origin : '';
+        if (!origin) return 'https://media.bitcoineducation.quest';
+        return /^https:\/\/[a-z0-9.-]+$/.test(origin) ? origin : '';
+    }
+
     function isMediaUrl(url, extension) {
-        var prefix = 'https://media.bitcoineducation.quest/';
+        var origin = mediaOrigin();
+        if (!origin) return false;
+        var prefix = origin + '/';
         if (typeof url !== 'string' || url.indexOf(prefix) !== 0 || url.indexOf('..') !== -1) return false;
         var rest = url.slice(prefix.length);
         return /^[A-Za-z0-9_.\/-]+$/.test(rest) && rest.slice(-extension.length) === extension;

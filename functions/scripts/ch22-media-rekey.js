@@ -12,7 +12,7 @@
 // Default is a dry run: prints the plan, copies nothing, generates no keys.
 //   node scripts/ch22-media-rekey.js                       # dry run
 //   node scripts/ch22-media-rekey.js --apply --out /secure/path/ch22-media-map.json
-//   node scripts/ch22-media-rekey.js --apply --upload-map --out ...   # also writes Firestore
+//   node scripts/ch22-media-rekey.js --apply --upload-map --project bitcoin-quest-staging --out ...   # also writes Firestore
 //
 // Needs CLOUDFLARE_API_TOKEN with R2 edit on the account, or a wrangler login.
 // Copies are server-side (wrangler r2 object get -> put), originals untouched.
@@ -25,6 +25,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const BUCKET = 'bq-media';
+// Staging copies go to the separate private staging bucket, never into bq-media.
+const DEST_BUCKETS = { 'bitcoin-education-archive': 'bq-media', 'bitcoin-quest-staging': 'bq-media-staging' };
 const SOURCES = {
     'bq-originals-01': 'originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper',
     'bq-originals-02': 'originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only',
@@ -57,10 +59,30 @@ function wrangler(args) {
     execFileSync('npx', ['wrangler'].concat(args), { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
-async function uploadMap(map, projectId) {
+async function prepareUpload(projectId) {
+    if (!['bitcoin-quest-staging', 'bitcoin-education-archive'].includes(projectId)) {
+        throw new Error('--upload-map needs --project bitcoin-quest-staging or bitcoin-education-archive');
+    }
+    if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
+        const cred = JSON.parse(fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'));
+        if (cred.project_id && cred.project_id !== projectId) {
+            throw new Error('Credentials belong to a different project than --project');
+        }
+    }
     const admin = require('../src/firebaseAdmin.js');
-    await admin.firestore().collection('premium_config').doc('tctv_ch22_media').set(map);
-    console.log('Wrote premium_config/tctv_ch22_media' + (projectId ? ' (' + projectId + ')' : ''));
+    const app = admin.apps && admin.apps.length ? admin.app() : admin.initializeApp({ credential: admin.credential.applicationDefault(), projectId: projectId });
+    if (!app.options || app.options.projectId !== projectId) {
+        throw new Error('Firebase app project does not match --project');
+    }
+    const ref = admin.firestore().collection('premium_config').doc('tctv_ch22_media');
+    const snap = await ref.get();
+    if (snap.exists) throw new Error('premium_config/tctv_ch22_media already exists in ' + projectId + '; refusing to rekey');
+    return ref;
+}
+
+async function uploadMap(map, projectId, ref) {
+    await ref.create(map);
+    console.log('Wrote premium_config/tctv_ch22_media (' + projectId + ')');
 }
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
@@ -120,20 +142,27 @@ async function main() {
     }
     if (!out || !path.isAbsolute(out)) throw new Error('--apply needs --out <absolute path outside the repo>');
     checkOutputPath(out);
+    if (fs.existsSync(out)) throw new Error('--out already exists; refusing to overwrite a saved map');
+    const projectIdx = argv.indexOf('--project');
+    const projectId = projectIdx !== -1 ? argv[projectIdx + 1] : '';
+    const uploadRef = argv.indexOf('--upload-map') !== -1 ? await prepareUpload(projectId) : null;
+    if (projectId && !DEST_BUCKETS[projectId]) throw new Error('--project must be bitcoin-quest-staging or bitcoin-education-archive');
+    if (!projectId) throw new Error('--apply needs --project bitcoin-quest-staging or bitcoin-education-archive');
+    const destBucket = DEST_BUCKETS[projectId];
     const p = plan();
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ch22-rekey-'));
     for (const c of p.copies) {
         const file = path.join(tmp, path.basename(c.to));
         wrangler(['r2', 'object', 'get', BUCKET + '/' + c.from, '--file', file, '--remote']);
-        wrangler(['r2', 'object', 'put', BUCKET + '/' + c.to, '--file', file, '--content-type', c.type, '--remote']);
+        wrangler(['r2', 'object', 'put', destBucket + '/' + c.to, '--file', file, '--content-type', c.type, '--remote']);
         fs.unlinkSync(file);
         console.log('copied ' + c.id + ' ' + path.extname(c.to));
     }
     fs.rmdirSync(tmp);
     const map = { items: p.items, createdAt: new Date().toISOString() };
-    fs.writeFileSync(out, JSON.stringify(map, null, 2), { mode: 0o600 });
+    fs.writeFileSync(out, JSON.stringify(map, null, 2), { mode: 0o600, flag: 'wx' });
     console.log('Map written to ' + out + ' (keep private).');
-    if (argv.indexOf('--upload-map') !== -1) await uploadMap(map);
+    if (uploadRef) await uploadMap(map, projectId, uploadRef);
 }
 
 if (require.main === module) {

@@ -170,6 +170,39 @@ if [ "${STAGING_TURNSTILE_TEST_SITEKEY:-}" = "1" ]; then
   fi
   echo "turnstile test sitekey swapped into: $(printf '%s ' $TS_FILES)"
 fi
+# Channel 22 signed media: the staging build points the player at the separate
+# staging media host and removes every reference to the live media host from
+# the staging output. Live builds never run this script.
+python3 - "$OUT" <<'PYCH22'
+import os,sys
+out=sys.argv[1]
+live='media.bitcoineducation.quest'
+staging='media-staging.bitcoineducation.quest'
+cfg=os.path.join(out,'firebase-config.js')
+s=open(cfg,encoding='utf-8').read()
+old='var CH22_MEDIA_CONFIG = { origin: "https://'+live+'" };'
+if old not in s:
+    sys.exit('REFUSING: firebase-config.js has no Channel 22 media host setting')
+s=s.replace(old,'var CH22_MEDIA_CONFIG = { origin: "https://'+staging+'" };')
+open(cfg,'w',encoding='utf-8').write(s)
+# Client fallbacks and comments that still name the live host become the staging host.
+for rel in ('tctv-bq-originals-channel.js','tctv-ch22-catalog.js','tctv-originals.js'):
+    p=os.path.join(out,rel)
+    if not os.path.exists(p): continue
+    t=open(p,encoding='utf-8',errors='surrogateescape').read()
+    t2=t.replace('https://'+live,'https://'+staging)
+    if t2!=t: open(p,'w',encoding='utf-8',errors='surrogateescape').write(t2)
+left=[]
+for root,_,files in os.walk(out):
+    for f in files:
+        if not f.endswith(('.js','.html','.json','.txt','.xml','.webmanifest')): continue
+        p=os.path.join(root,f)
+        t=open(p,encoding='utf-8',errors='surrogateescape').read()
+        if live in t.replace(staging,''): left.append(os.path.relpath(p,out))
+if left:
+    sys.exit('REFUSING: live Channel 22 media host remains in staging output: '+', '.join(sorted(left)))
+print('staging Channel 22 media host set to',staging)
+PYCH22
 printf 'User-agent: *\nDisallow: /\n' > $OUT/robots.txt
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > $OUT/_headers
 echo "built $(git -C $SRC rev-parse --short HEAD)" > $OUT/staging-build.txt

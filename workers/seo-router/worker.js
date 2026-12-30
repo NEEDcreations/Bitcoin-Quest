@@ -208,7 +208,7 @@ function buildCSP(nonce, opts) {
             " https://ep2.adtrafficquality.google", // AdSense Privacy & messaging / Funding Choices
 
         // connect-src: every outbound fetch / WebSocket the app makes
-        "connect-src 'self' https://media.bitcoineducation.quest" +
+        "connect-src 'self'" + (opts && opts.staging ? "" : " https://media.bitcoineducation.quest") +
             " https://www.gstatic.com" +              // Firebase source maps (firebase-*.js.map)
             " https://*.googleapis.com" +           // Firestore, Auth, FCM, Storage
             " https://*.firebasestorage.app" +        // Firebase Storage (new domain)
@@ -227,7 +227,7 @@ function buildCSP(nonce, opts) {
             " https://colintalkscrypto.com" +        // CBBI data
             " https://raw.githubusercontent.com" +   // Channel data files
             " https://*.needcreations.workers.dev" + // CF Workers (search, embed-proxy, pleb-sync)
-            " https://us-central1-bitcoin-education-archive.cloudfunctions.net" + stagingConnectSrc(opts) +
+            " https://us-central1-bitcoin-education-archive.cloudfunctions.net" + stagingConnectSrc(opts) + (opts && opts.staging ? " https://media-staging.bitcoineducation.quest" : "") +
             " https://ppq.ai" +                                          // PPQ AI Tools embed
             " https://*.ppq.ai" +                                          // PPQ AI subdomains
             " https://pagead2.googlesyndication.com" +  // AdSense (RLDA-40)
@@ -243,7 +243,7 @@ function buildCSP(nonce, opts) {
 
         "img-src 'self' data: blob: https:",         // Broad: GIF picker, user avatars, YouTube thumbs
 
-        "media-src 'self' blob: https: https://media.bitcoineducation.quest",             // Audio (Beats), image uploads
+        "media-src 'self' blob: https:" + (opts && opts.staging ? "" : " https://media.bitcoineducation.quest"),             // Audio (Beats), image uploads
 
         // frame-src: iframes the app legitimately embeds
         // *** ADDING A NEW EMBED? ADD IT HERE TOO or the browser will block it. ***
