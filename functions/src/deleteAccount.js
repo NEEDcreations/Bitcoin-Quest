@@ -422,6 +422,75 @@ function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Anonymize a deleted player in chat copies saved on reports. New copies carry
+// uid; older copies are matched by the reported message or by name.
+function scrubReportContext(report, uid, names) {
+    const r = report || {};
+    const authorFields = ['uid', 'authorUid', 'senderUid', 'userId', 'fromUid'];
+    const nameFields = ['name', 'username', 'displayName', 'authorName', 'senderName'];
+    const cleanNames = new Set();
+    names.forEach(function (n) {
+        if (typeof n !== 'string') return;
+        const v = n.trim();
+        if (!v || v === DELETED_LABEL || v === 'Player') return;
+        cleanNames.add(v);
+        cleanNames.add(v.slice(0, 40));
+    });
+    const lowerNames = new Set(Array.from(cleanNames, function (n) { return n.toLowerCase(); }));
+    const terms = Array.from(new Set([uid].concat(Array.from(cleanNames)))).filter(Boolean)
+        .sort(function (a, b) { return b.length - a.length; });
+    const re = new RegExp('(?<![\\p{L}\\p{N}_])(?:' + terms.map(escapeRegExp).join('|') + ')(?![\\p{L}\\p{N}_])', 'giu');
+    function scrubText(text) {
+        return text.split(DELETED_LABEL).map(function (part) {
+            return part.replace(re, function () { return DELETED_LABEL; });
+        }).join(DELETED_LABEL);
+    }
+    function scrub(value, isContext) {
+        if (typeof value === 'string') return scrubText(value);
+        if (Array.isArray(value)) return value.map(function (v) { return scrub(v, false); });
+        if (!value || typeof value !== 'object') return value;
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) return value;
+        let author = '';
+        for (const k of authorFields) {
+            if (typeof value[k] === 'string' && value[k]) { author = value[k]; break; }
+        }
+        let own = false;
+        if (isContext) {
+            if (author) own = author === uid;
+            else if (r.messageId && value.id === r.messageId && r.reportedUid === uid) own = true;
+            else own = nameFields.some(function (k) {
+                return typeof value[k] === 'string' && lowerNames.has(value[k].trim().toLowerCase());
+            });
+        }
+        const out = Object.assign({}, value);
+        Object.keys(value).forEach(function (k) {
+            const v = value[k];
+            if (own && (authorFields.indexOf(k) !== -1 || nameFields.indexOf(k) !== -1)) {
+                if (v !== undefined && v !== null && v !== '') out[k] = DELETED_LABEL;
+            } else if (k === 'id' || k === 'messageId') {
+                if (v === uid) out[k] = DELETED_LABEL;
+            } else if (nameFields.indexOf(k) !== -1 && author && author !== uid) {
+                if (v === uid) out[k] = DELETED_LABEL;
+            } else {
+                out[k] = scrub(v, false);
+            }
+        });
+        return out;
+    }
+    const patch = {};
+    if (Array.isArray(r.contextMessages)) {
+        const next = r.contextMessages.map(function (m) { return scrub(m, true); });
+        if (JSON.stringify(next) !== JSON.stringify(r.contextMessages)) patch.contextMessages = next;
+    }
+    // The reported message is also copied to the top of a chat report.
+    if (typeof r.messageText === 'string') {
+        const text = scrubText(r.messageText);
+        if (text !== r.messageText) patch.messageText = text;
+    }
+    return patch;
+}
+
 // Replace the tagged user's @name. Other @mentions stay. If the username is
 // already gone, only the first @token is replaced.
 function anonymizeMentionText(text, username) {
@@ -1334,6 +1403,35 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         about.forEach(function (doc) {
             const prev = scrub.get(doc.ref.path);
             const patch = { reportedUid: DELETED_LABEL, reportedName: DELETED_LABEL };
+            if (prev) Object.assign(prev.patch, patch);
+            else scrub.set(doc.ref.path, { ref: doc.ref, patch: patch });
+        });
+        // The player may also appear in the context of reports between other
+        // players.
+        const reportNames = [username];
+        if (userData) reportNames.push(userData.username, userData.displayName);
+        filed.forEach(function (doc) { reportNames.push((doc.data() || {}).reporterName); });
+        about.forEach(function (doc) { reportNames.push((doc.data() || {}).reportedName); });
+        const allReports = await collectDocs(db.collection('reports'), documentIdField);
+        // Recover earlier names from copies that identify this author.
+        allReports.forEach(function (doc) {
+            const d = doc.data() || {};
+            if (!Array.isArray(d.contextMessages)) return;
+            d.contextMessages.forEach(function (m) {
+                if (!m || typeof m !== 'object') return;
+                const own = ['uid', 'authorUid', 'senderUid', 'userId', 'fromUid'].some(function (k) { return m[k] === uid; })
+                    || (d.reportedUid === uid && d.messageId && m.id === d.messageId && !m.uid);
+                if (own) ['name', 'username', 'displayName', 'authorName', 'senderName'].forEach(function (k) {
+                    if (typeof m[k] === 'string') reportNames.push(m[k]);
+                });
+            });
+        });
+        allReports.forEach(function (doc) {
+            const d = doc.data() || {};
+            if (!Array.isArray(d.contextMessages) && typeof d.messageText !== 'string') return;
+            const patch = scrubReportContext(d, uid, reportNames);
+            if (!Object.keys(patch).length) return;
+            const prev = scrub.get(doc.ref.path);
             if (prev) Object.assign(prev.patch, patch);
             else scrub.set(doc.ref.path, { ref: doc.ref, patch: patch });
         });
