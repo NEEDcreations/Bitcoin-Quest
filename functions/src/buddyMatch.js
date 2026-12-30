@@ -201,43 +201,6 @@ function createHandlers(opts) {
         return user;
     }
 
-    async function joinBuddyPool(data, context) {
-        const prepared = await prepareCaller(data, context);
-        const user = await loadCaller(prepared.uid);
-        const uid = prepared.uid;
-        const form = prepared.form;
-        const poolRef = db.collection('buddy_pool').doc(uid);
-        const match1 = db.collection('buddy_matches').where('user1.uid', '==', uid).limit(1);
-        const match2 = db.collection('buddy_matches').where('user2.uid', '==', uid).limit(1);
-
-        return db.runTransaction(async function (tx) {
-            const [poolSnap, matchSnap1, matchSnap2] = await Promise.all([
-                tx.get(poolRef), tx.get(match1), tx.get(match2),
-            ]);
-            if (!matchSnap1.empty) return publicMatch(matchSnap1.docs[0].id, matchSnap1.docs[0].data(), uid);
-            if (!matchSnap2.empty) return publicMatch(matchSnap2.docs[0].id, matchSnap2.docs[0].data(), uid);
-            tx.set(poolRef, {
-                uid: uid,
-                username: displayName(user),
-                level: form.level,
-                goal: form.goal,
-                intro: form.intro,
-                tz: form.tz,
-                joinedAt: poolSnap.exists && poolSnap.data() && poolSnap.data().joinedAt
-                    ? poolSnap.data().joinedAt
-                    : admin.firestore.FieldValue.serverTimestamp(),
-            });
-            return {
-                ok: true,
-                status: 'waiting',
-                created: false,
-                level: form.level,
-                goal: form.goal,
-                intro: form.intro,
-            };
-        });
-    }
-
     async function requestBuddyMatch(data, context) {
         const prepared = await prepareCaller(data, context);
         const user = await loadCaller(prepared.uid);
@@ -318,7 +281,10 @@ function createHandlers(opts) {
                         dropIds.push(otherPoolSnap.id);
                         continue;
                     }
-                    if (!otherMatch1.empty || !otherMatch2.empty) continue;
+                    if (!otherMatch1.empty || !otherMatch2.empty) {
+                        dropIds.push(otherPoolSnap.id);
+                        continue;
+                    }
                     if (!otherUserSnap.exists) continue;
                     const otherUser = otherUserSnap.data() || {};
                     const otherLedger = otherLedgerSnap.exists ? (otherLedgerSnap.data() || {}) : {};
@@ -412,7 +378,6 @@ function createHandlers(opts) {
 
     return {
         requestBuddyMatch: requestBuddyMatch,
-        joinBuddyPool: joinBuddyPool,
     };
 }
 

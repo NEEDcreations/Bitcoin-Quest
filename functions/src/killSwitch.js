@@ -125,7 +125,6 @@ const GATED = Object.freeze({
         'chooseFaction',
         'managePeer',
         'requestBuddyMatch',
-        'joinBuddyPool',
         'decryptCipher',
         'submitSurvey',
     ]),

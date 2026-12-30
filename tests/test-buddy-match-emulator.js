@@ -399,22 +399,34 @@ async function poolIds() {
         assert.deepStrictEqual(await poolIds(), []);
     });
 
-    await test('joinBuddyPool writes a waiting entry and refuses under-18', async function () {
+    await test('a waiting join writes joinedAt', async function () {
         await clearAll();
         await putUser('learnerB', { username: 'Lee' });
-        const joined = await fns.joinBuddyPool.run(req('learn'), ctx('learnerB'));
+        const joined = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
         assert.strictEqual(joined.status, 'waiting');
+        const entry = (await db.collection('buddy_pool').doc('learnerB').get()).data();
+        assert.ok(entry && entry.joinedAt);
         assert.deepStrictEqual(await poolIds(), ['learnerB']);
+    });
 
+    await test('a waiting entry whose owner is already matched is removed', async function () {
         await clearAll();
-        await putUser('teenJoin', { username: 'Teen', ageUnder18: true });
-        await assert.rejects(
-            function () { return fns.joinBuddyPool.run(req('learn'), ctx('teenJoin')); },
-            function (err) {
-                assert.match(String(err.message || err), /not available/i);
-                return true;
-            }
-        );
+        await putUser('matchedTeach', { username: 'Matched' });
+        await putUser('adultTeach', { username: 'Tess' });
+        await putUser('learnerB', { username: 'Lee' });
+        await putUser('otherLearn', { username: 'Other' });
+        await db.collection('buddy_matches').doc(buddyMatch.matchId('matchedTeach', 'otherLearn')).set({
+            user1: { uid: 'matchedTeach', username: 'Matched', level: 'advanced', goal: 'teach', intro: '' },
+            user2: { uid: 'otherLearn', username: 'Other', level: 'beginner', goal: 'learn', intro: '' },
+            matchedAt: admin.firestore.FieldValue.serverTimestamp(),
+            tz1: 'UTC',
+            tz2: 'UTC',
+        });
+        await waitInPool('matchedTeach', 'teach', { joinedAt: admin.firestore.Timestamp.fromMillis(Date.now() - 4000) });
+        await waitInPool('adultTeach', 'teach');
+        const res = await fns.requestBuddyMatch.run(req('learn'), ctx('learnerB'));
+        assert.strictEqual(res.status, 'matched');
+        assert.strictEqual(res.buddy.uid, 'adultTeach');
         assert.deepStrictEqual(await poolIds(), []);
     });
 

@@ -10179,7 +10179,6 @@ const buddyMatchHandlers = buddyMatch.createHandlers({
     isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
 });
 exports.requestBuddyMatch = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(buddyMatchHandlers.requestBuddyMatch);
-exports.joinBuddyPool = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(buddyMatchHandlers.joinBuddyPool);
 
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
