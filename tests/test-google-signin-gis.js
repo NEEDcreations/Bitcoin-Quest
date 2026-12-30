@@ -341,8 +341,10 @@ test('an email that uses another sign-in method gets a plain message', function 
         const src = read('ranking.js');
         const fn = src.slice(src.indexOf('function googleSignInErrorMessage'), src.indexOf('function rememberGoogleMfaEmail'));
         assert.ok(!fn.includes("Sign-in error ('"));
-        const fb = src.slice(src.indexOf('async function signInWithFBSDK'), src.indexOf('window.signInWithNostr'));
-        assert.ok(fb.includes('linkErr.credential || firebase.auth.FacebookAuthProvider.credential(response.authResponse.accessToken)'));
+        // Facebook now uses the shared provider path (FB SDK removed), so check its guest already-in-use fallback there.
+        const fb = src.slice(src.indexOf('async function linkOrSignInPopup(provider)'), src.indexOf('async function redirectForProvider'));
+        assert.ok(fb.includes("(linkErr.code === 'auth/credential-already-in-use' || linkErr.code === 'auth/email-already-in-use') && linkErr.credential"));
+        assert.ok(fb.includes('var signed = await auth.signInWithCredential(linkErr.credential);'));
     });
 });
 

@@ -168,5 +168,15 @@ test('query and limit are clamped', () => {
     assert.strictEqual(gs.clampLimit('abc'), 20);
 });
 
+test('DM GIFs reserve the fixed image box and keep it after starting playback', () => {
+    var h = G.html('https://media.giphy.com/media/abc/giphy.gif', { reducedMotion: false, dmBox: true });
+    assert.ok(h.includes('width:240px;max-width:100%;aspect-ratio:6/5;'));
+    assert.ok(h.includes('object-fit:contain'));
+    assert.ok(h.includes('Pause GIF'));
+    h = G.html('https://media.giphy.com/media/abc/giphy.gif', { reducedMotion: true, dmBox: true });
+    assert.ok(h.includes('data-gif-dm="1"'));
+    assert.ok(read('messaging.js').includes('window.bqGif.html(m.imageUrl, { maxHeight: 250, dmBox: true })'));
+});
+
 console.log('\n' + passed + ' passed, ' + failed + ' failed');
 process.exit(failed ? 1 : 0);
