@@ -1801,6 +1801,25 @@
             display: none !important;
         }
     }
+    
+        /* Live from the mine (miner cam), Dec 30, 2026. Hidden unless miner-cam.js turns it on. */
+        #minerCamTile[hidden] { display: none !important; }
+        body.bq-mode-lite #minerCamTile, body.kids-mode #minerCamTile, body.classroom-mode #minerCamTile { display: none !important; }
+        #minerCamTile { width: 100%; max-width: 560px; margin: 14px auto 6px; padding: 12px; box-sizing: border-box; background: var(--card, #111827); border: 1px solid var(--border, #1f2937); border-radius: 14px; }
+        #minerCamTile .miner-cam-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+        #minerCamTile .miner-cam-title { font-weight: 800; font-size: 1rem; color: var(--accent, #f7931a); }
+        #minerCamTile .miner-cam-badge { font-size: 0.7rem; font-weight: 800; letter-spacing: 0.06em; color: #fff; background: #dc2626; border-radius: 6px; padding: 2px 6px; }
+        #minerCamTile .miner-cam-badge[hidden] { display: none; }
+        #minerCamTile .miner-cam-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; overflow: hidden; }
+        #minerCamTile .miner-cam-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+        #minerCamTile .miner-cam-facade { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; background: radial-gradient(circle at 50% 40%, #1f2937 0%, #030712 100%); font: inherit; }
+        #minerCamTile .miner-cam-art { font-size: 2.4rem; line-height: 1; }
+        #minerCamTile .miner-cam-play { width: 64px; height: 44px; border-radius: 12px; background: rgba(247, 147, 26, 0.92); color: #000; display: flex; align-items: center; justify-content: center; font-size: 1.3rem; }
+        #minerCamTile .miner-cam-cta { font-weight: 700; font-size: 0.95rem; }
+        #minerCamTile .miner-cam-msg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 12px; text-align: center; color: #e5e7eb; box-sizing: border-box; }
+        #minerCamTile .miner-cam-offline strong { font-size: 1.05rem; color: #f7931a; }
+        #minerCamTile .miner-cam-retry { margin-top: 6px; min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--accent, #f7931a); background: transparent; color: var(--accent, #f7931a); font: inherit; font-weight: 700; cursor: pointer; }
+        #minerCamTile .miner-cam-note { margin: 8px 0 0; font-size: 0.8rem; color: var(--muted, #9ca3af); text-align: center; }
     </style>
     <!-- Google Sign-In (gsi/client) lazy-loaded on demand. Not integrity-pinned: Google replaces this file and does not send CORS headers, so a pinned hash blocks the button. -->
     <script>window._loadGSI=function(){if(window._gsiLoaded)return;window._gsiLoaded=true;var s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.async=true;document.head.appendChild(s);};</script>
@@ -3132,6 +3151,7 @@
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261226_v2892" defer></script>
     <script src="/ads.js?v=20261230_v2899" defer></script>
+    <script src="/miner-cam.js?v=20261230_v2916" defer></script>
     <script src="/desktop-rails.js?v=20261226_v2892" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
