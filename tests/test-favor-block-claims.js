@@ -985,9 +985,24 @@ test('LOW: a wallet that cannot be built releases the reservation instead of lea
 test('LOW wiring: App Check on all four callables, own freeze step-up action, staging refuses NWC_URL', function () {
     const fns = fs.readFileSync(path.join(root, 'functions/src/favorBlockClaimsFns.js'), 'utf8');
     assert.ok(/const claimFavorBlock = functionsV1\.runWith\(\{\s*enforceAppCheck: true,/.test(fns));
-    ['myFavorEpochClaims', 'adminSetFavorClaims', 'adminFreezeFavorEpoch'].forEach(function (n) {
-        assert.ok(new RegExp('const ' + n + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true \\}\\)').test(fns), n);
+    // Dec 17: only the two admin callables here run as their own runtime account (no secrets).
+    // myFavorEpochClaims is a player callable and must stay on the default account.
+    const OWN_SA_ADMIN = ['adminSetFavorClaims', 'adminFreezeFavorEpoch'];
+    ['myFavorEpochClaims', 'adminSetFavorClaims', 'adminFreezeFavorEpoch'].forEach(function (x) {
+        if (OWN_SA_ADMIN.indexOf(x) !== -1) {
+            assert.ok(new RegExp('const ' + x + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true, serviceAccount: runtimeSa\\(.' + x + '.\\) \\}\\)').test(fns), x);
+        } else {
+            assert.ok(new RegExp('const ' + x + ' = functionsV1\\.runWith\\(\\{ enforceAppCheck: true \\}\\)').test(fns), x + ' has no runtime account');
+        }
     });
+    // Every runtime account named in this file belongs to claimFavorBlock or one of the named admin callables.
+    const ALLOWED_SA = ['claimFavorBlock', 'adminSetFavorClaims', 'adminFreezeFavorEpoch', 'adminResolveFavorReview'];
+    (fns.match(/runtimeSa\([^)]*\)/g) || []).forEach(function (m) {
+        const who = m.slice('runtimeSa('.length, -1).replace(/['"\s]/g, '');
+        assert.ok(ALLOWED_SA.indexOf(who) !== -1, 'unexpected runtime account for ' + who);
+    });
+    const mine = fns.slice(fns.indexOf('const myFavorEpochClaims'), fns.indexOf('.https.onCall', fns.indexOf('const myFavorEpochClaims')));
+    assert.ok(mine.length > 0 && !/serviceAccount\s*:/.test(mine), 'myFavorEpochClaims has no runtime account');
     assert.ok(/requireAdminStepUp\(secondFactor\.stamp\(data, context\), 'adminFreezeFavorEpoch'\)/.test(fns));
     const sf = fs.readFileSync(path.join(root, 'functions/src/secondFactor.js'), 'utf8');
     assert.ok(/adminFreezeFavorEpoch: true/.test(sf));
