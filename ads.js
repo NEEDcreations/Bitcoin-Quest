@@ -1002,7 +1002,20 @@
     }
 
     function guestPromptSlot(surface) {
-        if (surface === 'home') return ensureHomeSlot();
+        if (surface === 'home') {
+            // Keep the age question in the main column; the desktop ad rail
+            // can be too narrow for two readable choices.
+            var existing = document.getElementById('bqGuestAdHomeSlot');
+            if (existing) return existing;
+            var hero = document.getElementById('homeHero');
+            if (!hero || !hero.parentNode) return ensureHomeSlot();
+            var promptSlot = document.createElement('div');
+            promptSlot.id = 'bqGuestAdHomeSlot';
+            promptSlot.className = 'bq-ad-slot';
+            promptSlot.hidden = true;
+            hero.parentNode.insertBefore(promptSlot, hero.nextSibling);
+            return promptSlot;
+        }
         if (surface === 'learning-quests') {
             var hub = document.getElementById('lqHub');
             return ensureSurfaceSlot('bqAdsenseLearn', hub && (hub.querySelector('div') || hub));
@@ -1020,7 +1033,7 @@
         if (sensitiveUiOpen() || !isAllowedSurface(decision.surface) || fillsBlocked(input)) return false;
         var slot = guestPromptSlot(decision.surface);
         if (!slot || typeof document.createElement !== 'function') return false;
-        var slots = ['bqAadsHome', 'bqAdsenseLearn', 'bqAdsenseArcade'];
+        var slots = ['bqAadsHome', 'bqAdsenseLearn', 'bqAdsenseArcade', 'bqGuestAdHomeSlot'];
         slots.forEach(function (id) {
             var other = document.getElementById(id);
             if (other && other !== slot && (other.innerHTML || !other.hidden)) clearSlot(other);
@@ -1030,7 +1043,7 @@
             return true;
         }
         clearSlot(slot);
-        slot.innerHTML = '<div id="bqGuestAdPrompt" role="group" aria-label="Age confirmation for ads" style="box-sizing:border-box;width:100%;padding:12px 14px;border:1px solid var(--border,#475569);border-radius:12px;background:var(--card-bg,#111827);color:var(--text,#f1f5f9);font-size:14px;line-height:1.45;">' +
+        slot.innerHTML = '<div id="bqGuestAdPrompt" role="group" aria-label="Age confirmation for ads" style="box-sizing:border-box;width:100%;padding:12px 14px;border:1px solid var(--border,#475569);border-radius:12px;background:#111827;color:#f1f5f9;font-size:14px;line-height:1.45;">' +
             '<p style="margin:0 0 10px;"><strong>Are you 18 or older?</strong> Ads help support Bitcoin Quest. Your answer is saved on this device. <a href="/privacy.html#advertising" style="color:inherit;text-decoration:underline;">Privacy Policy</a></p>' +
             '<div style="display:flex;flex-wrap:wrap;gap:8px;">' +
             '<button type="button" data-guest-ad="adult" style="min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid #64748b;background:#334155;color:#fff;font:inherit;font-weight:700;cursor:pointer;">I\'m 18+</button>' +
@@ -1599,7 +1612,7 @@
         var key = syncKey();
         if (key !== lastSyncKey) { sync(); return; }
         if (key.indexOf('ask:') === 0 && key.slice(-6) === ':shown') {
-            var askId = key.indexOf('ask:home:') === 0 ? 'bqAadsHome' : (key.indexOf('ask:learning-quests:') === 0 ? 'bqAdsenseLearn' : 'bqAdsenseArcade');
+            var askId = key.indexOf('ask:home:') === 0 ? (document.getElementById('bqGuestAdHomeSlot') ? 'bqGuestAdHomeSlot' : 'bqAadsHome') : (key.indexOf('ask:learning-quests:') === 0 ? 'bqAdsenseLearn' : 'bqAdsenseArcade');
             var askSlot = document.getElementById(askId);
             if (!askSlot || askSlot.hidden || !document.getElementById('bqGuestAdPrompt')) sync();
             return;
@@ -1642,6 +1655,10 @@
         }
         var decision = decide(input);
         recordDailyAggregate(decision, input && input.now, input && input.firestore);
+        if (decision.show && typeof document !== 'undefined') {
+            var oldPrompt = document.getElementById('bqGuestAdHomeSlot');
+            if (oldPrompt && !oldPrompt.hidden) clearSlot(oldPrompt);
+        }
         if (!decision.show) {
             if (renderGuestPrompt(decision, input)) {
                 removeAdsenseArtifacts();
