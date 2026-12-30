@@ -1044,7 +1044,7 @@ test('ended trial in its unpaid 3-day grace is not paid for Premium buildings, b
     assert.strictEqual((await paid.svc.status(ctx(PREM))).premiumForParts, true);
     assert.strictEqual((await buy(paid, PREM, 'vault', 1)).success, true);
     const renew = setup();
-    renew.db.store.set('premium_entitlements/' + PREM, { subscriptionUntilMs: NOW + 86400000, subscriptionPlan: 'monthly' });
+    renew.db.store.set('premium_entitlements/' + PREM, { subscriptionUntilMs: NOW + 86400000, subscriptionPlan: 'monthly', firstPaidInvoiceAtMs: NOW - 3600000 });
     assert.strictEqual((await buy(renew, PREM, 'vault', 1)).success, true);
     const founder = setup();
     founder.db.store.set('premium_entitlements/' + PREM, Object.assign({}, grace, { founders: true }));

@@ -318,7 +318,7 @@ test('client: source and built pvp.js carry the post-match Ranked/Unranked note;
         assert.ok(roomsUi.indexOf(s) !== -1, s);
     });
     assert.strictEqual(read('index.html'), read('404.html'));
-    assert.ok(read('index.html').indexOf('pvp.js?v=20261118_v2605') !== -1, 'pvp.js pin unchanged');
+    assert.ok(read('index.html').indexOf('pvp.js?v=20261230_v2898') !== -1, 'pvp.js pin unchanged');
     assert.ok(read('index.html').indexOf('/pvp-private-rooms.js?v=20261217_ppvp') !== -1, 'rooms pin unchanged');
 });
 
