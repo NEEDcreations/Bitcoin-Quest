@@ -1,5 +1,5 @@
 // Timechain TV channel 22: BQ Originals. Premium only. Jan 3, 2027 rollout.
-// Plays only Cloudflare Stream entries from the ch22 catalog (Phil, Dec 30, 2026).
+// Plays only self-hosted Cloudflare R2 entries from the ch22 catalog (Phil, Dec 30, 2026).
 // Entitlement: the #322 users/{uid}.premium mirror (premium.active), or the admin claim.
 // Kid accounts and kid/classroom student seats get no access; the paying adult
 // on a Family or Classroom plan does (Phil, Dec 17, 2026).
@@ -8,7 +8,14 @@
 
     var STATION_ID = 'bq-originals';
     var STATION_NAME = 'BQ Originals';
-    var STREAM_IFRAME_BASE = 'https://iframe.videodelivery.net/';
+    function isMediaUrl(url, extension) {
+        var prefix = 'https://media.bitcoineducation.quest/';
+        if (typeof url !== 'string' || url.indexOf(prefix) !== 0 || url.indexOf('..') !== -1) return false;
+        var rest = url.slice(prefix.length);
+        return /^[A-Za-z0-9_.\/-]+$/.test(rest) && rest.slice(-extension.length) === extension;
+    }
+
+    var activeMedia = null;
     var POLL_MS = 1000;
     var pollTimer = null;
     var lastUnlocked = null;
@@ -187,36 +194,30 @@
     }
 
     function asVideoFromOriginal(v) {
-        var dur = Math.floor(Number(v.durationSeconds != null ? v.durationSeconds : v.duration) || 0);
-        return {
-            id: String(v.id),
-            catalogId: String(v.id),
-            title: v.title ? String(v.title) : STATION_NAME,
-            duration: dur > 0 ? dur : 1,
-            source: 'stream',
-            youtubeId: '',
-            streamUid: String(v.id),
-            captionsDefaultOff: false,
-            captionsVtt: '',
-            aspect: '16:9',
-            kind: 'full',
-            parentId: ''
-        };
+        return asVideoFromCatalog({
+            id: v.id, title: v.title,
+            durationSeconds: v.durationSeconds != null ? v.durationSeconds : v.duration,
+            mediaUrl: v.mediaUrl, captionsVtt: v.captionsVtt
+        });
     }
 
     function asVideoFromCatalog(entry) {
         var cat = catalogApi();
-        var source = cat ? cat.playbackSource(entry) : (entry.streamUid ? 'stream' : '');
-        var id = entry.streamUid ? String(entry.streamUid) : '';
+        var hosted = !entry.rightsPending && !!entry.id && isMediaUrl(entry.mediaUrl, '.mp4');
+        var source = 'r2';
+        if (!hosted) source = '';
+        else if (cat && !(cat.playbackSource(entry) === 'r2')) source = '';
+        var id = source === 'r2' ? String(entry.id) : '';
         var dur = Math.floor(Number(entry.durationSeconds != null ? entry.durationSeconds : entry.duration) || 0);
         return {
-            id: String(id),
+            id: id,
             catalogId: String(entry.id || id),
             title: entry.title ? String(entry.title) : STATION_NAME,
             duration: dur > 0 ? dur : 1,
             source: source,
             youtubeId: '',
-            streamUid: entry.streamUid ? String(entry.streamUid) : '',
+            streamUid: '',
+            mediaUrl: hosted ? String(entry.mediaUrl) : '',
             captionsDefaultOff: !!entry.captionsDefaultOff,
             captionsVtt: entry.captionsVtt ? String(entry.captionsVtt) : '',
             aspect: entry.aspect ? String(entry.aspect) : '16:9',
@@ -241,15 +242,18 @@
         var raw = api && typeof api.list === 'function' ? api.list() : [];
         var streamOut = [];
         for (var j = 0; j < raw.length; j++) {
-            if (raw[j] && raw[j].id) streamOut.push(asVideoFromOriginal(raw[j]));
+            if (raw[j] && raw[j].id) {
+                var original = asVideoFromOriginal(raw[j]);
+                if (allowedInState(original)) streamOut.push(original);
+            }
         }
         return streamOut;
     }
 
     // Kept as the public catalog-to-station mapper used by tests and fillCatalog.
-    // Both access states list and play only hosted (Stream) items.
+    // Both access states list and play only hosted (R2) items.
     function allowedInState(v) {
-        return !!v && v.source === 'stream' && typeof v.streamUid === 'string' && !!v.streamUid.trim();
+        return !!v && v.source === 'r2' && typeof v.id === 'string' && !!v.id && isMediaUrl(v.mediaUrl, '.mp4');
     }
 
     function originalsAsVideos() {
@@ -311,7 +315,7 @@
             '#tctv-ch22-frame{position:absolute;inset:0;z-index:1;background:#000;display:flex;align-items:center;justify-content:center;}' +
             '#tctv-ch22-frame.tctv-ch22-portrait iframe{height:100%;width:auto;aspect-ratio:9/16;max-width:100%;max-height:100%;border:0;}' +
             '#tctv-ch22-frame.tctv-ch22-landscape iframe{width:100%;height:100%;border:0;}' +
-            '#tctv-ch22-cc{position:absolute;right:12px;bottom:12px;z-index:22;background:rgba(17,17,17,0.85);color:#fff;' +
+            '#tctv-ch22-cc{position:absolute;right:12px;top:12px;z-index:22;background:rgba(17,17,17,0.85);color:#fff;' +
             'border:1px solid #6b7280;border-radius:999px;padding:6px 10px;font:700 0.75rem inherit;cursor:pointer;}' +
             '#tctv-ch22-cc[aria-pressed="true"]{border-color:#f7931a;color:#f7931a;}' +
             '#tctv-ch22-cc[hidden]{display:none!important;}';
@@ -323,6 +327,15 @@
     }
 
     function stopPlayback() {
+        if (activeMedia) {
+            var oldMedia = activeMedia;
+            activeMedia = null;
+            try { oldMedia.pause(); } catch (ePause) {}
+            try {
+                oldMedia.removeAttribute('src');
+                if (typeof oldMedia.load === 'function') oldMedia.load();
+            } catch (eLoad) {}
+        }
         try {
             if (root._tctvYtPlayer && typeof root._tctvYtPlayer.stopVideo === 'function') root._tctvYtPlayer.stopVideo();
         } catch (e) {}
@@ -451,7 +464,12 @@
             btn.addEventListener('click', function (ev) {
                 if (ev && ev.preventDefault) ev.preventDefault();
                 captionsOn = !captionsEnabledFor(playingVideo);
-                if (playingVideo) remount(playingVideo);
+                if (playingVideo) {
+                    if (activeMedia && activeMedia._tctvCaption && activeMedia._tctvCaption.track) {
+                        activeMedia._tctvCaption.track.mode = captionsEnabledFor(playingVideo) ? 'showing' : 'disabled';
+                        ensureCaptionToggle(playingVideo);
+                    } else remount(playingVideo);
+                }
             });
             wrap.appendChild(btn);
         }
@@ -466,19 +484,17 @@
         mountOriginal(video);
     }
 
-    function attachFrame(video, iframe) {
+    function attachFrame(video, media) {
         var wrap = videoWrap();
         if (!wrap) return;
         if (!wrap.style.position) wrap.style.position = 'relative';
         var frame = document.createElement('div');
         frame.id = 'tctv-ch22-frame';
         frame.className = video.aspect === '9:16' ? 'tctv-ch22-portrait' : 'tctv-ch22-landscape';
-        iframe.id = 'tctv-player';
-        iframe.setAttribute('title', video.title || STATION_NAME);
-        iframe.setAttribute('allow', 'accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture; fullscreen');
-        iframe.setAttribute('allowfullscreen', '');
-        iframe.style.cssText = 'border:0;';
-        frame.appendChild(iframe);
+        media.id = 'tctv-player';
+        media.setAttribute('title', video.title || STATION_NAME);
+        media.setAttribute('aria-label', video.title || STATION_NAME);
+        frame.appendChild(media);
         wrap.appendChild(frame);
         ensureCaptionToggle(video);
     }
@@ -490,18 +506,63 @@
         var wrap = videoWrap();
         if (!wrap || !video || !video.id) return;
         stopPlayback();
-        var iframe = document.createElement('iframe');
-        var src = STREAM_IFRAME_BASE + encodeURIComponent(video.streamUid || video.id);
-        var params = ['autoplay=true', 'letterbox=true'];
-        if (captionsEnabledFor(video)) params.push('defaultTextTrack=en');
-        iframe.src = src + '?' + params.join('&');
-        attachFrame(video, iframe);
-        playingVideo = video;
-        root._tctvCurrentSource = 'stream';
-        root._tctvCurrentVideoId = video.streamUid || video.id;
-        if (typeof root._tctvMountOriginal === 'function') {
-            root._tctvMountOriginal(root._tctvCurrentVideoId, iframe);
+        var media = document.createElement('video');
+        media.controls = true;
+        media.autoplay = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+        media.crossOrigin = 'anonymous';
+        media.referrerPolicy = 'strict-origin-when-cross-origin';
+        media.style.cssText = 'width:100%;height:100%;object-fit:contain;background:#000;border:0;';
+        if (isMediaUrl(video.captionsVtt, '.vtt')) {
+            var track = document.createElement('track');
+            track.kind = 'captions';
+            track.srclang = 'en';
+            track.label = 'English';
+            track.src = video.captionsVtt;
+            track.default = captionsEnabledFor(video);
+            media.appendChild(track);
+            media._tctvCaption = track;
+            var syncCaptions = function () {
+                if (activeMedia === media && track.track) {
+                    track.track.mode = captionsEnabledFor(video) ? 'showing' : 'disabled';
+                }
+            };
+            track.addEventListener('load', syncCaptions);
+            media.addEventListener('loadedmetadata', syncCaptions);
         }
+        if (typeof offset === 'number' && isFinite(offset) && offset > 0) {
+            media.addEventListener('loadedmetadata', function () {
+                if (activeMedia === media) media.currentTime = offset;
+            });
+        }
+        media.addEventListener('ended', function () {
+            if (activeMedia !== media) return;
+            if (currentStationId() === STATION_ID && isUnlocked()) {
+                playingVideo = null;
+                playNext();
+            }
+        });
+        media.src = video.mediaUrl;
+        attachFrame(video, media);
+        activeMedia = media;
+        playingVideo = video;
+        // 'stream' is the existing watch-tracker marker for self-hosted Originals
+        // (tctv-watch.js and tctv-drip.js); the video itself comes from R2.
+        root._tctvCurrentSource = 'stream';
+        root._tctvCurrentVideoId = video.id;
+        var originals = root._tctvOriginals;
+        if (originals && typeof originals.isOriginal === 'function' && originals.isOriginal(video.id)) {
+            root._tctvStreamPlayer = media;
+            root._tctvStreamPaused = false;
+            root._tctvStreamMuted = !!media.muted;
+            root._tctvStreamRate = media.playbackRate || 1;
+        }
+        try {
+            var promise = media.play();
+            // If autoplay is blocked, native controls let the viewer start it.
+            if (promise && typeof promise.catch === 'function') promise.catch(function () {});
+        } catch (e) {}
     }
 
     function mountVideo(video) {
@@ -527,6 +588,8 @@
     }
 
     function onPlayerMessage(ev) {
+        // R2 videos advance through their own ended event, not window messages.
+        if (activeMedia) return;
         try {
             if (currentStationId() === STATION_ID && isUnlocked() && playingVideo && maybeEnded(ev && ev.data)) {
                 playingVideo = null;
@@ -770,7 +833,7 @@
     var api = {
         STATION_ID: STATION_ID,
         STATION_NAME: STATION_NAME,
-        STREAM_IFRAME_BASE: STREAM_IFRAME_BASE,
+        MEDIA_BASE: 'https://media.bitcoineducation.quest/',
         isUnlocked: isUnlocked,
         isVisible: isVisible,
         isLaunched: isLaunched,

@@ -196,7 +196,7 @@ function buildCSP(nonce, opts) {
             " https://ep2.adtrafficquality.google", // AdSense Privacy & messaging / Funding Choices
 
         // connect-src: every outbound fetch / WebSocket the app makes
-        "connect-src 'self'" +
+        "connect-src 'self' https://media.bitcoineducation.quest" +
             " https://www.gstatic.com" +              // Firebase source maps (firebase-*.js.map)
             " https://*.googleapis.com" +           // Firestore, Auth, FCM, Storage
             " https://*.firebasestorage.app" +        // Firebase Storage (new domain)
@@ -231,7 +231,7 @@ function buildCSP(nonce, opts) {
 
         "img-src 'self' data: blob: https:",         // Broad: GIF picker, user avatars, YouTube thumbs
 
-        "media-src 'self' blob: https:",             // Audio (Beats), image uploads
+        "media-src 'self' blob: https: https://media.bitcoineducation.quest",             // Audio (Beats), image uploads
 
         // frame-src: iframes the app legitimately embeds
         // *** ADDING A NEW EMBED? ADD IT HERE TOO or the browser will block it. ***

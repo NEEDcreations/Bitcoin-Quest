@@ -1,6 +1,6 @@
 // Timechain TV channel 22 "BQ Originals" catalog.
-// streamUid is empty until Rufus uploads the file to Cloudflare Stream.
-// Channel 22 plays only Cloudflare Stream entries (Phil, Dec 30, 2026). Legacy YouTube ids remain only as metadata.
+// Channel 22 plays only videos we host on Cloudflare R2 (Phil, Dec 30, 2026).
+// Legacy YouTube ids remain only as metadata.
 // Cross and its clips CR-1..CR-3: music cleared (Phil, Dec 17, 2026).
 // Do not put YouTube ids in tctv-originals.js (that allowlist is Stream-only, for watch credit).
 (function (root) {
@@ -18,13 +18,14 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            captionsVtt: "",
+            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.mp4",
+            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.en.vtt",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
             rightsPending: false,
-            publishedAt: "",
-            visibility: "unpublished"
+            publishedAt: "2027-01-03",
+            visibility: "public"
         },
         {
             id: "bq-originals-02",
@@ -36,13 +37,14 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            captionsVtt: "",
+            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.mp4",
+            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.en.vtt",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
             rightsPending: false,
-            publishedAt: "",
-            visibility: "unpublished"
+            publishedAt: "2027-01-03",
+            visibility: "public"
         },
         {
             id: "bq-originals-03",
@@ -54,13 +56,14 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            captionsVtt: "",
+            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.mp4",
+            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.en.vtt",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
             rightsPending: false,
-            publishedAt: "",
-            visibility: "unpublished"
+            publishedAt: "2027-01-03",
+            visibility: "public"
         },
         {
             id: "bq-originals-04",
@@ -72,13 +75,14 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            captionsVtt: "",
+            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.mp4",
+            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.en.vtt",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
             rightsPending: false,
-            publishedAt: "",
-            visibility: "unpublished"
+            publishedAt: "2027-01-03",
+            visibility: "public"
         },
         {
             id: "bq-originals-05",
@@ -90,13 +94,14 @@
             parentTitle: "",
             youtubeId: "",
             streamUid: "",
-            captionsVtt: "",
+            mediaUrl: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.mp4",
+            captionsVtt: "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.en.vtt",
             captionsDefaultOff: false,
             aspect: "16:9",
             titleProvisional: false,
             rightsPending: false,
-            publishedAt: "",
-            visibility: "unpublished"
+            publishedAt: "2027-01-03",
+            visibility: "public"
         },
         {
             id: "start-here",
@@ -730,15 +735,20 @@
         }
     ];
 
+    function isMediaUrl(url, extension) {
+        var prefix = 'https://media.bitcoineducation.quest/';
+        if (typeof url !== 'string' || url.indexOf(prefix) !== 0 || url.indexOf('..') !== -1) return false;
+        var rest = url.slice(prefix.length);
+        return /^[A-Za-z0-9_.\/-]+$/.test(rest) && rest.slice(-extension.length) === extension;
+    }
+
     function playbackSource(entry) {
-        if (!entry) return '';
-        if (!entry.rightsPending && typeof entry.streamUid === 'string' && entry.streamUid.trim()) return 'stream';
-        return '';
+        if (!entry || entry.rightsPending || !entry.id) return '';
+        return isMediaUrl(entry.mediaUrl, '.mp4') ? 'r2' : '';
     }
 
     function playbackId(entry) {
-        if (!entry) return '';
-        return playbackSource(entry) === 'stream' ? entry.streamUid : '';
+        return playbackSource(entry) === 'r2' ? String(entry.id) : '';
     }
 
     function isPlayable(entry) {

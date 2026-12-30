@@ -55,10 +55,12 @@ test('ch22: paid Premium still needs a Bitcoin Quest Original id; YouTube ids ne
     const yt = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'zOQetZgXz48', entitlement: PAID, user: {}, auth: USER, nowMs: NOW });
     assert.strictEqual(yt.allowed, false);
     assert.strictEqual(yt.reason, 'ch22-not-original');
-    // Stream allowlist is empty today, so even a Premium member earns nothing yet.
-    assert.strictEqual(originals.count(), 0);
+    // Only the five hosted R2 Originals are eligible; an unknown id still earns nothing.
+    assert.strictEqual(originals.count(), 5);
     const orig = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'streamorig1', entitlement: PAID, user: {}, auth: USER, nowMs: NOW });
     assert.strictEqual(orig.allowed, false);
+    const hosted = gate.ch22CreditCheck({ station: 'bq-originals', videoId: 'bq-originals-01', entitlement: PAID, user: {}, auth: USER, nowMs: Date.parse('2027-01-03T05:00:00Z') });
+    assert.strictEqual(hosted.allowed, true);
 });
 
 test('ch22: the admin claim counts as Premium, but still needs an Original id', function () {

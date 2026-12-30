@@ -30,10 +30,10 @@ const TASK_CARD = 'Watch 10 minutes of Timechain TV today to earn 100 XP and 1 O
 const TERMS_LINE = 'Timechain TV daily task: earned by watching Timechain TV, including YouTube videos on Timechain TV and Bitcoin Quest Originals we host. Rewards are fixed, capped daily, and require active playback.';
 const SIGNUP_LINE = 'Watching free. Sign up free for quests, trivia and more.';
 
-test('the published Originals catalog is empty, but the daily task stays on', () => {
-    assert.strictEqual(server.count(), 0);
-    assert.strictEqual(server.totalDurationSeconds(), 0);
-    assert.strictEqual(server.taskEnabled(), false);
+test('the published Originals catalog has five hosted videos, and the daily task stays on', () => {
+    assert.strictEqual(server.count(), 5);
+    assert.strictEqual(server.totalDurationSeconds(), 3219);
+    assert.strictEqual(server.taskEnabled(), true);
     assert.strictEqual(server.dailyTaskEnabled(), true);
     assert.strictEqual(client.dailyTaskEnabled(), true);
     assert.strictEqual(server.isOriginal('dQw4w9WgXcQ'), false);
@@ -41,8 +41,8 @@ test('the published Originals catalog is empty, but the daily task stays on', ()
     assert.strictEqual(server.isYoutubeVideoId(''), false);
     assert.strictEqual(server.isYoutubeVideoId('short'), false);
     assert.strictEqual(server.isOriginal(''), false);
-    assert.strictEqual(client.count(), 0);
-    assert.strictEqual(client.taskEnabled(), false);
+    assert.strictEqual(client.count(), 5);
+    assert.strictEqual(client.taskEnabled(), true);
     assert.strictEqual(client.isYoutubeVideoId('dQw4w9WgXcQ'), true);
 });
 
@@ -59,6 +59,7 @@ test('the browser catalog stays in sync with the server catalog', () => {
 test('the task stays hidden until there are enough Originals by count and duration', () => {
     assert.strictEqual(server.MIN_ORIGINALS_FOR_TASK, 1);
     assert.strictEqual(server.MIN_DURATION_SECONDS_FOR_TASK, 600);
+    const published = server.ORIGINALS.splice(0, server.ORIGINALS.length);
     server.ORIGINALS.push({ id: 'short', title: 'short', durationSeconds: 59, rights: 'BQ' });
     try {
         assert.strictEqual(server.count(), 1);
@@ -70,8 +71,12 @@ test('the task stays hidden until there are enough Originals by count and durati
         assert.strictEqual(server.dailyTaskEnabled(), true);
     } finally {
         server.ORIGINALS.pop();
-        assert.strictEqual(server.taskEnabled(), false);
-        assert.strictEqual(server.count(), 0);
+        try {
+            assert.strictEqual(server.taskEnabled(), false);
+            assert.strictEqual(server.count(), 0);
+        } finally {
+            server.ORIGINALS.push.apply(server.ORIGINALS, published);
+        }
     }
 });
 

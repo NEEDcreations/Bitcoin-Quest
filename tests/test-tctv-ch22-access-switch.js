@@ -75,7 +75,7 @@ test('server reads the switch itself and never takes it from the request', funct
 const CATALOG = [
     { id: 'yt1', youtubeId: '2X-cUn5JuAk', streamUid: '', title: 'Short 1', durationSeconds: 30 },
     { id: 'yt2', youtubeId: '9py5vTHa_R8', streamUid: '', title: 'Short 2', durationSeconds: 30 },
-    { id: 'st1', youtubeId: '', streamUid: 'streamuid1', title: 'Hosted 1', durationSeconds: 60 },
+    { id: 'st1', youtubeId: '', streamUid: '', mediaUrl: 'https://media.bitcoineducation.quest/originals/v1/test.mp4', title: 'Hosted 1', durationSeconds: 60 },
 ];
 
 function client(opts) {
@@ -89,8 +89,8 @@ function client(opts) {
         _tctvOriginals: { list: function () { return []; }, isOriginal: function () { return false; } },
         _tctvCh22Catalog: {
             playable: function () { return CATALOG.slice(); },
-            playbackSource: function (e) { return e.streamUid ? 'stream' : 'youtube'; },
-            playbackId: function (e) { return e.streamUid || e.youtubeId; },
+            playbackSource: function (e) { return e.mediaUrl ? 'r2' : 'youtube'; },
+            playbackId: function (e) { return e.mediaUrl ? e.id : e.youtubeId; },
         },
         _stations: [{ id: 'bq-originals', name: 'BQ Originals', videos: [], premium: true }],
         _currentStation: 'bq-originals',
@@ -147,7 +147,7 @@ async function atest(name, fn) {
         // synchronous check right after install, before the promise settles
         assert.strictEqual(c.api.isUnlocked(), false);
         const ids = c.api.originalsAsVideos().map((v) => v.source);
-        assert.ok(ids.every((s) => s === 'stream'), 'only hosted items: ' + ids.join(','));
+        assert.ok(ids.every((s) => s === 'r2'), 'only hosted items: ' + ids.join(','));
     });
 
     await atest('client open: a free viewer can watch only hosted items, channel is not marked Premium', async function () {
@@ -157,7 +157,7 @@ async function atest(name, fn) {
         assert.strictEqual(c.api.isUnlocked(), true);
         assert.strictEqual(c.api.onLockedChannel(), false);
         const sources = c.api.originalsAsVideos().map((v) => v.source).sort();
-        assert.strictEqual(sources.join(','), 'stream');
+        assert.strictEqual(sources.join(','), 'r2');
         assert.strictEqual(c.sb._stations[0].premium, false, 'station not marked Premium');
     });
 
@@ -176,7 +176,7 @@ async function atest(name, fn) {
         await tick(); await tick();
         assert.strictEqual(paid.api.isUnlocked(), true);
         const sources = paid.api.originalsAsVideos().map((v) => v.source);
-        assert.strictEqual(sources.join(','), 'stream', 'YouTube never listed in premium state');
+        assert.strictEqual(sources.join(','), 'r2', 'YouTube never listed in premium state');
         assert.strictEqual(paid.sb._stations[0].premium, true);
     });
 
@@ -185,7 +185,7 @@ async function atest(name, fn) {
             const c = client({ answer: a, user: { premium: { active: true } } });
             await tick(); await tick();
             const sources = c.api.originalsAsVideos().map((v) => v.source);
-            assert.strictEqual(sources.join(','), 'stream', 'answer ' + a);
+            assert.strictEqual(sources.join(','), 'r2', 'answer ' + a);
         }
         const free = client({ answer: 'fail' });
         await tick(); await tick();
@@ -202,7 +202,7 @@ async function atest(name, fn) {
         c.api.refreshAccess();
         await tick(); await tick();
         assert.strictEqual(c.api.isUnlocked(), false, 'free viewer locked after switch to premium');
-        assert.strictEqual(c.api.originalsAsVideos().map((v) => v.source).join(','), 'stream');
+        assert.strictEqual(c.api.originalsAsVideos().map((v) => v.source).join(','), 'r2');
         c.setAnswer('open');
         c.api.refreshAccess();
         await tick(); await tick();
@@ -225,7 +225,7 @@ async function atest(name, fn) {
     await atest('client open: stale YouTube videos never play when no hosted videos exist', async function () {
         const c = client({ answer: 'open' });
         await tick(); await tick();
-        c.sb._tctvCh22Catalog.playable = function () { return CATALOG.filter(function (e) { return !e.streamUid; }); };
+        c.sb._tctvCh22Catalog.playable = function () { return CATALOG.filter(function (e) { return !e.mediaUrl; }); };
         c.api.onTune({ videos: [{ id: '2X-cUn5JuAk', source: 'youtube', youtubeId: '2X-cUn5JuAk', streamUid: '' }] }, null, false);
         assert.strictEqual(c.api.isUnlocked(), true);
         assert.strictEqual(c.api.originalsAsVideos().length, 0);
