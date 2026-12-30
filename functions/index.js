@@ -1579,6 +1579,18 @@ exports.registerReferral = functionsV1.runWith({ secrets: [referralIpSecret, del
     return referralService.registerReferral(data, context);
 });
 
+// Read-only invite greeting for the one-time referral welcome. Answers signed-out
+// and guest callers too. Returns only { name } (a public username) or
+// { name: null }. App Check is enforced. Deploy by name (lookupReferralInvite)
+// after Security review and Phil's OK. No secret and no new runtime account.
+exports.lookupReferralInvite = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async (data, context) => {
+    try {
+        return await referralService.lookupReferralInvite(data, context);
+    } catch (e) {
+        return { name: null, retry: true };
+    }
+});
+
 exports.deleteMyReferralSignal = functionsV1.https.onCall(async (data, context) => {
     return referralService.deleteMyReferralSignal(data, context);
 });

@@ -5945,6 +5945,194 @@ function captureReferralCode() {
     }
 }
 
+// ---- One-time referral welcome (inviter's public username only) ----
+// Phil, Nov 11: someone who opens the app through a referral link (?ref=CODE)
+// is greeted once with "<Name> invited you to Bitcoin Quest! Reach Maxi rank to
+// earn 50 Orange Tickets for you and <Name>." Phil, Dec 23: a second line says
+// when the tickets unlock. The name comes from the
+// read-only lookupReferralInvite callable. Nothing here reads or writes
+// referral records, and nothing here changes a reward.
+var REFERRAL_WELCOME_PREFIX = 'btc_referral_welcome_shown_';
+var _referralWelcomeBusy = false;
+var _referralWelcomeTries = 0;
+
+function referralWelcomeShownKey(code) {
+    return REFERRAL_WELCOME_PREFIX + String(code || '');
+}
+
+// Same rule as the server: letters, digits, _ - . and spaces, 1-32 chars.
+function referralWelcomeNameOk(name) {
+    if (typeof name !== 'string') return '';
+    var n = name.trim();
+    if (!/^[A-Za-z0-9_\-. ]{1,32}$/.test(n)) return '';
+    var lower = n.toLowerCase();
+    if (lower === 'anonymous' || lower === 'anon') return '';
+    return n;
+}
+
+function formatReferralWelcome(name) {
+    var n = referralWelcomeNameOk(name);
+    if (!n) return null;
+    return {
+        title: n + ' invited you to Bitcoin Quest!',
+        body: 'Reach Maxi rank to earn 50 Orange Tickets for you and ' + n + '.',
+        note: 'Tickets unlock once your account is 7 days old and you\'ve been active on 3 days. Scholar exam points don\'t count.'
+    };
+}
+
+function hasReferralWelcomeShown(code) {
+    if (!code) return true;
+    try { return localStorage.getItem(referralWelcomeShownKey(code)) === '1'; } catch (e) { return false; }
+}
+
+function markReferralWelcomeShown(code) {
+    if (!code) return;
+    try { localStorage.setItem(referralWelcomeShownKey(code), '1'); } catch (e) {}
+}
+
+// Another sheet is open (Terms, sign-up, a quest, the leaderboard...). Wait
+// rather than cover it. popup-stack.js marks the body while any sheet is open.
+function referralWelcomeBlocked() {
+    try {
+        if (document.body && document.body.classList && document.body.classList.contains('btc-sheet-open')) return true;
+        var ids = ['usernameModal', 'tosModal', 'mfaSignInOverlay', 'totpSignInOverlay'];
+        for (var i = 0; i < ids.length; i++) {
+            var el = document.getElementById(ids[i]);
+            if (!el) continue;
+            if (el.classList && el.classList.contains('open')) return true;
+            if (el.style && el.style.display && el.style.display !== 'none') return true;
+        }
+    } catch (e) {}
+    return false;
+}
+
+function closeReferralWelcomePopup() {
+    var el = document.getElementById('referralWelcomeOverlay');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    try {
+        if (el && el._rwKeyHandler) document.removeEventListener('keydown', el._rwKeyHandler);
+    } catch (e) {}
+}
+
+function showReferralWelcomePopup(name) {
+    var copy = formatReferralWelcome(name);
+    if (!copy || typeof document === 'undefined' || !document.body) return false;
+    if (document.getElementById('referralWelcomeOverlay')) return true;
+    var wrap = document.createElement('div');
+    wrap.id = 'referralWelcomeOverlay';
+    wrap.setAttribute('role', 'dialog');
+    wrap.setAttribute('aria-modal', 'true');
+    wrap.setAttribute('aria-labelledby', 'referralWelcomeTitle');
+    // Below the sign-up sheet (2100008) and Terms (5000000).
+    wrap.style.cssText = 'position:fixed;inset:0;z-index:2000000;background:rgba(0,0,0,0.8);display:flex;align-items:center;justify-content:center;padding:20px;';
+    var card = document.createElement('div');
+    card.style.cssText = 'background:#1a1a2e;border:2px solid rgba(247,147,26,0.4);border-radius:20px;padding:24px;max-width:360px;width:100%;text-align:center;box-sizing:border-box;';
+    var h = document.createElement('h2');
+    h.id = 'referralWelcomeTitle';
+    h.style.cssText = 'font-size:1.15rem;margin:0 0 10px;color:#fff;overflow-wrap:anywhere;';
+    h.textContent = copy.title;
+    var body = document.createElement('p');
+    body.style.cssText = 'color:#94a3b8;line-height:1.5;margin:0 0 10px;overflow-wrap:anywhere;';
+    body.textContent = copy.body;
+    var note = document.createElement('p');
+    note.style.cssText = 'color:#94a3b8;font-size:0.85rem;line-height:1.5;margin:0 0 18px;';
+    note.textContent = copy.note;
+    var ok = document.createElement('button');
+    ok.type = 'button';
+    ok.id = 'referralWelcomeOk';
+    ok.style.cssText = 'width:100%;padding:12px;background:#f7931a;border:none;border-radius:10px;color:#fff;font-weight:800;cursor:pointer;';
+    ok.textContent = "Let's go";
+    card.appendChild(h);
+    card.appendChild(body);
+    card.appendChild(note);
+    card.appendChild(ok);
+    wrap.appendChild(card);
+    wrap.addEventListener('click', function(ev) {
+        if (ev.target === wrap) closeReferralWelcomePopup();
+    });
+    ok.addEventListener('click', closeReferralWelcomePopup);
+    wrap._rwKeyHandler = function(ev) {
+        if (ev && (ev.key === 'Escape' || ev.key === 'Esc')) closeReferralWelcomePopup();
+    };
+    document.addEventListener('keydown', wrap._rwKeyHandler);
+    document.body.appendChild(wrap);
+    try { ok.focus(); } catch (e) {}
+    return true;
+}
+
+async function maybeShowReferralWelcome() {
+    var code = (typeof storedReferralCode === 'function') ? storedReferralCode() : '';
+    if (!code || hasReferralWelcomeShown(code) || _referralWelcomeBusy) return false;
+    if (typeof firebase === 'undefined' || !firebase.functions) return false;
+    if (typeof document === 'undefined') return false;
+    if (referralWelcomeBlocked()) return false;
+    _referralWelcomeBusy = true;
+    try {
+        _referralWelcomeTries++;
+        var fn = firebase.functions().httpsCallable('lookupReferralInvite');
+        var result = await fn({ refCode: code });
+        var data = result && result.data;
+        var name = referralWelcomeNameOk(data && data.name);
+        // Rate-limited or failed lookups answer { name: null, retry: true }.
+        // Leave the code unshown so a later load can try again.
+        if (!name && data && data.retry === true) return false;
+        // The neutral "no name" answer ends it for this code.
+        if (!name) {
+            markReferralWelcomeShown(code);
+            return false;
+        }
+        // A sheet opened while we waited: keep it for the next try.
+        if (referralWelcomeBlocked()) return false;
+        var shown = showReferralWelcomePopup(name);
+        if (shown) markReferralWelcomeShown(code);
+        return shown;
+    } catch (e) {
+        // Lookup failed (offline, not deployed, App Check, rate limit). Show
+        // nothing and leave sign-up alone. Try again on a later load.
+        return false;
+    } finally {
+        _referralWelcomeBusy = false;
+    }
+}
+
+function scheduleReferralWelcome() {
+    var code = (typeof storedReferralCode === 'function') ? storedReferralCode() : '';
+    if (!code || hasReferralWelcomeShown(code)) return;
+    var started = false;
+    function start() {
+        if (started) return;
+        started = true;
+        maybeShowReferralWelcome();
+        // If a sheet was open, or the lookup failed, retry a few times.
+        var polls = 0;
+        var timer = setInterval(function() {
+            polls++;
+            var c = storedReferralCode();
+            if (!c || hasReferralWelcomeShown(c) || polls > 40 || _referralWelcomeTries > 3) {
+                clearInterval(timer);
+                return;
+            }
+            if (!referralWelcomeBlocked()) maybeShowReferralWelcome();
+        }, 3000);
+    }
+    function bind() {
+        if (typeof auth === 'undefined' || !auth || typeof auth.onAuthStateChanged !== 'function') return false;
+        // Guests are signed in anonymously at boot. The lookup also works signed out.
+        auth.onAuthStateChanged(function() { start(); });
+        if (auth.currentUser) start();
+        return true;
+    }
+    if (!bind()) {
+        var tries = 0;
+        var wait = setInterval(function() {
+            tries++;
+            if (bind() || tries > 60) clearInterval(wait);
+        }, 1000);
+    }
+    // Auth never answered: still try once, signed out.
+    setTimeout(start, 15000);
+}
+
 // ---- Award daily login ticket ----
 async function awardDailyTicket() {
     return;
@@ -6675,6 +6863,7 @@ function inviteGuestSignup() {
 
 if (typeof window !== 'undefined') {
     captureReferralCode();
+    scheduleReferralWelcome();
     window.inviteTaggedUrl = inviteTaggedUrl;
     window.INVITE_SHARE_TEXT = INVITE_SHARE_TEXT;
     window.openInviteFriends = openInviteFriends;
