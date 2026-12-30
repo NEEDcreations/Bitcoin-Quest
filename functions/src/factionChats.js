@@ -36,6 +36,7 @@
 const chatProfanity = require('./chatProfanity');
 const seedGuard = require('./seedGuard');
 const rewardNotify = require('./rewardNotify');
+const chatReports = require('./chatReports');
 
 const FACTION_IDS = Object.freeze({ cyber_hornets: true, honey_badgers: true });
 const FACTION_LABEL = Object.freeze({ cyber_hornets: 'Cyber Hornets', honey_badgers: 'Honey Badgers' });
@@ -223,6 +224,7 @@ function validateOfficerSet(uids, leaderUid) {
 function createFactionChatHandlers(deps) {
     const options = deps || {};
     const db = options.db;
+    const sendMail = options.sendMail;
     const admin = options.admin;
     const HttpsError = options.HttpsError || function (code, message) {
         const err = new Error(message);
@@ -957,7 +959,50 @@ function createFactionChatHandlers(deps) {
         return { ok: true, messages: rows.slice(0, 200) };
     }
 
+    // Report one faction chat message. Members of that faction chat (and
+    // admins) can report. Same reports collection, rate and admin queue as
+    // the private PvP room reports, plus an alert email.
+    async function actReport(uid, data, context) {
+        const adminCaller = isAdminCtx(context);
+        const faction = requireFaction(data.faction);
+        const mid = requireId(data.msgId, 'message');
+        const reason = chatReports.cleanReason(data.reason, fail);
+        let reportId = '';
+        let snippetText = '';
+        let saved = null;
+        await db.runTransaction(async function (t) {
+            const c = await readCaller(t, uid);
+            const userFaction = assertCallerOk(c, adminCaller);
+            assertChannel(userFaction, faction, adminCaller);
+            const msgs = chatDoc(faction).collection('messages');
+            const m = snapData(await t.get(msgs.doc(mid)));
+            if (!m) throw fail('not-found', 'That message is gone.');
+            if (m.uid === uid) throw fail('invalid-argument', 'You cannot report your own message.');
+            let ctx = [];
+            try { ctx = chatReports.contextOf(((await t.get(msgs.orderBy('atMs', 'desc').limit(chatReports.CONTEXT_MESSAGES))) || {}).docs || []); } catch (e) { ctx = []; }
+            const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const now = nowMs();
+            const plan = chatReports.planReportRate(snapData(rateSnap), now);
+            if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            const ref = db.collection('reports').doc();
+            reportId = ref.id;
+            snippetText = typeof m.text === 'string' ? m.text : '';
+            saved = chatReports.baseReport({
+                source: 'faction_chat', faction: faction, messageId: mid,
+                reportedUid: typeof m.uid === 'string' ? m.uid : null,
+                reportedName: typeof m.name === 'string' ? m.name.slice(0, 40) : '',
+                reporterUid: uid, reporterName: safeUsername(c.user), reason: reason, note: chatReports.cleanNote(data.note),
+                messageText: snippetText.slice(0, MSG_MAX), contextMessages: ctx, contextCount: ctx.length,
+            }, now, stamp());
+            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(ref, saved);
+            t.set(db.collection('admin_notifications').doc(), chatReports.notification(saved, ref.id, stamp()));
+        });
+        return { reported: true, reportId: reportId };
+    }
+
     const ACTIONS = {
+        report: actReport,
         status: actStatus,
         leaderCandidates: actLeaderCandidates,
         deletedMessages: actDeletedMessages,

@@ -40,6 +40,7 @@
 const chatProfanity = require('./chatProfanity');
 const seedGuard = require('./seedGuard');
 const { foldName, isExactReservedStaffName } = require('./reservedNames');
+const chatReports = require('./chatReports');
 
 const FACTION_IDS = Object.freeze({ cyber_hornets: true, honey_badgers: true });
 const MAX_MEMBERS = 21;
@@ -75,6 +76,43 @@ const RATES = Object.freeze({
     act: [60, 10 * 60 * 1000],
 });
 
+const HIDDEN_NAME = 'Guild under review';
+const HIDDEN_SYMBOL = '\u{1F6E1}\uFE0F';
+const HIDDEN_DESC = '';
+const GUILD_DELETED_COPIES = 'guild_chat_deleted';
+const DELETED_COPY_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const REASON_MAX = 200;
+
+function copyTimestamp(ms) {
+    try { return require('firebase-admin/firestore').Timestamp.fromMillis(ms); } catch (e) { return new Date(ms); }
+}
+function cleanReasonText(raw) {
+    if (typeof raw !== 'string') return '';
+    const r = cleanText(raw).trim();
+    if (!r || seedGuard.hasSeedPhrase(r)) return '';
+    return Array.from(r).slice(0, REASON_MAX).join('');
+}
+function buildGuildDeletedCopy(gid, mid, m, by, now) {
+    const seed = by.seed === true;
+    const doc = {
+        guildId: gid, msgId: mid,
+        authorUid: String(m.uid || ''),
+        authorName: Array.from(String(m.name || 'Player')).slice(0, USERNAME_MAX).join(''),
+        authorRole: String(m.role || 'member'),
+        removedByUid: String(by.byUid || ''),
+        removedByName: String(by.byName || ''),
+        removedByRole: String(by.byRole || ''),
+        removedAtMs: now,
+        seedRemoved: seed,
+        expireAt: copyTimestamp(now + DELETED_COPY_TTL_MS),
+    };
+    if (!seed) {
+        doc.text = String(m.text || '');
+        if (by.reason) doc.reason = by.reason;
+    }
+    return doc;
+}
+
 const ROLE_LEADER = 'leader';
 const ROLE_OFFICER = 'officer';
 const ROLE_MEMBER = 'member';
@@ -108,6 +146,31 @@ function safeUsername(user) {
 
 function makeError(HttpsError, code, message) { return new HttpsError(code, message); }
 
+
+const BLOCKED_NAME_TEXT = "That guild name isn't available. Please pick another.";
+// Brand and staff words refused anywhere in a guild name, after foldName
+// (case, spacing, punctuation, accents and leetspeak). "mod" is refused as a
+// whole word only, so names like "Modern" stay allowed.
+const BLOCKED_GUILD_ANYWHERE = Object.freeze(['bitcoinquest', 'bitcoineducation', '603btc', 'needcreations'].map(foldName));
+const BLOCKED_GUILD_WORDS = Object.freeze(['mod', 'mods'].map(foldName));
+function isBlockedGuildName(name) {
+    const s = String(name || '');
+    const folded = foldName(s);
+    for (let i = 0; i < BLOCKED_GUILD_ANYWHERE.length; i++) {
+        if (folded.indexOf(BLOCKED_GUILD_ANYWHERE[i]) !== -1) return true;
+    }
+    // Words split on spaces; punctuation inside a word is dropped, so
+    // "m.o.d" and "m-o-d" read as "mod".
+    const words = s.split(/\s+/);
+    for (let i = 0; i < words.length; i++) {
+        if (BLOCKED_GUILD_WORDS.indexOf(foldName(words[i])) !== -1) return true;
+    }
+    // Single letters spaced out: "m o d".
+    const letters = words.filter(function (w) { return foldName(w).length === 1; }).map(foldName).join('');
+    if (letters && BLOCKED_GUILD_WORDS.indexOf(letters) !== -1) return true;
+    return BLOCKED_GUILD_WORDS.indexOf(folded) !== -1;
+}
+
 // Field validators. Each returns { ok, value, reason }.
 function validateName(raw) {
     const s = cleanText(raw, { singleLine: true });
@@ -118,6 +181,7 @@ function validateName(raw) {
     if (key.length < 3 || (s.match(/[A-Za-z]/g) || []).length < 2) return { ok: false, reason: 'Guild name needs at least 2 letters.' };
     if (isExactReservedStaffName(s)) return { ok: false, reason: 'That name is reserved.' };
     if (/\b(admin|moderator|official|staff|support)\b/i.test(s)) return { ok: false, reason: 'That name is reserved.' };
+    if (isBlockedGuildName(s)) return { ok: false, reason: BLOCKED_NAME_TEXT };
     if (URL_RE.test(s)) return { ok: false, reason: 'Links are not allowed in guild names.' };
     if (chatProfanity.classifyChatText(s)) return { ok: false, reason: 'Please choose a different name.' };
     if (seedGuard.hasSeedPhrase(s)) return { ok: false, reason: 'Please choose a different name.' };
@@ -219,6 +283,22 @@ function createGuildHandlers(deps) {
     }
     const requests = function () { return db.collection('guild_requests'); };
     const names = function () { return db.collection('guild_names'); };
+    const moderation = function () { return db.collection('guild_moderation'); };
+    const audit = function () { return db.collection('guild_audit'); };
+    const deletedCopies = function () { return db.collection(GUILD_DELETED_COPIES); };
+    const reports = chatReports;
+    const sendMail = options.sendMail;
+
+    function isAdminCtx(context) {
+        const token = (context && context.auth && context.auth.token) || {};
+        return token.admin === true;
+    }
+    // Name and symbol stored on invite and request copies. A hidden guild
+    // shows the neutral placeholder there too.
+    function copyIdentity(g) {
+        if (g && g.hidden === true) return { guildName: HIDDEN_NAME, guildSymbol: HIDDEN_SYMBOL };
+        return { guildName: g.name, guildSymbol: g.symbol };
+    }
 
     function launchOpen(context) {
         const token = (context && context.auth && context.auth.token) || {};
@@ -452,20 +532,29 @@ function createGuildHandlers(deps) {
         return { ok: true, guildId: gref.id };
     }
 
+    // Leader or Officer changes the name, symbol or description. Each real
+    // change writes a server-only audit row (who, role, old/new, when).
+    // While a moderator hides the guild, edits change the saved original,
+    // and the public card keeps the placeholder until it is unhidden.
     async function actEdit(uid, data) {
         const gid = requireId(data.guildId, 'guild');
-        const patch = {};
+        const want = {};
+        if (data.name !== undefined) {
+            const n = validateName(data.name);
+            if (!n.ok) throw fail('invalid-argument', n.reason);
+            want.name = n.value; want.nameKey = n.key;
+        }
         if (data.symbol !== undefined) {
-            const s = validateSymbol(data.symbol);
-            if (!s.ok) throw fail('invalid-argument', s.reason);
-            patch.symbol = s.value;
+            const sy = validateSymbol(data.symbol);
+            if (!sy.ok) throw fail('invalid-argument', sy.reason);
+            want.symbol = sy.value;
         }
         if (data.description !== undefined) {
             const d = validateDescription(data.description);
             if (!d.ok) throw fail('invalid-argument', d.reason);
-            patch.description = d.value;
+            want.description = d.value;
         }
-        if (!Object.keys(patch).length) throw fail('invalid-argument', 'Nothing to change.');
+        if (!Object.keys(want).length) throw fail('invalid-argument', 'Nothing to change.');
         await db.runTransaction(async function (t) {
             const c = await readCaller(t, uid);
             const faction = assertCallerOk(c);
@@ -473,11 +562,220 @@ function createGuildHandlers(deps) {
             const g = await readGuild(t, gid);
             const rateA = await readRate(t, 'act', uid);
             assertActive(g);
-            requireLeader(c, gid);
+            const role = requireStaff(c, gid);
+            const hidden = g.data.hidden === true;
+            const modRef = moderation().doc(gid);
+            const mod = hidden ? (snapData(await t.get(modRef)) || {}) : null;
+            const cur = hidden ? {
+                name: typeof mod.name === 'string' ? mod.name : '',
+                nameKey: typeof mod.nameKey === 'string' ? mod.nameKey : foldName(mod.name || ''),
+                symbol: mod.symbol, description: mod.description,
+            } : { name: g.data.name, nameKey: g.data.nameKey || foldName(g.data.name || ''), symbol: g.data.symbol, description: g.data.description };
+            const changes = {};
+            ['name', 'symbol', 'description'].forEach(function (f) {
+                if (want[f] !== undefined && want[f] !== cur[f]) changes[f] = { old: cur[f] === undefined ? '' : cur[f], new: want[f] };
+            });
+            const rename = !!changes.name && want.nameKey !== cur.nameKey;
+            let newNameRef = null;
+            let oldNameRef = null;
+            if (rename) {
+                newNameRef = names().doc(g.data.faction + '__' + want.nameKey);
+                oldNameRef = names().doc(g.data.faction + '__' + cur.nameKey);
+                const taken = await t.get(newNameRef);
+                if (taken && taken.exists && (taken.data() || {}).guildId !== gid) throw fail('already-exists', 'A guild in your faction already uses that name.');
+            }
+            let copies = [];
+            if (!hidden && (changes.name || changes.symbol)) {
+                const inv = await t.get(invites().where('guildId', '==', gid).limit(MAX_INVITES_PER_GUILD + 1));
+                const req = await t.get(requests().where('guildId', '==', gid).limit(MAX_REQUESTS_PER_GUILD + 1));
+                copies = docsOf(inv).concat(docsOf(req)).map(function (d) { return d.ref; });
+            }
             const wA = applyRate(t, rateA, nowMs());
             wA();
-            patch.updatedAt = stamp();
-            t.update(g.ref, patch);
+            if (!Object.keys(changes).length) return;
+            const now = nowMs();
+            if (rename) {
+                t.set(newNameRef, { guildId: gid, faction: g.data.faction, createdAt: stamp() });
+                if (oldNameRef.path !== newNameRef.path) t.delete(oldNameRef);
+            }
+            if (hidden) {
+                const saved = {};
+                Object.keys(changes).forEach(function (f) { saved[f] = changes[f].new; });
+                if (changes.name) saved.nameKey = want.nameKey;
+                t.set(modRef, saved, { merge: true });
+                t.update(g.ref, { updatedAt: stamp() });
+            } else {
+                const patch = { updatedAt: stamp() };
+                Object.keys(changes).forEach(function (f) { patch[f] = changes[f].new; });
+                if (changes.name) patch.nameKey = want.nameKey;
+                t.update(g.ref, patch);
+                const ident = {};
+                if (changes.name) ident.guildName = changes.name.new;
+                if (changes.symbol) ident.guildSymbol = changes.symbol.new;
+                copies.forEach(function (ref) { t.update(ref, ident); });
+            }
+            t.create(audit().doc(), {
+                guildId: gid, faction: g.data.faction, uid: uid, role: role,
+                changes: changes, whileHidden: hidden, at: stamp(), atMs: now,
+            });
+        });
+        return { ok: true };
+    }
+
+    // Moderators and admins (the admin claim) hide a guild's name, symbol and
+    // description while they review. The originals move to guild_moderation
+    // (server only) and the public card shows a neutral placeholder.
+    async function actHide(uid, data, context) {
+        if (!isAdminCtx(context)) throw fail('permission-denied', 'Moderators only.');
+        const gid = requireId(data.guildId, 'guild');
+        await db.runTransaction(async function (t) {
+            const g = await readGuild(t, gid);
+            assertActive(g);
+            if (g.data.hidden === true) return;
+            const inv = await t.get(invites().where('guildId', '==', gid).limit(MAX_INVITES_PER_GUILD + 1));
+            const req = await t.get(requests().where('guildId', '==', gid).limit(MAX_REQUESTS_PER_GUILD + 1));
+            const now = nowMs();
+            t.set(moderation().doc(gid), {
+                guildId: gid, name: g.data.name, nameKey: g.data.nameKey || foldName(g.data.name || ''),
+                symbol: g.data.symbol, description: g.data.description || '',
+                hiddenByUid: uid, hiddenAt: stamp(), hiddenAtMs: now,
+            });
+            t.update(g.ref, { hidden: true, name: HIDDEN_NAME, symbol: HIDDEN_SYMBOL, description: HIDDEN_DESC, updatedAt: stamp() });
+            docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: HIDDEN_NAME, guildSymbol: HIDDEN_SYMBOL }); });
+        });
+        return { ok: true };
+    }
+
+    async function actUnhide(uid, data, context) {
+        if (!isAdminCtx(context)) throw fail('permission-denied', 'Moderators only.');
+        const gid = requireId(data.guildId, 'guild');
+        await db.runTransaction(async function (t) {
+            const g = await readGuild(t, gid);
+            assertActive(g);
+            if (g.data.hidden !== true) return;
+            const modRef = moderation().doc(gid);
+            const mod = snapData(await t.get(modRef));
+            const inv = await t.get(invites().where('guildId', '==', gid).limit(MAX_INVITES_PER_GUILD + 1));
+            const req = await t.get(requests().where('guildId', '==', gid).limit(MAX_REQUESTS_PER_GUILD + 1));
+            const name = mod && typeof mod.name === 'string' ? mod.name : g.data.name;
+            const symbol = mod && mod.symbol ? mod.symbol : g.data.symbol;
+            const description = mod && typeof mod.description === 'string' ? mod.description : '';
+            t.update(g.ref, {
+                hidden: false, name: name, nameKey: (mod && mod.nameKey) || foldName(name), symbol: symbol, description: description, updatedAt: stamp(),
+            });
+            docsOf(inv).concat(docsOf(req)).forEach(function (d) { t.update(d.ref, { guildName: name, guildSymbol: symbol }); });
+            t.delete(modRef);
+        });
+        return { ok: true };
+    }
+
+    // Report a guild's name, symbol or description: existing reports
+    // collection, same per-player report limit as chat reports.
+    async function actReportGuild(uid, data) {
+        const gid = requireId(data.guildId, 'guild');
+        const field = typeof data.field === 'string' ? data.field : '';
+        if (chatReports.GUILD_FIELDS.indexOf(field) === -1) throw fail('invalid-argument', 'Pick what you are reporting.');
+        const reason = chatReports.cleanReason(data.reason, fail);
+        let reportId = '';
+        await db.runTransaction(async function (t) {
+            const c = await readCaller(t, uid);
+            assertCallerOk(c);
+            const g = await readGuild(t, gid);
+            assertActive(g);
+            if (g.data.faction !== String(c.user.faction || '')) throw fail('permission-denied', 'You can only report guilds in your faction.');
+            const mod = g.data.hidden === true ? (snapData(await t.get(moderation().doc(gid))) || {}) : null;
+            const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const now = nowMs();
+            const plan = chatReports.planReportRate(snapData(rateSnap), now);
+            if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            const shown = mod || g.data;
+            const ref = db.collection('reports').doc();
+            reportId = ref.id;
+            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(ref, chatReports.baseReport({
+                source: 'guild', guildId: gid, guildField: field, faction: String(g.data.faction || ''),
+                guildName: String(shown.name || ''), guildSymbol: String(shown.symbol || ''), guildDescription: String(shown.description || ''),
+                reportedUid: null, reporterUid: uid, reporterName: safeUsername(c.user), reason: reason, note: chatReports.cleanNote(data.note),
+            }, now, stamp()));
+            t.set(db.collection('admin_notifications').doc(), chatReports.notification({ source: 'guild', guildField: field, reason: reason }, ref.id, stamp()));
+        });
+        return { reported: true, reportId: reportId };
+    }
+
+    // Report one guild chat message (members of that guild only).
+    async function actReportMessage(uid, data) {
+        const gid = requireId(data.guildId, 'guild');
+        const mid = requireId(data.msgId, 'message');
+        const reason = chatReports.cleanReason(data.reason, fail);
+        let reportId = '';
+        let snippetText = '';
+        let saved = null;
+        await db.runTransaction(async function (t) {
+            const c = await readCaller(t, uid);
+            const faction = assertCallerOk(c);
+            assertSeatFresh(c, faction);
+            const g = await readGuild(t, gid);
+            assertActive(g);
+            if (!roleOf(c, gid)) throw fail('permission-denied', 'Only guild members can report here.');
+            const msgs = guilds().doc(gid).collection('messages');
+            const m = snapData(await t.get(msgs.doc(mid)));
+            if (!m) throw fail('not-found', 'That message is gone.');
+            if (m.uid === uid) throw fail('invalid-argument', 'You cannot report your own message.');
+            let ctx = [];
+            try { ctx = chatReports.contextOf(docsOf(await t.get(msgs.orderBy('atMs', 'desc').limit(chatReports.CONTEXT_MESSAGES)))); } catch (e) { ctx = []; }
+            const rateSnap = await t.get(chatReports.rateRef(db, uid));
+            const now = nowMs();
+            const plan = chatReports.planReportRate(snapData(rateSnap), now);
+            if (!plan.ok) throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.');
+            const ref = db.collection('reports').doc();
+            reportId = ref.id;
+            snippetText = typeof m.text === 'string' ? m.text : '';
+            saved = chatReports.baseReport({
+                source: 'guild_chat', guildId: gid, messageId: mid,
+                reportedUid: typeof m.uid === 'string' ? m.uid : null,
+                reportedName: typeof m.name === 'string' ? m.name.slice(0, 40) : '',
+                reporterUid: uid, reporterName: safeUsername(c.user), reason: reason, note: chatReports.cleanNote(data.note),
+                messageText: snippetText.slice(0, MSG_MAX), contextMessages: ctx, contextCount: ctx.length,
+            }, now, stamp());
+            t.set(chatReports.rateRef(db, uid), { windowStartMs: plan.windowStartMs, count: plan.count, expireAt: expireAt(plan.windowStartMs + 60 * 60 * 1000 + 60000) });
+            t.set(ref, saved);
+            t.set(db.collection('admin_notifications').doc(), chatReports.notification(saved, ref.id, stamp()));
+        });
+        return { reported: true, reportId: reportId };
+    }
+
+    // Guild chat: the author, the Leader or an Officer removes one message.
+    // A copy for admins (guild_chat_deleted, TTL on expireAt) and the delete
+    // commit together, like faction chat.
+    async function actDeleteMessage(uid, data) {
+        const gid = requireId(data.guildId, 'guild');
+        const mid = requireId(data.msgId, 'message');
+        const reason = cleanReasonText(data.reason);
+        await db.runTransaction(async function (t) {
+            const c = await readCaller(t, uid);
+            const faction = assertCallerOk(c);
+            assertSeatFresh(c, faction);
+            const g = await readGuild(t, gid);
+            assertActive(g);
+            const role = roleOf(c, gid);
+            if (!role) throw fail('permission-denied', 'Only guild members can do that.');
+            const ref = guilds().doc(gid).collection('messages').doc(mid);
+            const m = snapData(await t.get(ref));
+            if (!m) throw fail('not-found', 'That message is gone.');
+            const own = m.uid === uid;
+            const staff = role === ROLE_LEADER || role === ROLE_OFFICER;
+            if (!own && !staff) throw fail('permission-denied', 'Only the Leader or an Officer can remove that message.');
+            if (!own && m.role === 'admin') throw fail('permission-denied', 'Only an admin can remove that message.');
+            const copyRef = deletedCopies().doc(gid + '__' + mid);
+            const exists = !!(await t.get(copyRef)).exists;
+            const now = nowMs();
+            if (!exists) {
+                t.set(copyRef, buildGuildDeletedCopy(gid, mid, m, {
+                    byUid: uid, byName: safeUsername(c.user), byRole: own && !staff ? 'author' : role,
+                    reason: own ? '' : reason, seed: m.seedBlocked === true || seedGuard.hasSeedPhrase(String(m.text || '')),
+                }, now));
+            }
+            t.delete(ref);
         });
         return { ok: true };
     }
@@ -519,7 +817,7 @@ function createGuildHandlers(deps) {
             const wA = applyRate(t, rateA, now);
             wI(); wA();
             t.create(invRef, {
-                guildId: gid, guildName: g.data.name, guildSymbol: g.data.symbol, faction: g.data.faction,
+                guildId: gid, guildName: copyIdentity(g.data).guildName, guildSymbol: copyIdentity(g.data).guildSymbol, faction: g.data.faction,
                 inviteeUid: target, inviteeName: safeUsername(tuser), invitedByName: safeUsername(c.user),
                 createdAt: stamp(), createdAtMs: now,
             });
@@ -597,7 +895,7 @@ function createGuildHandlers(deps) {
             const wA = applyRate(t, rateA, now);
             wR(); wA();
             t.create(reqRef, {
-                guildId: gid, guildName: g.data.name, guildSymbol: g.data.symbol, faction: g.data.faction,
+                guildId: gid, guildName: copyIdentity(g.data).guildName, guildSymbol: copyIdentity(g.data).guildSymbol, faction: g.data.faction,
                 uid: uid, name: safeUsername(c.user), createdAt: stamp(), createdAtMs: now,
             });
         });
@@ -860,6 +1158,19 @@ function createGuildHandlers(deps) {
             for (let j = 0; j < mine.length; j++) { await batcher.remove(mine[j].ref); out.messages++; }
         }
 
+        // 2b. Deleted-message copies: copies of their own messages go.
+        //     On copies of other people's messages that they removed, their
+        //     uid and name as the remover are cleared; the role stays.
+        const gcopies = await allDocs(deletedCopies());
+        for (let i = 0; i < gcopies.length; i++) {
+            const gc = gcopies[i].data() || {};
+            if (gc.authorUid === uid) await batcher.remove(gcopies[i].ref);
+            else if (gc.removedByUid === uid) await batcher.update(gcopies[i].ref, { removedByUid: '', removedByName: label });
+        }
+        // 2c. Audit rows keep the change but not the deleted player's uid.
+        const audits = await allDocs(audit().where('uid', '==', uid));
+        for (let i = 0; i < audits.length; i++) await batcher.update(audits[i].ref, { uid: '', name: label });
+
         // 3. Invites to them, invites they sent (by the sender uid kept in
         //    guild_invite_senders), and requests by them.
         const gone = new Set();
@@ -946,6 +1257,11 @@ function createGuildHandlers(deps) {
     const ACTIONS = {
         create: actCreate,
         edit: actEdit,
+        hide: function (uid, d, context) { return actHide(uid, d, context); },
+        unhide: function (uid, d, context) { return actUnhide(uid, d, context); },
+        reportGuild: actReportGuild,
+        reportMessage: actReportMessage,
+        deleteMessage: actDeleteMessage,
         invite: actInvite,
         cancelInvite: actCancelInvite,
         respondInvite: actRespondInvite,
@@ -967,7 +1283,7 @@ function createGuildHandlers(deps) {
         const action = typeof body.action === 'string' ? body.action : '';
         if (!Object.prototype.hasOwnProperty.call(ACTIONS, action)) throw fail('invalid-argument', 'Unknown guild action.');
         if (await isOffline()) throw fail('unavailable', 'The app is in maintenance. Try again soon.');
-        return ACTIONS[action](uid, body);
+        return ACTIONS[action](uid, body, context);
     }
 
     return { guildAction: guildAction, exitForFactionChange: exitForFactionChange, purgeDeletedAccount: purgeDeletedAccount };
@@ -994,6 +1310,49 @@ function bindGuilds(functionsV1, deps) {
     };
 }
 
+
+function guildMessagePath(path) {
+    const m = /^guilds\/([A-Za-z0-9_-]+)\/messages\/([A-Za-z0-9_-]+)$/.exec(String(path || ''));
+    return m ? { guildId: m[1], msgId: m[2] } : null;
+}
+
+// Seed guard: save a copy without any text, then delete, in one batch.
+async function recordSeedRemoval(db, path, now) {
+    const hit = guildMessagePath(path);
+    if (!db || !hit || typeof db.batch !== 'function') return false;
+    const ref = db.collection('guilds').doc(hit.guildId).collection('messages').doc(hit.msgId);
+    const snap = await ref.get();
+    if (!snap || !snap.exists) return false;
+    const batch = db.batch();
+    batch.set(db.collection(GUILD_DELETED_COPIES).doc(hit.guildId + '__' + hit.msgId),
+        buildGuildDeletedCopy(hit.guildId, hit.msgId, snap.data() || {}, { byUid: '', byName: '', byRole: 'seed_guard', seed: true }, now));
+    batch.delete(ref);
+    await batch.commit();
+    return true;
+}
+
+function buildSeedCopy(path, m, now) {
+    const hit = guildMessagePath(path);
+    if (!hit) return null;
+    return {
+        id: hit.guildId + '__' + hit.msgId,
+        doc: buildGuildDeletedCopy(hit.guildId, hit.msgId, m || {}, { byUid: '', byName: '', byRole: 'seed_guard', seed: true }, now),
+    };
+}
+
+// A delete that cannot finish yet hides the message instead. Keep the no-text
+// copy now. Never replaces an existing copy.
+async function recordSeedHidden(db, path, now) {
+    const hit = guildMessagePath(path);
+    if (!db || !hit) return false;
+    const copyRef = db.collection(GUILD_DELETED_COPIES).doc(hit.guildId + '__' + hit.msgId);
+    if ((await copyRef.get()).exists) return false;
+    const snap = await db.collection('guilds').doc(hit.guildId).collection('messages').doc(hit.msgId).get();
+    if (!snap || !snap.exists) return false;
+    await copyRef.set(buildSeedCopy(path, snap.data() || {}, now).doc);
+    return true;
+}
+
 module.exports = {
     FACTION_IDS: FACTION_IDS,
     MAX_MEMBERS: MAX_MEMBERS,
@@ -1015,4 +1374,11 @@ module.exports = {
     factionChangeFromEvent: factionChangeFromEvent,
     createGuildHandlers: createGuildHandlers,
     bindGuilds: bindGuilds,
+    GUILD_DELETED_COPIES: GUILD_DELETED_COPIES,
+    HIDDEN_NAME: HIDDEN_NAME,
+    isBlockedGuildName: isBlockedGuildName,
+    buildGuildDeletedCopy: buildGuildDeletedCopy,
+    recordSeedRemoval: recordSeedRemoval,
+    recordSeedHidden: recordSeedHidden,
+    buildSeedCopy: buildSeedCopy,
 };

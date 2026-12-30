@@ -1536,7 +1536,18 @@ service cloud.firestore {
       allow read: if request.auth != null
                   && isAdmin();
       allow create: if clientWritesOk() && (request.auth != null
-                    && request.resource.data.reporterUid == request.auth.uid);
+                    && request.resource.data.reporterUid == request.auth.uid)
+                    // Chat, guild and private room reports are written only
+                    // by the server. Clients cannot forge them or their context.
+                    && !request.resource.data.keys().hasAny([
+                         'source', 'contextMessages', 'contextCount', 'serverWritten',
+                         'roomId', 'roomCode', 'roomOwnerUid', 'messageId',
+                         'guildId', 'guildField', 'messageText']);
+    }
+
+    // Report alert markers. Server only.
+    match /report_alert_state/{reportId} {
+      allow read, write: if false;
     }
 
     // =============================================
@@ -3458,6 +3469,23 @@ service cloud.firestore {
     // Name reservations. Server only.
     match /guild_names/{docId} {
       allow read, write: if false;
+    }
+
+    // Saved originals of guilds hidden by moderators. Server only.
+    match /guild_moderation/{docId} {
+      allow read, write: if false;
+    }
+
+    // Who changed a guild's name, symbol or description. Admins read.
+    match /guild_audit/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Copies of removed guild chat messages: admins only.
+    match /guild_chat_deleted/{copyId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     // Pending invites: the invitee, or the Leader/Officers of that guild.

@@ -271,6 +271,55 @@ async function main() {
         return assertFails(updateDoc(doc(bob, 'users/bob'), { faction: 'honey_badgers' }));
     });
 
+
+    // Guild moderation collections and server-written reports
+    await env.withSecurityRulesDisabled(async function (ctx) {
+        const d = ctx.firestore();
+        await setDoc(doc(d, 'guild_audit/a1'), { guildId: 'g1', uid: 'alice', role: 'leader', changes: {} });
+        await setDoc(doc(d, 'guild_moderation/g1'), { guildId: 'g1', name: 'Hive Mind' });
+        await setDoc(doc(d, 'guild_chat_deleted/g1__m1'), { guildId: 'g1', msgId: 'm1', text: 'removed' });
+        await setDoc(doc(d, 'report_alert_state/r1'), { status: 'sent' });
+        await setDoc(doc(d, 'reports/r1'), { reporterUid: 'bob', source: 'guild', serverWritten: true });
+    });
+    await check('guild audit: admins read, players cannot read, nobody writes', async function () {
+        await assertSucceeds(getDoc(doc(adminDb, 'guild_audit/a1')));
+        await assertFails(getDoc(doc(alice, 'guild_audit/a1')));
+        await assertFails(getDocs(collection(bob, 'guild_audit')));
+        await assertFails(setDoc(doc(alice, 'guild_audit/a2'), { uid: 'alice' }));
+        await assertFails(updateDoc(doc(adminDb, 'guild_audit/a1'), { uid: 'x' }));
+        await assertFails(deleteDoc(doc(adminDb, 'guild_audit/a1')));
+    });
+    await check('guild moderation originals: no client read or write, admins included', async function () {
+        await assertFails(getDoc(doc(alice, 'guild_moderation/g1')));
+        await assertFails(getDoc(doc(adminDb, 'guild_moderation/g1')));
+        await assertFails(setDoc(doc(adminDb, 'guild_moderation/g1'), { name: 'x' }));
+    });
+    await check('clients cannot set or clear the hidden flag on a guild card', async function () {
+        await assertFails(updateDoc(doc(alice, 'guilds/g1'), { hidden: true }));
+        await assertFails(updateDoc(doc(alice, 'guilds/g1'), { hidden: false }));
+        await assertFails(updateDoc(doc(adminDb, 'guilds/g1'), { hidden: false }));
+    });
+    await check('guild chat deleted copies: admins read, nobody writes', async function () {
+        await assertSucceeds(getDoc(doc(adminDb, 'guild_chat_deleted/g1__m1')));
+        await assertFails(getDoc(doc(eve, 'guild_chat_deleted/g1__m1')));
+        await assertFails(setDoc(doc(adminDb, 'guild_chat_deleted/g1__m2'), { text: 'x' }));
+        await assertFails(deleteDoc(doc(alice, 'guild_chat_deleted/g1__m1')));
+    });
+    await check('report alert markers: server only', async function () {
+        await assertFails(getDoc(doc(adminDb, 'report_alert_state/r1')));
+        await assertFails(setDoc(doc(bob, 'report_alert_state/r2'), { status: 'sent' }));
+    });
+    await check('reports: profile reports still allowed; clients cannot forge chat, guild or room reports', async function () {
+        await assertSucceeds(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', reportedUid: 'alice', reason: 'spam', status: 'pending' }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', source: 'guild', guildId: 'g1', guildField: 'name' }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', source: 'faction_chat', messageId: 'm1' }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', serverWritten: true }));
+        await assertFails(addDoc(collection(bob, 'reports'), { reporterUid: 'bob', contextMessages: [] }));
+        await assertFails(addDoc(collection(alice, 'reports'), { reporterUid: 'bob', reason: 'spam' }));
+        await assertSucceeds(getDoc(doc(adminDb, 'reports/r1')));
+        await assertFails(getDoc(doc(bob, 'reports/r1')));
+    });
+
     await env.cleanup();
     console.log('\nguild rules: ' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

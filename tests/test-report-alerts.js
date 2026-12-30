@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+'use strict';
+// Report alert emails: one trigger on reports/{reportId} covers every report
+// type. The mail sender is stubbed; no real email is sent.
+const assert = require('assert');
+const alerts = require('../functions/src/reportAlerts');
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+    try { await fn(); console.log('\u2705 ' + name); passed++; }
+    catch (e) { console.log('\u274C ' + name + ': ' + (e && e.stack ? e.stack.split('\n').slice(0, 3).join(' | ') : e)); failed++; }
+}
+
+function memDb() {
+    const store = {};
+    function doc(p) {
+        return {
+            path: p,
+            set: async function (d) { store[p] = Object.assign({}, d); },
+        };
+    }
+    return {
+        store: store,
+        db: {
+            collection: function (c) { return { doc: function (id) { return doc(c + '/' + id); } }; },
+            runTransaction: async function (fn) {
+                const writes = [];
+                await fn({
+                    get: async function (ref) { const d = store[ref.path]; return { exists: d !== undefined, data: function () { return d; } }; },
+                    set: function (ref, d) { writes.push([ref.path, d]); },
+                });
+                writes.forEach(function (w) { store[w[0]] = Object.assign({}, w[1]); });
+            },
+        },
+    };
+}
+
+function event(id, data) {
+    return { params: { reportId: id }, data: { id: id, data: function () { return data; } } };
+}
+
+const TYPES = {
+    profile: { reporterUid: 'reporterAAAA1111', reportedUid: 'reportedBBBB2222', reportedName: 'Bob', reason: 'spam', status: 'pending' },
+    faction_chat: { source: 'faction_chat', faction: 'cyber_hornets', messageId: 'm1', messageText: 'bad words here', reporterUid: 'reporterAAAA1111', reportedUid: 'reportedBBBB2222', reason: 'harassment' },
+    guild_chat: { source: 'guild_chat', guildId: 'g1', messageId: 'm2', messageText: 'scam link', reporterUid: 'reporterAAAA1111', reportedUid: 'reportedBBBB2222', reason: 'scam' },
+    guild: { source: 'guild', guildId: 'g1', guildField: 'name', guildName: 'Bitcoin Quest Mods', reporterUid: 'reporterAAAA1111', reason: 'impersonation' },
+    pvp_private_room: { source: 'pvp_private_room', serverWritten: true, roomId: 'r1', messageId: 'm3', contextMessages: [{ id: 'm3', text: 'room message' }], reporterUid: 'reporterAAAA1111', reportedUid: 'reportedBBBB2222', reason: 'other' },
+};
+
+(async function main() {
+    for (const kind of Object.keys(TYPES)) {
+        await test('alert: a new ' + kind + ' report sends exactly one email; a duplicate delivery sends none', async function () {
+            const m = memDb();
+            const sent = [];
+            const h = alerts.createReportAlerts({ db: m.db, sendMail: async function (msg) { sent.push(msg); } });
+            const r1 = await h.onReportCreated(event('rep_' + kind, TYPES[kind]));
+            const r2 = await h.onReportCreated(event('rep_' + kind, TYPES[kind]));
+            assert.strictEqual(r1.sent, true);
+            assert.strictEqual(r2.sent, false);
+            assert.strictEqual(r2.reason, 'duplicate');
+            assert.strictEqual(sent.length, 1);
+            const msg = sent[0];
+            assert.strictEqual(msg.to, 'info.603btc@gmail.com');
+            assert.ok(msg.text.indexOf('reporterAAAA1111') === -1 && msg.text.indexOf('reportedBBBB2222') === -1);
+            assert.ok(msg.text.indexOf('repo...') !== -1);
+            assert.ok(msg.text.indexOf('Admin queue: https://bitcoineducation.quest/') !== -1);
+            const snip = msg.text.split('Snippet: ')[1].split('\n')[0];
+            assert.ok(snip.length <= 83);
+            if (kind === 'guild') assert.ok(snip.indexOf('Bitcoin Quest Mods') !== -1);
+            if (kind === 'pvp_private_room') assert.ok(snip.indexOf('room message') !== -1);
+        });
+    }
+
+    await test('alert: rate-limited reports are never stored, so no alert; failed sends are not retried into spam', async function () {
+        const m = memDb();
+        let calls = 0;
+        const h = alerts.createReportAlerts({ db: m.db, sendMail: async function () { calls++; throw new Error('smtp down'); } });
+        const r = await h.onReportCreated(event('rep_fail', TYPES.profile));
+        assert.strictEqual(r.sent, false);
+        const again = await h.onReportCreated(event('rep_fail', TYPES.profile));
+        assert.strictEqual(again.reason, 'duplicate');
+        assert.strictEqual(calls, 1);
+    });
+
+    await test('alert: long snippets are cut to about 80 chars and emails in text are redacted', function () {
+        const mail = alerts.buildAlertEmail({ source: 'faction_chat', reason: 'spam', messageText: 'mail me at someone@example.com ' + 'y'.repeat(150) }, 'abcdef123');
+        const snip = mail.text.split('Snippet: ')[1].split('\n')[0];
+        assert.ok(snip.length <= 83, String(snip.length));
+        assert.ok(mail.text.indexOf('someone@example.com') === -1);
+        assert.ok(mail.text.indexOf('abcdef123') === -1);
+    });
+
+    console.log('\n' + passed + ' passed, ' + failed + ' failed');
+    if (failed) process.exit(1);
+})().catch(function (e) { console.error(e); process.exit(1); });

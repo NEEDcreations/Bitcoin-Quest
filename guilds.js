@@ -168,13 +168,33 @@
     function row() {
         return el('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;background:rgba(255,255,255,0.03);border-radius:10px;margin-bottom:8px;' });
     }
+    function isAdmin() { return window._isAdminClaim === true; }
+    function askReason(what) {
+        if (typeof window.prompt !== 'function') return 'other';
+        var why = window.prompt('Report this ' + what + ' to the moderators? Reason: spam, scam, harassment, inappropriate, impersonation, cheating or other', 'other');
+        if (why === null) return null;
+        return String(why || 'other').trim().toLowerCase();
+    }
+    // Client pre-check only; the server decides. Mirrors the server block.
+    function blockedNamePrecheck(raw) {
+        var s = String(raw || '').toLowerCase().replace(/0/g, 'o').replace(/1/g, 'i').replace(/3/g, 'e');
+        var folded = s.replace(/[^a-z]/g, '');
+        if (/bitcoinquest|bitcoineducation|goebtc|needcreations/.test(folded)) return true;
+        var words = s.split(/\s+/).map(function (w) { return w.replace(/[^a-z]/g, '').replace(/l/g, 'i'); });
+        if (words.indexOf('mod') !== -1 || words.indexOf('mods') !== -1) return true;
+        var singles = words.filter(function (w) { return w.length === 1; }).join('');
+        return singles === 'mod' || singles === 'mods';
+    }
+
     function guildTitle(g) {
+        var hidden = g.hidden === true;
         var wrap = el('div', { style: 'display:flex;align-items:center;gap:8px;min-width:0;' });
-        wrap.appendChild(el('span', { style: 'font-size:1.2rem;' }, g.symbol || g.guildSymbol || '\u{1F6E1}\uFE0F'));
+        wrap.appendChild(el('span', { style: 'font-size:1.2rem;' }, hidden ? '\u{1F6E1}\uFE0F' : (g.symbol || g.guildSymbol || '\u{1F6E1}\uFE0F')));
         var t = el('div', { style: 'min-width:0;' });
-        var name = el('div', { class: 'notranslate', translate: 'no', style: 'font-size:0.85rem;font-weight:800;color:var(--heading);overflow-wrap:anywhere;' }, g.name || g.guildName || 'Guild');
+        var name = el('div', { class: 'notranslate', translate: 'no', style: 'font-size:0.85rem;font-weight:800;color:var(--heading);overflow-wrap:anywhere;' }, hidden ? 'Guild under review' : (g.name || g.guildName || 'Guild'));
         t.appendChild(name);
-        if (g.description) t.appendChild(el('div', { class: 'notranslate', translate: 'no', style: 'font-size:0.72rem;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;' }, g.description));
+        if (hidden) t.appendChild(el('div', { style: 'font-size:0.72rem;color:var(--text-muted);' }, 'This guild is under review.'));
+        else if (g.description) t.appendChild(el('div', { class: 'notranslate', translate: 'no', style: 'font-size:0.72rem;color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;' }, g.description));
         if (typeof g.memberCount === 'number') {
             t.appendChild(el('div', { style: 'font-size:0.66rem;color:var(--text-faint);margin-top:2px;' },
                 g.memberCount + '/' + MAX_MEMBERS + ' members' + (g.leaderName ? ' \u00B7 Leader ' + g.leaderName : '')));
@@ -201,6 +221,16 @@
         box.appendChild(bar);
     }
 
+    function reportGuild(gid) {
+        var field = typeof window.prompt === 'function' ? window.prompt('What are you reporting? Type name, symbol or description', 'name') : 'name';
+        if (field === null) return;
+        field = String(field || '').trim().toLowerCase();
+        if (['name', 'symbol', 'description'].indexOf(field) === -1) { toast('Type name, symbol or description.'); return; }
+        var why = askReason('guild ' + field);
+        if (why === null) return;
+        call('reportGuild', { guildId: gid, field: field, reason: why }).then(function (o) { if (o) toast('\u{1F6A9} Report submitted. Thank you.'); });
+    }
+
     function renderList(box) {
         if (st.myInvites.length) {
             box.appendChild(heading('Your invites'));
@@ -224,13 +254,19 @@
         st.list.forEach(function (g) {
             var r = row();
             r.appendChild(guildTitle(g));
+            var racts = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;' });
+            racts.appendChild(btn('\u{1F6A9} Report', function () { reportGuild(g.id); }));
+            if (isAdmin()) racts.appendChild(btn(g.hidden === true ? 'Unhide' : 'Hide', function () {
+                call(g.hidden === true ? 'unhide' : 'hide', { guildId: g.id }).then(function (o) { if (o) toast(g.hidden === true ? 'Guild unhidden.' : 'Guild hidden.'); });
+            }));
             if (st.seat && st.seat.guildId === g.id) {
-                r.appendChild(el('span', { style: 'font-size:0.7rem;font-weight:800;color:#22c55e;' }, 'Your guild'));
+                racts.appendChild(el('span', { style: 'font-size:0.7rem;font-weight:800;color:#22c55e;' }, 'Your guild'));
             } else if (!st.seat) {
-                if (requested[g.id]) r.appendChild(btn('Cancel request', function () { call('cancelRequest', { guildId: g.id }); }));
-                else if ((g.memberCount || 0) >= MAX_MEMBERS) r.appendChild(el('span', { style: 'font-size:0.7rem;color:var(--text-faint);font-weight:700;' }, 'Full'));
-                else r.appendChild(btn('Request to Join', function () { call('request', { guildId: g.id }).then(function (o) { if (o) toast('Request sent.'); }); }, 'primary'));
+                if (requested[g.id]) racts.appendChild(btn('Cancel request', function () { call('cancelRequest', { guildId: g.id }); }));
+                else if ((g.memberCount || 0) >= MAX_MEMBERS) racts.appendChild(el('span', { style: 'font-size:0.7rem;color:var(--text-faint);font-weight:700;' }, 'Full'));
+                else racts.appendChild(btn('Request to Join', function () { call('request', { guildId: g.id }).then(function (o) { if (o) toast('Request sent.'); }); }, 'primary'));
             }
+            r.appendChild(racts);
             box.appendChild(r);
         });
     }
@@ -261,6 +297,7 @@
         form.appendChild(grid);
         form.appendChild(desc);
         var submit = btn('Create Guild', function () {
+            if (blockedNamePrecheck(name.value)) { toast("That guild name isn't available. Please pick another."); return; }
             call('create', { name: name.value, symbol: picked, description: desc.value }).then(function (o) {
                 if (o) { st.tab = 'mine'; toast('\u{1F6E1}\uFE0F Guild created. You are the Leader.'); }
             });
@@ -336,6 +373,31 @@
             }
         }
 
+        if (staff) {
+            box.appendChild(heading('Guild details'));
+            if (g.hidden === true) box.appendChild(muted("Your guild's name, symbol or description was hidden after a review. Please update it to follow the guild rules."));
+            var ef = el('div', { style: 'display:flex;flex-direction:column;gap:6px;margin-bottom:10px;' });
+            var ecss = 'padding:8px 10px;border-radius:10px;border:1px solid var(--border);background:var(--bg-input, rgba(255,255,255,0.04));color:var(--text);font-family:inherit;font-size:0.8rem;';
+            var en = el('input', { type: 'text', maxlength: String(NAME_MAX), placeholder: 'New guild name', autocomplete: 'off', 'aria-label': 'New guild name', style: ecss });
+            var ed = el('textarea', { maxlength: String(DESC_MAX), rows: '2', placeholder: 'New description', 'aria-label': 'New guild description', style: ecss + 'resize:vertical;' });
+            var es = el('select', { 'aria-label': 'New guild symbol', style: ecss });
+            es.appendChild(el('option', { value: '' }, 'Keep symbol'));
+            SYMBOLS.forEach(function (sy) { es.appendChild(el('option', { value: sy }, sy)); });
+            ef.appendChild(en); ef.appendChild(es); ef.appendChild(ed);
+            ef.appendChild(btn('Save details', function () {
+                var payload = { guildId: g.id };
+                if (en.value.trim()) {
+                    if (blockedNamePrecheck(en.value)) { toast("That guild name isn't available. Please pick another."); return; }
+                    payload.name = en.value;
+                }
+                if (es.value) payload.symbol = es.value;
+                if (ed.value.trim()) payload.description = ed.value;
+                if (Object.keys(payload).length < 2) { toast('Nothing to change.'); return; }
+                call('edit', payload).then(function (o) { if (o) toast('Guild details saved.'); });
+            }, 'primary'));
+            box.appendChild(ef);
+        }
+
         if (leader) {
             box.appendChild(heading('Leader tools'));
             var lt = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;' });
@@ -365,6 +427,19 @@
             if (m.role === 'leader' || m.role === 'officer') who.appendChild(document.createTextNode(' \u00B7 ' + ROLE_LABEL[m.role]));
             line.appendChild(who);
             line.appendChild(el('div', { style: 'font-size:0.8rem;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;' }, m.text || ''));
+            var role = st.seat && st.seat.role;
+            var staff = role === 'leader' || role === 'officer';
+            var mbar = el('div', { style: 'display:flex;gap:6px;margin-top:4px;' });
+            if (m.id && m.uid !== st.uid) mbar.appendChild(btn('\u{1F6A9} Report', function () {
+                var why = askReason('message');
+                if (why === null) return;
+                call('reportMessage', { guildId: st.seat.guildId, msgId: m.id, reason: why }).then(function (o) { if (o) toast('\u{1F6A9} Report submitted. Thank you.'); });
+            }));
+            if (m.id && (m.uid === st.uid || staff)) mbar.appendChild(btn('Delete', function () {
+                if (!window.confirm('Delete this message?')) return;
+                call('deleteMessage', { guildId: st.seat.guildId, msgId: m.id }).then(function () { paintMessages(); });
+            }, 'danger'));
+            if (mbar.childNodes.length) line.appendChild(mbar);
             chatList.appendChild(line);
         });
         chatList.scrollTop = chatList.scrollHeight;
