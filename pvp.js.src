@@ -19,11 +19,30 @@
         { id: 'pvp_100',   name: 'PVP Legend',  emoji: '👑', desc: 'Won 100 PVP matches',      threshold: 100, pts: 1000 },
     ];
 
+    // Same guest rule as the server (functions/src/guestPolicy.js): no session,
+    // or an anonymous session with no real sign-in method linked. Username-only
+    // accounts are guests. Nostr / Lightning (custom token) sessions are not.
     function isPvpGuest() {
+        if (typeof window !== 'undefined' && window.bqGuest && typeof window.bqGuest.isGuest === 'function') {
+            try { return window.bqGuest.isGuest(); } catch (e) {}
+        }
         var auth = getAuth();
         if (!auth || !auth.currentUser) return true;
-        return auth.currentUser.isAnonymous === true;
+        var u = auth.currentUser;
+        if (u.isAnonymous !== true) return false;
+        var ids = u.providerData || [];
+        for (var i = 0; i < ids.length; i++) {
+            var pid = ids[i] && ids[i].providerId;
+            if (pid && pid !== 'anonymous') return false;
+        }
+        return true;
     }
+
+    function pvpOpenSignIn() {
+        if (typeof window !== 'undefined' && window.bqGuest && typeof window.bqGuest.openSignIn === 'function') { window.bqGuest.openSignIn(); return; }
+        if (typeof showSignInPrompt === 'function') showSignInPrompt();
+    }
+    if (typeof window !== 'undefined') window.pvpOpenSignIn = pvpOpenSignIn;
 
     function pvpGuestBanner() {
         if (!isPvpGuest()) return '';
@@ -31,14 +50,25 @@
     }
 
     function pvpGuestResultNote(iWon, isDraw, myScore) {
-        if (!isPvpGuest()) return '';
+        // The server stamps guest status when the match starts. Signing in
+        // later does not change what this match earns.
+        var stampedGuest = pvpState.myStampGuest === true;
+        if (!isPvpGuest() && !stampedGuest) {
+            if (pvpState.matchGuest === true) {
+                return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">Your opponent played as a guest, so this match earns no XP, badges or stats.</div>';
+            }
+            return '';
+        }
+        if (!isPvpGuest() && stampedGuest) {
+            return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">You played this match as a guest, so it earns nothing. Your next match counts.</div>';
+        }
         var n = iWon ? 50 : (isDraw ? 5 : ((Number(myScore) || 0) > 0 ? 25 : 0));
         var label = n > 0
             ? ('+' + n + ' XP if logged in')
             : 'Log in to earn XP, badges, OrangeTix and sats';
         return '<div style="margin:12px 0 0;padding:8px 12px;border:1px solid rgba(148,163,184,0.35);border-radius:8px;color:#94a3b8;font-size:0.8rem;text-align:center;line-height:1.4;">' +
             label +
-            ' <button type="button" onclick="if(typeof showSignInPrompt===\'function\')showSignInPrompt();" style="margin-left:8px;padding:4px 10px;border:none;border-radius:6px;background:#f7931a;color:#111;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Log in</button></div>';
+            ' <button type="button" onclick="if(typeof pvpOpenSignIn===\'function\')pvpOpenSignIn();" style="margin-left:8px;padding:4px 10px;border:none;border-radius:6px;background:#f7931a;color:#111;font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Log in</button></div>';
     }
 
     function serverPvpWins() {
@@ -571,6 +601,12 @@
     // =============================================
     // Quick PVP name prompt for anonymous users
     window._pvpQuickName = function() {
+        var existing = document.getElementById('pvpNameOverlay');
+        if (existing) {
+            var existingInp = document.getElementById('pvpQuickNameInput');
+            if (existingInp) existingInp.focus();
+            return;
+        }
         var overlay = document.createElement('div');
         overlay.id = 'pvpNameOverlay';
         overlay.style.cssText = 'position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -583,18 +619,27 @@
             window.removeEventListener('popstate', _pvpNamePop);
         }, { once: true });
         overlay.innerHTML =
-            '<div style="background:#1a1a2e;border:2px solid var(--accent);border-radius:20px;padding:28px;max-width:360px;width:100%;text-align:center;animation:fadeSlideIn 0.3s;">' +
+            '<div style="background:#1a1a2e;border:2px solid var(--accent);border-radius:20px;padding:28px;max-width:360px;width:100%;text-align:center;animation:fadeSlideIn 0.3s;position:relative;z-index:1;pointer-events:auto;" onclick="event.stopPropagation();">' +
                 '<div style="font-size:2.5rem;margin-bottom:12px;">⚔️</div>' +
                 '<h3 style="color:var(--heading);font-size:1.2rem;font-weight:800;margin:0 0 6px;">Enter the Arena</h3>' +
                 '<p style="color:var(--text-muted);font-size:0.85rem;margin:0 0 20px;">Choose a battle name to play PVP trivia!</p>' +
+                '<form id="pvpQuickNameForm" action="#" style="margin:0;">' +
                 '<input type="text" id="pvpQuickNameInput" maxlength="20" placeholder="Your battle name" style="width:100%;padding:14px;background:var(--input-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:1rem;font-family:inherit;outline:none;box-sizing:border-box;text-align:center;margin-bottom:12px;" autofocus>' +
-                '<button onclick="pvpQuickNameSubmit()" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;">⚔️ Enter Battle</button>' +
+                '<button type="submit" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-size:1rem;font-weight:800;cursor:pointer;font-family:inherit;">⚔️ Enter Battle</button>' +
+                '</form>' +
                 '<div style="margin-top:12px;padding:10px;background:rgba(247,147,26,0.05);border:1px dashed rgba(247,147,26,0.2);border-radius:8px;">' +
                     '<div style="color:var(--text-faint);font-size:0.72rem;line-height:1.4;">Want to save your wins and get on the leaderboard permanently?</div>' +
-                    '<button onclick="document.getElementById(\'pvpNameOverlay\').remove();if(typeof showUsernamePrompt===\'function\')showUsernamePrompt();sessionStorage.setItem(\'btc_pvp_pending\',\'true\')" style="margin-top:6px;padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--accent);font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Create Account Instead →</button>' +
+                    '<button type="button" onclick="document.getElementById(\'pvpNameOverlay\').remove();if(typeof showUsernamePrompt===\'function\')showUsernamePrompt();sessionStorage.setItem(\'btc_pvp_pending\',\'true\')" style="margin-top:6px;padding:6px 14px;background:none;border:1px solid var(--border);border-radius:8px;color:var(--accent);font-size:0.75rem;font-weight:700;cursor:pointer;font-family:inherit;">Create Account Instead →</button>' +
                 '</div>' +
             '</div>';
         document.body.appendChild(overlay);
+        var form = document.getElementById('pvpQuickNameForm');
+        if (form) {
+            form.addEventListener('submit', function(ev) {
+                ev.preventDefault();
+                if (typeof window.pvpQuickNameSubmit === 'function') window.pvpQuickNameSubmit();
+            });
+        }
         setTimeout(function() { var inp = document.getElementById('pvpQuickNameInput'); if (inp) inp.focus(); }, 100);
     };
 
@@ -603,6 +648,12 @@
         var name = inp ? inp.value.trim() : '';
         if (!name || name.length < 2) { if (typeof showToast === 'function') showToast('Name must be at least 2 characters'); return; }
         if (name.length > 20) name = name.substring(0, 20);
+        // Staff and brand names are refused here, before sign-in, with the
+        // same list the lobby rules use.
+        if (pvpNameReserved(pvpCleanName(name).slice(0, 20))) {
+            if (typeof showToast === 'function') showToast('That name is reserved. Please pick another battle name.');
+            return;
+        }
 
         try {
             var auth = getAuth();
@@ -622,11 +673,13 @@
             // Keep the battle name on the device only. Anonymous users cannot
             // write a profile doc, and a failed write must not block the lobby.
             var uid = auth.currentUser.uid;
-            name = String(name || '').replace(/[\r\n<>\[\]()@#*`_~|\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 20);
+            name = pvpCleanName(name).slice(0, 20);
             if (name.length < 2) { if (typeof showToast === 'function') showToast('Name must be at least 2 characters'); return; }
+            if (pvpNameReserved(name)) { if (typeof showToast === 'function') showToast('That name is reserved. Please pick another battle name.'); return; }
+            // The battle name stays a device-only display name. It is not
+            // copied into currentUser.username, which means a server username.
             try { localStorage.setItem('btc_username', name); } catch (e) {}
             if (typeof currentUser === 'undefined' || !currentUser) window.currentUser = {};
-            currentUser.username = name;
             currentUser.uid = uid;
 
             var overlay = document.getElementById('pvpNameOverlay');
@@ -655,10 +708,9 @@
                 _pvpQuickName();
                 return;
             }
-            if ((!currentUser || !currentUser.username || currentUser.username === 'Anon') && storedName.length >= 2) {
+            if (storedName.length >= 2) {
                 if (typeof currentUser === 'undefined' || !currentUser) window.currentUser = {};
-                currentUser.username = storedName;
-                currentUser.uid = auth.currentUser.uid;
+                if (!currentUser.uid) currentUser.uid = auth.currentUser.uid;
             }
         }
 
@@ -754,6 +806,9 @@
         }
 
         pvpState.matchId = null;
+        pvpState.myName = '';
+        pvpState.matchGuest = false;
+        pvpState.myStampGuest = false;
         pvpState.currentQ = 0;
         pvpState.myScore = 0;
         pvpState.opponentScore = 0;
@@ -1023,9 +1078,26 @@
             });
     }
 
+    // Same characters the rules and the server (safeDisplayName) refuse.
+    function pvpCleanName(raw) {
+        return String(raw || '').replace(/[\r\n<>\[\]()@#*`_~|\\"']/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    // Same plain list as pvpLobbyNameAllowed in firestore.rules. The server
+    // also folds look-alike letters and replaces any it catches.
+    function pvpNameReserved(name) {
+        var low = String(name || '').toLowerCase();
+        return /(needcreations|bitcoin ?quest|bitcoin ?education|rufus|nacho|admin|moderator|staff|official|support|603 ?btc)/.test(low)
+            || /^(the |real |official )?(phil|mod|mods|bq)$/.test(low);
+    }
+
     function lobbyDisplayName() {
-        var name = String(getMyDisplayName() || '').replace(/[\r\n<>\[\]()@#*`_~|\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 30);
+        var name = pvpCleanName(getMyDisplayName()).slice(0, 30);
         if (name.length < 2) name = 'Bitcoiner';
+        // The rules apply the staff and brand list to every lobby name. A
+        // logged-in player's match name comes from their server username, so
+        // the lobby name only matters for guests. Guest status comes from the
+        // session (isPvpGuest), never from currentUser.username.
+        if (pvpNameReserved(name)) name = isPvpGuest() ? 'Guest Bitcoiner' : 'Bitcoiner';
         return name;
     }
 
@@ -1165,7 +1237,8 @@
             }
             pvpState.matchId = matchId;
             pvpState.isPlayer1 = false;
-            pvpState.opponentName = (waitingData && waitingData.name) || 'Opponent';
+            // The server-checked name, never the raw lobby name.
+            pvpState.opponentName = (res.data && typeof res.data.opponentName === 'string' && res.data.opponentName) || 'Opponent';
             pvpState.opponentUid = (waitingData && waitingData.uid) || '';
             pvpState.opponentProfilePic = (waitingData && waitingData.profilePic) || '';
             pvpState.inLobby = false;
@@ -1219,7 +1292,7 @@
 
         pvpState._countdownDone = false;
 
-        var myName = getMyDisplayName();
+        var myName = pvpState.myName || getMyDisplayName();
         var oppName = pvpState.opponentName;
         var myInfo = getPlayerBadgeInfo(myName, getMyUid());
         var myPfp = getMyProfilePic();
@@ -1387,6 +1460,12 @@
                 var myKey = pvpState.isPlayer1 ? 'player1' : 'player2';
                 var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
 
+                // Names and guest status come from the server-written match doc.
+                if (data[oppKey] && data[oppKey].name) pvpState.opponentName = String(data[oppKey].name);
+                if (data[myKey] && data[myKey].name) pvpState.myName = String(data[myKey].name);
+                pvpState.matchGuest = data.guestMatch === true;
+                pvpState.myStampGuest = !!(data[myKey] && data[myKey].guest === true);
+
                 pvpState.myScore = data[myKey].score;
                 pvpState.opponentScore = data[oppKey].score;
                 pvpState.myCorrect = data[myKey].correct;
@@ -1403,6 +1482,7 @@
                 }
 
                 if (data.status === 'active' && data.currentQ !== undefined) {
+                    clearRoundExplain();
                     if (data.currentQ !== pvpState.currentQ || !document.getElementById('pvpQuestion')) {
                         // Don't render question until countdown animation is done
                         if (!pvpState._countdownDone) {
@@ -1495,12 +1575,24 @@
         });
     }
 
+    // The round explanation belongs to the result screen of the round it
+    // explains. It is never shown once the next question is live (C8).
+    function roundExplainText(matchData) {
+        if (!matchData || matchData.status !== 'question_result') return '';
+        return (matchData.roundExplain && String(matchData.roundExplain).trim()) || '';
+    }
+    function clearRoundExplain() {
+        var box = document.getElementById('pvpRoundExplain');
+        if (box && box.parentNode) box.parentNode.removeChild(box);
+    }
+
     // =============================================
     // RENDER QUESTION
     // =============================================
     function renderQuestion(matchData) {
         var overlay = document.getElementById('pvpOverlay');
         if (!overlay) return;
+        clearRoundExplain();
 
         var qIdx = matchData.currentQ;
         var q = matchData.questions[qIdx];
@@ -1679,7 +1771,7 @@
         if (iWon) { pvpState.streak++; } else { pvpState.streak = 0; }
 
         var oppKey = pvpState.isPlayer1 ? 'player2' : 'player1';
-        var explain = (matchData.roundExplain && String(matchData.roundExplain).trim()) || '';
+        var explain = roundExplainText(matchData);
         overlay.innerHTML =
             '<div style="width:92%;max-width:520px;text-align:center;padding:16px 16px 20px;animation:pvpSlideIn 0.4s ease;">' +
                 '<div style="font-size:3rem;margin-bottom:8px;" aria-hidden="true">' + resultEmoji + '</div>' +
@@ -1687,7 +1779,7 @@
                 (pvpState.streak > 1 ? '<div style="color:var(--accent);font-size:0.85rem;font-weight:700;margin-bottom:8px;">' + pvpState.streak + ' streak! Bonus points!</div>' : '') +
                 pvpScoreBar(matchData[myKey].score, matchData[oppKey].score, pvpState.opponentName) +
                 '<div style="display:flex;gap:6px;justify-content:center;margin:4px 0 12px;">' + buildRoundDots(matchData) + '</div>' +
-                (explain ? '<div style="color:var(--text-muted);font-size:0.85rem;line-height:1.5;margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;text-align:left;">' + escHtml(explain) + '</div>' : '') +
+                (explain ? '<div id="pvpRoundExplain" style="color:var(--text-muted);font-size:0.85rem;line-height:1.5;margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:12px;text-align:left;">' + escHtml(explain) + '</div>' : '') +
                 '<div style="color:var(--text-faint);font-size:0.8rem;">Next question in <span id="pvpNextTimer">3</span>s...</div>' +
             '</div>';
 
