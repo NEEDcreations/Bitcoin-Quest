@@ -102,6 +102,27 @@ const admin = { firestore: { FieldValue: { increment: function (n) { return { __
         assert.strictEqual(db.docs['articles/a1'].replyCount, 1);
     });
 
+    await test('deleting an article comment lowers the article count once, and a deleted article is left alone', async function () {
+        const db = memory();
+        db.docs['articles/art1'] = { replyCount: 2 };
+        await replyCounts.onArticleReplyDeleted(db, { articleId: 'art1' }, 'del-1');
+        await replyCounts.onArticleReplyDeleted(db, { articleId: 'art1' }, 'del-1');
+        assert.strictEqual(db.docs['articles/art1'].replyCount, 1);
+        await replyCounts.onArticleReplyDeleted(db, { articleId: 'gone' }, 'del-2');
+        assert.strictEqual(db.docs['articles/gone'], undefined);
+    });
+
+    await test('the article comment delete button uses article_replies, not the forum delete', async function () {
+        const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'forum.js'), 'utf8');
+        const at = src.indexOf('function _renderArticleComment');
+        const block = src.slice(at, src.indexOf('topLevel.forEach', at));
+        assert.ok(at !== -1 && block.indexOf('data-forum-action="article-delete-reply"') !== -1);
+        assert.strictEqual(block.indexOf('data-forum-action="delete-reply"'), -1);
+        assert.ok(/'article-delete-reply': function\(id, el, parent\) \{ forumCall\('articleDeleteReply', id, parent\)/.test(src));
+        const fn = src.slice(src.indexOf('window.articleDeleteReply ='), src.indexOf('window.articleSubmitReply ='));
+        assert.ok(fn.indexOf("collection('article_replies').doc(replyId).delete()") !== -1);
+    });
+
     await test('a beats play is counted on the server, once per 45 seconds, and a missing track is left alone', async function () {
         const db = memory();
         db.docs['beats_tracks/track1'] = { plays: 4, authorId: 'ada' };
