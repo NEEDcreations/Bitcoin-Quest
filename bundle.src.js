@@ -30597,7 +30597,9 @@ window.nachoQuizAnswer = function(btn) {
                 // Signed-in real user: use their UID as the visitor doc ID.
                 // Firestore rule requires request.auth.uid == visitorId — this satisfies it.
                 var visitorId = authUser.uid;
-                var fingerprintId = visitorId; // store uid as fp for consistency
+                // visits rules cap fp at 64 chars. nostr: (70 chars) and long ln: uids
+                // are longer, so store at most 64 chars; the doc id stays the full uid.
+                var fingerprintId = visitorId.slice(0, 64); // store uid as fp for consistency
                 var visitRef = fdb.collection('visits').doc(visitorId);
                 var counterRef = fdb.collection('stats').doc('visits');
                 visitRef.get().then(function(doc) {
