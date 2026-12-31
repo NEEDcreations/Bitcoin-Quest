@@ -255,6 +255,65 @@ function loadClient(store) {
         assert.ok(fbContainer.innerHTML.indexOf('As-of date missing') === -1);
     });
 
+
+    await test('client: treasury and ETF holdings display as whole BTC on live, cached and snapshot paths', async () => {
+        const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+        const fmtA = src.indexOf('function fmtNum(');
+        const fmtB = src.indexOf('function fmtCompact(');
+        const a = src.indexOf("var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';");
+        const b = src.indexOf('// Live halving countdown ticker');
+        for (const mode of ['worker', 'direct', 'cached', 'snapshot']) {
+            const initial = {
+                totalHoldings: 1283316.67, totalValueUsd: 63566184426, asOf: Date.now(),
+                companies: [
+                    { name: 'Twenty One Capital', total_holdings: 44035.14 },
+                    { name: 'Round Up Co', total_holdings: 1234.56 },
+                    { name: 'Missing Co', total_holdings: null }
+                ]
+            };
+            const store = {};
+            if (mode === 'cached') store.btc_treasury_last_good = JSON.stringify({ treasury: initial, at: Date.now() });
+            const treasury = { innerHTML: '' };
+            const etf = { innerHTML: '' };
+            const ctx = {
+                Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, setTimeout, parseFloat, Intl,
+                fetch: async (url) => {
+                    if (mode === 'direct' && String(url).indexOf('api.coingecko.com') !== -1)
+                        return { ok: true, status: 200, json: async () => ({ total_holdings: initial.totalHoldings, total_value_usd: initial.totalValueUsd, companies: initial.companies }) };
+                    if (mode === 'snapshot' && String(url).indexOf('treasury-snapshot.json') !== -1)
+                        return { ok: true, status: 200, json: async () => Object.assign({ updated: '2026-12-31T22:30:00Z' }, initial) };
+                    return { ok: false, status: 429 };
+                },
+                document: { getElementById: (id) => id === 'treasuryData' ? treasury : (id === 'etfHoldingsData' ? etf : (id === 'treasuryCard' ? { removeAttribute() {} } : null)) },
+                localStorage: {
+                    getItem: (k) => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+                    setItem: (k, v) => { store[k] = String(v); }
+                }
+            };
+            vm.runInNewContext(src.slice(fmtA, fmtB) + String.fromCharCode(10) + src.slice(a, b) +
+                String.fromCharCode(10) + 'globalThis.gov = GOV_HOLDINGS;', ctx);
+            ctx.gov[0].btc = 325293.49;
+            ctx.gov[1].btc = 190000.5;
+            ctx._renderTreasuryFromSnapshot(mode === 'worker' ? initial : null, 50000);
+            await new Promise(r => setTimeout(r, 30));
+            const text = treasury.innerHTML.replace(/<[^>]+>/g, ' ');
+            for (const expected of ['44,035 BTC', '1,235 BTC', '325,293 BTC', '190,001 BTC', '1,283,317', 'Total: 1,933,181 BTC'])
+                assert.ok(text.indexOf(expected) !== -1, mode + ': expected ' + expected + ' in ' + text);
+            if (mode !== 'direct') assert.ok(treasury.innerHTML.indexOf('font-weight:700;">— BTC') !== -1, mode + ': missing value stays a dash');
+            assert.ok(!treasury.innerHTML.includes('44,035.14') && !treasury.innerHTML.includes('1,234.56'), mode + ': fractional company holdings');
+            assert.strictEqual(initial.companies[0].total_holdings, 44035.14, mode + ': stored data unchanged');
+            if (mode === 'snapshot') assert.ok(treasury.innerHTML.includes('· snapshot'), 'snapshot path rendered');
+            if (mode === 'cached') assert.ok(treasury.innerHTML.includes('live feed unavailable'), 'cached path rendered');
+
+            const etfData = JSON.parse(fs.readFileSync(path.join(root, 'data/etf-holdings.json'), 'utf8'));
+            assert.ok(Number.isInteger(etfData.totalBtc), 'ETF total is whole');
+            for (const h of etfData.holdings) assert.ok(Number.isInteger(h.btc), h.ticker + ' is whole');
+            ctx._renderEtfData(etf, [{ ticker: 'IBIT', name: 'BlackRock', btc: 703824.4, color: '#6366f1' }], 1157149.6, 49502, 20120000, etfData.updated);
+            assert.ok(etf.innerHTML.indexOf('703,824 BTC') !== -1, 'ETF row rounded');
+            assert.ok(etf.innerHTML.indexOf('1,157,150 BTC') !== -1, 'ETF total rounded');
+        }
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

@@ -23904,11 +23904,11 @@ function _renderTreasury(container, data, btcPrice) {
     var price = btcPrice || (totalCompany > 0 ? totalCompanyUsd / totalCompany : 0);
 
     var companyList = companies.map(function(c) {
-        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + (c.name || '?') + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(c.total_holdings) + ' BTC</span></div>';
+        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + (c.name || '?') + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(c.total_holdings, 0) + ' BTC</span></div>';
     }).join('');
 
     var govList = GOV_HOLDINGS.map(function(g) {
-        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + g.name + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(g.btc) + ' BTC</span></div>';
+        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + g.name + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(g.btc, 0) + ' BTC</span></div>';
     }).join('');
 
     var grandTotal = totalCompany + GOV_TOTAL;
@@ -23917,16 +23917,16 @@ function _renderTreasury(container, data, btcPrice) {
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">' +
             '<div style="text-align:center;padding:10px;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.2);border-radius:10px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">🏢 Public Companies</div>' +
-                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(totalCompany) + '</div>' +
+                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(totalCompany, 0) + '</div>' +
                 '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + fmtDollar(totalCompanyUsd || totalCompany * price) + '</div>' +
             '</div>' +
             '<div style="text-align:center;padding:10px;background:rgba(234,179,8,0.06);border:1px solid rgba(234,179,8,0.2);border-radius:10px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">🏛️ Governments</div>' +
-                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(GOV_TOTAL) + '</div>' +
+                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(GOV_TOTAL, 0) + '</div>' +
                 '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + fmtDollar(GOV_TOTAL * price) + '</div>' +
             '</div>' +
         '</div>' +
-        '<div style="text-align:center;margin-bottom:10px;font-size:0.6rem;color:var(--text-faint);">Total: ' + fmtNum(grandTotal) + ' BTC (' + (grandTotal / 21000000 * 100).toFixed(1) + '% of supply)</div>' +
+        '<div style="text-align:center;margin-bottom:10px;font-size:0.6rem;color:var(--text-faint);">Total: ' + fmtNum(grandTotal, 0) + ' BTC (' + (grandTotal / 21000000 * 100).toFixed(1) + '% of supply)</div>' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
             '<div style="background:rgba(99,102,241,0.04);border:1px solid rgba(99,102,241,0.15);border-radius:8px;padding:8px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);font-weight:700;margin-bottom:4px;">TOP 5 COMPANIES</div>' +
@@ -24012,7 +24012,7 @@ function _renderEtfData(container, holdings, totalBtc, price, totalSupply, updat
         return '<div style="margin-bottom:8px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">' +
                 '<span style="font-size:0.72rem;font-weight:700;color:var(--text);">' + etf.ticker + ' <span style="font-weight:400;color:var(--text-muted);">' + etf.name + '</span></span>' +
-                '<span style="font-size:0.72rem;font-weight:800;color:var(--accent);">' + fmtNum(etf.btc) + ' BTC</span>' +
+                '<span style="font-size:0.72rem;font-weight:800;color:var(--accent);">' + fmtNum(etf.btc, 0) + ' BTC</span>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:6px;">' +
                 '<div style="flex:1;background:var(--border);height:5px;border-radius:3px;overflow:hidden;">' +
@@ -24025,7 +24025,7 @@ function _renderEtfData(container, holdings, totalBtc, price, totalSupply, updat
 
     container.innerHTML =
         '<div style="text-align:center;margin-bottom:10px;">' +
-            '<div style="font-size:1.2rem;font-weight:900;color:var(--heading);">' + fmtNum(totalBtc) + ' BTC</div>' +
+            '<div style="font-size:1.2rem;font-weight:900;color:var(--heading);">' + fmtNum(totalBtc, 0) + ' BTC</div>' +
             '<div style="font-size:0.72rem;color:#f59e0b;font-weight:700;margin-top:2px;">' + _etfUpdatedLabel(updatedStr) + '</div>' +
             '<div style="font-size:0.65rem;color:var(--text-muted);">~' + fmtDollar(totalAum) + ' AUM · ' + supplyPct + '% of supply held in ETFs</div>' +
         '</div>' +
