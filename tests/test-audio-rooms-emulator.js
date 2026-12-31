@@ -1219,6 +1219,116 @@ async function main() {
         assert.strictEqual(ended.ended, true, 'explicit host leave still ends the room');
     });
 
+
+    await test('H-1 room end paths declare both Realtime secrets', async function () {
+        const src = fs.readFileSync(path.join(root, 'functions/index.js'), 'utf8');
+        for (const name of ['audioRoomEnd', 'audioRoomHeartbeat', 'audioRoomList', 'audioRoomCreate']) {
+            const line = src.split('\n').find(function (l) { return l.indexOf('exports.' + name + ' ') === 0; });
+            assert.ok(line && line.indexOf('audioRoomSfuCall') !== -1, name + ' missing secrets');
+        }
+        for (const name of ['audioRoomSweep', 'audioRoomRetention']) {
+            const i = src.indexOf('exports.' + name);
+            const block = src.slice(i, i + 280);
+            assert.ok(block.indexOf('CF_REALTIME_APP_ID') !== -1 || block.indexOf('audioRoomsSfuAppId') !== -1, name + ' missing app id secret');
+            assert.ok(block.indexOf('audioRoomsSfuAppSecret') !== -1, name + ' missing secret');
+        }
+    });
+
+    await test('M-1 failed close is kept and retried by the sweep', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        const media = await mediaOf(room, 'lisA');
+        sfuTracks[media.cfSessionId] = [{ mid: '1', status: 'active' }];
+        const orig = mockSfu.closeTracks;
+        mockSfu.closeTracks = async function () { throw new Error('close failed'); };
+        await handlers.audioRoomEnd({ roomId: room }, ctx('hostA'));
+        const kept = await mediaOf(room, 'lisA');
+        assert.ok(kept && kept.closePending === true, 'failed close keeps the media record');
+        const pending = await db.collection('audio_room_close_pending').get();
+        assert.ok(pending.size >= 1, 'failed close is listed');
+        mockSfu.closeTracks = orig;
+        await handlers.sweep();
+        const after = await db.collection('audio_room_close_pending').get();
+        assert.strictEqual(after.size, 0, 'sweep retries and clears a successful close');
+    });
+
+    await test('M-2 former speaker rejoin respects the speaker cap', async function () {
+        await clearAll();
+        await enable({ maxSpeakers: 6 });
+        const ids = ['hostA', 'sp1', 'sp2', 'sp3', 'sp4', 'sp5', 'lisA'];
+        await adults(ids);
+        const room = await makeRoom('hostA');
+        for (const id of ['sp1', 'sp2', 'sp3', 'sp4', 'sp5', 'lisA']) await join(id, room);
+        for (const id of ['sp1', 'sp2', 'sp3', 'sp4', 'sp5']) {
+            await db.collection('audio_rooms').doc(room).collection('participants').doc(id).set({ role: 'speaker', present: true }, { merge: true });
+        }
+        await db.collection('audio_rooms').doc(room).set({ speakerCount: 6 }, { merge: true });
+        await handlers.audioRoomLeave({ roomId: room }, ctx('sp1'));
+        await db.collection('audio_rooms').doc(room).collection('participants').doc('lisA').set({ role: 'speaker', present: true }, { merge: true });
+        const back = await join('sp1', room);
+        assert.strictEqual(back.role, 'listener', 'rejoin does not exceed speaker cap');
+    });
+
+    await test('L-1 only the host can enable handoff mode', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        await handlers.audioRoomHeartbeat({ roomId: room, hostHandoff: true }, ctx('lisA'));
+        assert.notStrictEqual((await db.collection('audio_rooms').doc(room).get()).data().hostHandoffEnabled, true);
+        await handlers.audioRoomHeartbeat({ roomId: room, hostHandoff: true }, ctx('hostA'));
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().hostHandoffEnabled, true);
+    });
+
+    await test('L-2 stale end from the old host does not end a handed-off room', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'coA']);
+        const room = await makeRoom('hostA');
+        await join('coA', room);
+        await db.collection('audio_rooms').doc(room).collection('participants').doc('coA').set({ role: 'cohost' }, { merge: true });
+        await handlers.audioRoomHeartbeat({ roomId: room, hostHandoff: true }, ctx('hostA'));
+        await handlers.audioRoomLeave({ roomId: room, handoff: true }, ctx('hostA'));
+        const live = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.strictEqual(live.status, 'live');
+        await expectFail(handlers.audioRoomEnd({ roomId: room }, ctx('hostA')), 'not_moderator');
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'live');
+    });
+
+    await test('L-3 entitlement-only classroom seat cannot inherit host', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'coA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('coA', room);
+        await join('lisA', room);
+        await db.collection('audio_rooms').doc(room).collection('participants').doc('coA').set({ role: 'cohost' }, { merge: true });
+        await db.collection('premium_entitlements').doc('coA').set({ classroomSeat: true });
+        await handlers.audioRoomHeartbeat({ roomId: room, hostHandoff: true }, ctx('hostA'));
+        await handlers.audioRoomLeave({ roomId: room, handoff: true }, ctx('hostA'));
+        const r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.notStrictEqual(r.hostUid, 'coA');
+    });
+
+    await test('L-4 sweep closes the Cloudflare session of a stale participant', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        const media = await mediaOf(room, 'lisA');
+        sfuTracks[media.cfSessionId] = [{ mid: '2', status: 'active' }];
+        await db.collection('audio_rooms').doc(room).collection('participants').doc('lisA').set({ lastSeenMs: clock - 3600000 }, { merge: true });
+        sfuCalls = [];
+        await handlers.sweep();
+        assert.strictEqual((await part(room, 'lisA')).present, false);
+        assert.ok(closedSids().includes(media.cfSessionId), 'stale participant session closed');
+    });
+
     await test('no network calls were made', async function () {
         assert.deepStrictEqual(blockedHosts, []);
     });

@@ -10906,12 +10906,12 @@ const audioRoomFns = require('./src/audioRooms').createAudioRoomHandlers({
 const audioRoomCall = { enforceAppCheck: true };
 const audioRoomSfuCall = { enforceAppCheck: true, secrets: [audioRoomsSfuAppId, audioRoomsSfuAppSecret] };
 exports.audioRoomStatus = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomStatus);
-exports.audioRoomList = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomList);
-exports.audioRoomCreate = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomCreate);
+exports.audioRoomList = functionsV1.runWith(audioRoomSfuCall).https.onCall(audioRoomFns.audioRoomList);
+exports.audioRoomCreate = functionsV1.runWith(audioRoomSfuCall).https.onCall(audioRoomFns.audioRoomCreate);
 exports.audioRoomJoin = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomJoin') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomJoin);
 exports.audioRoomLeave = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomLeave') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomLeave);
-exports.audioRoomEnd = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomEnd);
-exports.audioRoomHeartbeat = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomHeartbeat);
+exports.audioRoomEnd = functionsV1.runWith(audioRoomSfuCall).https.onCall(audioRoomFns.audioRoomEnd);
+exports.audioRoomHeartbeat = functionsV1.runWith(audioRoomSfuCall).https.onCall(audioRoomFns.audioRoomHeartbeat);
 exports.audioRoomRaiseHand = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomRaiseHand);
 exports.audioRoomSetRole = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomSetRole);
 exports.audioRoomMute = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomMute') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomMute);
@@ -10923,11 +10923,13 @@ exports.audioRoomAgree = functionsV1.runWith(audioRoomCall).https.onCall(audioRo
 exports.audioRoomRetention = onSchedule({
     schedule: 'every 24 hours',
     timeZone: 'UTC',
+    secrets: [audioRoomsSfuAppId, audioRoomsSfuAppSecret],
 }, async function () { return audioRoomFns.retentionSweep(); });
 exports.audioRoomSignal = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomSignal') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomSignal);
 exports.audioRoomSweep = onSchedule({
     schedule: 'every 1 minutes',
     timeZone: 'UTC',
+    secrets: [audioRoomsSfuAppId, audioRoomsSfuAppSecret],
 }, async function () { return audioRoomFns.sweep(); });
 
 accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {

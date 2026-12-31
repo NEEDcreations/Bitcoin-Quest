@@ -1783,6 +1783,9 @@ service cloud.firestore {
     match /audio_room_media/{docId} {
       allow read, write: if false;
     }
+    match /audio_room_close_pending/{docId} {
+      allow read, write: if false;
+    }
     // Legal: Agree taps are server-only.
     match /audio_room_agreements/{uid} {
       allow read, write: if false;

@@ -397,9 +397,11 @@ function createAudioRoomHandlers(deps) {
         if (!age.adult) throw fail('permission-denied', 'Audio rooms are for adults (18+) only.', age.why);
         const nowMs = nowFn();
         let premium = null;
+        const entSnap = await db.collection(COL.entitlements).doc(uid).get();
+        const ent = entSnap.exists ? entSnap.data() : null;
+        if (paidPremiumLifetime.isMinorOrClassroom(user, ent)) throw fail('permission-denied', 'Audio rooms are for adults (18+) only.', 'classroom');
         if (premiumRequired(nowMs, cutoverMs)) {
-            const entSnap = await db.collection(COL.entitlements).doc(uid).get();
-            premium = paidPremiumLifetime.isPaidPremium(entSnap.exists ? entSnap.data() : null, user, nowMs);
+            premium = paidPremiumLifetime.isPaidPremium(ent, user, nowMs);
             if (!premium && !o.allowWithoutPremium) {
                 throw fail('permission-denied', 'Audio rooms are a Premium feature.', 'premium_required');
             }
@@ -473,17 +475,19 @@ function createAudioRoomHandlers(deps) {
     // audio) on a Cloudflare session, so a removed, muted or ended client
     // stops hearing and sending even if it ignores the app.
     async function closeAllTracks(sid, knownMids) {
-        if (!sid) return false;
+        if (!sid) return true;
         const mids = new Set((knownMids || []).filter(Boolean).map(String));
+        let listed = false;
         if (typeof sfu.getSession === 'function') {
             try {
                 const info = await sfu.getSession(sid);
+                listed = true;
                 ((info && info.tracks) || []).forEach(function (t) {
                     if (t && t.mid != null && t.status !== 'inactive') mids.add(String(t.mid));
                 });
             } catch (e) { /* fall back to known mids */ }
         }
-        if (!mids.size) return false;
+        if (!mids.size) return listed;
         try {
             await sfu.closeTracks(sid, { tracks: Array.from(mids).map(function (mid) { return { mid: mid }; }), force: true });
             return true;
@@ -494,12 +498,36 @@ function createAudioRoomHandlers(deps) {
         return [m.publishedMid, m.lastPublishedMid].concat(Array.isArray(m.subscribedMids) ? m.subscribedMids : []);
     }
     // Close and forget one participant's current SFU session.
+    async function rememberFailedClose(roomId, uid, media) {
+        const m = media || {};
+        const sid = String(m.cfSessionId || '');
+        if (!sid) return;
+        const id = roomId + '__' + uid + '__' + sid.slice(0, 24);
+        await db.collection('audio_room_close_pending').doc(id).set({
+            roomId: roomId,
+            uid: uid,
+            cfSessionId: sid,
+            mids: knownMids(m).filter(Boolean).map(String),
+            attempts: Number(m.closeAttempts) || 0,
+            nextAtMs: nowFn(),
+            updatedAtMs: nowFn(),
+        }, { merge: true });
+    }
     async function closeParticipantSession(roomId, uid) {
         const media = await readMedia(roomId, uid);
         if (!media) return false;
+        if (!media.cfSessionId) {
+            await mediaRef(roomId, uid).delete();
+            return false;
+        }
         const closed = await closeAllTracks(media.cfSessionId, knownMids(media));
-        await mediaRef(roomId, uid).delete();
-        return closed;
+        if (closed) {
+            await mediaRef(roomId, uid).delete();
+            return true;
+        }
+        await rememberFailedClose(roomId, uid, media);
+        await mediaRef(roomId, uid).set({ closePending: true }, { merge: true });
+        return false;
     }
     // Close only the published mic (mute, demotion), keep listening.
     async function closePublishedMic(roomId, uid) {
@@ -515,10 +543,46 @@ function createAudioRoomHandlers(deps) {
         const snap = await db.collection(COL.media).where('roomId', '==', roomId).get();
         for (const doc of snap.docs) {
             const m = doc.data() || {};
-            await closeAllTracks(m.cfSessionId, knownMids(m));
-            await doc.ref.delete();
+            if (!m.cfSessionId) {
+                await doc.ref.delete();
+                continue;
+            }
+            const closed = await closeAllTracks(m.cfSessionId, knownMids(m));
+            if (closed) await doc.ref.delete();
+            else {
+                await rememberFailedClose(roomId, m.uid || doc.id.split('__').pop(), m);
+                await doc.ref.set({ closePending: true }, { merge: true });
+            }
         }
         return snap.size;
+    }
+    async function retryFailedCloses() {
+        const nowMs = nowFn();
+        const snap = await db.collection('audio_room_close_pending').limit(50).get();
+        let retried = 0;
+        let stillFailing = 0;
+        for (const doc of snap.docs) {
+            const m = doc.data() || {};
+            if (Number(m.nextAtMs) > nowMs) continue;
+            retried++;
+            const closed = await closeAllTracks(m.cfSessionId, Array.isArray(m.mids) ? m.mids : []);
+            if (closed) {
+                await doc.ref.delete();
+                if (m.roomId && m.uid) {
+                    const media = await readMedia(m.roomId, m.uid);
+                    if (media && media.closePending === true && String(media.cfSessionId || '') === String(m.cfSessionId || '')) {
+                        await mediaRef(m.roomId, m.uid).delete();
+                    }
+                }
+            } else {
+                const attempts = (Number(m.attempts) || 0) + 1;
+                const delay = Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, Math.min(attempts, 5)));
+                await doc.ref.set({ attempts: attempts, nextAtMs: nowMs + delay, updatedAtMs: nowMs }, { merge: true });
+                stillFailing++;
+                console.warn('[audioRooms] close still failing', String(m.roomId || ''));
+            }
+        }
+        return { retried: retried, stillFailing: stillFailing };
     }
 
     function publicRoom(id, r, nowMs) {
@@ -588,12 +652,12 @@ function createAudioRoomHandlers(deps) {
                     tx.get(db.collection(COL.locks).doc(candidate.uid)),
                     tx.get(db.collection(COL.bans).doc(roomId + '_' + candidate.uid)),
                 ];
-                if (needsPremium) reads.push(tx.get(db.collection(COL.entitlements).doc(candidate.uid)));
+                reads.push(tx.get(db.collection(COL.entitlements).doc(candidate.uid)));
                 const docs = await Promise.all(reads);
                 if (!docs[0].exists || docs[3].exists) continue;
                 const u = docs[0].data() || {};
                 const ledger = docs[1].exists ? docs[1].data() || {} : {};
-                const ent = needsPremium && docs[4].exists ? docs[4].data() || {} : null;
+                const ent = docs[4] && docs[4].exists ? docs[4].data() || {} : null;
                 if (!hasUsername(u) || bannedUser(u, ledger) || (docs[2].exists && (docs[2].data() || {}).locked === true)) continue;
                 if (!adultStatus(u).adult || paidPremiumLifetime.isMinorOrClassroom(u, ent)) continue;
                 if (needsPremium && !paidPremiumLifetime.isPaidPremium(ent, u, nowMs)) continue;
@@ -657,13 +721,20 @@ function createAudioRoomHandlers(deps) {
     }
 
     // Ends a live room and revokes every session in it.
-    async function endRoomInternal(roomId, reason, nowMs) {
+    async function endRoomInternal(roomId, reason, nowMs, actor) {
         const ref = roomRef(roomId);
         const ended = await db.runTransaction(async function (tx) {
             const snap = await tx.get(ref);
             if (!snap.exists) return false;
             const room = snap.data() || {};
             if (room.status !== 'live') return false;
+            if (actor && actor.uid && actor.admin !== true) {
+                const partSnap = await tx.get(partRef(roomId, actor.uid));
+                const part = partSnap.exists ? (partSnap.data() || {}) : null;
+                const stillMod = !!(part && part.present === true && part.removed !== true && isModerator(part.role));
+                if (!stillMod) return false;
+                if (actor.hostUid && room.hostUid !== actor.hostUid && part.role !== 'cohost') return false;
+            }
             tx.update(ref, { status: 'ended', endedAtMs: nowMs, endReason: reason, participantCount: 0, speakerCount: 0 });
             return true;
         });
@@ -993,7 +1064,17 @@ function createAudioRoomHandlers(deps) {
             if (!rejoining && count >= g.cfg.maxParticipantsPerRoom) throw fail('resource-exhausted', 'This room is full.', 'room_full');
             let role = 'listener';
             if (r.hostUid === g.uid) role = 'host';
-            else if (p && (p.role === 'cohost' || p.role === 'speaker')) role = p.role; // kept across a reconnect
+            else if (p && (p.role === 'cohost' || p.role === 'speaker')) {
+                if (rejoining) role = p.role; // kept across a reconnect
+                else {
+                    const presentSnap = await tx.get(roomRef(roomId).collection(COL.participants).where('present', '==', true));
+                    let speakers = 0;
+                    presentSnap.forEach(function (doc) {
+                        if (canPublishRole((doc.data() || {}).role)) speakers++;
+                    });
+                    role = speakers < g.cfg.maxSpeakers ? p.role : 'listener';
+                }
+            }
             const name = String(g.user.username).trim().slice(0, 40);
             const next = {
                 uid: g.uid,
@@ -1021,8 +1102,17 @@ function createAudioRoomHandlers(deps) {
         // A fresh token every join. Older tokens and SFU sessions for this
         // user in this room stop working.
         const oldSids = await revokeSessions(roomId, g.uid, g.nowMs);
-        for (const old of oldSids) await closeAllTracks(old, []);
-        await mediaRef(roomId, g.uid).delete();
+        const oldMedia = await readMedia(roomId, g.uid);
+        let oldClosed = true;
+        for (const old of oldSids) {
+            const ok = await closeAllTracks(old, oldMedia && String(oldMedia.cfSessionId || '') === String(old) ? knownMids(oldMedia) : []);
+            if (!ok) {
+                oldClosed = false;
+                await rememberFailedClose(roomId, g.uid, Object.assign({}, oldMedia || {}, { cfSessionId: old }));
+            }
+        }
+        if (oldClosed) await mediaRef(roomId, g.uid).delete();
+        else if (oldMedia) await mediaRef(roomId, g.uid).set({ closePending: true }, { merge: true });
         let cf;
         try {
             cf = await sfu.newSession();
@@ -1119,7 +1209,7 @@ function createAudioRoomHandlers(deps) {
         if (!m.room) throw fail('not-found', 'Room not found.');
         const isAdmin = !!(context.auth.token && context.auth.token.admin === true);
         if (!isAdmin && !(m.part && m.part.present === true && m.part.removed !== true && isModerator(m.part.role))) throw fail('permission-denied', 'Only the host or a co-host in the room can end it.', 'not_moderator');
-        const ended = await endRoomInternal(roomId, isAdmin && !(m.part && isModerator(m.part.role)) ? 'admin_closed' : 'ended_by_host', g.nowMs);
+        const ended = await endRoomInternal(roomId, isAdmin && !(m.part && isModerator(m.part.role)) ? 'admin_closed' : 'ended_by_host', g.nowMs, { uid: g.uid, admin: isAdmin, hostUid: m.room.hostUid });
         return { ended: ended };
     }
 
@@ -1128,7 +1218,7 @@ function createAudioRoomHandlers(deps) {
         const roomId = requireRoomId(data);
         const m = await requirePresent(g, roomId);
         const upd = { lastSeenMs: g.nowMs };
-        if (data && data.hostHandoff === true && m.room.hostHandoffEnabled !== true) {
+        if (data && data.hostHandoff === true && m.room.hostHandoffEnabled !== true && m.room.hostUid === g.uid && m.part.role === 'host') {
             await roomRef(roomId).update({ hostHandoffEnabled: true });
         }
         if (data && typeof data.hidden === 'boolean') {
@@ -1714,12 +1804,16 @@ function createAudioRoomHandlers(deps) {
                 if (live.hostHandoffEnabled === true && p.role === 'host') continue;
                 if (nowMs - (Number(p.lastSeenMs) || 0) > cfg.staleParticipantSeconds * 1000) {
                     await markLeft(doc.id, pd.id, nowMs);
+                    await revokeSessions(doc.id, pd.id, nowMs);
+                    await closeParticipantSession(doc.id, pd.id);
                 }
             }
         }
         let digestRetried = false;
         try { digestRetried = await retryReportDigest(); } catch (e) { digestRetried = false; }
-        return { ended: ended, digestRetried: digestRetried };
+        let closes = { retried: 0, stillFailing: 0 };
+        try { closes = await retryFailedCloses(); } catch (e) { console.warn('[audioRooms] close retry failed'); }
+        return { ended: ended, digestRetried: digestRetried, closes: closes };
     }
 
     // Legal retention. Batched and bounded per run.
