@@ -62,6 +62,9 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     confirmAccountLink: { id: 'fn-confirm-account-link', extra: ['auth'] },
     confirmTipSent: { id: 'fn-confirm-tip-sent', extra: ['fcm'] },
     claimPremiumByEmail: { id: 'fn-premium-claim', extra: [] },
+    // Reuse existing Premium accounts; no new service accounts are created here.
+    getPremiumStatus: { id: 'fn-premium-claim', extra: [] },
+    adminApproveDuplicateRefund: { id: 'fn-premium-checkout', extra: [] },
     createPremiumCheckout: { id: 'fn-premium-checkout', extra: ['authViewer'] },
     createPremiumPortal: { id: 'fn-premium-portal', extra: [] },
     dailyActiveUsers: { id: 'fn-daily-active-users', extra: ['auth'] },

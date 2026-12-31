@@ -221,12 +221,12 @@ async function assertClosed(f, p1, p2) {
     if (e) assert.strictEqual(e.stripeSubscriptionId, p1.sub);
     assert.strictEqual(reviewRows(f).length, 1);
     assert.strictEqual(reviewRows(f)[0].subscriptionId, p2.sub);
-    assert.strictEqual(reviewRows(f)[0].done, true);
+    assert.strictEqual(reviewRows(f)[0].done, false);
+    assert.strictEqual(reviewRows(f)[0].refund_pending_admin, true);
     assert.strictEqual(f.state.subs[p1.sub].status, 'active');
     assert.strictEqual(f.state.subs[p2.sub].status, 'canceled');
     assert.strictEqual(cancels(f).length, 1);
-    assert.strictEqual(f.state.refunds.length, 1);
-    assert.strictEqual(f.state.refunds[0].payment_intent, p2.pi);
+    assert.strictEqual(f.state.refunds.length, 0);
 }
 
 test('webhook: second subscription is reviewed, canceled and refunded once; retry is a no-op', async () => {
@@ -287,29 +287,33 @@ test('renewal: a different live subscription is canceled and its latest invoice 
         lines: { data: [{ period: { end: Math.floor(f.clock.now / 1000) + 60 * 86400 } }] },
     });
     assert.strictEqual((await f.h.handleStripeEvent(renewal)).outcome, 'granted');
-    assert.strictEqual(f.state.refunds.length, 1);
+    assert.strictEqual(f.state.refunds.length, 0);
 });
 
 for (const failure of ['cancel', 'refund']) {
     test('webhook retry resumes after a failed ' + failure + ' without repeating completed steps', async () => {
         const f = await make();
         const { p1, p2 } = await twoPayments(f);
-        f.state.fail[failure === 'cancel' ? 'DELETE /v1/subscriptions/' : 'POST /v1/refunds'] = 1;
+        if (failure === 'refund') return; // refunds are no longer automatic (H1)
+        f.state.fail['DELETE /v1/subscriptions/'] = 1;
         assert.strictEqual((await f.h.handleStripeEvent(p2.completion)).status, 500);
         assert.strictEqual(reviewRows(f)[0].done, false);
         assert.strictEqual((await f.get('premium_entitlements', f.uid)).stripeSubscriptionId, p1.sub);
         assert.strictEqual((await f.h.handleStripeEvent(p2.completion)).status, 200);
         assert.strictEqual(f.state.subs[p2.sub].status, 'canceled');
-        assert.strictEqual(f.state.refunds.length, 1);
+        assert.strictEqual(f.state.refunds.length, 0);
         assert.strictEqual(cancels(f).length, failure === 'cancel' ? 2 : 1);
         await f.h.handleStripeEvent(p2.completion);
-        assert.strictEqual(f.state.refunds.length, 1);
+        assert.strictEqual(f.state.refunds.length, 0);
     });
 }
 test('refund webhook for the extra subscription keeps the original subscription active', async () => {
     const f = await make();
     const { p1, p2 } = await twoPayments(f);
     await f.h.handleStripeEvent(p2.completion);
+    // H1: the refund happens only after an admin approves it.
+    const dupId = Array.from(f.db.store.entries()).find(([k, v]) => k.startsWith('premium_review/') && v.reason === 'duplicate_subscription')[0].split('/')[1];
+    await f.h.adminApproveDuplicateRefund({ reviewId: dupId, reason: 'duplicate confirmed' }, { auth: { uid: 'adminx', token: { admin: true } }, app: {} });
     const ev = f.event('charge.refunded', {
         id: 'ch_duplicate1', payment_intent: p2.pi, customer: p2.customer,
         refunded: true, amount_refunded: 500,
@@ -347,7 +351,7 @@ test('public checkout duplicates and in-app/public overlap are refunded', async 
     assert.strictEqual((await f.h.handleStripeEvent(p2.completion)).outcome, 'review');
     const ek = (await f.get('premium_orders', p1.orderId)).emailKey;
     assert.strictEqual((await f.get('premium_email_entitlements', ek)).stripeSubscriptionId, p1.sub);
-    assert.strictEqual(f.state.refunds.length, 1);
+    assert.strictEqual(f.state.refunds.length, 0);
 
 });
 test('in-app and public payments for the same email: the later webhook refunds the extra subscription', async () => {
@@ -360,7 +364,7 @@ test('in-app and public payments for the same email: the later webhook refunds t
     assert.strictEqual((await f.h.handleStripeEvent(pb.completion)).outcome, 'review');
     assert.strictEqual(f.state.subs[pa.sub].status, 'active');
     assert.strictEqual(f.state.subs[pb.sub].status, 'canceled');
-    assert.strictEqual(f.state.refunds[0].payment_intent, pb.pi);
+    assert.strictEqual(f.state.refunds.length, 0);
 });
 
 test('second paid Founders order goes to review and does not take another seat', async () => {

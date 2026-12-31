@@ -500,6 +500,7 @@ var APP_CHECK_CALLABLES = {
     adminResolveCipherSatsClaim: 1,
     adminResolveFavorReview: 1,
     adminRevokePremium: 1,
+    adminApproveDuplicateRefund: 1,
     adminSetFavorClaims: 1,
     adminSetKillSwitch: 1,
     adminResetAge18: 1,
@@ -15163,7 +15164,8 @@ window._showFreshStepUp = function (action) {
         adminSetFavorClaims: 'Enter a fresh authenticator code to change Favor claim settings.',
         adminFreezeFavorEpoch: 'Enter a fresh authenticator code to freeze a Favor epoch.',
         adminResolveFavorReview: 'Enter a fresh authenticator code to release a Favor review block.',
-        adminRevokePremium: 'Enter a fresh authenticator code to revoke or restore Premium. A remembered device is not enough.'
+        adminRevokePremium: 'Enter a fresh authenticator code to revoke or restore Premium. A remembered device is not enough.',
+        adminApproveDuplicateRefund: 'Enter a fresh authenticator code to approve or decline a duplicate-subscription refund. A remembered device is not enough.'
     };
     return new Promise(function (resolve) {
         var old = document.getElementById('freshStepUpOverlay');

@@ -61,14 +61,14 @@ async function test(name, opts, fn) {
             assert.strictEqual(review.keptSubscriptionId, e.stripeSubscriptionId);
             assert.strictEqual(f.state.subs[e.stripeSubscriptionId].status, 'active');
             assert.strictEqual(f.state.subs[review.subscriptionId].status, 'canceled');
-            assert.strictEqual(f.state.refunds.length, 1);
+            assert.strictEqual(f.state.refunds.length, 0);
 
             await Promise.all([
                 f.h.handleStripeEvent(p1.completion),
                 f.h.handleStripeEvent(p2.invoiceEvent),
                 f.h.handleStripeEvent(p2.completion),
             ]);
-            assert.strictEqual(f.state.refunds.length, 1);
+            assert.strictEqual(f.state.refunds.length, 0);
             assert.strictEqual(f.calls.filter(c => c.method === 'DELETE').length, 1);
         });
 
@@ -83,16 +83,16 @@ async function test(name, opts, fn) {
             ]);
             results.forEach(r => assert.strictEqual(r.status, 200, JSON.stringify(r)));
             assert.strictEqual(Object.values(f.state.subs).filter(s => s.status === 'active').length, 1);
-            assert.strictEqual(f.state.refunds.length, 1);
+            assert.strictEqual(f.state.refunds.length, 0);
         });
 
-        await test('concurrent duplicate deliveries resume a failed refund once', {}, async f => {
+        await test('concurrent duplicate deliveries resume a failed cancel once; no refund is made', {}, async f => {
             const a = await f.buy('monthly');
             const second = await f.legacyCopy(a.orderId);
             const p1 = await f.pay(a.orderId);
             const p2 = await f.pay(second);
             assert.strictEqual((await f.h.handleStripeEvent(p1.completion)).outcome, 'granted');
-            f.state.fail['POST /v1/refunds'] = 1;
+            f.state.fail['DELETE /v1/subscriptions/'] = 1;
             assert.strictEqual((await f.h.handleStripeEvent(p2.completion)).status, 500);
             const retry = await Promise.all([
                 f.h.handleStripeEvent(p2.completion),
@@ -100,8 +100,8 @@ async function test(name, opts, fn) {
             ]);
             assert.ok(retry.some(r => r.status === 200));
             assert.strictEqual((await f.h.handleStripeEvent(p2.completion)).status, 200);
-            assert.strictEqual(f.state.refunds.length, 1);
-            assert.strictEqual(f.calls.filter(c => c.method === 'DELETE').length, 1);
+            assert.strictEqual(f.state.refunds.length, 0);
+            assert.strictEqual(f.calls.filter(c => c.method === 'DELETE').length, 2);
             assert.strictEqual((await f.get('premium_entitlements', f.uid)).stripeSubscriptionId, p1.sub);
         });
 

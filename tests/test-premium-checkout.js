@@ -142,6 +142,10 @@ function setup(opts) {
             if (o.subscriptionListFail) return reply({ error: { code: 'api_error' } }, 503);
             return reply({ data: smock.subs.filter(function (s) { return s.customer === customer; }), has_more: false });
         }
+        if (url.indexOf('https://api.stripe.com/v1/checkout/sessions?') === 0 && init.method === 'GET' && new URL(url).searchParams.get('customer')) {
+            const customer = new URL(url).searchParams.get('customer');
+            return reply({ data: Object.keys(smock.sessions).map(function (k) { return smock.sessions[k]; }).filter(function (x) { return x.customer === customer; }), has_more: false });
+        }
         const plainSession = url.match(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)$/);
         if (plainSession && init.method === 'GET') {
             const ss = smock.sessions[plainSession[1]];
@@ -181,7 +185,7 @@ function setup(opts) {
             return { ok: true, status: 200, json: async function () {
                 const id = 'cs_test_' + (++idn);
                 const form = new URLSearchParams(init.body || '');
-                smock.sessions[id] = { id: id, url: 'https://checkout.stripe.test/' + idn, status: 'open', expires_at: Number(form.get('expires_at')) || 0 };
+                smock.sessions[id] = { id: id, url: 'https://checkout.stripe.test/' + idn, status: 'open', expires_at: Number(form.get('expires_at')) || 0, customer: form.get('customer'), client_reference_id: form.get('client_reference_id') };
                 return { id: id, url: 'https://checkout.stripe.test/' + idn };
             } };
         }

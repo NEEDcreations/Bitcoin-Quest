@@ -117,6 +117,7 @@ async function purgePremiumForAccount(db, uid, nowMs) {
     };
     const checkoutLinks = await db.collection(COL.checkoutSessions).where('uid', '==', uid).get();
     const checkoutOwners = [accountHash('uid', uid)];
+    drop.push(db.collection(COL.checkoutSessions).doc('dupcheck_' + accountHash('uid', uid)));
     const checkoutEmails = new Set(keys.concat(Array.from(checkoutOrderEmails)));
     checkoutLinks.docs.forEach(function (d) {
         drop.push(d.ref);
@@ -126,6 +127,7 @@ async function purgePremiumForAccount(db, uid, nowMs) {
         checkoutOwners.push(accountHash('email', k));
         drop.push(db.collection(COL.checkoutSessions).doc('grant_' + k));
         drop.push(db.collection(COL.checkoutSessions).doc('link_' + k));
+        drop.push(db.collection(COL.checkoutSessions).doc('lease_' + k));
     });
     checkoutOwners.forEach(function (owner) {
         drop.push(db.collection(COL.checkoutSessions).doc(owner));

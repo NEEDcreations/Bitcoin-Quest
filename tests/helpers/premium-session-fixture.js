@@ -103,6 +103,8 @@ function fixture(options) {
                 expires_at: Number(form.get('expires_at')),
                 customer: form.get('customer'),
                 orderId: form.get('client_reference_id'),
+                client_reference_id: form.get('client_reference_id'),
+                metadata: { orderId: form.get('client_reference_id') },
             };
             s.url = 'https://checkout.stripe.com/c/pay/' + s.id;
             state.sessions[s.id] = s;
@@ -159,7 +161,11 @@ function fixture(options) {
             state.refunds.push(r);
             return save(r);
         }
-        if (p === '/v1/checkout/sessions' && method === 'GET') return reply({ data: [] });
+        if (p === '/v1/checkout/sessions' && method === 'GET') {
+            const customer = u.searchParams.get('customer');
+            const status = u.searchParams.get('status');
+            return reply({ data: Object.values(state.sessions).filter(x => x.customer === customer && (!status || x.status === status)).reverse(), has_more: false });
+        }
         throw new Error('unexpected mocked Stripe call ' + method + ' ' + p);
     }
 
@@ -175,6 +181,7 @@ function fixture(options) {
         getAuthUser: async () => ({ metadata: { creationTime: new Date(T0 - 86400000).toUTCString() } }),
         verifyTurnstile: async () => ({ success: true, hostname: 'bitcoin-quest-staging.web.app', action: 'premium_checkout' }),
         isOffline: async () => false,
+        stepUp: opts.stepUp || (async () => true),
         log: (msg, data) => logs.push({ msg, data }),
         lockWaitMs: 5,
     };

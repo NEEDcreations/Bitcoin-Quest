@@ -45,6 +45,9 @@
 //   BTCPAY_API_KEY, BTCPAY_WEBHOOK_SECRET, BTCPAY_URL, BTCPAY_STORE_ID
 
 const crypto = require('crypto');
+const { AsyncLocalStorage } = require('async_hooks');
+// Subscription statuses read from Stripe BEFORE a webhook transaction (L2).
+const dupStatusStore = new AsyncLocalStorage();
 const { COL, PERMANENT_COLLECTIONS, maskDeletedUid, foundersCooldownId, purgePremiumForAccount } = require('./premiumPurge');
 const pricing = require('./premiumPricing');
 const paidPremiumLifetime = require('./paidPremiumLifetime');
@@ -856,13 +859,32 @@ function createPremiumHandlers(deps) {
         }
     }
 
+    // Lists a customer's recent Checkout sessions and returns the one created
+    // for this order (client_reference_id), if any.
+    async function findSessionForOrder(customerIds, orderId) {
+        for (const c of customerIds) {
+            const list = await stripeRequest('GET', '/v1/checkout/sessions?limit=100&customer=' + encodeURIComponent(c));
+            if (!list || !Array.isArray(list.data)) throw new Error('stripe_bad_response');
+            const hit = list.data.find(function (x) { return x && (x.client_reference_id === orderId || (x.metadata && x.metadata.orderId === orderId)); });
+            if (hit) return hit;
+        }
+        return null;
+    }
+
     async function startOrder(q, who, cfg, nowMs, src, channel) {
         if (q.rail !== 'card') return createOrder(q, who, cfg, nowMs, src, channel);
         const account = who.uid ? checkoutAccount('uid', who.uid) : checkoutAccount('email', who.emailKey);
         const aRef = coRef(account);
-        const token = await acquireLease(aRef, 100);
-        if (!token) throw fail('unavailable', 'Checkout is already opening. Try again in a moment.', 'checkout_busy');
+        // M2: in-app and public checkout for the same email share one lease,
+        // keyed by the email key (in-app only when the email is verified).
+        const sharedRef = who.emailKey ? coRef('lease_' + who.emailKey) : null;
+        const sharedToken = sharedRef ? await acquireLease(sharedRef, 100) : null;
+        if (sharedRef && !sharedToken) throw fail('unavailable', 'Checkout is already opening. Try again in a moment.', 'checkout_busy');
+        let token = null;
         try {
+        token = await acquireLease(aRef, 100);
+        if (!token) throw fail('unavailable', 'Checkout is already opening. Try again in a moment.', 'checkout_busy');
+
             stripeKey();
             const accountData = await coGet(account);
             const customers = [];
@@ -877,8 +899,12 @@ function createPremiumHandlers(deps) {
             const relatedCustomers = [];
             function addRelated(c) { if (typeof c === 'string' && c && customers.concat(relatedCustomers).indexOf(c) === -1) relatedCustomers.push(c); }
             let publicCustomer = null;
+            // M2: the other channel's account ids, so its saved sessions are checked too.
+            const relatedAccounts = [];
+            function addRelatedAccount(a) { if (typeof a === 'string' && a && a !== account && relatedAccounts.indexOf(a) === -1) relatedAccounts.push(a); }
             if (who.emailKey) {
                 if (who.uid) {
+                    addRelatedAccount(checkoutAccount('email', who.emailKey));
                     const linkRef = coRef('link_' + who.emailKey);
                     const link = await linkRef.get();
                     if (!link.exists || link.data().account !== account) await linkRef.set({ account: account, uid: who.uid, updatedAtMs: nowMs });
@@ -897,6 +923,7 @@ function createPremiumHandlers(deps) {
                         addCustomer(h.stripeCustomerId);
                         publicCustomer = h.stripeCustomerId || null;
                         if (h.claimedByUid) {
+                            addRelatedAccount(checkoutAccount('uid', h.claimedByUid));
                             const claimed = await ref(COL.entitlements, h.claimedByUid).get();
                             if (claimed.exists) {
                                 addRelated(claimed.data().stripeCustomerId);
@@ -907,6 +934,7 @@ function createPremiumHandlers(deps) {
                     }
                     const link = await coGet('link_' + who.emailKey);
                     if (link.account) {
+                        addRelatedAccount(link.account);
                         addRelated((await coGet(link.account)).customerId);
                         if (link.uid) {
                             const le = await ref(COL.entitlements, link.uid).get();
@@ -938,14 +966,68 @@ function createPremiumHandlers(deps) {
             const saved = await coGet(planId);
             const curWindow = Math.floor(nowMs / CHECKOUT_WINDOW_MS);
             let generation = saved.idempotencyWindow === curWindow ? (saved.attemptOrderId || saved.orderId || null) : null;
+            const sessionAccounts = [account].concat(relatedAccounts);
+            const wantTrialNow = q.cardMode === 'subscription' && cfg.trialsEnabled === true && cfg.trialDays > 0 && who.trialEligible ? cfg.trialDays : 0;
+
+            // M1: an attempt that recorded its order id but never saved its
+            // session (crash, or the providerSessionId write failed). Look the
+            // session up at Stripe by that order id and adopt it, so the retry
+            // reuses it instead of opening a second payable session.
+            try {
+                for (const acct of sessionAccounts) {
+                    for (const plan of CARD_PLANS) {
+                        const id = acct + '_' + plan;
+                        const entry = id === planId ? saved : await coGet(id);
+                        // A finished attempt saved its session id (sessionId === orderId's session).
+                        if (!entry.attemptOrderId || (entry.sessionId && entry.orderId === entry.attemptOrderId)) continue;
+                        if (entry.orphanCheckedOrderId === entry.attemptOrderId) continue;
+                        const found = await findSessionForOrder(customers.concat(relatedCustomers), entry.attemptOrderId);
+                        if (!found) continue;
+                        const os = await ref(COL.orders, entry.attemptOrderId).get();
+                        const o = os.exists ? os.data() : null;
+                        if (!o) continue;
+                        if (found.status === 'complete') {
+                            if (o.status === 'pending' || o.status === 'error') throw fail('failed-precondition', 'Your previous payment is being confirmed. Please wait a moment and do not pay again.', 'payment_confirming');
+                            continue;
+                        }
+                        const open = found.status === 'open' && typeof found.url === 'string' && Number(found.expires_at || 0) * 1000 > nowMs;
+                        if (!open) continue;
+                        if (o.status !== 'pending' && o.status !== 'error') continue;
+                        const samePlan = plan === q.plan && acct === account;
+                        const samePrice = o.unitCents === q.unitCents && o.amountCents === q.amountCents && (Number(o.trialDays) || 0) === wantTrialNow;
+                        const holdLive = !q.lifetime || Number(o.holdExpMs) > nowMs;
+                        if (samePlan && samePrice && holdLive && o.status === 'pending') {
+                            const resp = {
+                                orderId: o && entry.attemptOrderId, url: found.url, provider: 'stripe', chargedNow: !(Number(o.trialDays) > 0),
+                                holdExpMs: q.lifetime ? (o.holdExpMs || null) : null, deferredPerksStartAtMs: o.deferredPerksStartAtMs || null,
+                                refundPolicy: o.refundPolicy || null, amountCents: o.amountCents, baseCents: o.baseCents, discounts: o.discounts,
+                                plan: o.plan, rail: o.rail, months: o.months,
+                            };
+                            if (!o.providerSessionId) await ref(COL.orders, entry.attemptOrderId).update({ providerSessionId: found.id });
+                            await coRef(id).set({ sessionId: found.id, attemptSessionId: found.id, orderId: entry.attemptOrderId, attemptOrderId: entry.attemptOrderId, plan: plan, expiresAtMs: Number(found.expires_at) * 1000, response: resp, updatedAtMs: nowMs, idempotencyWindow: entry.idempotencyWindow || curWindow });
+                            try { await countReusedCheckout(who, cfg, nowMs, channel); }
+                            finally { if (q.lifetime) await drainExpireQueue(nowMs, []); }
+                            return Object.assign({}, resp, { reused: true });
+                        }
+                        // Different plan, price, channel or a closed order: close the orphan first.
+                        await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(found.id) + '/expire', {}, 'bq-replace-' + found.id);
+                        if (o.status === 'pending') await releaseOrder(entry.attemptOrderId, 'replaced', nowMs);
+                        await coRef(id).set(Object.assign({}, entry, { orphanCheckedOrderId: entry.attemptOrderId, updatedAtMs: nowMs }));
+                    }
+                }
+            } catch (e) { throw providerFail(e); }
+            const savedNow = await coGet(planId);
+            if (savedNow.sessionId && !saved.sessionId) Object.assign(saved, savedNow);
 
             // Check this plan and the other renewing plan for a completed payment
             // whose webhook has not arrived yet.
             try {
-                for (const plan of CARD_PLANS) {
+                for (const acct of sessionAccounts) {
+                  for (const plan of CARD_PLANS) {
                     if (plan !== q.plan && !(q.cardMode === 'subscription' && (plan === 'monthly' || plan === 'yearly'))) continue;
-                    const entry = plan === q.plan ? saved : await coGet(account + '_' + plan);
+                    const entry = plan === q.plan && acct === account ? saved : await coGet(acct + '_' + plan);
                     if (!entry.sessionId) continue;
+                    const ownEntry = acct === account;
                     const os = await ref(COL.orders, entry.orderId).get();
                     const o = os.exists ? os.data() : null;
                     if (!o) continue;
@@ -963,7 +1045,7 @@ function createPremiumHandlers(deps) {
                     const samePrice = o.unitCents === q.unitCents && o.amountCents === q.amountCents && (Number(o.trialDays) || 0) === wantTrial;
                     // A lapsed Founders hold keeps the existing refusal and cooldown rules.
                     if (plan === q.plan && !foundersHoldLive) continue;
-                    if (plan === q.plan && foundersHoldLive && samePrice) {
+                    if (plan === q.plan && foundersHoldLive && samePrice && entry.response && entry.response.url) {
                         try { await countReusedCheckout(who, cfg, nowMs, channel); }
                         finally { if (q.lifetime) await drainExpireQueue(nowMs, []); }
                         return Object.assign({}, entry.response, { reused: true });
@@ -972,6 +1054,53 @@ function createPremiumHandlers(deps) {
                     // old session before opening another payable one.
                     await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(entry.sessionId) + '/expire', {}, 'bq-replace-' + entry.sessionId);
                     await releaseOrder(entry.orderId, 'replaced', nowMs);
+                  }
+                }
+            } catch (e) { throw providerFail(e); }
+
+            // L3: the saved session record is gone (lost or never written) but
+            // Stripe may still hold an open or completed session for this
+            // customer. Check Stripe before opening another one. If Stripe
+            // cannot be read, fail closed.
+            try {
+                const known = customers.concat(relatedCustomers);
+                const cust = who.customerId || accountData.customerId || publicCustomer || null;
+                if (cust && known.indexOf(cust) === -1) known.push(cust);
+                for (const c of known) {
+                    const list = await stripeRequest('GET', '/v1/checkout/sessions?limit=100&customer=' + encodeURIComponent(c));
+                    if (!list || !Array.isArray(list.data)) throw new Error('stripe_bad_response');
+                    for (const cs of list.data) {
+                        if (!cs || (cs.status !== 'open' && cs.status !== 'complete')) continue;
+                        const oid = cs.client_reference_id || (cs.metadata && cs.metadata.orderId) || null;
+                        if (!oid) continue;
+                        const os = await ref(COL.orders, oid).get();
+                        const o = os.exists ? os.data() : null;
+                        if (!o || o.provider !== 'stripe') continue;
+                        if (cs.status === 'complete') {
+                            if (o.status === 'pending' || o.status === 'error') throw fail('failed-precondition', 'Your previous payment is being confirmed. Please wait a moment and do not pay again.', 'payment_confirming');
+                            continue;
+                        }
+                        if (!(Number(cs.expires_at || 0) * 1000 > nowMs) || typeof cs.url !== 'string') continue;
+                        if (o.status !== 'pending' && o.status !== 'error') continue;
+                        // A lapsed Founders hold keeps the existing refusal and cooldown rules.
+                        if (q.lifetime && o.plan === 'founders' && !(Number(o.holdExpMs) > nowMs)) continue;
+                        const samePrice = o.plan === q.plan && o.unitCents === q.unitCents && o.amountCents === q.amountCents && (Number(o.trialDays) || 0) === wantTrialNow;
+                        const holdLive = !q.lifetime || Number(o.holdExpMs) > nowMs;
+                        if (samePrice && holdLive && o.status === 'pending') {
+                            const resp = {
+                                orderId: oid, url: cs.url, provider: 'stripe', chargedNow: !(Number(o.trialDays) > 0),
+                                holdExpMs: q.lifetime ? (o.holdExpMs || null) : null, deferredPerksStartAtMs: o.deferredPerksStartAtMs || null,
+                                refundPolicy: o.refundPolicy || null, amountCents: o.amountCents, baseCents: o.baseCents, discounts: o.discounts,
+                                plan: o.plan, rail: o.rail, months: o.months,
+                            };
+                            if (!o.providerSessionId) await ref(COL.orders, oid).update({ providerSessionId: cs.id });
+                            try { await countReusedCheckout(who, cfg, nowMs, channel); }
+                            finally { if (q.lifetime) await drainExpireQueue(nowMs, []); }
+                            return Object.assign({}, resp, { reused: true });
+                        }
+                        await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(cs.id) + '/expire', {}, 'bq-replace-' + cs.id);
+                        if (o.status === 'pending') await releaseOrder(oid, 'replaced', nowMs);
+                    }
                 }
             } catch (e) { throw providerFail(e); }
 
@@ -982,7 +1111,8 @@ function createPremiumHandlers(deps) {
             cw.checkoutIdempotencyKey = checkoutIdempotencyKey(account, q.plan, nowMs, generation);
             return await createOrder(q, cw, cfg, nowMs, src, channel);
         } finally {
-            await releaseLease(aRef, token);
+            if (token) await releaseLease(aRef, token);
+            if (sharedRef && sharedToken) await releaseLease(sharedRef, sharedToken);
         }
     }
 
@@ -1702,6 +1832,7 @@ function createPremiumHandlers(deps) {
                 userFlair: userSnap && userSnap.exists ? ((userSnap.data() || {}).premiumFlair || null) : null,
                 counter: cSnap && cSnap.exists ? cSnap.data() : { sold: 0, holds: {} },
             };
+            if (order && order.lifetime) ctxR.linkedFounders = await readLinkedFounders(tx, ctxR);
             const out = await fn(tx, ctxR);
             if (out === 'granted' && ctxR.grantLock) tx.set(ctxR.grantLock, { updatedAtMs: nowMs });
             // Not-final outcomes leave no marker, so a retry is processed again.
@@ -1714,8 +1845,29 @@ function createPremiumHandlers(deps) {
 
     // Lifetime grant with the 500-seat cap. Never oversells: if the hold
     // expired and the cap is full, the order goes to manual refund review.
-    function grantFounders(tx, r, orderId, providerRef, extraPatch) {
+    // Q5: read the linked account's Founders flag before the transaction writes anything.
+    async function readLinkedFounders(tx, r) {
+        const fo = r.order;
+        if (!fo || !fo.lifetime || !fo.emailKey || (r.ent && r.ent.founders === true)) return false;
+        if (r.uid) {
+            const es = await tx.get(ref(COL.emailEntitlements, fo.emailKey));
+            return es.exists && es.data().founders === true && (!es.data().claimedByUid || es.data().claimedByUid === r.uid);
+        }
+        const link = await tx.get(coRef('link_' + fo.emailKey));
+        if (link.exists && link.data().uid) {
+            const ls = await tx.get(ref(COL.entitlements, link.data().uid));
+            return ls.exists && ls.data().founders === true;
+        }
+        return false;
+    }
+
+    async function grantFounders(tx, r, orderId, providerRef, extraPatch) {
         const c = r.counter;
+        // Q5: Founders held on the linked account (same verified email, other
+        // checkout channel) also counts as already owned.
+        // (Read earlier in the transaction, before any writes: see readLinkedFounders.)
+        const linkedFounders = r.linkedFounders === true;
+        if (linkedFounders && r.ent) r.ent = Object.assign({}, r.ent, { founders: true, foundersOrderId: null });
         if (r.ent && r.ent.founders === true) {
             // The account already has a paid seat. Keep it and leave the seat count alone.
             const own = Object.assign({}, c.holds || {});
@@ -2173,17 +2325,74 @@ function createPremiumHandlers(deps) {
         }
         for (const kept of candidates) {
             if (!kept || kept === subId) continue;
-            const cached = r.subStates && r.subStates[kept];
-            let status = cached || null;
-            if (!status) {
-                const s = await stripeRequest('GET', '/v1/subscriptions/' + encodeURIComponent(kept));
-                if (!s || typeof s.status !== 'string') throw new Error('stripe_bad_response');
-                status = s.status;
-            }
+            // L2: statuses were read before the transaction. Never call Stripe here.
+            const pre = dupStatusStore.getStore() || {};
+            const status = pre[kept] || null;
+            if (!status) { const miss = new Error('dup_status_missing'); miss.code = 'dup_status_missing'; miss.subId = kept; throw miss; }
             if (LIVE_SUB_STATUSES.indexOf(status) !== -1) return kept;
         }
         return null;
     }
+
+    // L2: read the candidate subscriptions' statuses from Stripe before the
+    // transaction starts. existingLiveOther then uses only these.
+    async function prefetchDuplicateStatuses(orderId, subId) {
+        const states = {};
+        if (!orderId || !subId) return states;
+        const os = await ref(COL.orders, orderId).get();
+        if (!os.exists) return states;
+        const o = os.data();
+        let uid = o.uid || null;
+        let entRef = null;
+        let held = null;
+        if (!uid && o.emailKey) {
+            const es = await ref(COL.emailEntitlements, o.emailKey).get();
+            const claimedBy = es.exists && es.data().claimedByUid;
+            if (claimedBy) uid = claimedBy; else held = es.exists ? es.data() : null;
+        }
+        const candidates = [];
+        if (uid) {
+            const es = await ref(COL.entitlements, uid).get();
+            if (es.exists && es.data().stripeSubscriptionId) candidates.push(es.data().stripeSubscriptionId);
+            if (o.emailKey) {
+                const hs = await ref(COL.emailEntitlements, o.emailKey).get();
+                if (hs.exists && !hs.data().claimedByUid && hs.data().stripeSubscriptionId) candidates.push(hs.data().stripeSubscriptionId);
+            }
+        } else if (o.emailKey) {
+            const link = await coRef('link_' + o.emailKey).get();
+            if (link.exists && link.data().uid) {
+                const ls = await ref(COL.entitlements, link.data().uid).get();
+                if (ls.exists && ls.data().stripeSubscriptionId) candidates.push(ls.data().stripeSubscriptionId);
+            }
+        }
+        for (const kept of candidates) {
+            if (!kept || kept === subId || states[kept]) continue;
+            const sub = await stripeRequest('GET', '/v1/subscriptions/' + encodeURIComponent(kept));
+            if (!sub || typeof sub.status !== 'string') throw new Error('stripe_bad_response');
+            states[kept] = sub.status;
+        }
+        return states;
+    }
+
+    async function withDuplicateStatuses(orderId, subId, fn) {
+        let states;
+        try { states = await prefetchDuplicateStatuses(orderId, subId); }
+        catch (e) { log('premium duplicate prefetch failed', { err: String(e && e.message || e) }); return { status: 500, outcome: 'duplicate_check_failed' }; }
+        for (let i = 0; i < 3; i++) {
+            try { return await dupStatusStore.run(states, fn); }
+            catch (e) {
+                if (!e || e.code !== 'dup_status_missing') throw e;
+                try {
+                    const sub = await stripeRequest('GET', '/v1/subscriptions/' + encodeURIComponent(e.subId));
+                    if (!sub || typeof sub.status !== 'string') throw new Error('stripe_bad_response');
+                    states[e.subId] = sub.status;
+                } catch (e2) { return { status: 500, outcome: 'duplicate_check_failed' }; }
+            }
+        }
+        return { status: 500, outcome: 'duplicate_check_failed' };
+    }
+
+
 
     // Serialize grants for the same email across both checkout channels.
     async function crossChannelLock(tx, r) {
@@ -2209,7 +2418,7 @@ function createPremiumHandlers(deps) {
         });
         tx.set(ref('admin_notifications', rid), {
             type: 'premium_review',
-            text: 'Another Premium subscription was found for the same account; cancel and refund requested (order ' + orderId + ').',
+            text: 'Another Premium subscription was found for the same account; it will be canceled and any refund waits for an admin (order ' + orderId + ').',
             read: false, createdAt: new Date(t),
         });
         r.duplicateReviewId = rid;
@@ -2316,26 +2525,23 @@ function createPremiumHandlers(deps) {
                     } else {
                         const pay = await invoicePayment(inv);
                         if (!pay.pi && !pay.charge) throw new Error('duplicate_payment_missing');
-                        const marker = { orderId: orderId, reviewId: rid, duplicateRefund: true, at: now() };
-                        if (pay.pi) await refundMarker(pay.pi).set(marker);
-                        if (pay.charge) await refundMarker(pay.charge).set(marker);
-                        await rr.update({ invoiceId: inv.id, paymentIntent: pay.pi || null, chargeId: pay.charge || null });
-
-                        const filter = pay.pi ? 'payment_intent=' + encodeURIComponent(pay.pi) : 'charge=' + encodeURIComponent(pay.charge);
-                        const prior = await stripeRequest('GET', '/v1/refunds?limit=100&' + filter);
-                        const existing = (prior && Array.isArray(prior.data) ? prior.data : []).find(function (x) {
-                            return x && x.metadata && x.metadata.bqReviewId === rid && x.status !== 'failed' && x.status !== 'canceled';
+                        // H1: never refund automatically. Hold the refund for an
+                        // admin's yes (adminApproveDuplicateRefund, admin + 2FA step-up).
+                        await rr.update({
+                            invoiceId: inv.id, paymentIntent: pay.pi || null, chargeId: pay.charge || null,
+                            refundCents: Number(inv.amount_paid), refunded: false,
+                            refund_pending_admin: true, refundPendingSinceMs: d.refundPendingSinceMs || now(),
                         });
-                        let refund = existing;
-                        if (!refund) {
-                            const params = pay.pi ? { payment_intent: pay.pi } : { charge: pay.charge };
-                            params.amount = Number(inv.amount_paid);
-                            params.reason = 'duplicate';
-                            params.metadata = { orderId: orderId, bqReviewId: rid, bqReason: 'duplicate_subscription' };
-                            refund = await stripeRequest('POST', '/v1/refunds', params, 'bq-dup-refund-' + rid);
+                        if (d.refund_pending_admin !== true) {
+                            await ref('admin_notifications', 'refund_approval_' + rid).set({
+                                type: 'premium_review',
+                                text: 'A duplicate Premium subscription was canceled. Its refund is waiting for admin approval (review ' + rid + ').',
+                                read: false, createdAt: new Date(now()),
+                            });
                         }
-                        if (!refund || typeof refund.id !== 'string' || refund.status === 'failed' || refund.status === 'canceled') throw new Error('stripe_refund_failed');
-                        await rr.update({ refunded: true, refundId: refund.id, refundedCents: Number(inv.amount_paid) });
+                        await rr.update({ done: false, cancelDone: true });
+                        log('premium duplicate subscription canceled; refund held for admin', { orderId: orderId, reviewId: rid });
+                        continue;
                     }
                 }
                 await rr.update({ done: true, completedAtMs: now() });
@@ -2369,7 +2575,7 @@ function createPremiumHandlers(deps) {
             const fpHash = fp ? H('card', fp) : null;
             let trialReuseReviewId = null;
             let trialReuseSubId = null;
-            const outcome = await once(key, orderId || null, async function (tx, r) {
+            const outcome = await withDuplicateStatuses(orderId || null, stripeSubId(obj) || null, function () { return once(key, orderId || null, async function (tx, r) {
                 const o = r.order;
                 if (!o || o.provider !== 'stripe' || o.providerSessionId !== obj.id || !r.entRef) {
                     review(tx, 'stripe_unknown_order', { orderId: orderId || null, sessionId: obj.id || null, eventId: event.id }, r.nowMs);
@@ -2458,7 +2664,7 @@ function createPremiumHandlers(deps) {
                     providerRef: obj.id,
                 }, Number(o.trialInvoicePeriodEnd) || 0);
                 return granted;
-            });
+            }); });
             // Cancel outside the transaction. Also runs on a webhook retry
             // (once() returns 'duplicate') if the first cancel attempt failed.
             if (outcome === 'duplicate' && orderId && !trialReuseSubId) {
@@ -2507,7 +2713,7 @@ function createPremiumHandlers(deps) {
             let trialReuseReviewId = null;
             let trialReuseSubId = null;
             let duplicateInvoiceDeferred = false;
-            const outcome = await once(key, orderId || null, async function (tx, r) {
+            const outcome = await withDuplicateStatuses(orderId || null, objId(subId), function () { return once(key, orderId || null, async function (tx, r) {
                 duplicateInvoiceDeferred = false;
                 const o = r.order;
                 if (!o || o.provider !== 'stripe' || o.cardMode !== 'subscription' || !subId || !r.entRef) {
@@ -2525,7 +2731,7 @@ function createPremiumHandlers(deps) {
                         const extras = Array.isArray(o.additionalDuplicateReviews) ? o.additionalDuplicateReviews : [];
                         const extra = await tx.get(ref(COL.review, extraId));
                         const refundedInvoices = Array.isArray(b.refundedInvoiceIds) ? b.refundedInvoiceIds : [];
-                        if (!extra.exists && b.invoiceId !== obj.id && refundedInvoices.indexOf(obj.id) === -1 && b.done === true) {
+                        if (!extra.exists && b.invoiceId !== obj.id && refundedInvoices.indexOf(obj.id) === -1 && (b.done === true || b.cancelDone === true)) {
                             review(tx, 'duplicate_subscription', {
                                 orderId: orderId, uid: r.uid || o.uid || null,
                                 subscriptionId: invSub, keptSubscriptionId: b.keptSubscriptionId || null,
@@ -2533,7 +2739,7 @@ function createPremiumHandlers(deps) {
                                 subscription_canceled: b.subscription_canceled === true, refunded: false, done: false,
                             }, r.nowMs, extraId);
                             tx.update(r.orderRef, { additionalDuplicateReviews: extras.concat([extraId]) });
-                        } else if (!extra.exists && b.done !== true && b.invoiceId !== obj.id) {
+                        } else if (!extra.exists && b.done !== true && b.cancelDone !== true && b.invoiceId !== obj.id) {
                             // The first attempt has not finished. Retry this event later so
                             // both invoices are accounted for.
                             duplicateInvoiceDeferred = true;
@@ -2664,7 +2870,7 @@ function createPremiumHandlers(deps) {
                 if (o.status !== 'paid') Object.assign(invoicePatch, { status: 'paid', paidAtMs: r.nowMs, stripeSubscriptionId: subId });
                 tx.update(r.orderRef, invoicePatch);
                 return 'granted';
-            });
+            }); });
             if (outcome === 'duplicate' && orderId && !trialReuseSubId) {
                 const prev = await ref(COL.orders, orderId).get();
                 const po = prev.exists ? prev.data() : null;
@@ -3223,6 +3429,12 @@ function createPremiumHandlers(deps) {
                 if (d.data().email != null) await d.ref.update({ email: null, emailHeldSinceMs: null, emailClearedAtMs: nowMs, emailClearedReason: 'claimed' });
             }
         }
+        // M3: after the claim, check Stripe for two live subscriptions on this
+        // verified email. Cancel the extra one and hold its refund for an admin.
+        if (out.claimed) {
+            try { await reconcileEmailDuplicates(auth.uid, ek, 'claim'); }
+            catch (e) { log('premium claim duplicate check failed', { err: String(e && e.message || e) }); }
+        }
         return out;
     }
 
@@ -3241,6 +3453,9 @@ function createPremiumHandlers(deps) {
 
     async function getPremiumStatus(data, context) {
         const auth = requireUser(context);
+        // M3: link a newly verified email and catch duplicates from before verification.
+        try { await checkVerifiedEmailOnce(auth); }
+        catch (e) { log('premium verified-email duplicate check failed', { err: String(e && e.message || e) }); }
         const nowMs = now();
         const [entSnap, counterSnap, userSnap, cfg, walletSnap] = await Promise.all([
             ref(COL.entitlements, auth.uid).get(),
@@ -3435,10 +3650,13 @@ function createPremiumHandlers(deps) {
         }
         const emailsCleared = await clearExpiredOrderEmails(nowMs, limit);
         const holds = await checkHoldsAlert(nowMs);
+        let stuckDuplicateAlerts = 0;
+        try { stuckDuplicateAlerts = await sweepStuckDuplicateReviews(nowMs, 200); }
+        catch (e) { log('premium stuck duplicate sweep failed', { err: String(e && e.message || e) }); }
         let sessionsExpired = 0;
         let sessionsExpireSkipped = false;
         try { sessionsExpired = await expireLapsedFoundersSessions(nowMs); if (sessionsExpired < 0) { sessionsExpired = 0; sessionsExpireSkipped = true; } } catch (e) { log('premium sweep session expire failed', { err: String(e && e.message || e) }); }
-        return { checked: snap.docs.length, flipped: flipped, emailsCleared: emailsCleared, holdsAlert: holds, sessionsExpired: sessionsExpired, sessionsExpireSkipped: sessionsExpireSkipped };
+        return { checked: snap.docs.length, flipped: flipped, emailsCleared: emailsCleared, holdsAlert: holds, stuckDuplicateAlerts: stuckDuplicateAlerts, sessionsExpired: sessionsExpired, sessionsExpireSkipped: sessionsExpireSkipped };
     }
 
     // Unclaimed public orders: clear the plain email after
@@ -3476,6 +3694,236 @@ function createPremiumHandlers(deps) {
             tx.update(counterRef, { holdsAlertedAtMs: nowMs });
             return 'alerted';
         });
+    }
+
+    // Cancel the extra subscription on a duplicate review row and hold its
+    // refund for an admin. Never refunds. Used by claim and email verification.
+    async function cancelAndHoldDuplicate(rid, orderId) {
+        const rr = ref(COL.review, rid);
+        const initial = await rr.get();
+        if (!initial.exists) return 'missing';
+        if (initial.data().done === true || initial.data().cancelDone === true) return 'already';
+        const token = await acquireLease(rr, 1);
+        if (!token) return 'busy';
+        try {
+            const d = (await rr.get()).data() || {};
+            if (d.done === true || d.cancelDone === true) return 'already';
+            const subId = d.subscriptionId;
+            if (!subId || subId === d.keptSubscriptionId) throw new Error('duplicate_subscription_invalid');
+            // Never cancel the subscription the uid entitlement keeps. The email-held
+            // doc may still point at the extra subscription before a claim moves it.
+            if (d.uid) {
+                const es = await ref(COL.entitlements, d.uid).get();
+                if (es.exists && es.data().stripeSubscriptionId === subId) throw new Error('duplicate_subscription_is_current');
+            }
+            if (d.emailKey) {
+                const es = await ref(COL.emailEntitlements, d.emailKey).get();
+                if (es.exists && es.data().stripeSubscriptionId === subId && (!d.uid || es.data().claimedByUid !== d.uid)) {
+                    const uidKeeps = d.uid ? await ref(COL.entitlements, d.uid).get() : null;
+                    if (!(uidKeeps && uidKeeps.exists && uidKeeps.data().stripeSubscriptionId === d.keptSubscriptionId)) throw new Error('duplicate_subscription_is_current');
+                }
+            }
+            const subPath = '/v1/subscriptions/' + encodeURIComponent(subId);
+            let sub = await stripeRequest('GET', subPath + '?expand[]=latest_invoice');
+            if (!sub || sub.id !== subId) throw new Error('stripe_bad_response');
+            if (d.subscription_canceled !== true) {
+                if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') {
+                    sub = await stripeRequest('DELETE', subPath, { invoice_now: false, prorate: false });
+                    if (!sub || (sub.status !== 'canceled' && sub.status !== 'incomplete_expired')) throw new Error('stripe_cancel_failed');
+                }
+                await rr.update({ subscription_canceled: true });
+            }
+            let inv = null;
+            const wanted = d.invoiceId || objId(sub.latest_invoice);
+            if (wanted) inv = await stripeRequest('GET', '/v1/invoices/' + encodeURIComponent(wanted));
+            if (!inv || inv.status !== 'paid' || !(Number(inv.amount_paid) > 0)) {
+                const list = await stripeRequest('GET', '/v1/invoices?subscription=' + encodeURIComponent(subId) + '&status=paid&limit=10');
+                const paid = (list && Array.isArray(list.data) ? list.data : []).find(function (x) { return x && Number(x.amount_paid) > 0; });
+                if (paid) inv = paid;
+            }
+            if (inv && invoiceSubscription(inv) && invoiceSubscription(inv) !== subId) throw new Error('duplicate_invoice_mismatch');
+            if (!inv || inv.status !== 'paid' || !(Number(inv.amount_paid) > 0)) {
+                await rr.update({ refunded: false, refundNotNeeded: true, cancelDone: true, done: true, completedAtMs: now() });
+                return 'canceled_no_refund';
+            }
+            const pay = await invoicePayment(inv);
+            if (!pay.pi && !pay.charge) throw new Error('duplicate_payment_missing');
+            await rr.update({
+                invoiceId: inv.id, paymentIntent: pay.pi || null, chargeId: pay.charge || null,
+                refundCents: Number(inv.amount_paid), refunded: false, refund_pending_admin: true,
+                refundPendingSinceMs: d.refundPendingSinceMs || now(), cancelDone: true, done: false,
+            });
+            await ref('admin_notifications', 'refund_approval_' + rid).set({
+                type: 'premium_review',
+                text: 'A duplicate Premium subscription was canceled. Its refund is waiting for admin approval (review ' + rid + ').',
+                read: false, createdAt: new Date(now()),
+            });
+            log('premium duplicate subscription canceled; refund held for admin', { orderId: orderId || null, reviewId: rid });
+            return 'held';
+        } catch (e) {
+            log('premium duplicate cancel failed', { reviewId: rid, err: String(e && e.message || e) });
+            await rr.update({ cancelFailedAtMs: now() }).catch(function () {});
+            return 'failed';
+        } finally {
+            await releaseLease(rr, token);
+        }
+    }
+
+    // M3: two live subscriptions for the same verified email, found at claim or
+    // when the account's verified email is first seen. Keeps the subscription
+    // stored on the uid entitlement, cancels the other, holds its refund.
+    async function reconcileEmailDuplicates(uid, ek, source) {
+        if (!uid || !ek) return null;
+        const linkRef = coRef('link_' + ek);
+        const link = await linkRef.get();
+        if (!link.exists || link.data().account !== checkoutAccount('uid', uid)) {
+            await linkRef.set({ account: checkoutAccount('uid', uid), uid: uid, updatedAtMs: now() }, { merge: true });
+        }
+        const aSnap = await ref(COL.entitlements, uid).get();
+        const eSnap = await ref(COL.emailEntitlements, ek).get();
+        if (!aSnap.exists || !eSnap.exists) return null;
+        const own = aSnap.data() || {};
+        const held = eSnap.data() || {};
+        if (held.claimedByUid && held.claimedByUid !== uid) return null;
+        const a = own.stripeSubscriptionId;
+        const b = held.stripeSubscriptionId;
+        if (!a || !b || a === b) return null;
+        for (const id of [a, b]) {
+            const sub = await stripeRequest('GET', '/v1/subscriptions/' + encodeURIComponent(id));
+            if (!sub || typeof sub.status !== 'string') throw new Error('stripe_bad_response');
+            if (LIVE_SUB_STATUSES.indexOf(sub.status) === -1) return null;
+        }
+        const rid = dupReviewId(b);
+        const rr = ref(COL.review, rid);
+        await db.runTransaction(async function (tx) {
+            const cur = await tx.get(rr);
+            if (cur.exists) return;
+            review(tx, 'duplicate_subscription', {
+                uid: uid, emailKey: ek, source: source || null,
+                subscriptionId: b, keptSubscriptionId: a,
+                customerId: held.stripeCustomerId || null, invoiceId: null,
+                subscription_canceled: false, refunded: false, done: false,
+            }, now(), rid);
+            tx.set(ref('admin_notifications', rid), {
+                type: 'premium_review',
+                text: 'Two Premium subscriptions were found for the same verified email (' + String(source || 'check') + '); the extra one will be canceled and any refund waits for an admin.',
+                read: false, createdAt: new Date(now()),
+            });
+        });
+        if (held.claimedByUid === uid) {
+            await ref(COL.emailEntitlements, ek).update({ stripeSubscriptionId: a, duplicateSubscriptionId: b });
+        }
+        return cancelAndHoldDuplicate(rid, null);
+    }
+
+    // Called from getPremiumStatus: the first time a signed-in account shows a
+    // verified email (email verification has no server event of its own).
+    async function checkVerifiedEmailOnce(auth) {
+        const email = auth.token && auth.token.email_verified === true ? normalizeEmail(auth.token.email) : null;
+        if (!email) return;
+        const ek = ekey(email);
+        const marker = coRef('dupcheck_' + checkoutAccount('uid', auth.uid));
+        const m = await marker.get();
+        if (m.exists && m.data().emailKey === ek && m.data().done === true) return;
+        const held = await ref(COL.emailEntitlements, ek).get();
+        const link = await coRef('link_' + ek).get();
+        if (!held.exists) {
+            if (!link.exists) await coRef('link_' + ek).set({ account: checkoutAccount('uid', auth.uid), uid: auth.uid, updatedAtMs: now() });
+            await marker.set({ emailKey: ek, done: true, checkedAtMs: now() });
+            return;
+        }
+        await reconcileEmailDuplicates(auth.uid, ek, 'email_verified');
+        const b = held.data().stripeSubscriptionId;
+        const row = b ? await ref(COL.review, dupReviewId(b)).get() : null;
+        const unfinished = !!(row && row.exists && row.data().cancelDone !== true && row.data().done !== true);
+        await marker.set({ emailKey: ek, done: !unfinished, checkedAtMs: now() });
+    }
+
+    // H1: the only path that refunds a duplicate subscription. Admin claim +
+    // fresh 2FA step-up (same as adminRevokePremium). action approve | decline.
+    async function adminApproveDuplicateRefund(data, context) {
+        const auth = context && context.auth;
+        if (!auth || !auth.token || auth.token.admin !== true) throw fail('permission-denied', 'Admins only.', 'not_admin');
+        const d = data && typeof data === 'object' ? data : {};
+        const rid = typeof d.reviewId === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(d.reviewId) ? d.reviewId : null;
+        if (!rid) throw fail('invalid-argument', 'reviewId required', 'bad_review');
+        const action = d.action == null ? 'approve' : d.action;
+        if (action !== 'approve' && action !== 'decline') throw fail('invalid-argument', 'action must be approve or decline', 'bad_action');
+        const reason = String(d.reason || '').replace(/[\u0000-\u001f\u007f<>]/g, ' ').trim().slice(0, 300);
+        if (!reason) throw fail('invalid-argument', 'reason required', 'no_reason');
+        const stepUp = deps.stepUp || function (dd, ctx) {
+            const sf = require('./secondFactor');
+            return sf.requireAdminStepUp(sf.stamp(dd, ctx), 'adminApproveDuplicateRefund');
+        };
+        await stepUp(data, context);
+        const rr = ref(COL.review, rid);
+        const snap = await rr.get();
+        if (!snap.exists || snap.data().reason !== 'duplicate_subscription') throw fail('not-found', 'No duplicate-subscription review with that id.', 'no_review');
+        const row = snap.data();
+        if (row.refunded === true) return { ok: true, already: true, refundId: row.refundId || null };
+        if (row.refundDeclined === true) return { ok: true, already: true, declined: true };
+        if (row.refund_pending_admin !== true) throw fail('failed-precondition', 'This review has no refund waiting for approval.', 'not_pending');
+        if (row.subscription_canceled !== true) throw fail('failed-precondition', 'The extra subscription is not canceled yet.', 'not_canceled');
+        const nowMs = now();
+        if (action === 'decline') {
+            await rr.update({ refundDeclined: true, refund_pending_admin: false, done: true, decidedByUid: auth.uid, decidedAtMs: nowMs, decisionReason: reason });
+            await ref(COL.adminAudit, newId()).set({ action: 'decline_duplicate_refund', reviewId: rid, adminUid: auth.uid, reason: reason, atMs: nowMs });
+            return { ok: true, declined: true };
+        }
+        const token = await acquireLease(rr, 1);
+        if (!token) throw fail('unavailable', 'This refund is already being processed.', 'busy');
+        try {
+            const cur = (await rr.get()).data();
+            if (cur.refunded === true) return { ok: true, already: true, refundId: cur.refundId || null };
+            const pi = cur.paymentIntent || null;
+            const charge = cur.chargeId || null;
+            if (!pi && !charge) throw fail('failed-precondition', 'No payment found for this refund.', 'no_payment');
+            const amount = Number(cur.refundCents) || 0;
+            if (!(amount > 0)) throw fail('failed-precondition', 'No refund amount recorded.', 'no_amount');
+            const marker = { orderId: cur.orderId || null, reviewId: rid, duplicateRefund: true, at: nowMs };
+            if (pi) await refundMarker(pi).set(marker);
+            if (charge) await refundMarker(charge).set(marker);
+            const filter = pi ? 'payment_intent=' + encodeURIComponent(pi) : 'charge=' + encodeURIComponent(charge);
+            const prior = await stripeRequest('GET', '/v1/refunds?limit=100&' + filter);
+            let refund = (prior && Array.isArray(prior.data) ? prior.data : []).find(function (x) {
+                return x && x.metadata && x.metadata.bqReviewId === rid && x.status !== 'failed' && x.status !== 'canceled';
+            });
+            if (!refund) {
+                const params = pi ? { payment_intent: pi } : { charge: charge };
+                params.amount = amount;
+                params.reason = 'duplicate';
+                params.metadata = { orderId: cur.orderId || '', bqReviewId: rid, bqReason: 'duplicate_subscription' };
+                refund = await stripeRequest('POST', '/v1/refunds', params, 'bq-dup-refund-' + rid);
+            }
+            if (!refund || typeof refund.id !== 'string' || refund.status === 'failed' || refund.status === 'canceled') throw fail('unavailable', 'Stripe did not accept the refund.', 'refund_failed');
+            await rr.update({ refunded: true, refundId: refund.id, refundedCents: amount, refund_pending_admin: false, done: true, completedAtMs: nowMs, approvedByUid: auth.uid, approvedAtMs: nowMs });
+            await ref(COL.adminAudit, newId()).set({ action: 'approve_duplicate_refund', reviewId: rid, adminUid: auth.uid, reason: reason, amountCents: amount, atMs: nowMs });
+            return { ok: true, refundId: refund.id, amountCents: amount };
+        } finally {
+            await releaseLease(rr, token);
+        }
+    }
+
+    // M4: alert admins about duplicate review rows stuck for over an hour.
+    // Alert only: never cancels or refunds. One alert per row.
+    async function sweepStuckDuplicateReviews(nowMs, limit) {
+        const snap = await db.collection(COL.review).where('reason', '==', 'duplicate_subscription').limit(limit || 200).get();
+        let alerted = 0;
+        for (const doc of snap.docs) {
+            const d = doc.data() || {};
+            if (d.done === true || d.stuckAlertedAtMs) continue;
+            const since = Number(d.refundPendingSinceMs) || Number(d.createdAtMs) || 0;
+            if (!since || nowMs - since < 3600000) continue;
+            const waiting = d.refund_pending_admin === true ? 'refund waiting for admin approval' : 'cancel not finished';
+            await ref('admin_notifications', 'stuck_' + doc.id).set({
+                type: 'premium_review',
+                text: 'A duplicate Premium subscription review has been pending for over an hour (' + waiting + ', review ' + doc.id + ').',
+                read: false, createdAt: new Date(nowMs),
+            });
+            await doc.ref.update({ stuckAlertedAtMs: nowMs });
+            alerted++;
+        }
+        return alerted;
     }
 
     // ---- Admin: revoke or restore Premium (refunds, disputes, abuse).
@@ -3531,6 +3979,8 @@ function createPremiumHandlers(deps) {
         releaseOrder: releaseOrder,
         sweepExpired: sweepExpired,
         adminRevokePremium: adminRevokePremium,
+        adminApproveDuplicateRefund: adminApproveDuplicateRefund,
+        sweepStuckDuplicateReviews: sweepStuckDuplicateReviews,
     };
 }
 
@@ -3597,10 +4047,17 @@ function bindPremium(functionsV1, deps) {
     const claimPremiumByEmail = functionsV1.runWith({
         enforceAppCheck: true,
         timeoutSeconds: 30,
-        secrets: [s.PREMIUM_HASH_KEY],
+        // STRIPE_SECRET_KEY: M3 duplicate check and cancel at claim.
+        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY],
         serviceAccount: runtimeSa('claimPremiumByEmail'),
     }).https.onCall(handlers.claimPremiumByEmail);
-    const getPremiumStatus = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30 }).https.onCall(handlers.getPremiumStatus);
+    // STRIPE_SECRET_KEY: M3 duplicate check when a verified email is first seen.
+    const getPremiumStatus = functionsV1.runWith({
+        enforceAppCheck: true,
+        timeoutSeconds: 30,
+        secrets: [s.PREMIUM_HASH_KEY, s.STRIPE_SECRET_KEY],
+        serviceAccount: runtimeSa('getPremiumStatus'),
+    }).https.onCall(handlers.getPremiumStatus);
     const claimPremiumAllowance = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30 }).https.onCall(handlers.claimPremiumAllowance);
     const premiumStripeWebhook = functionsV1.runWith({
         timeoutSeconds: 60,
@@ -3615,6 +4072,13 @@ function bindPremium(functionsV1, deps) {
     }).https.onRequest(handlers.btcpayWebhook);
     // Admin-only (admin claim + fresh 2FA step-up). Not deployed until Phil OKs.
     const adminRevokePremium = functionsV1.runWith({ enforceAppCheck: true, timeoutSeconds: 30 }).https.onCall(handlers.adminRevokePremium);
+    // Admin-only (admin claim + fresh 2FA step-up). The only path that refunds a duplicate subscription.
+    const adminApproveDuplicateRefund = functionsV1.runWith({
+        enforceAppCheck: true,
+        timeoutSeconds: 60,
+        secrets: [s.STRIPE_SECRET_KEY],
+        serviceAccount: runtimeSa('adminApproveDuplicateRefund'),
+    }).https.onCall(handlers.adminApproveDuplicateRefund);
     const premiumExpirySweep = functionsV1.pubsub.schedule('every 60 minutes').timeZone('UTC').onRun(async function () {
         await handlers.sweepExpired(300);
     });
@@ -3629,6 +4093,7 @@ function bindPremium(functionsV1, deps) {
         premiumBtcpayWebhook: btcOn ? premiumBtcpayWebhook : undefined,
         premiumExpirySweep: premiumExpirySweep,
         adminRevokePremium: adminRevokePremium,
+        adminApproveDuplicateRefund: adminApproveDuplicateRefund,
     };
 }
 

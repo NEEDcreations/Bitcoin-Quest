@@ -186,7 +186,7 @@ test('index.html and 404.html stay identical and SW is v2892', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
     assert.strictEqual((html.match(/bundle\.min\.js\?v=20261230_v2944/g) || []).length, 2);
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2947'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2951'"));
 
 });
 

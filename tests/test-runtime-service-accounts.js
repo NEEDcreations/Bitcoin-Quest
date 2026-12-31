@@ -32,7 +32,7 @@ test('manifest lists exactly the secret-bound exports (plus any feature-flagged 
     });
     const exportedManifest = manifest.filter(function (n) { return unexported.indexOf(n) === -1; });
     assert.deepStrictEqual(exportedManifest, secretBound);
-    assert.strictEqual(manifest.length, 68);
+    assert.strictEqual(manifest.length, 70);
 });
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];
@@ -124,7 +124,10 @@ test('account ids are valid, unique, and fit the project quota', function () {
     assert.deepStrictEqual(shareLookup, ['adminGetSitewideCaps', 'adminLookupUser', 'adminSetSitewideCaps']);
     const shareCipher = manifest.filter(function (n) { return RUNTIME_SERVICE_ACCOUNTS[n].id === 'fn-claim-cipher-win'; }).sort();
     assert.ok(shareCipher.length === 1 || (shareCipher.length === 2 && shareCipher.join() === 'claimCipherWin,claimFavorBlock'), shareCipher.join());
-    assert.strictEqual(unique.length, ids.length - 1 - (shareLookup.length - 1) - (shareCipher.length - 1));
+    // getPremiumStatus reuses fn-premium-claim and adminApproveDuplicateRefund reuses
+    // fn-premium-checkout (no new IAM).
+    const sharePremium = ['getPremiumStatus', 'adminApproveDuplicateRefund'].filter(function (n) { return manifest.indexOf(n) !== -1; }).length;
+    assert.strictEqual(unique.length, ids.length - 1 - (shareLookup.length - 1) - (shareCipher.length - 1) - sharePremium);
     unique.forEach(function (id) {
         assert.ok(/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(id), id);
         assert.ok(id.indexOf('fn-') === 0, id);

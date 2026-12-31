@@ -103,7 +103,7 @@ async function main() {
     // and the Stripe webhook are onRequest endpoints, protected by Turnstile
     // and signature checks instead).
     ['createPremiumCheckout', 'createPremiumPortal', 'claimPremiumByEmail', 'getPremiumStatus',
-     'claimPremiumAllowance', 'adminRevokePremium'].forEach(function (name) {
+     'claimPremiumAllowance', 'adminRevokePremium', 'adminApproveDuplicateRefund'].forEach(function (name) {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
     // Premium perks: 8 private PvP room callables + 2 Epoch Pass callables.
@@ -112,7 +112,7 @@ async function main() {
         assert.ok(scanned.indexOf(name) !== -1, name + ' enforces App Check');
     });
     assert.ok(scanned.indexOf('requestBuddyMatch') !== -1, 'requestBuddyMatch enforces App Check');
-    assert.strictEqual(scanned.length, 95, 'protected callable count');
+    assert.strictEqual(scanned.length, 96, 'protected callable count');
     ['setUsername', 'nostrAuth', 'lnAuthChallenge', 'lnAuthVerify', 'totpCheck', 'totpStatus', 'totpSetup', 'totpVerify', 'issueRecoveryCodes', 'recordDailyVisit', 'dailySpin', 'contributeRaid', 'contributeFavor', 'hashForFavor', 'searchUsers', 'pollVote'].forEach(function (name) {
         assert.strictEqual(scanned.indexOf(name), -1, name + ' is not an App Check callable');
     });

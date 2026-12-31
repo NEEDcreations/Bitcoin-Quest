@@ -10292,6 +10292,7 @@ exports.premiumStripeWebhook = premiumFns.premiumStripeWebhook;
 if (premiumFns.premiumBtcpayWebhook) exports.premiumBtcpayWebhook = premiumFns.premiumBtcpayWebhook;
 exports.premiumExpirySweep = premiumFns.premiumExpirySweep;
 exports.adminRevokePremium = premiumFns.adminRevokePremium;
+exports.adminApproveDuplicateRefund = premiumFns.adminApproveDuplicateRefund;
 
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
