@@ -298,8 +298,13 @@ window.blockUser = function(uid, username) {
 };
 
 // Ids used by DM controls; names stay in memory and never ride in markup handlers.
-var DM_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// Nostr uids are "nostr:" + pubkey and Lightning uids are "ln:" + key, so ':'
+// is allowed. A conversation id is two uids joined by '_', so it can be longer
+// than one uid (up to 128 + 1 + 128).
+var DM_ID_RE = /^[A-Za-z0-9_:-]{1,128}$/;
+var DM_CONVO_ID_RE = /^[A-Za-z0-9_:-]{1,257}$/;
 function dmIdOk(v) { return typeof v === 'string' && DM_ID_RE.test(v); }
+function dmConvoIdOk(v) { return typeof v === 'string' && DM_CONVO_ID_RE.test(v); }
 window._dmIdOk = dmIdOk;
 function dmActionTarget(ev, root) {
     var t = ev && ev.target;
@@ -1686,7 +1691,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
     var old = document.getElementById('dmWindow');
     if (old) old.remove();
     if (window._dmUnsubscribe) { window._dmUnsubscribe(); window._dmUnsubscribe = null; }
-    if (!dmIdOk(String(otherUid || '')) || !dmIdOk(String(convoId || ''))) return;
+    if (!dmIdOk(String(otherUid || '')) || !dmConvoIdOk(String(convoId || ''))) return;
     otherName = String(otherName || 'User');
 
     var html = '<div id="dmWindow" style="position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:500000;display:flex;align-items:flex-end;justify-content:center;padding:0;" onclick="if(event.target===this)closeDM()">' +

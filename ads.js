@@ -586,6 +586,9 @@
     function assignmentId(user) {
         if (user && user.uid && user.isAnonymous !== true) return String(user.uid);
         if (user && user.uid) return 'anon:' + String(user.uid);
+        // With the ad-free group over (0%), the bucket decides nothing, so a
+        // visit with no session no longer creates the bq_ads_device id.
+        if (holdoutPct() === 0) return 'dev:none';
         return 'dev:' + deviceId();
     }
 
@@ -1572,7 +1575,9 @@
     function recordDailyAggregate(decision, now, firestore) {
         decision = decision || decide();
         var group = decision.experimentGroup;
-        if (group !== 'holdout' && group !== 'ads') {
+        // The ad-free group ended Dec 29, 2026. While it is 0%, nothing is
+        // counted and the bq_ads_agg_* keys are not written.
+        if (holdoutPct() === 0 || (group !== 'holdout' && group !== 'ads')) {
             return { recorded: false, returned: false, group: null, day: null };
         }
         var today = etDateKey(now);
@@ -1876,8 +1881,20 @@
         }
     }
 
+    // One-time cleanup: drop values left by the ended ad-free group.
+    function clearEndedHoldoutStorage() {
+        if (holdoutPct() !== 0) return;
+        try {
+            if (typeof localStorage === 'undefined') return;
+            localStorage.removeItem(DEVICE_KEY);
+            localStorage.removeItem(AGG_TODAY_KEY);
+            localStorage.removeItem(AGG_YDAY_KEY);
+        } catch (e) {}
+    }
+
     function boot() {
         if (root && root.BQ_ADS_NO_BOOT) return;
+        clearEndedHoldoutStorage();
         if (root && root._bqAdsAuthReady !== true) {
             root._bqAdsUserUnknown = true;
         }
