@@ -743,6 +743,7 @@ survey.js
 sw.js
 tctv-bq-originals-channel.js
 tctv-ch22-catalog.js
+tctv-ch22-locked.js
 tctv-chrome.js
 tctv-drip.js
 tctv-originals-player.js

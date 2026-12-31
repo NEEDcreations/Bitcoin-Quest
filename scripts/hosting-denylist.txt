@@ -568,6 +568,7 @@ tests/test-community-results.js
 tests/test-community-stats-no-double-1223.js
 tests/test-compact-notifications.js
 tests/test-confirm-age-18.js
+tests/test-convo-links-1231.js
 tests/test-daily-spin-grant.js
 tests/test-daily-spin-streak-pot-invite-1226.js
 tests/test-daily-xp-cap.js
@@ -841,6 +842,7 @@ tests/test-tctv-ch22-client.js
 tests/test-tctv-ch22-drip-entitlement-emulator.js
 tests/test-tctv-ch22-launch-gate.js
 tests/test-tctv-ch22-leave-and-end.js
+tests/test-tctv-ch22-locked.js
 tests/test-tctv-ch22-nacho-tip.js
 tests/test-tctv-ch22-review-fixes.js
 tests/test-tctv-ch22-server.js
