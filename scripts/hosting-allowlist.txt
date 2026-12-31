@@ -503,6 +503,7 @@ guide.js
 guided-tour.js
 guilds.js
 holiday-prompts.js
+home-clock.js
 hot-topics.js
 icons/apple-touch-icon.png
 icons/bq-logo-128.png
