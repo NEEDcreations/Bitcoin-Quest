@@ -221,7 +221,7 @@ function loadPage(opts) {
 const current = cacheName();
 
 test('the hero shows the current CACHE_NAME at the top of Patch Notes', function () {
-    assert.strictEqual(current, 'v2942');    assert.ok(html.includes('id="pnAppVersion"'));
+    assert.strictEqual(current, 'v2943');    assert.ok(html.includes('id="pnAppVersion"'));
     assert.ok(html.includes('id="pnAppVersionNum"'));
     assert.ok(html.includes('data-sw-cache="' + current + '"'));
     assert.ok(html.includes('App version <span id="pnAppVersionNum">' + current + '</span>'));
@@ -256,7 +256,7 @@ test('Coming soon sits under Latest, starts empty, and has a data hook', functio
         "Citadel Spark arrives January 3, 2027. Anyone can start collecting the basic Citadel parts that day, and Premium unlocks the bigger ones. Building opens later.",
         "Bitcoin Quest Premium opens January 3, 2027, with Premium checkout, Premium perks, Epoch Passes (cosmetics and Embers) and a public Roadmap.",
         "Guilds come to Factions on January 3, 2027: teams of up to 21 from the same faction, with a name, symbol, officers and guild chat.",
-        "Satoshi's Favor adds a list of who hashed in the last window.",
+        "Nacho answers your questions in Global Chat, with tappable directions.",
         "A Genesis Day whitepaper theme for January 3, if it passes its final preview.",
         "Faction chats and group DMs, the Manna energy bar, and a Members-only Bitcoin market research page are on the way.",
         "Experience modes get clearer: AI Tools in more modes, a Settings picker that matches your saved mode, and the same starter-quest XP in every mode."
