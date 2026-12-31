@@ -1156,6 +1156,22 @@ async function main() {
         assert.deepStrictEqual(left, ['ar2', 'fresh', 'gc2', 'other']);
     });
 
+    await test('AI indicator: server reads config/audioRooms.aiListening, default false, returned on join', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        const off = await join('lisA', room);
+        assert.strictEqual(off.aiListening, false, 'default false');
+        await enable({ aiListening: true });
+        const on = await join('lisA', room);
+        assert.strictEqual(on.aiListening, true, 'config true');
+        await enable({ aiListening: 'true' });
+        const bad = await join('lisA', room);
+        assert.strictEqual(bad.aiListening, false, 'only boolean true turns it on');
+    });
+
     await test('no network calls were made', async function () {
         assert.deepStrictEqual(blockedHosts, []);
     });

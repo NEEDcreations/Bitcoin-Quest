@@ -78,6 +78,7 @@
     var AGREE_VERSION = 'audio-rooms-phase1-v1';
     var AGREE_TEXT = "Audio rooms are live. We don't record the audio. Other people in the room can hear you when you speak. Don't record other people.";
     var AI_INDICATOR_TEXT = 'AI listening: Nacho checks speech for safety';
+    var NO_AI_INDICATOR_TEXT = "Nacho moderates this room. Audio isn't recorded or AI-checked yet.";
     function askAgree(action, roomId) {
         return new Promise(function (resolve) {
             var old = document.getElementById('bqAudioAgree');
@@ -126,7 +127,7 @@
             state.joinToken = j.joinToken;
             state.sessionId = j.sessionId;
             state.iceServers = j.iceServers || [];
-            openPanel(j.room || {});
+            openPanel(j.room || {}, j.aiListening === true);
             listen(roomId);
             startHeartbeat();
             setupPeer();
@@ -134,7 +135,7 @@
         }).catch(function (e) { toast(errText(e)); });
     }
 
-    function openPanel(room) {
+    function openPanel(room, aiListening) {
         var p = document.getElementById('bqAudioRoomPanel');
         if (p) p.remove();
         p = el('div', { id: 'bqAudioRoomPanel', role: 'dialog', 'aria-label': 'Audio room' });
@@ -146,7 +147,7 @@
         leave.onclick = leaveRoom;
         head.appendChild(leave);
         p.appendChild(head);
-        p.appendChild(el('div', { id: 'bqAudioAiIndicator', role: 'status' }, AI_INDICATOR_TEXT));
+        p.appendChild(el('div', { id: 'bqAudioAiIndicator', role: 'status' }, aiListening ? AI_INDICATOR_TEXT : NO_AI_INDICATOR_TEXT));
         p.appendChild(el('div', { id: 'bqAudioRoleLine' }, ''));
         p.appendChild(el('div', { id: 'bqAudioParticipants' }, ''));
         var controls = el('div', { id: 'bqAudioControls' });

@@ -13,12 +13,13 @@ const vm = require('vm');
 const src = fs.readFileSync(path.join(__dirname, '..', 'audio-rooms.js'), 'utf8');
 const ME = 'listenerMe';
 
-function makeEnv() {
+function makeEnv(aiListening) {
     const calls = [];
     const agreeShown = [];
     const agreeCalls = [];
     const timers = [];
     let partsCb = null;
+    const aiState = aiListening;
     const published = {}; // uid -> publishing?
     const pulled = {};
     let midSeq = 20;
@@ -37,7 +38,7 @@ function makeEnv() {
         },
     };
     const handlers = {
-        audioRoomJoin: async function () { return { role: 'listener', joinToken: 'tok', room: {}, iceServers: [] }; },
+        audioRoomJoin: async function () { return Object.assign({ role: 'listener', joinToken: 'tok', room: {}, iceServers: [] }, aiState === undefined ? {} : { aiListening: aiState }); },
         audioRoomLeave: async function () { return {}; },
         audioRoomAgree: async function (d) { agreeCalls.push(d); return { agreed: true }; },
         audioRoomHeartbeat: async function () { return {}; },
@@ -179,6 +180,27 @@ async function flush() { for (let i = 0; i < 30; i++) await new Promise(function
         failed++;
         console.log('❌ client late speaker test: ' + (e && e.stack ? e.stack.split('\n').slice(0, 6).join(' | ') : e));
     }
-    console.log((failed ? 0 : 1) + ' passed, ' + failed + ' failed');
+    try {
+        const cases = [
+            [undefined, "Nacho moderates this room. Audio isn't recorded or AI-checked yet."],
+            [false, "Nacho moderates this room. Audio isn't recorded or AI-checked yet."],
+            [true, 'AI listening: Nacho checks speech for safety'],
+        ];
+        for (const [value, text] of cases) {
+            const env = makeEnv(value);
+            await env.api.join('room1');
+            await flush();
+            const panels = env.agreeShown.filter(function (n) { return n.id === 'bqAudioRoomPanel'; });
+            assert.strictEqual(panels.length, 1, 'room panel shown');
+            const ind = panels[0].children.filter(function (c) { return c.id === 'bqAudioAiIndicator'; });
+            assert.strictEqual(ind.length, 1, 'indicator always shown');
+            assert.strictEqual(ind[0].textContent, text);
+        }
+        console.log('✅ client: permanent indicator matches aiListening for both states');
+    } catch (e) {
+        failed++;
+        console.log('❌ client indicator test: ' + (e && e.stack ? e.stack.split('\n').slice(0, 6).join(' | ') : e));
+    }
+    console.log((2 - failed) + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();
