@@ -400,8 +400,8 @@ async function handleAI(request, env, corsHeaders) {
     const userName = cleanLabel(body.userName || '').slice(0, 30);
     const mode = body.mode === 'eli5' || body.mode === 'chat' ? body.mode : 'chat';
     const eli5 = !!body.eli5 || mode === 'eli5';
-    const kbContext = String(body.kbContext || '').replace(/<[^>]*>/g, '').trim().slice(0, 1500);
-    const appKnowledge = String(body.appKnowledge || '').replace(/<[^>]*>/g, '').trim().slice(0, 1500);
+    const kbContext = String(body.kbContext || "").replace(/<[^>]*>/g, "").trim().slice(0, 1500);
+    const appKnowledge = String(body.appKnowledge || "").replace(/<[^>]*>/g, "").trim().slice(0, 1500);
     const userCtx = body.userContext && typeof body.userContext === 'object' ? body.userContext : null;
     const ctxName = cleanLabel(userCtx && userCtx.name || userName || '');
     const ctxRank = cleanLabel(userCtx && userCtx.rank || '');
@@ -482,6 +482,7 @@ async function handleAI(request, env, corsHeaders) {
             await logBlock(hv.level, hv.strong.concat(hv.policy), false, String(p), 'thread');
             history = [];
             await doCall(env, 'hist_' + uid, '/history/clear', {});
+            return silentResponse(corsHeaders);
           }
         }
       }

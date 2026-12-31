@@ -753,7 +753,7 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
     const replyId = 'nacho-ans-' + msgId;
 
     async function reply(body, opts2) {
-        const x = opts2 || {};
+        let x = opts2 || {};
         let out = await policy.stripLinks(body);
         if (!out) return { action: 'skip', reason: 'output_blocked' };
         // Output check (ported Red Team check): links, images, fake admin or giveaway

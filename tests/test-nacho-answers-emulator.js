@@ -67,11 +67,13 @@ async function wipe() {
 async function setConfig(extra) {
     // High ask limits unless a test sets its own, so one asker can cover many cases.
     await db.collection('config').doc('nachoAnswers').set(Object.assign({ enabled: true, philUid: PHIL, limits: { perUserMax: 500, perChatMax: 500, globalMax: 500 },
-        guardLimits: { chatAdultPer10Min: 500, chatAdultPerDay: 500, chatKidsPer10Min: 500, chatKidsPerDay: 500, roomPer10Min: 500, roomPerHour: 500, cannedPerUserPer10Min: 500 } }, extra || {}));
+        guardLimits: { chatAdultPer10Min: 500, chatAdultPerDay: 500, chatKidsPer10Min: 500, chatKidsPerDay: 500, chatAdultPerMin: 500, chatAdultPerHour: 500, chatKidsPerMin: 500, chatKidsPerHour: 500, roomPer10Min: 500, roomPerHour: 500, roomPerMin: 500, cannedPerUserPer10Min: 500, globalModelPerMin: 500, globalModelPerHour: 500 } }, extra || {}));
 }
 
 async function user(uid, data) {
-    await db.collection('users').doc(uid).set(Object.assign({ username: uid.replace(/[^A-Za-z]/g, '') || 'user', points: 3000, createdAt: NOW - 90 * 86400000 }, data || {}));
+    const d = data || {};
+    const ageSet = ['kids','under18','isTeen','classroom','over18','ageConfirmed18'].some((k) => Object.prototype.hasOwnProperty.call(d, k));
+    await db.collection('users').doc(uid).set(Object.assign({ username: uid.replace(/[^A-Za-z]/g, '') || 'user', points: 3000, createdAt: NOW - 90 * 86400000 }, ageSet ? {} : { over18: true }, d));
 }
 
 let seq = 0;
@@ -421,8 +423,8 @@ async function main() {
                 const nc = await countNacho();
                 const notes = await db.collection('notifications').get();
                 const pends = await db.collection('nacho_pending').get();
-                check(nc === 0 && notes.empty && pends.empty && results2.every((x) => x.got.res.reason === 'guard'), kind + ': ' + mode + ' skips every reply path');
-                check(logs.filter((l) => /skipped unguarded or unsafe reply/.test(l)).length === questions.length, kind + ': ' + mode + ' skipped replies are logged');
+                check(results2.every((x) => x.got.reply && /keep this safe and friendly/.test(x.got.reply.text) && x.got.res.kind === 'kids_safe'), kind + ': ' + mode + ' sends the safe canned reply');
+                check(results2.every((x) => !x.got.reply || !/unsafe model/.test(x.got.reply.text)), kind + ': ' + mode + ' never shows unchecked model text');
             }
         }
     }

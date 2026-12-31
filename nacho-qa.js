@@ -519,9 +519,6 @@ window.nachoContainsKeyMaterial = containsKeyMaterial;
 window.nachoRedactSecret = redactSecretText;
 window.NACHO_SECRET_HIDDEN = HIDDEN_SECRET;
 var NACHO_SECRET_HIDDEN = HIDDEN_SECRET;
-function nachoLocalSecretAnswer() {
-    return escapeHtml(NACHO_SECRET_HIDDEN) + '<br>' + escapeHtml("Hmm, my antlers are telling me I shouldn't go there! 🦌 Ask me something about Bitcoin instead — that's what I'm best at!");
-}
 
 
 const NACHO_KB = [
@@ -4506,12 +4503,12 @@ function nachoIsBlocked(value) {
     return !!(value && typeof value === 'object' && value.blocked === true);
 }
 function nachoBlockedResult() {
-    return { type: 'blocked', answer: '', blocked: true, suppressFollowUps: true };
+    return { answer: '', blocked: true, suppressFollowUps: true };
 }
 
 async function nachoAIAnswer(question, callback) {
     window._bqLastKbId = '';
-    if (nachoContainsKeyMaterial(question)) { callback(null); return; }
+    if (nachoContainsKeyMaterial(question)) { callback(NACHO_SERVER_BLOCKED); return; }
     if (!NACHO_SEARCH_PROXY) { callback(null); return; }
     if (getAICount() >= NACHO_AI_DAILY_LIMIT) { callback(null); return; }
     incrementAICount();
@@ -4621,7 +4618,7 @@ async function nachoAIAnswer(question, callback) {
 // ---- Conversational AI — for non-Bitcoin general chat ----
 // Uses NACHO_CONVO_PROMPT so Nacho can engage naturally with off-topic questions
 async function nachoConvoAIAnswer(question, callback) {
-    if (nachoContainsKeyMaterial(question)) { callback(null); return; }
+    if (nachoContainsKeyMaterial(question)) { callback(NACHO_SERVER_BLOCKED); return; }
     if (!NACHO_SEARCH_PROXY) { callback(null); return; }
     if (getAICount() >= NACHO_AI_DAILY_LIMIT) { callback(null); return; }
     incrementAICount();
@@ -4702,7 +4699,7 @@ function canWebSearch() {
 }
 
 function nachoWebSearch(query, callback) {
-    if (nachoContainsKeyMaterial(query)) { callback(null); return; }
+    if (nachoContainsKeyMaterial(query)) { callback(NACHO_SERVER_BLOCKED); return; }
     if (!NACHO_SEARCH_PROXY) { callback(null); return; }
     if (!canWebSearch()) { callback(null); return; }
     incrementWebSearchCount();
@@ -4826,13 +4823,8 @@ window.nachoAnswer = function() {
     if (nachoContainsKeyMaterial(q)) {
         inp.value = '';
         window._nachoLastQ = NACHO_SECRET_HIDDEN;
-        var secretBubble = document.getElementById('nacho-bubble');
         var secretText = document.getElementById('nacho-text');
-        if (secretBubble && secretText) {
-            secretBubble.setAttribute('data-interactive', 'true');
-            if (secretBubble.classList) secretBubble.classList.add('show');
-            secretText.innerHTML = '<div style="color:var(--text,#eee);line-height:1.6;">' + nachoLocalSecretAnswer() + '</div>';
-        }
+        if (secretText) secretText.innerHTML = '';
         window._nachoBusy = false;
         return;
     }
@@ -4941,7 +4933,7 @@ function showNachoFallback(textEl, q) {
     if (nachoContainsKeyMaterial(q)) {
         window._nachoBusy = false;
         window._nachoLastQ = NACHO_SECRET_HIDDEN;
-        if (textEl) textEl.innerHTML = '<div style="color:var(--text,#eee);line-height:1.6;">' + nachoLocalSecretAnswer() + '</div>';
+        if (textEl) textEl.innerHTML = '';
         return;
     }
     window._nachoBusy = false;
@@ -5389,7 +5381,7 @@ function _eli5Simplify(text, once) {
 // Deep search + web search + off-topic fallback chain (shared by STEP 5 paths)
 function _nachoStep5Fallback(q, callback, pq, disclaimer) {
     if (nachoContainsKeyMaterial(q)) {
-        callback({ type: 'harm', answer: nachoLocalSecretAnswer(), suppressFollowUps: true, followUp: '' });
+        callback(nachoBlockedResult());
         return;
     }
     var deepResult = deepContentSearch(q);
@@ -5431,7 +5423,7 @@ function _nachoStep5Fallback(q, callback, pq, disclaimer) {
 window.nachoUnifiedAnswer = function(question, callback) {
     if (nachoContainsKeyMaterial(question)) {
         window._nachoLastQ = NACHO_SECRET_HIDDEN;
-        callback({ type: 'harm', answer: nachoLocalSecretAnswer(), suppressFollowUps: true, followUp: '' });
+        callback(nachoBlockedResult());
         return;
     }
     resetNachoGround();

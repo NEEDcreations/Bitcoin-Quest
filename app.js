@@ -3716,11 +3716,8 @@ window.nachoQuizAnswer = function(btn) {
         if (nachoContainsKeyMaterial(q)) {
             inp.value = '';
             var hiddenQ = (typeof NACHO_SECRET_HIDDEN === 'string') ? NACHO_SECRET_HIDDEN : '[hidden: looked like a seed phrase or private key]';
-            var hiddenA = (typeof nachoLocalSecretAnswer === 'function') ? nachoLocalSecretAnswer() : escapeHtml(hiddenQ);
             nachoChatAdd('user', hiddenQ);
             nachoChatAppend('user', hiddenQ);
-            nachoChatAdd('nacho', '', hiddenA);
-            nachoChatAppend('nacho', '', hiddenA);
             return;
         }
         inp.value = '';
