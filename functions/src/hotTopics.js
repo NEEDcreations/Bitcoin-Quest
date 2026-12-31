@@ -101,7 +101,7 @@ function delay(ms) {
 
 function getFetch(deps) {
     if (deps && deps.fetch) return deps.fetch;
-    return require('node-fetch');
+    return require('./nativeFetch');
 }
 
 function nowFrom(deps) {

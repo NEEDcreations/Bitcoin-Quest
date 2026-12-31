@@ -38,12 +38,7 @@ function safeLog(log, level, secret, message) {
 }
 
 function defaultFetchImpl() {
-    try {
-        return require('node-fetch');
-    } catch (err) {
-        if (typeof fetch === 'function') return fetch;
-        throw err;
-    }
+    return require('./nativeFetch');
 }
 
 // Global Chat turns the first @name into a profile chip via mentionUid, and

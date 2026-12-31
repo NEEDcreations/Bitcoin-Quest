@@ -64,7 +64,7 @@ function createLnurlResolver(deps) {
     const log = options.log || console;
 
     function getFetch() {
-        return injectedFetch || require('node-fetch');
+        return injectedFetch || require('./nativeFetch');
     }
 
     function getBolt11() {

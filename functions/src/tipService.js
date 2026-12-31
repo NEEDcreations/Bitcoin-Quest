@@ -7,7 +7,7 @@
 
 const functionsV1 = require('firebase-functions/v1');
 const admin = require('./firebaseAdmin.js');
-const fetch = require('node-fetch');
+const fetch = require('./nativeFetch');
 const bolt11 = require('bolt11');
 const tipConfirm = require('./tipConfirm');
 const referrals = require('./referrals');
