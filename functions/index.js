@@ -10292,6 +10292,18 @@ exports.premiumStripeWebhook = premiumFns.premiumStripeWebhook;
 if (premiumFns.premiumBtcpayWebhook) exports.premiumBtcpayWebhook = premiumFns.premiumBtcpayWebhook;
 exports.premiumExpirySweep = premiumFns.premiumExpirySweep;
 exports.adminRevokePremium = premiumFns.adminRevokePremium;
+// Guilds inside factions (Jan 3 launch). One App Check callable, bound in the
+// module like chooseFaction so the index.js App Check count is unchanged. The
+// faction-change and guild chat seed guard triggers are below the seed guard.
+const guildsLib = require('./src/guilds');
+const guildFns = guildsLib.bindGuilds(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.guildAction = guildFns.guildAction;
+// Faction Chats + monthly faction Leader and 2-5 Officers (Jan 3 launch). One
+// App Check callable, bound in the module like chooseFaction so the index.js
+// App Check count is unchanged. The seed guard trigger is below the seed guard.
+const factionChatsLib = require('./src/factionChats');
+const factionChatFns = factionChatsLib.bindFactionChats(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.factionChatAction = factionChatFns.factionChatAction;
 
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
@@ -10568,6 +10580,45 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }, 'global chat'));
+// Guild chat is written only by guildAction (send). Same guard as global chat:
+// the cross-message window, the hide, and the account lock.
+exports.onGuildChatSeedGuard = onDocumentCreated({ document: 'guilds/{guildId}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'guild_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.guildId, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'guild chat'));
+// A faction change (or a removed profile) takes the player out of their guild.
+// Idempotent; a Leader hands off to the earliest Officer, or the guild closes.
+exports.onUserGuildFactionChange = onDocumentWritten({ document: 'users/{uid}', retry: true }, async (event) => {
+    const change = guildsLib.factionChangeFromEvent(event);
+    if (!change || !change.uid) return null;
+    return accountLock.withRetryCutoff(event && event.time, async function () {
+        const out = await guildFns.exitForFactionChange(change.uid, change.newFaction);
+        if (out && out.plan && out.plan !== 'none') console.log('[guilds] faction change exit plan=' + out.plan);
+        return null;
+    });
+});
+// Faction chat is written only by factionChatAction (send). Same guard as
+// global chat: the cross-message window (shared with global chat), the hide,
+// and the account lock. A reply quote is checked against the same faction chat.
+exports.onFactionChatSeedGuard = onDocumentCreated({ document: 'faction_chats/{faction}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'faction_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.faction, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+        quoteParent: event.data.ref.parent,
+    });
+    return null;
+}, 'faction chat'));
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10914,4 +10965,39 @@ killSwitch.gateExports(exports, killSwitch.gatedNames(), {
             createdAt: admin.firestore.FieldValue.serverTimestamp(), read: false,
         });
     },
+});
+
+// One alert email to the support inbox for every new player report in the
+// shared reports collection (profiles, faction and guild chat messages,
+// guild name/symbol/description, private PvP rooms). SMTP auth comes from
+// Secret Manager (REPORT_MAIL_USER, REPORT_MAIL_PASS).
+const reportMailUser = defineSecret('REPORT_MAIL_USER');
+const reportMailPass = defineSecret('REPORT_MAIL_PASS');
+const reportAlerts = require('./src/reportAlerts').createReportAlerts({
+    db: db,
+    sendMail: async function (msg) {
+        const user = String(reportMailUser.value() || '').trim();
+        const pass = reportMailPass.value();
+        if (!/^[^\s<>"]+@[^\s<>"]+$/.test(user) || !pass) throw new Error('report mail is not configured');
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: user, pass: pass } });
+        await transporter.sendMail({ from: '"Bitcoin Quest" <' + user + '>', to: msg.to, subject: msg.subject, text: msg.text, html: msg.html });
+    },
+});
+exports.onReportAlert = onDocumentCreated({
+    document: 'reports/{reportId}', secrets: [reportMailUser, reportMailPass], maxInstances: 10, retry: true,
+}, function (event) {
+    return reportAlerts.onReportCreated(event);
+});
+
+// Send a finished hour's held report digest even if no later report arrives.
+exports.flushReportDigest = onSchedule({
+    schedule: '0 * * * *', timeZone: 'UTC', secrets: [reportMailUser, reportMailPass], maxInstances: 1, retryCount: 0,
+}, async function () {
+    try {
+        return await reportAlerts.flushDigest();
+    } catch (e) {
+        console.error('[reportAlerts] scheduled digest failed');
+        return { sent: false, reason: 'flush_failed' };
+    }
 });

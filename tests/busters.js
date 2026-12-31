@@ -1,4 +1,4 @@
-// Cache-buster pin. Buddy DM banner and Quest pill (Dec 30, 2026): SW btc-archive-v2944 (launch merge). bundle.min.js (messaging.js) is 20261230_v2944; bitcoin-buddy.js stays 20261230_v2942.
+// Cache-buster pin. Buddy DM banner and Quest pill (Dec 30, 2026): SW btc-archive-v2946 (launch merge). bundle.min.js (messaging.js) is 20261230_v2946; bitcoin-buddy.js stays 20261230_v2942.
 // Cache-buster pin. Server-side Buddy welcome (Dec 30, 2026): SW btc-archive-v2942. bitcoin-buddy.js is 20261230_v2942; bundle.min.js stays 20261230_v2921 (bundle unchanged).
 // Cache-buster pin. Combined Jan 3 launch merged with gh-pages (Dec 30, 2026): SW btc-archive-v2921.
 // Cache-buster pin. Release B (Dec 24, 2026): SW btc-archive-v2897 (v2887 is release A). bundle.min.js, beats.js, features.registry.js, gifting.js, nacho-qa.js, quests.js, ranking.js and timechain-tv.js are 20261224_v2897.
@@ -1080,7 +1080,7 @@ test('RLDA-40 ads.js is pinned at 20261126_v2714 and not protocol-relative', () 
     const html = read('index.html');
     const html404 = read('404.html');
     assert.strictEqual(html, html404);
-    assert.ok(html.includes('src="/ads.js?v=20261230_v2944"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2946"'));
 
     assert.ok(html.includes('id="bqAadsHome"'));
     assert.ok(!html.includes('src="ads.js'));
@@ -1146,7 +1146,7 @@ test('sat-all-1128 pins (SW v2745; shipped feature files 20261128_v2744)', () =>
     assert.ok(!html.includes('ads.js?v=20261126_v2706'));
     assert.ok(!html.includes('ads.js?v=20261126_v2696'));
     assert.ok(!html.includes('twa-mode.js?v=20261126_v2700'));
-    assert.ok(html.includes('src="/ads.js?v=20261230_v2944"'));
+    assert.ok(html.includes('src="/ads.js?v=20261230_v2946"'));
 
     assert.ok(!html.includes('ranking.js?v=20261126_v2704'));
     assert.ok(read('waitlist.html').includes('src="/waitlist.js?v=20261128_v2744"'));

@@ -3275,6 +3275,18 @@
       "indexes": []
     },
     {
+      "collectionGroup": "faction_chat_deleted",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "guild_chat_deleted",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
       "collectionGroup": "public_profiles",
       "fieldPath": "username_lower",
       "indexes": [

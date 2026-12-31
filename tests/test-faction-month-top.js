@@ -447,7 +447,10 @@ test('the default save limit is 60 seconds', function () {
 
 test('rules keep the new collection server-only', function () {
     const rules = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');
-    assert.strictEqual(rules.indexOf('faction_month_top'), -1, 'no explicit rule, falls to the catch-all');
+    const rulesBlock = rules.split('match /faction_month_top/{periodKey} {');
+    assert.strictEqual(rulesBlock.length, 2, 'one explicit rule for faction_month_top');
+    assert.strictEqual(rules.split('faction_month_top').length, 2, 'no other rule grants access to faction_month_top');
+    assert.ok(/^\s*allow read, write: if false;\s*\}/.test(rulesBlock[1]), 'no client reads or writes');
     const tail = rules.split('match /{document=**}')[1];
     assert.ok(tail.indexOf('allow read, write: if false') !== -1);
 });

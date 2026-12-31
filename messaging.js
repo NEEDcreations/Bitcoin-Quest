@@ -367,21 +367,26 @@ window.submitReport = function(uid, username, reason) {
     if (modal) modal.remove();
 
     if (!db || !auth || !auth.currentUser) return;
-    var reporterName = (typeof currentUser !== 'undefined' && currentUser) ? currentUser.username : 'Anonymous';
 
-    db.collection('reports').add({
+    // Reports go through the server, which applies the per-player limits.
+    firebase.functions().httpsCallable('guildAction')({
+        action: 'reportProfile',
         reportedUid: uid,
-        reportedName: username,
-        reporterUid: auth.currentUser.uid,
-        reporterName: reporterName,
         reason: reason,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        status: 'pending',
     }).then(function() {
         if (typeof showToast === 'function') showToast('🚩 Report submitted. Thank you for keeping the community safe.');
         // Auto-block the reported user
         blockUser(uid, username);
-    }).catch(function() {
+    }).catch(function(err) {
+        var msg = err && err.message ? String(err.message) : '';
+        if (err && (/(^|\/)already-exists$/.test(String(err.code || '')) || /already reported/i.test(msg))) {
+            if (typeof showToast === 'function') showToast('Already reported');
+            return;
+        }
+        if (err && /(^|\/)resource-exhausted$/.test(String(err.code || '')) && msg) {
+            if (typeof showToast === 'function') showToast(msg);
+            return;
+        }
         if (typeof showToast === 'function') showToast('Failed to submit report');
     });
 };

@@ -574,7 +574,7 @@ pending.push(test('index.html and 404.html have the footer link, the hash handof
     assert.ok(html.indexOf('href="#privacy-choices"') !== -1);
     assert.ok(html.indexOf("btc_open_privacy_choices") !== -1);
     assert.ok(html.indexOf('id="bqSitePrivacyFooter"') !== -1);
-    assert.ok(html.indexOf('src="/ads.js?v=20261230_v2944"') !== -1);
+    assert.ok(html.indexOf('src="/ads.js?v=20261230_v2946"') !== -1);
 
     assert.ok(html.indexOf('.bq-ad-slot-home.bq-ad-reserved:not([hidden]) { min-height: 120px;') !== -1);
     assert.ok(html.indexOf('src="/ranking.js?v=20261220_v2873"') !== -1);

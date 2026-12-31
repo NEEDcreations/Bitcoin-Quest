@@ -530,8 +530,10 @@ var APP_CHECK_CALLABLES = {
     deleteTopicComment: 1,
     exploreTopicTimer: 1,
     getPremiumStatus: 1,
+    factionChatAction: 1,
     gradeQuest: 1,
     gradeScholarExam: 1,
+    guildAction: 1,
     issueCertificate: 1,
     issueLessonQuiz: 1,
     leaderboardRank: 1,
@@ -4087,7 +4089,7 @@ function syncAdsAfterAdminClaim(wasAdmin) {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261230_v2944';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261230_v2946';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;

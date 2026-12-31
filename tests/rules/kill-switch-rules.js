@@ -135,9 +135,9 @@ const parts = emu.split(':');
         await expect('user cannot create reports while offline', function () {
             return setDoc(doc(ada, 'reports', 'rep1'), reportPayload);
         }, false);
-        await expect('admin can create reports while offline', function () {
+        await expect('admin cannot create reports from the client while offline', function () {
             return setDoc(doc(admin, 'reports', 'rep-admin'), { reporterUid: 'phil', target: 'x' });
-        }, true);
+        }, false);
         await expect('user cannot create forum_posts while offline', function () {
             return setDoc(doc(ada, 'forum_posts', 'fp1'), forumPayload);
         }, false);
@@ -156,9 +156,9 @@ const parts = emu.split(':');
         await expect('user can create beats_reports when online', function () {
             return setDoc(doc(ada2, 'beats_reports', 'r2'), beatsPayload);
         }, true);
-        await expect('user can create reports when online', function () {
+        await expect('user cannot create reports from the client when online (server only)', function () {
             return setDoc(doc(ada2, 'reports', 'rep2'), reportPayload);
-        }, true);
+        }, false);
         await expect('user can create forum_posts when online', function () {
             return setDoc(doc(ada2, 'forum_posts', 'fp2'), forumPayload);
         }, true);
