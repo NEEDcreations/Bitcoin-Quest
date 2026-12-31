@@ -31,7 +31,7 @@ var MSG_CONFIG = {
     presenceInterval: 60 * 1000,        // Update presence every 60s
     maxMsgLength: 500,                  // Max characters per message
     maxMsgsPerHour: 30,                 // Rate limit
-    maxConvoHistory: 500,               // Max messages loaded per conversation
+    pageSize: 30,                       // Newest messages loaded per conversation open or older page
     unreadPollInterval: 30 * 1000,      // Check unread every 30s
     maxNewConvosPerDay: 5,              // Max NEW unique recipients per day (anti-blast)
     newAccountCooldownMs: 24 * 60 * 60 * 1000, // 24h before new accounts can DM
@@ -1789,21 +1789,82 @@ window.closeDM = function() {
 // object-fit:contain keeps the whole image visible inside the box.
 var DM_IMG_BOX = 'display:block;width:240px;max-width:100%;aspect-ratio:6/5;height:auto;object-fit:contain;background:rgba(0,0,0,0.18);border-radius:8px;';
 
+function loadOlderDMMessages() {
+    var container = document.getElementById('dmMessages');
+    var paging = container && container._dmPaging;
+    if (!paging || paging.loadingOlder || !paging.hasMore || !paging.oldestDoc) return;
+    paging.loadingOlder = true;
+    var btn = container.querySelector('[data-dm-older]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Loading earlier messages...'; }
+    db.collection('dm_conversations').doc(paging.convoId)
+        .collection('messages')
+        .orderBy('createdAt', 'desc')
+        .startAfter(paging.oldestDoc)
+        .limit(MSG_CONFIG.pageSize)
+        .get()
+        .then(function(snap) {
+            if (container._dmPaging !== paging || document.getElementById('dmMessages') !== container) return;
+            paging.loadingOlder = false;
+            paging.paged = true;
+            paging.hasMore = snap.docs.length === MSG_CONFIG.pageSize;
+            if (snap.docs.length) paging.oldestDoc = snap.docs[snap.docs.length - 1];
+            paging.older = snap.docs.slice().reverse().concat(paging.older);
+            paging.render(true);
+        })
+        .catch(function() {
+            if (container._dmPaging !== paging) return;
+            paging.loadingOlder = false;
+            var b = container.querySelector('[data-dm-older]');
+            if (b) { b.disabled = false; b.textContent = 'Load earlier messages'; }
+        });
+}
+
 function loadDMMessages(convoId, myUid, otherUid, otherName) {
     var container = document.getElementById('dmMessages');
     if (!container) return;
 
     container.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading messages...</div>';
 
-    // Real-time listener on messages
-    window._dmUnsubscribe = db.collection('dm_conversations').doc(convoId)
-        .collection('messages')
-        .orderBy('createdAt', 'asc')
-        .limit(MSG_CONFIG.maxConvoHistory)
-        .onSnapshot(function(snap) {
+    var pageSize = MSG_CONFIG.pageSize;
+    var paging = { convoId: convoId, live: [], older: [], oldestDoc: null, hasMore: false,
+                   loadingOlder: false, paged: false, rendered: false, render: null };
+    container._dmPaging = paging;
+    if (container._dmScrollLoader) container.removeEventListener('scroll', container._dmScrollLoader);
+    container._dmScrollLoader = function() {
+        if (container._dmPaging === paging && container.scrollTop < 80) loadOlderDMMessages();
+    };
+    container.addEventListener('scroll', container._dmScrollLoader);
+
+    function active() {
+        return container._dmPaging === paging && document.getElementById('dmMessages') === container;
+    }
+
+    paging.render = function(olderMode) {
+            var seen = new Set();
+            var liveIds = new Set(paging.live.map(function(d) { return d.id; }));
+            var docs = [];
+            paging.older.concat(paging.live.slice().reverse()).forEach(function(doc, i) {
+                if (i < paging.older.length && liveIds.has(doc.id)) return;
+                if (seen.has(doc.id)) return;
+                seen.add(doc.id);
+                docs.push(doc);
+            });
+            if (!paging.paged && docs.length) {
+                paging.oldestDoc = docs[0];
+                paging.hasMore = docs.length >= pageSize;
+            }
+            var prevHeight = container.scrollHeight;
+            var prevTop = container.scrollTop;
+            var awayFromBottom = paging.rendered && (prevHeight - prevTop - container.clientHeight) >= 80;
+            var pending = '';
+            if (olderMode) {
+                Array.prototype.forEach.call(container.querySelectorAll('[data-optimistic], [data-dm-img-uploading]'), function(el) {
+                    pending += el.outerHTML;
+                });
+            }
             container.innerHTML = '';
 
-            if (snap.empty) {
+            if (!docs.length) {
                 container.innerHTML = '<div style="text-align:center;padding:40px 20px;">' +
                     '<div style="font-size:2rem;margin-bottom:8px;">💬</div>' +
                     '<div style="color:var(--text-muted);font-size:0.85rem;">Start a conversation with ' + escapeHtml(otherName) + '!</div>' +
@@ -1812,7 +1873,7 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
             }
 
             var lastDate = '';
-            snap.forEach(function(doc) {
+            docs.forEach(function(doc) {
                 var m = doc.data();
                 var isMe = m.senderUid === myUid;
                 // [AUDIT FIX] Filter messages from blocked users (never filter Nacho)
@@ -1853,17 +1914,63 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
                     '</div></div>';
             });
 
-            // Scroll to bottom
-            container.scrollTop = container.scrollHeight;
+            if (pending) container.innerHTML += pending;
+            if (paging.hasMore) {
+                var olderWrap = document.createElement('div');
+                olderWrap.style.cssText = 'text-align:center;padding:8px 0 4px;';
+                var olderBtn = document.createElement('button');
+                olderBtn.type = 'button';
+                olderBtn.setAttribute('data-dm-older', '1');
+                olderBtn.style.cssText = 'background:none;border:1px solid var(--border,#333);color:var(--text-muted,#aaa);border-radius:999px;padding:4px 12px;font-size:0.75rem;cursor:pointer;font-family:inherit;';
+                olderBtn.disabled = paging.loadingOlder;
+                olderBtn.textContent = paging.loadingOlder ? 'Loading earlier messages...' : 'Load earlier messages';
+                olderBtn.addEventListener('click', loadOlderDMMessages);
+                olderWrap.appendChild(olderBtn);
+                container.insertBefore(olderWrap, container.firstChild);
+            }
+            paging.rendered = true;
 
-            // Mark messages as read
-            markDMRead(convoId, myUid);
+            if (olderMode) {
+                // Keep the same messages in view after adding older ones above them.
+                container.scrollTop = prevTop + (container.scrollHeight - prevHeight);
+            } else if (awayFromBottom && !paging.newOwn) {
+                container.scrollTop = prevTop;
+            } else {
+                // Scroll to bottom
+                container.scrollTop = container.scrollHeight;
+            }
+        };
+
+    // Real-time listener on messages
+    window._dmUnsubscribe = db.collection('dm_conversations').doc(convoId)
+        .collection('messages')
+        .orderBy('createdAt', 'desc')
+        .limit(pageSize)
+        .onSnapshot(function(snap) {
+            if (!active()) return;
+            var live = snap.docs.slice();
+            var liveIds = new Set(live.map(function(d) { return d.id; }));
+            // Keep messages that newer ones push out of the live window.
+            if (live.length === pageSize) {
+                paging.older = paging.older.concat(paging.live.slice().reverse().filter(function(d) {
+                    return !liveIds.has(d.id);
+                }));
+            }
+            var prevNewest = paging.live.length ? paging.live[0].id : null;
+            paging.live = live;
+            var newest = live.length ? live[0] : null;
+            paging.newOwn = !!newest && newest.id !== prevNewest && newest.data().senderUid === myUid;
+            paging.render(false);
+            if (!snap.empty) markDMRead(convoId, myUid);
         }, function(err) {
+            if (!active()) return;
+            paging.hasMore = false;
             container.innerHTML = '<div style="text-align:center;padding:40px 20px;">' +
                 '<div style="font-size:2rem;margin-bottom:8px;">💬</div>' +
                 '<div style="color:var(--text-muted);font-size:0.85rem;">Start a conversation!</div>' +
                 '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Send your first message below.</div></div>';
         });
+
 }
 
 // Send a DM
