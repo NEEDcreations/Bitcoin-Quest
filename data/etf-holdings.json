@@ -1,49 +1,44 @@
 {
-  "updated": "2026-10-14T19:58:42.401Z",
-  "btcPrice": 81719,
+  "updated": "2026-12-31T21:00:00Z",
+  "btcPrice": 49502,
   "holdings": [
     {
       "ticker": "IBIT",
       "name": "BlackRock",
       "color": "#6366f1",
-      "btc": 787325,
-      "aum": 64339411675,
-      "sharePrice": 46.21
+      "btc": 703824,
+      "aum": 34840695648
     },
     {
       "ticker": "FBTC",
       "name": "Fidelity",
       "color": "#22c55e",
-      "btc": 213302,
-      "aum": 17430826138,
-      "sharePrice": 71.02
+      "btc": 173626,
+      "aum": 8594834252
     },
     {
       "ticker": "GBTC",
       "name": "Grayscale",
       "color": "#eab308",
-      "btc": 180525,
-      "aum": 14752322475,
-      "sharePrice": 63.055
+      "btc": 115125,
+      "aum": 5698917750
     },
     {
-      "ticker": "ARKB",
-      "name": "ARK 21Shares",
+      "ticker": "BTC",
+      "name": "Grayscale Mini",
       "color": "#f97316",
-      "btc": 63911,
-      "aum": 5222743009,
-      "sharePrice": 27.075
+      "btc": 62188,
+      "aum": 3078430376
     },
     {
       "ticker": "BITB",
       "name": "Bitwise",
       "color": "#06b6d4",
-      "btc": 53954,
-      "aum": 4409066926,
-      "sharePrice": 44.3
+      "btc": 32775,
+      "aum": 1622428050
     }
   ],
-  "totalBtc": 1367386,
-  "totalAum": 111741416534,
-  "source": "Derived from shares outstanding (SEC filings) × BTC-per-share + Yahoo Finance prices"
+  "totalBtc": 1157149,
+  "totalAum": 57281189798,
+  "source": "US spot Bitcoin ETF issuer filings via cryptoetf.today (as of Dec 31, 2026), cross-checked with secretsatoshis.com (Dec 30, 2026)"
 }

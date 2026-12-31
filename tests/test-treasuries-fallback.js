@@ -143,6 +143,118 @@ function loadClient(store) {
         assert.ok(bad.container.innerHTML.indexOf('Treasury data unavailable') !== -1, 'corrupt cache is ignored');
     });
 
+
+    await test('client: direct CoinGecko fallback fetches live companies when worker omits treasury', async () => {
+        const store = {};
+        const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+        const fmtA = src.indexOf('function fmtNum(');
+        const fmtB = src.indexOf('function fmtCompact(');
+        const a = src.indexOf("var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';");
+        const b = src.indexOf('// ── Bitcoin ETF Holdings');
+        const container = { innerHTML: '' };
+        const ctx = {
+            Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, setTimeout,
+            fetch: async function (url) {
+                if (String(url).indexOf('api.coingecko.com') !== -1) {
+                    return { ok: true, status: 200, json: async () => GOOD };
+                }
+                return { ok: false, status: 404 };
+            },
+            document: {
+                getElementById: (id) => id === 'treasuryData' ? container : (id === 'treasuryCard' ? { removeAttribute() {} } : null)
+            },
+            localStorage: {
+                getItem: (k) => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+                setItem: (k, v) => { store[k] = String(v); }
+            }
+        };
+        vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(a, b), ctx);
+        ctx._renderTreasuryFromSnapshot(null, 50000);
+        await new Promise(r => setTimeout(r, 30));
+        assert.ok(container.innerHTML.indexOf('Strategy') !== -1, 'renders live Strategy row');
+        assert.ok(container.innerHTML.indexOf('Treasury data unavailable') === -1);
+        assert.ok(store.btc_treasury_last_good, 'caches live fetch in localStorage');
+    });
+
+    await test('client: falls back to static treasury-snapshot.json when worker and CoinGecko both fail', async () => {
+        const store = {};
+        const snap = JSON.parse(fs.readFileSync(path.join(root, 'data/treasury-snapshot.json'), 'utf8'));
+        const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+        const fmtA = src.indexOf('function fmtNum(');
+        const fmtB = src.indexOf('function fmtCompact(');
+        const a = src.indexOf("var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';");
+        const b = src.indexOf('// ── Bitcoin ETF Holdings');
+        const container = { innerHTML: '' };
+        const ctx = {
+            Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, setTimeout,
+            fetch: async function (url) {
+                if (String(url).indexOf('treasury-snapshot.json') !== -1) {
+                    return { ok: true, status: 200, json: async () => snap };
+                }
+                return { ok: false, status: 429 };
+            },
+            document: {
+                getElementById: (id) => id === 'treasuryData' ? container : (id === 'treasuryCard' ? { removeAttribute() {} } : null)
+            },
+            localStorage: {
+                getItem: (k) => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+                setItem: (k, v) => { store[k] = String(v); }
+            }
+        };
+        vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(a, b), ctx);
+        ctx._renderTreasuryFromSnapshot(null, 50000);
+        await new Promise(r => setTimeout(r, 30));
+        assert.ok(container.innerHTML.indexOf('Strategy') !== -1, 'renders snapshot companies');
+        assert.ok(container.innerHTML.indexOf('snapshot') !== -1, 'marks snapshot honestly');
+        assert.ok(container.innerHTML.indexOf('Treasury data unavailable') === -1);
+    });
+
+    await test('client: ETF holdings card renders Dec 31, 2026 data, caches it, and uses honest fallback date', async () => {
+        const etfData = JSON.parse(fs.readFileSync(path.join(root, 'data/etf-holdings.json'), 'utf8'));
+        assert.strictEqual(etfData.totalBtc, 1157149);
+        assert.strictEqual(etfData.holdings[0].ticker, 'IBIT');
+        assert.strictEqual(etfData.holdings[0].btc, 703824);
+        const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+        const fmtA = src.indexOf('function fmtNum(');
+        const fmtB = src.indexOf('function fmtCompact(');
+        const etfA = src.indexOf('// ── Bitcoin ETF Holdings');
+        const etfB = src.indexOf('// Live halving countdown ticker');
+        const store = {};
+        const container = { innerHTML: '' };
+        const ctx = {
+            Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, parseFloat,
+            fetch: async () => ({ ok: true, status: 200, json: async () => etfData }),
+            document: { getElementById: (id) => id === 'etfHoldingsData' ? container : null },
+            localStorage: {
+                getItem: (k) => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+                setItem: (k, v) => { store[k] = String(v); }
+            }
+        };
+        vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(etfA, etfB), ctx);
+        ctx._renderEtfHoldings(49502, 20120000);
+        await new Promise(r => setTimeout(r, 30));
+        assert.ok(container.innerHTML.indexOf('1,157,149 BTC') !== -1, 'renders total BTC');
+        assert.ok(container.innerHTML.indexOf('IBIT') !== -1 && container.innerHTML.indexOf('703,824 BTC') !== -1);
+        assert.ok(container.innerHTML.indexOf('Updated Dec 31, 2026') !== -1, 'shows updated date');
+        assert.ok(container.innerHTML.indexOf('As-of date missing') === -1);
+        assert.ok(store.btc_etf_holdings_cache, 'caches ETF JSON in localStorage');
+
+        // Fallback when fetch fails and cache is empty still shows honest Dec 31 date
+        const fbContainer = { innerHTML: '' };
+        const fbCtx = {
+            Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, parseFloat,
+            fetch: async () => { throw new Error('offline'); },
+            document: { getElementById: (id) => id === 'etfHoldingsData' ? fbContainer : null },
+            localStorage: { getItem: () => null, setItem: () => {} }
+        };
+        vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(etfA, etfB), fbCtx);
+        fbCtx._renderEtfHoldings(49502, 20120000);
+        await new Promise(r => setTimeout(r, 30));
+        assert.ok(fbContainer.innerHTML.indexOf('1,157,149 BTC') !== -1, 'fallback total');
+        assert.ok(fbContainer.innerHTML.indexOf('Updated Dec 31, 2026') !== -1, 'fallback honest date');
+        assert.ok(fbContainer.innerHTML.indexOf('As-of date missing') === -1);
+    });
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();

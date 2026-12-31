@@ -476,6 +476,7 @@ data/R_videos.json
 data/R_web5.json
 data/etf-flows.json
 data/etf-holdings.json
+data/treasury-snapshot.json
 data/poll-bank.js
 data/quotes.json
 data/trivia-bank.js

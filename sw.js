@@ -67,7 +67,7 @@ firebase.messaging().onBackgroundMessage(function (payload) {
 } catch (e) { /* FCM scripts are optional; cache and click handling still run */ }
 
 // [AUDIT FIX P7/B10] Expanded pre-cache and larger image cache
-const CACHE_NAME = 'btc-archive-v2947';const IMG_CACHE = 'btc-images-v2';
+const CACHE_NAME = 'btc-archive-v2959';const IMG_CACHE = 'btc-images-v2';
 const MAX_IMG_CACHE = 800; // [AUDIT FIX P7] Increased from 200
 
 // [AUDIT FIX B10] Pre-cache critical files including key JS modules
@@ -198,37 +198,3 @@ self.addEventListener('fetch', event => {
   var NETWORK_FIRST_TIMEOUT_MS = 3000;
   event.respondWith(networkFirst(event.request, NETWORK_FIRST_TIMEOUT_MS));
 });
-
-function putOk(request, response) {
-  if (!response || !response.ok) return;
-  var copy = response.clone();
-  caches.open(CACHE_NAME).then(function (cache) { cache.put(request, copy); });
-}
-
-function matchCache(request) {
-  return caches.open(CACHE_NAME).then(function (cache) { return cache.match(request); });
-}
-
-function networkFirst(request, timeoutMs) {
-  var fetchPromise = fetch(request, { cache: 'no-cache' }).then(function (response) {
-    putOk(request, response);
-    return response;
-  });
-  var timeoutPromise = new Promise(function (resolve) {
-    setTimeout(function () {
-      matchCache(request).then(function (cached) { resolve(cached || null); });
-    }, timeoutMs);
-  });
-  return Promise.race([
-    fetchPromise.catch(function () { return null; }),
-    timeoutPromise
-  ]).then(function (winner) {
-    if (winner) return winner;
-    return fetchPromise.catch(function () { return null; }).then(function (response) {
-      if (response) return response;
-      return matchCache(request).then(function (cached) {
-        return cached || new Response('', { status: 504 });
-      });
-    });
-  });
-}
