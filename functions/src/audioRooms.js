@@ -34,6 +34,8 @@ const COL = Object.freeze({
     participants: 'participants',
     reactions: 'reactions',
     sessions: 'audio_room_sessions',
+    agreements: 'audio_room_agreements', // server-only: Agree taps, short-lived
+    excerpts: 'audio_room_safety_excerpts', // admin-read only: flagged safety excerpts (phase 2)
     limits: 'audio_room_limits',
     bans: 'audio_room_bans',
     media: 'audio_room_media', // server-only: Cloudflare session ids and track mids
@@ -92,6 +94,14 @@ const NOTE_MAX = 300;
 const SDP_MAX = 64000;
 const JOIN_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour, also capped at the room's end time // capped at the room's end time
 const REACTION_TTL_MS = 60 * 1000;
+// Legal: Agree tap before every room start or join.
+const AGREEMENT_VERSION = 'audio-rooms-phase1-v1';
+const AGREEMENT_TTL_MS = 10 * 60 * 1000;
+const EXCERPT_RETENTION_MS = 90 * 24 * 3600 * 1000;
+const EXCERPT_MAX = 500;
+const ENDED_ROOM_RETENTION_MS = 30 * 24 * 3600 * 1000;
+const REPORT_RETENTION_MS = 90 * 24 * 3600 * 1000;
+const RETENTION_REPORT_SOURCES = Object.freeze(['audio_room', 'audio_room_speaker', 'group_chat', 'group_chat_message', 'group_chat_nacho']);
 const REACTIONS = Object.freeze(['👏', '🔥', '🧡', '😂', '👍', '🎉', '💯', '🤔']);
 const REPORT_REASONS = Object.freeze(['spam', 'harassment', 'hate', 'sexual', 'scam', 'violence', 'self_harm', 'minor_safety', 'other']);
 const URGENT_REASONS = Object.freeze(['minor_safety', 'violence', 'self_harm']);
@@ -669,6 +679,53 @@ function createAudioRoomHandlers(deps) {
 
     // ---------------------------------------------------------- create
 
+    function agreementRef(uid) { return db.collection(COL.agreements).doc(uid); }
+
+    // Legal: records the Agree tap with the policy version and time. One
+    // pending agreement per user; it expires after 10 minutes and is used up
+    // by the next create (action 'start') or join (action 'join', that room).
+    async function audioRoomAgree(data, context) {
+        const g = await gate(context, {});
+        const body = data && typeof data === 'object' ? data : {};
+        const action = body.action === 'start' ? 'start' : (body.action === 'join' ? 'join' : '');
+        if (!action) throw fail('invalid-argument', 'Invalid agreement.', 'bad_action');
+        if (body.policyVersion !== AGREEMENT_VERSION) throw fail('failed-precondition', 'Please read the current audio room notice.', 'policy_version');
+        let roomId = null;
+        if (action === 'join') roomId = requireRoomId(body);
+        await agreementRef(g.uid).set({
+            uid: g.uid, action: action, roomId: roomId, policyVersion: AGREEMENT_VERSION,
+            agreedAtMs: g.nowMs, expiresAtMs: g.nowMs + AGREEMENT_TTL_MS, consumed: false,
+        });
+        return { agreed: true, policyVersion: AGREEMENT_VERSION, expiresAtMs: g.nowMs + AGREEMENT_TTL_MS };
+    }
+
+    // Fails closed: missing, expired, used, wrong action/room/version refuses.
+    async function consumeAgreement(uid, action, roomId, nowMs) {
+        const ref = agreementRef(uid);
+        const ok = await db.runTransaction(async function (tx) {
+            const snap = await tx.get(ref);
+            if (!snap.exists) return false;
+            const a = snap.data() || {};
+            if (a.consumed === true) return false;
+            if (a.policyVersion !== AGREEMENT_VERSION) return false;
+            if (!(Number(a.expiresAtMs) > nowMs)) return false;
+            if (a.action !== action) return false;
+            if (action === 'join' && a.roomId !== roomId) return false;
+            tx.set(ref, { consumed: true, consumedAtMs: nowMs, roomId: action === 'start' ? roomId || null : a.roomId }, { merge: true });
+            return true;
+        });
+        if (!ok) throw fail('failed-precondition', 'Please tap Agree before starting or joining a room.', 'agreement_required');
+    }
+
+    // The host's join right after create is covered by the start agreement.
+    async function hostStartCoversJoin(uid, roomId, nowMs) {
+        const snap = await agreementRef(uid).get();
+        if (!snap.exists) return false;
+        const a = snap.data() || {};
+        return a.action === 'start' && a.consumed === true && a.roomId === roomId
+            && a.policyVersion === AGREEMENT_VERSION && Number(a.expiresAtMs) > nowMs && a.hostJoined !== true;
+    }
+
     async function audioRoomCreate(data, context) {
         const g = await gate(context, {});
         const body = data && typeof data === 'object' ? data : {};
@@ -688,6 +745,7 @@ function createAudioRoomHandlers(deps) {
                 throw fail('invalid-argument', 'Pick a topic from the list.', 'bad_topic');
             }
         }
+        await consumeAgreement(g.uid, 'start', null, g.nowMs);
         const created = createdMs(g.user, g.nowMs);
         // Unknown join date counts as too new (fail closed).
         if (g.cfg.minAccountAgeHours > 0 && (created == null || g.nowMs - created < g.cfg.minAccountAgeHours * 3600 * 1000)) {
@@ -720,6 +778,7 @@ function createAudioRoomHandlers(deps) {
             }
             if (liveCount >= g.cfg.maxLiveRooms) throw fail('resource-exhausted', 'All rooms are full, try again soon.', 'room_cap');
             tx.set(lockRef, { lastCreateAtMs: g.nowMs, liveCount: liveCount + 1 });
+            tx.set(agreementRef(g.uid), { roomId: roomId }, { merge: true });
             tx.create(roomRef(roomId), {
             title: title,
             topic: topic,
@@ -755,6 +814,11 @@ function createAudioRoomHandlers(deps) {
     async function audioRoomJoin(data, context) {
         const g = await gate(context, {});
         const roomId = requireRoomId(data);
+        if (await hostStartCoversJoin(g.uid, roomId, g.nowMs)) {
+            await agreementRef(g.uid).set({ hostJoined: true }, { merge: true });
+        } else {
+            await consumeAgreement(g.uid, 'join', roomId, g.nowMs);
+        }
         if (!(await chargeRate('join', g.uid, g.cfg.joinsPerMinute, 60 * 1000, g.nowMs))) {
             throw fail('resource-exhausted', 'Too many join attempts. Wait a minute.', 'join_rate');
         }
@@ -1485,8 +1549,74 @@ function createAudioRoomHandlers(deps) {
         return { ended: ended, digestRetried: digestRetried };
     }
 
+    // Legal retention. Batched and bounded per run.
+    // - flagged safety excerpts: deleted 90 days after they were kept
+    // - ended rooms and their participant records (and leftovers): 30 days after the end
+    // - audio-room and group-chat reports: 90 days, unless legalHold === true
+    async function retentionSweep() {
+        const nowMs = nowFn();
+        const out = { excerpts: 0, rooms: 0, roomDocs: 0, reports: 0, reportsHeld: 0 };
+        async function deleteDocs(docs) {
+            for (let i = 0; i < docs.length; i += 400) {
+                const batch = db.batch();
+                docs.slice(i, i + 400).forEach(function (d) { batch.delete(d.ref); });
+                await batch.commit();
+            }
+        }
+        const ex = await db.collection(COL.excerpts).where('expiresAtMs', '<=', nowMs).limit(400).get();
+        await deleteDocs(ex.docs);
+        out.excerpts = ex.size;
+
+        const ended = await db.collection(COL.rooms).where('status', '==', 'ended').where('endedAtMs', '<=', nowMs - ENDED_ROOM_RETENTION_MS).limit(50).get();
+        for (const doc of ended.docs) {
+            for (const sub of [COL.participants, COL.reactions]) {
+                const kids = await doc.ref.collection(sub).limit(1000).get();
+                await deleteDocs(kids.docs);
+                out.roomDocs += kids.size;
+            }
+            for (const col of [COL.media, COL.sessions]) {
+                const kids = await db.collection(col).where('roomId', '==', doc.id).limit(500).get();
+                await deleteDocs(kids.docs);
+                out.roomDocs += kids.size;
+            }
+            const bans = await db.collection(COL.bans).where('roomId', '==', doc.id).limit(500).get();
+            await deleteDocs(bans.docs);
+            out.roomDocs += bans.size;
+            await doc.ref.delete();
+            out.rooms++;
+        }
+
+        const oldReports = await db.collection(COL.reports).where('createdAtMs', '<=', nowMs - REPORT_RETENTION_MS).limit(500).get();
+        const drop = [];
+        oldReports.docs.forEach(function (d) {
+            const r = d.data() || {};
+            if (RETENTION_REPORT_SOURCES.indexOf(String(r.source || '')) === -1) return;
+            if (r.legalHold === true) { out.reportsHeld++; return; }
+            drop.push(d);
+        });
+        await deleteDocs(drop);
+        out.reports = drop.length;
+        // Agreements older than a day are stale.
+        const staleA = await db.collection(COL.agreements).where('agreedAtMs', '<=', nowMs - 24 * 3600 * 1000).limit(400).get();
+        await deleteDocs(staleA.docs);
+        out.agreements = staleA.size;
+        return out;
+    }
+
+    // Phase 2 hook: store a short flagged safety excerpt, kept 90 days.
+    async function storeSafetyExcerpt(roomId, excerpt, nowMs) {
+        const text = String(excerpt == null ? '' : excerpt).slice(0, EXCERPT_MAX);
+        const at = Number.isFinite(nowMs) ? nowMs : nowFn();
+        const ref = db.collection(COL.excerpts).doc();
+        await ref.set({ roomId: String(roomId || ''), excerpt: text, createdAtMs: at, expiresAtMs: at + EXCERPT_RETENTION_MS });
+        return ref.id;
+    }
+
     return {
         audioRoomStatus: audioRoomStatus,
+        audioRoomAgree: audioRoomAgree,
+        retentionSweep: retentionSweep,
+        storeSafetyExcerpt: storeSafetyExcerpt,
         audioRoomList: audioRoomList,
         audioRoomCreate: audioRoomCreate,
         audioRoomJoin: audioRoomJoin,
@@ -1503,6 +1633,7 @@ function createAudioRoomHandlers(deps) {
         sweep: sweep,
     };
 }
+
 
 
 // Account deletion cleanup (privacy). Called from deleteAccount.purgeAccount.

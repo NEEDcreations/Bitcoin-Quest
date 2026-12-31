@@ -15,6 +15,8 @@ const ME = 'listenerMe';
 
 function makeEnv() {
     const calls = [];
+    const agreeShown = [];
+    const agreeCalls = [];
     const timers = [];
     let partsCb = null;
     const published = {}; // uid -> publishing?
@@ -37,6 +39,7 @@ function makeEnv() {
     const handlers = {
         audioRoomJoin: async function () { return { role: 'listener', joinToken: 'tok', room: {}, iceServers: [] }; },
         audioRoomLeave: async function () { return {}; },
+        audioRoomAgree: async function (d) { agreeCalls.push(d); return { agreed: true }; },
         audioRoomHeartbeat: async function () { return {}; },
         audioRoomSignal: async function (d) {
             calls.push(d);
@@ -56,10 +59,10 @@ function makeEnv() {
     };
     const elements = {};
     const document = {
-        hidden: false, body: { appendChild: function () {} }, readyState: 'complete',
+        hidden: false, body: { appendChild: function (node) { agreeShown.push(node); setImmediate(function () { var yes = (node.children || []).reduce(function (acc, row) { return acc.concat(row.children || []); }, []).filter(function (c) { return c.id === 'bqAudioAgreeYes'; })[0]; if (yes && yes.onclick) yes.onclick(); }); } }, readyState: 'complete',
         addEventListener: function () {},
         getElementById: function (id) { return elements[id] || null; },
-        createElement: function (tag) { return { tag: tag, setAttribute: function () {}, style: {}, remove: function () {}, appendChild: function () {} }; },
+        createElement: function (tag) { return { tag: tag, id: '', setAttribute: function (k, v) { this[k] = v; }, style: {}, remove: function () {}, appendChild: function (c) { (this.children = this.children || []).push(c); }, children: [] }; },
     };
     class RTCPeerConnection {
         constructor() { this.iceGatheringState = 'complete'; }
@@ -92,7 +95,7 @@ function makeEnv() {
     vm.createContext(sandbox);
     vm.runInContext(src, sandbox);
     return {
-        api: window.bqAudioRooms, calls: calls, published: published, timers: timers,
+        api: window.bqAudioRooms, calls: calls, agreeCalls: agreeCalls, agreeShown: agreeShown, published: published, timers: timers,
         setParts: function (parts) {
             const docs = Object.keys(parts).map(function (u) { return { id: u, data: function () { return parts[u]; } }; });
             partsCb({ forEach: function (f) { docs.forEach(f); } });
@@ -121,6 +124,10 @@ async function flush() { for (let i = 0; i < 30; i++) await new Promise(function
         });
         await flush();
         const st = env.api._state;
+        assert.ok(env.agreeShown.length >= 1, 'Agree screen shown before join');
+        assert.strictEqual(env.agreeCalls.length, 1, 'Agree recorded on server');
+        assert.strictEqual(env.agreeCalls[0].action, 'join');
+        assert.strictEqual(env.agreeCalls[0].roomId, 'room1');
         assert.strictEqual(st.subscribed.hostA, true, 'host pulled on join');
         assert.ok(!st.subscribed.lateS, 'speaker who has not published is not marked subscribed');
 
@@ -170,7 +177,7 @@ async function flush() { for (let i = 0; i < 30; i++) await new Promise(function
         console.log('✅ client: late speakers are pulled by retry; removed or departed speakers are unsubscribed');
     } catch (e) {
         failed++;
-        console.log('❌ client late speaker test: ' + (e && e.stack ? e.stack.split('\n').slice(0, 4).join(' | ') : e));
+        console.log('❌ client late speaker test: ' + (e && e.stack ? e.stack.split('\n').slice(0, 6).join(' | ') : e));
     }
     console.log((failed ? 0 : 1) + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

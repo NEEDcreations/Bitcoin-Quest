@@ -74,16 +74,53 @@
         }).catch(function () {});
     }
 
+    // Legal: Agree tap before every room start or join (server records it).
+    var AGREE_VERSION = 'audio-rooms-phase1-v1';
+    var AGREE_TEXT = "Audio rooms are live. We don't record the audio. Other people in the room can hear you when you speak. Don't record other people.";
+    var AI_INDICATOR_TEXT = 'AI listening: Nacho checks speech for safety';
+    function askAgree(action, roomId) {
+        return new Promise(function (resolve) {
+            var old = document.getElementById('bqAudioAgree');
+            if (old) old.remove();
+            var box = el('div', { id: 'bqAudioAgree', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Audio room notice' });
+            box.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:92vw;width:380px;background:var(--card-bg,#111);color:var(--text,#eee);border:2px solid #f7931a;border-radius:12px;z-index:100001;padding:14px;box-sizing:border-box;';
+            box.appendChild(el('p', {}, AGREE_TEXT));
+            var row = el('div', {});
+            row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+            var no = el('button', { type: 'button', id: 'bqAudioAgreeNo' }, 'Not now');
+            var yes = el('button', { type: 'button', id: 'bqAudioAgreeYes' }, action === 'start' ? 'Agree and start' : 'Agree and join');
+            no.onclick = function () { box.remove(); resolve(false); };
+            yes.onclick = function () {
+                yes.disabled = true;
+                call('audioRoomAgree', { action: action, roomId: roomId || undefined, policyVersion: AGREE_VERSION })
+                    .then(function () { box.remove(); resolve(true); })
+                    .catch(function (e) { box.remove(); toast(errText(e)); resolve(false); });
+            };
+            row.appendChild(no);
+            row.appendChild(yes);
+            box.appendChild(row);
+            document.body.appendChild(box);
+        });
+    }
+
     function promptCreate() {
         var title = window.prompt('Room title (no links or contact details)');
         if (!title) return;
-        call('audioRoomCreate', { title: title }).then(function (r) { return joinRoom(r.roomId); })
+        askAgree('start').then(function (ok) {
+            if (!ok) return null;
+            return call('audioRoomCreate', { title: title });
+        }).then(function (r) { if (r) return joinRoom(r.roomId, true); })
             .catch(function (e) { toast(errText(e)); });
     }
 
     // ---------------------------------------------------------- room
-    function joinRoom(roomId) {
-        return call('audioRoomJoin', { roomId: roomId }).then(function (j) {
+    function joinRoom(roomId, hostStart) {
+        var agreed = hostStart === true ? Promise.resolve(true) : askAgree('join', roomId);
+        return agreed.then(function (ok) {
+            if (!ok) return null;
+            return call('audioRoomJoin', { roomId: roomId });
+        }).then(function (j) {
+            if (!j) return;
             state.roomId = roomId;
             state.role = j.role;
             state.joinToken = j.joinToken;
@@ -109,6 +146,7 @@
         leave.onclick = leaveRoom;
         head.appendChild(leave);
         p.appendChild(head);
+        p.appendChild(el('div', { id: 'bqAudioAiIndicator', role: 'status' }, AI_INDICATOR_TEXT));
         p.appendChild(el('div', { id: 'bqAudioRoleLine' }, ''));
         p.appendChild(el('div', { id: 'bqAudioParticipants' }, ''));
         var controls = el('div', { id: 'bqAudioControls' });

@@ -10918,6 +10918,12 @@ exports.audioRoomMute = functionsV1.runWith(Object.assign({ serviceAccount: runt
 exports.audioRoomRemove = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomRemove') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomRemove);
 exports.audioRoomReact = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomReact);
 exports.audioRoomReport = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomReport);
+exports.audioRoomAgree = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomAgree);
+// Legal retention: excerpts 90 days, ended rooms 30 days, audio-room and group-chat reports 90 days (not legalHold).
+exports.audioRoomRetention = onSchedule({
+    schedule: 'every 24 hours',
+    timeZone: 'UTC',
+}, async function () { return audioRoomFns.retentionSweep(); });
 exports.audioRoomSignal = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomSignal') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomSignal);
 exports.audioRoomSweep = onSchedule({
     schedule: 'every 1 minutes',

@@ -171,6 +171,22 @@ async function main() {
         await assertFails(setDoc(doc(listener, 'reports', 'fake1'), { reporterUid: 'adult2', source: 'audio_room', serverWritten: true, roomId: 'room1' }));
     });
 
+    await check('Legal: safety excerpts are admin-read only; agreements are server-only', async function () {
+        const adm = env.authenticatedContext('adminU', { admin: true }).firestore();
+        await env.withSecurityRulesDisabled(async function (c) {
+            const dd = c.firestore();
+            await setDoc(doc(dd, 'audio_room_safety_excerpts', 'ex1'), { roomId: 'room1', excerpt: 'short', expiresAtMs: 1 });
+            await setDoc(doc(dd, 'audio_room_agreements', 'adult1'), { uid: 'adult1' });
+        });
+        await assertSucceeds(getDoc(doc(adm, 'audio_room_safety_excerpts', 'ex1')));
+        await assertFails(getDoc(doc(adult, 'audio_room_safety_excerpts', 'ex1')));
+        await assertFails(getDocs(collection(listener, 'audio_room_safety_excerpts')));
+        await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'audio_room_safety_excerpts', 'ex1')));
+        await assertFails(setDoc(doc(adm, 'audio_room_safety_excerpts', 'ex2'), { excerpt: 'x' }));
+        await assertFails(getDoc(doc(adult, 'audio_room_agreements', 'adult1')));
+        await assertFails(setDoc(doc(adult, 'audio_room_agreements', 'adult1'), { consumed: false }));
+    });
+
     await env.cleanup();
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

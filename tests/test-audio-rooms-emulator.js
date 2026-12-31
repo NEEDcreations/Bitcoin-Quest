@@ -86,14 +86,14 @@ class HttpsError extends Error {
     constructor(code, message, details) { super(message); this.code = code; this.details = details; }
 }
 
-const handlers = audioRooms.createAudioRoomHandlers({
+const handlers = autoAgree(audioRooms.createAudioRoomHandlers({
     db: db,
     admin: admin,
     HttpsError: HttpsError,
     now: function () { return clock; },
     sfu: mockSfu,
     moderateText: require('../functions/src/moderateText').moderateText,
-});
+}));
 
 function ctx(uid, extra) {
     if (!uid) return {};
@@ -136,6 +136,24 @@ async function paid(uid) {
     await db.collection('premium_entitlements').doc(uid).set({ founders: true });
 }
 
+// Legal: tests agree first unless they pass { noAgree: true }.
+const AGREE_V = 'audio-rooms-phase1-v1';
+async function agreeFor(h, uid, action, roomId) {
+    try { await h.audioRoomAgree({ action: action, roomId: roomId, policyVersion: AGREE_V }, ctx(uid)); } catch (e) { /* the call under test reports the refusal */ }
+}
+function autoAgree(h) {
+    const create = h.audioRoomCreate;
+    const joinFn = h.audioRoomJoin;
+    h.audioRoomCreate = async function (data, context, opts) {
+        if (!(opts && opts.noAgree) && context && context.auth) await agreeFor(h, context.auth.uid, 'start');
+        return create(data, context);
+    };
+    h.audioRoomJoin = async function (data, context, opts) {
+        if (!(opts && opts.noAgree) && context && context.auth) await agreeFor(h, context.auth.uid, 'join', data && data.roomId);
+        return joinFn(data, context);
+    };
+    return h;
+}
 async function makeRoom(host) {
     const r = await handlers.audioRoomCreate({ title: 'Bitcoin basics tonight' }, ctx(host));
     return r.roomId;
@@ -482,13 +500,13 @@ async function main() {
 
 
     // ---------------- follow-up: deletion cleanup, TTL, email alerts ----
-    const mailHandlers = audioRooms.createAudioRoomHandlers({
+    const mailHandlers = autoAgree(audioRooms.createAudioRoomHandlers({
         db: db, admin: admin, HttpsError: HttpsError,
         now: function () { return clock; }, sfu: mockSfu,
         moderateText: require('../functions/src/moderateText').moderateText,
         mailMaxPerHour: 2,
         sendMail: async function (msg) { sentMail.push(msg); },
-    });
+    }));
 
     await test('reactions carry expireAt (TTL field) about 60s ahead', async function () {
         await clearAll();
@@ -571,10 +589,10 @@ async function main() {
         await adults(['hostA', 'anonNamed']);
         const room = await makeRoom('hostA');
         let asked = 0;
-        const guestHandlers = audioRooms.createAudioRoomHandlers({
+        const guestHandlers = autoAgree(audioRooms.createAudioRoomHandlers({
             db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
             isGuest: async function () { asked++; return true; },
-        });
+        }));
         const anonCtx = { auth: { uid: 'anonNamed', token: { firebase: { sign_in_provider: 'anonymous' } } } };
         const j = await guestHandlers.audioRoomJoin({ roomId: room }, anonCtx);
         assert.strictEqual(j.role, 'listener', 'username account on anonymous auth still allowed');
@@ -695,10 +713,10 @@ async function main() {
         await adults(['hostA', 'reporterXYZ9']);
         room = await makeRoom('hostA');
         await join('reporterXYZ9', room);
-        const boom = audioRooms.createAudioRoomHandlers({
+        const boom = autoAgree(audioRooms.createAudioRoomHandlers({
             db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
             sendMail: async function () { throw new Error('smtp down'); },
-        });
+        }));
         const r = await boom.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
         assert.strictEqual(r.reported, true);
     });
@@ -969,10 +987,10 @@ async function main() {
         clock = CUTOVER - 86400000;
         sentMail = [];
         let failNext = true;
-        const flaky = audioRooms.createAudioRoomHandlers({
+        const flaky = autoAgree(audioRooms.createAudioRoomHandlers({
             db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
             sendMail: async function (msg) { if (failNext) { failNext = false; throw new Error('smtp down'); } sentMail.push(msg); },
-        });
+        }));
         await adults(['hostA', 'lisA']);
         room = await makeRoom('hostA');
         await join('lisA', room);
@@ -1039,6 +1057,103 @@ async function main() {
                 assert.strictEqual(await part(room, uid), null, 'no seat joined');
             }
         }
+    });
+
+
+    await test('Legal 2: Agree is required before every create and join, recorded with version and time, fails closed', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA', 'lisB']);
+        await expectFail(handlers.audioRoomCreate({ title: 'No agree room' }, ctx('hostA'), { noAgree: true }), 'agreement_required');
+        await expectFail(handlers.audioRoomAgree({ action: 'start', policyVersion: 'old' }, ctx('hostA')), 'policy_version');
+        const a = await handlers.audioRoomAgree({ action: 'start', policyVersion: AGREE_V }, ctx('hostA'));
+        assert.strictEqual(a.agreed, true);
+        const rec = (await db.collection('audio_room_agreements').doc('hostA').get()).data();
+        assert.strictEqual(rec.policyVersion, AGREE_V);
+        assert.strictEqual(rec.agreedAtMs, clock);
+        const room = await makeRoom('hostA');
+        // host join right after start is covered once
+        const hj = await handlers.audioRoomJoin({ roomId: room }, ctx('hostA'), { noAgree: true });
+        assert.strictEqual(hj.role, 'host');
+        // a start agreement cannot be reused for another start
+        await expectFail(handlers.audioRoomCreate({ title: 'Reuse agree' }, ctx('hostA'), { noAgree: true }), 'agreement_required');
+        // listener must agree for this room
+        await expectFail(handlers.audioRoomJoin({ roomId: room }, ctx('lisA'), { noAgree: true }), 'agreement_required');
+        await handlers.audioRoomAgree({ action: 'join', roomId: room, policyVersion: AGREE_V }, ctx('lisA'));
+        assert.strictEqual((await handlers.audioRoomJoin({ roomId: room }, ctx('lisA'), { noAgree: true })).role, 'listener');
+        // used up: joining again needs a new tap
+        await handlers.audioRoomLeave({ roomId: room }, ctx('lisA'));
+        await expectFail(handlers.audioRoomJoin({ roomId: room }, ctx('lisA'), { noAgree: true }), 'agreement_required');
+        // expired agreement fails closed
+        await handlers.audioRoomAgree({ action: 'join', roomId: room, policyVersion: AGREE_V }, ctx('lisB'));
+        clock += 11 * 60 * 1000;
+        await expectFail(handlers.audioRoomJoin({ roomId: room }, ctx('lisB'), { noAgree: true }), 'agreement_required');
+        // agreement for another room does not count
+        clock -= 11 * 60 * 1000;
+        await handlers.audioRoomAgree({ action: 'join', roomId: 'otherRoom123', policyVersion: AGREE_V }, ctx('lisB'));
+        await expectFail(handlers.audioRoomJoin({ roomId: room }, ctx('lisB'), { noAgree: true }), 'agreement_required');
+        const client = fs.readFileSync(path.join(root, 'audio-rooms.js'), 'utf8');
+        assert.ok(client.indexOf("Audio rooms are live. We don't record the audio. Other people in the room can hear you when you speak. Don't record other people.") !== -1, 'Legal Agree text');
+        assert.ok(client.indexOf('AI listening: Nacho checks speech for safety') !== -1, 'Legal indicator text');
+        assert.ok(client.indexOf("'Agree and join'") !== -1 && client.indexOf("'Not now'") !== -1);
+    });
+
+    await test('Legal 1: safety excerpts kept 90 days and purged by the retention job', async function () {
+        await clearAll();
+        clock = CUTOVER - 86400000;
+        const id = await handlers.storeSafetyExcerpt('roomX', 'x'.repeat(900), clock);
+        const d = (await db.collection('audio_room_safety_excerpts').doc(id).get()).data();
+        assert.strictEqual(d.excerpt.length, 500, 'excerpt kept short');
+        assert.strictEqual(d.expiresAtMs, clock + 90 * 86400000);
+        clock += 89 * 86400000;
+        let r = await handlers.retentionSweep();
+        assert.strictEqual(r.excerpts, 0);
+        clock += 2 * 86400000;
+        r = await handlers.retentionSweep();
+        assert.strictEqual(r.excerpts, 1);
+        assert.strictEqual((await db.collection('audio_room_safety_excerpts').get()).size, 0);
+    });
+
+    await test('Legal 3: ended rooms and participant records deleted 30 days after the room ends', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA', 'hostB']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        const live = await makeRoom('hostB');
+        await handlers.audioRoomEnd({ roomId: room }, ctx('hostA'));
+        clock += 29 * 86400000;
+        let r = await handlers.retentionSweep();
+        assert.strictEqual(r.rooms, 0);
+        assert.ok(await part(room, 'lisA'));
+        clock += 2 * 86400000;
+        r = await handlers.retentionSweep();
+        assert.strictEqual(r.rooms, 1);
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).exists, false);
+        assert.strictEqual(await part(room, 'lisA'), null);
+        assert.strictEqual((await db.collection('audio_rooms').doc(live).get()).exists, true, 'live room kept');
+    });
+
+    await test('Legal 4: audio-room and group-chat reports deleted after 90 days unless legalHold; other reports kept', async function () {
+        await clearAll();
+        clock = CUTOVER - 86400000;
+        const old = clock - 91 * 86400000;
+        const rows = {
+            ar1: { source: 'audio_room', createdAtMs: old },
+            ar2: { source: 'audio_room_speaker', createdAtMs: old, legalHold: true },
+            gc1: { source: 'group_chat', createdAtMs: old },
+            gc2: { source: 'group_chat', createdAtMs: old, legalHold: true },
+            other: { source: 'chat', createdAtMs: old },
+            fresh: { source: 'audio_room', createdAtMs: clock - 10 * 86400000 },
+        };
+        for (const id of Object.keys(rows)) await db.collection('reports').doc(id).set(rows[id]);
+        const r = await handlers.retentionSweep();
+        assert.strictEqual(r.reports, 2);
+        assert.strictEqual(r.reportsHeld, 2);
+        const left = (await db.collection('reports').get()).docs.map(function (d) { return d.id; }).sort();
+        assert.deepStrictEqual(left, ['ar2', 'fresh', 'gc2', 'other']);
     });
 
     await test('no network calls were made', async function () {
