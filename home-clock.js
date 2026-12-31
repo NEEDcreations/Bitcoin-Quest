@@ -216,9 +216,14 @@
                 !doc.documentElement.classList.contains('bq-rails-off') &&
                 !(home && home.classList.contains('bq-rails-off'));
             if (rails) {
-                // Top of the right rail: the fixed Invite pill sits over the lower part
-                // of the rail, so the block height, clocks, countdowns and link start clear of it.
-                if (right.firstElementChild !== card) right.insertBefore(card, right.firstElementChild);
+                // While the fixed Invite pill is showing (signed in), put the Bitcoin card at
+                // the top of the right rail so the block height, clocks, countdowns and link
+                // start clear of the pill. Otherwise keep the original order, above the ad.
+                if (inviteBox()) {
+                    if (right.firstElementChild !== card) right.insertBefore(card, right.firstElementChild);
+                } else if (card.parentNode !== right || card.nextElementSibling !== (railAnchor && railAnchor.parentNode === right ? railAnchor : null)) {
+                    right.insertBefore(card, railAnchor && railAnchor.parentNode === right ? railAnchor : null);
+                }
 
                 card.classList.remove('bqc-center');
             } else {
@@ -273,6 +278,11 @@
             if (ic) fitObs.observe(ic, { attributes: true, attributeFilter: ['data-state', 'data-show', 'style', 'hidden'] });
             var gp = doc.getElementById('inviteGuestPill');
             if (gp) fitObs.observe(gp, { attributes: true, attributeFilter: ['hidden', 'style'] });
+            // Sign-in shows the pill; re-place the Bitcoin card when it appears or goes away.
+            var placeObs = new root.MutationObserver(function () { root.requestAnimationFrame(place); });
+            if (ic) placeObs.observe(ic, { attributes: true, attributeFilter: ['data-state', 'data-show', 'style', 'hidden'] });
+            if (gp) placeObs.observe(gp, { attributes: true, attributeFilter: ['hidden', 'style'] });
+            placeObs.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
             fitObs.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
             if (right) fitObs.observe(right, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-active'] });
         }
