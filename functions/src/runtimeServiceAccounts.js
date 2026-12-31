@@ -28,6 +28,9 @@
 //              (bitcoin-education-archive-killswitch-exports). No IAM
 //              condition: the backups bucket cannot take a prefix grant.
 //              objectAdmin is never used.
+//   telegramMedia -> roles/storage.objectCreator and roles/storage.objectViewer
+//              on the dedicated private Telegram media bucket only
+//              (TELEGRAM_MEDIA_BUCKET or <project>-telegram-media).
 //   killSwitchExport -> custom role projects/$PROJECT/roles/killSwitchExport
 //              with only datastore.databases.export and
 //              datastore.operations.get (cannot import over live data).
@@ -65,7 +68,7 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     deleteAccount: { id: 'fn-delete-account', extra: ['auth', 'storage'] },
     flushTelegramMirror: { id: 'fn-flush-telegram-mirror', extra: [] },
     getFaucetStats: { id: 'fn-get-faucet-stats', extra: [] },
-    handleTelegramWebhook: { id: 'fn-handle-telegram-webhook', extra: [] },
+    handleTelegramWebhook: { id: 'fn-handle-telegram-webhook', extra: ['telegramMedia'] },
     investigateUsers: { id: 'fn-investigate-users', extra: ['auth'] },
     onAnnouncementsTelegram: { id: 'fn-on-announcements-telegram', extra: [] },
     onAnnouncementsTelegramDeleted: { id: 'fn-on-ann-tg-deleted', extra: [] },
@@ -155,6 +158,7 @@ const EXTRA_ROLES = Object.freeze({
     fcm: 'roles/firebasecloudmessaging.admin',
     storage: 'roles/storage.objectAdmin',
     backups: 'roles/storage.objectCreator+objectViewer',
+    telegramMedia: 'roles/storage.objectCreator+objectViewer',
     killSwitchExport: 'projects/' + (process.env.GCLOUD_PROJECT || process.env.GCP_PROJECT || 'bitcoin-education-archive') + '/roles/killSwitchExport',
 });
 

@@ -22,7 +22,6 @@ var seedGuard = seedGuardMod;
 const TG_API = 'https://api.telegram.org/bot';
 const SCOPES = 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/devstorage.read_write';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
-const STORAGE_BUCKET = 'bitcoin-education-archive.firebasestorage.app';
 
 // In-memory token cache
 var _accessToken = null;
@@ -60,29 +59,60 @@ async function getAccessToken(env) {
   return null;
 }
 
-// Upload image bytes to Firebase Storage and return a permanent public download URL
-async function uploadImageToStorage(env, imgBuf, mimeType, fileName) {
+// Upload image bytes to the dedicated private Telegram media bucket.
+// The Cloud Function serves the file only while its chat message is visible.
+async function uploadImageToStorage(env, imgBuf, mimeType, fileName, chatId, messageId) {
   var token = await getAccessToken(env);
   if (!token) return null;
-  var objectPath = encodeURIComponent('chat-images/tg/' + fileName);
-  var uploadUrl = 'https://storage.googleapis.com/upload/storage/v1/b/' + STORAGE_BUCKET + '/o?uploadType=media&name=' + encodeURIComponent('chat-images/tg/' + fileName);
+  var projectId = env.FIREBASE_PROJECT_ID || 'bitcoin-education-archive';
+  var mediaBucket = String(env.TELEGRAM_MEDIA_BUCKET || '').trim() || (projectId + '-telegram-media');
+  if (!/^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/.test(mediaBucket)
+      || mediaBucket.endsWith('.firebasestorage.app') || mediaBucket.endsWith('.appspot.com')
+      || /-backups(-use1)?$/.test(mediaBucket) || mediaBucket.endsWith('-killswitch-exports')) {
+    console.error('[Storage] Refusing a bucket that is not a dedicated Telegram media bucket');
+    return null;
+  }
+  var allowedExt = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+  var safeExt = allowedExt[mimeType];
+  if (!safeExt) {
+    console.error('[Storage] Unsupported media type');
+    return null;
+  }
+  var safeName = 'w_' + crypto.randomUUID() + '.' + safeExt;
+  var objectPath = 'chat-images/tg/' + safeName;
+  var mediaToken = crypto.randomUUID();
+  var docId = 'tg_' + String(chatId).replace(/[^A-Za-z0-9_-]/g, '') + '_' + String(messageId).replace(/[^0-9]/g, '');
+  var metadata = JSON.stringify({
+    name: objectPath,
+    contentType: mimeType,
+    metadata: { telegramMediaToken: mediaToken, telegramDocId: docId }
+  });
+  var boundary = 'tgmedia' + crypto.randomUUID().replace(/-/g, '');
+  var enc = new TextEncoder();
+  var head = enc.encode('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + metadata
+    + '\r\n--' + boundary + '\r\nContent-Type: ' + mimeType + '\r\n\r\n');
+  var tail = enc.encode('\r\n--' + boundary + '--\r\n');
+  var bytes = new Uint8Array(imgBuf);
+  var body = new Uint8Array(head.length + bytes.length + tail.length);
+  body.set(head, 0);
+  body.set(bytes, head.length);
+  body.set(tail, head.length + bytes.length);
+
+  var uploadUrl = 'https://storage.googleapis.com/upload/storage/v1/b/' + mediaBucket + '/o?uploadType=multipart&ifGenerationMatch=0';
   var resp = await fetch(uploadUrl, {
     method: 'POST',
     headers: {
       'Authorization': 'Bearer ' + token,
-      'Content-Type': mimeType
+      'Content-Type': 'multipart/related; boundary=' + boundary
     },
-    body: imgBuf
+    body: body
   });
   if (!resp.ok) {
-    console.error('[Storage] Upload failed:', resp.status, await resp.text());
+    console.error('[Storage] Upload failed:', resp.status);
     return null;
   }
-  var obj = await resp.json();
-  // Make object publicly readable via IAM uniform access or return token-based URL
-  // Firebase Storage download URL format:
-  var encodedName = encodeURIComponent('chat-images/tg/' + fileName);
-  return 'https://firebasestorage.googleapis.com/v0/b/' + STORAGE_BUCKET + '/o/' + encodedName + '?alt=media';
+  await resp.json();
+  return 'https://us-central1-' + projectId + '.cloudfunctions.net/handleTelegramWebhook/media/' + safeName + '?t=' + mediaToken;
 }
 
 async function signJWT(header, payload, pemKey) {
@@ -134,12 +164,19 @@ function b64url(input) {
 }
 
 // ---- Firestore Admin Write ----
-async function writeToFirestore(env, doc) {
+async function writeToFirestore(env, doc, chatId) {
   var token = await getAccessToken(env);
   if (!token) { console.error('No access token'); return false; }
 
   var projectId = env.FIREBASE_PROJECT_ID || 'bitcoin-education-archive';
-  var url = 'https://firestore.googleapis.com/v1/projects/' + projectId + '/databases/(default)/documents/global_chat';
+  var base = 'https://firestore.googleapis.com/v1/projects/' + projectId + '/databases/(default)/documents/global_chat';
+  var docId = '';
+  if (chatId != null && doc.fields && doc.fields.tgMsgId) {
+    var cleanChat = String(chatId).replace(/[^A-Za-z0-9_-]/g, '');
+    var cleanMsg = String(doc.fields.tgMsgId.integerValue || '').replace(/[^0-9]/g, '');
+    if (cleanChat && cleanMsg) docId = 'tg_' + cleanChat + '_' + cleanMsg;
+  }
+  var url = base + (docId ? '?documentId=' + encodeURIComponent(docId) : '');
 
   var resp = await fetch(url, {
     method: 'POST',
@@ -150,9 +187,15 @@ async function writeToFirestore(env, doc) {
     body: JSON.stringify(doc)
   });
 
+  if (resp.status === 409 && docId) {
+    // A redelivery or the Cloud Function already wrote this Telegram message.
+    var existing = await readFirestoreDoc(env, 'global_chat/' + docId);
+    if (existing && existing.fields && existing.fields.source && existing.fields.source.stringValue === 'telegram') return true;
+    console.error('[Bridge] Firestore write failed: document id occupied or unreadable');
+    return false;
+  }
   if (!resp.ok) {
-    var err = await resp.text();
-    console.error('Firestore write failed (' + resp.status + '):', err);
+    console.error('[Bridge] Firestore write failed (' + resp.status + ')');
     return false;
   }
   return true;
@@ -328,9 +371,93 @@ export default {
   }
 };
 
+// ---- Inbound Worker fallback: bounded downloads and basic limits ----
+var WORKER_MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+var WORKER_RATE_WINDOW_MS = 10 * 60 * 1000;
+var _workerRate = { window: -1, total: 0, senders: new Map() };
+
+// Per-isolate limit for the fallback Worker. The Cloud Function uses shared
+// Firestore counters.
+function workerRateAllowed(update) {
+  var win = Math.floor(Date.now() / WORKER_RATE_WINDOW_MS);
+  if (_workerRate.window !== win) _workerRate = { window: win, total: 0, senders: new Map() };
+  var m = update.message || update.channel_post || {};
+  var key = update.channel_post ? 'broadcast'
+    : (m.sender_chat && m.sender_chat.id != null ? 'chat_' + m.sender_chat.id
+      : (m.from && m.from.id != null ? 'user_' + m.from.id : 'unknown'));
+  var count = _workerRate.senders.get(key) || 0;
+  if (count >= 20 || _workerRate.total >= 300) return false;
+  _workerRate.senders.set(key, count + 1);
+  _workerRate.total++;
+  return true;
+}
+
+async function cancelWorkerBody(resp) {
+  try { if (resp && resp.body && typeof resp.body.cancel === 'function') await resp.body.cancel(); } catch (e) { /* ignore */ }
+}
+
+// Returns null for an oversized or non-streamed file; never buffers past 10 MB.
+async function readWorkerMedia(resp, fileInfo) {
+  if (Number(fileInfo && fileInfo.result && fileInfo.result.file_size || 0) > WORKER_MAX_IMAGE_BYTES
+      || Number(resp.headers && resp.headers.get('content-length') || 0) > WORKER_MAX_IMAGE_BYTES) {
+    await cancelWorkerBody(resp);
+    console.warn('[Bridge] Media dropped: file too big');
+    return null;
+  }
+  if (!resp.body || typeof resp.body.getReader !== 'function') {
+    await cancelWorkerBody(resp);
+    console.warn('[Bridge] Media dropped: download is not a stream');
+    return null;
+  }
+  var reader = resp.body.getReader();
+  var chunks = [];
+  var total = 0;
+  while (true) {
+    var step = await reader.read();
+    if (step.done) break;
+    var chunk = new Uint8Array(step.value);
+    total += chunk.length;
+    if (total > WORKER_MAX_IMAGE_BYTES) {
+      try { await reader.cancel(); } catch (e) { /* ignore */ }
+      console.warn('[Bridge] Media dropped: file too big');
+      return null;
+    }
+    chunks.push(chunk);
+  }
+  var out = new Uint8Array(total);
+  var offset = 0;
+  for (var i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset);
+    offset += chunks[i].length;
+  }
+  return out.buffer;
+}
+
+async function workerInboundWrite(env, doc, chatId, kind) {
+  var ok = false;
+  try {
+    ok = await writeToFirestore(env, doc, chatId);
+  } catch (e) {
+    console.error('[Bridge] ' + kind + ' Firestore write threw an error');
+  }
+  if (!ok) {
+    console.error('[Bridge] ' + kind + ' was not written to Global Chat; asking Telegram to retry');
+    return new Response('Retry', { status: 500 });
+  }
+  return new Response('OK');
+}
+
 // ---- Telegram → Firestore ----
 async function handleTelegramWebhook(request, env) {
+  if (env.TG_BRIDGE_DISABLED === 'true') {
+    console.log('[Bridge] Inbound Telegram bridge disabled');
+    return new Response('OK');
+  }
   var update = await request.json();
+  if ((update.message || update.channel_post) && !workerRateAllowed(update)) {
+    console.warn('[Bridge] Inbound Telegram update rate limited');
+    return new Response('OK');
+  }
 
   // Handle channel posts from broadcast channel (one-way)
   if (update.channel_post) {
@@ -392,17 +519,22 @@ async function handleTelegramWebhook(request, env) {
     // Use the largest available photo for best quality
     var photo = msg.photo[msg.photo.length - 1];
     var fileInfo = await tgApi(env.TG_BOT_TOKEN, 'getFile', { file_id: photo.file_id });
+    if (fileInfo && fileInfo.ok && (Number(photo.file_size || 0) > WORKER_MAX_IMAGE_BYTES || Number((fileInfo.result && fileInfo.result.file_size) || 0) > WORKER_MAX_IMAGE_BYTES)) {
+      console.warn('[Bridge] Media dropped before download: file too big');
+      fileInfo = { ok: false };
+    }
     if (fileInfo.ok) {
       var tmpUrl = 'https://api.telegram.org/file/bot' + env.TG_BOT_TOKEN + '/' + fileInfo.result.file_path;
       // Upload to Firebase Storage for a permanent, public URL (no expiry, no token leak)
       try {
         var imgResp = await fetch(tmpUrl);
         if (imgResp.ok) {
-          var imgBuf = await imgResp.arrayBuffer();
+          var imgBuf = await readWorkerMedia(imgResp, fileInfo);
+          if (!imgBuf) throw new Error('Media dropped before upload');
           var ext = (fileInfo.result.file_path || '').split('.').pop().toLowerCase() || 'jpg';
           var mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
           var fileName = Date.now() + '_' + photo.file_id.slice(-8) + '.' + ext;
-          var storageUrl = await uploadImageToStorage(env, imgBuf, mime, fileName);
+          var storageUrl = await uploadImageToStorage(env, imgBuf, mime, fileName, msg.chat && msg.chat.id, msg.message_id);
           if (storageUrl) {
             imageUrl = storageUrl;
           } else {
@@ -418,16 +550,21 @@ async function handleTelegramWebhook(request, env) {
 
   if (msg.animation) {
     var fileInfo2 = await tgApi(env.TG_BOT_TOKEN, 'getFile', { file_id: msg.animation.file_id });
+    if (fileInfo2 && fileInfo2.ok && (Number(msg.animation.file_size || 0) > WORKER_MAX_IMAGE_BYTES || Number((fileInfo2.result && fileInfo2.result.file_size) || 0) > WORKER_MAX_IMAGE_BYTES)) {
+      console.warn('[Bridge] Media dropped before download: file too big');
+      fileInfo2 = { ok: false };
+    }
     if (fileInfo2.ok) {
       // Upload GIF to Storage too
       try {
         var gifResp = await fetch('https://api.telegram.org/file/bot' + env.TG_BOT_TOKEN + '/' + fileInfo2.result.file_path);
         if (gifResp.ok) {
-          var gifBuf = await gifResp.arrayBuffer();
+          var gifBuf = await readWorkerMedia(gifResp, fileInfo2);
+          if (!gifBuf) throw new Error('Media dropped before upload');
           var gifExt = (fileInfo2.result.file_path || '').split('.').pop().toLowerCase() || 'mp4';
           var gifMime = gifExt === 'gif' ? 'image/gif' : 'video/mp4';
           var gifFileName = Date.now() + '_anim_' + msg.animation.file_id.slice(-8) + '.' + gifExt;
-          var gifStorageUrl = await uploadImageToStorage(env, gifBuf, gifMime, gifFileName);
+          var gifStorageUrl = await uploadImageToStorage(env, gifBuf, gifMime, gifFileName, msg.chat && msg.chat.id, msg.message_id);
           if (gifStorageUrl) gifUrl = gifStorageUrl;
         }
       } catch(e) {
@@ -441,6 +578,10 @@ async function handleTelegramWebhook(request, env) {
       text = '(sticker: ' + (msg.sticker.emoji || '🎭') + ')';
     } else {
       var fi = await tgApi(env.TG_BOT_TOKEN, 'getFile', { file_id: msg.sticker.file_id });
+      if (fi && fi.ok && (Number(msg.sticker.file_size || 0) > WORKER_MAX_IMAGE_BYTES || Number((fi.result && fi.result.file_size) || 0) > WORKER_MAX_IMAGE_BYTES)) {
+        console.warn('[Bridge] Media dropped before download: file too big');
+        fi = { ok: false };
+      }
       // [SECURITY FIX] Download sticker server-side → upload to Storage.
       // Previously stored api.telegram.org/file/bot<TOKEN>/... in Firestore,
       // exposing the bot token to every global-chat reader.
@@ -448,11 +589,12 @@ async function handleTelegramWebhook(request, env) {
         try {
           var stickerResp = await fetch('https://api.telegram.org/file/bot' + env.TG_BOT_TOKEN + '/' + fi.result.file_path);
           if (stickerResp.ok) {
-            var stickerBuf = await stickerResp.arrayBuffer();
+            var stickerBuf = await readWorkerMedia(stickerResp, fi);
+            if (!stickerBuf) throw new Error('Media dropped before upload');
             var stickerExt = (fi.result.file_path || '').split('.').pop().toLowerCase() || 'webp';
             var stickerMime = stickerExt === 'png' ? 'image/png' : 'image/webp';
             var stickerName = Date.now() + '_sticker_' + msg.sticker.file_id.slice(-8) + '.' + stickerExt;
-            var stickerStorageUrl = await uploadImageToStorage(env, stickerBuf, stickerMime, stickerName);
+            var stickerStorageUrl = await uploadImageToStorage(env, stickerBuf, stickerMime, stickerName, msg.chat && msg.chat.id, msg.message_id);
             if (stickerStorageUrl) imageUrl = stickerStorageUrl;
           }
         } catch(e) {
@@ -515,8 +657,7 @@ async function handleTelegramWebhook(request, env) {
     return new Response('OK');
   }
 
-  await writeToFirestore(env, firestoreDoc);
-  return new Response('OK');
+  return workerInboundWrite(env, firestoreDoc, msg.chat ? msg.chat.id : null, 'group message');
 }
 
 // ---- Broadcast Channel → Firestore (one-way) ----
@@ -528,10 +669,15 @@ async function handleBroadcastPost(post, env) {
 
   var text = post.text || post.caption || '';
   var imageUrl = null;
+  if (seedGuard.hasSeedPhrase(text)) return new Response('OK');
 
   if (post.photo && post.photo.length > 0) {
     var photo = post.photo[post.photo.length - 1];
     var fileInfo = await tgApi(env.TG_BOT_TOKEN, 'getFile', { file_id: photo.file_id });
+    if (fileInfo && fileInfo.ok && (Number(photo.file_size || 0) > WORKER_MAX_IMAGE_BYTES || Number((fileInfo.result && fileInfo.result.file_size) || 0) > WORKER_MAX_IMAGE_BYTES)) {
+      console.warn('[Bridge] Media dropped before download: file too big');
+      fileInfo = { ok: false };
+    }
     // [SECURITY FIX] Download broadcast photo server-side → upload to Storage.
     // Previously stored api.telegram.org/file/bot<TOKEN>/... in Firestore,
     // exposing the bot token to every global-chat reader.
@@ -539,10 +685,11 @@ async function handleBroadcastPost(post, env) {
       try {
         var bcResp = await fetch('https://api.telegram.org/file/bot' + env.TG_BOT_TOKEN + '/' + fileInfo.result.file_path);
         if (bcResp.ok) {
-          var bcBuf = await bcResp.arrayBuffer();
+          var bcBuf = await readWorkerMedia(bcResp, fileInfo);
+          if (!bcBuf) throw new Error('Media dropped before upload');
           var bcExt = (fileInfo.result.file_path || '').split('.').pop().toLowerCase() || 'jpg';
           var bcName = Date.now() + '_bc_' + photo.file_id.slice(-8) + '.' + bcExt;
-          var bcStorageUrl = await uploadImageToStorage(env, bcBuf, 'image/jpeg', bcName);
+          var bcStorageUrl = await uploadImageToStorage(env, bcBuf, 'image/jpeg', bcName, post.chat && post.chat.id, post.message_id);
           if (bcStorageUrl) imageUrl = bcStorageUrl;
         }
       } catch(e) {
@@ -567,8 +714,7 @@ async function handleBroadcastPost(post, env) {
 
   if (imageUrl) firestoreDoc.fields.imageUrl = { stringValue: imageUrl };
 
-  await writeToFirestore(env, firestoreDoc);
-  return new Response('OK');
+  return workerInboundWrite(env, firestoreDoc, post.chat.id, 'broadcast message');
 }
 
 // ---- Firestore → Telegram (called from app) ----

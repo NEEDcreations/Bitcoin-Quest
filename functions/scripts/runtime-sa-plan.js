@@ -14,6 +14,7 @@
 // deploying that same batch by name (never deploy-all).
 const path = require('path');
 const { RUNTIME_SERVICE_ACCOUNTS, EXTRA_ROLES } = require('../src/runtimeServiceAccounts');
+const { telegramMediaBucket } = require('../src/telegramMediaBucket');
 
 const LIVE_PROJECT = 'bitcoin-education-archive';
 
@@ -48,6 +49,7 @@ const DEFAULT_BUCKET = process.env.BQ_DEFAULT_BUCKET || 'bitcoin-education-archi
 const BACKUP_BUCKET = process.env.BQ_BACKUP_BUCKET || (PROJECT + '-backups');
 const SNAPSHOT_BUCKET = process.env.BQ_KILLSWITCH_EXPORT_BUCKET || 'bitcoin-education-archive-killswitch-exports';
 // Set BQ_DEPLOYER_SA to the deploy identity's email when printing commands.
+const TELEGRAM_MEDIA_BUCKET = telegramMediaBucket(PROJECT, process.env.TELEGRAM_MEDIA_BUCKET);
 const DEPLOYER = process.env.BQ_DEPLOYER_SA || '<deployer-sa-email>';
 const NEVER_DEPLOY = ['adminApproveFactionPayout'];
 
@@ -97,7 +99,7 @@ function buildPlan(endpoints) {
         if (!ep) throw new Error('manifest function is not exported: ' + name);
         const email = entry.id + '@' + PROJECT + '.iam.gserviceaccount.com';
         const projectRoles = ['roles/datastore.user'];
-        entry.extra.forEach(function (x) { if (x !== 'storage' && x !== 'backups') projectRoles.push(EXTRA_ROLES[x]); });
+        entry.extra.forEach(function (x) { if (x !== 'storage' && x !== 'backups' && x !== 'telegramMedia') projectRoles.push(EXTRA_ROLES[x]); });
         if (ep.gen === 2 && ep.trigger === 'event') projectRoles.push('roles/eventarc.eventReceiver');
         fns[name] = {
             id: entry.id,
@@ -108,6 +110,10 @@ function buildPlan(endpoints) {
             projectRoles: projectRoles,
             bucketRoles: [].concat(
                 entry.extra.indexOf('storage') !== -1 ? [{ bucket: DEFAULT_BUCKET, role: EXTRA_ROLES.storage }] : [],
+                entry.extra.indexOf('telegramMedia') !== -1 ? [
+                    { bucket: TELEGRAM_MEDIA_BUCKET, role: 'roles/storage.objectCreator' },
+                    { bucket: TELEGRAM_MEDIA_BUCKET, role: 'roles/storage.objectViewer' },
+                ] : [],
                 entry.extra.indexOf('backups') !== -1 ? [
                     { bucket: SNAPSHOT_BUCKET, role: 'roles/storage.objectCreator' },
                     { bucket: SNAPSHOT_BUCKET, role: 'roles/storage.objectViewer' },
