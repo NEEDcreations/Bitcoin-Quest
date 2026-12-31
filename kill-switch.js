@@ -1,9 +1,3 @@
-// Bitcoin Quest kill switch. Everyone downloads this small file.
-// It only reads config/killSwitch (public) and shows a calm maintenance
-// page when the app is offline. It grants nothing: the server still
-// blocks payouts and writes. A Firestore read error FAILS OPEN so a
-// backend hiccup cannot brick the app. Admins keep using the app and
-// can open Admin tools to turn it back on.
 (function () {
     var DOC_PATH = 'config/killSwitch';
     var OVERLAY_ID = 'bqKillSwitchOverlay';
