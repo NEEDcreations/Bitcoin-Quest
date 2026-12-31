@@ -696,6 +696,66 @@ window._chatAllMsgs = [];
 window._chatShowCount = 0;
 
 function renderChatMessages(msgs) {
+    // Phil (Dec 30, 7:15 PM ET): Kids accounts do not see Telegram-mirrored images.
+    // Same flags as kids-account.js, plus the classroom and family-seat flags that
+    // ranking.js treats as minor accounts. The profile cache leaves these flags out,
+    // so a signed-in viewer stays "unknown" (images hidden) until their own users
+    // doc has been read once.
+    if (!window._gcKidsProfile) window._gcKidsProfile = { uid: null, doc: null, loading: false, failed: false };
+    function _gcKidsFlags(u) {
+        if (!u || typeof u !== 'object') return false;
+        var bools = ['isMinor', 'under13', 'kids', 'isKids', 'kidsMode', 'classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat'];
+        for (var b = 0; b < bools.length; b++) if (u[bools[b]] === true) return true;
+        var bands = ['under13', 'minor', 'child', 'kids', 'kid'];
+        if (bands.indexOf(String(u.ageBand || u.age_band || '').toLowerCase()) !== -1) return true;
+        var labels = ['kids', 'kid', 'child', 'family-child', 'minor', 'classroom', 'student', 'school'];
+        if (labels.indexOf(String(u.accountType || u.planType || u.plan || u.role || u.mode || '').toLowerCase()) !== -1) return true;
+        return false;
+    }
+    function _gcLoadKidsProfile(uid) {
+        if (window._gcKidsProfile.loading || typeof db === 'undefined' || !db) return;
+        window._gcKidsProfile.loading = true;
+        var done = function(doc, failed) {
+            window._gcKidsProfile = { uid: uid, doc: doc, loading: false, failed: !!failed };
+            if (window._chatAllMsgs && window._chatAllMsgs.length) {
+                try { renderChatMessages(window._chatAllMsgs); } catch (e) {}
+            }
+        };
+        try {
+            db.collection('users').doc(uid).get().then(function(snap) {
+                done(snap && snap.exists ? (snap.data() || {}) : {}, false);
+            }, function() { done(null, true); });
+        } catch (e) { done(null, true); }
+    }
+    // True when Telegram images must be hidden for this viewer.
+    function gcHideTelegramImages() {
+        var au = null;
+        try { au = (typeof auth !== 'undefined' && auth && auth.currentUser) || null; } catch (e) { au = null; }
+        var cu = (typeof currentUser !== 'undefined' && currentUser) ? currentUser : null;
+        if (_gcKidsFlags(cu)) return true;
+        if (!au || !au.uid) return false; // signed-out visitor, not a Kids account
+        if (window._gcKidsProfile.uid === au.uid) {
+            if (window._gcKidsProfile.failed) return true; // could not check: keep hidden
+            return _gcKidsFlags(window._gcKidsProfile.doc);
+        }
+        if (cu && cu.uid === au.uid && cu._isLocal === true) return false; // no profile doc yet
+        if (!_gcChatHasTelegramImages) return false; // nothing to hide, so no profile read
+        _gcLoadKidsProfile(au.uid);
+        return true;
+    }
+    function gcIsTelegramMessage(m) {
+        if (!m) return false;
+        if (m.source === 'telegram') return true;
+        if (typeof m.uid === 'string' && m.uid.indexOf('tg_') === 0) return true;
+        var url = String(m.imageUrl || m.gifUrl || '');
+        return url.indexOf('/handleTelegramWebhook/media/') !== -1;
+    }
+    var GC_TG_IMAGE_HIDDEN_HTML = '<div class="notranslate" translate="no" data-tg-image-hidden="1" style="color:var(--text-faint);font-size:0.75rem;font-style:italic;margin-top:2px;">Image hidden on Kids accounts</div>';
+    // Drop direct image links so formatChatText cannot turn a Telegram caption into an image.
+    function gcStripInlineImages(text) {
+        return String(text || '').replace(/https?:\/\/[^\s<]+\.(?:gif|png|jpg|jpeg|webp)(?:\?[^\s<]*)?/gi, '[image link]');
+    }
+
     var el = document.getElementById('globalChatMessages');
     if (!el) return;
     gcBindActions(el);
@@ -737,8 +797,13 @@ function renderChatMessages(msgs) {
     }
 
     var lastDate = '';
+    var _gcChatHasTelegramImages = visibleMsgs.some(function(vm) {
+        return !!vm && !!(vm.imageUrl || vm.gifUrl || vm.isGif || IMG_REGEX.test(String(vm.text || '') + ' ' + String(vm.caption || ''))) && gcIsTelegramMessage(vm);
+    });
+    var hideTgImages = gcHideTelegramImages();
     for (var i = 0; i < visibleMsgs.length; i++) {
         var m = visibleMsgs[i];
+        var hideThisTgImage = hideTgImages && gcIsTelegramMessage(m);
         var isMe = m.uid === myUid;
         var isDeleted = m.deleted === true || m.uid === 'deleted';
         var dateStr = m.ts ? (m.ts.toDate ? m.ts.toDate() : new Date(m.ts)).toLocaleDateString() : '';
@@ -808,9 +873,15 @@ function renderChatMessages(msgs) {
             html += '<span class="notranslate" translate="no" style="color:var(--text-muted);">' + esc(_gcSeedMask(m.replyToText||'').substring(0,80)) + (m.replyToText && m.replyToText.length > 80 ? '…' : '') + '</span>';
             html += '</div>';
         }
-        if (m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
+        if (hideThisTgImage && m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
+            if (m.caption) html += '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(gcStripInlineImages(_gcSeedMask(m.caption))), m.mentionUid) + '</div>';
+            html += GC_TG_IMAGE_HIDDEN_HTML;
+        } else if (m.isGif && m.text && (IMG_REGEX.test(m.text) || /^data:image\/(jpeg|jpg|png|gif|webp);base64,/.test(m.text))) {
             html += '<img src="' + esc(m.text) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy">';
             if (m.caption) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-top:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-top:4px;">' + formatChatText(esc(_gcSeedMask(m.caption)), m.mentionUid) + '</div>';
+        } else if (hideThisTgImage && (m.imageUrl || m.gifUrl)) {
+            if (m.text) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-bottom:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(gcStripInlineImages(m.text)), m.mentionUid) + '</div>';
+            html += GC_TG_IMAGE_HIDDEN_HTML;
         } else if (m.imageUrl || m.gifUrl) {
             var mediaSrc = m.imageUrl || m.gifUrl;
             if (m.text) html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('margin-bottom:4px;') : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;margin-bottom:4px;">' + formatChatText(esc(m.text), m.mentionUid) + '</div>';
@@ -821,7 +892,7 @@ function renderChatMessages(msgs) {
                 html += '<img src="' + esc(mediaSrc) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\'">';
             };
         } else {
-            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
+            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(hideThisTgImage ? gcStripInlineImages(_gcSeedMask(m.text || '')) : _gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
         }
         var reactions = m.reactions || {};
         var hasReactions = Object.keys(reactions).length > 0;
