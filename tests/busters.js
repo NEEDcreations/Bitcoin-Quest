@@ -1,3 +1,4 @@
+// Cache-buster pin. Buddy DM banner and Quest pill (Dec 30, 2026): SW btc-archive-v2943. bundle.min.js (messaging.js) is 20261230_v2943; bitcoin-buddy.js stays 20261230_v2942.
 // Cache-buster pin. Server-side Buddy welcome (Dec 30, 2026): SW btc-archive-v2942. bitcoin-buddy.js is 20261230_v2942; bundle.min.js stays 20261230_v2921 (bundle unchanged).
 // Cache-buster pin. Combined Jan 3 launch merged with gh-pages (Dec 30, 2026): SW btc-archive-v2921.
 // Cache-buster pin. Release B (Dec 24, 2026): SW btc-archive-v2897 (v2887 is release A). bundle.min.js, beats.js, features.registry.js, gifting.js, nacho-qa.js, quests.js, ranking.js and timechain-tv.js are 20261224_v2897.

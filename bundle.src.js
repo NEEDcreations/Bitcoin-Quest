@@ -18067,7 +18067,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
                 safetyBanner.style.background = 'rgba(34,197,94,0.08)';
                 safetyBanner.style.borderColor = 'rgba(34,197,94,0.2)';
                 safetyBanner.style.color = '#22c55e';
-                safetyBanner.innerHTML = '🦌 <strong>Nacho is in this chat!</strong> Ask any Bitcoin question and Nacho will jump in. Teachers can add context to help learners.';
+                safetyBanner.innerHTML = '🦌 <strong>Nacho says:</strong> Share your Bitcoin questions and ideas!';
             }
         }
     }).catch(function() {});

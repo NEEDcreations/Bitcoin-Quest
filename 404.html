@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261230_v2921" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20261230_v2943" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -1077,6 +1077,13 @@
         body:has(#lb.open) #inviteGuestPill {
             visibility: hidden;
             pointer-events: none;
+        }
+        /* Phones: the floating Quest pill must not cover an open buddy DM. */
+        @media (max-width: 900px) {
+            body:has(#dmWindow > div > div[style*="background: rgba(34, 197, 94, 0.08)"]) #nachoQuestPill {
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
         }
         .home-credits { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 16px; padding: 24px 30px; margin-bottom: 40px; text-align: left; }
         .home-credits p { color: var(--text-dim); font-size: 1rem; margin-bottom: 8px; line-height: 1.6; }
@@ -3109,7 +3116,7 @@
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
     <script src="/ranking.js?v=20261230_v2907" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/bundle.min.js?v=20261230_v2921" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20261230_v2943" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
     <script src="/features.registry.js?v=20261230_v2902" defer></script>
