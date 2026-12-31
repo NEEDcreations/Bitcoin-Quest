@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   deploy:
     # Preserve the newer launch candidate on staging during the live Nook hotfix.
-    if: "${{ github.event_name != 'push' || (!contains(github.event.head_commit.message, 'NEEDcreations/release/hotfix-nook-inventory-1231') && !contains(github.event.head_commit.message, 'NEEDcreations/release/fix-staging-workflow-1231')) }}"
+    if: "${{ github.event_name != 'push' || (!contains(github.event.head_commit.message, 'NEEDcreations/release/hotfix-nook-inventory-1231') && !contains(github.event.head_commit.message, 'NEEDcreations/release/fix-staging-workflow-1231') && !contains(github.event.head_commit.message, 'NEEDcreations/release/hotfix-patch-notes-1231')) }}"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
