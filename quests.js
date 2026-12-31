@@ -4377,7 +4377,7 @@ function _renderNookSubTabs() {
 
     var subTabBar = '<div style="display:flex;gap:6px;margin-bottom:16px;">' +
         ['shop','inventory','history'].map(function(st) {
-            var labels = { shop:'🛒 Shop', inventory:'📦 Inventory', history:'📜 History' };
+            var labels = { shop:'🦌 Nook (shop)', inventory:'📦 Inventory', history:'📜 History' };
             var active = st === tab;
             return '<button onclick="window._nookSubTab=\''+st+'\';_renderNookSubTabs()" style="flex:1;padding:8px 0;border-radius:10px;border:1px solid '+(active ? '#f7931a' : 'var(--border)')+';background:'+(active ? 'linear-gradient(135deg,#f7931a,#eab308)' : 'none')+';color:'+(active ? '#fff' : 'var(--text-muted)')+';font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;transition:0.2s;">'+labels[st]+'</button>';
         }).join('') +

@@ -104,9 +104,9 @@ test('chat availability ignores a stylesheet hide and still sees experience mode
 
 test('index.html and 404.html stay identical and the cache is v2892', function () {
     assert.strictEqual(html, read('404.html'));
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2939'"));
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2940'"));
     assert.ok(html.includes('bundle.min.js?v=20261226_v2892'));
-    assert.ok(html.includes('global-chat.js?v=20261226_v2892'));
+    assert.ok(html.includes('global-chat.js?v=20261231_v2940'));
     assert.ok(html.includes('gifting.js?v=20261226_v2892'));
 });
 

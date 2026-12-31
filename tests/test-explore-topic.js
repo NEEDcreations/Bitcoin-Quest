@@ -333,8 +333,8 @@ test('Today card: seventh tile, same look, n/7 counter, timer script loaded', ()
     // Explore keeps its v2846 pin. The inventory sheet moved today-card to v2848. Featured On moves the SW to v2859.
     const sw = /const CACHE_NAME = 'btc-archive-(v\d+)'/.exec(read('sw.js'))[1];
     assert.strictEqual(sw, 'v2873');    assert.ok(html.includes('explore-topic.js?v=20261209_v2846'), 'explore-topic.js stays on its own pin');
-    assert.ok(html.indexOf('today-card.js?v=20261210_v2848') > 0);
-    assert.ok(html.indexOf('today-card.js?v=20261210_v2848') < html.indexOf('explore-topic.js?v=20261209_v2846'));
+    assert.ok(html.indexOf('today-card.js?v=20261231_v2940') > 0);
+    assert.ok(html.indexOf('today-card.js?v=20261231_v2940') < html.indexOf('explore-topic.js?v=20261209_v2846'));
     const card = read('today-card.js');
     assert.ok(card.includes("{ id: 'exploreTopic', el: exploreBtn, done: !!explored }"));
     assert.ok(card.includes("window._exploreTopicDone()"));

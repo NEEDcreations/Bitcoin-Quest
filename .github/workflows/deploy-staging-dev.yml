@@ -11,6 +11,8 @@ concurrency:
 permissions: {}
 jobs:
   deploy:
+    # Preserve the newer launch candidate on staging during the live Nook hotfix.
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message || '', 'Merge pull request #613 from NEEDcreations/release/hotfix-nook-inventory-1231') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
