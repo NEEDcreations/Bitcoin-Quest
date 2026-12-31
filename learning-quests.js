@@ -42,7 +42,7 @@ function lqSaveTopic(slug, data) { var p = lqGetProgress(); p[slug] = Object.ass
         '.lq-card:hover{transform:translateY(-2px);box-shadow:0 8px 24px rgba(0,0,0,0.4);}',
         '.lq-btn{padding:12px 20px;border-radius:12px;font-weight:800;cursor:pointer;font-family:inherit;border:none;font-size:0.9rem;transition:opacity 0.15s;}',
         '.lq-btn:hover{opacity:0.85;}',
-        '.lq-ans-btn{width:100%;padding:14px 16px;border-radius:12px;font-weight:700;cursor:pointer;font-family:inherit;border:2px solid var(--border,#333);background:var(--bg2,#1a1a1a);color:var(--text,#fff);font-size:0.9rem;text-align:left;transition:all 0.2s;}',
+        '.lq-ans-btn{width:100%;padding:14px 16px;border-radius:12px;font-weight:700;cursor:pointer;font-family:inherit;border:2px solid rgba(255,255,255,0.2);background:#1a1a1a;color:#e2e8f0;font-size:0.9rem;text-align:left;transition:all 0.2s;}',
         '.lq-ans-btn:hover:not(:disabled){border-color:#f97316;background:rgba(249,115,22,0.1);}',
         '.lq-ans-btn:disabled{cursor:default;}',
         '.lq-ans-btn.lq-correct{border-color:#22c55e!important;background:rgba(34,197,94,0.18)!important;color:#22c55e!important;}',
@@ -647,7 +647,7 @@ window.renderLearningQuestHub = function() {
         }
         return '<div class="lq-card" onclick="_lqOpenTopic(\'' + topic.slug + '\')" style="background:' + topic.color + '14;border:1.5px solid ' + topic.color + '55;display:flex;flex-direction:column;gap:8px;">' +
             '<div style="font-size:1.8rem;">' + topic.emoji + '</div>' +
-            '<div style="font-weight:800;font-size:0.9rem;color:var(--text,#fff);line-height:1.3;">' + topic.title + '</div>' +
+            '<div style="font-weight:800;font-size:0.9rem;color:#e2e8f0;line-height:1.3;">' + topic.title + '</div>' +
             statusHtml +
             '</div>';
     }).join('');
@@ -658,7 +658,7 @@ window.renderLearningQuestHub = function() {
     hub.style.cssText = 'position:fixed;inset:0;z-index:9500;background:rgba(0,0,0,0.97);overflow-y:auto;-webkit-overflow-scrolling:touch;animation:lqFadeIn 0.3s ease;';
     hub.innerHTML = '<div style="max-width:540px;margin:0 auto;padding:56px 16px 40px;">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">' +
-        '<div><div style="font-size:1.4rem;font-weight:900;color:var(--text,#fff);">📖 Learning Quests</div>' +
+        '<div><div style="font-size:1.4rem;font-weight:900;color:#e2e8f0;">📖 Learning Quests</div>' +
         '<div style="font-size:0.85rem;color:rgba(255,255,255,0.5);margin-top:2px;">' + passedCount + '/8 completed</div></div>' +
         '<button onclick="document.getElementById(\'lqHub\').remove();if(typeof goHome===\'function\'&&document.getElementById(\'home\')&&document.getElementById(\'home\').classList.contains(\'hidden\'))goHome();" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.6);border-radius:10px;padding:8px 14px;cursor:pointer;font-family:inherit;font-weight:700;">✕</button>' +
         '</div>' +
@@ -730,7 +730,7 @@ window._lqOpenTopic = function(slug) {
             '</div>' +
             '<div style="text-align:center;margin-bottom:16px;">' + dots + '</div>' +
             '<div style="' + animStyle + ';flex:1;">' +
-            '<h2 style="font-size:1.45rem;font-weight:900;color:var(--text,#fff);margin:0 0 10px;line-height:1.3;">' + slide.headline + '</h2>' +
+            '<h2 style="font-size:1.45rem;font-weight:900;color:#e2e8f0;margin:0 0 10px;line-height:1.3;">' + slide.headline + '</h2>' +
             '<p style="font-size:1.0rem;color:rgba(255,255,255,0.85);line-height:1.65;margin:0 0 16px;">' + slide.body + '</p>' +
             ((_LQ_SLIDE_EXTRAS[slug] && _LQ_SLIDE_EXTRAS[slug][slideIdx] && _LQ_SLIDE_EXTRAS[slug][slideIdx].stat) ? '<div style="background:rgba(249,115,22,0.1);border-left:3px solid ' + topic.color + ';border-radius:0 8px 8px 0;padding:10px 14px;margin-bottom:16px;font-size:0.88rem;font-weight:700;color:rgba(255,255,255,0.95);line-height:1.5;">' + _LQ_SLIDE_EXTRAS[slug][slideIdx].stat + '</div>' : '') +
             _lqGetIllustration(slug, slideIdx) +
@@ -823,7 +823,7 @@ function _lqShowQuestion() {
         '<div style="font-size:0.85rem;color:rgba(255,255,255,0.5);">Question ' + (state.qIdx + 1) + ' of 5</div>' +
         '</div>' +
         '<div style="background:rgba(255,255,255,0.05);border-radius:16px;padding:20px;margin-bottom:20px;">' +
-        '<p style="font-size:1.1rem;font-weight:800;color:var(--text,#fff);margin:0;line-height:1.4;">' + q.q + '</p>' +
+        '<p style="font-size:1.1rem;font-weight:800;color:#e2e8f0;margin:0;line-height:1.4;">' + q.q + '</p>' +
         '</div>' +
         '<div style="display:flex;flex-direction:column;gap:10px;" id="lqAnswers">' +
         answers.map(function(ans, i) {
@@ -941,7 +941,7 @@ function _lqShowScore() {
         '</div>' +
         scoreBanner +
         '<div style="display:flex;flex-direction:column;gap:10px;">' +
-        '<button onclick="_lqDoStartQuiz(\'' + slug + '\')" class="lq-btn" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);color:var(--text,#fff);width:100%;">🔄 Retake Quiz</button>' +
+        '<button onclick="_lqDoStartQuiz(\'' + slug + '\')" class="lq-btn" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.2);color:#e2e8f0;width:100%;">🔄 Retake Quiz</button>' +
         '<button onclick="document.getElementById(\'lqQuiz\').remove();window.renderLearningQuestHub&&renderLearningQuestHub();" class="lq-btn" style="background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);color:rgba(255,255,255,0.6);width:100%;">← Back to Topics</button>' +
         (passed ? '<button onclick="_lqShowDigDeeper(\'' + slug + '\')" class="lq-btn" style="background:' + topic.color + ';color:#fff;width:100%;">Dig Deeper →</button>' : '') +
         '</div>' +
@@ -1004,7 +1004,7 @@ window._lqShowDigDeeper = function(slug) {
     var closeAllScript = "document.getElementById('lqDigDeeper')&&document.getElementById('lqDigDeeper').remove();document.getElementById('lqQuiz')&&document.getElementById('lqQuiz').remove();document.getElementById('lqLesson')&&document.getElementById('lqLesson').remove();document.getElementById('lqHub')&&document.getElementById('lqHub').remove();";
 
     var linksHtml = topic.digDeeper.map(function(ch) {
-        return '<button onclick="' + closeAllScript + 'go(\'' + ch + '\')" style="padding:12px 16px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:var(--text,#fff);border-radius:12px;cursor:pointer;font-family:inherit;font-weight:700;font-size:0.85rem;text-align:left;width:100%;">' +
+        return '<button onclick="' + closeAllScript + 'go(\'' + ch + '\')" style="padding:12px 16px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);color:#e2e8f0;border-radius:12px;cursor:pointer;font-family:inherit;font-weight:700;font-size:0.85rem;text-align:left;width:100%;">' +
             '📚 ' + ch.replace(/-/g,' ').replace(/_/g,' ') +
             '</button>';
     }).join('');
@@ -1014,7 +1014,7 @@ window._lqShowDigDeeper = function(slug) {
     overlay.style.cssText = 'position:fixed;inset:0;z-index:9530;background:rgba(0,0,0,0.98);overflow-y:auto;-webkit-overflow-scrolling:touch;animation:lqFadeIn 0.3s ease;';
     overlay.innerHTML = '<div style="max-width:540px;margin:0 auto;padding:56px 16px 40px;">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">' +
-        '<div style="font-size:1rem;font-weight:800;color:var(--text,#fff);">📖 Dig Deeper</div>' +
+        '<div style="font-size:1rem;font-weight:800;color:#e2e8f0;">📖 Dig Deeper</div>' +
         '<button onclick="document.getElementById(\'lqDigDeeper\').remove()" style="background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.15);color:rgba(255,255,255,0.6);border-radius:10px;padding:6px 12px;cursor:pointer;font-family:inherit;font-weight:700;font-size:0.85rem;">✕</button>' +
         '</div>' +
         '<p style="color:rgba(255,255,255,0.55);font-size:0.9rem;margin-bottom:16px;">Want to go deeper? Explore these archive channels:</p>' +

@@ -5105,7 +5105,7 @@ function _citadelSparkView(body) {
 }
 function _renderCitadelTab(body) {
     var host = String((window.location && window.location.hostname) || '');
-    var stagingHost = /(^|\.)bq-staging\.pages\.dev$/.test(host) || host === 'bitcoin-quest-staging.web.app' || host === 'bitcoin-quest-staging.firebaseapp.com' || host === 'localhost';
+    var stagingHost = /(^|\.)bq-staging\.pages\.dev$/.test(host) || host === 'dev.bitcoineducation.quest' || host === 'bitcoin-quest-staging.web.app' || host === 'bitcoin-quest-staging.firebaseapp.com' || host === 'localhost';
     var mayAsk = Date.now() >= CITADEL_SHOP_OPENS_AT_MS || stagingHost;
     if (!mayAsk) { _citadelSparkView(body); return; }
     // Everyone, signed out included, asks the server. getCitadelShopStatus
