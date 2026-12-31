@@ -70,9 +70,10 @@ function stampFor(user, authUser, nowMs, held) {
     const now = Number(nowMs) || Date.now();
     if (isHeld(authUser, held)) return now;
     const created = createdMsOf(authUser);
-    if (isPreCutoff(created)) return created;
-    if (legacySynced(u)) return null;
-    if (Number.isFinite(created) && created <= now && now - created < FRESH_SIGNUP_MS) return created;
+    // Dec 31 2026 (Spam/Abuse A5): pre-cutoff accounts no longer get their
+    // creation age on a first stamp; the 7 days start now (server time).
+    if (Number.isFinite(created) && created <= now && now - created < FRESH_SIGNUP_MS
+        && !isPreCutoff(created)) return created;
     return now;
 }
 
@@ -88,10 +89,10 @@ function startMs(authUser, user, held) {
     if (isHeld(authUser, held)) {
         return { known: true, ms: Infinity, linked: true };
     }
-    // Pre-cutoff, not held: credit original join even before the field is written.
-    if (isPreCutoff(created)) return { known: true, ms: created, linked: false };
-    if (legacySynced(u)) return { known: true, ms: created, linked: false };
-    // Post-cutoff, never synced: not eligible until reconcileEmail stamps it.
+    // Dec 31 2026 (Spam/Abuse A1/A5): no realAccountAt means no creation-time
+    // fallback, for pre-cutoff accounts and for profiles that already carry
+    // emailHash/providersHash. Not eligible until the server stamps it
+    // (from server time, on first sight in reconcileEmail).
     return { known: true, ms: Infinity, linked: true };
 }
 

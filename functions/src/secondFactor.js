@@ -1133,6 +1133,8 @@ function initSecondFactor(deps) {
             lastAcceptedStep: step,
         });
         await db.collection('users').doc(uid).set({ totpEnabled: true }, { merge: true });
+        // 7-day withdrawal hold restart on a 2FA change (added).
+        await require('./satsHold').applyHold(db, uid, '2fa_added', currentNow());
         await recordTotpFactor(uid, nowMs);
         await alertAdminFactorChange(uid, 'added', 'totp');
         try { await require('./badgeCredit').grantIds(db, admin, uid, ['totp_enabled']); }
@@ -1179,6 +1181,8 @@ function initSecondFactor(deps) {
             throw httpError('failed-precondition', 'Enter a fresh authenticator code for this action.');
         }
         await proveFreshCode(data, context, uid, 'disableTotp', nowMs);
+        // Hold first: if the hold cannot be written, 2FA stays on (fail closed).
+        await require('./satsHold').applyHold(db, uid, '2fa_removed', nowMs);
         await clearTotp(uid);
         await alertAdminFactorChange(uid, 'removed', 'totp');
         forgetPhone(uid);
@@ -1313,6 +1317,8 @@ function initSecondFactor(deps) {
         const snap = await ref.get();
         const matched = snap.exists ? codeMatches((snap.data() || {}).codes, normalized) : -1;
         if (matched < 0) throw httpError('invalid-argument', 'Invalid recovery code');
+        // Recovery-code login/use restarts the 7-day withdrawal hold, before 2FA is removed.
+        await require('./satsHold').applyHold(db, uid, 'recovery_code', nowMs);
         const phoneCleared = await unenrollPhone(uid);
         if (!phoneCleared) {
             throw httpError('failed-precondition', 'Could not turn off phone verification. Try the code again.');
@@ -1514,6 +1520,7 @@ function initSecondFactor(deps) {
         forgetPhone(uid);
         const phone = await phoneInfo(uid);
         if (phone.enrolled === true) throw httpError('failed-precondition', 'Phone verification is still on.');
+        await require('./satsHold').applyHold(db, uid, '2fa_phone_removed', currentNow());
         await db.collection('users').doc(uid).set({ phoneVerified: false }, { merge: true });
         await alertAdminFactorChange(uid, 'removed', 'phone', { dedupeDaily: true });
         const secret = await secretRecord(uid);
@@ -1580,7 +1587,10 @@ function initSecondFactor(deps) {
             throw httpError('failed-precondition', 'Enter a fresh authenticator code, or sign in again with phone verification.');
         }
         const newPhones = await recordPhoneFactors(uid, { enrolled: true, factors: target }, nowMs);
-        if (newPhones.length) await alertAdminFactorChange(uid, 'added', 'phone');
+        if (newPhones.length) {
+            await require('./satsHold').applyHold(db, uid, '2fa_phone_added', nowMs);
+            await alertAdminFactorChange(uid, 'added', 'phone');
+        }
         return { success: true, recorded: newPhones.length };
     });
 
@@ -1668,6 +1678,8 @@ function initSecondFactor(deps) {
             }).catch(function () {});
             throw httpError('permission-denied', 'Admin accounts cannot be reset here. Use a recovery code.');
         }
+        // Admin 2FA reset restarts the target's 7-day withdrawal hold first.
+        await require('./satsHold').applyHold(db, targetUid, 'admin_2fa_reset', currentNow());
         const phoneCleared = await unenrollPhone(targetUid);
         if (!phoneCleared) {
             throw httpError('failed-precondition', 'Could not turn off phone verification. Try again.');

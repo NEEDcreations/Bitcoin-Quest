@@ -158,11 +158,14 @@ test('unknown outcome: nothing calls the release, so the hold and cooldown stay'
     const body = src.slice(start, end);
     // Every release call sits behind a refund decision.
     const calls = body.split('_releaseFailedClaim(').length - 1;
-    assert.strictEqual(calls, 2);
+    // Two refund releases plus the pre-send fee-guard refusal (nothing sent).
+    assert.strictEqual(calls, 3);
+    assert.ok(body.indexOf('if (guardRefusal) {') < body.indexOf("_releaseFailedClaim(payInfo, today, lnRateRef, 'ours')"));
     // Inconclusive lookups after a refusal are held, never refunded (no refund_only path).
     assert.ok(body.indexOf("refund_only") === -1);
     assert.ok(body.indexOf("'unconfirmed'") === -1);
-    assert.ok(body.indexOf("if (decision.action === 'refund') {") < body.indexOf('_releaseFailedClaim('));
+    // The only release before a refund decision is the pre-send fee-guard refusal.
+    assert.ok(body.indexOf("if (decision.action === 'refund') {") < body.indexOf("_releaseFailedClaim(payInfo, today, lnRateRef, failKind)"));
     assert.ok(body.indexOf("if (afterLookup.action === 'refund') {") !== -1);
     // Unknown paths still hold and alert.
     assert.ok(body.split('_holdFaucetUnknown(').length - 1 >= 2);

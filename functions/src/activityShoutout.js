@@ -152,7 +152,7 @@ async function announceActivity(opts) {
         if (ledgerSnap.exists) ledger = ledgerSnap.data() || {};
         const addr = String((user && (user.lightningAddress || user.lightning)) || '').trim().toLowerCase();
         if (addr && addr.indexOf('/') === -1 && addr.length <= 300) {
-            const lockSnap = await db.collection('lightning_addresses').doc(addr).get();
+            const lockSnap = await db.collection('lightning_addresses').doc(require('./faucetGuard').lockDocId(addr) || addr).get();
             if (lockSnap.exists) addressLock = lockSnap.data() || {};
         }
     }

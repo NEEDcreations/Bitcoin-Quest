@@ -137,6 +137,14 @@ function makeHarness(opts) {
     const o = opts || {};
     const db = makeDb();
     seed(db, o);
+    // Existing scenarios model established withdrawers (past the first-withdrawal
+    // ramp). Ramp behaviour has its own tests in test-withdrawal-ramp.js.
+    if (o.rampEarly !== true) {
+        [ALICE, BOB, CARA].forEach(function (u) {
+            const k = 'faucet_ledger/' + u;
+            db.store.set(k, Object.assign({}, db.store.get(k) || {}, { rampSettledCount: 5, rampFirstSettledAtMs: 1 }));
+        });
+    }
     const h = {
         db: db,
         clock: o.nowMs || Date.UTC(2026, 10, 14, 17, 0),
@@ -161,6 +169,8 @@ function makeHarness(opts) {
         nowMs: function () { return h.clock; },
         isOffline: async function () { return h.offline; },
         accountGate: async function (uid) { return h.gate(uid); },
+        // Withdrawal hardening: existing scenarios assume the age/hold re-check passes.
+        recheckInTx: async function (t, uid) { return { ok: true, user: {}, createdMs: 1 }; },
         stepUp: async function () { if (h.stepUpThrows) throw new Error('Enter a fresh authenticator code'); },
         recentSignIn: function () { return h.recent; },
         wallet: function () {
@@ -1541,7 +1551,7 @@ test('claimFavorBlock account gate: 6d23h59m old is refused, 7d passes; client a
         require(path.join(root, 'functions/src/ageGateHeld.js')).resetCache();
         const h = favorGateHarness({ fyoung: young, fold: old }, {
             'users/fyoung': { emailHash: tomb.emailHmac(young.email), ageDays: 999, created: now - 999 * 86400000, over18: true, ageConfirmed18: true },
-            'users/fold': { emailHash: tomb.emailHmac(old.email), over18: true, ageConfirmed18: true },
+            'users/fold': { emailHash: tomb.emailHmac(old.email), realAccountAt: 1, over18: true, ageConfirmed18: true },
             'config/ageGateHeld': { uids: [], groups: {} },
         });
         const ctxOf = function (uid) { return { auth: { uid: uid, token: { email: uid + '@example.com', email_verified: true } } }; };

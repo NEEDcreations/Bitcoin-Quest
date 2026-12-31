@@ -1,4 +1,5 @@
 'use strict';
+const satsHold = require('./satsHold');
 const { runtimeSa } = require('./runtimeServiceAccounts');
 
 // One-time withdrawal address for an account whose saved address is missing,
@@ -19,7 +20,7 @@ const {
 
 function storedAddress(user) {
     const u = user || {};
-    return normalizeLnAddress(u.lightningAddress || u.lightning || u.lnAddress || '');
+    return faucetGuard.canonicalLightningAddress(normalizeLnAddress(u.lightningAddress || u.lightning || u.lnAddress || ''));
 }
 
 function identityOk(context, user) {
@@ -99,7 +100,7 @@ function createResetHandlers(deps) {
             return fail('already_used', 'A fresh Lightning Address was already saved on this account. Email support at ' + faucetGuard.SUPPORT_EMAIL + '.');
         }
 
-        const next = normalizeLnAddress(data && data.lightningAddress);
+        const next = faucetGuard.canonicalLightningAddress(normalizeLnAddress(data && data.lightningAddress));
         if (!faucetGuard.validLightningAddress(next)) {
             return fail('bad_address', 'Invalid Lightning Address format.');
         }
@@ -148,7 +149,7 @@ function createResetHandlers(deps) {
                     throw err;
                 }
 
-                const lockRef = db.collection('lightning_addresses').doc(next);
+                const lockRef = db.collection('lightning_addresses').doc(faucetGuard.lockDocId(next) || next);
                 const lockDoc = await t.get(lockRef);
                 const lockOwner = lockDoc.exists ? String((lockDoc.data() || {}).uid || '') : '';
                 let lockOwnerBanned = false;
@@ -196,11 +197,18 @@ function createResetHandlers(deps) {
                 }
 
                 const stamp = admin.firestore.FieldValue.serverTimestamp();
-                if (freshUser.exists) t.set(userRef, { lightning: next, lightningAddress: next }, { merge: true });
+                // Lightning address set/reset restarts the full 7-day withdrawal
+                // hold. Server time only; never moves an existing hold earlier.
+                const holdPatch = {
+                    satsHold: satsHold.nextHoldUntil(u, Date.now()),
+                    satsHoldReason: 'lightning_address_reset',
+                    satsHoldSetAt: Date.now(),
+                };
+                if (freshUser.exists) t.set(userRef, Object.assign({ lightning: next, lightningAddress: next }, holdPatch), { merge: true });
                 else {
                     // First write on this uid: created cannot be added later
                     // by the client, so stamp Auth creationTime now.
-                    const createdUser = { lightning: next, lightningAddress: next };
+                    const createdUser = Object.assign({ lightning: next, lightningAddress: next }, holdPatch);
                     await joinDate.applyMissingJoin(admin, uid, createdUser, freshUser);
                     t.set(userRef, createdUser);
                 }

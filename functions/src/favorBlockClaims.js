@@ -530,7 +530,7 @@ function createBlockClaimService(deps) {
             const p = { ln: ln, lnResetMs: toMs(rr.ln_reset_used), lnLockMs: 0, lnLockOwner: '', otherHolders: [] };
             if (validLn(ln)) {
                 // The address lock (lightning_addresses/{ln}) dates the first save.
-                const lock = await db.collection('lightning_addresses').doc(ln).get();
+                const lock = await db.collection('lightning_addresses').doc(require('./faucetGuard').lockDocId(ln) || ln).get();
                 if (lock.exists) {
                     const ld = lock.data() || {};
                     p.lnLockOwner = String(ld.uid || '');
@@ -611,6 +611,10 @@ function createBlockClaimService(deps) {
                 refuse('amount_invalid');
             }
 
+            {
+                const spike = await require('./payoutSpike').check(db, null, 0, 'favor');
+                if (!spike.ok) refuse('unavailable');
+            }
             const gate = await deps.accountGate(uid, context);
             if (!gate || !gate.ok) {
                 if (gate && gate.code === 'unavailable') refuse('unavailable');
@@ -692,6 +696,24 @@ function createBlockClaimService(deps) {
                 const md = await t.get(budgetRef);
                 const hd = await t.get(haltRef);
                 const sharedSnap = budgetPre ? await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey)) : null;
+                // Red Team #6: re-check 7-day age and holds inside the reserving
+                // transaction. Missing hook fails closed.
+                if (typeof deps.recheckInTx !== 'function') refuse('unavailable');
+                const re = await deps.recheckInTx(t, uid);
+                // Red Team #8: ramp on the shared ledger. Favor prizes are fixed
+                // amounts, so only the 48h gap and the in-flight lock apply.
+                const rampLedgerRef = db.collection('faucet_ledger').doc(uid);
+                const rampLedgerSnap = await t.get(rampLedgerRef);
+                const rampLedger = rampLedgerSnap.exists ? (rampLedgerSnap.data() || {}) : {};
+                if (re && re.ok === true && re.user) {
+                    const act = await require('./payoutActivity').check(db, re.user, uid,
+                        re.createdMs || 0, function (ref) { return t.get(ref); });
+                    if (!act.ok) refuse('account_blocked', { gate: 'activity', userMessage: act.error });
+                }
+                if (!re || re.ok !== true) {
+                    if (re && re.code === 'held_unreadable') refuse('unavailable');
+                    refuse('account_blocked', { gate: (re && re.code) || 'recheck' });
+                }
                 if (hd.exists && (hd.data() || {}).halted === true) refuse('fee_halt');
                 const rj = await t.get(rejectRef);
                 if (rj.exists) refuse('review_rejected');
@@ -719,7 +741,16 @@ function createBlockClaimService(deps) {
                     feeLimitMsatFn: routeFeeLimitMsat,
                 }, catchUp);
                 if (capCode) refuse(capCode);
+                // Ramp after the claim-status checks, so a held/paid claim keeps
+                // reporting its own status instead of ramp_inflight.
+                {
+                    const ru = re.user || {};
+                    const startMs = require('./realAccountAge').millisOf(ru.realAccountAt);
+                    const rd = require('./withdrawalRamp').assess(rampLedger, { amount: amount, nowMs: now(), amountCap: false, accountStartMs: startMs });
+                    if (!rd.ok) refuse('account_blocked', { gate: rd.code, userMessage: rd.error });
+                }
                 const sharedPlan = budgetPre ? monthlyBudget.reserveIn(t, db, budgetPre, sharedSnap, amount) : null;
+                t.set(rampLedgerRef, require('./withdrawalRamp').reservePatch(), { merge: true });
                 if (sharedPlan && !sharedPlan.ok) refuse('monthly_budget');
                 const rec = {
                     epoch: ids.epoch, block: ids.block, uid: uid, amount: amount,
@@ -740,11 +771,15 @@ function createBlockClaimService(deps) {
                 t.set(claimRef, { budget: rec.budget }, { merge: true });
             });
             reserved = true;
+            try { await require('./payoutSpike').record(db, null, amount); } catch (e) { /* counter only */ }
 
             // opts.review: set the block aside for a person instead of letting
             // the player retry (counters are still released).
             async function release(code, extra, opts) {
                 const review = opts && opts.review ? String(opts.review) : '';
+                try {
+                    await db.collection('faucet_ledger').doc(uid).set(require('./withdrawalRamp').releasePatch(), { merge: true });
+                } catch (e) { /* stays reserved: next withdrawal is refused (fail closed) */ }
                 await db.runTransaction(async function (t) {
                     const c = await t.get(claimRef);
                     const ud = await t.get(uidDayRef);
@@ -846,6 +881,13 @@ function createBlockClaimService(deps) {
                 // Post-pay check: wallet spend over net must stay inside the fee limit.
                 const routingMsat = Math.max(0, Number(routingFeeSats) * 1000 || 0);
                 const overspend = routingMsat > feeLimitMsat;
+                try {
+                    const rl = db.collection('faucet_ledger').doc(uid);
+                    await db.runTransaction(async function (rt) {
+                        const rs = await rt.get(rl);
+                        rt.set(rl, require('./withdrawalRamp').settlePatch(rs.exists ? (rs.data() || {}) : {}, amount, now()), { merge: true });
+                    });
+                } catch (e) { /* stays reserved: next withdrawal is refused (fail closed) */ }
                 await db.runTransaction(async function (t) {
                     const p = await t.get(payoutRef);
                     const ud = await t.get(uidDayRef);

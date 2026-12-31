@@ -1320,6 +1320,54 @@ async function releaseCipherWinReservation(winRef, invoiceRef, amount) {
     });
 }
 
+const cipherSatsClaimLockCheck = require('./cipherSatsClaim').assessLockedAddress;
+
+// Destination for a cipher / faction prize: the caller's saved address, locked
+// to the caller. Reads server data only.
+async function lockedPrizeDestination(uid) {
+    const userSnap = await db.collection('users').doc(uid).get();
+    const user = userSnap.exists ? (userSnap.data() || {}) : {};
+    const saved = faucetGuard.normalizeLightningAddress(user.lightningAddress || user.lightning || user.lnAddress || '');
+    let lockSnap = null;
+    const lockId = faucetGuard.lockDocId(saved);
+    if (lockId && lockId.indexOf('/') === -1 && lockId.length <= 300) {
+        lockSnap = await db.collection('lightning_addresses').doc(lockId).get();
+    }
+    const res = cipherSatsClaimLockCheck({
+        uid: uid,
+        saved: saved,
+        lockExists: !!(lockSnap && lockSnap.exists),
+        lockOwner: lockSnap && lockSnap.exists ? String((lockSnap.data() || {}).uid || '') : '',
+    });
+    if (res.ok && lockId !== saved) {
+        // A legacy lock stored under the old spelling must not belong to someone else.
+        const legacy = await db.collection('lightning_addresses').doc(saved).get();
+        if (legacy.exists && String((legacy.data() || {}).uid || '') !== String(uid)) {
+            return { ok: false, error: 'That Lightning Address is locked to another account.' };
+        }
+    }
+    return res;
+}
+
+
+// Ramp bookkeeping on faucet_ledger (shared across payout paths). Best effort:
+// a missed settle leaves rampReserved set, which blocks the next withdrawal
+// until it is cleared (fail closed).
+async function rampLedgerUpdate(uid, kind, amount) {
+    if (!uid) return;
+    const ref = db.collection('faucet_ledger').doc(uid);
+    try {
+        await db.runTransaction(async (t) => {
+            const snap = await t.get(ref);
+            const l = snap.exists ? (snap.data() || {}) : {};
+            const ramp = require('./withdrawalRamp');
+            t.set(ref, kind === 'settled' ? ramp.settlePatch(l, amount, Date.now()) : ramp.releasePatch(), { merge: true });
+        });
+    } catch (e) {
+        console.error('[ramp] ledger update failed kind=' + kind);
+    }
+}
+
 const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppCheck: true, secrets: [deletionHmacSecret, nwcUrlSecret], serviceAccount: runtimeSa('claimCipherWin') }).https.onCall(async (data, context) => {
     const secondFactor = require('./secondFactor');
     await secondFactor.requireSecondFactor(secondFactor.stamp(data, context));
@@ -1385,6 +1433,10 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         console.error('[claimCipherWin] monthly budget unread:', e && e.message);
         throw httpsError('failed-precondition', 'Sats claims are paused for a moment. Try again later.');
     }
+    {
+        const spike = await require('./payoutSpike').check(db, admin, 0, 'cipher_win');
+        if (!spike.ok) throw httpsError('failed-precondition', spike.error);
+    }
 
     const budgetState = { factionHeld: false, refused: null };
     await db.runTransaction(async (t) => {
@@ -1419,8 +1471,27 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         // Sats need a confirmed 18+ answer. Refused before the win flips to 'paying'.
         const age18 = age18Sats.assess(userRow);
         if (!age18.ok) throw age18Sats.errorFor(functionsV1.https.HttpsError, age18);
-        if (Number(userRow.satsHold) > Date.now()) {
+        if (require('./satsHold').isHeld(userRow, Date.now())) {
             throw httpsError('failed-precondition', 'Sats withdrawals are paused on this account. Try again later.');
+        }
+        // Red Team #6: re-check 7-day age and holds on the transactional snapshot.
+        const winRecheck = await require('./payoutRecheck').recheckInTx(t, db, {
+            uid: uid, authUser: authUser, userSnap: userDoc, nowMs: Date.now(),
+        });
+        if (!winRecheck.ok) throw httpsError('failed-precondition', winRecheck.error);
+        {
+            const act = await require('./payoutActivity').check(db, userRow, uid,
+                new Date(authUser.metadata.creationTime).getTime(), function (ref) { return t.get(ref); });
+            if (!act.ok) throw httpsError('failed-precondition', act.error);
+        }
+        // Red Team #8: ramp. Fixed prizes: only the 48h gap and in-flight lock.
+        {
+            const st = require('./realAccountAge').startMs(authUser, userRow, null);
+            const rd = require('./withdrawalRamp').assess(ledgerDoc.exists ? (ledgerDoc.data() || {}) : {}, {
+                amount: win.amount, nowMs: Date.now(), amountCap: false,
+                accountStartMs: st && st.known && isFinite(st.ms) ? st.ms : 0,
+            });
+            if (!rd.ok) throw httpsError('failed-precondition', rd.error);
         }
         const token = (context.auth && context.auth.token) || {};
         const verifiedAuthEmail = authUser && authUser.email && authUser.emailVerified === true;
@@ -1450,6 +1521,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
             payingAt: admin.firestore.FieldValue.serverTimestamp(),
             sharedBudgetMonth: budgetPre.monthKey,
         });
+        t.set(ledgerRef, require('./withdrawalRamp').reservePatch(), { merge: true });
         decided.budgetPlan.write();
     });
     if (budgetState.factionHeld) {
@@ -1458,11 +1530,13 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
     if (budgetState.refused) {
         return { success: false, code: monthlyBudget.CAP_CODE, error: budgetState.refused };
     }
+    try { await require('./payoutSpike').record(db, admin, amount); } catch (e) { console.error('[claimCipherWin] spike record failed'); }
 
     // The player pays the flat Lightning fee: the invoice is for the net amount.
     const winFee = require('./lnFee').quote(amount);
     if (!winFee.ok) {
         await releaseCipherWinReservation(winRef, null, amount);
+        await rampLedgerUpdate(uid, 'released', 0);
         return { success: false, error: winFee.error };
     }
     const netAmount = winFee.net;
@@ -1470,11 +1544,17 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
     const stagingMock = await require('./stagingMockWallet').load(db);
     let invoice;
     try {
-        invoice = (stagingMock && !data.invoice)
+        // Spam/Abuse A2: pay only to the caller's own saved Lightning address
+        // whose lightning_addresses lock belongs to the caller (same rule as
+        // claimCipherSats). Any invoice or address the caller passes is ignored.
+        const dest = await lockedPrizeDestination(uid);
+        if (!dest.ok) throw new Error(dest.error);
+        invoice = stagingMock
             ? require('./favorBlockClaimsFns').mockInvoice(netAmount, 'none')
-            : await _resolvePrizeInvoice(data.invoice, data.lightningAddress, netAmount);
+            : await _resolvePrizeInvoice('', dest.address, netAmount);
     } catch (e) {
         await releaseCipherWinReservation(winRef, null, amount);
+        await rampLedgerUpdate(uid, 'released', 0);
         return { success: false, error: e.message || 'Could not pay that invoice.' };
     }
 
@@ -1493,6 +1573,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
 
     async function releaseUnpaid() {
         await releaseCipherWinReservation(winRef, invoiceRef, amount);
+        await rampLedgerUpdate(uid, 'released', 0);
     }
 
     async function holdUnknown(paymentHash) {
@@ -1529,6 +1610,7 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
                 payingAt: admin.firestore.FieldValue.delete(),
             });
             await invoiceRef.set({ uid: uid, winId: winId, amount: amount, fee_charged: feeRec.fee_charged, net_sent: feeRec.net_sent, fee_paid: feeRec.fee_paid, status: 'used', ts: admin.firestore.FieldValue.serverTimestamp() });
+            await rampLedgerUpdate(uid, 'settled', amount);
         } catch (e) {
             console.error('[claimCipherWin] paid but record update failed:', e.message);
             await rewardNotify.safeCommit(db, rewardStamp(), rewardNotify.plan({
@@ -1563,6 +1645,16 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
     const nwc = stagingMock
         ? require('./stagingMockWallet').createMockWallet(stagingMock)
         : new NWCClient({ nostrWalletConnectUrl: nwcUrl() });
+    // Red Team #1 (corrected): cipher wins already cap route-hint fees in
+    // _resolvePrizeInvoice; add the own-node block and the shared fee breaker.
+    // Nothing sent yet, so a refusal releases the reservation.
+    {
+        const guard = await require('./invoiceFeeGuard').checkBeforePay(db, nwc, invoice, netAmount);
+        if (!guard.ok) {
+            await releaseUnpaid();
+            return { success: false, code: guard.code, error: guard.error + ' Your prize is still waiting.' };
+        }
+    }
     let phase = 'balance';
     let payResult = null;
     let payError = null;
@@ -1577,7 +1669,11 @@ const claimCipherWin = functionsV1.runWith({ timeoutSeconds: 180, enforceAppChec
         payError = e;
     }
 
-    if (payResult && payResult.preimage) return markPaid(payResult.preimage, payResult);
+    if (payResult && payResult.preimage) {
+        // Shared fee breaker: an over-limit reported fee halts payouts.
+        try { await require('./invoiceFeeGuard').checkAfterPay(db, payResult, netAmount, { source: 'cipher_win' }); } catch (e) { /* breaker is best-effort after a settled pay */ }
+        return markPaid(payResult.preimage, payResult);
+    }
 
     // Balance-check failures never reached the wallet. Explicit refusals
     // (PAYMENT_FAILED, INSUFFICIENT_BALANCE, QUOTA_EXCEEDED, RATE_LIMITED)
@@ -1710,8 +1806,13 @@ const adminListCipherWins = functionsV1.https.onCall(async (data, context) => {
 });
 
 // App Check is required, same as adminResolveCipherSatsClaim and claimCipherWin.
-const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(async (data, context) => {
+const adminMarkCipherWinPaid = functionsV1.runWith({ enforceAppCheck: true, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminMarkCipherWinPaid') }).https.onCall(async (data, context) => {
     requireAdmin(context);
+    // Red Team #7: fresh admin 2FA step-up.
+    {
+        const secondFactor = require('./secondFactor');
+        await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminMarkCipherWinPaid');
+    }
     const winId = (data.winId || '').toString().trim();
     if (!winId || winId.length > 128) throw httpsError('invalid-argument', 'Invalid win');
     const winRef = db.collection('cipher_wins').doc(winId);
@@ -1873,7 +1974,7 @@ function dayAmount(snap) {
     return Math.max(0, Math.floor(Number(data.amount) || 0));
 }
 
-async function payCipherBalanceInvoice(invoice, stagingMock) {
+async function payCipherBalanceInvoice(invoice, stagingMock, guardSats) {
     // STAGING ONLY mock (null on every other project or with mockWallet off).
     const nwc = stagingMock
         ? require('./stagingMockWallet').createMockWallet(stagingMock)
@@ -1885,13 +1986,24 @@ async function payCipherBalanceInvoice(invoice, stagingMock) {
         const balanceResult = await withTimeout(nwc.getBalance(), 20000, 'getBalance');
         const walletSats = Math.floor((balanceResult.balance || 0) / 1000);
         if (walletSats < WALLET_FLOOR_SATS) throw new Error('WALLET_LOW');
+        // Red Team #1 (corrected): route-hint cap already ran in _resolvePrizeInvoice;
+        // add the own-node block and the shared fee breaker before the send.
+        const guard = await require('./invoiceFeeGuard').checkBeforePay(db, nwc, invoice, guardSats);
+        if (!guard.ok) {
+            const ge = new Error('FEE_GUARD_' + guard.code);
+            ge.feeGuard = guard;
+            throw ge;
+        }
         phase = 'pay';
         payResult = await withTimeout(nwc.payInvoice({ invoice: invoice }), 30000, 'payInvoice');
         if (!payResult || !payResult.preimage) throw new Error('NO_PREIMAGE');
     } catch (e) {
         payError = e;
     }
-    if (payResult && payResult.preimage) return { action: 'paid', payResult: payResult };
+    if (payResult && payResult.preimage) {
+        try { await require('./invoiceFeeGuard').checkAfterPay(db, payResult, guardSats, { source: 'cipher_sats' }); } catch (e) { /* breaker is best-effort after a settled pay */ }
+        return { action: 'paid', payResult: payResult };
+    }
     const refused = !shouldLookupPay({ phase: phase, error: payError, payResult: payResult });
     if (refused && phase !== 'pay') {
         // The send never started (our node, before the pay call).
@@ -2060,9 +2172,14 @@ const claimCipherSats = functionsV1.runWith({
     } catch (e) {
         console.error('[claimCipherSats] monthly budget unread:', e && e.message);
         throw httpsError('failed-precondition', 'Sats claims are paused for a moment. Try again later.');
+    {
+        const spike = await require('./payoutSpike').check(db, admin, 0, 'cipher_sats');
+        if (!spike.ok) throw httpsError('failed-precondition', spike.error);
+    }
     }
 
     let reserved = null;
+    let csRampState = null;
     let denial = '';
     let denialCode = '';
     let age18Denial = null;
@@ -2104,11 +2221,41 @@ const claimCipherSats = functionsV1.runWith({
         const saved = faucetGuard.normalizeLightningAddress(user.lightningAddress || user.lightning || user.lnAddress || '');
         let addrSnap = null;
         if (saved && saved.indexOf('/') === -1 && saved.length <= 300) {
-            addrSnap = await t.get(db.collection('lightning_addresses').doc(saved));
+            addrSnap = await t.get(db.collection('lightning_addresses').doc(faucetGuard.lockDocId(saved) || saved));
         }
         let addrRateSnap = null;
         if (saved && saved.indexOf('/') === -1 && saved.length <= 300) {
             addrRateSnap = await t.get(db.collection('faucet_ln_ratelimit').doc(faucetGuard.addressRateDocId(saved)));
+        }
+        // Red Team #6: re-check 7-day age and holds on the transactional snapshot,
+        // before any write in this transaction.
+        const csRecheck = await require('./payoutRecheck').recheckInTx(t, db, {
+            uid: uid, authUser: authUser, userSnap: userSnap, nowMs: Date.now(),
+        });
+        if (!csRecheck.ok) {
+            denial = csRecheck.error;
+            return;
+        }
+        {
+            const act = await require('./payoutActivity').check(db, user, uid,
+                new Date(authUser.metadata.creationTime).getTime(), function (ref) { return t.get(ref); });
+            if (!act.ok) {
+                denial = act.error;
+                return;
+            }
+        }
+        {
+            const st = require('./realAccountAge').startMs(authUser, user, null);
+            const rd = require('./withdrawalRamp').assess(ledgerSnap.exists ? (ledgerSnap.data() || {}) : {}, {
+                amount: 0, nowMs: Date.now(), amountCap: false,
+                accountStartMs: st && st.known && isFinite(st.ms) ? st.ms : 0,
+            });
+            // Amount is only known after planning; tier caps on the planned amount are checked below.
+            csRampState = { st: st, ledger: ledgerSnap.exists ? (ledgerSnap.data() || {}) : {} };
+            if (!rd.ok) {
+                denial = rd.error;
+                return;
+            }
         }
         const flight = lockSnap.exists ? (lockSnap.data() || {}) : null;
         const attempt = assessAttemptRate(rateSnap.exists ? (rateSnap.data() || {}) : null, nowMs);
@@ -2136,7 +2283,7 @@ const claimCipherSats = functionsV1.runWith({
             satsDisabled: user.satsDisabled === true || tombSatsDisabled,
             ledgerBanned: (ledgerSnap.exists && ledgerSnap.data().banned === true) || tombLedgerBanned,
             profileBanned: user.banned === true || !!user.ban_reason,
-            satsHeld: holdMillis(user.satsHold) > nowMs,
+            satsHeld: require('./satsHold').isHeld(user, nowMs),
             claimsDisabled: claimsDisabledFromConfig(configSnap.exists, configSnap.exists ? (configSnap.data() || {}) : null),
             balance: user.cipherSatsBalance,
             playerDayUsed: dayAmount(playerSnap),
@@ -2154,6 +2301,18 @@ const claimCipherSats = functionsV1.runWith({
             denial = plan.error || UNAVAILABLE;
             return;
         }
+        if (csRampState) {
+            const st = csRampState.st;
+            const rd = require('./withdrawalRamp').assess(csRampState.ledger, {
+                amount: plan.amount, nowMs: Date.now(), amountCap: true,
+                accountStartMs: st && st.known && isFinite(st.ms) ? st.ms : 0,
+            });
+            if (!rd.ok) {
+                denial = rd.error;
+                return;
+            }
+        }
+        t.set(ledgerRef, require('./withdrawalRamp').reservePatch(), { merge: true });
         // A released failure makes this account and this address wait before the next try.
         const failWait = payFailGuard.assessRetryWait(
             ledgerSnap.exists ? (ledgerSnap.data() || {}).cipherFailGuard : null,
@@ -2251,6 +2410,7 @@ const claimCipherSats = functionsV1.runWith({
         if (denialCode) out.code = denialCode;
         return out;
     }
+    try { await require('./payoutSpike').record(db, admin, reserved.amount); } catch (e) { console.error('[claimCipherSats] spike record failed'); }
 
     let invoice = '';
     try {
@@ -2261,6 +2421,7 @@ const claimCipherSats = functionsV1.runWith({
             : await _resolvePrizeInvoice('', reserved.address, reserved.net);
     } catch (e) {
         await finishCipherClaim(reserved, 'restore');
+        await rampLedgerUpdate(reserved.uid, 'released', 0);
         console.error('[claimCipherSats] address did not resolve');
         const msg = (e && e.message) ? e.message : '';
         // The receiver's address server failed before any send.
@@ -2307,6 +2468,7 @@ const claimCipherSats = functionsV1.runWith({
         });
     } catch (e) {
         await finishCipherClaim(reserved, 'restore');
+        await rampLedgerUpdate(reserved.uid, 'released', 0);
         return { success: false, error: 'That payout was already used. Wait a moment and try again.' };
     }
 
@@ -2318,15 +2480,17 @@ const claimCipherSats = functionsV1.runWith({
         console.error('[claimCipherSats] could not mark claim paying claim=' + reserved.claimId);
     }
     if (!readyToPay) {
-        try { await finishCipherClaim(reserved, 'restore'); }
+        try { await finishCipherClaim(reserved, 'restore');
+        await rampLedgerUpdate(reserved.uid, 'released', 0); }
         catch (e) { console.error('[claimCipherSats] could not restore after a pay-start miss claim=' + reserved.claimId); }
         await invoiceRef.delete().catch(function() {});
         return { success: false, error: 'A claim is already in progress.' };
     }
-    const paid = await payCipherBalanceInvoice(invoice, stagingMock);
+    const paid = await payCipherBalanceInvoice(invoice, stagingMock, reserved.net);
     if (paid.action === 'paid') {
         try {
             await finishCipherClaim(reserved, 'paid', paid.payResult);
+        await rampLedgerUpdate(reserved.uid, 'settled', reserved.amount);
             await invoiceRef.set({ status: 'used', ts: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
         } catch (e) {
             console.error('[claimCipherSats] paid but the receipt did not save claim=' + reserved.claimId);
@@ -2375,10 +2539,15 @@ const claimCipherSats = functionsV1.runWith({
 const adminResolveCipherSatsClaim = functionsV1.runWith({
     enforceAppCheck: true,
     timeoutSeconds: 60,
-    secrets: [nwcUrlSecret],
+    secrets: [nwcUrlSecret, 'TOTP_ENCRYPTION_KEY'],
     serviceAccount: runtimeSa('adminResolveCipherSatsClaim'),
 }).https.onCall(async (data, context) => {
     requireAdmin(context);
+    // Red Team #7: fresh admin 2FA step-up.
+    {
+        const secondFactor = require('./secondFactor');
+        await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminResolveCipherSatsClaim');
+    }
     const claimId = (data && data.claimId || '').toString().trim();
     const action = (data && data.action || '').toString().trim();
     if (!claimId || claimId.length > 128 || !/^[A-Za-z0-9_-]+$/.test(claimId)) {

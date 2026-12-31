@@ -7,14 +7,16 @@ const { runtimeSa } = require('./runtimeServiceAccounts');
 // sign-in link onto the signed-in Lightning account. reconcileEmail copies the
 // verified Auth email onto users/{uid} only when no other account already has it.
 // A Lightning account's first email must match that claim. Every real email or
-// provider-set change holds sats for 72 hours. Nothing here logs an email address.
+// provider-set change holds sats for 7 days. Nothing here logs an email address.
 
 const accountTombstone = require('./accountTombstone');
+const satsHold = require('./satsHold');
 const realAccountAge = require('./realAccountAge');
 const ageGateHeld = require('./ageGateHeld');
 
 const PREP_TTL_MS = 60 * 60 * 1000;
-const SATS_HOLD_MS = 72 * 60 * 60 * 1000;
+// Full 7-day restart (Phil, Dec 31 2026: stopgap 1). Was 72 hours.
+const SATS_HOLD_MS = require('./satsHold').HOLD_MS;
 const PREPARE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const PREPARE_MAX = 3;
 const SYNC_WINDOW_MS = 60 * 60 * 1000;
@@ -391,7 +393,15 @@ async function reconcileEmail(db, authApi, uid, authUser, nowMs, token, provider
     // stamps users.realAccountAt once (see realAccountAge.js).
     const firstIdentity = (!prevHash && !!nextHash)
         || (knowProviders && !prevProvidersHash && !!nextProvidersHash);
-    const realStamp = firstIdentity ? realAccountAge.stampFor(user, authUser, clock, held) : null;
+    // Dec 31 2026 (Spam/Abuse A1/A5): a profile that already has an identity
+    // (emailHash/providersHash) or is pre-cutoff but has no realAccountAt is
+    // stamped from SERVER time on first sight, never from Auth creationTime.
+    const unstamped = !(realAccountAge.millisOf(user.realAccountAt) > 0);
+    const hasIdentity = !!(prevHash || nextHash || prevProvidersHash || nextProvidersHash);
+    const sightStamp = unstamped && !firstIdentity && hasIdentity
+        && realAccountAge.createdMsOf(authUser) === realAccountAge.createdMsOf(authUser);
+    const realStamp = firstIdentity ? realAccountAge.stampFor(user, authUser, clock, held)
+        : (sightStamp ? clock : null);
 
     if (!emailChanged && !seedMismatch && !providerChanged) {
         const seed = {};
@@ -415,7 +425,8 @@ async function reconcileEmail(db, authApi, uid, authUser, nowMs, token, provider
         };
     }
 
-    const patch = { satsHold: clock + SATS_HOLD_MS };
+    // Never move an existing hold earlier (max of stored and new).
+    const patch = { satsHold: satsHold.nextHoldUntil(user, clock) };
     if (realStamp != null) patch.realAccountAt = realStamp;
     if (nextHash) {
         patch.email = verified;
@@ -513,8 +524,29 @@ async function beginPayout(db, authApi, uid, authUser, nowMs, token, providersKn
         const snap = await db.collection('users').doc(uid).get();
         const user = snap && snap.exists ? (snap.data() || {}) : {};
         profile = user;
-        holdUntil = Math.max(holdUntil, Number(user.satsHold) || 0);
-    } catch (e) { /* the hold written above still applies */ }
+        const h = satsHold.readHold(user, clock);
+        if (h.malformed) {
+            return { ok: false, hold: true, error: HOLD_ERROR, holdUntil: null, tomb: tomb };
+        }
+        holdUntil = Math.max(holdUntil, h.until || 0);
+        // Password change / reset / token revocation: tokensValidAfterTime (or
+        // passwordUpdatedAt) moved forward since we last saw it -> 7-day hold.
+        const cred = satsHold.credentialChange(user, authUser);
+        if (cred.seed !== user.credBoundaryMs || cred.hold) {
+            const patch = { credBoundaryMs: cred.seed };
+            if (cred.hold) {
+                patch.satsHold = satsHold.nextHoldUntil(user, clock);
+                patch.satsHoldReason = cred.malformed ? 'credential_state_malformed' : 'password_or_token_change';
+                patch.satsHoldSetAt = clock;
+                holdUntil = Math.max(holdUntil, patch.satsHold);
+            }
+            await db.collection('users').doc(uid).set(patch, { merge: true });
+            if (cred.hold && profile) profile = Object.assign({}, profile, patch);
+        }
+    } catch (e) {
+        // Could not read or record the hold state: refuse (fail closed).
+        return { ok: false, unavailable: true, error: TRY_LATER, reason: 'hold_state', tomb: tomb };
+    }
     if ((reconciled && reconciled.hold) || holdUntil > clock) {
         return { ok: false, hold: true, error: HOLD_ERROR, holdUntil: holdUntil, tomb: tomb };
     }

@@ -22,7 +22,50 @@ function supportError(lead) {
 }
 
 function normalizeLightningAddress(raw) {
-    return String(raw == null ? '' : raw).trim().toLowerCase();
+    return canonicalLightningAddress(raw);
+}
+
+// Spam/Abuse A3: one canonical form for Lightning addresses, used for locks,
+// rate docs and comparisons. NFKC, trim, strip lightning:/mailto:, lowercase,
+// drop trailing dots on the domain, drop a +tag on the local part, and
+// punycode the domain. Falls back to trim+lowercase if a step cannot apply.
+function canonicalLightningAddress(raw) {
+    let s = String(raw == null ? '' : raw);
+    try { s = s.normalize('NFKC'); } catch (e) { /* keep */ }
+    s = s.trim();
+    let low = s.toLowerCase();
+    if (low.indexOf('lightning:') === 0) s = s.slice('lightning:'.length).trim();
+    low = s.toLowerCase();
+    if (low.indexOf('mailto:') === 0) s = s.slice('mailto:'.length).trim();
+    s = s.toLowerCase();
+    const at = s.lastIndexOf('@');
+    if (at < 1) return s;
+    let local = s.slice(0, at);
+    let domain = s.slice(at + 1);
+    const plus = local.indexOf('+');
+    if (plus > 0) local = local.slice(0, plus);
+    let port = '';
+    const colon = domain.indexOf(':');
+    if (colon !== -1) { port = domain.slice(colon); domain = domain.slice(0, colon); }
+    domain = domain.replace(/\.+$/, '');
+    try {
+        const ascii = require('url').domainToASCII(domain);
+        if (ascii) domain = ascii;
+    } catch (e) { /* keep */ }
+    return local + '@' + domain + port;
+}
+
+// Lock doc id: canonical form, with characters Firestore doc ids cannot hold
+// replaced. Normal addresses are unchanged, so existing locks still match.
+function lockDocId(addr) {
+    const c = canonicalLightningAddress(addr);
+    if (!c || c.indexOf('/') !== -1) return '';
+    return c;
+}
+
+// Legacy doc id as stored before canonicalization (trim + lowercase only).
+function legacyLockDocId(addr) {
+    return String(addr == null ? '' : addr).trim().toLowerCase();
 }
 
 function validLightningAddress(addr) {
@@ -149,7 +192,7 @@ function fingerprintDocId(fp) {
 }
 
 function addressRateDocId(addr) {
-    return normalizeLightningAddress(addr).replace(/[^a-z0-9@._-]/g, '_').substring(0, 80);
+    return canonicalLightningAddress(addr).replace(/[^a-z0-9@._-]/g, '_').substring(0, 80);
 }
 
 function pruneAddressClaims(claims, now, windowMs) {
@@ -545,6 +588,9 @@ module.exports = {
     SATS_DISABLED_ERROR: SATS_DISABLED_ERROR,
     supportError: supportError,
     normalizeLightningAddress: normalizeLightningAddress,
+    canonicalLightningAddress: canonicalLightningAddress,
+    lockDocId: lockDocId,
+    legacyLockDocId: legacyLockDocId,
     validLightningAddress: validLightningAddress,
     requireLightningAddress: requireLightningAddress,
     assessClaimAmount: assessClaimAmount,

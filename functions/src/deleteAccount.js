@@ -84,12 +84,27 @@ const STORAGE_PREFIXES = [
 const CAP_SUBCOLLECTIONS = [
     'daily_points',
     'daily_action_counts',
+    // Reward history: archived before removal (see PAYOUT_HISTORY_SUBCOLLECTIONS).
     'badge_awards',
+];
+
+// Withdrawal, payout, reward and audit history under users/{uid} is NOT
+// deleted. archivePayoutHistory copies it to retained_payout_history first.
+const PAYOUT_HISTORY_SUBCOLLECTIONS = [
+    'sats_withdrawals',
+    'xp_ledger',
+    'badge_awards',
+    'cert_bonuses',
+    'shop_purchases',
+    'lifetime_awards',
 ];
 
 const USER_SUBCOLLECTIONS = [
     'sats_daily',
+    // History rows: archived (masked, hashed uid) by archivePayoutHistory
+    // before this tree is removed.
     'sats_withdrawals',
+    'xp_ledger',
     'integrations',
     'proof_of_walk',
     'proof_of_walk_stats',
@@ -99,7 +114,6 @@ const USER_SUBCOLLECTIONS = [
     // lock. article_xp stays, with the account id cleared.
     'article_publish_days',
     'cert_bonuses',
-    'xp_ledger',
 ];
 
 // Dedupe rows. Removed only after the Auth user is deleted, with the caps.
@@ -144,6 +158,9 @@ const RETAINED_COLLECTIONS = [
     // Deleting the prize marker would let a later retry pay that period again.
     'lb_prize_markers',
     'deleted_accounts',
+    // Permanent copy of a deleted account's withdrawal, payout, reward and
+    // audit history (uid replaced by a one-way hash).
+    'retained_payout_history',
     // Premium financial and audit records are permanent. purgePremiumForAccount
     // masks their uid and clears email fields with direct writes.
     ...require('./premiumPurge').PERMANENT_COLLECTIONS,
@@ -971,6 +988,77 @@ async function deleteOwnedGifts(db, batcher, uid, documentIdField) {
     await deleteWhere(db, batcher, 'gift_secrets', 'ownerId', '==', uid, [], documentIdField);
 }
 
+
+// ---- Permanent payout / reward / audit history (User Data/Backups, Dec 31 2026).
+// Before the profile tree is deleted, copy each history row to
+// retained_payout_history. The uid becomes a keyed one-way hash, personal
+// fields are masked, and the source rows are then removed with the profile.
+// If the copy cannot be written, the deletion stops before anything is removed.
+const HISTORY_PERSONAL_KEYS = [
+    'email', 'emailLower', 'username', 'displayName', 'name', 'lightningAddress', 'lightning',
+    'lnAddress', 'address', 'invoice', 'preimage', 'ip', 'clientIp', 'fingerprint', 'photoURL',
+    'phone', 'phoneNumber',
+];
+const HISTORY_UID_KEYS = ['uid', 'userId', 'ownerId', 'recipientId'];
+
+function historyUidHash(uid) {
+    const crypto = require('crypto');
+    const secret = process.env.DELETION_HMAC_SECRET || '';
+    if (secret.trim().length >= 16) {
+        return 'h_' + crypto.createHmac('sha256', secret.trim()).update('payout-history:' + String(uid)).digest('hex').slice(0, 32);
+    }
+    // Key not bound (internal purge callers): still a one-way hash.
+    return 'h_' + crypto.createHash('sha256').update('bq-payout-history:' + String(uid)).digest('hex').slice(0, 32);
+}
+
+function maskHistoryValue(v, uid, uidHash, depth) {
+    if (typeof v === 'string') {
+        if (v === String(uid)) return uidHash;
+        if (v.indexOf(String(uid)) !== -1 && String(uid).length >= 6) return v.split(String(uid)).join(uidHash);
+        return v;
+    }
+    if (Array.isArray(v)) return v.map(function (x) { return maskHistoryValue(x, uid, uidHash, depth + 1); });
+    if (v && typeof v === 'object' && depth < 6 && Object.getPrototypeOf(v) === Object.prototype) {
+        return maskHistoryRow(v, uid, uidHash, depth + 1);
+    }
+    return v;
+}
+
+function maskHistoryRow(data, uid, uidHash, depth) {
+    const src = data || {};
+    const out = {};
+    Object.keys(src).forEach(function (k) {
+        const v = src[k];
+        if (HISTORY_PERSONAL_KEYS.indexOf(k) !== -1) { out[k] = '[masked]'; return; }
+        out[k] = maskHistoryValue(v, uid, uidHash, depth || 0);
+    });
+    return out;
+}
+
+async function archivePayoutHistory(db, uid, documentIdField) {
+    const uidHash = historyUidHash(uid);
+    const userRef = db.collection('users').doc(uid);
+    let copied = 0;
+    for (let i = 0; i < PAYOUT_HISTORY_SUBCOLLECTIONS.length; i++) {
+        const name = PAYOUT_HISTORY_SUBCOLLECTIONS[i];
+        const docs = await collectDocs(userRef.collection(name), documentIdField);
+        for (let c = 0; c < docs.length; c++) {
+            const doc = docs[c];
+            const id = (uidHash + '_' + name + '_' + doc.id).replace(/\//g, '_').slice(0, 400);
+            const row = maskHistoryRow(typeof doc.data === 'function' ? doc.data() : {}, uid, uidHash);
+            await db.collection('retained_payout_history').doc(id).set(Object.assign(row, {
+                uidHash: uidHash,
+                sourceCollection: 'users/{uid}/' + name,
+                sourceDocId: doc.id,
+                archivedAtMs: Date.now(),
+                retainedForever: true,
+            }));
+            copied++;
+        }
+    }
+    return { copied: copied, uidHash: uidHash };
+}
+
 async function deleteUserTree(batcher, userRef, documentIdField) {
     const cols = await childCollections(userRef, USER_SUBCOLLECTIONS, true);
     for (let i = 0; i < cols.length; i++) {
@@ -1573,6 +1661,8 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
 
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.
+    // Keep payout, reward and audit history forever (masked) before the tree goes.
+    await archivePayoutHistory(db, uid, documentIdField);
     await deleteUserTree(batcher, db.collection('users').doc(uid), documentIdField);
     deletedDocs++;
     await batcher.flush();
@@ -1762,6 +1852,10 @@ module.exports = {
     STORAGE_PREFIXES: STORAGE_PREFIXES,
     RETAINED_COLLECTIONS: RETAINED_COLLECTIONS,
     USER_SUBCOLLECTIONS: USER_SUBCOLLECTIONS,
+    PAYOUT_HISTORY_SUBCOLLECTIONS: PAYOUT_HISTORY_SUBCOLLECTIONS,
+    archivePayoutHistory: archivePayoutHistory,
+    maskHistoryRow: maskHistoryRow,
+    historyUidHash: historyUidHash,
     CAP_SUBCOLLECTIONS: CAP_SUBCOLLECTIONS,
     DELETION_QUERIES: DELETION_QUERIES,
     INDEX_AUDIT: INDEX_AUDIT,

@@ -75,7 +75,9 @@ function planFor(authUser, userDoc, held) {
     if (created >= ageGateHeld.cutoffMs()) return { action: 'skip', reason: 'post_cutoff' };
     if (!userDoc) return { action: 'skip', reason: 'no_profile' };
     if (realAccountAge.millisOf(userDoc.realAccountAt) > 0) return { action: 'skip', reason: 'already_set' };
-    return { action: 'set', realAccountAt: created };
+    // Dec 31 2026 (Spam/Abuse A5): do not credit creation age. Leave unstamped;
+    // reconcileEmail stamps server time on first sight.
+    return { action: 'skip', reason: 'pre_cutoff_no_creation_credit' };
 }
 
 async function main() {

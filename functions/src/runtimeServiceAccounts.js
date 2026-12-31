@@ -44,6 +44,7 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     adminBanUser: { id: 'fn-admin-ban-user', extra: [] },
     adminLookupUser: { id: 'fn-admin-lookup-user', extra: [] },
     adminQueryUsers: { id: 'fn-admin-query-users', extra: [] },
+    adminMarkCipherWinPaid: { id: 'fn-admin-mark-cipher-paid', extra: [] },
     adminResetSecondFactor: { id: 'fn-admin-reset-second', extra: ['auth'] },
     adminResolveCipherSatsClaim: { id: 'fn-admin-resolve-cipher-claim', extra: [] },
     adminGetSitewideCaps: { id: 'fn-admin-lookup-user', extra: [] },

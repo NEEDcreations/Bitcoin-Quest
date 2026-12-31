@@ -77,6 +77,7 @@ async function releaseFailedClaim(deps, info, today, lnRateRef, kind) {
                 });
             }
             t.update(info.userRef, userPatch);
+            ledgerPatch.rampReserved = 0;
             t.set(ledgerRef, ledgerPatch, { merge: true });
             if (confirmed) {
                 t.set(dailyRef, { amount: admin.firestore.FieldValue.increment(-amount) }, { merge: true });

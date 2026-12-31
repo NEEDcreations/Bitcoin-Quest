@@ -113,7 +113,7 @@ async function main() {
     });
     assert.ok(scanned.indexOf('requestBuddyMatch') !== -1, 'requestBuddyMatch enforces App Check');
     assert.ok(scanned.indexOf('factionChatAction') !== -1, 'factionChatAction enforces App Check');
-    assert.strictEqual(scanned.length, 97, 'protected callable count');
+    assert.strictEqual(scanned.length, 99, 'protected callable count');
     ['setUsername', 'nostrAuth', 'lnAuthChallenge', 'lnAuthVerify', 'totpCheck', 'totpStatus', 'totpSetup', 'totpVerify', 'issueRecoveryCodes', 'recordDailyVisit', 'dailySpin', 'contributeRaid', 'contributeFavor', 'hashForFavor', 'searchUsers', 'pollVote'].forEach(function (name) {
         assert.strictEqual(scanned.indexOf(name), -1, name + ' is not an App Check callable');
     });

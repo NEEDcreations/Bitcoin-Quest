@@ -289,7 +289,7 @@ function auth(email) {
         const gifting = fs.readFileSync(path.join(root, 'functions', 'src', 'gifting.js'), 'utf8');
         assert.ok(/secrets: \[deletionHmacSecret[\],]/.test(gifting));
         assert.ok(gifting.includes('beginPayout'));
-        assert.ok(gifting.includes("Number(userRow.satsHold) > Date.now()"));
+        assert.ok(gifting.includes("require('./satsHold').isHeld(userRow, Date.now())"));
         assert.ok(gifting.includes('tombSatsDisabled'));
         assert.ok(gifting.includes('tombLedgerBanned'));
         const cipher = gifting.slice(gifting.indexOf('const claimCipherWin'), gifting.indexOf('const listMyCipherWins'));

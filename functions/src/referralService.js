@@ -95,7 +95,7 @@ async function linkedAccount(uid, user, ip, nowMs) {
         (user && (user.lightningAddress || user.lightning || user.lnAddress)) || ''
     );
     if (ln && faucetGuard.validLightningAddress(ln)) {
-        const lockDoc = await db().collection('lightning_addresses').doc(ln).get();
+        const lockDoc = await db().collection('lightning_addresses').doc(faucetGuard.lockDocId(ln) || ln).get();
         const lockOwner = lockDoc.exists ? String(lockDoc.data().uid || '') : '';
         let lockOwnerBanned = false;
         if (lockOwner && lockOwner !== uid) {

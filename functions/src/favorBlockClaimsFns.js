@@ -116,7 +116,7 @@ function factory(functionsV1, deps) {
         if (u.mergedInto) return { ok: false, code: 'merged' };
         if (u.deleted === true || u.deletedAt || u.accountDeleted === true) return { ok: false, code: 'deleted' };
         if (u.banned === true || u.isBanned === true) return { ok: false, code: 'banned' };
-        if (Number(u.satsHold) > Date.now()) return { ok: false, code: 'hold' };
+        if (require('./satsHold').isHeld(u, Date.now())) return { ok: false, code: 'hold' };
         // Sats need a confirmed 18+ answer (fields set by confirmAge18).
         const age18 = require('./age18Sats').assess(u);
         if (!age18.ok) return { ok: false, code: 'age_18_required', reason: age18.reason, error: age18.error };
@@ -161,6 +161,11 @@ function factory(functionsV1, deps) {
             withTimeout: withTimeout,
             isOffline: function () { return require('./killSwitch').isOffline(db); },
             accountGate: accountGate,
+            recheckInTx: async function (t, uid) {
+                let authUser = null;
+                try { authUser = await admin.auth().getUser(uid); } catch (e) { return { ok: false, code: 'deleted' }; }
+                return require('./payoutRecheck').recheckInTx(t, db, { uid: uid, authUser: authUser, nowMs: Date.now() });
+            },
             stepUp: async function (context, data) {
                 const ctx = secondFactor.stamp(data, context);
                 await secondFactor.requireSecondFactor(ctx);

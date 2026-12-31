@@ -113,6 +113,13 @@ Module._load = function (req) {
     return origLoad.apply(this, arguments);
 };
 const gifting = require(path.join(fnRoot, 'src/gifting.js'));
+// Withdrawal hardening #7 added an admin 2FA step-up to adminMarkCipherWinPaid.
+// This budget test is not about 2FA, so the step-up is stubbed as passed.
+{
+    const sfMod = require(path.join(fnRoot, 'src/secondFactor.js'));
+    sfMod.initSecondFactor({ db: {}, admin: fakeAdmin, HttpsError: class extends Error {}, authenticator: {}, QRCode: {} });
+    sfMod.requireAdminStepUp = async function () { return { totp: true }; };
+}
 const factionJobs = require(path.join(fnRoot, 'src/factionRaceJobs.js'));
 Module._load = origLoad;
 
@@ -218,7 +225,7 @@ test('non-admin and signed-out callers are refused and nothing is written', asyn
 
 test('enforceAppCheck is set on adminMarkCipherWinPaid, and the client waits for the App Check token (F4)', function () {
     const g = read('functions/src/gifting.js');
-    assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{ enforceAppCheck: true \}\)\.https\.onCall/.test(g));
+    assert.ok(/const adminMarkCipherWinPaid = functionsV1\.runWith\(\{ enforceAppCheck: true.*?\}\)\.https\.onCall/.test(g));
     const r = read('ranking.js');
     const list = r.slice(r.indexOf('var APP_CHECK_CALLABLES = {'), r.indexOf('};', r.indexOf('var APP_CHECK_CALLABLES = {')));
     assert.ok(/\badminMarkCipherWinPaid: 1,/.test(list), 'adminMarkCipherWinPaid in APP_CHECK_CALLABLES');

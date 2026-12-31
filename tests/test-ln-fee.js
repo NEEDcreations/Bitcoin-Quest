@@ -41,7 +41,7 @@ test('server invoices are requested for the net amount', () => {
     assert.ok(!idx.includes('msats: lnAddrAmount * 1000'));
     const g = read('functions/src/gifting.js');
     assert.ok(g.includes("_resolvePrizeInvoice('', reserved.address, reserved.net)"));
-    assert.ok(g.includes('_resolvePrizeInvoice(data.invoice, data.lightningAddress, netAmount)'));
+    assert.ok(g.includes("_resolvePrizeInvoice('', dest.address, netAmount)"));
 });
 test('every server payInvoice site is covered by the fee', () => {
     const files = ['functions/index.js', 'functions/src/gifting.js'];

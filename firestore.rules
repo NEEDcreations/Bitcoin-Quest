@@ -257,6 +257,7 @@ service cloud.firestore {
         'scholar_exam_passed', 'scholar_tech_passed', 'scholar_tech_score',
         'email', 'emailHash', 'satsHold', 'emailHistory', 'emailHistoryHashes',
         'providersHash', 'providerHashes', 'realAccountAt',
+        'credBoundaryMs', 'satsHoldReason', 'satsHoldSetAt',
         'claimReq',
         // BIP Breakthrough (server-only; dailySpin awards)
         'bipBreakthroughLastDay', 'bipBreakthroughWeekKey', 'bipBreakthroughStreak',

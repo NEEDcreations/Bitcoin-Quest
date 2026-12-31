@@ -223,7 +223,8 @@ test('favor account gate: unanswered, under-18 (guardian OK) and blocked are ref
         const docs = {};
         uids.forEach(function (u) {
             users[u] = authUser(u, now - 30 * 86400000);
-            docs['users/' + u] = { emailHash: tomb.emailHmac(users[u].email) };
+            // Fix A: age counts only from the server-stamped realAccountAt.
+            docs['users/' + u] = { emailHash: tomb.emailHmac(users[u].email), realAccountAt: now - 30 * 86400000 };
         });
         docs['users/adult'].over18 = true;
         docs['users/adult'].ageConfirmed18 = true;

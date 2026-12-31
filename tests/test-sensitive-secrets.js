@@ -120,7 +120,7 @@ test('each reader binds only the secrets it uses', function () {
     function count(needle) {
         return lines.filter(function (line) { return line.indexOf(needle) !== -1; }).length;
     }
-    assert.strictEqual(count('adminTokenSecret'), 13);
+    assert.strictEqual(count('adminTokenSecret'), 12);
     // premiumPublicCheckout (static /premium page) verifies Turnstile too.
     assert.strictEqual(count('turnstileSecret'), 3);
     assert.strictEqual(count('stravaClientSecretParam'), 2);

@@ -601,10 +601,42 @@ exports.lnAuthCallback = functionsV1.https.onRequest(async (req, res) => {
     // CORS headers
     res.set('Access-Control-Allow-Origin', 'https://bitcoineducation.quest');
 
-    const { k1, sig, key, tag } = req.query;
-
-    if (!k1 || !sig || !key) {
+    // Validate Lightning login key format (and k1, sig) before any Firestore read.
+    // Key format and case are unchanged, see src/lnAuthKey.js.
+    const lnAuthChecks = require('./src/lnAuthKey');
+    if (!req.query.k1 || !req.query.sig || !req.query.key) {
         return res.json({ status: 'ERROR', reason: 'Missing k1, sig, or key' });
+    }
+    const key = lnAuthChecks.checkLnAuthKey(req.query.key);
+    if (!key) {
+        return res.json({ status: 'ERROR', reason: 'Invalid key' });
+    }
+    if (!lnAuthChecks.isLnAuthK1(req.query.k1) || !lnAuthChecks.isLnAuthSig(req.query.sig)) {
+        return res.json({ status: 'ERROR', reason: 'Invalid k1 or sig' });
+    }
+    const { k1, sig, tag } = req.query;
+
+    // Server-side rate limit per client IP (Red Team #3). Fails closed.
+    try {
+        const ip = faucetGuard.clientIpFromRequest(req) || 'unknown';
+        const ipKey = require('crypto').createHash('sha256').update(String(ip)).digest('hex').slice(0, 32);
+        const ref = db.collection('rate_limits').doc('lnauth_cb_' + ipKey);
+        const nowMs = Date.now();
+        const WINDOW = 10 * 60 * 1000;
+        const MAX = 30;
+        let limited = false;
+        await db.runTransaction(async function (tx) {
+            const snap = await tx.get(ref);
+            const row = snap.exists ? (snap.data() || {}) : {};
+            const start = Number(row.windowStart) || 0;
+            const inWindow = start && nowMs - start < WINDOW && nowMs - start >= -60000;
+            const count = inWindow ? (Number(row.count) || 0) : 0;
+            if (count >= MAX) { limited = true; return; }
+            tx.set(ref, { windowStart: inWindow ? start : nowMs, count: count + 1, expireAt: new Date(nowMs + WINDOW + 3600000) });
+        });
+        if (limited) return res.status(429).json({ status: 'ERROR', reason: 'Too many attempts. Try again later.' });
+    } catch (e) {
+        return res.status(503).json({ status: 'ERROR', reason: 'Try again later.' });
     }
 
     // Validate k1 exists and is pending
@@ -669,6 +701,9 @@ exports.lnAuthCallback = functionsV1.https.onRequest(async (req, res) => {
     // Firebase UIDs max 128 chars. If key is too long (uncompressed pubkey = 130 hex), hash it.
     const crypto3 = require('crypto');
     const lnUid = ('ln:' + key).length <= 128 ? 'ln:' + key : 'ln:' + crypto3.createHash('sha256').update(key).digest('hex');
+    if (!lnAuthChecks.isLnUid(lnUid)) {
+        return res.json({ status: 'ERROR', reason: 'Invalid key' });
+    }
 
     // Create Firebase auth user if needed
     try {
@@ -685,16 +720,8 @@ exports.lnAuthCallback = functionsV1.https.onRequest(async (req, res) => {
         }
     }
 
-    // Create custom token
-    let customToken;
-    try {
-        customToken = await admin.auth().createCustomToken(lnUid, {
-            lnPubkey: key,
-        });
-    } catch(tokenErr) {
-        console.error('Custom token error:', tokenErr);
-        return res.json({ status: 'ERROR', reason: 'Failed to generate auth token. Please try again.' });
-    }
+    // The unused custom token minted here was removed (Red Team #3).
+    // lnAuthVerify mints the token the client actually uses.
 
     // Update challenge doc with auth result
     // Mark challenge as completed - token is generated fresh by lnAuthVerify (never stored)
@@ -1796,15 +1823,15 @@ exports.claimSats = functionsV1.runWith({
     const preWait = payFailGuard.assessRetryWait(ledgerPreSnap.exists ? ledgerPreSnap.data().faucetFailGuard : null, null, Date.now());
     if (!preWait.ok) return { success: false, error: preWait.error };
 
-    const holdUntil = userPreSnap.exists ? (Number(userPreSnap.data().satsHold) || 0) : 0;
-    if (holdUntil > Date.now()) {
+    const holdUntil = require('./src/satsHold').readHold(userPreSnap.exists ? userPreSnap.data() : {}, Date.now());
+    if (holdUntil.held) {
         return { success: false, error: 'Sats withdrawals are paused on this account. Try again later.' };
     }
 
     let tombSummary = accountTombstone.emptySummary();
 
     if (data && typeof data === 'object') {
-        data = Object.assign({}, data, { lightningAddress: normalizeLnAddress(data.lightningAddress) });
+        data = Object.assign({}, data, { lightningAddress: faucetGuard.canonicalLightningAddress(normalizeLnAddress(data.lightningAddress)) });
     }
     const addrReq = faucetGuard.requireLightningAddress(data || {});
     if (!addrReq.ok) return { success: false, error: addrReq.error };
@@ -1861,7 +1888,8 @@ exports.claimSats = functionsV1.runWith({
     }
 
     const configDoc = await db.collection('faucet_config').doc('settings').get();
-    if (configDoc.exists && configDoc.data().paused) {
+    // Red Team #5: fail CLOSED. Only an existing settings doc with paused === false opens the faucet.
+    if (!configDoc.exists || !configDoc.data() || configDoc.data().paused !== false) {
         return { success: false, error: 'Sats faucet is temporarily paused.' };
     }
 
@@ -1957,18 +1985,18 @@ exports.claimSats = functionsV1.runWith({
     }
 
     const fingerprint = (data.fingerprint || '').trim();
-    const fpId = faucetGuard.fingerprintDocId(fingerprint);
-    if (!fpId) {
-        console.warn('[FAUCET] FINGERPRINT MISSING: uid=' + uid);
-        return { success: false, error: 'Device verification required.' };
-    }
+    // Spam/Abuse A4: the device fingerprint is chosen by the client, so it is a
+    // signal only. A missing fingerprint no longer refuses the claim, and a
+    // shared one is flagged for admins instead of refusing (see below).
+    const fpId = faucetGuard.fingerprintDocId(fingerprint) || ('nofp_' + uid.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100));
+    const fpMissing = !faucetGuard.fingerprintDocId(fingerprint);
 
     const today = new Date().toISOString().split('T')[0];
     const userRef = db.collection('users').doc(uid);
     const dailyRef = userRef.collection('sats_daily').doc(today);
     const globalRef = db.collection('faucet_stats').doc(today);
     const ledgerRef = db.collection('faucet_ledger').doc(uid);
-    const lockRef = db.collection('lightning_addresses').doc(lnNorm);
+    const lockRef = db.collection('lightning_addresses').doc(faucetGuard.lockDocId(lnNorm) || lnNorm);
     const fpRef = db.collection('faucet_fingerprints').doc(fpId);
     const ipRef = db.collection('faucet_ip_log').doc(net.exactId);
     const subnetRef = db.collection('faucet_subnet_log').doc(net.rangeId);
@@ -1984,6 +2012,12 @@ exports.claimSats = functionsV1.runWith({
     } catch (e) {
         console.error('[FAUCET] monthly budget read failed:', e && e.message);
         return { success: false, error: 'Sats claims are paused for a moment. Try again later.' };
+    }
+
+    // Spam/Abuse F: automatic pause when payouts in a rolling hour pass the limit.
+    {
+        const spike = await require('./src/payoutSpike').check(db, admin, amount, 'faucet');
+        if (!spike.ok) return { success: false, code: spike.code, error: spike.error };
     }
 
     let txFlag = null;
@@ -2031,8 +2065,21 @@ exports.claimSats = functionsV1.runWith({
                 age18Err.age18 = age18;
                 throw age18Err;
             }
-            const holdInTx = Number(user.satsHold) || 0;
-            if (holdInTx > Date.now()) deny('Sats withdrawals are paused on this account. Try again later.');
+            const holdInTx = require('./src/satsHold').readHold(user, Date.now());
+            if (holdInTx.held) deny('Sats withdrawals are paused on this account. Try again later.');
+            // Red Team #6: re-check 7-day age and holds on the transactional snapshot.
+            const recheck = await require('./src/payoutRecheck').recheckInTx(t, db, {
+                uid: uid, authUser: userRecord, userSnap: userDoc, nowMs: Date.now(),
+            });
+            if (!recheck.ok) deny(recheck.error);
+
+            // Red Team #8: first-withdrawal cap / ramp, across paths via faucet_ledger.
+            const rampStart = require('./src/realAccountAge').startMs(userRecord, user, null);
+            const rampDecision = require('./src/withdrawalRamp').assess(ledger, {
+                amount: amount, nowMs: Date.now(), amountCap: true,
+                accountStartMs: rampStart && rampStart.known && isFinite(rampStart.ms) ? rampStart.ms : 0,
+            });
+            if (!rampDecision.ok) deny(rampDecision.error);
 
             const claimCreatedMs = new Date(userRecord.metadata.creationTime).getTime();
             const claimMissing = claimReqs.missingItems(user, claimCreatedMs);
@@ -2204,14 +2251,15 @@ exports.claimSats = functionsV1.runWith({
             const fpUids = fpDoc.exists ? (fpDoc.data().uids || []) : [];
             const fpDecision = faucetGuard.assessFingerprint(fpUids, uid);
             if (!fpDecision.ok) {
-                console.error('[FAUCET] FINGERPRINT ABUSE fp=' + fpId + ' uid=' + uid + ' others=' + fpDecision.others.join(','));
-                deny(fpDecision.error, {
+                // Signal only (Spam/Abuse A4): flag, do not refuse.
+                console.error('[FAUCET] FINGERPRINT SIGNAL fp=' + fpId + ' uid=' + uid + ' others=' + fpDecision.others.join(','));
+                txFlag = {
                     type: 'fingerprint_abuse',
                     uid: uid,
                     displayName: displayName,
                     otherUid: fpDecision.others[0] || '',
                     detail: fpId,
-                });
+                };
             }
 
             const nowMs = Date.now();
@@ -2246,13 +2294,13 @@ exports.claimSats = functionsV1.runWith({
             };
             if (visitedUpdate) userUpdate.visitedChannelsList = visitedUpdate;
             t.update(userRef, userUpdate);
-            t.set(ledgerRef, {
+            t.set(ledgerRef, Object.assign({
                 satsWithdrawn: admin.firestore.FieldValue.increment(amount),
                 lastSatsClaim: admin.firestore.FieldValue.serverTimestamp(),
                 lastUid: uid,
                 claimCount: admin.firestore.FieldValue.increment(1),
                 firstClaim: ledgerDoc.exists ? (ledger.firstClaim || admin.firestore.FieldValue.serverTimestamp()) : admin.firestore.FieldValue.serverTimestamp(),
-            }, { merge: true });
+            }, require('./src/withdrawalRamp').reservePatch()), { merge: true });
             t.set(dailyRef, { amount: admin.firestore.FieldValue.increment(amount) }, { merge: true });
             t.set(globalRef, {
                 totalPaid: admin.firestore.FieldValue.increment(amount),
@@ -2356,6 +2404,12 @@ exports.claimSats = functionsV1.runWith({
         return { success: false, error: 'Claim validation failed. Please try again.' };
     }
 
+    // Fingerprint signal recorded after a successful reservation (never a gate).
+    try { await require('./src/payoutSpike').record(db, admin, amount); } catch (e) { console.error('[FAUCET] spike record failed'); }
+    if (txFlag && txFlag.type === 'fingerprint_abuse') {
+        try { await _flagFaucetAdmin(txFlag); } catch (e) { /* signal only */ }
+    }
+
     const payInfo = {
         uid: uid,
         amount: amount,
@@ -2374,6 +2428,8 @@ exports.claimSats = functionsV1.runWith({
     let phase = 'balance';
     let payResult = null;
     let payError = null;
+    let guardRefusal = null;
+    const invoiceFeeGuard = require('./src/invoiceFeeGuard');
     try {
         nwc = stagingMock
             ? require('./src/stagingMockWallet').createMockWallet(stagingMock)
@@ -2382,6 +2438,13 @@ exports.claimSats = functionsV1.runWith({
         const walletSats = Math.floor(balanceResult.balance / 1000);
         if (walletSats < FAUCET.WALLET_BALANCE_FLOOR_SATS) throw new Error('WALLET_LOW');
         if (amount > faucetGuard.MAX_PER_CLAIM_SATS || netSendAmount >= amount) throw new Error('HARD_CAP');
+        // Red Team #1: route-hint fee cap, own-node block and fee breaker.
+        // Nothing has been sent yet, so a refusal releases the reservation.
+        const guard = await invoiceFeeGuard.checkBeforePay(db, nwc, invoice, netSendAmount);
+        if (!guard.ok) {
+            guardRefusal = guard;
+            throw new Error('FEE_GUARD_' + guard.code);
+        }
         phase = 'pay';
         payResult = await _withTimeout(nwc.payInvoice({ invoice: invoice }), 30000, 'payInvoice');
         if (!payResult || !payResult.preimage) throw new Error('NO_PREIMAGE');
@@ -2389,10 +2452,16 @@ exports.claimSats = functionsV1.runWith({
         payError = e;
     }
 
+    if (guardRefusal) {
+        const released = await _releaseFailedClaim(payInfo, today, lnRateRef, 'ours');
+        return { success: false, code: guardRefusal.code, released: released.released, error: guardRefusal.error };
+    }
+
     const decision = faucetGuard.decideFaucetPayment({ phase: phase, error: payError, payResult: payResult });
     if (decision.action === 'record') {
         try {
             await _recordFaucetPaid(Object.assign({}, payInfo, { preimage: decision.preimage, payResult: payResult }));
+            try { await require('./src/invoiceFeeGuard').checkAfterPay(db, payResult, netSendAmount, { source: 'faucet', admin: admin }); } catch (e) { /* breaker is best-effort after a settled pay */ }
         } catch (e) {
             console.error('[FAUCET] paid but record failed:', e.message);
             await _notifyClaimedSats(uid, netSendAmount);
@@ -2437,6 +2506,7 @@ exports.claimSats = functionsV1.runWith({
     if (afterLookup.action === 'record') {
         try {
             await _recordFaucetPaid(Object.assign({}, payInfo, { preimage: afterLookup.preimage, paymentHash: lookupReq.payment_hash }));
+            try { await require('./src/invoiceFeeGuard').checkAfterPay(db, payResult, netSendAmount, { source: 'faucet', admin: admin }); } catch (e) { /* breaker is best-effort after a settled pay */ }
         } catch (e) {
             console.error('[FAUCET] settled but record failed:', e.message);
             await _notifyClaimedSats(uid, netSendAmount);
@@ -2536,6 +2606,8 @@ async function _recordFaucetPaid(info) {
         const etDay = String(inv.etDay || info.etDay || sitewideCaps.etDayKey(Date.now()));
         const settingsSnap = await t.get(sitewideCaps.settingsRef(db));
         const daySnap = await t.get(sitewideCaps.dailyRef(db, etDay));
+        const rampLedgerRef = db.collection('faucet_ledger').doc(info.uid);
+        const rampLedgerSnap = await t.get(rampLedgerRef);
         const capSettings = sitewideCaps.settingsFromDoc(settingsSnap.exists ? settingsSnap.data() : null);
         const capDay = sitewideCaps.dayFromSnap(daySnap);
         let paid = capDay.paid;
@@ -2562,6 +2634,8 @@ async function _recordFaucetPaid(info) {
             paid = paidPlan.paidAfter;
             reserved = paidPlan.reservedAfter;
         }
+        t.set(rampLedgerRef, require('./src/withdrawalRamp').settlePatch(
+            rampLedgerSnap.exists ? (rampLedgerSnap.data() || {}) : {}, info.amount, Date.now()), { merge: true });
         t.update(info.userRef, {
             _pendingClaim: admin.firestore.FieldValue.delete(),
             _pendingClaimAt: admin.firestore.FieldValue.delete(),
@@ -2975,7 +3049,7 @@ async function _lockBannedLightningAddresses(profiles) {
         const profile = list[i];
         const addr = faucetGuard.normalizeLightningAddress(profile.lightningAddress);
         if (!faucetGuard.validLightningAddress(addr)) continue;
-        const ref = db.collection('lightning_addresses').doc(addr);
+        const ref = db.collection('lightning_addresses').doc(faucetGuard.lockDocId(addr) || addr);
         try {
             let conflict = null;
             await db.runTransaction(async function(t) {
@@ -4178,19 +4252,39 @@ exports.getFaucetStats = functionsV1.runWith({ secrets: [nwcUrlSecret], serviceA
     const { NWC_URL: _redacted, ...safeLimits } = FAUCET;
     return {
         today: statsDoc.exists ? statsDoc.data() : { totalPaid: 0, claimCount: 0 },
-        paused: configDoc.exists ? !!configDoc.data().paused : false,
+        paused: !(configDoc.exists && configDoc.data() && configDoc.data().paused === false),
         walletBalance: walletBalance,
         limits: safeLimits
     };
 });
 
 // ===== FAUCET ADMIN - toggleFaucet =====
-exports.toggleFaucet = functionsV1.https.onCall(async (data, context) => {
-    if (!context.auth || !context.auth.token.admin) {
+exports.toggleFaucet = functionsV1.runWith({ enforceAppCheck: true, secrets: ['TOTP_ENCRYPTION_KEY'] }).https.onCall(async (data, context) => {
+    if (!context.auth || !context.auth.token || context.auth.token.admin !== true) {
         throw new functionsV1.https.HttpsError('permission-denied', 'Admin only');
     }
-    const paused = !!data.paused;
-    await db.collection('faucet_config').doc('settings').set({ paused: paused }, { merge: true });
+    // Red Team #5: fresh admin 2FA step-up, and an append-only audit row.
+    const secondFactor = require('./src/secondFactor');
+    await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'toggleFaucet');
+    if (!data || typeof data.paused !== 'boolean') {
+        throw new functionsV1.https.HttpsError('invalid-argument', 'paused must be true or false.');
+    }
+    const paused = data.paused;
+    const cfgRef = db.collection('faucet_config').doc('settings');
+    const auditRef = db.collection('kill_switch_audit').doc();
+    await db.runTransaction(async (t) => {
+        const before = await t.get(cfgRef);
+        const prev = before.exists ? (before.data() || {}).paused : null;
+        t.set(cfgRef, { paused: paused, updatedAt: admin.firestore.FieldValue.serverTimestamp(), updatedBy: context.auth.uid }, { merge: true });
+        t.set(auditRef, {
+            action: paused ? 'faucet_pause' : 'faucet_resume',
+            previous: prev === undefined ? null : prev,
+            paused: paused,
+            by: context.auth.uid,
+            stepUp: true,
+            at: admin.firestore.FieldValue.serverTimestamp(),
+        });
+    });
     return { success: true, paused: paused };
 });
 
@@ -7535,12 +7629,24 @@ exports.adminBanUser = functionsV1.runWith({ secrets: [adminTokenSecret], servic
     } catch(e) { console.error('[adminBanUser] error:', e); res.status(500).json({error: 'Internal server error'});}
 });
 
-exports.adminUnbanUser = functionsV1.runWith({ secrets: [adminTokenSecret], serviceAccount: runtimeSa('adminUnbanUser') }).https.onRequest(async (req, res) => {
-    if (!requireAdmin(req, res)) return;
+// Dec 31 2026 (Red Team #4): the static ADMIN_KEY can no longer unban. Unban is
+// a callable that needs a signed-in admin, App Check and a fresh admin 2FA
+// step-up. The old HTTP endpoint answers 410 and changes nothing.
+exports.adminUnbanUserHttpDisabled = functionsV1.https.onRequest(async (req, res) => {
+    res.status(410).json({ error: 'adminUnbanUser over the static admin key is disabled. Use the adminUnbanUser callable.' });
+});
+
+exports.adminUnbanUser = functionsV1.runWith({ enforceAppCheck: true, secrets: ['TOTP_ENCRYPTION_KEY'], serviceAccount: runtimeSa('adminUnbanUser') }).https.onCall(async (data, context) => {
+    if (!context.auth || !context.auth.token || context.auth.token.admin !== true) {
+        throw new functionsV1.https.HttpsError('permission-denied', 'Admin only');
+    }
+    const secondFactor = require('./src/secondFactor');
+    await secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), 'adminUnbanUser');
     try {
-        const uid = req.query.uid;
+        const uid = String((data && data.uid) || '').trim();
+        if (!/^[A-Za-z0-9:_-]{1,128}$/.test(uid)) throw new functionsV1.https.HttpsError('invalid-argument', 'uid required');
         if (!uid) return res.status(400).json({error: 'uid required'});
-        await logAdminAction(req, 'adminUnbanUser', { uid });
+        await db.collection('admin_audit_log').add({ action: 'adminUnbanUser', uid: uid, by: context.auth.uid, at: admin.firestore.FieldValue.serverTimestamp(), stepUp: true });
         // [VULN-7 FIX] Unban atomically in both user doc AND faucet_ledger.
         // Both must be cleared so a re-banned user can't exploit a stale ledger state.
         // The closed window is appended in the same transaction as the clear,
@@ -7569,8 +7675,8 @@ exports.adminUnbanUser = functionsV1.runWith({ secrets: [adminTokenSecret], serv
                 banHistory: banHistory,
             }, { merge: true });
         });
-        res.json({success: true, uid});
-    } catch(e) { console.error('[adminUnbanUser] error:', e); res.status(500).json({error: 'Internal server error'});}
+        return { success: true, uid: uid };
+    } catch(e) { if (e instanceof functionsV1.https.HttpsError) throw e; console.error('[adminUnbanUser] error:', e && e.message); throw new functionsV1.https.HttpsError('internal', 'Unban failed.'); }
 });
 
 // ===== RAID BOSS =====

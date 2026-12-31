@@ -44,6 +44,7 @@ function loadResolve() {
         checkRouteFees: favorBlockClaims.checkRouteFees,
         favorBlockClaims: favorBlockClaims,
         console: { error: function() {}, log: function() {}, warn: function() {} },
+        require: function(m) { return require(m.startsWith('.') ? require('path').join(__dirname, '..', 'functions', 'src', m) : m); },
     };
     vm.createContext(sandbox);
     vm.runInContext(src.slice(start, end) + '\nthis._resolvePrizeInvoice = _resolvePrizeInvoice;', sandbox);
